@@ -159,3 +159,71 @@ describe('crowi rm — idempotency key', () => {
     expect(stdout).not.toHaveBeenCalled();
   });
 });
+
+describe('crowi rm — preview, confirmations and pending (RFC-0026 E-5)', () => {
+  const page = () => jsonResponse(200, { page: { _id: 'p1', path: '/a', revision: { _id: 'r1' } } });
+  const stdoutText = () => stdout.mock.calls.map(([line]) => String(line)).join('');
+
+  it('--preview reviews the move to the trash and deletes nothing', async () => {
+    fetchMock.mockResolvedValueOnce(page());
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(200, {
+        mode: 'model',
+        sameScope: false,
+        visiblePageCount: 1,
+        visibleAnchorCount: 0,
+        canExecute: true,
+        allowedStrategies: [],
+        previewToken: 'v1.trash',
+        effects: [],
+        confirmation: { scopeEffect: { digest: 'tdig' } },
+      }),
+    );
+    expect(await run(['/a', '--preview'])).toBeUndefined();
+    const post = fetchMock.mock.calls.find(([, init]) => init.method === 'POST');
+    expect(post?.[0]).toMatch(/\/api\/pages\/trash-preview$/);
+    expect(JSON.parse(post?.[1].body as string)).toEqual({ page_id: 'p1' });
+    expect(deleteCalls(fetchMock)).toHaveLength(0);
+    expect(stdoutText()).toContain('--preview-token v1.trash');
+  });
+
+  it('forwards the trash confirmations; a permanent delete sends none and has no preview', async () => {
+    fetchMock.mockResolvedValueOnce(page());
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { page: { _id: 'p1', path: '/trash/a' } }));
+    expect(await run(['/a', '--preview-token', 'v1.trash', '--confirm-scope-change', 'tdig'])).toBeUndefined();
+    expect(JSON.parse(deleteCalls(fetchMock)[0].body as string)).toMatchObject({
+      previewToken: 'v1.trash',
+      scopeConfirmationDigest: 'tdig',
+      completely: false,
+    });
+
+    fetchMock.mockResolvedValueOnce(page());
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { page: { _id: 'p1', path: '/a' } }));
+    expect(await run(['/a', '--completely', '--preview-token', 'v1.trash'])).toBeUndefined();
+    const hard = JSON.parse(deleteCalls(fetchMock)[1].body as string);
+    expect(hard).toMatchObject({ completely: true });
+    expect(hard.previewToken).toBeUndefined();
+
+    const refused = await run(['/a', '--completely', '--preview']);
+    expect(refused?.exitCode).toBe(EXIT.INVALID);
+  });
+
+  it('--force re-fetches the revision on a stale revision only, never standing in for a confirmation', async () => {
+    fetchMock.mockResolvedValueOnce(page());
+    fetchMock.mockResolvedValueOnce(jsonResponse(409, { error: { code: 'HIERARCHY_CONFIRMATION_REQUIRED', message: 'confirm', details: { digest: 'd' } } }));
+    const error = await run(['/a', '--force']);
+    expect(error?.apiCode).toBe('HIERARCHY_CONFIRMATION_REQUIRED');
+    expect(deleteCalls(fetchMock)).toHaveLength(1);
+    expect(stdout).not.toHaveBeenCalledWith(expect.stringContaining('Moved to trash'));
+  });
+
+  it.each([false, true])('a 202 (completely: %s) exits 1 with the key to continue, and reports no deletion', async (completely) => {
+    fetchMock.mockResolvedValueOnce(page());
+    fetchMock.mockResolvedValueOnce(jsonResponse(202, { outcome: 'pending', operationId: 'op-8' }));
+    const error = await run(completely ? ['/a', '--completely'] : ['/a']);
+    expect(error?.exitCode).toBe(1);
+    const key = (deleteCalls(fetchMock)[0].headers as Record<string, string>)['idempotency-key'];
+    expect(stdoutText()).toContain(`--idempotency-key ${key}`);
+    expect(stdoutText()).not.toMatch(/Moved to trash|Permanently deleted/);
+  });
+});

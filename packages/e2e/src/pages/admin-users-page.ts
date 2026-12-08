@@ -8,8 +8,10 @@ export class AdminUsersPage {
     await expect(this.page.locator('main')).toContainText(/Users|ユーザー/);
 
     await this.page.getByRole('button', { name: /Invite|招待/ }).click();
-    await expect(this.page.locator('#invite-emails')).toBeVisible();
-    await this.page.locator('#invite-emails').fill(emails.join('\n'));
+    // The field id is generated per dialog instance; reach it through its label.
+    const emailsField = this.page.getByRole('dialog').getByLabel(/^(Email addresses|メールアドレス)$/);
+    await expect(emailsField).toBeVisible();
+    await emailsField.fill(emails.join('\n'));
     await this.page.locator('input[type="checkbox"]').check();
 
     await Promise.all([

@@ -107,8 +107,12 @@ profile: <alias>`, see [Errors & exit codes](#errors--exit-codes)).
 ## Commands
 
 Auth / lifecycle: `login`, `logout`, `whoami`, `profiles`. Read: `search`,
-`get` (alias `cat`), `diff`, `ls`, `recent`. Write: `create`, `edit`, `update`, `mv`, `rm`.
+`get` (alias `cat`), `toc`, `section`, `diff`, `ls`, `recent`, `guidelines`. Write: `create`, `edit`, `update`, `mv`, `rm`.
 Phase 2 (need extra scopes): `comment`, `attach`, `bookmark`, `watch`, `open`.
+
+### The wiki's page-organization guidelines (`guidelines`)
+
+`crowi guidelines [--json]` prints the page-organization policy the wiki's administrators set (where and under what names pages are created), as the Markdown text itself. `--json` emits `{ guidelines, source }`, where `source` is `default` while the administrators have not edited it and `custom` once they have. Requires `pages:read`. A server too old to have the endpoint answers `404`, which exits `4`.
 
 ### Comparing a page with a file (`diff`)
 
@@ -165,6 +169,13 @@ feed straight into a fetch:
 
 ```bash
 crowi search onboarding --template '{{path}}' | head -1 | crowi get - > onboarding.md
+```
+
+`toc` and `section` read a long markdown page piece by piece. `crowi toc <path-or-id>` prints one line per heading, `<anchorId><TAB>#… <text>` (`cut -f1` gives the anchorId; the number of `#` is the depth), and `crowi section <path-or-id> <anchorId>` prints just that section: the heading and everything under it up to the next heading of the same or a higher level. Both take `--revision <id>`, accept `-` to read the page reference from stdin, and need `pages:read`. `--json` adds the page and revision ids. They refuse an artifact (HTML) page with exit `6`, and `section` exits `4` for an anchor the page does not have. The MCP tools `crowi_get_toc` and `crowi_get_section` do the same.
+
+```bash
+crowi toc /specs/big-spec
+crowi section /specs/big-spec rollout-plan
 ```
 
 ## Shell completion
@@ -230,7 +241,26 @@ to re-login with, and a `409` edit conflict tells you to re-run with `--force`).
 page changed while you were editing, the write returns `5` (conflict) and aborts
 rather than clobbering — re-run with `--force` to overwrite the newer revision.
 
-`mv` and `rm` (without `--completely`) each generate a fresh key and attach it to the request automatically — there is nothing to pass yourself. It protects a single invocation from being applied twice when the network is unreliable (e.g. a retried connection): if the same request reaches the server more than once, only the first copy takes effect. Running the command again yourself is a separate operation with its own key, so it is not deduplicated — `rm /some/page` twice attempts two deletes. `rm --completely` also sends a key, but the hard-delete path does not read it, so it is outside this protection.
+`mv` and `rm` each generate a fresh key (an Idempotency-Key), attach it to the request and print it to stderr as `Idempotency-Key: <key>` before sending. It protects a single invocation from being applied twice when the network is unreliable: if the same request reaches the server more than once, only the first copy takes effect. Running the command again without the key is a separate operation, so it is not deduplicated — `rm /some/page` twice attempts two deletes. Pass `--idempotency-key <key>` with the same arguments to continue an operation instead.
+
+### `mv` and `rm` under page-level permissions
+
+On a server where page-level permissions are in effect, review a move or a move to the trash first:
+
+```bash
+crowi mv /team/a /team/b --preview            # changes nothing; prints the token and confirmations
+crowi mv /team/a /team/b --preview-token <token> --confirm-scope-change <digest>
+crowi rm /team/a --preview
+crowi rm /team/a --preview-token <token> --confirm-scope-change <digest>
+```
+
+- A move into another permission scope needs `--strategy adopt-destination` or `--strategy keep-original`; preview again with the strategy, then execute. `keep-original` is not available for a folder with no page of its own.
+- When the preview asks for a destructive confirmation, add the `--confirm-destructive <digest> --confirmation-reason <reason>` it printed.
+- Send the preview and the execute the same `--no-redirect` and `--recursive`. Changing any value is a new request: preview again.
+- `--force` only re-reads the latest revision after an edit conflict; it never replaces a confirmation. `rm --completely` has no preview, and its key is optional.
+- An operation that was accepted but did not finish is not reported as done: the command prints the operation id and the key and exits `1`. Run the same command with the same arguments and `--idempotency-key <key>` to continue it, or ask an administrator to run the repair.
+
+On a server without page-level permissions the commands work as before, with no preview or confirmation.
 
 ## Single-file binary
 

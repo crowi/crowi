@@ -2,6 +2,7 @@ import { Types } from 'mongoose';
 import { PageCleanupIncompleteError } from 'src/models/page';
 import { crowi, Fixture } from 'src/test/setup';
 import { PageHistoryPurgeError, purgePageHistoryEvents } from './purge';
+import { creationFor } from 'src/test/page-write-helpers';
 
 /** Walks `.cause` (single error or array, per `PageCleanupIncompleteError`'s own aggregation shape) to collect every message reachable in the chain. */
 function collectCauseMessages(err: unknown, acc: string[] = []): string[] {
@@ -65,7 +66,7 @@ describe('service/page-history/purge (feature-page-history-phase2c1-metadata-eve
 
   describe('purgePageHistoryEvents', () => {
     test('AC-26: is idempotent — a second call on the same pageId finds nothing and returns deletedCount 0 without throwing', async () => {
-      const page = await Page.createPage('/purge/idempotent', 'v1', user, {});
+      const page = await Page.createPage('/purge/idempotent', 'v1', user, { creation: creationFor(user) });
       await createVisibilityChangedEvent(page._id, 1);
       await createVisibilityChangedEvent(page._id, 2);
 
@@ -110,7 +111,7 @@ describe('service/page-history/purge (feature-page-history-phase2c1-metadata-eve
 
   describe('Page.completelyDeletePage — purge integration', () => {
     test('AC-11: hard-deleting a page purges every one of its history events', async () => {
-      const page = await Page.createPage('/purge/hard-delete', 'v1', user, {});
+      const page = await Page.createPage('/purge/hard-delete', 'v1', user, { creation: creationFor(user) });
       await createVisibilityChangedEvent(page._id, 1);
       await createVisibilityChangedEvent(page._id, 2, { operationId: `op-purge-${page._id}-2b` });
 
@@ -121,7 +122,7 @@ describe('service/page-history/purge (feature-page-history-phase2c1-metadata-eve
     });
 
     test('AC-21: a failed purge does not skip Revision/redirect-origin/Activity cleanup or the delete event, and is reported as one aggregated error', async () => {
-      const page = await Page.createPage('/purge/aggregate-purge-failure', 'v1', user, {});
+      const page = await Page.createPage('/purge/aggregate-purge-failure', 'v1', user, { creation: creationFor(user) });
       await createVisibilityChangedEvent(page._id, 1);
 
       const revisionSpy = jest.spyOn(Revision, 'removeRevisionsByPageId');
@@ -182,7 +183,7 @@ describe('service/page-history/purge (feature-page-history-phase2c1-metadata-eve
     });
 
     test('AC-22: a failed Revision cleanup does not skip the history-event purge, and the failure is reported in the aggregated error', async () => {
-      const page = await Page.createPage('/purge/aggregate-revision-failure', 'v1', user, {});
+      const page = await Page.createPage('/purge/aggregate-revision-failure', 'v1', user, { creation: creationFor(user) });
       await createVisibilityChangedEvent(page._id, 1);
 
       const revisionSpy = jest.spyOn(Revision, 'removeRevisionsByPageId').mockRejectedValueOnce(new Error('MARKER_REVISION_FAILURE'));
@@ -208,7 +209,7 @@ describe('service/page-history/purge (feature-page-history-phase2c1-metadata-eve
     });
 
     test('AC-22 (concurrent): a Revision cleanup failure and a history-event purge failure at the same time are aggregated into one error, neither skipping the other', async () => {
-      const page = await Page.createPage('/purge/aggregate-concurrent-failure', 'v1', user, {});
+      const page = await Page.createPage('/purge/aggregate-concurrent-failure', 'v1', user, { creation: creationFor(user) });
       await createVisibilityChangedEvent(page._id, 1);
 
       const revisionSpy = jest.spyOn(Revision, 'removeRevisionsByPageId').mockRejectedValueOnce(new Error('MARKER_REVISION_FAILURE'));
@@ -249,8 +250,8 @@ describe('service/page-history/purge (feature-page-history-phase2c1-metadata-eve
     });
 
     test('a cleanup failure recursively surfaced through removeRedirectOriginPageByPath reaches the aggregated error instead of being swallowed as "no origin page"', async () => {
-      const target = await Page.createPage('/purge/redirect-target', 'v1', user, {});
-      const origin = await Page.createPage('/purge/redirect-origin', 'v1', user, {});
+      const target = await Page.createPage('/purge/redirect-target', 'v1', user, { creation: creationFor(user) });
+      const origin = await Page.createPage('/purge/redirect-origin', 'v1', user, { creation: creationFor(user) });
       await Page.updatePageProperty(origin, { redirectTo: target.path });
 
       // Fails only for the origin's own cleanup (reached via the recursive

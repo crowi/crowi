@@ -62,6 +62,17 @@ export const CLOBBERING_NAMES: ReadonlySet<string> = new Set([
 
 export const MAX_ANCHOR_UTF8_BYTES = 256;
 
+/**
+ * The id range React `useId` and Radix generate (`_r_1_`, `radix-_R_2_`).
+ * The application points `aria-*` references and focus at these ids, so an
+ * author element carrying one could stand in for an application control.
+ */
+const RESERVED_CHROME_ID_RE = /^(radix-)?_[rR]_/;
+
+export function isReservedChromeId(value: string): boolean {
+  return RESERVED_CHROME_ID_RE.test(value);
+}
+
 /** Identity of elements whose id/name came from the renderer, not from the author. */
 export interface AnchorProvenance {
   /** Elements inside a composed generated fragment (never filtered). */
@@ -108,9 +119,16 @@ export function filterAuthorAnchorAttributes(tree: LNode, generatedValues: Reado
   const kept = new Set<string>();
   walkElements(tree, (element) => {
     if (provenance.generated.has(element)) return false;
-    if (provenance.owned.has(element)) return;
     const props = element.properties;
     if (!props) return;
+    if (provenance.owned.has(element)) {
+      // A heading slug is the author's text too, so the generated-id range is closed to it as well.
+      for (const key of ['id', 'name', 'dataSectionId'] as const) {
+        const value = props[key];
+        if (typeof value === 'string' && isReservedChromeId(value)) delete props[key];
+      }
+      return;
+    }
     for (const key of ['id', 'name'] as const) {
       if (!(key in props)) continue;
       const value = props[key];
@@ -120,7 +138,8 @@ export function filterAuthorAnchorAttributes(tree: LNode, generatedValues: Reado
         utf8Length(value) <= MAX_ANCHOR_UTF8_BYTES &&
         !generatedValues.has(value) &&
         !kept.has(value) &&
-        !CLOBBERING_NAMES.has(value);
+        !CLOBBERING_NAMES.has(value) &&
+        !isReservedChromeId(value);
       if (!ok) delete props[key];
       else kept.add(value as string);
     }

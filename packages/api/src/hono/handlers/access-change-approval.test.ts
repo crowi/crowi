@@ -1,0 +1,235 @@
+import { AccessChangeErrorSchema, AccessChangePlanSchema, AccessChangeRejectionSchema, AccessChangeReviewSchema } from '@crowi/api-contract';
+import { Types } from 'mongoose';
+import { createAdminAuthorizationDispatcher } from 'src/service/page-access/admin-operations';
+import { ensureAccessPolicyBootstrap } from 'src/service/page-access/access-policy-bootstrap';
+import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
+import { binding, clearCollections, collectionOf, hexOf, newId, pageUnder, publishPolicy, resetNonRootPolicies } from 'src/test/authorization-fixtures';
+import { enableArmsForTest, resetArmsForTest } from 'src/test/page-write-helpers';
+import { crowi } from 'src/test/setup';
+import { authHeaders, createTestUser } from 'src/test/test-helpers';
+import { createJwtUtil } from 'src/util/jwt';
+import { createHonoApp, createJwtAuth } from '../app';
+import { accessChangeProposalRateLimiter, registerAccessChangePlanRoutes } from './access-change-plans';
+import { registerAccessChangeApprovalRoutes } from './access-change-approval';
+
+type Body = Record<string, any>;
+type Call = { status: number; headers: Headers; body: Body };
+type Actor = { _id: Types.ObjectId; token: string };
+
+const plans = () => collectionOf('accesschangeplans');
+
+let seq = 0;
+const nextKey = () => `approval-http-${Date.now().toString(36)}-${seq++}-xxxxxxxx`;
+
+describe('Routes /api/access-change-plans review, approve, resume and reject (Hono)', () => {
+  let hono: ReturnType<typeof createHonoApp>;
+
+  const makeActor = async (tag: string): Promise<Actor> => {
+    const n = seq++;
+    const created = await createTestUser({
+      name: `ACA ${tag} ${n}`,
+      username: `aca${tag}${n}${Date.now().toString(36)}`,
+      email: `aca-${tag}-${n}-${Date.now()}@example.com`,
+    });
+    return { _id: created.user._id as Types.ObjectId, token: created.accessToken };
+  };
+
+  const oauthToken = (user: Actor) =>
+    createJwtUtil(crowi).signOauthAccessToken({
+      user: { _id: user._id } as never,
+      scopes: ['page-access:propose', 'pages:read'] as never,
+      clientId: 'crowi-cli',
+    });
+
+  const patToken = async (user: Actor): Promise<string> => {
+    const Pat = crowi.model('PersonalAccessToken') as unknown as {
+      generateToken(): { token: string; tokenHash: string };
+      create(doc: Record<string, unknown>): Promise<unknown>;
+    };
+    const { token, tokenHash } = Pat.generateToken();
+    await Pat.create({ tokenHash, userId: user._id, name: 'approval test', scopes: ['page-access:propose', 'pages:read'] });
+    return token;
+  };
+
+  const call = async (token: string | null, method: string, path: string, options: { body?: unknown; key?: string | null } = {}): Promise<Call> => {
+    const headers: Record<string, string> = token === null ? { 'Content-Type': 'application/json' } : authHeaders(token);
+    if (options.key !== null && options.key !== undefined) headers['idempotency-key'] = options.key;
+    const res = await hono.request(path, { method, headers, body: options.body === undefined ? undefined : JSON.stringify(options.body) });
+    let body: Body = {};
+    try {
+      body = (await res.json()) as Body;
+    } catch {
+      body = {};
+    }
+    return { status: res.status, headers: res.headers, body };
+  };
+
+  const envelope = (res: Call, schema?: { safeParse(v: unknown): { success: boolean } }): Call => {
+    if (res.status >= 400) expect(AccessChangeErrorSchema.safeParse(res.body).success).toBe(true);
+    else if (schema) expect(schema.safeParse(res.body).success).toBe(true);
+    return res;
+  };
+  const create = async (token: string, command: unknown) =>
+    envelope(await call(token, 'POST', '/access-change-plans', { body: { command }, key: nextKey() }), AccessChangePlanSchema);
+  const read = async (token: string, planId: string) => envelope(await call(token, 'GET', `/access-change-plans/${planId}`), AccessChangePlanSchema);
+  const review = async (token: string, planId: string) =>
+    envelope(await call(token, 'POST', `/access-change-plans/${planId}/review`, { body: {} }), AccessChangeReviewSchema);
+  const approve = async (token: string, planId: string, body: unknown) =>
+    envelope(await call(token, 'POST', `/access-change-plans/${planId}/approve`, { body }), AccessChangePlanSchema);
+  const resume = async (token: string, planId: string) =>
+    envelope(await call(token, 'POST', `/access-change-plans/${planId}/resume`, { body: {} }), AccessChangePlanSchema);
+  const reject = async (token: string, planId: string, digest: string) =>
+    envelope(await call(token, 'POST', `/access-change-plans/${planId}/reject`, { body: { digest } }), AccessChangeRejectionSchema);
+
+  const replace = (pageId: Types.ObjectId, bindings: Array<ReturnType<typeof binding>>) => ({ kind: 'page-policy.replace', pageId: hexOf(pageId), bindings });
+
+  const ownedPage = async (bindings: Array<ReturnType<typeof binding>>) => {
+    const pageId = newId();
+    const head = await publishPolicy(crowi, bindings, { kind: 'page', anchorPageId: pageId });
+    await pageUnder(head, { _id: pageId, path: `/authz-aca-${seq++}` });
+    return pageId;
+  };
+
+  beforeAll(() => {
+    hono = createHonoApp();
+    hono.use('/access-change-plans', createJwtAuth(crowi));
+    hono.use('/access-change-plans/*', createJwtAuth(crowi));
+    const withPlans = registerAccessChangePlanRoutes(hono, crowi);
+    registerAccessChangeApprovalRoutes(withPlans, crowi, createAdminAuthorizationDispatcher(crowi, { invalidationPublisher: async () => undefined }));
+  });
+
+  beforeEach(async () => {
+    setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+    await enableArmsForTest('page-marker-producers');
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    setRequestAuthorityForTests(crowi, null);
+    await resetArmsForTest();
+    await clearCollections('accesschangeplans', 'authorizationoperations', 'userauthorizationstates', 'rolememberships', 'pages');
+    await collectionOf('roles').deleteMany({ normalizedName: { $ne: 'everyone' } });
+    await resetNonRootPolicies();
+    await ensureAccessPolicyBootstrap(crowi);
+  });
+
+  /** A plan alice proposed that removes bob's read, with carol also a manager of the page. */
+  async function proposedPlan() {
+    const alice = await makeActor('alice');
+    const bob = await makeActor('bob');
+    const carol = await makeActor('carol');
+    const pageId = await ownedPage([binding('user', alice._id, 'manage'), binding('user', carol._id, 'manage'), binding('user', bob._id, 'read')]);
+    const stored = await create(alice.token, replace(pageId, [binding('user', alice._id, 'manage'), binding('user', carol._id, 'manage')]));
+    expect(stored.status).toBe(201);
+    return { alice, bob, carol, pageId, planId: stored.body.planId as string, digest: stored.body.digest as string };
+  }
+
+  describe('Web sessions only (AC-01)', () => {
+    it('answers 403 WEB_APPROVAL_REQUIRED to a personal access token and an OAuth token on every route, for the proposer and for a manager alike', async () => {
+      const { alice, carol, planId, digest } = await proposedPlan();
+      const credentials = [await patToken(alice), await patToken(carol), oauthToken(alice), oauthToken(carol)];
+      for (const token of credentials) {
+        const attempts = [
+          await call(token, 'POST', `/access-change-plans/${planId}/review`, { body: {} }),
+          await call(token, 'POST', `/access-change-plans/${planId}/approve`, { body: { digest, reviewId: hexOf(newId()), acknowledgements: [] } }),
+          await call(token, 'POST', `/access-change-plans/${planId}/resume`, { body: {} }),
+          await call(token, 'POST', `/access-change-plans/${planId}/reject`, { body: { digest } }),
+        ];
+        for (const attempt of attempts) {
+          envelope(attempt);
+          expect([attempt.status, attempt.body.error.code]).toEqual([403, 'WEB_APPROVAL_REQUIRED']);
+        }
+      }
+      expect((await plans().findOne({ _id: new Types.ObjectId(planId) }))?.state).toBe('proposed');
+    });
+
+    it('answers 401 without a token, 404 to a Web user with no right to the plan, and 400 to an unknown field or a malformed id', async () => {
+      const { planId, digest } = await proposedPlan();
+      expect((await call(null, 'POST', `/access-change-plans/${planId}/review`, { body: {} })).status).toBe(401);
+      const stranger = await makeActor('stranger');
+      for (const path of ['review', 'resume'])
+        expect((await call(stranger.token, 'POST', `/access-change-plans/${planId}/${path}`, { body: {} })).status).toBe(404);
+      expect((await call(stranger.token, 'POST', `/access-change-plans/${planId}/reject`, { body: { digest } })).status).toBe(404);
+      const { alice } = await proposedPlan();
+      const extra = await call(alice.token, 'POST', `/access-change-plans/${planId}/approve`, {
+        body: { digest, reviewId: hexOf(newId()), acknowledgements: [], command: {} },
+      });
+      expect(extra.status).toBe(400);
+      expect((await call(alice.token, 'POST', '/access-change-plans/not-an-id/review', { body: {} })).status).toBe(400);
+    });
+
+    it('spends the shared proposal budget once per review', async () => {
+      const { carol, planId } = await proposedPlan();
+      const hit = jest.spyOn(accessChangeProposalRateLimiter(crowi), 'hit');
+      expect((await review(carol.token, planId)).status).toBe(200);
+      expect(hit).toHaveBeenCalledTimes(1);
+      hit.mockResolvedValueOnce({ allowed: false, count: 11, limit: 10, retryAfterSeconds: 25 });
+      const limited = await review(carol.token, planId);
+      expect([limited.status, limited.body.error.code]).toEqual([429, 'RATE_LIMITED']);
+    });
+  });
+
+  describe('the whole round trip and the capabilities each caller sees (AC-01, AC-02, AC-15)', () => {
+    it('lets a Web manager who did not propose the plan review and approve it, and shows each caller what they may do', async () => {
+      const { alice, bob, carol, planId, pageId, digest } = await proposedPlan();
+
+      // Before any review: the proposer and a manager may review and reject; a token may do nothing.
+      const asProposer = await read(alice.token, planId);
+      expect(asProposer.body.capabilities).toEqual({ canReview: true, canApprove: false, canResume: false, canReject: true });
+      const asCarol = await read(carol.token, planId);
+      expect([asCarol.status, asCarol.body.details === null, asCarol.body.capabilities]).toEqual([
+        200,
+        false,
+        { canReview: true, canApprove: false, canResume: false, canReject: true },
+      ]);
+      expect((await read(bob.token, planId)).status).toBe(404);
+      const carolToken = await patToken(carol);
+      expect((await read(carolToken, planId)).status).toBe(404);
+      expect((await read(oauthToken(carol), planId)).status).toBe(404);
+
+      const reviewed = await review(carol.token, planId);
+      expect(reviewed.status).toBe(200);
+      expect(reviewed.body.requiredAcknowledgements).toEqual(['scope-contracts']);
+      expect((await read(carol.token, planId)).body.capabilities.canApprove).toBe(true);
+      expect((await read(alice.token, planId)).body.capabilities.canApprove).toBe(false);
+
+      const approved = await approve(carol.token, planId, { digest, reviewId: reviewed.body.reviewId, acknowledgements: ['scope-contracts'] });
+      expect(approved.status).toBe(200);
+      expect(approved.body).toMatchObject({ state: 'completed', execution: { outcome: 'applied', failureCode: null } });
+      expect(approved.body.capabilities).toEqual({ canReview: false, canApprove: false, canResume: false, canReject: false });
+      expect(await collectionOf('pages').findOne({ _id: pageId })).toBeTruthy();
+
+      // Anyone who may see the settled plan reads the same outcome; a stranger still gets 404.
+      expect((await read(alice.token, planId)).body.execution).toMatchObject({ outcome: 'applied' });
+    });
+
+    it('answers 202 while an approved plan is still running and shows its resume only to the approver', async () => {
+      const { alice, carol, planId, digest } = await proposedPlan();
+      const reviewed = await review(carol.token, planId);
+      // The operation never gets created: the execution is fixed but not yet accepted.
+      const anchorOps = await import('src/service/page-access/anchor-ops');
+      jest.spyOn(anchorOps, 'writePageAccessPolicyCommand').mockResolvedValueOnce({ outcome: 'busy' });
+      const accepted = await approve(carol.token, planId, { digest, reviewId: reviewed.body.reviewId, acknowledgements: ['scope-contracts'] });
+      expect([accepted.status, accepted.body.state]).toEqual([202, 'executing']);
+      expect(accepted.body.capabilities.canResume).toBe(true);
+      expect((await read(alice.token, planId)).body.capabilities).toEqual({ canReview: false, canApprove: false, canResume: false, canReject: false });
+
+      const refused = await call(alice.token, 'POST', `/access-change-plans/${planId}/resume`, { body: {} });
+      expect(refused.status).toBe(404);
+      const resumed = await resume(carol.token, planId);
+      expect([resumed.status, resumed.body.state, resumed.body.execution.outcome]).toEqual([200, 'completed', 'applied']);
+    });
+
+    it('lets the proposer and a reviewer reject, and refuses anyone else', async () => {
+      const first = await proposedPlan();
+      const rejected = await reject(first.alice.token, first.planId, first.digest);
+      expect([rejected.status, rejected.body]).toEqual([200, { planId: first.planId, state: 'rejected' }]);
+      expect((await review(first.carol.token, first.planId)).body.error.code).toBe('PLAN_REJECTED');
+
+      const second = await proposedPlan();
+      expect((await reject(second.bob.token, second.planId, second.digest)).status).toBe(404);
+      expect((await reject(second.carol.token, second.planId, 'f'.repeat(64))).body.error.code).toBe('PLAN_STALE');
+      expect((await reject(second.carol.token, second.planId, second.digest)).status).toBe(200);
+    });
+  });
+});

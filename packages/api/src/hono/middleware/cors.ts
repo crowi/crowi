@@ -103,8 +103,10 @@ export const createCors = (crowi: Crowi): MiddlewareHandler => {
     // app (not CORS-constrained) sends it, but allow-listing it now
     // keeps future browser-based debug/admin callers from silently
     // failing preflight. `X-Crowi-Page-Content-Type` (RFC-0020) is the
-    // POST/PUT /pages artifact write discriminator.
-    allowHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'X-Crowi-Ast-Version', 'X-Crowi-Page-Content-Type'],
+    // POST/PUT /pages artifact write discriminator. `Idempotency-Key` is
+    // what a web page move, trash or restore resends to continue an
+    // operation; without it a split-origin web app cannot send one at all.
+    allowHeaders: ['Content-Type', 'Authorization', 'X-Requested-With', 'X-Crowi-Ast-Version', 'X-Crowi-Page-Content-Type', 'Idempotency-Key'],
     // RFC-0025 §9 Phase 2 — readability, not request permission: a
     // browser may READ the response header carrying the canonical request
     // ID, but this does not grant it permission to SEND the same header

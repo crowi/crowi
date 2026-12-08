@@ -4,6 +4,7 @@ import { useMemo } from 'react';
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
 import {
+  BookText,
   Bell,
   Cloud,
   Database,
@@ -11,6 +12,7 @@ import {
   Key,
   KeyRound,
   LayoutFreeform,
+  LockKeyhole,
   Mail,
   Plug,
   Search,
@@ -19,6 +21,7 @@ import {
   Share2,
   ShieldCheck,
   UserCheck,
+  UserCog,
   Users,
 } from 'lucide-react';
 import type { LucideIcon } from 'lucide-react';
@@ -91,10 +94,22 @@ const STATIC_GROUPS: AdminNavGroup[] = [
         description: () => m['admin.nav_app_summary'](),
       },
       {
+        href: '/admin/wiki-guidelines',
+        label: () => m['admin.nav_wiki_guidelines'](),
+        icon: BookText,
+        description: () => m['admin.nav_wiki_guidelines_summary'](),
+      },
+      {
         href: '/admin/security',
         label: () => m['admin.nav_security'](),
         icon: ShieldCheck,
         description: () => m['admin.nav_security_summary'](),
+      },
+      {
+        href: '/admin/access',
+        label: () => m['admin.nav_access'](),
+        icon: LockKeyhole,
+        description: () => m['admin.nav_access_summary'](),
       },
       {
         href: '/admin/artifact',
@@ -125,6 +140,12 @@ const STATIC_GROUPS: AdminNavGroup[] = [
         label: () => m['admin.nav_users'](),
         icon: Users,
         description: () => m['admin.users.lead'](),
+      },
+      {
+        href: '/admin/roles',
+        label: () => m['admin.nav_roles'](),
+        icon: UserCog,
+        description: () => m['admin.nav_roles_summary'](),
       },
     ],
   },

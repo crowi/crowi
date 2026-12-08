@@ -4,9 +4,11 @@ import type { PluginContext } from '@crowi/plugin-api';
 import slackPlugin, { SlackConfigSchema } from './index';
 import { verifySlackSignature } from './signature';
 import { buildManifest, eventsRequestUrl, unfurlDomain } from './manifest';
-import { EXCERPT_MAX_CHARS, buildUnfurlAttachment, type ResolvedPage } from './unfurl';
+import { EXCERPT_MAX_CHARS, buildUnavailableAttachment, buildUnfurlAttachment, type ResolvedPage } from './unfurl';
 import { extractPagePaths, isPageIdPath, pageIdFromPath } from './link-parse';
-import { handleSlackEvent, type SlackPluginConfig } from './events';
+import { handleSlackEvent, resolvePage, type SlackPluginConfig } from './events';
+import * as htmlPreview from './html-preview';
+import * as slackClient from './slack-client';
 
 const SIGNING_SECRET = 'test-signing-secret';
 const BASE_URL = 'https://wiki.example.com';
@@ -19,9 +21,8 @@ function sign(rawBody: string, timestamp: number): string {
 
 /**
  * Minimal PluginContext stub. Only `config()` + `log` are consulted by
- * the dispatcher on the url_verification / signature-reject paths (the
- * link_shared path, which would call `model('Page')`, is fired async and
- * not awaited in these tests).
+ * the dispatcher on the url_verification / signature-reject paths; a
+ * link_shared test overrides `model` and `pageAccess`.
  */
 function stubCtx(config: SlackPluginConfig): PluginContext {
   return {
@@ -34,6 +35,7 @@ function stubCtx(config: SlackPluginConfig): PluginContext {
       set: async () => undefined,
       remove: async () => undefined,
     },
+    pageAccess: { isReadableByEveryone: async () => false },
     model: () => ({}),
     // `state` (hot-reload StateCell primitive) is never consulted by the
     // dispatcher paths under test — a cast no-op stub keeps the mock minimal.
@@ -179,14 +181,14 @@ describe('buildManifest', () => {
   });
 });
 
-describe('buildUnfurlAttachment — public vs restricted branch', () => {
+describe('buildUnfurlAttachment — rich card', () => {
   const url = 'https://wiki.example.com/team/handbook/onboarding';
 
-  it('builds a rich card for a public (GRANT_PUBLIC) page', () => {
+  it('builds a rich card for a page everyone may read', () => {
     const page: ResolvedPage = {
       path: '/team/handbook/onboarding',
-      grant: 1,
       body: 'Welcome to the team. This page covers onboarding.',
+      contentType: 'markdown',
       updatedAtMs: 1_700_000_000_000,
     };
     const att = buildUnfurlAttachment(url, page);
@@ -198,7 +200,12 @@ describe('buildUnfurlAttachment — public vs restricted branch', () => {
   });
 
   it('truncates a long body to an excerpt with an ellipsis', () => {
-    const page: ResolvedPage = { path: '/long', grant: 1, body: 'x'.repeat(EXCERPT_MAX_CHARS + 500), updatedAtMs: null };
+    const page: ResolvedPage = {
+      path: '/long',
+      body: 'x'.repeat(EXCERPT_MAX_CHARS + 500),
+      contentType: 'markdown',
+      updatedAtMs: null,
+    };
     const att = buildUnfurlAttachment(url, page);
     expect(att.text?.endsWith('…')).toBe(true);
     expect((att.text ?? '').length).toBeLessThanOrEqual(EXCERPT_MAX_CHARS + 1);
@@ -209,7 +216,7 @@ describe('buildUnfurlAttachment — public vs restricted branch', () => {
     // <https://…|docs> token straddles EXCERPT_MAX_CHARS so truncation
     // lands inside the token.
     const body = `${'a'.repeat(EXCERPT_MAX_CHARS - 15)} [docs](https://example.com/very/long/path/here)`;
-    const att = buildUnfurlAttachment(url, { path: '/long', grant: 1, body, updatedAtMs: null });
+    const att = buildUnfurlAttachment(url, { path: '/long', body, contentType: 'markdown', updatedAtMs: null });
     expect(att.text?.endsWith('…')).toBe(true);
     // No dangling, never-closed `<` left at the tail of the excerpt.
     expect(att.text).not.toMatch(/<[^>]*$/);
@@ -218,8 +225,8 @@ describe('buildUnfurlAttachment — public vs restricted branch', () => {
   it('routes the excerpt through markdownToMrkdwn with baseUrl (relative links resolved)', () => {
     const page: ResolvedPage = {
       path: '/team/handbook/onboarding',
-      grant: 1,
       body: '# Onboarding\n\nSee the [handbook](/team/handbook).',
+      contentType: 'markdown',
       updatedAtMs: null,
     };
     const att = buildUnfurlAttachment(url, page, 'https://wiki.example.com');
@@ -230,27 +237,63 @@ describe('buildUnfurlAttachment — public vs restricted branch', () => {
   });
 
   it('omits the text field when the body converts to only whitespace', () => {
-    const att = buildUnfurlAttachment(url, { path: '/blank', grant: 1, body: '   \n\n   ', updatedAtMs: null });
+    const att = buildUnfurlAttachment(url, { path: '/blank', body: '   \n\n   ', contentType: 'markdown', updatedAtMs: null });
     expect(att.text).toBeUndefined();
   });
+});
 
-  it('emits a minimal 🔒 restricted card for a non-public page (no body)', () => {
-    const page: ResolvedPage = { path: '/secret/notes', grant: 2, body: 'top secret contents', updatedAtMs: 1_700_000_000_000 };
-    const att = buildUnfurlAttachment(url, page);
-    expect(att.title).toContain('Restricted');
-    expect(att.text).not.toContain('top secret contents');
-    expect(att.ts).toBeUndefined();
-    // No footer/path: an opaque /<id> permalink hides the path, so the card
-    // must not reveal it anywhere (RFC-0013 §8 data-leakage guard).
-    expect(att.footer).toBeUndefined();
-    expect(JSON.stringify(att)).not.toContain('/secret/notes');
+describe('buildUnavailableAttachment', () => {
+  it('the unavailable card carries no page data', () => {
+    const url = 'https://wiki.example.com/6a1f2c3d4e5f60718293a4b5';
+    // Exact match: no `footer`, `ts` or `mrkdwn_in`, nothing but the posted URL.
+    expect(buildUnavailableAttachment(url)).toStrictEqual({
+      title: '🔒 Crowi page',
+      title_link: url,
+      text: 'This page is restricted or does not exist.',
+    });
+  });
+});
+
+describe('everyone READのPageだけexcerpt、それ以外は無いPageと同じ扱い、grant値に依存しない', () => {
+  const url = 'https://wiki.example.com/team/handbook';
+
+  /** A ctx whose Page lookup returns `doc` and whose server decision is `readable`, recording what it was asked. */
+  function resolvingCtx(doc: Record<string, unknown>, readable: boolean) {
+    const asked: string[] = [];
+    const ctx = {
+      ...stubCtx({ botToken: '', signingSecret: SIGNING_SECRET }),
+      pageAccess: {
+        isReadableByEveryone: async (pageId: string) => {
+          asked.push(pageId);
+          return readable;
+        },
+      },
+      model: () => ({ findOne: () => ({ populate: () => ({ lean: async () => doc }) }) }),
+    } as PluginContext;
+    return { ctx, asked };
+  }
+
+  const docWith = (grant: number) => ({
+    _id: { toString: () => '6a1f2c3d4e5f60718293a4b5' },
+    path: '/team/handbook',
+    grant,
+    updatedAt: null,
+    revision: { body: 'handbook contents' },
   });
 
-  it('treats GRANT_OWNER / GRANT_SPECIFIED as non-public too', () => {
-    for (const grant of [3, 4]) {
-      const att = buildUnfurlAttachment(url, { path: '/p', grant, body: 'private', updatedAtMs: null });
-      expect(att.title).toContain('Restricted');
-    }
+  it('resolvePage answers null for a page not everyone may read', async () => {
+    // A legacy PUBLIC grant does not override a policy that denies READ.
+    const { ctx, asked } = resolvingCtx(docWith(1), false);
+    await expect(resolvePage(ctx, '/team/handbook')).resolves.toBeNull();
+    expect(asked).toEqual(['6a1f2c3d4e5f60718293a4b5']);
+  });
+
+  it('builds the excerpt only for a Page the server says everyone may read, whatever its legacy grant', async () => {
+    // A legacy OWNER Page whose policy gives everyone READ is shown in full.
+    const owner = resolvingCtx(docWith(4), true);
+    const shown = await resolvePage(owner.ctx, '/team/handbook');
+    expect(owner.asked).toEqual(['6a1f2c3d4e5f60718293a4b5']);
+    expect(buildUnfurlAttachment(url, shown as ResolvedPage).text).toContain('handbook contents');
   });
 });
 
@@ -268,6 +311,66 @@ describe('extractPagePaths', () => {
     const url = 'https://wiki.example.com/%E3%83%81%E3%83%BC%E3%83%A0/notes?compare=1#x';
     const out = extractPagePaths([url], BASE_URL);
     expect(out.get(url)).toBe('/チーム/notes');
+  });
+
+  it('reads + and %20 as a space, the way the web app writes page URLs', () => {
+    const plus = `${BASE_URL}/team/my+page`;
+    const encoded = `${BASE_URL}/team/my%20page`;
+    const out = extractPagePaths([plus, encoded], BASE_URL);
+    expect(out.get(plus)).toBe('/team/my page');
+    expect(out.get(encoded)).toBe('/team/my page');
+  });
+
+  it('drops app screens and routes where no page can live, so they get no card', () => {
+    const screens = [
+      '/admin',
+      '/admin/users',
+      '/_search?q=x',
+      '/_r/5e1b2c3d4f5a6b7c8d9e0f12',
+      '/_edit/team/handbook',
+      '/-/health',
+      '/login',
+      '/logout',
+      '/me',
+      '/me/creating-pages',
+      '/register',
+      '/installer',
+      '/api/health',
+      '/activate?token=x',
+      '/confirm-email',
+      '/forgot-password',
+      '/reset-password',
+      '/invite/accept',
+      '/oauth/authorize',
+      '/oauth/device',
+      '/trash',
+      '/user',
+      '/user/',
+      '/user/alice/bookmarks',
+    ].map((path) => `${BASE_URL}${path}`);
+
+    expect([...extractPagePaths(screens, BASE_URL).keys()]).toEqual([]);
+  });
+
+  it('keeps every path a page can live at, including look-alikes of the screens', () => {
+    const paths = [
+      '/meeting',
+      '/apiary',
+      '/team/admin',
+      '/team/',
+      '/trash/team/handbook',
+      '/user/alice',
+      '/user/alice/memo',
+      '/invite/guests',
+      '/oauth/setup-guide',
+    ];
+
+    const out = extractPagePaths(
+      paths.map((path) => `${BASE_URL}${path}`),
+      BASE_URL,
+    );
+
+    expect([...out.values()]).toEqual(paths);
   });
 
   it('detects a bare ObjectId permalink', () => {
@@ -324,5 +427,139 @@ describe('handleSlackEvent — dispatcher', () => {
     });
     expect(res.status).toBe(200);
     await expect(res.json()).resolves.toEqual({ ok: true });
+  });
+});
+
+describe('handleSlackEvent — link_shared cards', () => {
+  const readableUrl = `${BASE_URL}/team/handbook`;
+  const unreadableUrl = `${BASE_URL}/secret/notes`;
+  const missingUrl = `${BASE_URL}/no/such/page`;
+  const spacedUrl = `${BASE_URL}/team/my+page`;
+
+  const docs: Record<string, { id: string; body: string }> = {
+    '/team/handbook': { id: '6a1f2c3d4e5f60718293a4b5', body: 'handbook contents' },
+    '/secret/notes': { id: '6a1f2c3d4e5f60718293a4b6', body: 'top secret contents' },
+    '/team/my page': { id: '6a1f2c3d4e5f60718293a4b7', body: 'spaced contents' },
+  };
+  const readableIds = [docs['/team/handbook'].id, docs['/team/my page'].id];
+
+  const ctx: PluginContext = {
+    ...stubCtx({ botToken: '', signingSecret: SIGNING_SECRET }),
+    pageAccess: { isReadableByEveryone: async (pageId: string) => readableIds.includes(pageId) },
+    model: () => ({
+      findOne: ({ path }: { path: string }) => ({
+        populate: () => ({
+          lean: async () => {
+            const found = docs[path];
+            return found ? { _id: { toString: () => found.id }, path, updatedAt: new Date(1_700_000_000_000), revision: { body: found.body } } : null;
+          },
+        }),
+      }),
+    }),
+  };
+
+  it('unreadable and missing pages get the same card, readable ones the rich card', async () => {
+    let posted: (args: Parameters<typeof slackClient.postUnfurls>[0]) => void = () => undefined;
+    const call = new Promise<Parameters<typeof slackClient.postUnfurls>[0]>((resolve) => {
+      posted = resolve;
+    });
+    const spy = jest.spyOn(slackClient, 'postUnfurls').mockImplementation(async (args) => posted(args));
+    try {
+      const app = new Hono();
+      app.post('/events', (c) => handleSlackEvent(c, ctx, BASE_URL));
+      const body = JSON.stringify({
+        type: 'event_callback',
+        event: { type: 'link_shared', channel: 'C1', message_ts: '1.2', links: [readableUrl, spacedUrl, unreadableUrl, missingUrl].map((url) => ({ url })) },
+      });
+      const now = Math.floor(Date.now() / 1000);
+      await app.request('/events', { method: 'POST', headers: { 'x-slack-request-timestamp': String(now), 'x-slack-signature': sign(body, now) }, body });
+
+      const { unfurls } = await call;
+      const { title_link: unreadableLink, ...unreadableCard } = unfurls[unreadableUrl];
+      const { title_link: missingLink, ...missingCard } = unfurls[missingUrl];
+      expect(unreadableLink).toBe(unreadableUrl);
+      expect(missingLink).toBe(missingUrl);
+      expect(unreadableCard).toStrictEqual(missingCard);
+      expect(unfurls[unreadableUrl]).toStrictEqual(buildUnavailableAttachment(unreadableUrl));
+      expect(unfurls[readableUrl]).toMatchObject({ title: 'handbook', footer: '/team/handbook', text: 'handbook contents', ts: '1700000000' });
+      expect(unfurls[spacedUrl]).toMatchObject({ title: 'my page', title_link: spacedUrl, footer: '/team/my page', text: 'spaced contents' });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
+describe('buildUnfurlAttachment — HTML (artifact) page', () => {
+  const url = 'https://wiki.example.com/team/report';
+  const html = (head: string, body: string) => `<!doctype html><html><head>${head}</head><body>${body}</body></html>`;
+  const page = (body: string): ResolvedPage => ({
+    path: '/team/report',
+    body,
+    contentType: 'artifact',
+    updatedAtMs: 1_700_000_000_000,
+  });
+
+  it('uses <title> as title, falling back to the path tail', () => {
+    expect(buildUnfurlAttachment(url, page(html('<title> My  Report </title>', '<p>x</p>'))).title).toBe('My Report');
+    expect(buildUnfurlAttachment(url, page(html('', '<p>x</p>'))).title).toBe('report');
+  });
+
+  it('prefers the meta description over visible text', () => {
+    const att = buildUnfurlAttachment(url, page(html('<meta name="description" content="Short summary">', '<p>Body words</p>')));
+    expect(att.text).toBe('Short summary');
+  });
+
+  it('uses visible text without CSS or tag names when there is no description', () => {
+    const att = buildUnfurlAttachment(url, page(html('<style>.a{color:red}</style>', '<h1>A</h1><p>B</p>')));
+    expect(att.text).toBe('A B');
+  });
+
+  it('escapes & < > in title and text, and does not cut an escape in half', () => {
+    const att = buildUnfurlAttachment(url, page(html('<title>a &lt; b</title>', '<p>a &lt; b &amp; c &gt; d</p>')));
+    expect(att.title).toBe('a &lt; b');
+    expect(att.text).toBe('a &lt; b &amp; c &gt; d');
+    const long = buildUnfurlAttachment(url, page(html('', `<p>${'a'.repeat(299)}&amp;bbb</p>`)));
+    expect(long.text).toBe(`${'a'.repeat(299)}&amp;…`);
+    expect(att.mrkdwn_in).toBeUndefined();
+  });
+
+  it('sets footer with HTML page marker and ts', () => {
+    const att = buildUnfurlAttachment(url, page(html('', '<p>x</p>')));
+    expect(att.footer).toBe('/team/report · HTML page');
+    expect(att.ts).toBe('1700000000');
+  });
+
+  it('degrades to a text-less card when extraction throws, never emitting raw HTML', () => {
+    const spy = jest.spyOn(htmlPreview, 'extractHtmlPreview').mockImplementation(() => {
+      throw new Error('boom');
+    });
+    try {
+      const att = buildUnfurlAttachment(url, page(html('<title>T</title>', '<p>x</p>')));
+      expect(att.title).toBe('report');
+      expect(att.text).toBeUndefined();
+      expect(att.footer).toBe('/team/report · HTML page');
+      expect(JSON.stringify(att)).not.toContain('<');
+    } finally {
+      spy.mockRestore();
+    }
+  });
+});
+
+describe('resolvePage — contentType (R-1)', () => {
+  const ctxFor = (revision: unknown) =>
+    ({
+      pageAccess: { isReadableByEveryone: async () => true },
+      model: () => ({
+        findOne: () => ({
+          populate: () => ({ lean: async () => ({ _id: { toString: () => '6a1f2c3d4e5f60718293a4b5' }, path: '/p', updatedAt: null, revision }) }),
+        }),
+      }),
+    }) as unknown as PluginContext;
+
+  it('maps only artifact to artifact', async () => {
+    expect((await resolvePage(ctxFor({ body: 'x', contentType: 'artifact' }), '/p'))?.contentType).toBe('artifact');
+    expect((await resolvePage(ctxFor({ body: 'x', contentType: 'markdown' }), '/p'))?.contentType).toBe('markdown');
+    expect((await resolvePage(ctxFor({ body: 'x' }), '/p'))?.contentType).toBe('markdown');
+    expect((await resolvePage(ctxFor(null), '/p'))?.contentType).toBe('markdown');
   });
 });

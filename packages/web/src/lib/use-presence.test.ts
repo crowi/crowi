@@ -177,25 +177,27 @@ describe('usePresence', () => {
     expect(result.current.selfUserId).toBe('me');
   });
 
-  it('reports connected status and sends a heartbeat on open and every 15s', async () => {
-    getPresenceToken.mockResolvedValue(tokenOkResponse(TOKEN_OK));
+  describe('reports connected status and sends a heartbeat on open and every 15s', () => {
+    it('D-7の接続直後1回・以後15秒ごとのheartbeat送信を既存fake timer testで維持', async () => {
+      getPresenceToken.mockResolvedValue(tokenOkResponse(TOKEN_OK));
 
-    const { result } = renderHook(() => usePresence('page-1'), { wrapper: makeWrapper() });
-    await flush();
-    expect(FakeWebSocket.instances).toHaveLength(1);
-    const ws = FakeWebSocket.instances[0];
+      const { result } = renderHook(() => usePresence('page-1'), { wrapper: makeWrapper() });
+      await flush();
+      expect(FakeWebSocket.instances).toHaveLength(1);
+      const ws = FakeWebSocket.instances[0];
 
-    act(() => {
-      ws.open();
+      act(() => {
+        ws.open();
+      });
+      expect(result.current.status).toBe('connected');
+      // One heartbeat fired immediately on open.
+      expect(ws.sent).toEqual([JSON.stringify({ type: 'heartbeat' })]);
+
+      act(() => {
+        vi.advanceTimersByTime(15_000);
+      });
+      expect(ws.sent).toHaveLength(2);
     });
-    expect(result.current.status).toBe('connected');
-    // One heartbeat fired immediately on open.
-    expect(ws.sent).toEqual([JSON.stringify({ type: 'heartbeat' })]);
-
-    act(() => {
-      vi.advanceTimersByTime(15_000);
-    });
-    expect(ws.sent).toHaveLength(2);
   });
 
   it('reports connecting -> connected -> reconnecting -> connecting -> connected across an unclean-close reconnect (feature-mobile-presence-card: a scheduled retry is "reconnecting", not terminal "error")', async () => {

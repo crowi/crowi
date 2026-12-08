@@ -212,9 +212,10 @@ follow-up RFC that wires plugin HTTP contribution onto Hono". This is it.
 - **Retries**: Slack retries on non-2xx/slow; handle idempotently (respond fast,
   do work async).
 - ⚠️ **Data-leak guard (§8)**: only unfurl content the channel should see —
-  v1 unfurls **public-grant pages** with title+excerpt and, for non-public
-  pages, a minimal "🔒 restricted page" card (no body). Full grant-aware unfurl
-  needs Slack-user→Crowi-user mapping (§7.2 open problem).
+  only a page **every signed-in user can read** gets the rich unfurl
+  (title+excerpt). Every other page, and a page that does not exist, gets the
+  same card, which does not reveal whether the page exists (RFC-0026 §6).
+  Per-viewer unfurl needs Slack-user→Crowi-user mapping (§7.2 open problem).
 
 ### §7.2 Slash commands (Phase 2)
 
@@ -328,8 +329,9 @@ card" renderer extension** in Crowi.
   via the core KeyProvider).
 - **Least-privilege scopes** in the manifest (`links:read/write`, `chat:write`;
   add `commands` only when slash ships).
-- **Unfurl data leakage** (§7.1): never unfurl restricted page bodies into a
-  channel; default to public-only rich unfurl + a locked placeholder otherwise.
+- **Unfurl data leakage** (§7.1): rich unfurl only for pages every signed-in
+  user can read; every other page and a missing page get the same card, which
+  does not reveal whether the page exists (RFC-0026 §6).
 - **Embed visibility** (§7.5): a Slack thread embedded in a wiki page is fetched
   with the shared owner bot token, so anyone who can read the page sees it.
   Embedding a *private* Slack thread leaks it to all page readers — warn at
@@ -394,8 +396,9 @@ card" renderer extension** in Crowi.
    (`/crowi search`) can run as the bot without per-user identity. → **slash
    *writes* depend on §7.4 (account linking)** — it is elevated from "future
    optional" to a Phase-2-write prerequisite.
-3. **Unfurl visibility — RESOLVED**: public pages get rich unfurl; non-public
-   pages render a **locked placeholder** (no body).
+3. **Unfurl visibility — RESOLVED**: only pages every signed-in user can read
+   get rich unfurl; every other page and a missing page get the **same card**,
+   which does not reveal whether the page exists (RFC-0026 §6).
 4. **Slack SDK — RESOLVED: use `@slack/web-api`**. It handles 429 rate-limit
    retries, `conversations.replies` pagination, and typed methods that a thin
    `fetch` would have to reimplement. The only costs (bundle weight, ESM/CJS —

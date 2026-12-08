@@ -5,6 +5,7 @@ import { type ConfigRow, restoreCrowiConfig, snapshotCrowiConfig } from 'src/tes
 import { app, crowi, Fixture } from 'src/test/setup';
 import { createTestUser } from 'src/test/test-helpers';
 import { createJwtUtil } from 'src/util/jwt';
+import { creationFor } from 'src/test/page-write-helpers';
 import request from 'supertest';
 
 /**
@@ -71,7 +72,7 @@ describe('Routes /api/user (Hono)', () => {
 
     // Create a single public page owned by the target user so the
     // counts / lists are non-empty.
-    await Page().createPage(`/user/${TARGET_USERNAME}/notes`, 'hello world', targetUser, {});
+    await Page().createPage(`/user/${TARGET_USERNAME}/notes`, 'hello world', targetUser, { creation: creationFor(targetUser) });
 
     // Create one bookmark owned by the target user (any page is fine).
     await Bookmark().add(await Page().findOne({ path: `/user/${TARGET_USERNAME}/notes` }), targetUser);
@@ -135,7 +136,7 @@ describe('Routes /api/user (Hono)', () => {
       // A 2nd page owned by target, appearing in recentPages but NEVER
       // bookmarked — recentPages has 2 entries, recentBookmarks has 1, so
       // an index-based zip would misalign immediately.
-      const secondPage = await Page().createPage(`/user/${TARGET_USERNAME}/second`, 'second page', targetUser, {});
+      const secondPage = await Page().createPage(`/user/${TARGET_USERNAME}/second`, 'second page', targetUser, { creation: creationFor(targetUser) });
       await Like.add(notesPage._id, targetUser._id);
       try {
         const res = await request(app).get(`/api/user/${TARGET_USERNAME}`).set('Authorization', `Bearer ${viewerToken}`);
@@ -816,6 +817,105 @@ describe('Routes /api/user (Hono)', () => {
     });
   });
 
+  describe('read surfaces of a profile (RFC-0026 B-2 / L-2)', () => {
+    const pages = () => Page().collection;
+    const bookmarks = () => Bookmark().collection;
+    const PREFIX = `/user/${TARGET_USERNAME}/rs-`;
+    let n = 0;
+    const raw = async (fields: Record<string, unknown>) => {
+      n += 1;
+      const _id = new Types.ObjectId();
+      await pages().insertOne({
+        _id,
+        path: `${PREFIX}${n}`,
+        status: 'published',
+        grant: 1,
+        creator: targetUser._id,
+        redirectTo: null,
+        createdAt: new Date(Date.UTC(2031, 0, 1) + n * 1000),
+        ...fields,
+      });
+      return { _id, path: `${PREFIX}${n}` };
+    };
+    const bookmark = (pageId: Types.ObjectId) =>
+      bookmarks().insertOne({ page: pageId, user: targetUser._id, createdAt: new Date(Date.UTC(2031, 0, 1) + n * 1000) });
+    const get = (suffix: string, query: Record<string, number> = {}) =>
+      request(app).get(`/api/user/${TARGET_USERNAME}${suffix}`).query(query).set('Authorization', `Bearer ${viewerToken}`);
+
+    afterEach(async () => {
+      await pages().deleteMany({ path: { $regex: `^${PREFIX}` } });
+      await bookmarks().deleteMany({ user: targetUser._id, page: { $nin: [(await Page().findOne({ path: `/user/${TARGET_USERNAME}/notes` }))?._id] } });
+    });
+
+    describe('lists and counts the same created pages: a marked, mid-move or malformed Page is in neither', () => {
+      it('R-1 のcurrentUser、プロフィール・created pagesのfind/count', async () => {
+        const before = await get('/pages', { limit: 50, offset: 0 });
+        await raw({ accessPolicyTransition: { operationId: new Types.ObjectId(), kind: 'k', fence: 'f', sourceDigestInputs: {} } });
+        await raw({ status: 'renaming' });
+        await raw({ status: 'archived' });
+        await raw({ grant: '1' });
+        const visible = await raw({});
+        const after = await get('/pages', { limit: 50, offset: 0 });
+        expect(after.body.total).toBe(before.body.total + 1);
+        expect(after.body.pages.map((p: { path: string }) => p.path)).toContain(visible.path);
+        expect(after.body.pages).toHaveLength(after.body.total);
+
+        const profile = await get('');
+        expect(profile.body.createdPagesCount).toBe(after.body.total);
+      });
+    });
+
+    const bookmarkedPaths = async () => {
+      const profile = await get('');
+      const listed = await get('/bookmarks', { limit: 50, offset: 0 });
+      return {
+        recent: profile.body.recentBookmarks.map((b: { page: { path: string } }) => b.page.path),
+        listed: listed.body.bookmarks.map((b: { page: { path: string } }) => b.page.path),
+      };
+    };
+
+    describe('shows a readable bookmarked Page on both the profile and the bookmark list', () => {
+      it('B-2 のプロフィールとユーザーbookmark一覧', async () => {
+        const shown = await raw({});
+        await bookmark(shown._id);
+
+        const { recent, listed } = await bookmarkedPaths();
+        expect(recent).toContain(shown.path);
+        expect(listed).toContain(shown.path);
+      });
+    });
+
+    describe('never shows a bookmarked redirect stub on the profile or in the bookmark list', () => {
+      it('D-4(9) のプロフィールrecentBookmarks・ユーザーbookmark一覧のstub除外', async () => {
+        const stub = await raw({ redirectTo: '/somewhere' });
+        await bookmark(stub._id);
+        const shown = await raw({});
+        await bookmark(shown._id);
+
+        const { recent, listed } = await bookmarkedPaths();
+        expect(recent).toContain(shown.path);
+        expect(recent).not.toContain(stub.path);
+        expect(listed).toContain(shown.path);
+        expect(listed).not.toContain(stub.path);
+      });
+    });
+
+    describe('never shows a bookmarked foreign draft on the profile or in the bookmark list', () => {
+      it('D-4(10) のプロフィール・ユーザーbookmark一覧のforeign draft除外', async () => {
+        const foreignDraft = await raw({ status: 'draft' });
+        await bookmark(foreignDraft._id);
+        const shown = await raw({});
+        await bookmark(shown._id);
+
+        const { recent, listed } = await bookmarkedPaths();
+        expect(recent).toContain(shown.path);
+        expect(recent).not.toContain(foreignDraft.path);
+        expect(listed).toContain(shown.path);
+        expect(listed).not.toContain(foreignDraft.path);
+      });
+    });
+  });
+
   describe('GET /users (member directory)', () => {
     const SUSPENDED_EMAIL = 'user-suspended@example.com';
     const SUSPENDED_USERNAME = 'user-suspended';
@@ -872,5 +972,75 @@ describe('Routes /api/user (Hono)', () => {
       expect(res.status).toBe(401);
       expect(res.body.error.code).toBe('AUTHENTICATION_REQUIRED');
     });
+  });
+});
+
+describe('OWNERのままpolicyをeveryone READに変えたPageが第三者のprofile recentPages/createdPagesCountとuser pages data/totalに含まれる、PUBLICのままmodel READ拒否なら除外、本人/第三者・draft/stubとlegacy/compareの回帰', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const fixtures = require('src/test/authorization-fixtures') as typeof import('src/test/authorization-fixtures');
+  const hierarchy = require('src/test/hierarchy-fixtures') as typeof import('src/test/hierarchy-fixtures');
+  const cutover = require('src/test/cutover-fixtures') as typeof import('src/test/cutover-fixtures');
+  const reconcile = require('src/service/page-access/cutover-reconcile') as typeof import('src/service/page-access/cutover-reconcile');
+  const evaluator = require('src/service/page-authorization-evaluator') as typeof import('src/service/page-authorization-evaluator');
+  const policies = require('src/models/page-access-policy') as typeof import('src/models/page-access-policy');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  const OWNER_NAME = 'ac12-list-owner';
+  const THIRD_NAME = 'ac12-list-third';
+  let owner: { user: UserDocument; accessToken: string };
+  let third: { user: UserDocument; accessToken: string };
+  const ids: Record<'ownerShared' | 'publicHidden' | 'draft' | 'stub', Types.ObjectId> = {} as never;
+
+  beforeAll(async () => {
+    owner = await seedActiveUser({ name: 'Ac12 Owner', username: OWNER_NAME, email: 'ac12-owner@example.com', password: 'Password!1' });
+    third = await seedActiveUser({ name: 'Ac12 Third', username: THIRD_NAME, email: 'ac12-third@example.com', password: 'Password!1' });
+    const everyone = new Types.ObjectId(await reconcile.readEveryoneHex(crowi));
+    const root = await policies.readPolicyByScope(crowi, { kind: 'root' });
+    const base = `/user/${OWNER_NAME}/ac12-${hierarchy.randomTag()}`;
+    const anchored = async (path: string, grant: number, bindings: ReturnType<typeof fixtures.binding>[]) => {
+      const page = await hierarchy.readyPage(path, owner.user, { grant });
+      const head = await fixtures.publishPolicy(crowi, bindings, { kind: 'page', anchorPageId: page._id });
+      await fixtures.collectionOf('pages').updateOne({ _id: page._id }, { $set: { effectiveAccessPolicyId: head._id, authorizationPath: path } });
+      return page._id;
+    };
+    // Owner-only in legacy, readable by everyone under its policy.
+    ids.ownerShared = await anchored(`${base}/shared`, 4, [fixtures.binding('role', everyone, 'read'), fixtures.binding('user', owner.user._id, 'manage')]);
+    // Public in legacy, readable by its owner only under its policy.
+    ids.publicHidden = await anchored(`${base}/public-hidden`, 1, [fixtures.binding('user', owner.user._id, 'manage')]);
+    ids.draft = (await hierarchy.readyPage(`${base}/draft`, owner.user, { head: root, grant: 1, status: 'draft' }))._id;
+    ids.stub = await hierarchy.rawStub(`${base}/stub`, `${base}/shared`, { head: root, creator: owner.user._id });
+  });
+
+  afterAll(async () => {
+    evaluator.setRequestAuthorityForTests(crowi, null);
+    await fixtures.collectionOf('pages').deleteMany({ creator: { $in: [owner.user._id, third.user._id] } });
+    await fixtures.resetNonRootPolicies();
+    await crowi.model('User').deleteMany({ username: { $in: [OWNER_NAME, THIRD_NAME] } });
+  });
+
+  const listed = async (token: string) => {
+    const profile = await request(app).get(`/api/user/${OWNER_NAME}`).set('Authorization', `Bearer ${token}`);
+    const pages = await request(app).get(`/api/user/${OWNER_NAME}/pages`).query({ limit: 50, offset: 0 }).set('Authorization', `Bearer ${token}`);
+    expect([profile.status, pages.status, profile.body.error ?? pages.body.error ?? null]).toEqual([200, 200, null]);
+    const recent = new Set((profile.body.recentPages as { _id: string }[]).map((p) => p._id));
+    const data = new Set((pages.body.pages as { _id: string }[]).map((p) => p._id));
+    expect(profile.body.createdPagesCount).toBe(pages.body.total);
+    expect(pages.body.total).toBe(data.size);
+    const pick = (set: Set<string>) => Object.fromEntries(Object.entries(ids).map(([name, id]) => [name, set.has(String(id))]));
+    return { recent: pick(recent), data: pick(data) };
+  };
+
+  it('follows the model READ of each Page for a third party and the owner, and keeps the legacy grant rule in legacy and compare', async () => {
+    evaluator.setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+    const modelThird = await listed(third.accessToken);
+    expect(modelThird.data).toEqual({ ownerShared: true, publicHidden: false, draft: false, stub: false });
+    expect(modelThird.recent).toEqual(modelThird.data);
+    const modelOwner = await listed(owner.accessToken);
+    expect(modelOwner.data).toEqual({ ownerShared: true, publicHidden: true, draft: true, stub: false });
+    evaluator.setRequestAuthorityForTests(crowi, null);
+
+    for (const mode of ['legacy', 'compare'] as const) {
+      const legacyThird = await cutover.withCutoverSnapshot(crowi, { mode }, () => listed(third.accessToken));
+      expect({ mode, data: legacyThird.data }).toEqual({ mode, data: { ownerShared: false, publicHidden: true, draft: false, stub: false } });
+    }
   });
 });

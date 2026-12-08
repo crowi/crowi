@@ -23,15 +23,9 @@ searchable out of the box, with MongoDB as the only required infrastructure.
 - **No index maintenance.** `index()` and `remove()` (called from the
   page-saved hook) are no-ops; there is nothing to keep in sync because the
   page body already lives in `Page` / `Revision`. `rebuild()` is omitted.
-- **Two-pass query.** Path/title hits (the page title is its path) are
-  found first, then body hits are resolved via a single bulk
-  `Revision.find({ revision: { $in }, body: regex })` over the
-  viewer-visible candidate pages (capped at `CANDIDATE_CAP = 5000` to bound
-  the scan). Path hits rank ahead of body-only hits.
-- **Grant-aware.** Results respect page visibility: anonymous viewers see
-  public pages only, admins see everything, and other viewers see public
-  pages plus pages they created or that are shared with them. Drafts,
-  deleted pages and redirects are always excluded.
+- **Two-pass query.** Path/title hits (the page title is its path) come first, then body hits: the remaining pages' current revisions are matched with one bulk `Revision.find` per batch. Both passes read every matching page in `_id`-ordered batches of `SEARCH_BATCH_SIZE = 5000`, so the total is the exact number of matches rather than a capped count, while only one batch plus the requested page of hits is held in memory. A large wiki pays for that with a scan proportional to its size on every search.
+- **Authorization.** Results follow the same rules for every user, administrators included: anonymous viewers see public pages only; other viewers see public pages plus pages they created or that are shared with them, or — once the page permission model decides access — pages whose effective access policy they may read. Drafts, deleted, wip / deprecated pages, redirects and pages in the middle of an access change are always excluded. The total counts exactly the pages that pass this filter.
+- **Totals and broken data.** Missing read evidence can overcount totals even with live queries; an administrator must repair the Page or authorization data. A page whose stored access fields were broken by a direct database edit or an import can still match the filter; the API hides it from the results and subtracts it on the page it appears on, but not elsewhere.
 - **Snippets.** Best-effort substring around the first match, with the
   match wrapped in `<mark>`. Not HTML-escaped — the web client sanitises
   before render.

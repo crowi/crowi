@@ -22,10 +22,11 @@ import type { CrowiPlugin } from '@crowi/plugin-api';
 
 import { createMongoSearchDriver } from './driver';
 
-export { createMongoSearchDriver, buildSnippet, CANDIDATE_CAP } from './driver';
+export { createMongoSearchDriver, buildSnippet, SEARCH_BATCH_SIZE } from './driver';
 export {
   buildPageFilter,
   grantFilter,
+  authorizationFilter,
   typeFilter,
   pathPrefixFilter,
   keywordRegex,

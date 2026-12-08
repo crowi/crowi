@@ -180,7 +180,7 @@ export const userUniquePrepare = defineMigration({
           mergeGroups.push(await chooseSurvivor(ctx.db, group.ids));
         }
         ctx.progress.setTotal(mergeGroups.length);
-        const result = await mergeUserGroups(ctx.db, mergeGroups, { dryRun: ctx.dryRun, logger: ctx.logger });
+        const result = await mergeUserGroups(ctx.crowi, ctx.db, mergeGroups, { dryRun: ctx.dryRun, logger: ctx.logger });
         if (!ctx.dryRun && result.usersRemoved > 0) {
           ctx.logger.info(`user-unique-prepare: merged ${result.usersRemoved} duplicate-username user(s) across ${result.groupsMerged} group(s)`);
         }
@@ -200,7 +200,7 @@ export const userUniquePrepare = defineMigration({
           mergeGroups.push(await chooseSurvivor(ctx.db, group.ids));
         }
         ctx.progress.setTotal(mergeGroups.length);
-        const result = await mergeUserGroups(ctx.db, mergeGroups, { dryRun: ctx.dryRun, logger: ctx.logger });
+        const result = await mergeUserGroups(ctx.crowi, ctx.db, mergeGroups, { dryRun: ctx.dryRun, logger: ctx.logger });
         if (!ctx.dryRun && result.usersRemoved > 0) {
           ctx.logger.info(`user-unique-prepare: merged ${result.usersRemoved} duplicate-email user(s) across ${result.groupsMerged} group(s)`);
         }

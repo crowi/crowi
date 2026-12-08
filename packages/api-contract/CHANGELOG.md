@@ -1,5 +1,46 @@
 # @crowi/api-contract
 
+## 2.0.0-alpha.33
+
+### Major Changes
+
+- 2b90b6c: API, CLI and MCP clients can see and work with the new page permissions. New routes under `/pages/{pageId}/access/*`, `/admin/roles`, `/admin/access/*`, `/me/roles` and `/access/me` serve the page Access panel, Role administration and your own Roles, and `GET /app/info` reports `authorityMode`. Page reads (`GET /pages`, `GET /pages/list`, `GET /pages/children`, `GET /search`) carry `access` for each page with your account's level, the level your credential's scopes reach and six operations (read, comment, edit, revert, attachments, policy change), or `null` when it is unknown; the MCP read tools and `crowi get --json` carry the same field. `GET /access/me`, `crowi access me` and the `crowi_get_my_access` MCP tool list your Roles, your level at the wiki default and the readable pages whose own policy names you, and `crowi whoami` and the `crowi_whoami` MCP tool report the credential the server saw.
+  
+  Updating a page or restoring a revision you can read but not edit answers `403 PAGE_NOT_GRANTED` with `details.requiredLevel: "edit"`, a missing scope answers `403 INSUFFICIENT_SCOPE`, and the CLI and MCP tools show the required level. AI agents change permissions by proposal: `crowi access plan|apply|status|restore-plan`, `crowi roles plan` and matching MCP tools store a change that a person approves on the Web, using the new explicit scopes `page-access:propose`, `roles:read` and `roles:propose`, which existing tokens and the `read` / `write` umbrellas do not include, so log in again with every scope you need (MCP needs a new personal access token).
+  
+  Moves, trash, restore and permanent delete gain preview routes (`/pages/move-preview`, `/pages/trash-preview`, `/pages/restore-preview`), optional `previewToken`, `strategy` and confirmation fields, `Idempotency-Key`, a `202 pending` answer and new 409 codes; `crowi mv` / `crowi rm` and the MCP tools take the same options. Page creation may answer `202 pending` and is resumed or cancelled by id (`crowi create --resume` / `--cancel`).
+  
+  Breaking: `PUT /pages` no longer accepts `grant`, and create and update bodies reject unknown fields; `crowi update` / `crowi edit` and the MCP update tool send the body only. A token can no longer change a page policy, set a password or change an email. Under the new permissions `PUT /pages/grant` and a creation with a non-public grant answer `409 AUTHORIZATION_FROZEN`. Stop every API replica and start them on the same build when upgrading.
+- 2b90b6c: Pages now have role-based permissions with hierarchical inheritance (RFC-0026). There are four levels, read, comment, edit and manage, given to Roles and users on a page's access policy; a user entry overrides that user's Roles, including with "none", and anyone with the link can be given read, comment or edit. A page without its own policy follows the nearest page above it that has one, and otherwise the wiki-wide default, which always includes everyone and is edited on the admin Access page; the top page `/` always follows that default. A wiki installed on an empty database starts under these permissions with everyone at manage, so it stays as open as before. Administrators get no implicit access to page content.
+  
+  Every page and portal has an Access panel, opened from the page header or the editor's settings drawer. Anyone who can read the page sees their own level, where the settings come from and who has which level; a manager adds Role and user entries chosen by name, gives link access, and goes back to inheriting, and a save that would leave nobody, or no longer the person saving, able to manage the page asks for confirmation first. On a portal the panel lists the pages below that follow it. Readers and commenters no longer see Edit, and Rename, Make this a portal and Delete are greyed out without manage, and opening the editor of a page you cannot edit returns to the page view with a notice. A page's history shows each access change with the levels before and after, including changes caused elsewhere by a parent's policy, a move, trash, restore or a repair. The page header chip changes the legacy visibility on a wiki that has not switched yet.
+  
+  Every place that shows a page decides who may read it the same way: the page view, lists and counts, the sidebar tree, autocomplete, backlinks, bookmarks, recently viewed pages, history, attachments, presence and search. Opening a page you cannot read answers 403 `PAGE_NOT_GRANTED` and the web app says so. Notifications go only to people who can read the page, for watchers and mentions alike, so nothing reaches notifier plugins on behalf of anyone else. Realtime editing re-checks open connections on every permission or lifecycle change and every 15 seconds, closes a connection that loses access, and keeps the unsaved text for the user to copy, download or discard. Moves, trash and restore can be previewed and ask which policy a page should follow when it crosses into a different scope. Page bodies are rendered through a closed HTML policy inside an isolated box, so someone who can edit a page cannot run code, submit forms or imitate the page's controls through its content. Raw HTML forms, buttons, inputs, scripts, `<style>` blocks, iframes and other active embeds no longer render, positioning, z-index, transforms, `url()` and custom properties are dropped from inline styles, and inline SVG is shown as an image, so links inside SVG or PlantUML diagrams are no longer clickable; stored Markdown is not changed.
+  
+  Administrators manage Roles and their members on the new Roles page, and on the Access page edit the wiki-wide default, read the audit trail, and see what is broken or stuck in the permission state, including pending page creations. An existing wiki keeps its legacy visibility until its operator switches it: `crowi-admin migrate apply --id <id>` enables three protection stages and runs the cutover migrations while every API replica is stopped, `crowi-admin access` finishes, cancels or rolls back the cutover, and `crowi-admin access-repair` repairs broken permission state. Search index writes are queued per page and a failed write is held rather than retried; `crowi-admin rebuild search-work` lists held work and retries or repairs it.
+  
+  Upgrading: stop every API and web server, start them on the same release, and ask users to reload open tabs (a tab on the previous web build is not protected, and collaborative editing tokens from earlier versions are refused). To roll back, do it before enabling the new permissions, and never roll back only the web app after enabling them. Before the cutover, make `/` public (the migrations stop with `top-page-not-public:<page id>` otherwise) and rebuild search, since the cutover records a reconciliation taken after a full rebuild. On a fresh install, restore any legacy data before the first start: a deployment started on an empty database refuses to start with `cutover-unmigrated-data` once it finds a page without a policy. Startup now stops with a controlled error when an index Crowi declares already exists with different options (see the operations guide "Repairing the authorization indexes"). Permission changes reach other replicas over the Redis channel `crowi:authorization:invalidate:v1`; when `REDIS_URL` is set but Redis is not ready at boot, the API still starts and answers permission changes with 202 `AUTHORIZATION_INVALIDATION_PENDING` until Redis is restored and the API restarted.
+
+## 2.0.0-alpha.32
+
+### Minor Changes
+
+- 7694ae3: MCP clients can now attach files to a page: `crowi_begin_attachment_upload` issues a 10-minute upload URL, the client PUTs the raw bytes to it, and the response carries a Markdown snippet for `crowi_update_page`. Also raises the web proxy's request-body limit so large uploads through the Next rewrite are no longer truncated.
+
+## 2.0.0-alpha.31
+
+No changes in this release.
+
+## 2.0.0-alpha.30
+
+### Patch Changes
+
+- d810545: Updated hono to 4.13.18, which fixes vulnerabilities reported in hono: the default router could skip wildcard middleware for some route sets and for paths containing an encoded line terminator, `mount()` could forward a path that bypassed middleware scoped inside the mount prefix, `validator('form')` skipped validation for some `multipart/form-data` requests, `csrf()` did not check hyperlink-auditing requests, and the `css` helper did not escape a closing tag split across an interpolated value. Crowi uses the default router, so the first applied; it does not use `mount()`, the form validator, `csrf()` or the `css` helper, so the others were not reached.
+
+## 2.0.0-alpha.29
+
+No changes in this release.
+
 ## 2.0.0-alpha.28
 
 No changes in this release.

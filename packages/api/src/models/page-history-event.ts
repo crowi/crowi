@@ -1,7 +1,9 @@
-import type { PageHistoryPayloadByKind } from '@crowi/api-contract';
+import { PAGE_ACCESS_FOLLOW_CAUSES, type PageHistoryPayloadByKind } from '@crowi/api-contract';
 import { Document, Model, model, Schema, Types } from 'mongoose';
 
 import Crowi from 'src/crowi';
+import { type CanonicalPageAccessBinding, isLowercaseObjectIdHex, principalKeyOf } from './page-access-canonical';
+import { toStoredBinding } from './page-access-grant';
 // From the leaf module, NOT `./page` — importing `GRANTS` from `page.ts`
 // would form a page.ts <-> page-history-event.ts cycle (page.ts's
 // `pendingHistoryEntry` mirror imports types from this file). See
@@ -9,8 +11,31 @@ import Crowi from 'src/crowi';
 // under `tsx` (a TDZ `ReferenceError`, reproduced via
 // `rebuild-attachment-display-derivatives-sigint-harness.ts`).
 import { GRANTS } from './page-grants';
+import { PAGE_PERMISSION_LEVELS } from './page-permission-level';
 
-export type { PageHistoryPayloadByKind } from '@crowi/api-contract';
+/**
+ * The bindings in effect on one side of a stored `access_policy_changed` entry, and where they came from: the Page's
+ * own policy, the root policy, or an ancestor anchor named by id. Stored only: a reader sees the ancestor by a path it
+ * may read, never by this id.
+ */
+export type PageAccessHistorySide =
+  | { source: 'own'; bindings: CanonicalPageAccessBinding[] }
+  | { source: 'root'; bindings: CanonicalPageAccessBinding[] }
+  | { source: 'ancestor'; ancestorPageId: string; bindings: CanonicalPageAccessBinding[] };
+
+/**
+ * Each kind's payload as it is stored. `access_policy_changed` also records the bindings in effect before and after,
+ * together or not at all: an entry written before they were recorded, or whose predecessor snapshot could not be
+ * read, has neither. The reader turns them into the row's `accessPolicyChange`. A `follow` entry also records the
+ * Page whose operation caused it, by id, when there is one; the reader turns that into the row's `accessPolicyTrigger`.
+ */
+export type StoredPageHistoryPayloadByKind = Omit<PageHistoryPayloadByKind, 'access_policy_changed'> & {
+  access_policy_changed:
+    | (Extract<PageHistoryPayloadByKind['access_policy_changed'], { action: 'install' | 'replace' | 'remove' }> & StoredAccessPolicySides)
+    | (Extract<PageHistoryPayloadByKind['access_policy_changed'], { action: 'follow' }> & StoredAccessPolicySides & { causePageId?: string });
+};
+
+type StoredAccessPolicySides = { before?: PageAccessHistorySide; after?: PageAccessHistorySide };
 
 /**
  * RFC-0021 §5.1/§5.2/§5.6 — Phase 1 (`feature-page-history-phase1-model`).
@@ -30,7 +55,15 @@ export type { PageHistoryPayloadByKind } from '@crowi/api-contract';
  * `service/page-history/materialize.ts` (idempotent upsert-by-`_id` from a
  * Page outbox entry) and its tests.
  */
-export const PAGE_HISTORY_EVENT_KINDS = ['page_created', 'page_renamed', 'visibility_changed', 'page_trashed', 'page_restored', 'draft_published'] as const;
+export const PAGE_HISTORY_EVENT_KINDS = [
+  'page_created',
+  'page_renamed',
+  'visibility_changed',
+  'page_trashed',
+  'page_restored',
+  'draft_published',
+  'access_policy_changed',
+] as const;
 export type PageHistoryEventKind = (typeof PAGE_HISTORY_EVENT_KINDS)[number];
 
 export const PAGE_HISTORY_EVENT_SOURCES = ['web', 'oauth', 'pat', 'collab', 'system'] as const;
@@ -53,20 +86,61 @@ const PAYLOAD_FIELDS_BY_KIND: Record<PageHistoryEventKind, readonly string[]> = 
   page_trashed: ['fromPath', 'toPath'],
   page_restored: ['fromPath', 'toPath'],
   draft_published: ['fromStatus', 'toStatus'],
+  access_policy_changed: ['action', 'operationId'],
 };
 
+/**
+ * Fields a kind may carry but need not: `access_policy_changed` records its before/after bindings, and entries
+ * written before those were recorded (or whose predecessor snapshot could not be read) have neither. `cause` and
+ * `causePageId` belong to a `follow` entry alone, which the kind's own check below enforces.
+ */
+const OPTIONAL_PAYLOAD_FIELDS_BY_KIND: Partial<Record<PageHistoryEventKind, readonly string[]>> = {
+  access_policy_changed: ['before', 'after', 'cause', 'causePageId'],
+};
+
+const allowedFieldsOf = (kind: PageHistoryEventKind): readonly string[] => [...PAYLOAD_FIELDS_BY_KIND[kind], ...(OPTIONAL_PAYLOAD_FIELDS_BY_KIND[kind] ?? [])];
+
 /** Every field name that appears in ANY kind's payload — the superset the nested `payload` schema declares. */
-const ALL_PAYLOAD_FIELDS = Array.from(new Set(Object.values(PAYLOAD_FIELDS_BY_KIND).flat()));
+const ALL_PAYLOAD_FIELDS = Array.from(new Set([...Object.values(PAYLOAD_FIELDS_BY_KIND).flat(), ...Object.values(OPTIONAL_PAYLOAD_FIELDS_BY_KIND).flat()]));
 
 const isRecord = (value: unknown): value is Record<string, unknown> => value != null && typeof value === 'object' && !Array.isArray(value);
+
+/** A policy holds at most 256 bindings (`MAX_BINDINGS_PER_POLICY`). */
+const MAX_HISTORY_BINDINGS = 256;
+const BINDING_KEYS = ['principalType', 'principalId', 'level'];
+
+/**
+ * A binding as a policy stores it, and nothing else. Stricter than a grant row: every producer refuses the link holder
+ * at `manage`, so an entry recording one is not a change any producer made.
+ */
+const isHistoryBinding = (value: unknown): boolean => {
+  if (!isRecord(value) || !Object.keys(value).every((key) => BINDING_KEYS.includes(key))) return false;
+  const binding = toStoredBinding(value);
+  return binding !== null && !(binding.principalType === 'linkClaimant' && binding.level === 'manage');
+};
+
+function isHistorySide(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  if (Object.keys(value).some((key) => key !== 'source' && key !== 'ancestorPageId' && key !== 'bindings')) return false;
+  if (value.source === 'ancestor') {
+    if (!isLowercaseObjectIdHex(value.ancestorPageId)) return false;
+  } else if (value.source !== 'own' && value.source !== 'root') {
+    return false;
+  } else if (value.ancestorPageId !== undefined && value.ancestorPageId !== null) {
+    return false;
+  }
+  if (!Array.isArray(value.bindings) || value.bindings.length > MAX_HISTORY_BINDINGS || !value.bindings.every(isHistoryBinding)) return false;
+  const keys = value.bindings.map(principalKeyOf);
+  return new Set(keys).size === keys.length;
+}
 
 /** Shared, side-effect-free payload validation for durable writes and pending read projection. */
 const invalidPayloadField = (kind: PageHistoryEventKind, payload: unknown): string | null => {
   if (!isRecord(payload)) return 'payload';
-  const allowed = PAYLOAD_FIELDS_BY_KIND[kind];
+  const allowed = allowedFieldsOf(kind);
   const forbidden = Object.keys(payload).find((field) => !allowed.includes(field));
   if (forbidden != null) return forbidden;
-  const missing = allowed.find((field) => payload[field] === undefined || payload[field] === null);
+  const missing = PAYLOAD_FIELDS_BY_KIND[kind].find((field) => payload[field] === undefined || payload[field] === null);
   if (missing != null) return missing;
 
   switch (kind) {
@@ -89,10 +163,34 @@ const invalidPayloadField = (kind: PageHistoryEventKind, payload: unknown): stri
     case 'draft_published':
       if (payload.fromStatus !== 'draft') return 'fromStatus';
       return payload.toStatus === 'published' ? null : 'toStatus';
+    case 'access_policy_changed':
+      if (payload.action !== 'install' && payload.action !== 'replace' && payload.action !== 'remove' && payload.action !== 'follow') return 'action';
+      if (!isLowercaseObjectIdHex(payload.operationId)) return 'operationId';
+      {
+        const hasCause = payload.cause !== undefined && payload.cause !== null;
+        const hasCausePage = payload.causePageId !== undefined && payload.causePageId !== null;
+        if (payload.action === 'follow') {
+          if (!(PAGE_ACCESS_FOLLOW_CAUSES as readonly unknown[]).includes(payload.cause)) return 'cause';
+          // A repair names no Page: it was not caused by an operation on one.
+          if (payload.cause === 'recovery' ? hasCausePage : hasCausePage && !isLowercaseObjectIdHex(payload.causePageId)) return 'causePageId';
+        } else {
+          if (hasCause) return 'cause';
+          if (hasCausePage) return 'causePageId';
+        }
+      }
+      {
+        const hasBefore = payload.before !== undefined && payload.before !== null;
+        const hasAfter = payload.after !== undefined && payload.after !== null;
+        // One side alone would read as a change from (or to) nothing.
+        if (hasBefore !== hasAfter) return hasBefore ? 'after' : 'before';
+        if (hasBefore && !isHistorySide(payload.before)) return 'before';
+        if (hasAfter && !isHistorySide(payload.after)) return 'after';
+      }
+      return null;
   }
 };
 
-export function isValidPageHistoryEventPayload(kind: PageHistoryEventKind, payload: unknown): payload is PageHistoryPayloadByKind[PageHistoryEventKind] {
+export function isValidPageHistoryEventPayload(kind: PageHistoryEventKind, payload: unknown): payload is StoredPageHistoryPayloadByKind[PageHistoryEventKind] {
   return invalidPayloadField(kind, payload) === null;
 }
 
@@ -105,12 +203,30 @@ export interface PageHistoryEventDocument extends Document {
   occurredAt: Date;
   operationId: string;
   source: PageHistoryEventSource;
-  payload: PageHistoryPayloadByKind[PageHistoryEventKind];
+  payload: StoredPageHistoryPayloadByKind[PageHistoryEventKind];
 }
 
 // biome-ignore lint/suspicious/noEmptyInterface: Phase 1 adds no statics — materialize.ts talks to the base Model directly.
 // eslint-disable-next-line @typescript-eslint/no-empty-object-type
 export interface PageHistoryEventModel extends Model<PageHistoryEventDocument> {}
+
+const historyBindingSchema = new Schema(
+  {
+    principalType: { type: String, enum: ['role', 'user', 'linkClaimant'] },
+    principalId: { type: String },
+    level: { type: String, enum: PAGE_PERMISSION_LEVELS },
+  },
+  { _id: false, strict: 'throw' },
+);
+
+const historySideSchema = new Schema(
+  {
+    source: { type: String, enum: ['own', 'root', 'ancestor'] },
+    ancestorPageId: { type: String },
+    bindings: { type: [historyBindingSchema], default: undefined },
+  },
+  { _id: false, strict: 'throw' },
+);
 
 /**
  * The nested `payload` schema. A superset of every kind's fields, all
@@ -152,6 +268,12 @@ export const pageHistoryEventPayloadSchema = new Schema(
     toGrant: { type: Number, enum: GRANTS },
     fromStatus: { type: String, enum: ['draft'] },
     toStatus: { type: String, enum: ['published'] },
+    action: { type: String, enum: ['install', 'replace', 'remove', 'follow'] },
+    operationId: { type: String },
+    cause: { type: String, enum: PAGE_ACCESS_FOLLOW_CAUSES },
+    causePageId: { type: String },
+    before: { type: historySideSchema, default: undefined },
+    after: { type: historySideSchema, default: undefined },
   },
   { _id: false, strict: 'throw' },
 );
@@ -185,8 +307,8 @@ pageHistoryEventSchema.index({ page: 1, operationId: 1, kind: 1 }, { unique: tru
  * hook is what actually makes each kind's payload shape effective.
  */
 pageHistoryEventSchema.pre('validate', function () {
-  const allowed = PAYLOAD_FIELDS_BY_KIND[this.kind as PageHistoryEventKind];
-  if (allowed == null) {
+  const required = PAYLOAD_FIELDS_BY_KIND[this.kind as PageHistoryEventKind];
+  if (required == null) {
     // `kind`'s own `enum` validator already rejects an unknown kind — this
     // is defense in depth only, never the primary guard.
     return;
@@ -200,13 +322,14 @@ pageHistoryEventSchema.pre('validate', function () {
     this.invalidate(`payload.${invalidField}`, `payload.${invalidField} is not valid for kind "${this.kind}"`);
   }
 
+  const allowed = allowedFieldsOf(this.kind);
   for (const field of ALL_PAYLOAD_FIELDS) {
     const hasValue = payloadObj[field] !== undefined && payloadObj[field] !== null;
     if (!allowed.includes(field) && hasValue) {
       this.invalidate(`payload.${field}`, `payload.${field} is not a valid field for kind "${this.kind}"`);
     }
   }
-  for (const field of allowed) {
+  for (const field of required) {
     if (payloadObj[field] === undefined || payloadObj[field] === null) {
       this.invalidate(`payload.${field}`, `payload.${field} is required for kind "${this.kind}"`);
     }

@@ -1,6 +1,7 @@
 import type { Notification } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import { formatDistanceToNow } from './date-utils';
+import { isRedactedNotificationTarget } from './notification-href';
 import { pageDisplayName } from './page-path';
 
 export const formatRelativeTime = formatDistanceToNow;
@@ -18,7 +19,7 @@ export function buildNotificationMessage(notification: Notification): string {
   // Show the page's short name (trailing path segment, date-run aware) like
   // the page list does — the full path overflowed the bell popover and hid
   // the action verb. Fall back to the raw path for the root page ('/').
-  const path = pageDisplayName(target.path) || target.path;
+  const path = isRedactedNotificationTarget(target) ? m['notifications.redacted_page']() : pageDisplayName(target.path) || target.path;
 
   // UPDATE uses a dedicated template: the shared "...「{path}」に{action}します"
   // (JA) reads unnaturally as "に更新しました". The verb is baked into the

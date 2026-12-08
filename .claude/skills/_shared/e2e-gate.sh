@@ -7,10 +7,12 @@
 #
 # <git-diff-arg> はそのまま `git diff --name-only -z --no-renames <git-diff-arg> --` に渡す。
 # 典型的な形:
-#   main..HEAD   — 通常の統合先レンジ (crowi-complete-feature)
+#   <line>..HEAD — 通常の統合先レンジ (crowi-complete-feature。<line> は
+#                  ブランチのリリースライン = `release-line.sh line` の値で、
+#                  main か dev-2.1)
 #   --cached     — no-commit merge 中の staged diff (integrate-worktree Step 4。
-#                  Step 3.3 の注記どおり、この時点では HEAD がまだ main を指した
-#                  ままなので "main..HEAD" は常に空になり使えない)
+#                  Step 3.3 の注記どおり、この時点では HEAD がまだ統合先を指した
+#                  ままなので "<line>..HEAD" は常に空になり使えない)
 #
 # stdout に必ず 1 行、判定と理由を出す:
 #   RUN: <理由>    — e2e を実行する

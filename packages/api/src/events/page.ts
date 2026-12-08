@@ -1,11 +1,11 @@
-import Crowi from 'src/crowi';
 import { EventEmitter } from 'node:events';
 import Debug from 'debug';
+import type { Types } from 'mongoose';
+import Crowi from 'src/crowi';
+import { STATUS_DELETED } from 'src/models/page';
+import { autoWatchPage } from 'src/util/auto-watch';
 import type { PageLike } from 'src/util/page-response';
 import { indexPageInSearch, removePageFromSearch } from 'src/util/page-search-index';
-import { autoWatchPage } from 'src/util/auto-watch';
-import { STATUS_DELETED } from 'src/models/page';
-import type { Types } from 'mongoose';
 
 const debug = Debug('crowi:events:page');
 
@@ -28,7 +28,7 @@ export default class PageEvent extends EventEmitter {
 
   onCreate(savedPage: unknown, user: unknown) {
     this.registerBacklinks(savedPage);
-    if (isPageLike(savedPage)) void indexPageInSearch(this.crowi, savedPage);
+    if (isPageLike(savedPage)) this.crowi.trackSideEffect(indexPageInSearch(this.crowi, savedPage));
     this.autoWatch(savedPage, user);
   }
 
@@ -38,7 +38,7 @@ export default class PageEvent extends EventEmitter {
   // metadata-only 'update' emits omit it (falsy), so they don't notify.
   onUpdate(savedPage: unknown, user: unknown, _bookmarkCount?: unknown, revisionCreated?: unknown) {
     this.registerBacklinks(savedPage);
-    if (isPageLike(savedPage)) void indexPageInSearch(this.crowi, savedPage);
+    if (isPageLike(savedPage)) this.crowi.trackSideEffect(indexPageInSearch(this.crowi, savedPage));
     // Materialise the editor's WATCH row first, then fan out the UPDATE
     // notification: getNotificationTargetUsers excludes the actionUser, so
     // the editor never gets notified of their own save.
@@ -57,7 +57,7 @@ export default class PageEvent extends EventEmitter {
   // handler calling `indexPageInSearchById` directly
   // (feature-restricted-grant-share-banner).
   onDelete(savedPage: unknown, _user: unknown) {
-    if (isPageLike(savedPage)) void removePageFromSearch(this.crowi, savedPage);
+    if (isPageLike(savedPage)) this.crowi.trackSideEffect(removePageFromSearch(this.crowi, savedPage));
   }
 
   /**

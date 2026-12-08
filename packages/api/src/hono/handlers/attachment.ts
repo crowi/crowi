@@ -65,8 +65,7 @@
  *    (`UploadAttachmentErrorSchema`). Applied AFTER createAttachmentAuth on
  *    `/attachments/upload`.
  */
-import { randomBytes } from 'node:crypto';
-import fs, { mkdirSync } from 'node:fs';
+import fs from 'node:fs';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
@@ -79,6 +78,7 @@ import {
   getAttachmentUsageRoute,
   getUploadPolicyRoute,
   listAttachmentsRoute,
+  PAGE_OPERATION_REQUIREMENTS,
   removeAttachmentRoute,
   UPLOAD_ALLOWED_MIME,
   type UploadAttachmentErrorCode,
@@ -93,11 +93,12 @@ import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import type { AttachmentDocument } from 'src/models/attachment';
 import type { PageDocument } from 'src/models/page';
+import { isCanonicalPointerRow, requireRevisionReaderSnapshot, revisionReachabilityClause } from 'src/service/page-access/revision-reachability';
+import { authorizeRevisionPage } from 'src/service/page-authorization-read';
 import FileUploader from 'src/util/file-uploader';
-import { generateDisplayDerivativeForUpload } from 'src/util/image-display-derivative';
+import { isPopulatedRevision } from 'src/util/page-response';
 import { createRateLimiter } from 'src/util/rate-limit';
 import { resolveRedisKeyspaceIfEnabled } from 'src/util/redis-keyspace';
-import { resolveUploadMaxBytes } from 'src/util/upload-limit';
 import {
   isPopulatedUser,
   isValidObjectId,
@@ -107,6 +108,7 @@ import {
   toStringId,
   toUserPublic,
 } from 'src/util/ts-rest-helpers';
+import { resolveUploadMaxBytes } from 'src/util/upload-limit';
 
 import type { CrowiHonoBindings } from '../app';
 import { createAttachmentAuth } from '../middleware/auth';
@@ -114,6 +116,7 @@ import { withRateLimit } from '../middleware/rate-limit';
 import { applyScope } from '../middleware/require-scope';
 
 import { INTERNAL_ERROR_BODY } from './_helpers/errors';
+import { allocateUploadTmpPath, loadAttachableGrantedPage, saveAttachmentFromTmp } from './attachment-save';
 
 const debug = Debug('crowi:hono:handlers:attachment');
 
@@ -140,7 +143,7 @@ const debug = Debug('crowi:hono:handlers:attachment');
  */
 const UPLOAD_MIME_SET = new Set<string>(UPLOAD_ALLOWED_MIME);
 
-const isUploadAllowedMime = (mimeType: string): boolean => UPLOAD_MIME_SET.has(mimeType);
+export const isUploadAllowedMime = (mimeType: string): boolean => UPLOAD_MIME_SET.has(mimeType);
 
 /**
  * Profile pictures (`me.ts`'s `POST /me/picture`) get their own, narrower
@@ -246,11 +249,17 @@ export const UPLOAD_EXT_TO_MIME: Record<string, string> = {
  * MIME (an undeclared `file.type` no longer defeats the picture-type gate
  * there either).
  */
-export const resolveEffectiveUploadMime = (file: File): string => {
-  const declared = file.type || DEFAULT_UPLOAD_MIME;
+export const resolveEffectiveUploadMime = (file: File): string => resolveEffectiveUploadMimeFor(file.name || '', file.type);
+
+/**
+ * The string form of `resolveEffectiveUploadMime`, for a caller that has a
+ * filename and a declared type but no `File` (the signed-URL begin route,
+ * which resolves the MIME before any bytes exist).
+ */
+export const resolveEffectiveUploadMimeFor = (name: string, declaredType: string): string => {
+  const declared = declaredType || DEFAULT_UPLOAD_MIME;
   if (declared !== DEFAULT_UPLOAD_MIME) return declared;
 
-  const name = file.name || '';
   const dot = name.lastIndexOf('.');
   if (dot < 1 || dot === name.length - 1) return DEFAULT_UPLOAD_MIME;
   const ext = name.slice(dot + 1).toLowerCase();
@@ -262,11 +271,11 @@ export const resolveEffectiveUploadMime = (file: File): string => {
 };
 
 /** Shared rejection wording — every route uses the exact same phrase (feature-attachment-upload-policy AC "拒否時のエラーコードと文言が全経路で統一されている"). */
-const disallowedMimeMessage = (mimeType: string): string => `Files of type ${mimeType} cannot be uploaded.`;
+export const disallowedMimeMessage = (mimeType: string): string => `Files of type ${mimeType} cannot be uploaded.`;
 
 /** Per-user budget for the editor upload endpoint — RFC §"Attachment upload endpoint". */
-const UPLOAD_RATE_LIMIT = 20;
-const UPLOAD_RATE_WINDOW_MS = 60_000;
+export const UPLOAD_RATE_LIMIT = 20;
+export const UPLOAD_RATE_WINDOW_MS = 60_000;
 
 type AttachmentErrorCode =
   | 'INVALID_PAGE_ID'
@@ -323,7 +332,7 @@ const collectReferencedAttachmentIds = (body: string): Set<string> => {
  * Convert an AttachmentDocument (with optional populated `creator`) into
  * the wire response. `inUse` (Phase 7) is supplied by the caller.
  */
-const attachmentToResponse = (attachment: AttachmentDocument, inUse: boolean): AttachmentSchema => {
+export const attachmentToResponse = (attachment: AttachmentDocument, inUse: boolean): AttachmentSchema => {
   const obj = attachment.toJSON() as unknown as {
     _id: unknown;
     page: unknown;
@@ -378,9 +387,7 @@ const attachmentToMetaResponse = (attachment: AttachmentDocument): AttachmentMet
  * (`arrayBuffer()` + `Buffer.from(...)`).
  */
 const persistUploadToTmp = async (file: File, tmpDir: string): Promise<{ tmpPath: string; mimetype: string; originalname: string; size: number }> => {
-  mkdirSync(tmpDir, { recursive: true });
-  const randomId = `${Date.now()}-${randomBytes(8).toString('hex')}`;
-  const tmpPath = path.join(tmpDir, randomId);
+  const tmpPath = allocateUploadTmpPath(tmpDir);
 
   await pipeline(Readable.fromWeb(file.stream() as Parameters<typeof Readable.fromWeb>[0]), fs.createWriteStream(tmpPath));
 
@@ -391,36 +398,9 @@ const persistUploadToTmp = async (file: File, tmpDir: string): Promise<{ tmpPath
     // filename's extension so an unlabelled upload (MCP / curl / third-party
     // scripts) isn't stored and delivered as a plain download.
     mimetype: resolveEffectiveUploadMime(file),
-    originalname: file.name || randomId,
+    originalname: file.name || path.basename(tmpPath),
     size: file.size,
   };
-};
-
-const cleanupTmp = (tmpPath: string | null) => {
-  if (!tmpPath) return;
-  fs.unlink(tmpPath, (err) => {
-    if (err) debug('failed to unlink tmp file', err);
-  });
-};
-
-/**
- * feature-image-derivative-optimization Phase 1 §8 — the single call site
- * both upload paths (footer add / editor paste-D&D) use to kick off
- * display-derivative generation, right after `Attachment.create` and
- * before the source tmp file is cleaned up. `oldFilePath` is always
- * `undefined` here: both callers just created a brand-new Attachment row,
- * so there is no prior `derivatives.display` to compare against.
- *
- * `generateDisplayDerivativeForUpload` is itself designed to never reject
- * (every failure mode — admission timeout, decode error, storage error,
- * anything unexpected — is classified, best-effort persisted as `mode:
- * 'failed'`, and swallowed). The `.catch()` here is defence-in-depth only,
- * so a bug in that guarantee can never turn into a failed upload response.
- */
-const runDisplayDerivativeGeneration = async (crowi: Crowi, attachmentId: Types.ObjectId, pageId: Types.ObjectId, sourcePath: string): Promise<void> => {
-  await generateDisplayDerivativeForUpload({ crowi, attachmentId, pageId, sourcePath, oldFilePath: undefined }).catch((err) => {
-    debug('display derivative generation call failed unexpectedly', err);
-  });
 };
 
 /** Resolve the first `File` instance under field `name` from parseBody. */
@@ -528,9 +508,9 @@ export const registerAttachmentRoutes = <E extends OpenAPIHono<CrowiHonoBindings
   applyScope(app, getAttachmentUsageRoute, 'attachments:read');
   applyScope(app, listAttachmentsRoute, 'attachments:read');
   applyScope(app, getAttachmentMetaRoute, 'attachments:read');
-  applyScope(app, addAttachmentRoute, 'attachments:write');
-  applyScope(app, uploadAttachmentRoute, 'attachments:write');
-  applyScope(app, removeAttachmentRoute, 'attachments:write');
+  applyScope(app, addAttachmentRoute, PAGE_OPERATION_REQUIREMENTS.writeAttachments.scope);
+  applyScope(app, uploadAttachmentRoute, PAGE_OPERATION_REQUIREMENTS.writeAttachments.scope);
+  applyScope(app, removeAttachmentRoute, PAGE_OPERATION_REQUIREMENTS.writeAttachments.scope);
   // Read-only, same scope as the other GET routes in this file
   // (`attachments:write` already implies it, so an upload-scoped CLI token
   // can read the policy it needs before uploading).
@@ -565,12 +545,13 @@ export const registerAttachmentRoutes = <E extends OpenAPIHono<CrowiHonoBindings
         const user = c.get('user');
         const { pageId } = c.req.valid('param');
 
-        const grant = await loadGrantedPage(Page, pageId, user);
-        if ('error' in grant) {
-          if (grant.error.status === 400) return c.json(INVALID_PAGE_ID_FOR_ATTACHMENT_BODY, 400);
-          return c.json(PAGE_NOT_FOUND_FOR_ATTACHMENT_BODY, 404);
-        }
-        const page = grant.page;
+        if (!isValidObjectId(pageId)) return c.json(INVALID_PAGE_ID_FOR_ATTACHMENT_BODY, 400);
+        // R-C: the Page is authorized once, as version evidence, and the history scan below runs under exactly that
+        // evidence — a staged candidate that did not win is never scanned, and "latest" is the pointer of the
+        // snapshot that was authorized.
+        const authorized = await authorizeRevisionPage(crowi, new Types.ObjectId(pageId), user._id, 'read', { lifecycle: 'any' });
+        if (authorized.decision !== 'allow') return c.json(PAGE_NOT_FOUND_FOR_ATTACHMENT_BODY, 404);
+        const evidence = authorized.evidence;
 
         try {
           const Revision = crowi.model('Revision');
@@ -583,9 +564,11 @@ export const registerAttachmentRoutes = <E extends OpenAPIHono<CrowiHonoBindings
           // otherwise lose track of this page's own past revisions, and a
           // path later reused by an unrelated page would otherwise pull in
           // that page's revision metadata here.
-          const revisions = (await Revision.find({ page: page._id })
+          requireRevisionReaderSnapshot(crowi);
+          const revisions = (await Revision.find({ $and: [{ page: evidence.pageId }, revisionReachabilityClause(evidence)] })
             .select('_id body createdAt author contentType')
-            .sort({ createdAt: -1 })
+            .sort({ createdAt: -1, _id: -1 })
+            .read('primary')
             .populate('author')) as Array<{
             _id: Types.ObjectId;
             body?: string;
@@ -594,16 +577,7 @@ export const registerAttachmentRoutes = <E extends OpenAPIHono<CrowiHonoBindings
             contentType?: string;
           }>;
 
-          // `page.revision` may be a bare ObjectId or a populated
-          // Revision document (findPageById populates it). Normalise to
-          // the hex id.
-          const rawRevision = page.revision as unknown;
-          const latestRevisionId =
-            rawRevision == null
-              ? null
-              : typeof rawRevision === 'object' && rawRevision !== null && '_id' in rawRevision
-                ? toStringId((rawRevision as { _id: Types.ObjectId | string })._id)
-                : toStringId(rawRevision as Types.ObjectId | string);
+          const latestRevisionId = evidence.revision ? evidence.revision.toHexString() : null;
 
           let latestIds: Set<string> = new Set();
           const referencedByPast = new Map<
@@ -661,7 +635,7 @@ export const registerAttachmentRoutes = <E extends OpenAPIHono<CrowiHonoBindings
             });
           }
 
-          return c.json({ pagePath: page.path, latest, past }, 200);
+          return c.json({ pagePath: evidence.path, latest, past }, 200);
         } catch (err) {
           debug('getAttachmentUsage error', err);
           return c.json(INTERNAL_ERROR_BODY, 500);
@@ -689,11 +663,19 @@ export const registerAttachmentRoutes = <E extends OpenAPIHono<CrowiHonoBindings
           // the body and scan it once. Missing / empty revision falls
           // back to `inUse: true` for every attachment rather than
           // hiding files while reference state is undetermined.
-          const revisionId = grant.page.revision;
+          const pointer = grant.page.revision as unknown;
+          const revisionId = isPopulatedRevision(pointer) ? pointer._id : (pointer as Types.ObjectId | null | undefined);
           let referencedIds: Set<string> | null = null;
           if (revisionId) {
             const Revision = crowi.model('Revision');
-            const revision = (await Revision.findById(revisionId).select('body contentType')) as { body?: string; contentType?: string } | null;
+            // R-B: the Page's own pointer from the read just made; a row naming another Page is never scanned, and a
+            // staged one only when its stage names this Page.
+            const found = (await Revision.findById(revisionId).select('body contentType page authorizationStage').read('primary').lean()) as {
+              _id: Types.ObjectId;
+              body?: string;
+              contentType?: string;
+            } | null;
+            const revision = found && isCanonicalPointerRow(found, grant.page._id) ? found : null;
             // RFC-0020 §1 — artifact bodies are never scanned; every
             // attachment is classified not-in-use for this page (distinct
             // from the missing/empty-body fallback below, which defaults
@@ -730,7 +712,8 @@ export const registerAttachmentRoutes = <E extends OpenAPIHono<CrowiHonoBindings
         // cannot live here (including why a missing/malformed
         // `Content-Length` is rejected there too, not just an over-limit
         // one).
-        const grant = await loadGrantedPage(Page, pageId, user);
+        // M-6: attaching a file edits the Page; decided before the body is parsed or any blob is stored.
+        const grant = await loadAttachableGrantedPage(crowi, Page, pageId, user);
         if ('error' in grant) {
           if (grant.error.status === 400) return c.json(INVALID_PAGE_ID_FOR_ATTACHMENT_BODY, 400);
           return c.json(PAGE_NOT_FOUND_FOR_ATTACHMENT_BODY, 404);
@@ -772,54 +755,32 @@ export const registerAttachmentRoutes = <E extends OpenAPIHono<CrowiHonoBindings
           return c.json(errorBody('DISALLOWED_MIME', disallowedMimeMessage(declaredType)), 415);
         }
 
-        let tmpPath: string | null = null;
+        let created: AttachmentDocument;
         try {
           const persisted = await persistUploadToTmp(file, crowi.tmpDir);
-          tmpPath = persisted.tmpPath;
-
-          const originalName = persisted.originalname;
-          // Mirror multer's `filename + originalname` shape so
-          // `createAttachmentFilePath` infers the same key as before.
-          const fileName = path.basename(persisted.tmpPath) + persisted.originalname;
-          const fileType = persisted.mimetype;
-          const fileSize = persisted.size;
-
-          const filePath = Attachment.createAttachmentFilePath(pageData._id, fileName, fileType);
-          const tmpFileStream = fs.createReadStream(persisted.tmpPath, { flags: 'r', autoClose: true });
-
-          await fileUploader.uploadFile(filePath, fileType, tmpFileStream, {});
-
-          const created = (await Attachment.create({
-            page: pageData._id,
-            creator: user._id,
-            filePath,
-            originalName,
-            fileName,
-            fileFormat: fileType,
-            fileSize,
-          })) as AttachmentDocument;
-
-          // Independent of each other — derivative generation writes to the
-          // Attachment row via a separate `updateOne` (never mutates
-          // `created` in memory) and `populate('creator')` only reads the
-          // User collection, so running them concurrently shaves the
-          // derivative-generation latency off the response without
-          // changing what either produces.
-          await Promise.all([runDisplayDerivativeGeneration(crowi, created._id, pageData._id, persisted.tmpPath), created.populate('creator')]);
-
-          cleanupTmp(tmpPath);
-          tmpPath = null;
-
-          // A freshly uploaded file is not yet referenced in the body,
-          // so it starts `inUse: false`. The next `listAttachments`
-          // recomputes from the latest revision.
-          const responseBody = attachmentToResponse(created, false);
-          return c.json({ attachment: responseBody, url: responseBody.url }, 200);
+          // `saveAttachmentFromTmp` owns the tmp file from here on and
+          // removes it whether it succeeds or throws.
+          created = await saveAttachmentFromTmp({
+            crowi,
+            Attachment,
+            fileUploader,
+            page: pageData,
+            user,
+            tmpPath: persisted.tmpPath,
+            mimetype: persisted.mimetype,
+            originalName: persisted.originalname,
+            size: persisted.size,
+          });
         } catch (err) {
           debug('addAttachment error', err);
-          cleanupTmp(tmpPath);
           return c.json(errorBody('UPLOAD_FAILED', 'Failed to save attachment'), 500);
         }
+
+        // A freshly uploaded file is not yet referenced in the body,
+        // so it starts `inUse: false`. The next `listAttachments`
+        // recomputes from the latest revision.
+        const responseBody = attachmentToResponse(created, false);
+        return c.json({ attachment: responseBody, url: responseBody.url }, 200);
       })
       // --------------------------------------------------------------
       // POST /attachments/upload  (multipart/form-data)
@@ -876,42 +837,30 @@ export const registerAttachmentRoutes = <E extends OpenAPIHono<CrowiHonoBindings
           return c.json(uploadErrorBody('DISALLOWED_MIME', disallowedMimeMessage(fileType), { mimeType: fileType }), 415);
         }
 
-        // Permission: a caller who can view the page can attach to it
-        // (same posture as `addAttachment`). Grant failure → 403.
-        const grant = await loadGrantedPage(Page, pageId, user);
+        // M-6: attaching a file edits the Page (same rule as `addAttachment`), decided before anything is stored.
+        // Any refusal → 403.
+        const grant = await loadAttachableGrantedPage(crowi, Page, pageId, user);
         if ('error' in grant) {
           return c.json(uploadErrorBody('no_permission', 'You do not have permission to attach files to this page.'), 403);
         }
         const pageData: PageDocument = grant.page;
 
-        let tmpPath: string | null = null;
         try {
           const persisted = await persistUploadToTmp(file, crowi.tmpDir);
-          tmpPath = persisted.tmpPath;
-
+          // `saveAttachmentFromTmp` owns the tmp file from here on and removes it whether it succeeds or throws.
+          const created = await saveAttachmentFromTmp({
+            crowi,
+            Attachment,
+            fileUploader,
+            page: pageData,
+            user,
+            tmpPath: persisted.tmpPath,
+            mimetype: fileType,
+            originalName: persisted.originalname,
+            size: persisted.size,
+          });
           const originalName = persisted.originalname;
-          const fileName = path.basename(persisted.tmpPath) + persisted.originalname;
           const fileSize = persisted.size;
-
-          const filePath = Attachment.createAttachmentFilePath(pageData._id, fileName, fileType);
-          const tmpFileStream = fs.createReadStream(persisted.tmpPath, { flags: 'r', autoClose: true });
-
-          await fileUploader.uploadFile(filePath, fileType, tmpFileStream, {});
-
-          const created = (await Attachment.create({
-            page: pageData._id,
-            creator: user._id,
-            filePath,
-            originalName,
-            fileName,
-            fileFormat: fileType,
-            fileSize,
-          })) as AttachmentDocument;
-
-          await runDisplayDerivativeGeneration(crowi, created._id, pageData._id, persisted.tmpPath);
-
-          cleanupTmp(tmpPath);
-          tmpPath = null;
 
           debug('editor upload ok', { pageId, attachmentId: created._id.toString() });
           return c.json(
@@ -925,7 +874,6 @@ export const registerAttachmentRoutes = <E extends OpenAPIHono<CrowiHonoBindings
           );
         } catch (err) {
           debug('editor upload error', err);
-          cleanupTmp(tmpPath);
           return c.json(INTERNAL_ERROR_BODY, 500);
         }
       })
@@ -965,10 +913,8 @@ export const registerAttachmentRoutes = <E extends OpenAPIHono<CrowiHonoBindings
       // DELETE /attachments/:id
       // --------------------------------------------------------------
       //
-      // Wiki policy: any authenticated user who can view the owning
-      // page may delete an attachment. The caller still has to pass
-      // the page grant check (so an attachment on a page they cannot
-      // see stays a 404).
+      // M-6: removing an attachment needs `edit` on the owning Page; a Page
+      // the caller cannot see stays a 404.
       .openapi(removeAttachmentRoute, async (c) => {
         const user = c.get('user');
         const { id } = c.req.valid('param');
@@ -988,7 +934,8 @@ export const registerAttachmentRoutes = <E extends OpenAPIHono<CrowiHonoBindings
           return c.json(ATTACHMENT_NOT_FOUND_BODY, 404);
         }
 
-        const grant = await loadGrantedPage(Page, attachment.page.toString(), user);
+        // M-6: removing a file edits its Page; decided before the blob is deleted.
+        const grant = await loadAttachableGrantedPage(crowi, Page, attachment.page.toString(), user);
         if ('error' in grant) {
           return c.json(ATTACHMENT_NOT_FOUND_BODY, 404);
         }

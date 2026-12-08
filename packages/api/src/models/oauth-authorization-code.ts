@@ -23,6 +23,13 @@ import Crowi from 'src/crowi';
  */
 const CODE_RANDOM_BYTES = 32;
 
+/**
+ * How long a consumed code row is kept (consume time + this) so a replay of
+ * the same code can still be recognised and its token family revoked
+ * (RFC 6749 §4.1.2 / RFC-0022 §13.4). The existing TTL index sweeps it.
+ */
+export const AUTH_CODE_REPLAY_RETENTION_MS = 10 * 60 * 1000;
+
 export interface OAuthAuthorizationCodeDocument extends Document {
   _id: Types.ObjectId;
   codeHash: string;
@@ -35,6 +42,10 @@ export interface OAuthAuthorizationCodeDocument extends Document {
   expiresAt: Date;
   consumedAt: Date | null;
   createdAt: Date;
+  /** Canonical MCP resource bound at authorize time; absent = unbound (general API). */
+  resource?: string;
+  /** Token family minted at exchange; stamped by `consume`. */
+  familyId?: string;
 }
 
 export interface OAuthAuthorizationCodeModel extends Model<OAuthAuthorizationCodeDocument> {
@@ -47,9 +58,13 @@ export interface OAuthAuthorizationCodeModel extends Model<OAuthAuthorizationCod
   /**
    * Atomically mark a usable code consumed and return it, or null if it was
    * already consumed / expired / unknown. Prevents a code from being
-   * exchanged twice even under concurrent requests.
+   * exchanged twice even under concurrent requests. Stamps `familyId` and
+   * extends `expiresAt` to now + `AUTH_CODE_REPLAY_RETENTION_MS` so a replay
+   * stays detectable.
    */
-  consume(codeHash: string): Promise<OAuthAuthorizationCodeDocument | null>;
+  consume(codeHash: string, familyId: string): Promise<OAuthAuthorizationCodeDocument | null>;
+  /** A consumed code row still inside its replay-retention window, or null. */
+  findConsumed(codeHash: string, now: Date): Promise<OAuthAuthorizationCodeDocument | null>;
 }
 
 export default (_crowi: Crowi) => {
@@ -101,6 +116,14 @@ export default (_crowi: Crowi) => {
       type: Date,
       default: Date.now,
     },
+    resource: {
+      type: String,
+      required: false,
+    },
+    familyId: {
+      type: String,
+      required: false,
+    },
   });
 
   // TTL — MongoDB removes rows once `expiresAt` is in the past
@@ -125,12 +148,23 @@ export default (_crowi: Crowi) => {
     }).exec();
   };
 
-  schema.statics.consume = function (codeHash: string): Promise<OAuthAuthorizationCodeDocument | null> {
+  schema.statics.consume = function (codeHash: string, familyId: string): Promise<OAuthAuthorizationCodeDocument | null> {
+    const now = new Date();
     return OAuthAuthorizationCode.findOneAndUpdate(
-      { codeHash, consumedAt: null, expiresAt: { $gt: new Date() } },
-      { consumedAt: new Date() },
+      { codeHash, consumedAt: null, expiresAt: { $gt: now } },
+      { consumedAt: now, familyId, expiresAt: new Date(now.getTime() + AUTH_CODE_REPLAY_RETENTION_MS) },
       { returnDocument: 'after' },
     ).exec();
+  };
+
+  schema.statics.findConsumed = function (codeHash: string, now: Date): Promise<OAuthAuthorizationCodeDocument | null> {
+    return OAuthAuthorizationCode.findOne({
+      codeHash,
+      consumedAt: { $ne: null },
+      expiresAt: { $gt: now },
+    })
+      .read('primary')
+      .exec();
   };
 
   const OAuthAuthorizationCode = model<OAuthAuthorizationCodeDocument, OAuthAuthorizationCodeModel>('OAuthAuthorizationCode', schema);

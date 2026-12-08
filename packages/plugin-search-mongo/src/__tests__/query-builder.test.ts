@@ -1,6 +1,7 @@
-import type { SearchQueryViewer } from '@crowi/plugin-api';
+import type { SearchAuthorizationFilter, SearchQueryViewer } from '@crowi/plugin-api';
 
 import {
+  authorizationFilter,
   buildPageFilter,
   clampLimit,
   DEFAULT_LIMIT,
@@ -11,6 +12,7 @@ import {
   GRANT_SPECIFIED,
   grantFilter,
   keywordRegex,
+  MATCH_NONE,
   MAX_LIMIT,
   pageToSkip,
   pathPrefixFilter,
@@ -79,11 +81,6 @@ describe('grantFilter', () => {
     expect(grantFilter(undefined)).toEqual([{ grant: null }, { grant: GRANT_PUBLIC }]);
   });
 
-  it('admin viewer: no grant constraint', () => {
-    const admin: SearchQueryViewer = { id: 'u1', username: 'admin', isAdmin: true };
-    expect(grantFilter(admin)).toBeNull();
-  });
-
   it('non-admin viewer: public OR creator OR shared', () => {
     const viewer: SearchQueryViewer = { id: 'u1', username: 'alice' };
     const or = grantFilter(viewer);
@@ -128,11 +125,18 @@ describe('pathPrefixFilter', () => {
 describe('buildPageFilter', () => {
   const keyword = keywordRegex('plan');
 
-  it('always excludes drafts / deleted / redirects', () => {
-    const filter = buildPageFilter({ keyword, matchPath: true });
+  it('S-2 の redirect null・不在/空文字・非空の条件、marker/statusの条件を確認', () => {
+    const filter = buildPageFilter({ keyword, matchPath: true, viewer: { id: 'u1', username: 'alice' } });
     const and = (filter as { $and: Array<Record<string, unknown>> }).$and;
-    expect(and).toContainEqual({ status: { $nin: ['draft', 'deleted'] } });
-    expect(and).toContainEqual({ redirectTo: { $in: [null, ''] } });
+    // Positive status: published or legacy-null (null also matches a missing field).
+    expect(and).toContainEqual({ status: { $in: [null, 'published'] } });
+    // `redirectTo: null` keeps null / missing and excludes every non-null value, '' included.
+    expect(and).toContainEqual({ redirectTo: null });
+    expect(JSON.stringify(and)).not.toContain('"redirectTo":{"$in"');
+    // A page in an access transition is excluded; a missing marker reads as null.
+    expect(and).toContainEqual({ accessPolicyTransition: null });
+    // No status negation that would admit wip / deprecated / transitional statuses.
+    expect(JSON.stringify(and)).not.toContain('$nin');
   });
 
   it('applies the path keyword when matchPath is true', () => {
@@ -153,9 +157,62 @@ describe('buildPageFilter', () => {
     expect(and).toContainEqual({ $or: [{ grant: null }, { grant: GRANT_PUBLIC }] });
   });
 
-  it('omits the grant $or for an admin viewer', () => {
-    const filter = buildPageFilter({ keyword, matchPath: true, viewer: { id: 'u1', username: 'admin', isAdmin: true } });
-    // No grant constraint at all for admins.
+  it('D-5、同じidのadmin/non-adminが同じ条件になる入力契約', () => {
+    // The viewer carries no admin flag; an administrator and a regular user
+    // with the same id and authorization build the identical filter, with a
+    // grant constraint on both.
+    const asAdmin = { id: 'u1', username: 'root' } as SearchQueryViewer & { isAdmin?: boolean };
+    asAdmin.isAdmin = true;
+    const asUser: SearchQueryViewer = { id: 'u1', username: 'root' };
+    const legacy: SearchAuthorizationFilter = { level: 'read', authority: 'legacy', allowedPolicyIds: [], allowedClaims: [], modelState: 'unavailable' };
+    const adminFilter = buildPageFilter({ keyword, matchPath: true, viewer: asAdmin, authorization: legacy });
+    const userFilter = buildPageFilter({ keyword, matchPath: true, viewer: asUser, authorization: legacy });
+    expect(JSON.stringify(adminFilter)).toBe(JSON.stringify(userFilter));
+    expect(JSON.stringify(adminFilter)).toContain('grant');
+    expect(grantFilter(asAdmin)).toEqual(grantFilter(asUser));
+  });
+});
+
+describe('authorizationFilter (D-4)', () => {
+  const viewer: SearchQueryViewer = { id: 'u1', username: 'alice' };
+  const model = (overrides: Partial<SearchAuthorizationFilter> = {}): SearchAuthorizationFilter => ({
+    level: 'read',
+    authority: 'model',
+    allowedPolicyIds: [],
+    allowedClaims: [],
+    modelState: 'ready',
+    ...overrides,
+  });
+
+  it('no viewer: public only, never widened by an authorization', () => {
+    expect(authorizationFilter(undefined, model({ allowedPolicyIds: ['p1'] }))).toEqual({ $or: [{ grant: null }, { grant: GRANT_PUBLIC }] });
+  });
+
+  it('viewer without authorization: the legacy grant filter', () => {
+    expect(authorizationFilter(viewer)).toEqual({ $or: grantFilter(viewer) });
+  });
+
+  it.each(['ready', 'unavailable'] as const)('legacy authority (%s): the legacy branch only, model sets never OR-ed in', (modelState) => {
+    const filter = authorizationFilter(viewer, {
+      ...model({ allowedPolicyIds: ['p1'], allowedClaims: [{ pageId: 'a', policyId: 'p2' }] }),
+      authority: 'legacy',
+      modelState,
+    });
+    expect(filter).toEqual({ $or: grantFilter(viewer) });
+    expect(JSON.stringify(filter)).not.toContain('effectiveAccessPolicyId');
+  });
+
+  it('model ready: policy $in and one exact pair per claim, no grant branch', () => {
+    const filter = authorizationFilter(viewer, model({ allowedPolicyIds: ['p1', 'p2'], allowedClaims: [{ pageId: 'a', policyId: 'p3' }] }));
+    expect(filter).toEqual({ $or: [{ effectiveAccessPolicyId: { $in: ['p1', 'p2'] } }, { _id: 'a', effectiveAccessPolicyId: 'p3' }] });
     expect(JSON.stringify(filter)).not.toContain('grant');
+  });
+
+  it('model ready with empty sets: match none', () => {
+    expect(authorizationFilter(viewer, model())).toEqual(MATCH_NONE);
+  });
+
+  it('model unavailable: throws instead of falling back to legacy', () => {
+    expect(() => authorizationFilter(viewer, model({ modelState: 'unavailable' }))).toThrow(/unavailable/);
   });
 });

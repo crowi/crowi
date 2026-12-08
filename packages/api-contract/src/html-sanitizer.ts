@@ -9,7 +9,7 @@ import type { Root } from 'hast';
 import { escapeUnknownRawHtml as escapeUnknownRawHtmlImpl } from './html-sanitizer/raw-classify';
 import type { LNode } from './html-sanitizer/model';
 
-export { CLOBBERING_NAMES, filterAuthorAnchorAttributes } from './html-sanitizer/anchors';
+export { CLOBBERING_NAMES, filterAuthorAnchorAttributes, isReservedChromeId } from './html-sanitizer/anchors';
 export type { AnchorProvenance } from './html-sanitizer/anchors';
 export type { SanitizeFailure } from './html-sanitizer/model';
 export { sanitizeDisplayUrl, sanitizeIframeSrc, safeDecodeFragment, validateImageDisplayProps } from './html-sanitizer/url';

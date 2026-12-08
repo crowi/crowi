@@ -1,7 +1,18 @@
 import Debug from 'debug';
-import type { CrowiPlugin, PageMetadataAccessor, PluginContext, PluginLogger, StateCell } from '@crowi/plugin-api';
+import type { CrowiPlugin, PageAccessAccessor, PageMetadataAccessor, PluginContext, PluginLogger, StateCell } from '@crowi/plugin-api';
+import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
+import { isObjectId } from 'src/models/authorization-model-support';
+import { readCurrentPolicyGrants } from 'src/models/page-access-grant';
+import { readCurrentPolicy } from 'src/models/page-access-policy';
+import { compareLevel } from 'src/models/page-permission-level';
+import { readEveryoneRole } from 'src/models/role';
+import { decideLegacyPoint } from 'src/service/page-authorization';
+import { readRequestAuthority } from 'src/service/page-authorization-evaluator';
+import { authorizationModelNamesList, isAuthorizationModel } from './authorization-models';
 import { credentialVaultModelNamesList, isCredentialVaultModel } from './credential-vault-models';
+import { createPluginMetadataNamespace } from 'src/models/plugin-metadata-namespace';
+import { getPagePluginMetadata, removePagePluginMetadata, setPagePluginMetadata } from 'src/service/page-access/plugin-page-metadata';
 import { formatPluginConfigKey, pluginConfigKeyPrefix } from './plugin-namespace';
 
 /**
@@ -115,6 +126,8 @@ export function createPluginContext(plugin: CrowiPlugin, crowi: Crowi, lookup: P
 
     pageMetadata: makePageMetadataAccessor(plugin.name, crowi),
 
+    pageAccess: makePageAccessAccessor(crowi),
+
     model(name: string): unknown {
       // Re-checked here (not just at boot in `assertValidModelAccess()`)
       // as defense-in-depth: a credential-vault model name must never be
@@ -125,12 +138,22 @@ export function createPluginContext(plugin: CrowiPlugin, crowi: Crowi, lookup: P
           `Plugin '${plugin.name}' called model('${name}'), but credential-bearing core models cannot be granted to plugins. Denied models: ${credentialVaultModelNamesList()}.`,
         );
       }
+      // Same deny-first rule for the authorization models: they decide who may
+      // read and write pages, so a plugin never receives one even when it lists
+      // the name in `modelAccess`. This is misuse prevention for plugin authors,
+      // not isolation from code running in the same process.
+      if (isAuthorizationModel(name)) {
+        throw new Error(
+          `Plugin '${plugin.name}' called model('${name}'), but authorization models cannot be granted to plugins. Denied models: ${authorizationModelNamesList()}.`,
+        );
+      }
       if (!plugin.modelAccess?.includes(name)) {
         throw new Error(`Plugin '${plugin.name}' called model('${name}') but did not declare it in 'modelAccess'.`);
       }
       // crowi.model has a strongly-typed signature elsewhere; the
       // plugin contract intentionally types this loosely so plugins
-      // can narrow at the call site.
+      // can narrow at the call site. For `Page` this resolves to the
+      // stable boundary view installed with the model, never the raw Model.
       // biome-ignore lint/suspicious/noExplicitAny: Crowi.model<K> requires a literal
       return (crowi.model as any)(name);
     },
@@ -160,32 +183,55 @@ function readPluginConfigNamespace(crowi: Crowi, pluginName: string): Record<str
 }
 
 /**
- * Build a `PageMetadataAccessor` that scopes reads / writes to the
- * plugin's namespace on `Page.metadata`. The namespace is the plugin
- * name itself; collisions across plugins are impossible because npm
- * names are unique.
+ * The plugin's Page metadata accessor. Every call goes through the metadata commands under this plugin's own
+ * namespace — minted here, from the loaded plugin's package name — so a plugin reads and writes exactly one field per
+ * Page and can name neither a path nor another plugin's slot.
  */
 function makePageMetadataAccessor(pluginName: string, crowi: Crowi): PageMetadataAccessor {
+  const namespace = createPluginMetadataNamespace(pluginName);
   return {
-    async get<T>(pageId: string): Promise<T | null> {
-      // biome-ignore lint/suspicious/noExplicitAny: Crowi.model<K> requires a literal
-      const Page = (crowi.model as any)('Page');
-      const doc = await Page.findOne({ _id: pageId }).select('metadata').lean();
-      if (!doc?.metadata || typeof doc.metadata !== 'object') return null;
-      const slot = (doc.metadata as Record<string, unknown>)[pluginName];
-      return (slot as T | undefined) ?? null;
-    },
-
-    async set<T>(pageId: string, value: T): Promise<void> {
-      // biome-ignore lint/suspicious/noExplicitAny: Crowi.model<K> requires a literal
-      const Page = (crowi.model as any)('Page');
-      await Page.updateOne({ _id: pageId }, { $set: { [`metadata.${pluginName}`]: value } });
-    },
-
-    async remove(pageId: string): Promise<void> {
-      // biome-ignore lint/suspicious/noExplicitAny: Crowi.model<K> requires a literal
-      const Page = (crowi.model as any)('Page');
-      await Page.updateOne({ _id: pageId }, { $unset: { [`metadata.${pluginName}`]: '' } });
-    },
+    get: <T>(pageId: string): Promise<T | null> => getPagePluginMetadata<T>(crowi, pageId, namespace),
+    set: <T>(pageId: string, value: T): Promise<void> => setPagePluginMetadata(crowi, pageId, namespace, value),
+    remove: (pageId: string): Promise<void> => removePagePluginMetadata(crowi, pageId, namespace),
   };
+}
+
+const LIVE_STATUSES = new Set<unknown>([undefined, null, 'published']);
+
+/**
+ * Whether every signed-in user may read one Page, under the authority this process runs under. Legacy: the legacy point
+ * decision of an actor who is nobody in particular (a live, unmarked PUBLIC real Page). Model: a live, unmarked real
+ * Page whose pointer names a policy whose verified bindings give `everyone` READ or more and hold no user below READ.
+ * Every failure is `false`.
+ */
+export async function isPageReadableByEveryone(crowi: Crowi, pageId: string): Promise<boolean> {
+  try {
+    if (!/^[0-9a-f]{24}$/i.test(pageId)) return false;
+    const row = (await crowi.model('Page').collection.findOne({ _id: new Types.ObjectId(pageId) }, { readPreference: 'primary' })) as Record<
+      string,
+      unknown
+    > | null;
+    if (!row) return false;
+    if (readRequestAuthority(crowi).mode === 'legacy') {
+      return decideLegacyPoint(row as unknown as Parameters<typeof decideLegacyPoint>[0], new Types.ObjectId(), 'read') === 'allow';
+    }
+    if ((row.redirectTo ?? null) !== null || (row.accessPolicyTransition ?? null) !== null || (row.historyTransition ?? null) !== null) return false;
+    if (!LIVE_STATUSES.has(row.status)) return false;
+    if (!isObjectId(row.effectiveAccessPolicyId)) return false;
+    const [everyone, head] = await Promise.all([readEveryoneRole(crowi), readCurrentPolicy(crowi, row.effectiveAccessPolicyId)]);
+    if (!everyone || !head) return false;
+    const everyoneHex = everyone._id.toHexString();
+    const bindings = await readCurrentPolicyGrants(crowi, head);
+    const everyoneReads = bindings.some(
+      (binding) => binding.principalType === 'role' && binding.principalId === everyoneHex && compareLevel(binding.level, 'read') >= 0,
+    );
+    // An exact user binding replaces that user's Roles, so a user held below READ means not everyone may read.
+    return everyoneReads && !bindings.some((binding) => binding.principalType === 'user' && compareLevel(binding.level, 'read') < 0);
+  } catch {
+    return false;
+  }
+}
+
+function makePageAccessAccessor(crowi: Crowi): PageAccessAccessor {
+  return { isReadableByEveryone: (pageId: string) => isPageReadableByEveryone(crowi, pageId) };
 }

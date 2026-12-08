@@ -56,6 +56,16 @@ Basic site settings.
   left blank keeps the existing value (this prevents accidentally
   overwriting it with an empty string).
 
+## Page guidelines
+
+At `/admin/wiki-guidelines`, edit as Markdown the policy for where and under what names pages are created (where each project's pages go, how stock and flow pages are separated, the language of page names, and so on).
+
+- A wiki that has not been edited shows the built-in default, which is already in effect. Saving an empty text, or a text identical to the default, goes back to the default (the "Reset to default" button does the same).
+- The length limit is 8000 characters.
+- The guidelines are advice for AI only. The server does not validate or reject page names or locations.
+- They are given to AI assistants connected through MCP when they connect, and `crowi guidelines` prints them in the CLI.
+- **Everyone who can read pages (`pages:read`) while signed in, and every MCP / CLI client, can read this text.** Do not write the names or contents of projects whose viewing is restricted.
+
 ## Security
 
 New-user registration settings.
@@ -335,6 +345,27 @@ identifier, but not the erased record contents.
 Only administrators can read or erase these records, and they are never
 included in the regular page history. Deletions that happened before this
 feature was introduced cannot be reconstructed retroactively.
+
+When page-marker-producers is enabled, a permanent delete writes its deletion record once, under a fixed id, before it deletes the page. Whether a stopped permanent delete can be resumed is decided by the operation's own record, not by the deletion record, so erasing a deletion record does not affect a repair. Once the operation has recorded that the deletion record was written, an erased record is not written again. If an administrator erases it in the short window between its creation and that note, though, a resume may write it again. When you need to erase records while a permanent delete is pending, finish the repair first (see "When a page move or delete is pending" below), then erase, and erase again if the record reappeared.
+
+## When a page move or delete is pending
+
+When page-marker-producers is enabled, moving a page (a rename or a move with its subtree), moving it to the trash, restoring it and permanently deleting it are recorded as authorization operations before they start. The affected pages are hidden while they are rewritten, every changed page is reindexed in search before it is shown again, and then the page history is recorded. An operation that stopped partway answers 202 with `{ "outcome": "pending", "operationId": "..." }`, which is not a success.
+
+A stopped operation is continued from where it stopped by any of the following. Nothing resumes it automatically at startup or on a schedule.
+
+- The user sends the same request again with the same Idempotency-Key (the web UI and the CLI keep and print that key).
+- An administrator checks the recovery list and runs the sweep (`POST /api/admin/access/recovery/sweep`).
+- An administrator runs `crowi-admin page-history repair --transitions`. The page-history records that belong to such an operation are handed to their parent operation before their page or their own result is looked at, and the parent carries on. A record whose parent cannot be found is reported as `joint-parent-missing` and left untouched.
+
+A permanent delete removes the page itself and the redirects pointing at it one at a time, recording its progress after each. Under page-level permissions every redirect is removed before the page itself. Until the page itself is deleted, none of its bookmarks, attachments, comments, revisions and so on are removed. Once anything has been removed, the operation never goes back: it carries on to the end. An attachment row is removed only after its files were removed from storage; one that failed stays and is retried on the next resume.
+
+When a permanent delete is refused for one of these reasons, nothing was changed:
+
+- `POLICY_IN_USE` (409): other pages (live or in the trash) still use the permissions that belong to the page being deleted. Move the live pages or remove their own permissions, restore the trashed pages and file them elsewhere or delete them permanently first, then try again. Redirects that merely point at the page are removed together with it, so they never cause this refusal.
+- 403: you cannot manage the permissions of one of the redirects that would be removed. Ask a manager of those permissions to grant you manage access, then try again. Permissions with no manager left are first given a manager back through the administrator recovery procedure. Being a Crowi administrator does not stand in for these permissions.
+
+When you switch a stage (activation arm), follow [Upgrading](./upgrade): stop every replica, repair every pending operation, apply the migration, and start the same build. Do not switch with an operation still pending repair. Running old and new builds side by side by skipping these steps leaves problems that only the procedure avoids.
 
 ## Search
 

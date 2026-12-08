@@ -103,7 +103,7 @@ export const registerBookmarkRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>
       debug('listMyBookmarks called with:', { limit, offset, userId: user._id });
 
       try {
-        const result = await Bookmark.findByUserId(user._id, { limit, offset });
+        const result = await Bookmark.findByUserId(user._id, { limit, offset }, user);
         const bookmarks = (result.data as BookmarkDocument[]).filter((bookmark) => bookmark.page);
         const total: number = result.meta.total;
 

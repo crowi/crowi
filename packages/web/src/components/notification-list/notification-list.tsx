@@ -41,20 +41,26 @@ export function NotificationList() {
   const canMarkAllAsRead = unreadCount > 0 || allNotifications.some(isUnopenedNotification);
 
   const handleOpenNotification = async (notification: Notification) => {
+    // Same as the bell: the open response, not the list row, decides whether
+    // the target can still be followed.
+    let opened = notification;
     try {
-      await openNotification.mutateAsync(notification._id);
+      opened = await openNotification.mutateAsync(notification._id);
     } catch {
       // Even if marking as opened failed, still navigate to the target page so
       // the user is not blocked by a transient error (parity with bell dropdown).
     }
+    // A redacted target is marked opened but not followed.
+    const href = resolveNotificationHref(opened);
+    if (href === null) return;
     // `scroll: false` so Next.js doesn't jump-to-top while the target
     // heading is still being rendered; page-content's hash-watching
     // MutationObserver does the in-page scroll once the AST lands.
-    router.push(resolveNotificationHref(notification), { scroll: false });
+    router.push(href, { scroll: false });
     // Same caveat as notification-bell: hash-watch only re-runs on
     // an actual hashchange; drive the scroll manually for COMMENT
     // actions so same-pathname/same-hash clicks still land properly.
-    if (notification.action === NotificationActionEnum.COMMENT) {
+    if (opened.action === NotificationActionEnum.COMMENT) {
       scrollToSectionWhenReady(SCROLL_TARGETS.COMMENTS);
     }
   };

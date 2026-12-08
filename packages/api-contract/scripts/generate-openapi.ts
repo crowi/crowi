@@ -35,6 +35,7 @@ import { OpenAPIHono } from '@hono/zod-openapi';
 import jsYaml from 'js-yaml';
 
 import {
+  adminAccessRoutes,
   adminAppRoutes,
   adminArtifactRoutes,
   adminAuthRoutes,
@@ -42,9 +43,17 @@ import {
   adminMailRoutes,
   adminPageDeletionRoutes,
   adminPluginsRoutes,
+  adminRolesRoutes,
   adminSearchRoutes,
   adminSecurityRoutes,
   adminStorageRoutes,
+  adminWikiGuidelinesRoutes,
+  wikiGuidelinesRoutes,
+  accessChangeApprovalRoutes,
+  accessChangePlanRoutes,
+  accessChangeRestoreRoutes,
+  accessRoleRoutes,
+  selfAccessRoutes,
   adminUsersRoutes,
   appRoutes,
   artifactRoutes,
@@ -63,6 +72,7 @@ import {
   oauthSessionRoutes,
   oauthRoutes,
   notificationRoutes,
+  pageAccessRoutes,
   pageCollabRoutes,
   pagePreviewRoutes,
   pageRoutes,
@@ -73,8 +83,43 @@ import {
   searchRoutes,
   tokenAuthRoutes,
   userRoutes,
+  AccessChangeApprovalRequestSchema,
+  AccessChangeErrorSchema,
+  AccessChangePlanSchema,
+  AccessChangePreviewSchema,
+  AccessChangeProposeRequestSchema,
+  AccessChangeRejectionSchema,
+  RestorePolicyRequestSchema,
+  AccessChangeReviewSchema,
+  AccessRoleResponseSchema,
+  SelfAccessResponseSchema,
+  AccessUserRolesResponseSchema,
+  AdminAuthorizationPendingSchema,
+  AdminExternalKeyResultSchema,
+  AdminMembershipResultSchema,
   AdminPagerSchema,
   AdminRequiredErrorSchema,
+  AdminRoleDeleteResultSchema,
+  AdminRoleErrorSchema,
+  AdminRoleWriteResultSchema,
+  AdminRootPolicyResultSchema,
+  AuthorizationAuditEventSchema,
+  PageAccessCheckSchema,
+  PageAccessErrorSchema,
+  PageAccessMutationResultSchema,
+  PageAccessPolicySchema,
+  PageAccessSummarySchema,
+  RemovePageAccessPolicyRequestSchema,
+  ReplacePageAccessPolicyRequestSchema,
+  AuthorizationSweepCursorSchema,
+  AuthorizationSweepWireSchema,
+  RecoveryReportSchema,
+  RoleExternalKeySchema,
+  RoleMemberSchema,
+  RoleSchema,
+  RoleUsageSchema,
+  RootPolicySchema,
+  SweepRequestSchema,
   AdminUserIdParamSchema,
   AdminUserMutationResponseSchema,
   ApiErrorSchema,
@@ -160,6 +205,7 @@ import {
   UpdateAdminUserEmailRequestSchema,
   UpdateAppSettingsRequestSchema,
   UpdateAppSettingsResponseSchema,
+  UpdateWikiGuidelinesRequestSchema,
   UpdateMailSettingsRequestSchema,
   UpdateMailSettingsResponseSchema,
   UpdatePageRequestSchema,
@@ -170,6 +216,7 @@ import {
   UserPublicSchema,
   UserStatusErrorSchema,
   ValidationErrorSchema,
+  WikiGuidelinesResponseSchema,
   WikiLinkSchema,
 } from '../src/index.js';
 
@@ -293,6 +340,10 @@ const schemas = [
   ['UpdateAppSettingsRequest', UpdateAppSettingsRequestSchema],
   ['UpdateAppSettingsResponse', UpdateAppSettingsResponseSchema],
   ['AppSettingsValidationError', AppSettingsValidationErrorSchema],
+
+  // wiki guidelines
+  ['WikiGuidelinesResponse', WikiGuidelinesResponseSchema],
+  ['UpdateWikiGuidelinesRequest', UpdateWikiGuidelinesRequestSchema],
   ['GetMailSettingsResponse', GetMailSettingsResponseSchema],
   ['UpdateMailSettingsRequest', UpdateMailSettingsRequestSchema],
   ['UpdateMailSettingsResponse', UpdateMailSettingsResponseSchema],
@@ -309,6 +360,47 @@ const schemas = [
   ['UpdatePluginConfigResponse', UpdatePluginConfigResponseSchema],
   ['PluginNotFoundError', PluginNotFoundErrorSchema],
   ['PluginConfigValidationError', PluginConfigValidationErrorSchema],
+
+  // admin: page authorization (RFC-0026)
+  ['Role', RoleSchema],
+  ['RoleMember', RoleMemberSchema],
+  ['RoleUsage', RoleUsageSchema],
+  ['RoleExternalKey', RoleExternalKeySchema],
+  ['AdminRoleError', AdminRoleErrorSchema],
+  ['AdminAuthorizationPending', AdminAuthorizationPendingSchema],
+  ['AdminRoleWriteResult', AdminRoleWriteResultSchema],
+  ['AdminExternalKeyResult', AdminExternalKeyResultSchema],
+  ['AdminRoleDeleteResult', AdminRoleDeleteResultSchema],
+  ['AdminMembershipResult', AdminMembershipResultSchema],
+  ['RootPolicy', RootPolicySchema],
+  ['AdminRootPolicyResult', AdminRootPolicyResultSchema],
+  ['AuthorizationAuditEvent', AuthorizationAuditEventSchema],
+  ['RecoveryReport', RecoveryReportSchema],
+  ['SweepRequest', SweepRequestSchema],
+  ['AuthorizationSweepCursor', AuthorizationSweepCursorSchema],
+  ['AuthorizationSweep', AuthorizationSweepWireSchema],
+
+  // page access policy (RFC-0026)
+  ['PageAccessSummary', PageAccessSummarySchema],
+  ['PageAccessPolicy', PageAccessPolicySchema],
+  ['ReplacePageAccessPolicyRequest', ReplacePageAccessPolicyRequestSchema],
+  ['RemovePageAccessPolicyRequest', RemovePageAccessPolicyRequestSchema],
+  ['PageAccessMutationResult', PageAccessMutationResultSchema],
+  ['PageAccessCheck', PageAccessCheckSchema],
+  ['PageAccessError', PageAccessErrorSchema],
+  ['AccessRoleResponse', AccessRoleResponseSchema],
+  ['AccessUserRolesResponse', AccessUserRolesResponseSchema],
+  ['SelfAccessResponse', SelfAccessResponseSchema],
+
+  // permission-change plans
+  ['AccessChangeProposeRequest', AccessChangeProposeRequestSchema],
+  ['AccessChangePreview', AccessChangePreviewSchema],
+  ['AccessChangePlan', AccessChangePlanSchema],
+  ['AccessChangeError', AccessChangeErrorSchema],
+  ['AccessChangeReview', AccessChangeReviewSchema],
+  ['AccessChangeApprovalRequest', AccessChangeApprovalRequestSchema],
+  ['AccessChangeRejection', AccessChangeRejectionSchema],
+  ['RestorePolicyRequest', RestorePolicyRequestSchema],
 ] as const;
 
 for (const [name, schema] of schemas) {
@@ -351,6 +443,7 @@ const routeGroups = [
   userRoutes,
   bookmarkRoutes,
   backlinkRoutes,
+  wikiGuidelinesRoutes,
   commentRoutes,
   revisionRoutes,
   // RFC-0021 Phase 3 — the merged timeline, a page-scoped read registered
@@ -361,6 +454,16 @@ const routeGroups = [
   // -> pageCollab -> presence -> notification — see
   // `packages/api/src/hono/index.ts:buildHonoApp`).
   pageRoutes,
+  // A Page's access policy, registered between page and page-preview to mirror the buildHonoApp chain.
+  pageAccessRoutes,
+  // Read-only Role routes for an admin's agent, registered right after the page access routes.
+  accessRoleRoutes,
+  // The caller's own access overview, right after the Role routes.
+  selfAccessRoutes,
+  // Permission-change plans, registered after the access routes they propose changes to.
+  accessChangePlanRoutes,
+  accessChangeApprovalRoutes,
+  accessChangeRestoreRoutes,
   pagePreviewRoutes,
   // Artifact URL minting route, registered after page-preview.
   artifactRoutes,
@@ -390,6 +493,7 @@ const routeGroups = [
   adminAppRoutes,
   adminAuthRoutes,
   adminSecurityRoutes,
+  adminWikiGuidelinesRoutes,
   adminMailRoutes,
   adminStorageRoutes,
   adminSearchRoutes,
@@ -400,6 +504,10 @@ const routeGroups = [
   // (registerAdminArtifactRoutes runs right after registerAdminPluginsRoutes,
   // before notification).
   adminArtifactRoutes,
+  // Page authorization administration (RFC-0026), registered right after admin.artifact and before
+  // notification to mirror the buildHonoApp chain.
+  adminRolesRoutes,
+  adminAccessRoutes,
   notificationRoutes,
 ];
 for (const group of routeGroups) {

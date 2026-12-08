@@ -1,4 +1,6 @@
 import { Command } from 'commander';
+import { registerAccess } from './commands/access';
+import { registerAccessRepair } from './commands/access-repair';
 import { registerMigrate } from './commands/migrate';
 import { registerPageHistoryRepair } from './commands/page-history-repair';
 import { registerRebuild } from './commands/rebuild';
@@ -50,6 +52,10 @@ export function createProgram(): Command {
   // shape as `watcher backfill`, not a `rebuild`/`migrate` task (it repairs
   // Phase-1 bookkeeping state, not derived data).
   registerPageHistoryRepair(program);
+  // RFC-0026 §9: the stopped-maintenance repair of page authorization metadata.
+  registerAccessRepair(program);
+  // RFC-0026 §14: the stopped-maintenance entries of the authority cutover.
+  registerAccess(program);
 
   return program;
 }

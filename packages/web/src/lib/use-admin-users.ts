@@ -1,7 +1,5 @@
 'use client';
 
-import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
-import { apiClient } from './api-client';
 import type {
   AdminUserMutationResponse,
   DeleteAdminUserResponse,
@@ -15,6 +13,8 @@ import type {
   UpdateAdminUserEmailRequest,
 } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { apiClient } from './api-client';
 
 export interface UseAdminUsersParams {
   q?: string;
@@ -81,22 +81,24 @@ const throwAdminUserEditError = async (response: Response, fallback: string): Pr
  * (ts-rest) to `apiClient.admin.users.*.$method` (`createClient`). Wire
  * payload byte-identical; 409 still surfaces `EmailConflictError`.
  */
+export async function fetchAdminUsers(params: UseAdminUsersParams): Promise<ListAdminUsersResponse> {
+  const toQ = (v: number | undefined) => (v === undefined ? undefined : String(v));
+  const response = await apiClient.admin.users.$get({
+    query: {
+      q: params.q,
+      status: toQ(params.status),
+      page: toQ(params.page),
+      limit: toQ(params.limit),
+    },
+  });
+  if (response.status === 200) return (await response.json()) as ListAdminUsersResponse;
+  return throwAdminUserError(response, 'Failed to fetch users');
+}
+
 export function useAdminUsers(params: UseAdminUsersParams) {
   return useQuery({
     queryKey: adminUsersKeys.list(params),
-    queryFn: async (): Promise<ListAdminUsersResponse> => {
-      const toQ = (v: number | undefined) => (v === undefined ? undefined : String(v));
-      const response = await apiClient.admin.users.$get({
-        query: {
-          q: params.q,
-          status: toQ(params.status),
-          page: toQ(params.page),
-          limit: toQ(params.limit),
-        },
-      });
-      if (response.status === 200) return (await response.json()) as ListAdminUsersResponse;
-      return throwAdminUserError(response, 'Failed to fetch users');
-    },
+    queryFn: () => fetchAdminUsers(params),
     placeholderData: keepPreviousData,
     staleTime: 30 * 1000,
     refetchOnWindowFocus: false,
@@ -281,5 +283,43 @@ export function useAdminPendingUsersCount() {
     staleTime: 30 * 1000,
     refetchInterval: 60 * 1000,
     refetchOnWindowFocus: true,
+  });
+}
+
+/** A home Page retry that did not finish: still pending, or blocked by something an administrator must fix first. */
+export class UserHomeRetryError extends Error {
+  readonly state: 'pending' | 'blocked';
+  readonly code: string | null;
+  constructor(state: 'pending' | 'blocked', code: string | null, message: string) {
+    super(message);
+    this.name = 'UserHomeRetryError';
+    this.state = state;
+    this.code = code;
+  }
+}
+
+/**
+ * Prepare a user's home Page again (RFC-0026 S-2). Only a 200 is done; a 202 is pending and a 409 is blocked, both
+ * surfaced as {@link UserHomeRetryError} so the caller never reports them as finished. The list is refreshed either way.
+ */
+export function useRetryUserHome() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (params: { id: string }): Promise<{ state: 'done' }> => {
+      const response = await apiClient.admin.users[':id'].home.retry.$post({ param: { id: params.id } });
+      if (response.status === 200) return { state: 'done' };
+      if (response.status === 202) {
+        const body = (await response.json()) as { code: string | null };
+        throw new UserHomeRetryError('pending', body.code, m['admin.users.home.retry_pending']());
+      }
+      if (response.status === 409) {
+        const body = (await response.json()) as { error: { code: string } };
+        throw new UserHomeRetryError('blocked', body.error.code, m['admin.users.home.retry_blocked']());
+      }
+      return throwAdminUserError(response, m['admin.users.home.retry_failed']());
+    },
+    onSettled: () => {
+      queryClient.invalidateQueries({ queryKey: adminUsersKeys.all });
+    },
   });
 }

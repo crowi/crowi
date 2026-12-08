@@ -560,6 +560,13 @@ describe('strict HTML policy', () => {
       assert.ok(!CLOBBERING_NAMES.has('faq'));
     });
 
+    it('drops an author id or name in the generated React / Radix id range', () => {
+      assert.equal(
+        out(rawHtml('<h2 id="_r_3_">a</h2><span id="radix-_R_1_">b</span><a name="_r_x">c</a><span id="r_1">d</span><span id="x_r_1_">e</span>')),
+        '<h2>a</h2><span>b</span><a>c</a><span id="r_1">d</span><span id="x_r_1_">e</span>',
+      );
+    });
+
     it('applies the size/emptiness bounds', () => {
       assert.equal(
         out(rawHtml(`<span id="${'a'.repeat(256)}">1</span><span id="${'a'.repeat(257)}">2</span><span id="">3</span>`)),

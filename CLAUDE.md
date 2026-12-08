@@ -57,10 +57,15 @@ Scripts live in root + per-package `package.json`. `pnpm <script>` filters with
   with dev data for the same disk path. tmpfs means it is fully disposable:
   a restart or `docker compose down` loses all data with no consequence
   (tests only ever write per-file scratch databases their own teardown
-  already drops). `packages/api/src/test/global-setup.js` probes 27018 first,
-  falls back to the dev `mongodb` (27017), and finally to an in-process
-  `mongodb-memory-server` when neither is reachable — a checkout that hasn't
-  pulled this compose change keeps working unchanged.
+  already drops). `packages/api/src/test/global-setup.js` probes 27018 first
+  (with a load-tolerant timeout and one retry), then falls back to the dev
+  `mongodb` (27017). When neither is reachable it throws, naming the probed
+  candidates and the ways out: start the test MongoDB on 27018, point
+  `TEST_MONGO_URI` / `MONGO_URI` at a reachable server, or set
+  `CROWI_TEST_ALLOW_MEMORY_MONGO=1` to opt in to a per-file
+  `mongodb-memory-server` (spawns a local `mongod` per test file, so it is
+  never adopted implicitly). `@crowi/collab` and `@crowi/plugin-search-mongo`
+  use the same rule.
 - **Targeted run**: `pnpm --filter @crowi/api <script>` to run a script in
   one package only.
 - **Lint must be errors=0** (warnings tolerated). pre-push lefthook enforces.
@@ -194,8 +199,17 @@ In-flight work is whatever sits in `.feature-state/specs/`.
 ### main-direct commit strategy
 - All work commits to **main directly**. No PR / no per-feature branch by default.
 - `git push` waits for explicit user instruction (see `~/.claude/CLAUDE.md`).
+- Once the user has said to push a piece of work, a later commit that continues that same work (for example, another fix for alerts on the same dependency that arrived after the push) is pushed without asking again. Commits for unrelated work still wait for an instruction.
 - Origin is on GitHub but pushes are intentional. Do not create branches /
   PRs unless asked.
+
+### Release lines: main is 2.0, `dev-2.1` is 2.1
+2.0 is feature-frozen. Until 2.0 ships, main takes only security fixes, UI improvements and bug fixes; everything else in this file that says "main" applies to that work unchanged.
+- **New features target `dev-2.1`.** 2.1's headline feature is OAuth for external MCP connectors (RFC-0022). Feature worktrees branch from `dev-2.1` and are integrated back into `dev-2.1`, not into main.
+- **Fixes land on main first, then reach `dev-2.1` by merging main into it** (`git merge main` on `dev-2.1`). Never rebase `dev-2.1`, never cherry-pick a fix the other way, and never merge `dev-2.1` into main before 2.0 ships. A bug found while working on `dev-2.1` that also exists in 2.0 is fixed on main and merged forward.
+- **Changesets written on `dev-2.1` stay there** and are released as 2.1 once it merges into main after 2.0.
+- Pushing `dev-2.1` waits for an instruction, the same as main.
+- **`dev-2.3` is the iOS app's line** (2.3; 2.2 is Discord sign-in and role sync, which has no line yet). It started from `feature-ios-app/impl`, and that worktree keeps working on its branch as a feature of `dev-2.3` (`crowiLine dev-2.3`), integrated into `dev-2.3`, never into main. It takes in other work by merging the line before it (`dev-2.1` today) into `dev-2.3`; the same no-rebase, no-cherry-pick and push-on-instruction rules apply.
 
 ### Answering "where does X stand?"
 Before answering whether something was merged, pushed, released, recorded on the wiki, or which specs are ready, run `bash .claude/scripts/status.sh` and answer from its tables (main's unpushed commits, each worktree's ahead/behind, task status and whether it is in main, every spec's status, the latest tag and its wiki record). Do not answer from memory of the conversation: those facts change under other sessions.
@@ -225,8 +239,7 @@ the reflog.)
 
 ### Parallel worktree workflow
 - Long features run in a `gw start <name>` worktree at `crowi-<name>/`.
-  Multiple worktrees can run concurrently (e.g. backlink, admin-security,
-  refactor-comment).
+- **At most two implementation worktrees run at once.** Crowi's test runs take a lot of CPU and memory; more than two at a time slows the machine down and makes tests fail from load. Parked worktrees (`crowiHold`) and ones waiting to be integrated do not count. Further specs wait in `.feature-state/kickoff-chain.json` and start as earlier ones are integrated (crowi-kickoff Step 3).
 - When a worktree is done, run `/integrate-worktree <name>` from the main
   worktree. The skill: merges into main → resolves conflicts → runs
   `pnpm test / type-check / lint` → closes the worktree (`gw end`) →
@@ -324,10 +337,18 @@ gates (repro → fix → type-check/test/lint → commit). Skipping this and jus
 committing an inline Sonnet-authored theory is the failure mode this rule
 exists to prevent.
 
+### CI time budget: make tests cheaper, never raise the limit
+CI is held under 15 minutes by a budget in `.github/ci-budget.json`: every job's `timeout-minutes`, a warning and a failure line for each test step, and a per-file line for api jest files (with allowances for the files already known to be slow). The limits are deliberate. When CI warns or fails on one, the fix is in the tests, not in the budget — `node scripts/ci-budget.mjs guidance` lists what to do, and the job summary of each test job lists its time and the slowest api test files.
+
+- Writing tests: wait for a condition instead of sleeping for a fixed time; build shared fixtures once per file (`beforeAll`) instead of per test; do not repeat a case another test already covers; keep api test files small enough to balance across the jest shards (a shard takes whole files).
+- **Loosening the budget is the user's decision.** That covers raising a limit, adding or raising a file allowance, adding an approver, or raising a job's `timeout-minutes` past the budget. Do not do it to get CI green; stop and ask. The commit that does it needs a `CI-Budget-Approved-By: <approver>` line from the user, and the `CI time budget` job rejects it otherwise. Claude Code's hooks refuse an edit that loosens the file and the usual shell writes to it (`.claude/scripts/validate-ci-budget-write.js`, `validate-bash.js`); the CI job is what enforces it, the hooks only stop the attempt early.
+- Tightening is free and welcome: when a slow file gets faster, lower or remove its allowance in the same commit.
+
 ### Hooks (lefthook)
 - **pre-commit**: Biome format on staged files
 - **pre-push**: `pnpm lint` (errors=0 required) + `pnpm check:openapi` (only when `packages/api-contract/**` changed — the OpenAPI artifacts must be regenerated and committed)
 - Installed during `pnpm install`.
+- A hook exports `GIT_DIR`, so a test that builds a throwaway repo without dropping it writes into the real repository's shared config (`.claude/scripts/git-test-env.sh` lists the variables; `git-test-env-isolation.test.sh` guards the suites). If main ever answers `must be run in a work tree`, recovering means checking all of `git config --local --list`, not only `core.bare`: also remove any `user.name` / `user.email` / `commit.gpgsign` a fixture wrote, and check `git worktree list` for fixture paths. Otherwise later commits go out under the fixture's identity, unsigned.
 
 ### Commit messages
 - **Always write commit messages in English** (subject + body), even when

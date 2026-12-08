@@ -33,6 +33,7 @@ export type UserRowActionKind =
   | 'reset-password'
   | 'update-email'
   | 'unlink-identity'
+  | 'retry-home'
   | 'delete';
 
 export interface UserRowAction {
@@ -85,6 +86,34 @@ function statusPillClass(status: number | undefined): string {
     default:
       return 'bg-muted text-muted-foreground';
   }
+}
+
+/**
+ * The home Page state beside an active account (RFC-0026 S-2). A finished account whose home is still pending or
+ * blocked says so — it is never shown as complete — and offers the retry. A done home, or an account without an
+ * activation record, shows nothing.
+ */
+function HomeStateCell({ user, onAction }: { user: AdminUserListItem; onAction?: (action: UserRowAction) => void }) {
+  if (user.status !== UserStatusEnum.ACTIVE || (user.home.state !== 'pending' && user.home.state !== 'blocked')) return null;
+  const label = user.home.state === 'blocked' ? m['admin.users.home.state_blocked']() : m['admin.users.home.state_pending']();
+  return (
+    <div className="mt-1 flex items-center gap-1" data-testid="user-home-state">
+      <span
+        className={cn(
+          'inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap',
+          user.home.state === 'blocked' ? 'bg-red-100 text-red-800' : 'bg-yellow-100 text-yellow-800',
+        )}
+        title={user.home.code ?? undefined}
+      >
+        {label}
+      </span>
+      {onAction && (
+        <Button type="button" variant="link" size="sm" className="h-auto p-0 text-xs" onClick={() => onAction({ kind: 'retry-home', user })}>
+          {m['admin.users.home.retry']()}
+        </Button>
+      )}
+    </div>
+  );
 }
 
 export function UsersPager({ pager, onPageChange }: { pager: AdminPager; onPageChange: (page: number) => void }) {
@@ -313,6 +342,7 @@ export function UsersTable({ users, pager, onPageChange, onAction, currentUserId
                   <span className={cn('inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium whitespace-nowrap', statusPillClass(user.status))}>
                     {formatStatus(user.status)}
                   </span>
+                  <HomeStateCell user={user} onAction={onAction} />
                 </td>
                 <td className="px-4 py-3">
                   {user.admin && (

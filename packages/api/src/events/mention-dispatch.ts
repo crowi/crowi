@@ -1,10 +1,13 @@
 import Debug from 'debug';
-import type { Types } from 'mongoose';
+import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import type { ActivityDocument } from 'src/models/activity';
 import type { RevisionDocument, RevisionMention } from 'src/models/revision';
+import { isCanonicalPointerRow, requireRevisionReaderSnapshot, revisionReachabilityClause } from 'src/service/page-access/revision-reachability';
+import { loadRawPageVersionEvidence, PageEvidenceMalformedError, type PageVersionEvidence } from 'src/service/page-authorization-evaluator';
 import type { UserDocument } from 'src/models/user';
 import ActivityDefine from 'src/util/activity-define';
+import { selectReadableRecipients } from 'src/util/notification-recipients';
 
 const debug = Debug('crowi:events:mention-dispatch');
 
@@ -28,10 +31,13 @@ interface UserLike {
  *   2. Loads the previous revision (if any) for diff, so only **newly
  *      added** `@username` tokens trigger a notification — re-saving
  *      a page without changing mentions is a no-op.
- *   3. For each new mention: resolve to a User document, skip
- *      self-mention / inactive user / unknown username, then create
- *      an Activity (action MENTION) and a Notification directly for
- *      the single recipient via `Notification.upsertByActivity`.
+ *   3. Resolve each new mention to a User document, skipping
+ *      self-mention / inactive user / unknown username, then keep only
+ *      the users who can read the page (one authorization call for all
+ *      of them, against the page re-read from the database). For each
+ *      of those, create an Activity (action MENTION) and a Notification
+ *      directly for the single recipient via
+ *      `Notification.upsertByActivity`.
  *
  * The `Activity.post('save')` hook for MENTION is intentionally a no-op
  * (see `models/activity.ts`) — a mention has exactly one recipient and
@@ -88,8 +94,7 @@ export async function dispatchMentions(crowi: Crowi, savedPage: PageLike | undef
     return;
   }
   const pageId = savedPage._id;
-  const revisionId = savedPage.revision;
-  if (!pageId || !revisionId) {
+  if (!pageId || !savedPage.revision) {
     debug('skip: savedPage missing _id or revision (page=%o)', pageId);
     return;
   }
@@ -99,9 +104,23 @@ export async function dispatchMentions(crowi: Crowi, savedPage: PageLike | undef
   const Activity = crowi.model('Activity');
   const Notification = crowi.model('Notification');
 
-  const currentRev = (await Revision.findById(revisionId).exec()) as RevisionDocument | null;
-  if (!currentRev) {
-    debug('skip: latest revision %s not found', revisionId);
+  // R-B: the current revision is the Page's own canonical pointer as the primary shows it now, never an id the
+  // event carried; R-C: the previous one is looked up under that same evidence, so a staged candidate that did
+  // not win is never diffed against and never makes a mention look new.
+  let evidence: PageVersionEvidence | null;
+  try {
+    evidence = await loadRawPageVersionEvidence(crowi, new Types.ObjectId(String(pageId)));
+  } catch (err) {
+    if (err instanceof PageEvidenceMalformedError) return;
+    throw err;
+  }
+  if (!evidence || !evidence.revision) {
+    debug('skip: page %s has no current revision', String(pageId));
+    return;
+  }
+  const currentRev = (await Revision.findById(evidence.revision).read('primary').exec()) as RevisionDocument | null;
+  if (!currentRev || !isCanonicalPointerRow(currentRev.toObject({ depopulate: true }), evidence.pageId)) {
+    debug('skip: latest revision of page %s not readable', String(pageId));
     return;
   }
 
@@ -112,15 +131,15 @@ export async function dispatchMentions(crowi: Crowi, savedPage: PageLike | undef
 
   // Previous revision on the same page, keyed by the immutable `page` id
   // (DC-5 — see `RevisionDocument.page`; a `path` key could mix in an
-  // unrelated page that later reused this path). `path` fallback only for
-  // pre-migration rows without the field. First-save (no prior revision)
-  // degrades to "all mentions are new", which is the desired semantics.
+  // unrelated page that later reused this path). First-save (no prior
+  // revision) degrades to "all mentions are new", which is the desired
+  // semantics.
   // `select('meta')`: only `meta.mentions` is read — without it this
   // per-save findOne fetches the full body/renderedAst of the previous
   // revision just to throw it away.
-  const notSelf = { _id: { $ne: currentRev._id } };
-  const prevRevisionQuery = currentRev.page ? { page: currentRev.page, ...notSelf } : { path: currentRev.path, ...notSelf };
-  const prevRev = (await Revision.findOne(prevRevisionQuery).sort({ createdAt: -1 }).select('meta').exec()) as RevisionDocument | null;
+  requireRevisionReaderSnapshot(crowi);
+  const prevRevisionQuery = { $and: [{ page: evidence.pageId, _id: { $ne: currentRev._id } }, revisionReachabilityClause(evidence)] };
+  const prevRev = (await Revision.findOne(prevRevisionQuery).sort({ createdAt: -1, _id: -1 }).select('meta').read('primary').exec()) as RevisionDocument | null;
   const prevMentions = extractMentionUsernames(prevRev?.meta?.mentions);
 
   const newUsernames: string[] = [];
@@ -135,6 +154,8 @@ export async function dispatchMentions(crowi: Crowi, savedPage: PageLike | undef
 
   const authorId = user._id;
 
+  // Resolve every new username first, so who may read the page is decided for all of them in one call.
+  const candidates: Array<{ username: string; mentionedUser: UserDocument }> = [];
   for (const username of newUsernames) {
     try {
       const mentionedUser = (await User.findOne({ username }).exec()) as UserDocument | null;
@@ -150,7 +171,31 @@ export async function dispatchMentions(crowi: Crowi, savedPage: PageLike | undef
         debug('skip: self-mention by %s', username);
         continue;
       }
+      candidates.push({ username, mentionedUser });
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : String(err);
+      console.warn(`[crowi:mention-dispatch] failed to dispatch mention for '@${username}': ${message}`);
+    }
+  }
+  if (candidates.length === 0) {
+    return;
+  }
 
+  // The Activity itself says "someone mentioned you on this page", so it is not created for a user who cannot
+  // read the page. `savedPage` is the event-time value; the stored page decides, since its grant may have moved.
+  const readableIds = await selectReadableRecipients(
+    crowi,
+    pageId,
+    candidates.map(({ mentionedUser }) => mentionedUser._id),
+  );
+  const readable = new Set(readableIds.map(String));
+
+  for (const { username, mentionedUser } of candidates) {
+    if (!readable.has(String(mentionedUser._id))) {
+      debug('skip: user %s cannot read page %s', username, String(pageId));
+      continue;
+    }
+    try {
       const activity = (await Activity.createByPageMention(savedPage, mentionedUser, { _id: authorId })) as ActivityDocument;
       await Notification.upsertByActivity(mentionedUser._id, activity);
     } catch (err: unknown) {

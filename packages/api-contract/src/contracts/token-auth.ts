@@ -26,11 +26,12 @@ import {
   TokenAuthRegisterRequestSchema,
   TokenAuthResponseSchema,
 } from '../schemas/auth';
+import { SCOPES } from '../schemas/oauth';
 import { ApiErrorSchema, ApplicationNotInstalledErrorSchema, AuthenticationRequiredErrorSchema, InternalServerErrorSchema } from '../schemas/common';
 
 const TokenLogoutResponseSchema = z.object({ message: z.string() });
 
-const TokenMeResponseSchema = z.object({
+export const TokenMeResponseSchema = z.object({
   user: z.object({
     id: z.string(),
     username: z.string(),
@@ -41,7 +42,13 @@ const TokenMeResponseSchema = z.object({
     admin: z.boolean().optional(),
     createdAt: z.string(),
   }),
+  /** The credential the server authenticated for this request; `scopes` is exactly its granted set, sorted, with no umbrella expansion. */
+  credential: z.object({
+    kind: z.enum(['web', 'pat', 'oauth']),
+    scopes: z.array(z.enum(SCOPES)),
+  }),
 });
+export type TokenMeResponse = z.infer<typeof TokenMeResponseSchema>;
 
 export const tokenLoginRoute = createRoute({
   method: 'post',
@@ -197,7 +204,7 @@ export const tokenMeRoute = createRoute({
   path: '/auth/me',
   tags: ['tokenAuth'],
   security: [{ bearerAuth: [] }],
-  summary: 'Get current user information',
+  summary: 'Get current user information and the credential used for this request',
   responses: {
     200: {
       description: 'Current user',

@@ -17,7 +17,9 @@ import { resolveArtifactPolicySnapshot } from 'src/artifact/policy';
 import { resolveTargetRevision } from 'src/artifact/revision-lookup';
 import type Crowi from 'src/crowi';
 import type { RevisionDocument } from 'src/models/revision';
-import { loadGrantedPage } from 'src/util/ts-rest-helpers';
+import { findRevisionOwnerRef } from 'src/service/page-access/revision-reachability';
+import { authorizeRevisionPage } from 'src/service/page-authorization-read';
+import { invalidPageIdResponse, isValidObjectId } from 'src/util/ts-rest-helpers';
 
 import type { CrowiHonoBindings } from '../app';
 import { requireScope } from '../middleware/require-scope';
@@ -43,9 +45,6 @@ const INVALID_REVISION_ID_BODY = {
 };
 
 export const registerArtifactStreamRoutes = (app: OpenAPIHono<CrowiHonoBindings>, crowi: Crowi) => {
-  const Page = crowi.model('Page');
-  const Revision = crowi.model('Revision');
-
   // Same guard shape `attachment-stream.ts` installs for `/original` and
   // `/download` (`requireScope`, not `applyScope` — this is a hand-coded
   // route, not a `createRoute(...)` contract). MUST run after the
@@ -75,9 +74,21 @@ export const registerArtifactStreamRoutes = (app: OpenAPIHono<CrowiHonoBindings>
     const payload = verifyArtifactToken(key, token, { pageId: pathPageId, revisionId: pathRevisionId }, Date.now());
     if (payload === null) return finish('V-1', notFoundResponse());
 
+    // R-A: the named Revision's owner (id and Page only) → the token holder's own read authorization on that Page,
+    // as version evidence → the body, read only when it is reachable under that evidence. A token outlives neither
+    // the holder's access nor the snapshot: a holder who lost read, or a Revision this snapshot does not make
+    // canonical, gets the same fixed 404 as a missing one.
     let revision: RevisionDocument | null;
     try {
-      revision = (await Revision.findRevision(new Types.ObjectId(pathRevisionId))) as RevisionDocument | null;
+      const owner = await findRevisionOwnerRef(crowi, new Types.ObjectId(pathRevisionId));
+      if (owner.kind !== 'ok') return finish('V-2', notFoundResponse());
+      if (owner.ref.page == null || owner.ref.page.toHexString() !== pathPageId) return finish('V-4', notFoundResponse());
+      const authorized = isValidObjectId(payload.u)
+        ? await authorizeRevisionPage(crowi, owner.ref.page, new Types.ObjectId(payload.u), 'read', { lifecycle: 'any' })
+        : ({ decision: 'deny-hidden' } as const);
+      if (authorized.decision !== 'allow') return finish('V-2', notFoundResponse());
+      const resolved = await resolveTargetRevision(crowi, pathRevisionId, authorized, pathPageId);
+      revision = resolved.ok ? resolved.revision : null;
     } catch {
       // A DB-level failure here is reported the same way a marker/CSP
       // failure below is (500, fixed text) — reuse that classification
@@ -131,24 +142,28 @@ export const registerArtifactStreamRoutes = (app: OpenAPIHono<CrowiHonoBindings>
 
     // The route's own `{[0-9a-fA-F]{24}}` constraint accepts uppercase hex
     // (Hono's own unmatched-route 404 only blocks a non-hex-shaped id), but
-    // `isValidObjectId` inside `loadGrantedPage` is lowercase-only, so an
-    // uppercase-hex id still reaches — and is rejected by — its 400
-    // INVALID_PAGE_ID branch, same as every other `isValidObjectId`-gated
-    // route in the API.
-    const grant = await loadGrantedPage(Page, pageId, user);
-    if ('error' in grant) {
-      return finish('not-granted', c.json(grant.error.body, grant.error.status), pageId);
+    // `isValidObjectId` is lowercase-only, so an uppercase-hex id still reaches
+    // — and is rejected by — the 400 INVALID_PAGE_ID branch, same as every
+    // other `isValidObjectId`-gated route in the API.
+    if (!isValidObjectId(pageId)) {
+      return finish('not-granted', c.json(invalidPageIdResponse.body, invalidPageIdResponse.status), pageId);
+    }
+    const normalizedPageId = new Types.ObjectId(pageId).toHexString();
+
+    // R-A: a named Revision's owner must be this Page; then the Page is authorized as version evidence; then the
+    // target is read under exactly that evidence. No body is read before the authorization.
+    if (revisionQuery !== undefined && isValidObjectId(revisionQuery)) {
+      const owner = await findRevisionOwnerRef(crowi, new Types.ObjectId(revisionQuery));
+      if (owner.kind !== 'ok' || !owner.ref.page || owner.ref.page.toHexString() !== normalizedPageId) {
+        return finish('revision-mismatch', c.json(PAGE_NOT_FOUND_BODY, 404), normalizedPageId, revisionQuery);
+      }
+    }
+    const authorized = await authorizeRevisionPage(crowi, new Types.ObjectId(pageId), user._id, 'read', { lifecycle: 'any' });
+    if (authorized.decision !== 'allow') {
+      return finish('not-granted', c.json(PAGE_NOT_FOUND_BODY, 404), pageId);
     }
 
-    // Same rationale as the mint route's own normalization
-    // (`handlers/artifact.ts`): `pageId` and this are the same string today
-    // (both gated lowercase by `isValidObjectId`), but every log call from
-    // here on uses the loaded document's own id so a future change to that
-    // gate can't silently mismatch them.
-    const normalizedPageId = grant.page._id.toString();
-
-    const currentRevision = grant.page.revision as unknown as RevisionDocument | undefined;
-    const resolved = await resolveTargetRevision(Revision, revisionQuery, currentRevision, normalizedPageId);
+    const resolved = await resolveTargetRevision(crowi, revisionQuery, authorized, normalizedPageId);
     if (!resolved.ok) {
       if (resolved.reason === 'invalid-id') return finish('invalid-revision', c.json(INVALID_REVISION_ID_BODY, 400), normalizedPageId);
       if (resolved.reason === 'not-found') return finish('revision-mismatch', c.json(PAGE_NOT_FOUND_BODY, 404), normalizedPageId, revisionQuery);
@@ -164,7 +179,7 @@ export const registerArtifactStreamRoutes = (app: OpenAPIHono<CrowiHonoBindings>
       return finish('not-artifact', c.json(PAGE_NOT_FOUND_BODY, 404), normalizedPageId, targetRevision._id.toString());
     }
 
-    const filename = artifactDownloadFilename(grant.page.path);
+    const filename = artifactDownloadFilename(authorized.evidence.path);
     return finish(
       'ok',
       new Response(targetRevision.body, {

@@ -98,3 +98,98 @@ describe('crowi mv — idempotency key', () => {
     expect(headers['idempotency-key']).toMatch(IDEMPOTENCY_KEY_PATTERN);
   });
 });
+
+describe('crowi mv — preview, confirmations and pending (RFC-0026 E-5)', () => {
+  const page = () => jsonResponse(200, { page: { _id: 'p1', path: '/old', revision: { _id: 'r1' } } });
+  const posts = () => fetchMock.mock.calls.filter(([, init]) => init.method === 'POST');
+  const stdoutText = () => stdout.mock.calls.map(([line]) => String(line)).join('');
+  const stderrText = () => stderr.mock.calls.map(([line]) => String(line)).join('');
+
+  it('--preview sends the move (with --no-redirect as create_redirect: false) to the preview only, and prints what to execute with', async () => {
+    fetchMock.mockResolvedValueOnce(page());
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(200, {
+        mode: 'model',
+        sameScope: false,
+        visiblePageCount: 2,
+        visibleAnchorCount: 0,
+        canExecute: true,
+        allowedStrategies: [{ strategy: 'adopt-destination', allowed: true, reason: null }],
+        previewToken: 'v1.tok',
+        effects: [{ kind: 'destination-absorption', visiblePageCount: 2 }],
+        confirmation: { scopeEffect: { digest: 'dig' } },
+      }),
+    );
+    await build().parseAsync(['mv', '/old', '/new', '--preview', '--no-redirect', '--strategy', 'adopt-destination'], { from: 'user' });
+    const [[url, init]] = posts();
+    expect(url).toMatch(/\/api\/pages\/move-preview$/);
+    expect(JSON.parse(init.body as string)).toEqual({
+      page_id: 'p1',
+      new_path: '/new',
+      include_descendants: false,
+      create_redirect: false,
+      strategy: 'adopt-destination',
+    });
+    expect((init.headers as Record<string, string>)['idempotency-key']).toBeUndefined();
+    expect(stdoutText()).toContain('--preview-token v1.tok');
+    expect(stdoutText()).toContain('--confirm-scope-change dig');
+    expect(posts()).toHaveLength(1);
+  });
+
+  it('forwards the token, strategy and confirmations, and prints the key it sends before sending', async () => {
+    fetchMock.mockResolvedValueOnce(page());
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { page: { _id: 'p1', path: '/new' }, renamed_count: 1 }));
+    await build().parseAsync(['mv', '/old', '/new', '--preview-token', 'v1.tok', '--strategy', 'keep-original', '--confirm-scope-change', 'dig'], {
+      from: 'user',
+    });
+    const [[, init]] = posts();
+    expect(JSON.parse(init.body as string)).toMatchObject({
+      previewToken: 'v1.tok',
+      strategy: 'keep-original',
+      scopeConfirmationDigest: 'dig',
+      create_redirect: true,
+    });
+    const key = (init.headers as Record<string, string>)['idempotency-key'];
+    expect(stderrText()).toContain(`Idempotency-Key: ${key}`);
+  });
+
+  it('a 202 is not a success: exit 1, and the same command with the printed key sends the same body under it', async () => {
+    fetchMock.mockResolvedValueOnce(page());
+    fetchMock.mockResolvedValueOnce(jsonResponse(202, { outcome: 'pending', operationId: 'op-7' }));
+    const failed = await build()
+      .parseAsync(['mv', '/old', '/new'], { from: 'user' })
+      .then(
+        () => undefined,
+        (err: unknown) => err as { exitCode?: number },
+      );
+    expect(failed?.exitCode).toBe(1);
+    const [[, first]] = posts();
+    const key = (first.headers as Record<string, string>)['idempotency-key'];
+    expect(stdoutText()).toContain(`--idempotency-key ${key}`);
+    expect(stdoutText()).not.toContain('Moved');
+
+    fetchMock.mockResolvedValueOnce(page());
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { page: { _id: 'p1', path: '/new' }, renamed_count: 1 }));
+    await build().parseAsync(['mv', '/old', '/new', '--idempotency-key', key], { from: 'user' });
+    const second = posts()[1][1];
+    expect((second.headers as Record<string, string>)['idempotency-key']).toBe(key);
+    expect(second.body).toBe(first.body);
+  });
+
+  it('refuses an unknown strategy and a destructive confirmation without its reason before sending anything', async () => {
+    for (const args of [
+      ['--strategy', 'merge'],
+      ['--confirm-destructive', 'd'],
+    ]) {
+      fetchMock.mockResolvedValueOnce(page());
+      const failed = await build()
+        .parseAsync(['mv', '/old', '/new', ...args], { from: 'user' })
+        .then(
+          () => undefined,
+          (err: unknown) => err as { exitCode?: number },
+        );
+      expect(failed).toBeDefined();
+    }
+    expect(posts()).toHaveLength(0);
+  });
+});

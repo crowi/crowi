@@ -5,6 +5,7 @@ import { seedStoredArtifactPage } from 'src/test/artifact-fixtures';
 import { crowi, Fixture } from 'src/test/setup';
 import { MigrationRunner } from '../runner';
 import { bodyHasRewritableWikilink, rewriteAndDetect, rewriteWikilinks, shouldRewriteWikilink, wikilinkFormat } from './wikilink-format';
+import { creationFor } from 'src/test/page-write-helpers';
 
 /**
  * RFC-0008 §10.2 step 4 / §4.3.1 — `wikilink-format` preflight migration.
@@ -346,7 +347,7 @@ describe('migration/wikilink-format — framework wiring', () => {
   });
 
   it('isPending detects a page that still contains legacy `</path>` syntax, clean once rewritten', async () => {
-    await Page.createPage(`${PATH_PREFIX}/legacy`, 'see </docs/api> here', admin, {});
+    await Page.createPage(`${PATH_PREFIX}/legacy`, 'see </docs/api> here', admin, { creation: creationFor(admin) });
 
     const runner = new MigrationRunner(crowi);
     expect(await runner.isPending(wikilinkFormat)).toBe(true);
@@ -356,7 +357,7 @@ describe('migration/wikilink-format — framework wiring', () => {
   });
 
   it('isPending is false when no `</` substring exists at all (pure v2 wikilinks)', async () => {
-    await Page.createPage(`${PATH_PREFIX}/v2only`, 'only [[/already/v2]] here, no angle close', admin, {});
+    await Page.createPage(`${PATH_PREFIX}/v2only`, 'only [[/already/v2]] here, no angle close', admin, { creation: creationFor(admin) });
     const runner = new MigrationRunner(crowi);
     expect(await runner.isPending(wikilinkFormat)).toBe(false);
   });
@@ -364,7 +365,7 @@ describe('migration/wikilink-format — framework wiring', () => {
   it('isPending is false for a page whose heading uses deprecated inline HTML (`</font>` is not a wikilink)', async () => {
     // The close-tag misfire regression at the framework layer: a heading with
     // `<font …></font>` must not pend (and `migrate apply` must not rewrite it).
-    await Page.createPage(`${PATH_PREFIX}/font`, '### <font color="1a73e8">Workspace</font>', admin, {});
+    await Page.createPage(`${PATH_PREFIX}/font`, '### <font color="1a73e8">Workspace</font>', admin, { creation: creationFor(admin) });
     const runner = new MigrationRunner(crowi);
     expect(await runner.isPending(wikilinkFormat)).toBe(false);
     const report = await runner.detect(wikilinkFormat);
@@ -377,7 +378,7 @@ describe('migration/wikilink-format — framework wiring', () => {
     // `shouldRewriteWikilink` rule (not the bare substring), so it reports
     // false — otherwise `</div>` would block boot forever, since `migrate
     // apply` rewrites only genuine wikilinks and would never clear it.
-    await Page.createPage(`${PATH_PREFIX}/htmlonly`, '<div>x</div> and <span>y</span>', admin, {});
+    await Page.createPage(`${PATH_PREFIX}/htmlonly`, '<div>x</div> and <span>y</span>', admin, { creation: creationFor(admin) });
     const runner = new MigrationRunner(crowi);
     expect(await runner.isPending(wikilinkFormat)).toBe(false);
     // detect agrees: no rewritable occurrence …
@@ -394,7 +395,7 @@ describe('migration/wikilink-format — framework wiring', () => {
     // A page with BOTH a genuine wikilink and an HTML close tag. Before apply
     // isPending is true (genuine wikilink); after apply only `</div>` remains,
     // which must NOT keep boot blocked.
-    await Page.createPage(`${PATH_PREFIX}/mixed`, 'see </docs/api> <div>x</div>', admin, {});
+    await Page.createPage(`${PATH_PREFIX}/mixed`, 'see </docs/api> <div>x</div>', admin, { creation: creationFor(admin) });
     const runner = new MigrationRunner(crowi);
     expect(await runner.isPending(wikilinkFormat)).toBe(true);
 
@@ -405,8 +406,8 @@ describe('migration/wikilink-format — framework wiring', () => {
   });
 
   it('detect reports the affected page + occurrence counts', async () => {
-    await Page.createPage(`${PATH_PREFIX}/d1`, 'a </docs/api> b </guide/intro>', admin, {});
-    await Page.createPage(`${PATH_PREFIX}/d2`, 'just <div>html</div>', admin, {});
+    await Page.createPage(`${PATH_PREFIX}/d1`, 'a </docs/api> b </guide/intro>', admin, { creation: creationFor(admin) });
+    await Page.createPage(`${PATH_PREFIX}/d2`, 'just <div>html</div>', admin, { creation: creationFor(admin) });
 
     const runner = new MigrationRunner(crowi);
     const report = await runner.detect(wikilinkFormat);
@@ -420,7 +421,7 @@ describe('migration/wikilink-format — framework wiring', () => {
       body: 'see </docs/api> here, but this body is artifact HTML',
       userId: admin._id,
     });
-    const markdownPage = await Page.createPage(`${PATH_PREFIX}/markdown-with-candidate`, 'see </docs/api> here', admin, {});
+    const markdownPage = await Page.createPage(`${PATH_PREFIX}/markdown-with-candidate`, 'see </docs/api> here', admin, { creation: creationFor(admin) });
     // A legacy row that predates the contentType field (missing-kind, not
     // explicit 'markdown') — the walker must still treat it as Markdown.
     await Revision.updateOne({ _id: markdownPage.revision._id }, { $unset: { contentType: '' } });
@@ -445,7 +446,7 @@ describe('migration/wikilink-format — framework wiring', () => {
   });
 
   it('rewrites the body via the updatePage path and records the application', async () => {
-    const created = await Page.createPage(`${PATH_PREFIX}/rewrite`, 'see </docs/api> for the API', admin, {});
+    const created = await Page.createPage(`${PATH_PREFIX}/rewrite`, 'see </docs/api> for the API', admin, { creation: creationFor(admin) });
     const pageId = created._id;
 
     const runner = new MigrationRunner(crowi);
@@ -462,7 +463,7 @@ describe('migration/wikilink-format — framework wiring', () => {
   });
 
   it('nulls yjsState / yjsCheckpointAt on the rewritten page (Yjs invalidation bug fix)', async () => {
-    const created = await Page.createPage(`${PATH_PREFIX}/yjs`, 'link </docs/api> here', admin, {});
+    const created = await Page.createPage(`${PATH_PREFIX}/yjs`, 'link </docs/api> here', admin, { creation: creationFor(admin) });
     const pageId = created._id;
 
     // Simulate an active collab session: a persisted Y.Doc snapshot exists.
@@ -483,7 +484,7 @@ describe('migration/wikilink-format — framework wiring', () => {
   });
 
   it('dry-run rewrites nothing and records nothing', async () => {
-    const created = await Page.createPage(`${PATH_PREFIX}/dry`, 'see </docs/api> here', admin, {});
+    const created = await Page.createPage(`${PATH_PREFIX}/dry`, 'see </docs/api> here', admin, { creation: creationFor(admin) });
     const pageId = created._id;
 
     const runner = new MigrationRunner(crowi, { dryRun: true });
@@ -497,7 +498,7 @@ describe('migration/wikilink-format — framework wiring', () => {
   describe('code-region exclusion (Mongo wiring)', () => {
     it('a page whose only `</…>` token is inside a tsx fence is NOT pending and applies clean', async () => {
       const body = 'Component usage:\n```tsx\n<AppShell>\n  <Page />\n</AppShell>\n```\n';
-      await Page.createPage(`${PATH_PREFIX}/fence-only`, body, admin, {});
+      await Page.createPage(`${PATH_PREFIX}/fence-only`, body, admin, { creation: creationFor(admin) });
 
       const runner = new MigrationRunner(crowi);
       expect(await runner.isPending(wikilinkFormat)).toBe(false);
@@ -514,7 +515,7 @@ describe('migration/wikilink-format — framework wiring', () => {
       const fence = '```tsx\n</AppShell>\n```';
       const inline = '`</Widget>`';
       const body = `see </docs/api> for details\n${fence}\nand ${inline} inline`;
-      const created = await Page.createPage(`${PATH_PREFIX}/mixed-code`, body, admin, {});
+      const created = await Page.createPage(`${PATH_PREFIX}/mixed-code`, body, admin, { creation: creationFor(admin) });
 
       const runner = new MigrationRunner(crowi);
       expect(await runner.isPending(wikilinkFormat)).toBe(true);
@@ -535,7 +536,7 @@ describe('migration/wikilink-format — framework wiring', () => {
     it('keeps the original lastUpdateUser (a non-bot author) and the past updatedAt after apply', async () => {
       // (i) create the page as `author` (non-admin) so lastUpdateUser != the
       // migration acting user (the oldest admin).
-      const created = await Page.createPage(`${PATH_PREFIX}/preserve`, 'see </docs/api> here', author, {});
+      const created = await Page.createPage(`${PATH_PREFIX}/preserve`, 'see </docs/api> here', author, { creation: creationFor(author) });
       const pageId = created._id;
 
       // Sanity: before apply, lastUpdateUser is the author, NOT the admin
@@ -563,7 +564,7 @@ describe('migration/wikilink-format — framework wiring', () => {
     });
 
     it('(iv) the search-index path sees the ORIGINAL updatedAt (no Mongo/index divergence)', async () => {
-      const created = await Page.createPage(`${PATH_PREFIX}/preserve-index`, 'link </docs/api> here', author, {});
+      const created = await Page.createPage(`${PATH_PREFIX}/preserve-index`, 'link </docs/api> here', author, { creation: creationFor(author) });
       const pageId = created._id;
       await Page.updateOne({ _id: pageId }, { $set: { updatedAt: PAST } });
 
@@ -595,7 +596,7 @@ describe('migration/wikilink-format — framework wiring', () => {
     });
 
     it('does not overwrite a legacy null lastUpdateUser with undefined', async () => {
-      const created = await Page.createPage(`${PATH_PREFIX}/legacy-null`, 'see </docs/api> here', author, {});
+      const created = await Page.createPage(`${PATH_PREFIX}/legacy-null`, 'see </docs/api> here', author, { creation: creationFor(author) });
       const pageId = created._id;
       // Simulate a legacy page with no lastUpdateUser / updatedAt.
       await Page.updateOne({ _id: pageId }, { $unset: { lastUpdateUser: '', updatedAt: '' } });

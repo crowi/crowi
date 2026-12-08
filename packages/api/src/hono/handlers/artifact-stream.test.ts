@@ -1,4 +1,5 @@
 import Debug from 'debug';
+import { Types } from 'mongoose';
 import { DEFAULT_ARTIFACT_MAX_BYTES } from 'src/artifact/constants';
 import { buildArtifactContentSecurityPolicy, extractArtifactDigestMarkers } from 'src/artifact/csp';
 import { ARTIFACT_TOKEN_TTL_SECONDS, deriveArtifactTokenKey, mintArtifactToken, prepareArtifactDelivery, resolveArtifactTokenKey } from 'src/artifact/delivery';
@@ -13,6 +14,8 @@ import { authHeaders, createPageViaApi, createTestUser } from 'src/test/test-hel
 import { createJwtUtil } from 'src/util/jwt';
 import { resolveSignedTokenSecret } from 'src/util/signed-token-factory';
 import request from 'supertest';
+import { pushRevisionForTest } from 'src/test/page-write-helpers';
+import * as revisionReachability from 'src/service/page-access/revision-reachability';
 
 describe('artifact-stream (the token-authenticated serve route and the JWT-authenticated download route)', () => {
   const PATH_PREFIX = '/hono-artifact-stream-test/';
@@ -61,7 +64,7 @@ describe('artifact-stream (the token-authenticated serve route and the JWT-authe
     const page = await Page.create({ path, creator: userId, lastUpdateUser: userId });
     const artifactPreWrite = { ok: true as const, body };
     const newRevision = await Revision.prepareRevision(page, body, user, { contentType: 'artifact', artifactPreWrite });
-    return Page.pushRevision(page, newRevision, user, { artifactPreWrite });
+    return pushRevisionForTest(page, newRevision, user);
   };
 
   const insufficientScopeHeaders = async () => {
@@ -105,8 +108,8 @@ describe('artifact-stream (the token-authenticated serve route and the JWT-authe
   };
 
   describe('GET /api/artifact/:pageId/:revisionId (Hono)', () => {
-    test('V-1: 404 "Not found." when the t query param is missing, and Revision.findRevision is never called', async () => {
-      const findRevisionSpy = jest.spyOn(Revision, 'findRevision');
+    test('V-1: 404 "Not found." when the t query param is missing, and the reachable Revision read is never made', async () => {
+      const findRevisionSpy = jest.spyOn(revisionReachability, 'findReachableRevision');
       const res = await request(app).get('/api/artifact/000000000000000000000000/000000000000000000000000');
       expect(res.status).toBe(404);
       expect(res.text).toBe('Not found.');
@@ -209,7 +212,7 @@ describe('artifact-stream (the token-authenticated serve route and the JWT-authe
       const key = resolveArtifactTokenKey();
       const token = mintArtifactToken(key, { p: pageId, r: revisionId, u: userId, e: Date.now() + 60_000 });
 
-      const findRevisionSpy = jest.spyOn(Revision, 'findRevision');
+      const findRevisionSpy = jest.spyOn(revisionReachability, 'findReachableRevision');
       const { res, logged } = await captureDebugLog(() => request(app).get(`/api/artifact/${pageId.toUpperCase()}/${revisionId.toUpperCase()}?t=${token}`));
       expect(res.status).toBe(404);
       expect(res.text).toBe('Not found.');
@@ -225,7 +228,9 @@ describe('artifact-stream (the token-authenticated serve route and the JWT-authe
       const key = resolveArtifactTokenKey();
       const token = mintArtifactToken(key, { p: pageId, r: revisionId, u: userId, e: Date.now() + 60_000 });
 
-      const findRevisionSpy = jest.spyOn(Revision, 'findRevision').mockRejectedValueOnce(new Error('simulated db failure, must not reach the log'));
+      const findRevisionSpy = jest
+        .spyOn(revisionReachability, 'findReachableRevision')
+        .mockRejectedValueOnce(new Error('simulated db failure, must not reach the log'));
       let res: request.Response;
       let logged: string;
       try {
@@ -436,10 +441,12 @@ describe('artifact-stream (the token-authenticated serve route and the JWT-authe
       expect(res.status).toBe(404);
     });
 
-    test('404 for a page the caller is not granted', async () => {
-      const page = await createPageViaApi(otherAccessToken, `${PATH_PREFIX}dl-private`, '# secret', 4 /* GRANT_OWNER */);
-      const res = await request(app).get(`/api/pages/${page._id}/artifact-download`).set(authHeaders(accessToken));
-      expect(res.status).toBe(404);
+    describe('404 for a page the caller is not granted', () => {
+      test('P-1 のsession downloadと署名token配送の別境界維持', async () => {
+        const page = await createPageViaApi(otherAccessToken, `${PATH_PREFIX}dl-private`, '# secret', 4 /* GRANT_OWNER */);
+        const res = await request(app).get(`/api/pages/${page._id}/artifact-download`).set(authHeaders(accessToken));
+        expect(res.status).toBe(404);
+      });
     });
 
     test('404 for a draft page owned by someone else', async () => {
@@ -498,7 +505,7 @@ describe('artifact-stream (the token-authenticated serve route and the JWT-authe
       const v1RevisionId = page.revision._id.toString();
       const v2Body = await ingestedBody(validArtifactHtml({ body: '<p>v2</p>' }));
       const v2Revision = await Revision.prepareRevision(page, v2Body, user, { contentType: 'artifact', artifactPreWrite: { ok: true, body: v2Body } });
-      await Page.pushRevision(page, v2Revision, user, { artifactPreWrite: { ok: true, body: v2Body } });
+      await pushRevisionForTest(page, v2Revision, user);
 
       const res = await request(app)
         .get(`/api/pages/${page._id}/artifact-download?revision=${v1RevisionId}`)
@@ -571,20 +578,130 @@ describe('artifact-stream (the token-authenticated serve route and the JWT-authe
   });
 
   describe('AC-DL-8 — registration order and independent auth boundaries', () => {
-    test('the download route is behind JWT auth (401 unauthenticated) while the serve route is reachable with no auth at all (200)', async () => {
+    describe('the download route is behind JWT auth (401 unauthenticated) while the serve route is reachable with no auth at all (200)', () => {
+      test('P-1 のsession downloadと署名token配送の別境界維持', async () => {
+        await enableArtifactDelivery();
+        const body = await ingestedBody(VALID_ARTIFACT_HTML);
+        const page = await createArtifactPage(`${PATH_PREFIX}order-proof`, body);
+        const pageId = page._id.toString();
+        const revisionId = page.revision._id.toString();
+        const key = resolveArtifactTokenKey();
+        const token = mintArtifactToken(key, { p: pageId, r: revisionId, u: userId, e: Date.now() + ARTIFACT_TOKEN_TTL_SECONDS * 1000 });
+
+        const downloadRes = await request(app).get(`/api/pages/${pageId}/artifact-download`);
+        expect(downloadRes.status).toBe(401);
+
+        const serveRes = await request(app).get(`/api/artifact/${pageId}/${revisionId}?t=${token}`);
+        expect(serveRes.status).toBe(200);
+      });
+    });
+  });
+
+  describe('R-A1/resolveTargetRevision のdownload指定ID/未指定pointerと署名token配信でowner/ref→認可→reachable query順、認可前body取得ゼロ・未到達body送信ゼロ、認可後の権限変更で新pointer不採用と既存配信正常系', () => {
+    test('reads the owner, then authorizes, then reads the reachable body, on both the download and the signed route, and keeps serving the authorized snapshot when the pointer moves', async () => {
       await enableArtifactDelivery();
+      const pageAuthorizationRead = await import('src/service/page-authorization-read');
       const body = await ingestedBody(VALID_ARTIFACT_HTML);
-      const page = await createArtifactPage(`${PATH_PREFIX}order-proof`, body);
+      const page = await createArtifactPage(`${PATH_PREFIX}ra1-order`, body);
       const pageId = page._id.toString();
       const revisionId = page.revision._id.toString();
       const key = resolveArtifactTokenKey();
-      const token = mintArtifactToken(key, { p: pageId, r: revisionId, u: userId, e: Date.now() + ARTIFACT_TOKEN_TTL_SECONDS * 1000 });
+      const token = mintArtifactToken(key, { p: pageId, r: revisionId, u: userId, e: Date.now() + 60_000 });
 
-      const downloadRes = await request(app).get(`/api/pages/${pageId}/artifact-download`);
-      expect(downloadRes.status).toBe(401);
+      for (const [label, send] of [
+        ['download named', () => request(app).get(`/api/pages/${pageId}/artifact-download?revision=${revisionId}`).set(authHeaders(accessToken))],
+        ['download pointer', () => request(app).get(`/api/pages/${pageId}/artifact-download`).set(authHeaders(accessToken))],
+        ['signed', () => request(app).get(`/api/artifact/${pageId}/${revisionId}?t=${token}`)],
+      ] as const) {
+        const owner = jest.spyOn(revisionReachability, 'findRevisionOwnerRef');
+        const authorize = jest.spyOn(pageAuthorizationRead, 'authorizeRevisionPage');
+        const reachable = jest.spyOn(revisionReachability, 'findReachableRevision');
+        const res = await send();
+        expect({ label, status: res.status }).toEqual({ label, status: 200 });
+        expect(authorize).toHaveBeenCalledTimes(1);
+        if (owner.mock.calls.length > 0) expect(owner.mock.invocationCallOrder[0]).toBeLessThan(authorize.mock.invocationCallOrder[0]);
+        expect(authorize.mock.invocationCallOrder[0]).toBeLessThan(reachable.mock.invocationCallOrder[0]);
+        jest.restoreAllMocks();
+        await enableArtifactDelivery();
+      }
 
-      const serveRes = await request(app).get(`/api/artifact/${pageId}/${revisionId}?t=${token}`);
-      expect(serveRes.status).toBe(200);
+      // The pointer moves to a staged R3 right after the authorization: the download serves the authorized R1, never R3.
+      const r3 = new Types.ObjectId();
+      await Revision.collection.insertOne({
+        _id: r3,
+        page: page._id,
+        path: page.path,
+        body: body.replace('</body>', '<p>r3</p></body>'),
+        contentType: 'artifact',
+        authorizationStage: { id: new Types.ObjectId(), pageId: page._id, accessVectorDigest: 'd' },
+      });
+      const real = pageAuthorizationRead.authorizeRevisionPage;
+      jest.spyOn(pageAuthorizationRead, 'authorizeRevisionPage').mockImplementationOnce(async (...args) => {
+        const result = await real(...args);
+        await Page.collection.updateOne({ _id: page._id }, { $set: { revision: r3, grant: 4, grantedUsers: [] } });
+        return result;
+      });
+      const moved = await request(app).get(`/api/pages/${pageId}/artifact-download`).set(authHeaders(accessToken));
+      expect(moved.status).toBe(200);
+      expect(moved.text).not.toContain('<p>r3</p>');
+    });
+  });
+
+  describe('token不正/期限切れはowner/body readゼロ、正規tokenでもactor認可拒否/foreign/orphanならbody read/送信ゼロ、canonical stage成功を実helper経由で検証', () => {
+    test('reads nothing for a bad or expired token, sends no body when the actor is refused or the target is foreign or orphan, and serves a canonical stage', async () => {
+      await enableArtifactDelivery();
+      const body = await ingestedBody(VALID_ARTIFACT_HTML);
+      const page = await createArtifactPage(`${PATH_PREFIX}token-reads`, body);
+      const pageId = page._id.toString();
+      const revisionId = page.revision._id.toString();
+      const key = resolveArtifactTokenKey();
+      const owner = jest.spyOn(revisionReachability, 'findRevisionOwnerRef');
+      const reachable = jest.spyOn(revisionReachability, 'findReachableRevision');
+      const serve = (pageIdArg: string, revisionArg: string, payload: { p: string; r: string; u: string; e: number }, signingKey = key) =>
+        request(app).get(`/api/artifact/${pageIdArg}/${revisionArg}?t=${mintArtifactToken(signingKey, payload)}`);
+
+      // Bad signature and expiry: no owner read and no body read.
+      expect((await serve(pageId, revisionId, { p: pageId, r: revisionId, u: userId, e: Date.now() + 60_000 }, deriveArtifactTokenKey('wrong'))).status).toBe(
+        404,
+      );
+      expect((await serve(pageId, revisionId, { p: pageId, r: revisionId, u: userId, e: Date.now() - 1 })).status).toBe(404);
+      expect(owner).not.toHaveBeenCalled();
+      expect(reachable).not.toHaveBeenCalled();
+
+      // A valid token whose user is refused (the Page turned private), or naming a foreign or an orphan Revision: nothing is read or sent.
+      const other = await createTestUser({ name: 'Token Refused', username: `tokenRefused${Date.now()}`, email: `token-refused-${Date.now()}@example.com` });
+      await Page.collection.updateOne({ _id: page._id }, { $set: { grant: 4, grantedUsers: [page.creator?._id ?? page.creator] } });
+      const refused = await serve(pageId, revisionId, { p: pageId, r: revisionId, u: String(other.user._id), e: Date.now() + 60_000 });
+      expect(refused.status).toBe(404);
+      expect(refused.text).not.toContain('<html');
+      expect(reachable).not.toHaveBeenCalled();
+      await Page.collection.updateOne({ _id: page._id }, { $set: { grant: 1 } });
+      const foreignPage = await createArtifactPage(`${PATH_PREFIX}token-foreign`, body);
+      const foreignId = foreignPage.revision._id.toString();
+      const foreign = await serve(pageId, foreignId, { p: pageId, r: foreignId, u: userId, e: Date.now() + 60_000 });
+      expect(foreign.status).toBe(404);
+      expect(reachable).not.toHaveBeenCalled();
+      const orphan = new Types.ObjectId();
+      await Revision.collection.insertOne({
+        _id: orphan,
+        page: page._id,
+        path: page.path,
+        body,
+        contentType: 'artifact',
+        authorizationStage: { id: new Types.ObjectId(), pageId: page._id, accessVectorDigest: 'd' },
+      });
+      const orphanRes = await serve(pageId, String(orphan), { p: pageId, r: String(orphan), u: userId, e: Date.now() + 60_000 });
+      expect(orphanRes.status).toBe(404);
+      expect(orphanRes.text).not.toContain('<html');
+
+      // The pointer's own staged row is canonical and is served through the same helper.
+      await Revision.collection.updateOne(
+        { _id: page.revision._id },
+        { $set: { authorizationStage: { id: new Types.ObjectId(), pageId: page._id, accessVectorDigest: 'd' } } },
+      );
+      const canonical = await serve(pageId, revisionId, { p: pageId, r: revisionId, u: userId, e: Date.now() + 60_000 });
+      expect(canonical.status).toBe(200);
+      expect(reachable).toHaveBeenCalled();
     });
   });
 });

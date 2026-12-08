@@ -42,9 +42,26 @@ export const SCOPES = [
   // reserved — admin API is web-session-only in v1 (no issuing path)
   'admin:read',
   'admin:write',
+  // explicit-only — never implied by `read` / `write` / a resource scope, only by a direct grant
+  'page-access:propose',
+  'roles:read',
+  'roles:propose',
 ] as const;
 
 export type Scope = (typeof SCOPES)[number];
+
+/**
+ * Scopes that only a direct grant satisfies. `read` / `write` / `pages:write` and the other resource scopes never
+ * imply them, and a refresh cannot add them.
+ */
+export const EXPLICIT_PERMISSION_SCOPES = ['page-access:propose', 'roles:read', 'roles:propose'] as const;
+
+const EXPLICIT_PERMISSION_SCOPE_SET: ReadonlySet<string> = new Set(EXPLICIT_PERMISSION_SCOPES);
+
+/** Type guard: is `value` an explicit-only permission scope? */
+export function isExplicitPermissionScope(value: string): value is (typeof EXPLICIT_PERMISSION_SCOPES)[number] {
+  return EXPLICIT_PERMISSION_SCOPE_SET.has(value);
+}
 
 /** Every catalog scope as a `Set`, used to grant web sessions all scopes. */
 export const ALL_SCOPES: ReadonlySet<Scope> = new Set(SCOPES);
@@ -111,6 +128,11 @@ export function scopeSatisfies(required: string, granted: ReadonlySet<string>): 
   // Direct grant.
   if (granted.has(required)) {
     return true;
+  }
+
+  // An explicit scope is never implied by another scope.
+  if (isExplicitPermissionScope(required)) {
+    return false;
   }
 
   const [resource, action] = required.split(':');

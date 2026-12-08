@@ -26,7 +26,7 @@ description: |
 ```bash
 git rev-parse --abbrev-ref HEAD          # branch(main か worktree か)
 git status --porcelain                    # dirty か
-git log main..HEAD --oneline             # worktree 時: 積んだ commit
+git log "$(bash .claude/scripts/release-line.sh line)..HEAD" --oneline   # worktree 時: ブランチのライン (main か dev-2.1) から積んだ commit
 cat .feature-state/tasks/<id>.json       # あれば status(id は worktree dir 名から解決 — complete-feature と同じ規則)
 ```
 
@@ -37,7 +37,7 @@ cat .feature-state/tasks/<id>.json       # あれば status(id は worktree dir 
 worktree で、かつ以下が全部成り立つなら「**handoff ではなく `/crowi-complete-feature`
 を先に実行すべき**」と判断し、その場で実行(Skill 経由):
 
-- 作業ツリー clean ∧ `main..HEAD` 非空 ∧ 会話上で作業完了と認識している
+- 作業ツリー clean ∧ `<line>..HEAD` 非空 (`<line>` はブランチのリリースライン) ∧ 会話上で作業完了と認識している
 
 - ゲートが **green** → signal が立つ。handoff は「統合待ち」の 1 行記録に縮退して Step 6 へ。
 - ゲートが**落ちた** → 通常の handoff に戻り、**落ちた内容を HANDOFF の「未完」に必ず書く**。
@@ -63,7 +63,7 @@ worktree で、かつ以下が全部成り立つなら「**handoff ではなく 
 <1-3 行>
 
 ## 現在地(事実ベース)
-- branch: <branch> @ <sha> / main..HEAD: <N> commits / working tree: clean|dirty(<件数>)
+- branch: <branch> @ <sha> / line: <main|dev-2.1> / <line>..HEAD: <N> commits / working tree: clean|dirty(<件数>)
 - gates: type-check <✅/❌/未実行> / test <…> / lint <…>(最後に走らせた時刻)
 - 検証済みのこと / **未検証のこと**(「たぶん動く」は未検証に分類)
 

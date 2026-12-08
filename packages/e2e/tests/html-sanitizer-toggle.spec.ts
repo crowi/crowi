@@ -1,5 +1,13 @@
-import type { BrowserContext, Page } from '@playwright/test';
-import { accessTokenFromContext, createPageViaApi, getPageBody, getPageLatestRevisionId, getPageRenderedAst } from '../src/api';
+import type { Page } from '@playwright/test';
+import {
+  createPageViaApi,
+  getPageBody,
+  getPageLatestRevisionId,
+  getPageRenderedAst,
+  readSecuritySettingsViaApi,
+  type SecuritySettings,
+  setHtmlSanitizationViaApi,
+} from '../src/api';
 import { E2E_API_URL, E2E_WEB_URL, storageStatePath } from '../src/config';
 import { expect, test } from '../src/fixtures';
 import { EditorPage } from '../src/pages/editor-page';
@@ -14,25 +22,6 @@ import { EditorPage } from '../src/pages/editor-page';
 
 const EMBED_ORIGIN = 'https://e2e-embed.example';
 const REDIRECT_ORIGIN = 'https://e2e-redirect.example';
-
-type SecuritySettings = { registrationMode: string; registrationWhiteList: string[]; linkCardEnabled: boolean; htmlSanitizationEnabled: boolean };
-
-async function readSecurity(context: BrowserContext): Promise<SecuritySettings> {
-  const token = await accessTokenFromContext(context);
-  const response = await fetch(`${E2E_API_URL}/api/admin/security`, { headers: { authorization: `Bearer ${token}` } });
-  if (!response.ok) throw new Error(`GET security failed: HTTP ${response.status}`);
-  return (await response.json()) as SecuritySettings;
-}
-
-async function setHtmlSanitization(context: BrowserContext, enabled: boolean): Promise<void> {
-  const token = await accessTokenFromContext(context);
-  const response = await fetch(`${E2E_API_URL}/api/admin/security`, {
-    method: 'PUT',
-    headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
-    body: JSON.stringify({ htmlSanitizationEnabled: enabled }),
-  });
-  if (!response.ok) throw new Error(`PUT security failed: HTTP ${response.status} ${await response.text()}`);
-}
 
 /** Serve a fixed external HTTPS embed so the suite never depends on the network. */
 async function stubEmbed(page: Page): Promise<{ submitted: string[] }> {
@@ -81,20 +70,20 @@ test.describe('html sanitizer toggle', () => {
 
   test.beforeAll(async ({ browser }) => {
     const context = await browser.newContext({ storageState: storageStatePath.admin });
-    original = await readSecurity(context);
+    original = await readSecuritySettingsViaApi(context);
     await context.close();
   });
 
   test.afterAll(async ({ browser }) => {
     if (!original) return;
     const context = await browser.newContext({ storageState: storageStatePath.admin });
-    await setHtmlSanitization(context, original.htmlSanitizationEnabled);
+    await setHtmlSanitizationViaApi(context, original.htmlSanitizationEnabled);
     await context.close();
   });
 
   test('toggle-roundtrip: page and preview follow the setting on reopen, the body never changes', async ({ adminPage, userAPage }) => {
     test.setTimeout(180_000);
-    await setHtmlSanitization(adminPage.context(), true);
+    await setHtmlSanitizationViaApi(adminPage.context(), true);
 
     const path = newPath('roundtrip');
     const pageId = await createPageViaApi(userAPage.context(), { path, body: BODY });
@@ -103,19 +92,25 @@ test.describe('html sanitizer toggle', () => {
     await stubEmbed(userAPage);
 
     const prose = () => userAPage.locator('.crowi-prose').first();
+    // A view renders strict while its policy fetch is still in flight, so an assertion made (or a
+    // setting changed) before the fetch settles says nothing about the view's policy.
+    const expectSettled = (policy: 'strict' | 'relaxed') => expect(prose()).toHaveAttribute('data-crowi-html-sanitization', policy);
 
     await test.step('default ON: nothing relaxed is rendered', async () => {
       await userAPage.goto(path);
+      await expectSettled('strict');
       await expect(userAPage.getByText('styled-box')).toBeVisible();
       await expect(prose().locator('iframe')).toHaveCount(0);
       await expect(userAPage.getByText('styled-box')).not.toHaveAttribute('style', /.+/);
     });
 
     await test.step('OFF: an already open view stays strict, a reopened one relaxes', async () => {
-      await setHtmlSanitization(adminPage.context(), false);
+      await setHtmlSanitizationViaApi(adminPage.context(), false);
+      await expectSettled('strict');
       await expect(prose().locator('iframe')).toHaveCount(0);
 
       await userAPage.reload();
+      await expectSettled('relaxed');
       const box = userAPage.getByText('styled-box');
       await expect(box).toHaveAttribute('class', /e2e-box/);
       await expect(box).toHaveAttribute('style', /color:\s*red/);
@@ -139,23 +134,27 @@ test.describe('html sanitizer toggle', () => {
       await editor.openSharedPage(pageId);
       const previewProse = userAPage.locator('.crowi-prose').first();
       await expect(previewProse).toBeVisible({ timeout: 30_000 });
+      await expect(previewProse).toHaveAttribute('data-crowi-html-sanitization', 'relaxed', { timeout: 30_000 });
       await expect(previewProse.locator('iframe')).toHaveCount(1, { timeout: 30_000 });
     });
 
     await test.step('ON again, then OFF again, without re-saving the body', async () => {
-      await setHtmlSanitization(adminPage.context(), true);
+      await setHtmlSanitizationViaApi(adminPage.context(), true);
       await userAPage.goto(path);
+      await expectSettled('strict');
       await expect(userAPage.getByText('styled-box')).toBeVisible();
       await expect(prose().locator('iframe')).toHaveCount(0);
 
-      await setHtmlSanitization(adminPage.context(), false);
+      await setHtmlSanitizationViaApi(adminPage.context(), false);
       await userAPage.goto(path);
+      await expectSettled('relaxed');
       await expect(prose().locator('iframe')).toHaveCount(1);
     });
 
     await test.step('a failed public app-info fetch falls back to strict even while OFF', async () => {
       await userAPage.route('**/api/app/info', (route) => route.abort());
       await userAPage.goto(path);
+      await expectSettled('strict');
       await expect(userAPage.getByText('styled-box')).toBeVisible();
       await expect(prose().locator('iframe')).toHaveCount(0);
       await expect(userAPage.getByText('styled-box')).not.toHaveAttribute('style', /.+/);
@@ -215,7 +214,7 @@ test.describe('html sanitizer toggle', () => {
 
     await test.step('an allowed external src redirecting into the admin UI is refused by the final response', async () => {
       test.setTimeout(120_000);
-      await setHtmlSanitization(adminPage.context(), false);
+      await setHtmlSanitizationViaApi(adminPage.context(), false);
       const path = newPath('redirect');
       await createPageViaApi(adminPage.context(), { path, body: `<iframe src="${REDIRECT_ORIGIN}/go"></iframe>\n\nafter-frame\n` });
 

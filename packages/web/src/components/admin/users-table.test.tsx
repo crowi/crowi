@@ -1,4 +1,4 @@
-import type { AdminPager, AdminUserListItem } from '@crowi/api-contract';
+import { type AdminPager, type AdminUserListItem, UserStatusEnum } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -24,6 +24,7 @@ function makeUser(overrides: Partial<AdminUserListItem> = {}): AdminUserListItem
     createdAt: '2026-01-01T00:00:00.000Z',
     admin: false,
     linkedProviders: [],
+    home: { state: 'done', code: null },
     ...overrides,
   };
 }
@@ -164,5 +165,30 @@ describe('UsersTable — row menu on a linked user (AC-10)', () => {
 
     fireEvent.click(item);
     expect(onAction).not.toHaveBeenCalled();
+  });
+});
+
+describe('UsersTable — user home state (S-2)', () => {
+  const active = (home: AdminUserListItem['home']) => makeUser({ status: UserStatusEnum.ACTIVE, home });
+
+  it('shows nothing for an active user whose home page is ready', () => {
+    render(<UsersTable users={[active({ state: 'done', code: null })]} pager={PAGER} onPageChange={vi.fn()} onAction={vi.fn()} />);
+    expect(screen.queryByTestId('user-home-state')).toBeNull();
+  });
+
+  it('shows a pending or blocked home with its fixed code and a retry that fires onAction', () => {
+    const onAction = vi.fn();
+    const user = active({ state: 'blocked', code: 'HOME_PATH_OCCUPIED' });
+    render(<UsersTable users={[user]} pager={PAGER} onPageChange={vi.fn()} onAction={onAction} />);
+    const badge = screen.getByText(m['admin.users.home.state_blocked']());
+    expect(badge).toHaveAttribute('title', 'HOME_PATH_OCCUPIED');
+    fireEvent.click(screen.getByRole('button', { name: m['admin.users.home.retry']() }));
+    expect(onAction).toHaveBeenCalledWith({ kind: 'retry-home', user });
+  });
+
+  it('shows a pending home without a retry button when the table takes no actions', () => {
+    render(<UsersTable users={[active({ state: 'pending', code: 'home-create-failed' })]} pager={PAGER} onPageChange={vi.fn()} />);
+    expect(screen.getByText(m['admin.users.home.state_pending']())).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: m['admin.users.home.retry']() })).toBeNull();
   });
 });

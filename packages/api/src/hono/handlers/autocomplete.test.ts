@@ -1,3 +1,4 @@
+import { mongo, Types } from 'mongoose';
 import { Server } from 'node:http';
 import { app, crowi } from 'src/test/setup';
 import { authHeaders, createTestUser } from 'src/test/test-helpers';
@@ -178,6 +179,31 @@ describe('Routes /api/{users,pages}/autocomplete (Hono autocomplete)', () => {
       expect(labels).toContain(`${PATH_PREFIX}anchored-root`);
       // `anchored` only appears mid-path here → excluded under prefix anchoring.
       expect(labels).not.toContain(`${PATH_PREFIX}nested/anchored-leaf`);
+    });
+  });
+
+  describe('offers own drafts and readable live Pages and never a foreign draft, a marked, mid-move, trashed or malformed Page', () => {
+    it('L-5 の候補・own / foreign draft・marker', async () => {
+      const Page = crowi.model('Page');
+      const rows: [string, Record<string, unknown>, boolean][] = [
+        ['plain', {}, true],
+        ['own-draft', { status: 'draft', creator: new Types.ObjectId(aliceId) }, true],
+        ['foreign-draft', { status: 'draft', creator: new Types.ObjectId() }, false],
+        ['marked', { accessPolicyTransition: { operationId: new Types.ObjectId(), kind: 'k', fence: 'f', sourceDigestInputs: {} } }, false],
+        ['renaming', { status: 'renaming' }, false],
+        ['trashed', { status: 'deleted' }, false],
+        ['creatorless', { grant: 2, grantedUsers: [new Types.ObjectId(aliceId)] }, false],
+        ['decimal-grant', { grant: new mongo.Decimal128('1') }, false],
+      ];
+      for (const [slug, fields] of rows) {
+        await Page.collection.insertOne({ path: `${PATH_PREFIX}l5-${slug}`, status: 'published', grant: 1, redirectTo: null, ...fields });
+      }
+      const res = await request(app).get('/api/pages/autocomplete').set(authHeaders(aliceToken)).query({ q: 'l5-', limit: 20 });
+      expect(res.status).toBe(200);
+      const labels = new Set(res.body.results.map((r: { label: string }) => r.label));
+      for (const [slug, , offered] of rows) {
+        expect({ slug, offered: labels.has(`${PATH_PREFIX}l5-${slug}`) }).toEqual({ slug, offered });
+      }
     });
   });
 

@@ -149,16 +149,20 @@ interface DuplicatableRedisClient {
  * only `debug`-log, so a flapping connection cannot flood stdout with one
  * warn per node-redis retry. A consequence worth knowing: the recovery warn
  * is gated on `outageWarned`, so the initial, error-free `ready` is silent.
+ *
+ * `redactErrors` drops the client's error text from both lines: a caller whose
+ * logs must never carry the Redis address or credentials passes it.
  */
-export function duplicateWithErrorHandler<T extends DuplicatableRedisClient>(client: T, label: string): T {
+export function duplicateWithErrorHandler<T extends DuplicatableRedisClient>(client: T, label: string, options: { redactErrors?: boolean } = {}): T {
   const duplicate = client.duplicate();
   let outageWarned = false;
 
   duplicate.on('error', (err: Error) => {
     if (!outageWarned) {
       outageWarned = true;
-      console.warn(`[crowi:redis] ${label} lost connection:`, err.message);
-    } else {
+      if (options.redactErrors) console.warn(`[crowi:redis] ${label} lost connection`);
+      else console.warn(`[crowi:redis] ${label} lost connection:`, err.message);
+    } else if (!options.redactErrors) {
       debug('%s retry error: %s', label, err.message);
     }
   });

@@ -22,6 +22,24 @@ import { createNotificationsTokenUtil } from 'src/util/notifications-token';
 import { createPresenceTokenUtil } from 'src/util/presence-token';
 import { createWsTokenUtil } from 'src/util/ws-token';
 
+// A collab token verifies only with an access vector naming its own actor and Page.
+const collabClaims = {
+  userId: '0123456789abcdef01234567',
+  pageId: '76543210fedcba9876543210',
+  readonly: false,
+  epoch: 0,
+  av: {
+    version: 1 as const,
+    authorityMode: 'legacy' as const,
+    pageId: '76543210fedcba9876543210',
+    pageAccessGeneration: 0,
+    effectivePolicyId: null,
+    actorId: '0123456789abcdef01234567',
+    authorityVersion: 0,
+    legacyPageAuthorizationDigest: 'a'.repeat(64),
+  },
+};
+
 /**
  * Minimal `Crowi` stub for `createJwtUtil`: carries neither `getConfig` nor
  * a usable `model` — `createJwtUtil` has no DB config dependency for
@@ -45,7 +63,7 @@ describe('signing-secret-integration (feature-unified-signing-secret)', () => {
     function mintAll(): Record<Channel, string> {
       const jwtUtil = createJwtUtil(makeConfigFreeCrowi());
       return {
-        collab: createWsTokenUtil().signWsToken({ userId: 'user-1', pageId: 'page-1', readonly: false, epoch: 0 }).token,
+        collab: createWsTokenUtil().signWsToken(collabClaims).token,
         presence: createPresenceTokenUtil().signPresenceToken({ userId: 'user-1', pageId: 'page-1' }).token,
         notifications: createNotificationsTokenUtil().signNotificationsToken({ selfUserId: 'user-1' }).token,
         mail: createMailTokenUtil().signMailToken({ purpose: 'reset', userId: 'user-1', email: 'user-1@example.com' }).token,
@@ -166,7 +184,7 @@ describe('signing-secret-integration (feature-unified-signing-secret)', () => {
 
     it('collab / presence / notifications / mail', () => {
       withSecretTokenEnv({ SECRET_TOKEN: undefined, WS_TOKEN_SECRET: '  padded-legacy-secret-for-channel-continuity-32c  ' }, () => {
-        const wsToken = createWsTokenUtil().signWsToken({ userId: 'u', pageId: 'p', readonly: false, epoch: 0 }).token;
+        const wsToken = createWsTokenUtil().signWsToken(collabClaims).token;
         expect(createWsTokenUtil().verifyWsToken(wsToken)).not.toBeNull();
 
         const presenceToken = createPresenceTokenUtil().signPresenceToken({ userId: 'u', pageId: 'p' }).token;

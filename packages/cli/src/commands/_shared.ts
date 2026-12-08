@@ -22,6 +22,38 @@ export function rethrowScopeHint(err: unknown, neededScope: string): never {
   throw err;
 }
 
+/** Re-login scope string: keeps the default scopes and adds `roles:read`. */
+export const ROLES_READ_LOGIN_SCOPE = 'pages:read pages:write roles:read';
+
+/**
+ * Re-throw an error, but when the server answers 409 POLICY_MODEL_REQUIRED
+ * (page-level permissions are not in effect on this server) replace it with
+ * an exit-7 "unavailable" message. Call it only for the permission read
+ * commands.
+ */
+export function rethrowPolicyModelHint(err: unknown): never {
+  if (err instanceof CliError && err.apiCode === 'POLICY_MODEL_REQUIRED') {
+    throw new CliError('page-level permissions are not in effect on this server (the permission model is not enabled)', {
+      exitCode: EXIT.UNAVAILABLE,
+      apiCode: err.apiCode,
+      status: err.status,
+    });
+  }
+  throw err;
+}
+
+/**
+ * Error mapping shared by the permission read commands: an INSUFFICIENT_SCOPE
+ * answer becomes the re-login hint (other 403s such as ADMIN_REQUIRED keep
+ * the server message), and POLICY_MODEL_REQUIRED becomes the exit-7 hint.
+ */
+export function rethrowPermissionReadError(err: unknown, neededScope: string | null): never {
+  if (neededScope !== null && err instanceof CliError && err.apiCode === 'INSUFFICIENT_SCOPE') {
+    rethrowScopeHint(err, neededScope);
+  }
+  rethrowPolicyModelHint(err);
+}
+
 /**
  * Re-throw an error, but when it is a 404 on an endpoint this (newer) CLI
  * knows yet an older Crowi instance may lack, replace the generic not-found

@@ -1,6 +1,7 @@
 'use client';
 
 import { ShieldCheck } from 'lucide-react';
+import { isExplicitPermissionScope } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -10,6 +11,11 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 function scopeLabel(scope: string): string {
   if (scope === 'read') return m['oauth.consent.scope_umbrella_read']();
   if (scope === 'write') return m['oauth.consent.scope_umbrella_write']();
+  if (isExplicitPermissionScope(scope)) {
+    if (scope === 'roles:read') return m['oauth.consent.scope_roles_read']();
+    if (scope === 'roles:propose') return m['oauth.consent.scope_roles_propose']();
+    return m['oauth.consent.scope_page_access_propose']();
+  }
   const [, action] = scope.split(':');
   return action === 'write' ? m['oauth.consent.scope_write']() : m['oauth.consent.scope_read']();
 }

@@ -45,6 +45,35 @@ Saving `url` / `requestTimeout` / the other connection settings from `/admin/plu
 
 This is an **info-only** check: it never touches an index, a document, or the `<indexName>-current` alias, and it never reflects whether the selected `analyzer` is actually usable on the cluster — analyzer plugin availability only surfaces when you run a rebuild (see the Caveats section above). It confirms the cluster is reachable and the credentials in `url` are accepted, nothing more. The result reflects only the api instance that handled your save request — it is not aggregated across replicas.
 
+## Authorization and index freshness
+
+Search applies the same authorization to every user, administrators included. Each indexed page carries its effective access policy (`effective_policy_id`), access generation (`access_generation`) and claim key (`access_claim_key`, `<pageId>:<policyId>`), and every query keeps only the pages the viewer may read. The reported total is the exact number of documents matching that filter (`track_total_hits`); a search that times out, fails on a shard or only returns a lower bound fails instead of reporting a partial count.
+
+### When totals can be off
+
+- Totals may overcount or undercount when the index is stale. A page whose reindex failed or lagged keeps its old document until it is reindexed. The API drops hits it cannot show from the returned page and subtracts them from the total, but it never sees documents outside that page.
+- Bulk errors are logged and rebuilding continues; completion does not guarantee repair. If the rebuild log reports bulk errors, fix the cause and run the rebuild again.
+- Concurrent writes can publish older documents even after strict reindex returns ok: true; rerun the rebuild after writes settle.
+- Missing read evidence can overcount totals; repair the Page or authorization data, not just the index. A page whose stored access fields were broken by a direct database edit or an import still matches the filter; the API hides it from results, but rebuilding the index does not fix it.
+
+### Single-document indexing
+
+- An unset client or a free alias name makes single-document indexing a successful no-op; run the initial rebuild. Page edits made before the first rebuild are not replayed; the rebuild indexes every page as it is at that time.
+- Authorization mappings are applied before writes to an existing alias. An index built before these fields existed gets them added on the first write; a failed mapping update fails that write and is retried on the next one.
+- Pointer operations wait for strict reindex before removing markers. An operation that changes which access policy a page follows reindexes every affected page, and the page stays hidden from search results until that reindex succeeds.
+
+### Repairing an alias conflict
+
+Writes only ever go to the `<indexName>-current` alias (`require_alias`), so a write never creates an index under that name. If a concrete index named `<indexName>-current` exists where the alias should be (for example one auto-created by an older version), single-document writes fail and the log shows the warning code `SEARCH_INDEX_ALIAS_CONFLICT`. A concrete index occupying the alias name is not ready; delete that concrete index, then rebuild.
+
+```text
+# 1. Delete the concrete index (Kibana Dev Tools, or curl -X DELETE)
+DELETE /<indexName>-current
+
+# 2. Rebuild: creates a new index and points the alias at it
+crowi-admin rebuild search
+```
+
 ## Hot-reload (no restart needed)
 
 This plugin implements `reconfigure`, so **saving connection settings

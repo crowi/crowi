@@ -23,9 +23,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
  * feeds a save, only a restore proposal the user explicitly accepts.
  *
  * Storage shape (one key per page): `crowi:collab-recovery:<pageId>` →
- * `{ text, savedAt }`. We keep only the latest snapshot per page; the
+ * `{ text, savedAt, retention? }`. We keep only the latest snapshot per page; the
  * TTL sweeps stale entries on read so a one-off crash doesn't leave a
- * forever-pending restore prompt.
+ * forever-pending restore prompt. An until-resolved copy is the exception: no
+ * TTL, no overwrite, no clear, until the user resolves it.
+ *
+ * A second, different until-resolved copy goes to `<key>:next` and moves up when the first is resolved; a third is
+ * refused, and the caller holds the next document exchange until a slot frees. While a copy is pending, the ordinary
+ * snapshot is written to `<key>:latest` instead of being dropped, and moves to the main key after the last resolution.
  */
 
 const KEY_PREFIX = 'crowi:collab-recovery:';
@@ -36,15 +41,39 @@ const DEFAULT_SNAPSHOT_INTERVAL_MS = 5_000;
 /** Entries older than this are treated as expired and ignored / swept. */
 const DEFAULT_TTL_MS = 24 * 60 * 60 * 1000; // 24h
 
+/**
+ * `until-resolved` marks the copy captured when a session's document was swapped out from under the user (a token
+ * reissue, an epoch change, a force-reload, a lost permission). It is kept past the TTL and across tabs and visits
+ * until the user resolves it, and nothing else may overwrite or remove it.
+ */
+export type RecoveryRetention = 'until-resolved';
+
 interface RecoveryEntry {
   text: string;
   savedAt: number;
+  retention?: RecoveryRetention;
 }
 
 export interface RecoverySnapshot {
   text: string;
   savedAt: number;
+  retention?: RecoveryRetention;
+  /** `false` only for an until-resolved copy the browser refused to store: it lives in this tab's memory alone. */
+  persisted?: boolean;
 }
+
+export interface CaptureBeforeDisposeResult {
+  /** The copy is in localStorage. `false` means it is held in memory only, or was not kept at all. */
+  stored: boolean;
+  /**
+   * The copy is kept (in storage or in memory). `false` only when both recovery slots already hold other unresolved
+   * copies: the caller must keep the document alive and capture it again once a slot frees.
+   */
+  kept: boolean;
+}
+
+/** Identifies one unresolved copy, so a stale prompt cannot resolve a copy it never showed. */
+export type RecoveryCopyRef = Pick<RecoverySnapshot, 'text' | 'savedAt'>;
 
 export interface UseCollabRecoveryBufferOptions {
   /** Page the buffer is scoped to. `null` disables the buffer (create flow). */
@@ -67,40 +96,138 @@ export interface UseCollabRecoveryBufferOptions {
 
 export interface UseCollabRecoveryBufferResult {
   /**
-   * A restorable snapshot from a previous session for this page, or
-   * `null` when none exists / it expired. Read once on mount; the caller
-   * surfaces a "restore unsaved changes?" prompt and calls `clear()`
-   * after the user accepts or dismisses.
+   * A snapshot to offer for restore: on mount, the one a previous session left; mid-session, the oldest unresolved
+   * copy as soon as one is captured, and the next one after each resolution. The caller surfaces a "restore unsaved
+   * changes?" prompt and calls `clear()` (ordinary snapshot) or `resolve(copy)` (unresolved copy) afterwards.
    */
   recoverable: RecoverySnapshot | null;
   /** Force a snapshot now (e.g. just before a known-destructive reload). */
   snapshotNow: () => void;
-  /** Drop the stored buffer for this page (after restore / dismiss). */
+  /** Drop the ordinary snapshot for this page (after restore / dismiss / save). Never removes an until-resolved copy. */
   clear: () => void;
+  /**
+   * Synchronously keep the text of a document that is about to be destroyed, with the until-resolved marker. An
+   * empty text is kept too. Up to two different copies are kept; a third is refused with `kept: false`.
+   */
+  captureBeforeDispose: (pageId: string, text: string) => CaptureBeforeDisposeResult;
+  /** The oldest unresolved copy for this page, from storage or from memory when storage refused it. */
+  pending: RecoverySnapshot | null;
+  /** Every unresolved copy for this page, oldest first (at most two). */
+  pendingCopies: readonly RecoverySnapshot[];
+  /**
+   * The user's explicit resolution (copied, downloaded, discarded, or restored and saved) of one copy: the given one,
+   * or the oldest when omitted. A copy that is no longer pending is a no-op. The next copy, if any, moves up.
+   */
+  resolve: (copy?: RecoveryCopyRef) => void;
+  /**
+   * Compares every copy not compared yet with the text a new session synced to, and drops the copies that equal it:
+   * the server already has that text, so nothing would be recovered. Call once per document, after its first sync.
+   */
+  settleAgainstSynced: (syncedText: string) => void;
+  /** The copy was compared with a synced document since it was captured (or since this mount) and did not match it. */
+  isSettled: (copy: RecoveryCopyRef) => boolean;
 }
+
+/** How many different unresolved copies a page keeps; a further exchange waits until one is resolved. */
+export const MAX_PENDING_RECOVERY_COPIES = 2;
 
 function storageKey(pageId: string): string {
   return `${KEY_PREFIX}${pageId}`;
 }
 
-function readEntry(pageId: string, ttlMs: number): RecoveryEntry | null {
-  if (typeof window === 'undefined') return null;
+/** The second unresolved copy, captured while the first was still pending. */
+function secondKey(pageId: string): string {
+  return `${KEY_PREFIX}${pageId}:next`;
+}
+
+/** The ordinary periodic snapshot, written here while the main key holds an unresolved copy. */
+function sideKey(pageId: string): string {
+  return `${KEY_PREFIX}${pageId}:latest`;
+}
+
+/** Until-resolved copies the browser refused to store, kept for this tab's life, by the storage key they belong at. */
+const memoryHeld = new Map<string, RecoveryEntry>();
+
+function parseEntry(raw: string | null): RecoveryEntry | null {
+  if (!raw) return null;
   try {
-    const raw = window.localStorage.getItem(storageKey(pageId));
-    if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<RecoveryEntry>;
     if (typeof parsed?.text !== 'string' || typeof parsed?.savedAt !== 'number') return null;
-    if (Date.now() - parsed.savedAt > ttlMs) {
-      // Expired — sweep it so a stale prompt never resurfaces.
-      window.localStorage.removeItem(storageKey(pageId));
-      return null;
-    }
-    return { text: parsed.text, savedAt: parsed.savedAt };
+    return { text: parsed.text, savedAt: parsed.savedAt, ...(parsed.retention === 'until-resolved' ? { retention: 'until-resolved' as const } : {}) };
   } catch {
-    // Corrupt JSON / disabled storage — treat as "nothing to recover".
     return null;
   }
 }
+
+function storedAt(key: string): RecoveryEntry | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    return parseEntry(window.localStorage.getItem(key));
+  } catch {
+    return null;
+  }
+}
+
+/** Writes and reads back; `false` when the browser refused or did not keep it. */
+function storeAt(key: string, entry: RecoveryEntry): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    window.localStorage.setItem(key, JSON.stringify(entry));
+  } catch {
+    return false;
+  }
+  const back = storedAt(key);
+  return back?.text === entry.text && back.savedAt === entry.savedAt;
+}
+
+function removeAt(key: string): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.removeItem(key);
+  } catch {
+    // ignore
+  }
+}
+
+function pendingAt(key: string): RecoverySnapshot | null {
+  const stored = storedAt(key);
+  if (stored?.retention === 'until-resolved') return { ...stored, persisted: true };
+  const held = memoryHeld.get(key);
+  return held ? { ...held, persisted: false } : null;
+}
+
+function pendingEntries(pageId: string): RecoverySnapshot[] {
+  return [pendingAt(storageKey(pageId)), pendingAt(secondKey(pageId))].filter((copy): copy is RecoverySnapshot => copy !== null);
+}
+
+function pendingEntry(pageId: string): RecoverySnapshot | null {
+  return pendingEntries(pageId)[0] ?? null;
+}
+
+/** Both recovery slots hold unresolved copies: a further document exchange would have nowhere to keep its text. */
+export function isRecoveryFull(pageId: string | null | undefined): boolean {
+  if (!pageId) return false;
+  return pendingEntries(pageId).length >= MAX_PENDING_RECOVERY_COPIES;
+}
+
+function readEntry(pageId: string, ttlMs: number): RecoverySnapshot | null {
+  if (typeof window === 'undefined') return null;
+  const latest = unofferedLatest.has(pageId) ? storedAt(sideKey(pageId)) : null;
+  if (latest) return { text: latest.text, savedAt: latest.savedAt };
+  const pending = pendingEntry(pageId);
+  if (pending) return pending;
+  const entry = storedAt(storageKey(pageId));
+  if (!entry) return null;
+  if (Date.now() - entry.savedAt > ttlMs) {
+    // Expired — sweep it so a stale prompt never resurfaces.
+    removeAt(storageKey(pageId));
+    return null;
+  }
+  return { text: entry.text, savedAt: entry.savedAt };
+}
+
+/** Pages whose side key holds an earlier mount's snapshot that is offered but not answered yet: nothing overwrites it. */
+const unofferedLatest = new Set<string>();
 
 function writeEntry(pageId: string, text: string): void {
   if (typeof window === 'undefined') return;
@@ -110,21 +237,121 @@ function writeEntry(pageId: string, text: string): void {
   // recoverable work, so a write of '' is a no-op (it also can't usefully
   // overwrite a meaningful earlier snapshot — see `snapshotNow` / the timer).
   if (text.length === 0) return;
-  try {
-    const entry: RecoveryEntry = { text, savedAt: Date.now() };
-    window.localStorage.setItem(storageKey(pageId), JSON.stringify(entry));
-  } catch {
-    // Quota / disabled storage — best-effort, drop silently.
+  // While an unresolved copy holds the main key, the current session's text still needs a crash copy: it goes to the
+  // side key, and moves to the main key once every unresolved copy is resolved. Quota / disabled storage is
+  // best-effort here, as before.
+  if (!pendingEntry(pageId)) {
+    storeAt(storageKey(pageId), { text, savedAt: Date.now() });
+    return;
   }
+  if (unofferedLatest.has(pageId)) return;
+  storeAt(sideKey(pageId), { text, savedAt: Date.now() });
 }
 
 function removeEntry(pageId: string): void {
-  if (typeof window === 'undefined') return;
-  try {
-    window.localStorage.removeItem(storageKey(pageId));
-  } catch {
-    // ignore
+  unofferedLatest.delete(pageId);
+  removeAt(sideKey(pageId));
+  if (pendingAt(storageKey(pageId))) return;
+  removeAt(storageKey(pageId));
+}
+
+function copyId(copy: RecoveryCopyRef): string {
+  return `${copy.savedAt}:${copy.text}`;
+}
+
+function sameCopy(a: RecoveryCopyRef, b: RecoveryCopyRef): boolean {
+  return a.text === b.text && a.savedAt === b.savedAt;
+}
+
+/** Puts an entry at `key`, in storage when the browser keeps it, otherwise in memory (and clears the stored one). */
+function placeAt(key: string, entry: RecoveryEntry, persisted: boolean): void {
+  memoryHeld.delete(key);
+  if (persisted && storeAt(key, entry)) return;
+  removeAt(key);
+  memoryHeld.set(key, entry);
+}
+
+/** Keeps an until-resolved entry in the next free slot, oldest first. */
+function keepPending(pageId: string, entry: RecoveryEntry): CaptureBeforeDisposeResult {
+  const main = storageKey(pageId);
+  const orphan = pendingAt(main) === null ? pendingAt(secondKey(pageId)) : null;
+  if (orphan) {
+    // The main key lost its copy (e.g. storage cleared by the browser) while the second one remains: move it up first,
+    // so the older copy stays first.
+    placeAt(main, { text: orphan.text, savedAt: orphan.savedAt, retention: 'until-resolved' }, orphan.persisted === true);
+    memoryHeld.delete(secondKey(pageId));
+    removeAt(secondKey(pageId));
   }
+  const copies = pendingEntries(pageId);
+  const same = copies.find((copy) => copy.text === entry.text);
+  if (same) return { stored: same.persisted === true, kept: true };
+  if (copies.length >= MAX_PENDING_RECOVERY_COPIES) return { stored: false, kept: false };
+  const target = copies.length === 0 ? main : secondKey(pageId);
+  if (storeAt(target, entry)) {
+    memoryHeld.delete(target);
+    return { stored: true, kept: true };
+  }
+  // Refused: held in memory, and the UI blocks reload until it is resolved.
+  removeAt(target);
+  memoryHeld.set(target, entry);
+  return { stored: false, kept: true };
+}
+
+/**
+ * A side snapshot an earlier mount left behind (a crash, or a reload while a copy was pending) is an ordinary snapshot:
+ * with no copy pending it moves to the main key; otherwise it is offered first (see `readEntry`) and kept from being
+ * overwritten until it is answered. Like any ordinary snapshot it is dropped when it matches the synced document.
+ */
+function adoptLatest(pageId: string): void {
+  const side = sideKey(pageId);
+  const latest = storedAt(side);
+  if (!latest) {
+    unofferedLatest.delete(pageId);
+    return;
+  }
+  if (pendingEntries(pageId).length > 0) {
+    unofferedLatest.add(pageId);
+    return;
+  }
+  const main = storedAt(storageKey(pageId));
+  if ((!main || main.savedAt <= latest.savedAt) && storeAt(storageKey(pageId), { text: latest.text, savedAt: latest.savedAt })) removeAt(side);
+}
+
+/** Returns whether a pending copy was resolved. */
+function resolveEntry(pageId: string, target?: RecoveryCopyRef): boolean {
+  const main = storageKey(pageId);
+  const next = secondKey(pageId);
+  const first = pendingAt(main);
+  const second = pendingAt(next);
+  const chosen = target ?? first ?? second;
+  if (!chosen) return false;
+  if (second && sameCopy(second, chosen)) {
+    memoryHeld.delete(next);
+    removeAt(next);
+  } else if (first && sameCopy(first, chosen)) {
+    memoryHeld.delete(main);
+    if (second) {
+      // Written to the main key before the second key is removed, so a crash in between leaves a duplicate, not a loss.
+      placeAt(main, { text: second.text, savedAt: second.savedAt, retention: 'until-resolved' }, second.persisted === true);
+      memoryHeld.delete(next);
+      removeAt(next);
+    } else if (!unofferedLatest.has(pageId)) {
+      // This session's own side snapshot becomes the ordinary snapshot again (overwriting the resolved copy).
+      const latest = storedAt(sideKey(pageId));
+      if (latest && storeAt(main, { text: latest.text, savedAt: latest.savedAt })) removeAt(sideKey(pageId));
+      else removeAt(main);
+    } else {
+      removeAt(main);
+    }
+  } else {
+    return false;
+  }
+  return true;
+}
+
+/** The synchronous capture behind `captureBeforeDispose`; usable from a provider teardown with no React in between. */
+export function captureRecoveryBeforeDispose(pageId: string, text: string): CaptureBeforeDisposeResult {
+  return keepPending(pageId, { text, savedAt: Date.now(), retention: 'until-resolved' });
 }
 
 export function useCollabRecoveryBuffer(options: UseCollabRecoveryBufferOptions): UseCollabRecoveryBufferResult {
@@ -154,6 +381,10 @@ export function useCollabRecoveryBuffer(options: UseCollabRecoveryBufferOptions)
   // Read any prior snapshot ONCE on mount (per page). Reading after the
   // first snapshot write would echo back this session's own text.
   const [recoverable, setRecoverable] = useState<RecoverySnapshot | null>(null);
+  const [pendingCopies, setPendingCopies] = useState<readonly RecoverySnapshot[]>([]);
+  // Copies already compared with a synced document in this mount (the ref for synchronous reads, the state to render).
+  const settledRef = useRef<ReadonlySet<string>>(new Set());
+  const [settledIds, setSettledIds] = useState<ReadonlySet<string>>(() => new Set());
   useEffect(() => {
     // Reading the prior snapshot once on mount IS the external-resource
     // sync this effect exists for (localStorage is the external store) —
@@ -163,9 +394,14 @@ export function useCollabRecoveryBuffer(options: UseCollabRecoveryBufferOptions)
     if (!pageId) {
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setRecoverable(null);
+      setPendingCopies([]);
       return;
     }
+    settledRef.current = new Set();
+    setSettledIds(settledRef.current);
+    adoptLatest(pageId);
     setRecoverable(readEntry(pageId, ttlMs));
+    setPendingCopies(pendingEntries(pageId));
   }, [pageId, ttlMs]);
 
   const snapshotNow = useCallback(() => {
@@ -189,8 +425,61 @@ export function useCollabRecoveryBuffer(options: UseCollabRecoveryBufferOptions)
     }
     suppressedRef.current = true;
     removeEntry(pageId);
-    setRecoverable(null);
+    setRecoverable(pendingEntry(pageId));
   }, [pageId]);
+
+  const captureBeforeDispose = useCallback(
+    (targetPageId: string, text: string) => {
+      const result = captureRecoveryBeforeDispose(targetPageId, text);
+      if (targetPageId === pageId) {
+        // Offered at once, not only on the next mount, so the user resolves it before another exchange needs a slot.
+        const copies = pendingEntries(targetPageId);
+        setPendingCopies(copies);
+        // An ordinary snapshot offered on mount and not answered yet stays offered; `clear()` hands over to this copy.
+        setRecoverable((current) => (current && current.retention !== 'until-resolved' ? current : (copies[0] ?? current)));
+      }
+      return result;
+    },
+    [pageId],
+  );
+
+  const resolve = useCallback(
+    (copy?: RecoveryCopyRef) => {
+      if (!pageId) return;
+      if (!resolveEntry(pageId, copy)) return;
+      // The crash snapshot keeps running: the session's own text still needs it. A save calls `clear()` itself.
+      const copies = pendingEntries(pageId);
+      setPendingCopies(copies);
+      // The last resolution does not offer the promoted side snapshot: it is this session's own text. An earlier
+      // mount's snapshot still being offered stays offered.
+      setRecoverable((current) => (current && current.retention !== 'until-resolved' && unofferedLatest.has(pageId) ? current : (copies[0] ?? null)));
+    },
+    [pageId],
+  );
+
+  const settleAgainstSynced = useCallback(
+    (syncedText: string) => {
+      if (!pageId) return;
+      const settled = new Set(settledRef.current);
+      let changed = false;
+      for (const copy of pendingEntries(pageId)) {
+        const id = copyId(copy);
+        if (settled.has(id)) continue;
+        changed = true;
+        if (copy.text === syncedText) resolveEntry(pageId, copy);
+        else settled.add(id);
+      }
+      if (!changed) return;
+      const copies = pendingEntries(pageId);
+      setPendingCopies(copies);
+      setRecoverable((current) => (current && current.retention !== 'until-resolved' ? current : (copies[0] ?? null)));
+      settledRef.current = settled;
+      setSettledIds(settled);
+    },
+    [pageId],
+  );
+
+  const isSettled = useCallback((copy: RecoveryCopyRef) => settledIds.has(copyId(copy)), [settledIds]);
 
   // Periodic snapshot while an active editing session is enabled.
   useEffect(() => {
@@ -237,5 +526,18 @@ export function useCollabRecoveryBuffer(options: UseCollabRecoveryBufferOptions)
   // `{ recoverable, snapshotNow, clear }` was a fresh reference every render,
   // so any consumer effect listing `recovery` in its deps re-ran on every
   // parent render (re-subscribing the restore-prompt / status effects).
-  return useMemo(() => ({ recoverable, snapshotNow, clear }), [recoverable, snapshotNow, clear]);
+  return useMemo(
+    () => ({
+      recoverable,
+      snapshotNow,
+      clear,
+      captureBeforeDispose,
+      pending: pendingCopies[0] ?? null,
+      pendingCopies,
+      resolve,
+      settleAgainstSynced,
+      isSettled,
+    }),
+    [recoverable, snapshotNow, clear, captureBeforeDispose, pendingCopies, resolve, settleAgainstSynced, isSettled],
+  );
 }

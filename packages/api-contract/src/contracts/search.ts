@@ -44,7 +44,8 @@ export const searchPagesRoute = createRoute({
   },
   responses: {
     200: {
-      description: 'Ranked search hits joined with page + bookmark count metadata',
+      description:
+        "Ranked search hits joined with page + bookmark count metadata. Each `page.access` is the caller's access with this credential; null means it could not be evaluated (unknown: neither permission nor denial) and never drops the hit",
       content: { 'application/json': { schema: SearchPagesResponseSchema } },
     },
     400: {

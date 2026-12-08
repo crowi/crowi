@@ -63,6 +63,7 @@ snapshot >"$BEFORE"
 # makes a stray `git init` mark the shared config bare.
 SUITE=(
   "$HERE/orchestrate-watch.test.sh"
+  "$HERE/release-line.test.sh"
   "$HERE/task-state.test.sh"
   "$HERE/../skills/crowi-feature/tests/pipeline-contract-v2-review.test.sh"
   "$HERE/../skills/_shared/tests/validate-implementation-spec.test.sh"
@@ -79,6 +80,27 @@ for t in "${SUITE[@]}"; do
     ok "$name passes with a hook's GIT_DIR in the environment"
   else
     fail "$name exited non-zero under a hook's GIT_DIR (see $WORK/$name.log)"
+  fi
+done
+
+# Node tests that build their own throwaway repository run under the same
+# hook environment through `pnpm test:scripts`.
+NODE_SUITE=(
+  "$HERE/../../scripts/ci-budget.test.mjs"
+)
+
+for t in "${NODE_SUITE[@]}"; do
+  name="$(basename "$t")"
+  if [ ! -f "$t" ]; then
+    fail "$name is listed here but missing on disk"
+    continue
+  fi
+  if command -v node >/dev/null 2>&1; then
+    if GIT_DIR="$LINKED_GIT_DIR" node --test "$t" >"$WORK/$name.log" 2>&1; then
+      ok "$name passes with a hook's GIT_DIR in the environment"
+    else
+      fail "$name exited non-zero under a hook's GIT_DIR (see $WORK/$name.log)"
+    fi
   fi
 done
 

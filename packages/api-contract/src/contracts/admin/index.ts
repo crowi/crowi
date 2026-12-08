@@ -11,13 +11,16 @@
  * Every admin route path begins with `/admin/` — asserted by the unit
  * test in `admin/index.test.ts` (RFC open question 4).
  */
+export * from './access';
 export * from './app';
 export * from './artifact';
 export * from './auth';
 export * from './mail';
 export * from './page-deletion';
 export * from './plugins';
+export * from './roles';
 export * from './search';
 export * from './security';
 export * from './storage';
 export * from './users';
+export * from './wiki-guidelines';

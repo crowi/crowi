@@ -2,6 +2,7 @@ import Crowi from 'src/crowi';
 import { Types, Document, Model, Schema, model } from 'mongoose';
 import Debug from 'debug';
 import ActivityDefine from 'src/util/activity-define';
+import { selectReadableRecipients } from 'src/util/notification-recipients';
 
 export interface ActivityDocument extends Document {
   _id: Types.ObjectId;
@@ -242,6 +243,11 @@ export default (crowi: Crowi) => {
    * watcher collection is the single source of truth for "who gets
    * notified". This makes `getWatchStatus` exact and lets anyone
    * plainly unwatch.
+   *
+   * Watchers who cannot read the page are dropped last (see
+   * `selectReadableRecipients`): every user returned here is handed to
+   * `Notification.upsertByActivity`, which creates the row and forwards it
+   * to notifier drivers without judging readability itself.
    */
   activitySchema.methods.getNotificationTargetUsers = async function () {
     const User = crowi.model('User');
@@ -263,7 +269,7 @@ export default (crowi: Crowi) => {
       _id: { $in: notificationUsers },
       status: User.STATUS_ACTIVE,
     }).distinct('_id');
-    return activeNotificationUsers;
+    return selectReadableRecipients(crowi, target, activeNotificationUsers);
   };
 
   /**

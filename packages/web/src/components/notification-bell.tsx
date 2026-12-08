@@ -75,17 +75,26 @@ export function NotificationBell() {
   const badgeLabel = unreadCount > 99 ? '99+' : String(unreadCount);
 
   const handleOpenNotification = async (notification: Notification) => {
+    // The open response is authorized when it is answered, so it (not the row
+    // the list was drawn from, which may predate a permission change) decides
+    // whether the target can still be followed.
+    let opened = notification;
     try {
-      await openNotification.mutateAsync(notification._id);
+      opened = await openNotification.mutateAsync(notification._id);
     } catch {
       // Even if marking as opened failed, still navigate to the target page so
       // the user is not blocked by a transient error.
     }
     setOpen(false);
+    // A redacted target (page no longer readable) has nowhere to go: the
+    // notification is marked opened above, but neither navigation nor the
+    // comment scroll below applies.
+    const href = resolveNotificationHref(opened);
+    if (href === null) return;
     // `scroll: false` so Next.js doesn't jump-to-top while the target
     // heading is still being rendered; page-content's hash-watching
     // MutationObserver does the in-page scroll once the AST lands.
-    router.push(resolveNotificationHref(notification), { scroll: false });
+    router.push(href, { scroll: false });
     // page-content's hash-watch effect only re-runs when the URL hash
     // actually changes — same-pathname/same-hash navigations (e.g.
     // re-clicking the same notification, or opening a comment
@@ -93,7 +102,7 @@ export function NotificationBell() {
     // Drive the scroll manually for COMMENT actions so those cases
     // still land on the comments section. Idempotent with the
     // page-content path for cross-page navigations.
-    if (notification.action === NotificationActionEnum.COMMENT) {
+    if (opened.action === NotificationActionEnum.COMMENT) {
       scrollToSectionWhenReady(SCROLL_TARGETS.COMMENTS);
     }
   };

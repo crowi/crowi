@@ -1,6 +1,6 @@
 import type { PageWithRevision } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buildPageShareUrl } from '@/lib/build-page-share-url';
 
@@ -24,11 +24,18 @@ const { notifyInfo, notifyError } = vi.hoisted(() => ({ notifyInfo: vi.fn(), not
 // mutations` (imported via `vi.importActual` below) imports from this module,
 // and a bare `{ apiFetch }` replacement would leave it `undefined`.
 const { apiFetch } = vi.hoisted(() => ({ apiFetch: vi.fn() }));
+const { usePageAccessSummary } = vi.hoisted(() => ({ usePageAccessSummary: vi.fn() }));
+const { useAuth } = vi.hoisted(() => ({ useAuth: vi.fn() }));
 
 vi.mock('@/lib/use-bookmark', () => ({ useToggleBookmark }));
 vi.mock('@/lib/use-watch', () => ({ useToggleWatch, useWatchStatus: vi.fn() }));
 vi.mock('@/lib/use-like', () => ({ useToggleLike }));
 vi.mock('@/lib/use-app-info', () => ({ useAppInfo }));
+vi.mock('@/lib/use-auth', () => ({ useAuth }));
+vi.mock('@/lib/use-page-access', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/use-page-access')>('@/lib/use-page-access');
+  return { ...actual, usePageAccessSummary };
+});
 vi.mock('@/lib/notify', () => ({ notify: { info: notifyInfo, error: notifyError } }));
 vi.mock('@/lib/api-client', async () => {
   const actual = await vi.importActual<typeof import('@/lib/api-client')>('@/lib/api-client');
@@ -40,7 +47,7 @@ vi.mock('@/lib/api-client', async () => {
 // invoked once the (never-opened, in this test) rename dialog form mounts).
 vi.mock('@/lib/use-page-mutations', async () => {
   const actual = await vi.importActual<typeof import('@/lib/use-page-mutations')>('@/lib/use-page-mutations');
-  return { ...actual, useDeletePage };
+  return { ...actual, useDeletePage, useTrashPreview: () => ({ mutateAsync: vi.fn(), isPending: false }) };
 });
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }) }));
 
@@ -86,6 +93,8 @@ beforeEach(() => {
   useToggleLike.mockReturnValue({ toggle: vi.fn(), isPending: false, isError: false, error: null });
   useDeletePage.mockReturnValue({ mutate: vi.fn(), isPending: false, isError: false, error: null, reset: vi.fn() });
   useAppInfo.mockReturnValue({ data: { title: 'Crowi' } });
+  usePageAccessSummary.mockReturnValue({ data: undefined });
+  useAuth.mockReturnValue({ user: { id: 'u1' }, isAuthenticated: true });
 });
 
 afterEach(() => {
@@ -448,5 +457,64 @@ describe('PageActionsMenu — "Copy Markdown" action (feature-page-link-space-pa
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith(body));
     // Not just "contains" — the exact same string, unencoded/unmodified.
     expect(writeText.mock.calls[0][0]).toBe(body);
+  });
+});
+
+describe('PageActionsMenu — operations the viewer may not perform under model authority', () => {
+  const modelSummary = (canManage: boolean, effectiveLevel: 'read' | 'edit' | 'manage') => ({
+    data: {
+      authorityMode: 'model',
+      effectiveLevel,
+      canManage,
+      policyState: 'inherited',
+      inheritedFrom: null,
+      linkClaimantEnabled: false,
+      ownPolicyAllowed: true,
+    },
+  });
+  const hierarchyItems = () => [m['page.action_rename'](), m['page.action_portalize'](), m['page.action_delete']()];
+  const item = (label: string) => screen.getByRole('menuitem', { name: label });
+  const reason = () => m['page.action_requires_level']({ level: m['edit.page_access.level_manage']() });
+
+  beforeEach(() => {
+    useAppInfo.mockReturnValue({ data: { title: 'Crowi', authorityMode: 'model' } });
+  });
+
+  it('greys out rename / portalize / delete, with the reason in a tooltip, when the viewer cannot manage the page', async () => {
+    usePageAccessSummary.mockReturnValue(modelSummary(false, 'edit'));
+    openCompactMenu(makePage());
+
+    for (const label of hierarchyItems()) expect(item(label)).toHaveAttribute('aria-disabled', 'true');
+    // The reason is a tooltip and the item's description, never a visible line inside the item.
+    expect(item(m['page.action_delete']())).toHaveAccessibleName(m['page.action_delete']());
+    expect(within(item(m['page.action_delete']())).getByText(reason())).not.toBeVisible();
+    fireEvent.focus(item(m['page.action_delete']()));
+    expect(await screen.findAllByText(reason())).not.toHaveLength(0);
+    expect(screen.getByRole('menuitem', { name: m['page.action_history']() })).not.toHaveAttribute('aria-disabled');
+  });
+
+  it('does not open the delete dialog from the greyed-out item, and says why instead (a touch screen shows no tooltip)', () => {
+    usePageAccessSummary.mockReturnValue(modelSummary(false, 'read'));
+    openCompactMenu(makePage());
+
+    expect(item(m['page.action_delete']())).toHaveAccessibleDescription(reason());
+    fireEvent.click(item(m['page.action_delete']()));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(notifyInfo).toHaveBeenCalledWith(reason());
+  });
+
+  it('keeps the items enabled for a manager', () => {
+    usePageAccessSummary.mockReturnValue(modelSummary(true, 'manage'));
+    openCompactMenu(makePage());
+
+    for (const label of hierarchyItems()) expect(item(label)).not.toHaveAttribute('aria-disabled');
+  });
+
+  it('reads the summary only under model authority for a signed-in viewer, and keeps the items enabled otherwise', () => {
+    useAppInfo.mockReturnValue({ data: { title: 'Crowi', authorityMode: 'legacy' } });
+    openCompactMenu(makePage());
+
+    expect(usePageAccessSummary).toHaveBeenCalledWith('page-copy-1', { enabled: false });
+    for (const label of hierarchyItems()) expect(item(label)).not.toHaveAttribute('aria-disabled');
   });
 });

@@ -22,6 +22,15 @@
 // carry none) and a trailing `index` segment (index.mdx is served at its folder
 // URL, never at `<folder>/index`).
 //
+// The navigation manifests are checked under the same guard: every plain slug a
+// `meta.json` lists in `pages` has to resolve to `<slug>.mdx`, `<slug>/index.mdx`
+// or a folder that holds pages of its own (a section folder is listed by its
+// name and carries its own `meta.json`) next to the manifest. A slug with no page
+// silently drops out of the sidebar, and a page nobody listed is the reverse
+// mistake this guard cannot see — so only the first is enforced. Separators
+// (`---title---`) and fumadocs' special entries (`...`, `[label](url)`, `!page`)
+// are not slugs and are left alone.
+//
 // Out of scope (skipped, not resolved): external URLs, `mailto:`, root-absolute
 // paths (docs pages use those for wiki-content examples like `/foo bar`), and
 // same-page anchors. Fragments are stripped before resolving, so
@@ -279,6 +288,52 @@ export function findBrokenLinks(files, root = ROOT) {
   return { violations, checked }
 }
 
+const META_SLUG = /^[A-Za-z0-9_][A-Za-z0-9_\-/]*$/
+
+/**
+ * The `meta.json` files under one locale, every plain slug of each `pages`
+ * array checked against the pages that exist. A separator (`---title---`) or
+ * any other non-slug entry is not a page and is skipped.
+ * @param {string} localeRoot absolute path of content/docs/<locale>
+ * @param {Set<string>} pages every page path that exists, exactly as on disk
+ * @returns {{file: string, slug: string, reason: string}[]}
+ */
+export function checkMetaPages(localeRoot, pages) {
+  /** @type {{file: string, slug: string, reason: string}[]} */
+  const violations = []
+  if (!existsSync(localeRoot)) return violations
+
+  const manifests = readdirSync(localeRoot, { recursive: true, withFileTypes: true })
+    .filter((entry) => entry.isFile() && entry.name === 'meta.json')
+    .map((entry) => join(entry.parentPath, entry.name))
+    .sort()
+
+  for (const manifest of manifests) {
+    let entries
+    try {
+      entries = JSON.parse(readFileSync(manifest, 'utf8')).pages
+    } catch {
+      violations.push({ file: relative(ROOT, manifest), slug: '', reason: 'meta.json is not valid JSON' })
+      continue
+    }
+    if (!Array.isArray(entries)) continue
+
+    for (const slug of entries) {
+      if (typeof slug !== 'string' || !META_SLUG.test(slug)) continue
+      const target = resolve(dirname(manifest), slug)
+      if (pages.has(`${target}.mdx`) || pages.has(join(target, 'index.mdx'))) continue
+      if ([...pages].some((page) => page.startsWith(target + sep))) continue
+      violations.push({
+        file: relative(ROOT, manifest),
+        slug,
+        reason: `no such page (looked for ${relative(ROOT, `${target}.mdx`)} / ${relative(ROOT, join(target, 'index.mdx'))})`,
+      })
+    }
+  }
+
+  return violations
+}
+
 function main() {
   const files = collectDocsFiles()
   if (files.length === 0) {
@@ -288,16 +343,32 @@ function main() {
   }
 
   const { violations, checked } = findBrokenLinks(files)
-  if (violations.length === 0) {
+  const docsRoot = join(ROOT, DOCS_DIR)
+  const pages = new Set(files)
+  const locales = readdirSync(docsRoot, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory())
+    .map((entry) => join(docsRoot, entry.name))
+  const metaViolations = locales.flatMap((localeRoot) => checkMetaPages(localeRoot, pages))
+
+  if (violations.length === 0 && metaViolations.length === 0) {
     console.log(`docs link check: ${checked} in-site link(s) across ${files.length} page(s) resolve.`)
     return
   }
 
-  console.error(`docs link check failed: ${violations.length} in-site link(s) do not resolve.`)
-  console.error('A markdown destination is resolved against the source directory of the page holding it (./sibling, ../folder/page).')
-  console.error('A JSX href is the full site URL instead, locale included (/ja/docs/guide/quickstart).')
-  for (const violation of violations) {
-    console.error(`  ${violation.file}:${violation.line}  ${violation.href}  ->  ${violation.reason}`)
+  if (violations.length > 0) {
+    console.error(`docs link check failed: ${violations.length} in-site link(s) do not resolve.`)
+    console.error('A markdown destination is resolved against the source directory of the page holding it (./sibling, ../folder/page).')
+    console.error('A JSX href is the full site URL instead, locale included (/ja/docs/guide/quickstart).')
+    for (const violation of violations) {
+      console.error(`  ${violation.file}:${violation.line}  ${violation.href}  ->  ${violation.reason}`)
+    }
+  }
+  if (metaViolations.length > 0) {
+    console.error(`docs link check failed: ${metaViolations.length} meta.json page(s) do not resolve.`)
+    console.error('Every plain slug in a meta.json `pages` array needs <slug>.mdx or <slug>/index.mdx next to it.')
+    for (const violation of metaViolations) {
+      console.error(`  ${violation.file}  ${violation.slug}  ->  ${violation.reason}`)
+    }
   }
   process.exitCode = 1
 }

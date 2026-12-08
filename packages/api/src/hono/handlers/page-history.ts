@@ -4,9 +4,10 @@ import Debug from 'debug';
 import { Types } from 'mongoose';
 
 import type Crowi from 'src/crowi';
-import { isTransitionalPageStatus, visiblePageGrantOr } from 'src/models/page';
+import { isDraftStatusHiddenFrom, isTransitionalPageStatus } from 'src/models/page-visibility';
 import type { UserDocument } from 'src/models/user';
-import { type PageHistoryCursor, PageHistoryCorruptionError, PageHistoryCursorError, decodeCursor, readPageHistory } from 'src/service/page-history/read';
+import { readViewer } from 'src/service/page-authorization-read';
+import { decodeCursor, PageHistoryCorruptionError, type PageHistoryCursor, PageHistoryCursorError, readPageHistory } from 'src/service/page-history/read';
 
 import type { CrowiHonoBindings } from '../app';
 import { applyScope } from '../middleware/require-scope';
@@ -51,12 +52,15 @@ export const registerPageHistoryRoutes = <E extends OpenAPIHono<CrowiHonoBinding
       throw err;
     }
 
-    // The grant rule is expressed as query clauses, so it is evaluated by the
+    // The read rule is the viewer's query filter, so it is evaluated by the
     // database rather than re-implemented here — one place to be wrong instead
-    // of two. Only the few fields the draft rule needs come back.
+    // of two. A redirect stub has no history of its own and is not found.
+    // Only the few fields the draft rule needs come back.
     let visible: { status?: string | null; creator?: Types.ObjectId } | null;
     try {
-      visible = (await Page.findOne({ _id: objectId, $or: visiblePageGrantOr(user._id) })
+      const viewer = await readViewer(crowi, user._id, 'read', { lifecycle: 'any' });
+      // eslint-disable-next-line no-restricted-syntax -- the read decision itself: viewer.readFilter is evaluated by the database
+      visible = (await Page.findOne({ $and: [{ _id: objectId }, viewer.readFilter] })
         .select('status creator')
         .lean()
         .exec()) as typeof visible;
@@ -70,14 +74,13 @@ export const registerPageHistoryRoutes = <E extends OpenAPIHono<CrowiHonoBinding
 
     // A draft is visible only to its author — mirroring the page reads keeps
     // history from leaking that a draft exists.
-    const isHiddenDraft = visible != null && visible.status === 'draft' && String(visible.creator ?? '') !== String(user._id);
+    const isHiddenDraft = visible != null && isDraftStatusHiddenFrom(visible.status, visible.creator, user._id);
     if (visible == null || isHiddenDraft || isTransitionalPageStatus(visible.status)) {
       return c.json({ error: { code: 'PAGE_NOT_FOUND' as const, message: 'Page not found' as const } }, 404);
     }
 
     try {
-      const result = await readPageHistory(crowi, { pageId: objectId, limit, cursor: decoded });
-      return c.json(result, 200);
+      return c.json(await readPageHistory(crowi, { pageId: objectId, viewerId: user._id as Types.ObjectId, limit, cursor: decoded }), 200);
     } catch (err) {
       if (err instanceof PageHistoryCursorError) {
         return c.json({ error: { code: 'INVALID_REQUEST', message: err.message } }, 400);

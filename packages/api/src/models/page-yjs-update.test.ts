@@ -1,6 +1,7 @@
 import { faker } from '@faker-js/faker';
 import mongoose from 'mongoose';
 import { crowi, Fixture, randomUsername } from 'src/test/setup';
+import { creationFor } from 'src/test/page-write-helpers';
 
 describe('PageYjsUpdate', () => {
   let PageYjsUpdate;
@@ -15,7 +16,7 @@ describe('PageYjsUpdate', () => {
     const users = await Fixture.generate('User', [{ name: faker.person.fullName(), username: randomUsername(), email: faker.internet.email() }]);
     user = users[0];
 
-    page = await Page.createPage(`/yjs-update-${faker.lorem.slug()}`, '# yjs', user, {});
+    page = await Page.createPage(`/yjs-update-${faker.lorem.slug()}`, '# yjs', user, { creation: creationFor(user) });
   });
 
   describe('create + read', () => {

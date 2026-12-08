@@ -1,6 +1,7 @@
 import { Types } from 'mongoose';
 import type { PageDocument } from 'src/models/page';
 import type { UserDocument } from 'src/models/user';
+import { creationFor } from 'src/test/page-write-helpers';
 import { app, crowi } from 'src/test/setup';
 import { authHeaders, createTestUser } from 'src/test/test-helpers';
 import * as pageResponseModule from 'src/util/page-response';
@@ -31,7 +32,7 @@ const day = (n: number) => new Date(Date.UTC(2026, 0, n));
 // public API would not let a test set directly.
 const createRecentFixture = async (path: string, creator: UserDocument, options: FixtureOptions = {}): Promise<PageDocument> => {
   const Page = crowi.model('Page');
-  const page = (await Page.createPage(path, `# ${path}`, creator, { grant: GRANT_PUBLIC })) as PageDocument;
+  const page = (await Page.createPage(path, `# ${path}`, creator, { creation: creationFor(creator), grant: GRANT_PUBLIC })) as PageDocument;
   createdIds.push(page._id as Types.ObjectId);
   const set: Record<string, unknown> = { updatedAt: options.updatedAt ?? day(1) };
   if (options.grant !== undefined) set.grant = options.grant;

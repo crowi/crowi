@@ -90,6 +90,8 @@ export async function resolvePageHistoryOperation(crowi: Crowi, key: OperationKe
     actor: key.actor,
     command: key.command,
     idempotencyKey: key.idempotencyKey,
+    // A joint path operation's internal child is never a public owner: its parent answers for it.
+    parentAuthorizationOperationId: { $exists: false },
   })
     // Primary: a lagging secondary read of a just-written row would surface as a false miss/mismatch instead of the in-flight record it is.
     .read('primary')
@@ -133,6 +135,43 @@ export interface CreateSubtreeRootOperationInput extends CreateOperationBase {
 
 export type CreateOperationInput = CreateSinglePageOperationInput | CreateSubtreeRootOperationInput;
 
+/** The internal commands of a joint path operation's children. None of them is a public command. */
+export const JOINT_CHILD_COMMANDS = [
+  'hierarchy_rename',
+  'hierarchy_trash',
+  'hierarchy_restore',
+  'hierarchy_subtree_rename',
+  'hierarchy_subtree_rename_member',
+  'hierarchy_hard_delete',
+  'hierarchy_stub_cleanup',
+] as const;
+export type JointChildCommand = (typeof JOINT_CHILD_COMMANDS)[number];
+
+export const isJointChildCommand = (command: string): command is JointChildCommand => (JOINT_CHILD_COMMANDS as readonly string[]).includes(command);
+
+/** A child of a joint path operation: identified by its parent, created idempotently with an id derived from the parent. */
+export interface CreateJointChildOperationInput {
+  actor: Types.ObjectId | null;
+  command: JointChildCommand;
+  idempotencyKey: string;
+  operationId: string;
+  requestFingerprint: string;
+  parentAuthorizationOperationId: Types.ObjectId;
+  parentHistoryOperationId?: Types.ObjectId | null;
+  page?: Types.ObjectId;
+  fromPath?: string;
+  toPath?: string;
+  fromStatus?: string | null;
+  fromStatusPresent?: boolean;
+  toStatus?: string | null;
+  createRedirect?: boolean;
+  source?: PageHistoryEventSource;
+  memberPageIds?: Types.ObjectId[];
+  groupOperationId?: string;
+  subtreeTargets?: { pageId: Types.ObjectId; fromPath: string; toPath: string }[];
+  sealedSource?: unknown;
+}
+
 export type CreateOperationResult = { kind: 'created'; operation: PageHistoryOperationDocument } | { kind: 'lost'; resolution: OperationResolution };
 
 /**
@@ -175,6 +214,95 @@ export async function createPageHistoryOperation(crowi: Crowi, input: CreateOper
 }
 
 /**
+ * Create a joint child, or read the one an earlier attempt created. Its identity is derived from the parent, so two
+ * attempts converge on one row; the row a lost insert finds is the child itself, never a public owner.
+ */
+export async function createJointChildOperation(crowi: Crowi, input: CreateJointChildOperationInput): Promise<PageHistoryOperationDocument> {
+  const PageHistoryOperation = crowi.model('PageHistoryOperation');
+  const fields: Record<string, unknown> = {
+    actor: input.actor,
+    command: input.command,
+    idempotencyKey: input.idempotencyKey,
+    operationId: input.operationId,
+    requestFingerprint: input.requestFingerprint,
+    parentAuthorizationOperationId: input.parentAuthorizationOperationId,
+  };
+  for (const key of [
+    'parentHistoryOperationId',
+    'page',
+    'fromPath',
+    'toPath',
+    'fromStatus',
+    'fromStatusPresent',
+    'toStatus',
+    'createRedirect',
+    'source',
+    'memberPageIds',
+    'groupOperationId',
+    'subtreeTargets',
+    'sealedSource',
+  ] as const) {
+    if (input[key] !== undefined && input[key] !== null) fields[key] = input[key];
+  }
+  try {
+    return (await PageHistoryOperation.create(fields)) as PageHistoryOperationDocument;
+  } catch (err) {
+    if ((err as { code?: number }).code !== 11000) throw err;
+  }
+  const existing = (await PageHistoryOperation.findOne({ operationId: input.operationId }).read('primary').exec()) as PageHistoryOperationDocument | null;
+  if (existing == null || !existing.parentAuthorizationOperationId?.equals(input.parentAuthorizationOperationId)) {
+    throw new Error('A joint child identity is held by a record of another operation.');
+  }
+  return existing;
+}
+
+/** Record what a joint child has done so far. Merged into what is already there; nothing is ever taken back. */
+export async function recordJointChildProgress(crowi: Crowi, child: Pick<PageHistoryOperationDocument, '_id'>, patch: Record<string, unknown>): Promise<void> {
+  const set: Record<string, unknown> = { updatedAt: new Date() };
+  for (const [key, value] of Object.entries(patch)) set[`jointProgress.${key}`] = value;
+  await crowi.model('PageHistoryOperation').updateOne({ _id: child._id }, { $set: set }).exec();
+}
+
+/** Seal a joint child's source once. A child already sealed keeps the source it has. */
+export async function sealJointChildSource(
+  crowi: Crowi,
+  child: Pick<PageHistoryOperationDocument, '_id'>,
+  sealedSource: unknown,
+): Promise<PageHistoryOperationDocument | null> {
+  const PageHistoryOperation = crowi.model('PageHistoryOperation');
+  await PageHistoryOperation.updateOne({ _id: child._id, sealedSource: { $exists: false } }, { $set: { sealedSource, updatedAt: new Date() } }).exec();
+  return (await PageHistoryOperation.findById(child._id).read('primary').exec()) as PageHistoryOperationDocument | null;
+}
+
+/**
+ * The parent's finalizer, and only it, terminates a joint child. The retention deadline is set only once the parent
+ * itself is terminal: until then a child must stay answerable to its parent's repair.
+ */
+export async function completeJointChildOperation(
+  crowi: Crowi,
+  child: Pick<PageHistoryOperationDocument, '_id'>,
+  result: Omit<PageHistoryOperationResult, 'completedAt'>,
+): Promise<void> {
+  const completedAt = new Date();
+  await crowi
+    .model('PageHistoryOperation')
+    .updateOne({ _id: child._id, result: null }, { $set: { result: { ...result, completedAt }, updatedAt: completedAt } })
+    .exec();
+}
+
+/** Once the parent is terminal: start the 30-day retention of every child that does not have one yet. Repeatable. */
+export async function startJointChildRetention(crowi: Crowi, parentId: Types.ObjectId, parentFinishedAt: Date): Promise<number> {
+  const result = await crowi
+    .model('PageHistoryOperation')
+    .updateMany(
+      { parentAuthorizationOperationId: parentId, result: { $ne: null }, expiresAt: null },
+      { $set: { expiresAt: new Date(parentFinishedAt.getTime() + TERMINAL_RETENTION_MS), updatedAt: new Date() } },
+    )
+    .exec();
+  return result.modifiedCount;
+}
+
+/**
  * Write the terminal result and the retention deadline in one update.
  *
  * `expiresAt` is set here rather than at insert time because the TTL measures
@@ -189,7 +317,8 @@ export async function completeOperation(
   const PageHistoryOperation = crowi.model('PageHistoryOperation');
   const completedAt = result.completedAt ?? new Date();
   const settled = (await PageHistoryOperation.findOneAndUpdate(
-    { operationId, result: null },
+    // A joint child is terminated by its parent's finalizer alone (`completeJointChildOperation`).
+    { operationId, result: null, parentAuthorizationOperationId: { $exists: false } },
     {
       $set: {
         result: { ...result, completedAt },
@@ -220,14 +349,18 @@ type CompletionEvidencePageSnapshot = TransitionPageSnapshot & {
   pendingHistoryEntry?: PendingHistoryEntry | null;
 };
 
-const eventKindForCommand = (command: string): PageHistoryEventKind | null => {
+export const eventKindForCommand = (command: string): PageHistoryEventKind | null => {
   switch (command) {
     case 'rename':
     case 'subtree_rename_member':
+    case 'hierarchy_rename':
+    case 'hierarchy_subtree_rename_member':
       return 'page_renamed';
     case 'trash':
+    case 'hierarchy_trash':
       return 'page_trashed';
     case 'restore':
+    case 'hierarchy_restore':
       return 'page_restored';
     default:
       return null;
@@ -236,6 +369,16 @@ const eventKindForCommand = (command: string): PageHistoryEventKind | null => {
 
 async function subtreeGroupOperationId(crowi: Crowi, operation: PageHistoryOperationDocument): Promise<string | null> {
   if (operation.page == null) return null;
+  if (operation.command === 'hierarchy_subtree_rename_member') {
+    // A joint member's event is filed under its history root's fixed group id, found through the root it names.
+    if (operation.parentHistoryOperationId == null) return null;
+    const root = (await crowi
+      .model('PageHistoryOperation')
+      .findById(operation.parentHistoryOperationId)
+      .read('primary')
+      .exec()) as PageHistoryOperationDocument | null;
+    return root?.parentAuthorizationOperationId?.equals(operation.parentAuthorizationOperationId as Types.ObjectId) ? (root.groupOperationId ?? null) : null;
+  }
   // Primary: this id gates the whole evidence check, so a lagging secondary
   // that has not seen the root record yet would return null here and make a
   // committed member look unproven.
@@ -275,7 +418,10 @@ export async function hasOperationCompletionEvidence(
   const kind = eventKindForCommand(operation.command);
   if (kind == null) return false;
   const eventOperationId =
-    options.eventOperationId ?? (operation.command === 'subtree_rename_member' ? await subtreeGroupOperationId(crowi, operation) : operation.operationId);
+    options.eventOperationId ??
+    (operation.command === 'subtree_rename_member' || operation.command === 'hierarchy_subtree_rename_member'
+      ? await subtreeGroupOperationId(crowi, operation)
+      : operation.operationId);
   if (eventOperationId == null) return false;
 
   const page =
@@ -371,6 +517,11 @@ export interface StrandedTransitionScanOptions {
   resumeCommand?: StrandedTransitionResumer;
   inspectOperation?: StrandedTransitionInspector;
   onTerminalResult?: StrandedTransitionTerminalHook;
+  /**
+   * The child of a joint path operation is handed to its parent before anything else is looked at — its Page, its
+   * event and its own result decide nothing on their own. Without a delegate it is reported, never finished here.
+   */
+  resumeJointChild?: StrandedTransitionInspector;
   /** A live request gets this long to finish before repair may record terminal failure. */
   minAgeMs?: number;
 }
@@ -405,7 +556,10 @@ export async function resumeStrandedTransitions(crowi: Crowi, options: StrandedT
   }
 
   for (;;) {
-    const match: Record<string, unknown> = { $or: [{ result: null }, { 'result.status': 'failed' }] };
+    // A joint child whose parent finished but whose retention has not started yet is still owed work.
+    const match: Record<string, unknown> = {
+      $or: [{ result: null }, { 'result.status': 'failed' }, { parentAuthorizationOperationId: { $exists: true }, expiresAt: null }],
+    };
     if (cursor != null) match._id = { $gt: cursor };
 
     const batch = (await PageHistoryOperation.find(match).sort({ _id: 1 }).limit(batchSize).exec()) as PageHistoryOperationDocument[];
@@ -417,6 +571,16 @@ export async function resumeStrandedTransitions(crowi: Crowi, options: StrandedT
       result.lastOperationId = operation.operationId;
 
       try {
+        if (operation.parentAuthorizationOperationId != null) {
+          const delegated = (await options.resumeJointChild?.(operation)) ?? { action: 'blocked' as const, reason: 'joint-parent-delegation-unavailable' };
+          result.reports.push({
+            operationId: operation.operationId,
+            pageId: operation.page == null ? null : String(operation.page),
+            path: operation.toPath ?? null,
+            ...delegated,
+          });
+          continue;
+        }
         const inspection = await options.inspectOperation?.(operation);
         if (inspection != null) {
           result.reports.push({

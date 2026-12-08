@@ -2,8 +2,10 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { type TocEntryResponse, stripKnownHtmlTags } from '@crowi/api-contract';
+import { isReservedChromeId } from '@crowi/api-contract/html-sanitizer';
 import { m } from '@paraglide/messages.js';
 import { cn } from '@/lib/utils';
+import { findPageContentElementById } from '@/components/page-view/page-content-boundary';
 
 interface PageTocProps {
   toc: TocEntryResponse[];
@@ -35,18 +37,28 @@ export function useTocScrollSpy(toc: TocEntryResponse[]): string | null {
 
     type Cached = { id: string; top: number };
     let offsets: Cached[] = [];
+    let rafId: number | null = null;
+    // Heading offsets only need re-reading after a layout change, not per scroll.
+    let needsMeasure = false;
 
+    // Document coordinates from the bounding rect: the body boundary's
+    // layout containment makes it the headings' offsetParent, so
+    // `offsetTop` would be relative to the body box, not the page.
+    // Anchors are looked up inside the page body only, and anchors in the
+    // reserved generated-id range never exist there (the body policy drops
+    // them), so they are not looked up at all.
     const measure = () => {
       offsets = toc
         .map((entry) => {
-          const el = document.getElementById(entry.anchorId);
-          return el ? { id: entry.anchorId, top: el.offsetTop } : null;
+          if (isReservedChromeId(entry.anchorId)) return null;
+          const el = findPageContentElementById(entry.anchorId);
+          return el ? { id: entry.anchorId, top: el.getBoundingClientRect().top + window.scrollY } : null;
         })
-        .filter((x): x is Cached => x !== null);
+        .filter((x): x is Cached => x !== null)
+        .sort((a, b) => a.top - b.top);
     };
 
     const compute = () => {
-      rafId = null;
       if (offsets.length === 0) return;
 
       const scrollY = window.scrollY + SCROLL_SPY_OFFSET_PX;
@@ -62,21 +74,49 @@ export function useTocScrollSpy(toc: TocEntryResponse[]): string | null {
       }
     };
 
-    let rafId: number | null = null;
-    const onScroll = () => {
-      if (rafId === null) rafId = requestAnimationFrame(compute);
+    // scroll, resize and column-width changes all land here, so a burst of
+    // them costs one frame (and at most one re-measure).
+    const flush = () => {
+      rafId = null;
+      if (needsMeasure) {
+        needsMeasure = false;
+        measure();
+      }
+      compute();
     };
-    const onResize = () => {
-      measure();
-      onScroll();
+    const schedule = (remeasure: boolean) => {
+      if (remeasure) needsMeasure = true;
+      if (rafId === null) rafId = requestAnimationFrame(flush);
     };
+    const onScroll = () => schedule(false);
+    const onResize = () => schedule(true);
 
     measure();
     compute();
     window.addEventListener('scroll', onScroll, { passive: true });
     window.addEventListener('resize', onResize);
 
+    // Switching the reading width moves headings without any window resize;
+    // watch the column the headings live in and re-measure on a width change
+    // only (a height-only change is the body growing, not headings moving).
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      const firstHeading = offsets.length > 0 ? findPageContentElementById(offsets[0].id) : null;
+      const column = firstHeading?.closest('[data-reading-content]');
+      if (column) {
+        let lastWidth: number | null = null;
+        observer = new ResizeObserver((entries) => {
+          const width = entries[entries.length - 1]?.contentRect.width;
+          if (width === undefined || width === lastWidth) return;
+          lastWidth = width;
+          schedule(true);
+        });
+        observer.observe(column);
+      }
+    }
+
     return () => {
+      observer?.disconnect();
       if (rafId !== null) cancelAnimationFrame(rafId);
       window.removeEventListener('scroll', onScroll);
       window.removeEventListener('resize', onResize);
@@ -108,6 +148,22 @@ export function TocList({ toc, activeId, onNavigate }: { toc: TocEntryResponse[]
         // visible label is clean while `href`/scroll-spy keep using the
         // server-generated `anchorId` (never re-slugged here).
         const label = stripKnownHtmlTags(entry.text);
+        // A reserved-range anchor has no body target (the body policy
+        // drops it), so it is listed without a link rather than pointing
+        // a hash at an application element.
+        if (isReservedChromeId(entry.anchorId)) {
+          return (
+            <li key={entry.anchorId}>
+              <span
+                className="-ml-px block truncate border-l border-transparent py-1 pr-2 leading-snug text-muted-foreground"
+                style={{ paddingLeft: `${indent * 0.75 + 0.75}rem` }}
+                title={label}
+              >
+                {label}
+              </span>
+            </li>
+          );
+        }
         return (
           <li key={entry.anchorId}>
             <a

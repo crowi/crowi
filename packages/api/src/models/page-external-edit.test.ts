@@ -1,5 +1,6 @@
 import { crowi } from 'src/test/setup';
 import type { UserDocument } from 'src/models/user';
+import { creationFor, updatePageForTest } from 'src/test/page-write-helpers';
 
 /**
  * RFC-0003 §"Server-side direct Markdown edits" — an external (REST / API)
@@ -31,7 +32,7 @@ describe('Page.updatePage — external edit invalidates collab state', () => {
     const Page = crowi.model('Page');
     const user = await seedUser('a');
 
-    await Page.createPage('/ext-edit-a', '# original\n\noriginal body', user, {});
+    await Page.createPage('/ext-edit-a', '# original\n\noriginal body', user, { creation: creationFor(user) });
     let page = await Page.findOne({ path: '/ext-edit-a' });
     if (!page) throw new Error('page not created');
 
@@ -46,7 +47,7 @@ describe('Page.updatePage — external edit invalidates collab state', () => {
     await page.save();
 
     // External (REST / API) edit.
-    await Page.updatePage(page, '# changed\n\nNEW EXTERNAL BODY', user, {});
+    await updatePageForTest(page, '# changed\n\nNEW EXTERNAL BODY', user, {});
 
     page = await Page.findOne({ path: '/ext-edit-a' });
     if (!page) throw new Error('page missing after update');
@@ -78,7 +79,7 @@ describe('Page.updatePage — external edit invalidates collab state', () => {
     const Page = crowi.model('Page');
     const user = await seedUser('inv');
 
-    await Page.createPage('/ext-edit-inv', '# original\n\noriginal body', user, {});
+    await Page.createPage('/ext-edit-inv', '# original\n\noriginal body', user, { creation: creationFor(user) });
     const page = await Page.findOne({ path: '/ext-edit-inv' });
     if (!page) throw new Error('page not created');
 
@@ -87,7 +88,7 @@ describe('Page.updatePage — external edit invalidates collab state', () => {
     crowi.collabAttachment = { invalidatePages, shutdown: async () => undefined };
 
     try {
-      await Page.updatePage(page, '# changed\n\nINVALIDATED BODY', user, {});
+      await updatePageForTest(page, '# changed\n\nINVALIDATED BODY', user, {});
       // The invalidation is fire-and-forget; give the microtask queue a turn
       // so the (already-resolved) call has been dispatched.
       await Promise.resolve();
@@ -104,14 +105,14 @@ describe('Page.updatePage — external edit invalidates collab state', () => {
     const Page = crowi.model('Page');
     const user = await seedUser('noinv');
 
-    await Page.createPage('/ext-edit-noinv', '# original\n\noriginal body', user, {});
+    await Page.createPage('/ext-edit-noinv', '# original\n\noriginal body', user, { creation: creationFor(user) });
     const page = await Page.findOne({ path: '/ext-edit-noinv' });
     if (!page) throw new Error('page not created');
 
     const previousAttachment = crowi.collabAttachment;
     crowi.collabAttachment = null;
     try {
-      await expect(Page.updatePage(page, '# changed\n\nbody without an attachment', user, {})).resolves.toBeTruthy();
+      await expect(updatePageForTest(page, '# changed\n\nbody without an attachment', user, {})).resolves.toBeTruthy();
     } finally {
       crowi.collabAttachment = previousAttachment;
     }

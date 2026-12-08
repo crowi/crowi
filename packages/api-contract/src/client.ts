@@ -75,110 +75,59 @@
 import { OpenAPIHono } from '@hono/zod-openapi';
 import { hc } from 'hono/client';
 import type { z } from 'zod';
-
+import { accessTokenRoutes } from './contracts/access-token';
+import { activationRoutes } from './contracts/activation';
+import { adminAccessRoutes } from './contracts/admin/access';
 import { adminAppRoutes } from './contracts/admin/app';
 import { adminArtifactRoutes } from './contracts/admin/artifact';
 import { adminAuthRoutes } from './contracts/admin/auth';
 import { adminMailRoutes } from './contracts/admin/mail';
 import { adminPageDeletionRoutes } from './contracts/admin/page-deletion';
 import { adminPluginsRoutes } from './contracts/admin/plugins';
+import { adminRolesRoutes } from './contracts/admin/roles';
 import { adminSearchRoutes } from './contracts/admin/search';
 import { adminSecurityRoutes } from './contracts/admin/security';
 import { adminStorageRoutes } from './contracts/admin/storage';
 import { adminUsersRoutes } from './contracts/admin/users';
+import { adminWikiGuidelinesRoutes } from './contracts/admin/wiki-guidelines';
+import { adminCryptoRoutes } from './contracts/admin-crypto';
 import { appRoutes } from './contracts/app';
+import { artifactRoutes } from './contracts/artifact';
 import { attachmentRoutes } from './contracts/attachment';
 import { autocompleteRoutes } from './contracts/autocomplete';
 import { backlinkRoutes } from './contracts/backlink';
 import { bookmarkRoutes } from './contracts/bookmark';
 import { commentRoutes } from './contracts/comment';
 import { draftRoutes } from './contracts/draft';
-import { installerRoutes } from './contracts/installer';
-import { meRoutes } from './contracts/me';
-import { accessTokenRoutes } from './contracts/access-token';
-import { oauthRoutes } from './contracts/oauth';
-import { oauthSessionRoutes } from './contracts/oauth-session';
-import { notificationRoutes } from './contracts/notification';
-import { artifactRoutes } from './contracts/artifact';
-import { pageCollabRoutes } from './contracts/page-collab';
-import { pageRoutes } from './contracts/page';
-import { pagePreviewRoutes } from './contracts/page-preview';
-import { presenceRoutes } from './contracts/presence';
-import { getPageHistoryRoute } from './contracts/page-history';
-import { revisionRoutes } from './contracts/revision';
-import { adminCryptoRoutes } from './contracts/admin-crypto';
-import { searchRoutes } from './contracts/search';
-import { tokenAuthRoutes } from './contracts/token-auth';
+import { emailChangeRoutes } from './contracts/email-change';
 import { federatedAuthRoutes } from './contracts/federated-auth';
 import { federatedRegistrationRoutes } from './contracts/federated-registration';
+import { installerRoutes } from './contracts/installer';
 import { inviteAcceptRoutes } from './contracts/invite-accept';
+import { meRoutes } from './contracts/me';
+import { notificationRoutes } from './contracts/notification';
+import { oauthRoutes } from './contracts/oauth';
+import { oauthSessionRoutes } from './contracts/oauth-session';
+import { pageRoutes } from './contracts/page';
+import { accessChangeApprovalRoutes } from './contracts/access-change-approval';
+import { accessChangePlanRoutes } from './contracts/access-change-plans';
+import { accessChangeRestoreRoutes } from './contracts/access-change-restore';
+import { accessRoleRoutes } from './contracts/access-roles';
+import { selfAccessRoutes } from './contracts/self-access';
+import { pageAccessRoutes } from './contracts/page-access';
+import { pageCollabRoutes } from './contracts/page-collab';
+import { getPageHistoryRoute } from './contracts/page-history';
+import { pagePreviewRoutes } from './contracts/page-preview';
 import { passwordResetRoutes } from './contracts/password-reset';
-import { activationRoutes } from './contracts/activation';
-import { emailChangeRoutes } from './contracts/email-change';
+import { presenceRoutes } from './contracts/presence';
+import { revisionRoutes } from './contracts/revision';
+import { searchRoutes } from './contracts/search';
+import { tokenAuthRoutes } from './contracts/token-auth';
+import { wikiGuidelinesRoutes } from './contracts/wiki-guidelines';
 import { userRoutes } from './contracts/user';
-import type { AppInfoResponseSchema } from './schemas/app';
-import type { GetBacklinksResponseSchema } from './schemas/backlink';
-import type { BookmarkResponseSchema, GetBookmarkResponseSchema, ListMyBookmarksResponseSchema, RemoveBookmarkResponseSchema } from './schemas/bookmark';
-import type { AddCommentResponseSchema, DeleteCommentResponseSchema, ListCommentsResponseSchema } from './schemas/comment';
-import type { CreateAdminResponseSchema, InstallerStatusResponseSchema } from './schemas/installer';
-import type {
-  PasswordUpdateSuccessSchema,
-  PictureUploadResponseSchema,
-  RecentlyViewedPagesResponseSchema,
-  SuccessResponseSchema,
-  UserProfileResponseSchema,
-} from './schemas/me';
 import type { AccessTokenSchema, CreateAccessTokenResponseSchema, ListAccessTokensResponseSchema } from './schemas/access-token';
-import type { ListOAuthSessionsResponseSchema, OAuthSessionSchema } from './schemas/oauth-session';
-import type {
-  AuthorizeResponseSchema,
-  ClientInfoResponseSchema,
-  DeviceAuthorizeResponseSchema,
-  DeviceInfoResponseSchema,
-  DeviceVerifyResponseSchema,
-  DiscoveryResponseSchema,
-  RevokeResponseSchema,
-  TokenResponseSchema,
-} from './schemas/oauth-endpoints';
-import type {
-  ListNotificationsResponseSchema,
-  MarkAllAsReadResponseSchema,
-  NotificationStatusResponseSchema,
-  NotificationsTokenResponseSchema,
-  OpenNotificationResponseSchema,
-} from './schemas/notification';
-import type { WsTokenResponseSchema } from './schemas/collab';
-import type { MintArtifactUrlResponseSchema } from './schemas/artifact';
-import type {
-  GetPageResponseSchema,
-  ListPageChildrenResponseSchema,
-  ListPagesResponseSchema,
-  PageSchema,
-  SeenUsersResponseSchema,
-  WatchStatusResponseSchema,
-} from './schemas/page';
-import type { PageHistoryResponseSchema } from './schemas/page-history';
-import type { PreviewPageResponseSchema } from './schemas/page-preview';
-import type { LikersResponseSchema, PresenceTokenResponseSchema } from './schemas/presence';
-import type { GetRevisionResponseSchema, GetRevisionsResponseSchema, ListRevisionsResponseSchema } from './schemas/revision';
-import type { SearchPagesResponseSchema } from './schemas/search';
-import type { CryptoStatusResponseSchema, ReencryptResponseSchema } from './schemas/admin-crypto';
-import type { TokenAuthResponseSchema } from './schemas/auth';
-import type { ProviderListResponseSchema } from './schemas/federated-auth';
-import type { FederatedRegistrationSnapshotSchema } from './schemas/federated-registration';
-import type { ListUsersResponseSchema, UserBookmarksResponseSchema, UserPageResponseSchema, UserPagesResponseSchema } from './schemas/user';
-import type { CreateDraftResponseSchema, ListDraftsResponseSchema } from './schemas/draft';
-import type { AutocompleteResponseSchema } from './schemas/autocomplete';
-import type {
-  AddAttachmentResponseSchema,
-  AttachmentMetaSchema,
-  AttachmentUsageResponseSchema,
-  ListAttachmentsResponseSchema,
-  RemoveAttachmentResponseSchema,
-  UploadAttachmentResponseSchema,
-  UploadPolicyResponseSchema,
-} from './schemas/attachment';
 import type { GetAppSettingsResponseSchema, UpdateAppSettingsResponseSchema } from './schemas/admin/app';
+import type { GetArtifactSettingsResponseSchema } from './schemas/admin/artifact';
 import type { GetAuthSettingsResponseSchema, UpdateAuthSettingsResponseSchema } from './schemas/admin/auth';
 import type { GetMailSettingsResponseSchema, SendTestMailResponseSchema, UpdateMailSettingsResponseSchema } from './schemas/admin/mail';
 import type {
@@ -188,7 +137,6 @@ import type {
   PluginConfigResponseSchema,
   UpdatePluginConfigResponseSchema,
 } from './schemas/admin/plugins';
-import type { GetArtifactSettingsResponseSchema } from './schemas/admin/artifact';
 import type { GetSearchStatusResponseSchema } from './schemas/admin/search';
 import type { GetSecuritySettingsResponseSchema, UpdateSecuritySettingsResponseSchema } from './schemas/admin/security';
 import type { GetStorageStatusResponseSchema } from './schemas/admin/storage';
@@ -202,6 +150,71 @@ import type {
   SearchAdminUsersByEmailResponseSchema,
   UnlinkUserIdentityResponseSchema,
 } from './schemas/admin/users';
+import type { CryptoStatusResponseSchema, ReencryptResponseSchema } from './schemas/admin-crypto';
+import type { AppInfoResponseSchema } from './schemas/app';
+import type { MintArtifactUrlResponseSchema } from './schemas/artifact';
+import type {
+  AddAttachmentResponseSchema,
+  AttachmentMetaSchema,
+  AttachmentUsageResponseSchema,
+  BeginAttachmentUploadResponseSchema,
+  ListAttachmentsResponseSchema,
+  PutAttachmentUploadResponseSchema,
+  RemoveAttachmentResponseSchema,
+  UploadAttachmentResponseSchema,
+  UploadPolicyResponseSchema,
+} from './schemas/attachment';
+import type { TokenAuthResponseSchema } from './schemas/auth';
+import type { AutocompleteResponseSchema } from './schemas/autocomplete';
+import type { GetBacklinksResponseSchema } from './schemas/backlink';
+import type { WikiGuidelinesResponseSchema } from './schemas/wiki-guidelines';
+import type { BookmarkResponseSchema, GetBookmarkResponseSchema, ListMyBookmarksResponseSchema, RemoveBookmarkResponseSchema } from './schemas/bookmark';
+import type { WsTokenResponseSchema } from './schemas/collab';
+import type { AddCommentResponseSchema, DeleteCommentResponseSchema, ListCommentsResponseSchema } from './schemas/comment';
+import type { CreateDraftResponseSchema, ListDraftsResponseSchema } from './schemas/draft';
+import type { ProviderListResponseSchema } from './schemas/federated-auth';
+import type { FederatedRegistrationSnapshotSchema } from './schemas/federated-registration';
+import type { CreateAdminResponseSchema, InstallerStatusResponseSchema } from './schemas/installer';
+import type {
+  PasswordUpdateSuccessSchema,
+  PictureUploadResponseSchema,
+  RecentlyViewedPagesResponseSchema,
+  SuccessResponseSchema,
+  UserProfileResponseSchema,
+} from './schemas/me';
+import type {
+  ListNotificationsResponseSchema,
+  MarkAllAsReadResponseSchema,
+  NotificationStatusResponseSchema,
+  NotificationsTokenResponseSchema,
+  OpenNotificationResponseSchema,
+} from './schemas/notification';
+import type {
+  AuthorizeResponseSchema,
+  ClientInfoResponseSchema,
+  DeviceAuthorizeResponseSchema,
+  DeviceInfoResponseSchema,
+  DeviceVerifyResponseSchema,
+  DiscoveryResponseSchema,
+  RevokeResponseSchema,
+  TokenResponseSchema,
+} from './schemas/oauth-endpoints';
+import type { ListOAuthSessionsResponseSchema, OAuthSessionSchema } from './schemas/oauth-session';
+import type {
+  GetPageResponseSchema,
+  ListPageChildrenResponseSchema,
+  ListPagesResponseSchema,
+  MovePreview,
+  PageSchema,
+  SeenUsersResponseSchema,
+  WatchStatusResponseSchema,
+} from './schemas/page';
+import type { PageHistoryResponseSchema } from './schemas/page-history';
+import type { PreviewPageResponseSchema } from './schemas/page-preview';
+import type { LikersResponseSchema, PresenceTokenResponseSchema } from './schemas/presence';
+import type { GetRevisionResponseSchema, GetRevisionsResponseSchema, ListRevisionsResponseSchema } from './schemas/revision';
+import type { SearchPagesResponseSchema } from './schemas/search';
+import type { ListUsersResponseSchema, UserBookmarksResponseSchema, UserPageResponseSchema, UserPagesResponseSchema } from './schemas/user';
 
 type AppInfoResponse = z.infer<typeof AppInfoResponseSchema>;
 type InstallerStatusResponse = z.infer<typeof InstallerStatusResponseSchema>;
@@ -236,6 +249,7 @@ type GetBookmarkResponse = z.infer<typeof GetBookmarkResponseSchema>;
 type ListMyBookmarksResponse = z.infer<typeof ListMyBookmarksResponseSchema>;
 type RemoveBookmarkResponse = z.infer<typeof RemoveBookmarkResponseSchema>;
 type GetBacklinksResponse = z.infer<typeof GetBacklinksResponseSchema>;
+type WikiGuidelinesResponse = z.infer<typeof WikiGuidelinesResponseSchema>;
 type ListCommentsResponse = z.infer<typeof ListCommentsResponseSchema>;
 type AddCommentResponse = z.infer<typeof AddCommentResponseSchema>;
 type DeleteCommentResponse = z.infer<typeof DeleteCommentResponseSchema>;
@@ -272,6 +286,8 @@ type AttachmentMeta = z.infer<typeof AttachmentMetaSchema>;
 type UploadAttachmentResponse = z.infer<typeof UploadAttachmentResponseSchema>;
 type RemoveAttachmentResponse = z.infer<typeof RemoveAttachmentResponseSchema>;
 type UploadPolicyResponse = z.infer<typeof UploadPolicyResponseSchema>;
+type BeginAttachmentUploadResponse = z.infer<typeof BeginAttachmentUploadResponseSchema>;
+type PutAttachmentUploadResponse = z.infer<typeof PutAttachmentUploadResponseSchema>;
 // admin sub-contract response types
 type GetAppSettingsResponse = z.infer<typeof GetAppSettingsResponseSchema>;
 type UpdateAppSettingsResponse = z.infer<typeof UpdateAppSettingsResponseSchema>;
@@ -441,6 +457,7 @@ const stubBookmarkResponse: BookmarkResponse = { bookmark: null };
 const stubGetBookmarkResponse: GetBookmarkResponse = { bookmark: null };
 const stubListMyBookmarks: ListMyBookmarksResponse = { bookmarks: [], pager: stubPager, total: 0 };
 const stubRemoveBookmark: RemoveBookmarkResponse = { ok: true };
+const stubWikiGuidelines: WikiGuidelinesResponse = { guidelines: '', source: 'default' };
 const stubBacklinks: GetBacklinksResponse = { backlinks: [], hasNext: false };
 const stubListComments: ListCommentsResponse = { comments: [] };
 const stubComment = {
@@ -519,11 +536,27 @@ const stubPageWithRevision: GetPageResponse = {
     seenUsersCount: 0,
     isLiked: false,
     contentType: 'markdown',
+    access: null,
   },
 };
 
 const stubPageResponse = { page: stubPage };
-const stubListPages: ListPagesResponse = { pages: [], pager: stubPager, portalPage: null, total: 0 };
+// A path operation answers its existing 200 or, while it is still running, a 202. The flag is never set; it only
+// makes both branches part of the handler's type so the typed client sees both statuses.
+const stubHierarchyPending = false as boolean;
+const stubHierarchyPendingBody = { outcome: 'pending' as const, operationId: '' };
+const stubMovePreview: MovePreview = {
+  mode: 'legacy',
+  sameScope: true,
+  visiblePageCount: 0,
+  visibleAnchorCount: 0,
+  canExecute: true,
+  allowedStrategies: [],
+  previewToken: null,
+  effects: [],
+  confirmation: {},
+};
+const stubListPages: ListPagesResponse = { pages: [], pager: stubPager, portalPage: null, total: 0, portalPathOccupied: false };
 const stubListPageChildren: ListPageChildrenResponse = { children: [] };
 const stubSeenUsers: SeenUsersResponse = { seenUsers: [], seenUsersCount: 0 };
 const stubWatchStatus: WatchStatusResponse = { watching: false };
@@ -577,6 +610,19 @@ const stubUploadPolicy: UploadPolicyResponse = {
   extensionHints: {},
   maxBytes: { attachment: 0 },
   profilePicture: { allowedMimeTypes: [], maxBytes: 0 },
+};
+const stubBeginAttachmentUpload: BeginAttachmentUploadResponse = {
+  upload_url: '',
+  method: 'PUT',
+  headers: {},
+  expires_at: '',
+  max_bytes: 0,
+  instructions: '',
+};
+const stubPutAttachmentUpload: PutAttachmentUploadResponse = {
+  attachment: { id: '', originalName: '', fileFormat: '', fileSize: 0, url: '', createdAt: '' },
+  url: '',
+  markdown: '',
 };
 const stubSearchPages: SearchPagesResponse = { meta: { total: 0, results: 0 }, data: [] };
 const stubCryptoStatus: CryptoStatusResponse = {
@@ -659,6 +705,7 @@ const appAuthMeUserChain = new OpenAPIHono()
         canSelfRegister: true,
         rendererStylesheets: [],
         artifactDelivery: { enabled: false, origin: null },
+        authorityMode: 'legacy',
         htmlSanitizationEnabled: true,
       } satisfies AppInfoResponse,
       200,
@@ -691,6 +738,7 @@ const appAuthMeUserChain = new OpenAPIHono()
           admin: false,
           createdAt: '',
         },
+        credential: { kind: 'web' as const, scopes: [] },
       },
       200,
     ),
@@ -704,6 +752,7 @@ const appAuthMeUserChain = new OpenAPIHono()
     c.json({ status: 'ok', message: '', accessToken: '', refreshToken: '', expiresIn: 0 } satisfies PasswordUpdateSuccess, 200),
   )
   .openapi(meRoutes.recentlyViewedPagesRoute, (c) => c.json({ pages: [] } satisfies RecentlyViewedPagesResponse, 200))
+  .openapi(meRoutes.myRolesRoute, (c) => c.json({ roles: [], implicitRoles: [] }, 200))
   .openapi(accessTokenRoutes.listAccessTokensRoute, (c) => c.json({ accessTokens: [] } satisfies ListAccessTokensResponse, 200))
   .openapi(accessTokenRoutes.createAccessTokenRoute, (c) => c.json(stubCreateAccessToken, 201))
   .openapi(accessTokenRoutes.deleteAccessTokenRoute, (c) => c.json(stubAccessToken, 200))
@@ -722,6 +771,7 @@ const bookmarkBacklinkCommentRevisionChain = new OpenAPIHono()
   .openapi(bookmarkRoutes.addBookmarkRoute, (c) => c.json(stubBookmarkResponse, 200))
   .openapi(bookmarkRoutes.removeBookmarkRoute, (c) => c.json(stubRemoveBookmark, 200))
   .openapi(backlinkRoutes.getBacklinksRoute, (c) => c.json(stubBacklinks, 200))
+  .openapi(wikiGuidelinesRoutes.getWikiGuidelinesRoute, (c) => c.json(stubWikiGuidelines, 200))
   .openapi(commentRoutes.listCommentsRoute, (c) => c.json(stubListComments, 200))
   .openapi(commentRoutes.addCommentRoute, (c) => c.json(stubAddComment, 200))
   .openapi(commentRoutes.deleteCommentRoute, (c) => c.json(stubDeleteComment, 200))
@@ -746,9 +796,14 @@ const bookmarkBacklinkCommentRevisionChain = new OpenAPIHono()
 // notification chains.
 const pageChain = new OpenAPIHono()
   .openapi(pageRoutes.getPageRoute, (c) => c.json(stubPageWithRevision, 200))
+  .openapi(pageRoutes.getPageSectionRoute, (c) =>
+    c.json({ section: { pageId: '', path: '', revisionId: '', anchorId: '', level: 1, text: '', body: '' } }, 200),
+  )
   .openapi(pageRoutes.listPagesRoute, (c) => c.json(stubListPages, 200))
   .openapi(pageRoutes.listPageChildrenRoute, (c) => c.json(stubListPageChildren, 200))
   .openapi(pageRoutes.createPageRoute, (c) => c.json(stubPageResponse, 200))
+  .openapi(pageRoutes.resumePageCreationRoute, (c) => c.json({ outcome: 'created' as const, pageId: '' }, 200))
+  .openapi(pageRoutes.cancelPageCreationRoute, (c) => c.json({ outcome: 'cancelled' as const, pageId: '' }, 200))
   .openapi(pageRoutes.updatePageRoute, (c) => c.json(stubPageResponse, 200))
   .openapi(pageRoutes.setPageGrantRoute, (c) => c.json(stubPageResponse, 200))
   .openapi(pageRoutes.seenPageRoute, (c) => c.json(stubSeenUsers, 200))
@@ -762,11 +817,16 @@ const pageChain = new OpenAPIHono()
   .openapi(pageRoutes.claimPageLinkAccessRoute, (c) => c.json({ ...stubPageWithRevision, granted: false }, 200))
   .openapi(pageRoutes.getWatchStatusRoute, (c) => c.json(stubWatchStatus, 200))
   .openapi(pageRoutes.setWatchStatusRoute, (c) => c.json(stubWatchStatus, 200))
-  .openapi(pageRoutes.deletePageRoute, (c) => c.json(stubPageResponse, 200))
-  .openapi(pageRoutes.revertDeletedPageRoute, (c) => c.json(stubPageResponse, 200))
+  .openapi(pageRoutes.deletePageRoute, (c) => (stubHierarchyPending ? c.json(stubHierarchyPendingBody, 202) : c.json(stubPageResponse, 200)))
+  .openapi(pageRoutes.revertDeletedPageRoute, (c) => (stubHierarchyPending ? c.json(stubHierarchyPendingBody, 202) : c.json(stubPageResponse, 200)))
   .openapi(pageRoutes.revertToRevisionRoute, (c) => c.json(stubPageResponse, 200))
-  .openapi(pageRoutes.renamePageRoute, (c) => c.json({ ...stubPageResponse, renamed_count: 1 }, 200))
-  .openapi(pageRoutes.renameSubtreeRoute, (c) => c.json({ renamed_count: 0 }, 200))
+  .openapi(pageRoutes.movePagePreviewRoute, (c) => c.json(stubMovePreview, 200))
+  .openapi(pageRoutes.trashPagePreviewRoute, (c) => c.json(stubMovePreview, 200))
+  .openapi(pageRoutes.restorePagePreviewRoute, (c) => c.json(stubMovePreview, 200))
+  .openapi(pageRoutes.renamePageRoute, (c) =>
+    stubHierarchyPending ? c.json(stubHierarchyPendingBody, 202) : c.json({ ...stubPageResponse, renamed_count: 1 }, 200),
+  )
+  .openapi(pageRoutes.renameSubtreeRoute, (c) => (stubHierarchyPending ? c.json(stubHierarchyPendingBody, 202) : c.json({ renamed_count: 0 }, 200)))
   // page-preview — single endpoint, `/pages/preview` (literal under
   // `/pages/*`). Method is POST so it does not collide with GET /pages
   // (getPage) or POST /pages (createPage) — Hono dispatches by
@@ -804,6 +864,8 @@ const lateContractApp = new OpenAPIHono()
   .openapi(attachmentRoutes.getAttachmentMetaRoute, (c) => c.json(stubAttachmentMeta, 200))
   .openapi(attachmentRoutes.removeAttachmentRoute, (c) => c.json(stubRemoveAttachment, 200))
   .openapi(attachmentRoutes.getUploadPolicyRoute, (c) => c.json(stubUploadPolicy, 200))
+  .openapi(attachmentRoutes.beginAttachmentUploadRoute, (c) => c.json(stubBeginAttachmentUpload, 200))
+  .openapi(attachmentRoutes.putAttachmentUploadRoute, (c) => c.json(stubPutAttachmentUpload, 201))
   // Batch 7 — search. Singleton literal path `/search`, installs jwtAuth
   // on the path itself (no other handler owns `/search`). Registered
   // before notification to mirror the buildHonoApp chain.
@@ -828,8 +890,9 @@ const lateContractApp = new OpenAPIHono()
  * Batch 9 — admin sub-contracts (26 endpoints across two chains), plus
  * `admin.artifact` (2 endpoints):
  *
- * - `adminSettingsContractApp`: the 6 read+write settings sub-contracts
- *   (app / artifact / auth / security / mail / storage / search) = 13 routes.
+ * - `adminSettingsContractApp`: the read+write settings sub-contracts
+ *   (app / artifact / auth / security / wiki-guidelines / mail / storage /
+ *   search) = 14 routes.
  * - `adminUsersPluginsContractApp`: the larger users (10) + plugins (6)
  *   sub-contracts = 16 routes.
  *
@@ -847,6 +910,7 @@ const adminSettingsContractApp = new OpenAPIHono()
   .openapi(adminAuthRoutes.updateAuthSettingsRoute, (c) => c.json(stubAuthSettings, 200))
   .openapi(adminSecurityRoutes.getSecuritySettingsRoute, (c) => c.json(stubSecuritySettings, 200))
   .openapi(adminSecurityRoutes.updateSecuritySettingsRoute, (c) => c.json(stubSecuritySettings, 200))
+  .openapi(adminWikiGuidelinesRoutes.updateWikiGuidelinesRoute, (c) => c.json(stubWikiGuidelines, 200))
   .openapi(adminArtifactRoutes.getArtifactSettingsRoute, (c) => c.json(stubArtifactSettings, 200))
   .openapi(adminArtifactRoutes.updateArtifactSettingsRoute, (c) => c.json(stubArtifactSettings, 200))
   .openapi(adminMailRoutes.getMailSettingsRoute, (c) => c.json(stubMailSettings, 200))
@@ -861,6 +925,7 @@ const adminUsersPluginsContractApp = new OpenAPIHono()
   // paths so they do not collide with the id-template routes (Hono
   // matches first-defined).
   .openapi(adminUsersRoutes.listUsersRoute, (c) => c.json(stubListAdminUsers, 200))
+  .openapi(adminUsersRoutes.retryUserHomeRoute, (c) => c.json({ state: 'done' as const, code: null }, 200))
   .openapi(adminUsersRoutes.searchUsersByEmailRoute, (c) => c.json(stubSearchAdminUsersByEmail, 200))
   .openapi(adminUsersRoutes.pendingUsersCountRoute, (c) => c.json(stubPendingUsersCount, 200))
   .openapi(adminUsersRoutes.inviteUsersRoute, (c) => c.json(stubInviteUsers, 200))
@@ -882,6 +947,293 @@ const adminUsersPluginsContractApp = new OpenAPIHono()
   .openapi(adminPluginsRoutes.getPluginReadinessRoute, (c) => c.json(stubPluginReadiness, 200))
   .openapi(adminPluginsRoutes.clearRenderCacheAllRoute, (c) => c.json(stubClearRenderCache, 200))
   .openapi(adminPluginsRoutes.clearRenderCachePluginRoute, (c) => c.json(stubClearRenderCache, 200));
+
+/**
+ * Page authorization administration (RFC-0026): Roles, members, external keys, the root policy, the audit
+ * trail, the recovery listing and the sweep — 17 routes on their own chain (TS2589 mitigation, see the
+ * file header). `/admin/roles/external-key` registers before the `/admin/roles/{id}` routes.
+ */
+const stubAdminRole = {
+  id: '',
+  displayName: '',
+  normalizedName: '',
+  description: '',
+  color: null,
+  order: 0,
+  membership: 'explicit' as const,
+  protected: false,
+  status: 'active' as const,
+};
+const stubAdminExternalKey = { operationId: '', outcome: 'applied' as const, externalKey: { provider: '', externalId: '', roleId: '', present: true } };
+const stubMembershipResult = { operationId: '', outcome: 'applied' as const, roleIds: [], generation: 0 };
+const stubRecoveryCategory = { items: [], total: 0, truncated: false };
+const adminAuthorizationContractApp = new OpenAPIHono()
+  .openapi(adminRolesRoutes.listRolesRoute, (c) => c.json({ items: [], next: null }, 200))
+  .openapi(adminRolesRoutes.lookupRoleExternalKeyRoute, (c) => c.json({ item: null }, 200))
+  .openapi(adminRolesRoutes.createRoleRoute, (c) => c.json({ operationId: '', outcome: 'applied' as const, role: stubAdminRole }, 201))
+  .openapi(adminRolesRoutes.updateRoleRoute, (c) => c.json({ operationId: '', outcome: 'applied' as const, role: stubAdminRole }, 200))
+  .openapi(adminRolesRoutes.deleteRoleRoute, (c) => c.json({ operationId: '', outcome: 'applied' as const, roleId: '', status: 'inactive' as const }, 200))
+  .openapi(adminRolesRoutes.listRoleMembersRoute, (c) => c.json({ items: [], next: null }, 200))
+  .openapi(adminRolesRoutes.addRoleMemberRoute, (c) => c.json(stubMembershipResult, 200))
+  .openapi(adminRolesRoutes.removeRoleMemberRoute, (c) => c.json(stubMembershipResult, 200))
+  .openapi(adminRolesRoutes.getRoleUsageRoute, (c) => c.json({ items: [], next: null, members: false }, 200))
+  .openapi(adminRolesRoutes.listRoleExternalKeysRoute, (c) => c.json({ items: [], next: null }, 200))
+  .openapi(adminRolesRoutes.setRoleExternalKeyRoute, (c) => c.json(stubAdminExternalKey, 200))
+  .openapi(adminRolesRoutes.unsetRoleExternalKeyRoute, (c) => c.json(stubAdminExternalKey, 200))
+  .openapi(adminAccessRoutes.getRootPolicyRoute, (c) =>
+    c.json(
+      { health: 'healthy' as const, policyId: '', headRevision: '', authorizationEpoch: 0, bindings: [], everyoneRoleId: '', roleNames: {}, userNames: {} },
+      200,
+    ),
+  )
+  .openapi(adminAccessRoutes.updateRootPolicyRoute, (c) => c.json({ operationId: '', outcome: 'applied' as const, policyId: '', policyRevision: '' }, 200))
+  .openapi(adminAccessRoutes.listAuthorizationAuditRoute, (c) => c.json({ items: [], next: null, userNames: {} }, 200))
+  .openapi(adminAccessRoutes.getRecoveryReportRoute, (c) =>
+    c.json(
+      {
+        categories: {
+          'dangling-pointer': stubRecoveryCategory,
+          'head-without-rows': stubRecoveryCategory,
+          'manager-less': stubRecoveryCategory,
+          'stale-marker': stubRecoveryCategory,
+          'expired-operation': stubRecoveryCategory,
+          'marker-value-diverged': stubRecoveryCategory,
+          'recovery-required-operation': stubRecoveryCategory,
+          'pending-creation': stubRecoveryCategory,
+          'held-search-work': stubRecoveryCategory,
+          'pointer-gate': stubRecoveryCategory,
+          'malformed-marker-evidence': stubRecoveryCategory,
+        },
+        healthIssues: stubRecoveryCategory,
+      },
+      200,
+    ),
+  )
+  .openapi(adminAccessRoutes.runAuthorizationSweepRoute, (c) =>
+    c.json(
+      {
+        counts: { resumed: 0, completed: 0, pending: 0, publishedRevisions: 0, issues: 0 },
+        issues: [],
+        nextCursor: null,
+        creations: { published: 0, issues: [], nextCursor: { done: true as const } },
+        searchWork: { processed: 0, failures: [], nextCursor: { done: true as const } },
+      },
+      200,
+    ),
+  )
+  .openapi(adminAccessRoutes.resumeAdminPageCreationRoute, (c) => c.json({ outcome: 'created' as const, pageId: '' }, 200))
+  .openapi(adminAccessRoutes.cancelAdminPageCreationRoute, (c) => c.json({ outcome: 'cancelled' as const, pageId: '' }, 200))
+  .openapi(adminAccessRoutes.getRecoveryRepairRoute, (c) => c.json({ operationId: '', outcome: 'repaired' as const, resolution: 'applied' as const }, 200))
+  .openapi(adminAccessRoutes.resumeRecoveryRepairRoute, (c) => c.json({ operationId: '', outcome: 'repaired' as const, resolution: 'applied' as const }, 200));
+
+/**
+ * A Page's access policy (RFC-0026): the summary, the policy read and its two writes — on their own chain
+ * (TS2589 mitigation, see the file header).
+ */
+const stubPageAccessResult = { operationId: '', outcome: 'applied' as const, action: 'put' as const, policyId: '', policyRevision: '' };
+const pageAccessContractApp = new OpenAPIHono()
+  .openapi(pageAccessRoutes.getPageAccessSummaryRoute, (c) =>
+    c.json(
+      {
+        authorityMode: 'legacy' as const,
+        accountLevel: null,
+        operations: null,
+        effectiveLevel: null,
+        canManage: false as const,
+        policyState: null,
+        inheritedFrom: null,
+        linkClaimantEnabled: null,
+      },
+      200,
+    ),
+  )
+  .openapi(pageAccessRoutes.getPageAccessPolicyRoute, (c) =>
+    c.json(
+      {
+        view: 'reader' as const,
+        policyState: 'inherited' as const,
+        policyId: '',
+        headRevision: '',
+        authorizationEpoch: 0,
+        bindings: [],
+        everyoneRoleId: '',
+        roleNames: {},
+        userNames: {},
+      },
+      200,
+    ),
+  )
+  .openapi(pageAccessRoutes.getPageAccessAffectedPagesRoute, (c) =>
+    c.json({ affected: { pages: [], total: 0, hiddenCount: 0 }, ownPolicy: { pages: [], total: 0, hiddenCount: 0 }, limit: 0, truncated: false }, 200),
+  )
+  .openapi(pageAccessRoutes.checkPageAccessRoute, (c) =>
+    c.json(
+      {
+        pageId: '',
+        userId: '',
+        policyState: 'inherited' as const,
+        inheritedFrom: null,
+        evaluation: 'target-account' as const,
+        accountLevel: 'none' as const,
+        effectiveLevel: 'none' as const,
+        operations: null,
+        canManage: false,
+      },
+      200,
+    ),
+  )
+  .openapi(pageAccessRoutes.replacePageAccessPolicyRoute, (c) => c.json(stubPageAccessResult, 200))
+  .openapi(pageAccessRoutes.removePageAccessPolicyRoute, (c) => c.json({ ...stubPageAccessResult, action: 'delete' as const }, 200));
+
+/** The permission-change plan routes (`/access-change-plans`), on their own chain (TS2589 mitigation, see the file header). */
+const stubAccessChangePlan = {
+  planId: '',
+  state: 'proposed' as const,
+  staleReason: null,
+  proposerId: '',
+  createdAt: '',
+  expiresAt: '',
+  reviewUrl: null,
+  creationKey: '',
+  replay: false,
+  digest: '',
+  restoreOfOperationId: null,
+  execution: null,
+  capabilities: { canReview: false, canApprove: false, canResume: false, canReject: false },
+  details: null,
+};
+const stubAccessChangeImpact = {
+  complete: true,
+  truncated: false,
+  unstable: false,
+  evaluatedAt: '',
+  limits: { activeUsers: 500 as const, policies: 256 as const, pages: 5000 as const, userPolicyPairs: 128000 as const, userPagePairs: 500000 as const },
+  counts: {
+    usersLosingRead: null,
+    usersGainingRead: null,
+    usersLosingManage: null,
+    policyUserPairsLosingRead: null,
+    policyUserPairsGainingRead: null,
+    pageUserPairsLosingRead: null,
+    pageUserPairsGainingRead: null,
+    governedPageCount: null,
+    descendantPageCount: null,
+    trashPageCount: null,
+    draftPageCount: null,
+    retainedChildAnchorCount: null,
+    affectedPolicyCount: null,
+  },
+  countsVisibility: 'admin-only' as const,
+  blockers: [],
+  pages: [],
+  hiddenCount: 0,
+  displayTruncated: false,
+  alreadyManagerlessPolicyIds: [],
+};
+const accessChangePlanContractApp = new OpenAPIHono()
+  .openapi(accessChangePlanRoutes.previewAccessChangeRoute, (c) =>
+    c.json(
+      {
+        command: { kind: 'role.delete' as const, roleId: '' },
+        hasChanges: false,
+        diff: { kind: 'role' as const, roleId: '', attributes: { before: null, after: null } },
+        impact: stubAccessChangeImpact,
+        risk: { expands: false, contracts: false, changesInheritance: false, proposerLosesManage: null, approverLosesManage: null, noActionableManager: null },
+        approvable: false,
+        everyoneRoleId: '',
+        roleNames: {},
+        userNames: {},
+        previewDigest: '',
+      },
+      200,
+    ),
+  )
+  .openapi(accessChangePlanRoutes.createAccessChangePlanRoute, (c) => c.json(stubAccessChangePlan, 201))
+  .openapi(accessChangePlanRoutes.getAccessChangePlanRoute, (c) => c.json(stubAccessChangePlan, 200))
+  .openapi(accessChangePlanRoutes.applyAccessChangePlanRoute, (c) => c.json(stubAccessChangePlan, 200));
+
+/** The Web review / approve / resume / reject routes of a plan, on their own chain (TS2589 mitigation, see the file header). */
+const accessChangeApprovalContractApp = new OpenAPIHono()
+  .openapi(accessChangeApprovalRoutes.reviewAccessChangePlanRoute, (c) =>
+    c.json(
+      {
+        planId: '',
+        digest: '',
+        reviewId: '',
+        reviewDigest: '',
+        hasChanges: false,
+        diff: { kind: 'role' as const, roleId: '', attributes: { before: null, after: null } },
+        impact: stubAccessChangeImpact,
+        risk: { expands: false, contracts: false, changesInheritance: false, proposerLosesManage: null, approverLosesManage: null, noActionableManager: null },
+        approvable: false,
+        everyoneRoleId: '',
+        roleNames: {},
+        userNames: {},
+        requiredAcknowledgements: [],
+        validUntil: '',
+      },
+      200,
+    ),
+  )
+  .openapi(accessChangeApprovalRoutes.approveAccessChangePlanRoute, (c) => c.json(stubAccessChangePlan, 200))
+  .openapi(accessChangeApprovalRoutes.resumeAccessChangePlanRoute, (c) => c.json(stubAccessChangePlan, 200))
+  .openapi(accessChangeApprovalRoutes.rejectAccessChangePlanRoute, (c) => c.json({ planId: '', state: 'rejected' as const }, 200));
+
+/** The policy restore routes (`/access-change-plans/restore-policy`), on their own chain (TS2589 mitigation, see the file header). */
+const accessChangeRestoreContractApp = new OpenAPIHono()
+  .openapi(accessChangeRestoreRoutes.previewPolicyRestoreRoute, (c) =>
+    c.json(
+      {
+        command: { kind: 'role.delete' as const, roleId: '' },
+        hasChanges: false,
+        diff: { kind: 'role' as const, roleId: '', attributes: { before: null, after: null } },
+        impact: stubAccessChangeImpact,
+        risk: { expands: false, contracts: false, changesInheritance: false, proposerLosesManage: null, approverLosesManage: null, noActionableManager: null },
+        approvable: false,
+        everyoneRoleId: '',
+        roleNames: {},
+        userNames: {},
+        previewDigest: '',
+      },
+      200,
+    ),
+  )
+  .openapi(accessChangeRestoreRoutes.createPolicyRestoreRoute, (c) => c.json(stubAccessChangePlan, 201));
+
+/** The read-only Role routes (`/access-roles`), on their own chain (TS2589 mitigation, see the file header). */
+const stubAccessRole = {
+  id: '',
+  displayName: '',
+  normalizedName: '',
+  description: '',
+  color: null,
+  order: 0,
+  membership: 'explicit' as const,
+  protected: false,
+  status: 'active' as const,
+  memberCount: 0,
+};
+const accessRolesContractApp = new OpenAPIHono()
+  .openapi(accessRoleRoutes.listAccessRolesRoute, (c) => c.json({ items: [stubAccessRole], next: null }, 200))
+  .openapi(accessRoleRoutes.getAccessUserRolesRoute, (c) => c.json({ userId: '', roles: [], implicitRoles: [] }, 200))
+  .openapi(accessRoleRoutes.getAccessRoleRoute, (c) => c.json({ role: stubAccessRole }, 200))
+  .openapi(accessRoleRoutes.getAccessRoleUsageRoute, (c) => c.json({ items: [], next: null, members: false }, 200))
+  .openapi(accessRoleRoutes.listAccessRoleMembersRoute, (c) => c.json({ items: [], next: null }, 200));
+
+/** The caller's own access overview (`/access/me`), on its own chain (TS2589 mitigation, see the file header). */
+const selfAccessContractApp = new OpenAPIHono().openapi(selfAccessRoutes.getMyAccessRoute, (c) =>
+  c.json(
+    {
+      authorityMode: 'model' as const,
+      roles: [],
+      implicitRoles: [],
+      root: { scope: 'root' as const, bindings: [], accountLevel: 'none' as const, effectiveLevel: 'none' as const, operations: { createPage: false } },
+      policies: [],
+      next: null,
+    },
+    200,
+  ),
+);
 
 const adminPageDeletionContractApp = new OpenAPIHono()
   .openapi(adminPageDeletionRoutes.listPageDeletionsRoute, (c) => c.json({ records: [] }, 200))
@@ -959,6 +1311,13 @@ export type LateContractApp = typeof lateContractApp;
 export type AdminSettingsContractApp = typeof adminSettingsContractApp;
 export type AdminUsersPluginsContractApp = typeof adminUsersPluginsContractApp;
 export type AdminPageDeletionContractApp = typeof adminPageDeletionContractApp;
+export type PageAccessContractApp = typeof pageAccessContractApp;
+export type AccessChangePlanContractApp = typeof accessChangePlanContractApp;
+export type AccessChangeApprovalContractApp = typeof accessChangeApprovalContractApp;
+export type AccessChangeRestoreContractApp = typeof accessChangeRestoreContractApp;
+export type AccessRolesContractApp = typeof accessRolesContractApp;
+export type SelfAccessContractApp = typeof selfAccessContractApp;
+export type AdminAuthorizationContractApp = typeof adminAuthorizationContractApp;
 export type OAuthContractApp = typeof oauthContractApp;
 export type FederatedAuthContractApp = typeof federatedAuthContractApp;
 export type FederatedRegistrationContractApp = typeof federatedRegistrationContractApp;
@@ -1000,6 +1359,13 @@ export type CrowiApiClient = ReturnType<typeof hc<AppAuthMeUserChain>> &
   ReturnType<typeof hc<AdminSettingsContractApp>> &
   ReturnType<typeof hc<AdminUsersPluginsContractApp>> &
   ReturnType<typeof hc<AdminPageDeletionContractApp>> &
+  ReturnType<typeof hc<PageAccessContractApp>> &
+  ReturnType<typeof hc<AccessChangePlanContractApp>> &
+  ReturnType<typeof hc<AccessChangeApprovalContractApp>> &
+  ReturnType<typeof hc<AccessChangeRestoreContractApp>> &
+  ReturnType<typeof hc<AccessRolesContractApp>> &
+  ReturnType<typeof hc<SelfAccessContractApp>> &
+  ReturnType<typeof hc<AdminAuthorizationContractApp>> &
   ReturnType<typeof hc<OAuthContractApp>> &
   ReturnType<typeof hc<FederatedAuthContractApp>> &
   ReturnType<typeof hc<FederatedRegistrationContractApp>>;

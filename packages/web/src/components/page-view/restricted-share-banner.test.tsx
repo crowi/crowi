@@ -1,4 +1,4 @@
-import type { PageWithRevision } from '@crowi/api-contract';
+import type { PageAccessSummary, PageWithRevision } from '@crowi/api-contract';
 import { PageGrantEnum, PageStatusEnum } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -40,7 +40,9 @@ describe('shouldShowRestrictedShareBanner', () => {
     ['wip', PageStatusEnum.WIP, false],
     ['deprecated', PageStatusEnum.DEPRECATED, false],
   ] as const)('GRANT_RESTRICTED with %s status → %s', (_label, status, expected) => {
-    expect(shouldShowRestrictedShareBanner(page({ status }), { isStaleRevision: false, isDraft: false })).toBe(expected);
+    expect(shouldShowRestrictedShareBanner(page({ status }), { isStaleRevision: false, isDraft: false, authorityMode: 'legacy', summary: null })).toBe(
+      expected,
+    );
   });
 
   it.each([
@@ -48,15 +50,108 @@ describe('shouldShowRestrictedShareBanner', () => {
     ['SPECIFIED', PageGrantEnum.SPECIFIED],
     ['OWNER', PageGrantEnum.OWNER],
   ] as const)('grant %s never shows the banner regardless of status', (_label, grant) => {
-    expect(shouldShowRestrictedShareBanner(page({ grant, status: PageStatusEnum.PUBLISHED }), { isStaleRevision: false, isDraft: false })).toBe(false);
+    expect(
+      shouldShowRestrictedShareBanner(page({ grant, status: PageStatusEnum.PUBLISHED }), {
+        isStaleRevision: false,
+        isDraft: false,
+        authorityMode: 'legacy',
+        summary: null,
+      }),
+    ).toBe(false);
   });
 
   it('hides for a stale (historical) revision view even when otherwise eligible', () => {
-    expect(shouldShowRestrictedShareBanner(page({ status: PageStatusEnum.PUBLISHED }), { isStaleRevision: true, isDraft: false })).toBe(false);
+    expect(
+      shouldShowRestrictedShareBanner(page({ status: PageStatusEnum.PUBLISHED }), {
+        isStaleRevision: true,
+        isDraft: false,
+        authorityMode: 'legacy',
+        summary: null,
+      }),
+    ).toBe(false);
   });
 
   it('hides for a draft view even when otherwise eligible', () => {
-    expect(shouldShowRestrictedShareBanner(page({ status: PageStatusEnum.PUBLISHED }), { isStaleRevision: false, isDraft: true })).toBe(false);
+    expect(
+      shouldShowRestrictedShareBanner(page({ status: PageStatusEnum.PUBLISHED }), {
+        isStaleRevision: false,
+        isDraft: true,
+        authorityMode: 'legacy',
+        summary: null,
+      }),
+    ).toBe(false);
+  });
+});
+
+const modelSummary = (linkClaimantEnabled: boolean): PageAccessSummary => ({
+  authorityMode: 'model',
+  accountLevel: 'read',
+  effectiveLevel: 'read',
+  operations: { readContent: true, addComment: false, editContent: false, revertRevision: false, writeAttachments: false, changePolicy: false },
+  canManage: false,
+  policyState: 'inherited',
+  inheritedFrom: { kind: 'root', path: null },
+  linkClaimantEnabled,
+  ownPolicyAllowed: true,
+});
+const LEGACY_SUMMARY: PageAccessSummary = {
+  authorityMode: 'legacy',
+  accountLevel: null,
+  operations: null,
+  effectiveLevel: null,
+  canManage: false,
+  policyState: null,
+  inheritedFrom: null,
+  linkClaimantEnabled: null,
+};
+
+describe('U-5: legacy は grant RESTRICTED で現行文言、model は linkClaimantEnabled true で model 文言・false で非表示・grant 値に依存しない、mode 未確定と summary 未取得/失敗/legacy 応答で非表示、stale/draft/status 条件は両 mode で維持', () => {
+  const live = { isStaleRevision: false, isDraft: false };
+
+  it('legacy: the RESTRICTED grant decides and the legacy copy is shown', () => {
+    expect(shouldShowRestrictedShareBanner(page({ grant: PageGrantEnum.RESTRICTED }), { ...live, authorityMode: 'legacy', summary: null })).toBe(true);
+    expect(shouldShowRestrictedShareBanner(page({ grant: PageGrantEnum.PUBLIC }), { ...live, authorityMode: 'legacy', summary: modelSummary(true) })).toBe(
+      false,
+    );
+    render(<RestrictedShareBanner pageId="p-legacy" variant="legacy" />);
+    expect(screen.getByText(m['page.share.restricted_banner_title']())).toBeTruthy();
+    expect(screen.getByText(m['page.share.restricted_banner_body']())).toBeTruthy();
+  });
+
+  it.each([
+    ['PUBLIC', PageGrantEnum.PUBLIC],
+    ['RESTRICTED', PageGrantEnum.RESTRICTED],
+    ['SPECIFIED', PageGrantEnum.SPECIFIED],
+    ['OWNER', PageGrantEnum.OWNER],
+  ] as const)('model: the summary decides whatever the legacy grant (%s)', (_label, grant) => {
+    expect(shouldShowRestrictedShareBanner(page({ grant }), { ...live, authorityMode: 'model', summary: modelSummary(true) })).toBe(true);
+    expect(shouldShowRestrictedShareBanner(page({ grant }), { ...live, authorityMode: 'model', summary: modelSummary(false) })).toBe(false);
+  });
+
+  it('model: the copy speaks of the policy, not of becoming an editor, and names no level', () => {
+    render(<RestrictedShareBanner pageId="p-model" variant="model" />);
+    expect(screen.getByText(m['page.share.policy_banner_title']())).toBeTruthy();
+    const body = m['page.share.policy_banner_body']();
+    expect(screen.getByText(body)).toBeTruthy();
+    expect(screen.queryByText(m['page.share.restricted_banner_body']())).toBeNull();
+    for (const level of ['read', 'comment', 'edit', 'manage']) expect(body.toLowerCase()).not.toContain(level);
+  });
+
+  it('hides while the mode is unknown, and when the summary is unread, failed or a legacy answer', () => {
+    expect(shouldShowRestrictedShareBanner(page(), { ...live, authorityMode: null, summary: modelSummary(true) })).toBe(false);
+    expect(shouldShowRestrictedShareBanner(page(), { ...live, authorityMode: 'model', summary: null })).toBe(false);
+    expect(shouldShowRestrictedShareBanner(page(), { ...live, authorityMode: 'model', summary: LEGACY_SUMMARY })).toBe(false);
+  });
+
+  it.each(['legacy', 'model'] as const)('%s: keeps the stale, draft and status conditions', (mode) => {
+    const summary = modelSummary(true);
+    const eligible = page({ grant: PageGrantEnum.RESTRICTED, status: PageStatusEnum.PUBLISHED });
+    expect(shouldShowRestrictedShareBanner(eligible, { ...live, authorityMode: mode, summary })).toBe(true);
+    expect(shouldShowRestrictedShareBanner(eligible, { isStaleRevision: true, isDraft: false, authorityMode: mode, summary })).toBe(false);
+    expect(shouldShowRestrictedShareBanner(eligible, { isStaleRevision: false, isDraft: true, authorityMode: mode, summary })).toBe(false);
+    for (const status of [PageStatusEnum.WIP, PageStatusEnum.DEPRECATED]) {
+      expect(shouldShowRestrictedShareBanner(page({ grant: PageGrantEnum.RESTRICTED, status }), { ...live, authorityMode: mode, summary })).toBe(false);
+    }
   });
 });
 

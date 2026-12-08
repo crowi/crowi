@@ -12,6 +12,7 @@
     "CROWI_ENCRYPTION_KEY",
     "CROWI_FAILURE_TAXONOMY_RUN_ID",
     "CROWI_TEST_JSON_OUTPUT_FILE",
+    "CROWI_TEST_REDIS_SMOKE_COVERAGE_FILE",
     "CROWI_TEST_RUN_ID",
     "CROWI_TSUP_DTS",
     "HOSTNAME",
@@ -51,6 +52,9 @@
     "test": {
       "dependsOn": [
         "^build"
+      ],
+      "env": [
+        "CROWI_TEST_SKIP_ANALYSIS"
       ]
     },
     "@crowi/collab#test": {

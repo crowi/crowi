@@ -1,127 +1,96 @@
-import mongoose from 'mongoose';
+import type { onChangePayload } from '@hocuspocus/server';
+import * as Y from 'yjs';
 import type { Compactor } from '../compaction';
 import { createDocEpochStore } from '../doc-epoch';
 import { createOnChange } from '../hooks/on-change';
-import type { CollabModels } from '../models';
-import { registerTestModels, type SmokeMongo, startInMemoryMongo } from './setup';
+import type { CollabJournalAppend, CollabPersistencePort } from '../models';
 
 /**
- * RFC-0017 Phase 1 §4.2/AC-14 — `onChange`'s epoch stamp + best-effort
- * stale-connection refuse.
+ * D-3: `onChange` journals every applied update under the epoch of the document object it was applied to — never a
+ * shared per-page value, never a connection's decision, and never refused after the fact.
  */
-describe('createOnChange — RFC-0017 Phase 1 epoch stamp/refuse', () => {
-  let memMongo: SmokeMongo;
-  let models: CollabModels;
 
-  beforeAll(async () => {
-    memMongo = await startInMemoryMongo();
-    const reg = registerTestModels();
-    models = reg.models;
+function makePersistence(): Pick<CollabPersistencePort, 'appendJournal' | 'countJournal'> & { rows: CollabJournalAppend[]; count: number } {
+  const rows: CollabJournalAppend[] = [];
+  return {
+    rows,
+    count: 0,
+    async appendJournal(row) {
+      rows.push(row);
+    },
+    async countJournal() {
+      return this.count;
+    },
+  };
+}
+
+const payload = (document: Y.Doc, extra: Record<string, unknown> = {}) =>
+  ({ documentName: 'page-1', document, update: new Uint8Array([1, 2, 3]), context: {}, ...extra }) as unknown as onChangePayload;
+
+describe('createOnChange — document-fixed epoch journal', () => {
+  test('stamps the row with the epoch of the document the update was applied to', async () => {
+    const docEpochs = createDocEpochStore();
+    const persistence = makePersistence();
+    const compactor: Pick<Compactor, 'compactDocument'> = { compactDocument: jest.fn() };
+    const onChange = createOnChange({ persistence, compactor, docEpochs });
+    const doc = new Y.Doc();
+    docEpochs.bindDocument(doc, 4);
+    await onChange(payload(doc));
+    expect(persistence.rows).toHaveLength(1);
+    expect(persistence.rows[0]).toMatchObject({ pageId: 'page-1', collabLifecycleVersion: 4 });
   });
 
-  afterAll(async () => {
-    await memMongo.stop();
+  test('an older document keeps its own epoch after the shared per-page epoch moved on (no re-tagging, no refusal)', async () => {
+    const docEpochs = createDocEpochStore();
+    const persistence = makePersistence();
+    const onChange = createOnChange({ persistence, compactor: { compactDocument: jest.fn() }, docEpochs });
+    const oldDoc = new Y.Doc();
+    docEpochs.bindDocument(oldDoc, 2);
+    const newDoc = new Y.Doc();
+    docEpochs.bindDocument(newDoc, 3);
+    docEpochs.set('page-1', 3);
+    await onChange(payload(oldDoc, { context: { epoch: 3, readonly: true } }));
+    await onChange(payload(newDoc));
+    expect(persistence.rows.map((row) => row.collabLifecycleVersion)).toEqual([2, 3]);
   });
 
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const PageYjsUpdate = () => models.PageYjsUpdate as any;
-
-  const noopCompactor: Pick<Compactor, 'compactPage'> = { compactPage: async () => null };
-
-  const makePayload = (documentName: string, context: Record<string, unknown>) =>
-    ({
-      documentName,
-      update: new Uint8Array([1, 2, 3]),
-      context,
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    }) as any;
-
-  test('AC-14: stamps the appended row with the doc-level epoch store value', async () => {
-    const documentName = new mongoose.Types.ObjectId().toString();
-    const docEpochRevisions = createDocEpochStore();
-    docEpochRevisions.set(documentName, 3);
-
-    const onChange = createOnChange({ models: { PageYjsUpdate: models.PageYjsUpdate }, compactor: noopCompactor, docEpochRevisions });
-    await onChange(makePayload(documentName, { userId: 'u1', pageId: documentName, readonly: false, epoch: 3 }));
-
-    const rows = await PageYjsUpdate().find({ pageId: documentName }).lean().exec();
-    expect(rows).toHaveLength(1);
-    expect(rows[0].collabLifecycleVersion).toBe(3);
+  test('a document bound once keeps its first epoch', async () => {
+    const docEpochs = createDocEpochStore();
+    const doc = new Y.Doc();
+    docEpochs.bindDocument(doc, 1);
+    docEpochs.bindDocument(doc, 7);
+    expect(docEpochs.documentEpoch(doc)).toBe(1);
   });
 
-  test('AC-14: refuses the append (best-effort skip) when the connection epoch diverges from the CURRENT doc-level epoch', async () => {
-    const documentName = new mongoose.Types.ObjectId().toString();
-    const docEpochRevisions = createDocEpochStore();
-    // A fresh materialisation (e.g. post-rename reconnect) recorded epoch 1
-    // for this documentName...
-    docEpochRevisions.set(documentName, 1);
-
-    const onChange = createOnChange({ models: { PageYjsUpdate: models.PageYjsUpdate }, compactor: noopCompactor, docEpochRevisions });
-    // ...but THIS connection authenticated back when the epoch was still 0
-    // (a stale, drain-detached connection that never reconnected).
-    await onChange(makePayload(documentName, { userId: 'stale-user', pageId: documentName, readonly: false, epoch: 0 }));
-
-    const rows = await PageYjsUpdate().find({ pageId: documentName }).lean().exec();
-    expect(rows).toHaveLength(0);
+  test('an update with no client connection (Redis or server origin) is journalled the same way', async () => {
+    const docEpochs = createDocEpochStore();
+    const persistence = makePersistence();
+    const onChange = createOnChange({ persistence, compactor: { compactDocument: jest.fn() }, docEpochs });
+    const doc = new Y.Doc();
+    docEpochs.bindDocument(doc, 0);
+    await onChange(payload(doc, { connection: undefined, context: {} }));
+    expect(persistence.rows).toHaveLength(1);
   });
 
-  test('matching connection epoch and doc-level epoch appends normally', async () => {
-    const documentName = new mongoose.Types.ObjectId().toString();
-    const docEpochRevisions = createDocEpochStore();
-    docEpochRevisions.set(documentName, 2);
-
-    const onChange = createOnChange({ models: { PageYjsUpdate: models.PageYjsUpdate }, compactor: noopCompactor, docEpochRevisions });
-    await onChange(makePayload(documentName, { userId: 'u1', pageId: documentName, readonly: false, epoch: 2 }));
-
-    const rows = await PageYjsUpdate().find({ pageId: documentName }).lean().exec();
-    expect(rows).toHaveLength(1);
-    expect(rows[0].collabLifecycleVersion).toBe(2);
+  test('a document no load recorded is not journalled', async () => {
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const persistence = makePersistence();
+    const onChange = createOnChange({ persistence, compactor: { compactDocument: jest.fn() }, docEpochs: createDocEpochStore() });
+    await onChange(payload(new Y.Doc()));
+    expect(persistence.rows).toHaveLength(0);
+    warnSpy.mockRestore();
   });
 
-  test('fail-safe: an unknown doc-level epoch (never recorded) does not refuse — stamps with the connection epoch instead', async () => {
-    const documentName = new mongoose.Types.ObjectId().toString();
-    const docEpochRevisions = createDocEpochStore(); // nothing recorded
-
-    const onChange = createOnChange({ models: { PageYjsUpdate: models.PageYjsUpdate }, compactor: noopCompactor, docEpochRevisions });
-    await onChange(makePayload(documentName, { userId: 'u1', pageId: documentName, readonly: false, epoch: 4 }));
-
-    const rows = await PageYjsUpdate().find({ pageId: documentName }).lean().exec();
-    expect(rows).toHaveLength(1);
-    expect(rows[0].collabLifecycleVersion).toBe(4);
-  });
-
-  test('fail-safe: an unknown connection epoch (context.epoch undefined) does not refuse — stamps with the doc-level epoch', async () => {
-    const documentName = new mongoose.Types.ObjectId().toString();
-    const docEpochRevisions = createDocEpochStore();
-    docEpochRevisions.set(documentName, 7);
-
-    const onChange = createOnChange({ models: { PageYjsUpdate: models.PageYjsUpdate }, compactor: noopCompactor, docEpochRevisions });
-    await onChange(makePayload(documentName, { userId: 'u1', pageId: documentName, readonly: false }));
-
-    const rows = await PageYjsUpdate().find({ pageId: documentName }).lean().exec();
-    expect(rows).toHaveLength(1);
-    expect(rows[0].collabLifecycleVersion).toBe(7);
-  });
-
-  test('readonly context still skips the append regardless of epoch (existing defence-in-depth, unaffected)', async () => {
-    const documentName = new mongoose.Types.ObjectId().toString();
-    const docEpochRevisions = createDocEpochStore();
-    docEpochRevisions.set(documentName, 0);
-
-    const onChange = createOnChange({ models: { PageYjsUpdate: models.PageYjsUpdate }, compactor: noopCompactor, docEpochRevisions });
-    await onChange(makePayload(documentName, { userId: 'u1', pageId: documentName, readonly: true, epoch: 0 }));
-
-    const rows = await PageYjsUpdate().find({ pageId: documentName }).lean().exec();
-    expect(rows).toHaveLength(0);
-  });
-
-  test('omitting docEpochRevisions entirely (synthetic driver) still appends, without a collabLifecycleVersion stamp', async () => {
-    const documentName = new mongoose.Types.ObjectId().toString();
-    const onChange = createOnChange({ models: { PageYjsUpdate: models.PageYjsUpdate }, compactor: noopCompactor });
-    await onChange(makePayload(documentName, { userId: 'u1', pageId: documentName, readonly: false }));
-
-    const rows = await PageYjsUpdate().find({ pageId: documentName }).lean().exec();
-    expect(rows).toHaveLength(1);
-    expect(rows[0].collabLifecycleVersion).toBeUndefined();
+  test('the count trigger hands the compactor the same document and epoch', async () => {
+    const docEpochs = createDocEpochStore();
+    const persistence = makePersistence();
+    persistence.count = 150;
+    const compactDocument = jest.fn().mockResolvedValue(null);
+    const onChange = createOnChange({ persistence, compactor: { compactDocument }, docEpochs });
+    const doc = new Y.Doc();
+    docEpochs.bindDocument(doc, 5);
+    for (let i = 0; i < 10; i++) await onChange(payload(doc));
+    expect(compactDocument).toHaveBeenCalledTimes(1);
+    expect(compactDocument).toHaveBeenCalledWith('page-1', doc, 5);
   });
 });

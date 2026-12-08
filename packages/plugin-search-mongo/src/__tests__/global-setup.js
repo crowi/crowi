@@ -54,15 +54,45 @@ function probeTcp(uri, timeoutMs) {
   });
 }
 
-const PROBE_TIMEOUT_MS = 2000;
+// Generous enough for a forwarded/remote port under heavy CPU load (a false
+// negative here would otherwise silently route the run to local mongod
+// processes). A closed port still fails immediately with ECONNREFUSED, so the
+// timeout is only ever spent on a host that is up but slow to answer.
+const PROBE_TIMEOUT_MS = 4000;
 
-/** Two attempts against the SAME candidate — see `packages/api`'s equivalent for the full rationale. */
+/** Two attempts (each up to `PROBE_TIMEOUT_MS`) against the SAME candidate — see `packages/api`'s equivalent for the full rationale. */
 async function probeReachable(uri, probe) {
   return (await probe(uri, PROBE_TIMEOUT_MS)) || (await probe(uri, PROBE_TIMEOUT_MS));
 }
 
 function isNonBlank(value) {
   return Boolean(value && value.trim());
+}
+
+const MEMORY_MONGO_OPT_IN_ENV = 'CROWI_TEST_ALLOW_MEMORY_MONGO';
+
+/**
+ * Per-file `mongodb-memory-server` spawns a local `mongod` per test file, which
+ * is slow and can starve the machine on a full parallel run — so it is never
+ * adopted implicitly. Only `CROWI_TEST_ALLOW_MEMORY_MONGO=1` opts in.
+ */
+function isMemoryMongoAllowed(env = process.env) {
+  return env[MEMORY_MONGO_OPT_IN_ENV] === '1';
+}
+
+/**
+ * Error thrown when no external Mongo answered and the memory-server fallback
+ * was not opted into. Names every candidate that was probed and the three ways
+ * out. `probed` is the candidate list actually tried (just the override when
+ * `TEST_MONGO_URI` is set — the 27018/27017 cascade is never tried then).
+ */
+function buildNoMongoError(probed) {
+  return new Error(
+    `[test] no external MongoDB reachable (probed: ${probed.join(', ')}). Options: ` +
+      '(1) start the test MongoDB on localhost:27018 (`docker compose up -d`, or tunnel that port to a host running it); ' +
+      '(2) set TEST_MONGO_URI (probed) or MONGO_URI (used as-is) to a reachable server; ' +
+      `(3) set ${MEMORY_MONGO_OPT_IN_ENV}=1 to fall back to a per-file mongodb-memory-server (spawns a local mongod per test file; slow).`,
+  );
 }
 
 /** Pure resolution of the docker candidate — see `packages/api/src/test/global-setup.js`'s equivalent for the full doc comment. */
@@ -117,9 +147,11 @@ function writeSentinel(payload) {
  *   4. No override, not CI → probe `crowi-test-mongodb` (27018), then dev
  *      `mongodb` (27017), in that order. Sentinel strategy: `docker-test` or
  *      `docker-dev` respectively.
- *   5. Nothing reachable → sentinel strategy `memory-server`, `uri: null`;
- *      `setup.ts` falls back to a per-file in-process `mongodb-memory-server`
- *      (unchanged from this package's pre-Phase-3 behaviour).
+ *   5. Nothing reachable (including an unreachable `TEST_MONGO_URI`) → THROWS
+ *      a clear error naming the probed candidates and the ways out, unless
+ *      `CROWI_TEST_ALLOW_MEMORY_MONGO=1` opts in: then sentinel strategy
+ *      `memory-server`, `uri: null`, and `setup.ts` falls back to a per-file
+ *      in-process `mongodb-memory-server` (spawns a local `mongod` per file).
  *
  * `deps.probeTcp` is a test-only injection point (defaults to the real
  * `probeTcp` above) — jest itself only ever calls this with the standard
@@ -149,17 +181,15 @@ async function globalSetup(_globalConfig, _projectConfig, deps = {}) {
   const candidateUri = await resolveDockerCandidateUri({ testMongoUriEnv, probe });
 
   if (!candidateUri) {
-    writeSentinel({ strategy: 'memory-server', uri: null });
-    if (hasTestMongoUriOverride) {
-      // eslint-disable-next-line no-console
-      console.log(`[plugin-search-mongo-test] TEST_MONGO_URI override (${testMongoUriEnv}) is unreachable — falling back to mongodb-memory-server per file.`);
-    } else {
-      // eslint-disable-next-line no-console
-      console.log(
-        '[plugin-search-mongo-test] no docker Mongo reachable (neither crowi-test-mongodb:27018 nor the dev mongo:27017) — ' +
-          'falling back to mongodb-memory-server per file. Run `docker compose up -d` for the fast path.',
-      );
+    if (!isMemoryMongoAllowed()) {
+      throw buildNoMongoError(hasTestMongoUriOverride ? [testMongoUriEnv] : [TEST_MONGODB_URI, DEV_MONGO_URI]);
     }
+    writeSentinel({ strategy: 'memory-server', uri: null });
+    // eslint-disable-next-line no-console
+    console.log(
+      `[plugin-search-mongo-test] no external MongoDB reachable and ${MEMORY_MONGO_OPT_IN_ENV}=1 — falling back to mongodb-memory-server per file ` +
+        '(slower; spawns a local mongod per test file).',
+    );
     return;
   }
 
@@ -184,4 +214,12 @@ async function globalSetup(_globalConfig, _projectConfig, deps = {}) {
 module.exports = globalSetup;
 
 // Test-only hooks — see `packages/api/src/test/global-setup.js`'s equivalent for the pattern.
-globalSetup.__test__ = { resolveDockerCandidateUri, probeTcp, TEST_MONGODB_URI, DEV_MONGO_URI };
+globalSetup.__test__ = {
+  resolveDockerCandidateUri,
+  probeTcp,
+  TEST_MONGODB_URI,
+  DEV_MONGO_URI,
+  isMemoryMongoAllowed,
+  buildNoMongoError,
+  MEMORY_MONGO_OPT_IN_ENV,
+};

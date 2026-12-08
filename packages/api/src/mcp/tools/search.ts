@@ -42,7 +42,7 @@ export const searchTools: ToolDescriptor[] = [
   {
     name: 'crowi_search_pages',
     description:
-      'Full-text search the wiki for pages matching `q`. Optionally scope with `tree` (path prefix) or `type` (portal/public/user). Returns matching page paths with snippets.',
+      'Full-text search the wiki for pages matching `q`. Optionally scope with `tree` (path prefix) or `type` (portal/public/user). Returns matching page paths with snippets. Each `data[].page.access` is what this token may do on that page (null: unknown, neither permission nor denial).',
     method: 'GET',
     path: '/search',
     schema: SearchPagesRequestSchema.shape,

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, before, describe, it } from 'node:test'
 
-import { collectDocsFiles, DOCS_DIR, extractJsxHrefs, extractRelativeLinks, findBrokenLinks, resolveJsxHref, resolveLink } from './check-docs-links.mjs'
+import { checkMetaPages, collectDocsFiles, DOCS_DIR, extractJsxHrefs, extractRelativeLinks, findBrokenLinks, resolveJsxHref, resolveLink } from './check-docs-links.mjs'
 
 describe('check-docs-links', () => {
   describe('extractRelativeLinks', () => {
@@ -140,6 +140,64 @@ describe('check-docs-links', () => {
     it('skips an external destination', () => {
       assert.deepEqual(resolveJsxHref('https://github.com/crowi/crowi', localeRoot, pages), { ok: true })
       assert.deepEqual(resolveJsxHref('mailto:hi@example.com', localeRoot, pages), { ok: true })
+    })
+  })
+
+  describe('checkMetaPages', () => {
+    const root = mkdtempSync(join(tmpdir(), 'crowi-docs-meta-'))
+    const localeRoot = join(root, DOCS_DIR, 'ja')
+    /** @type {Set<string>} */
+    let pages
+
+    before(() => {
+      mkdirSync(join(localeRoot, 'operations', 'nested'), { recursive: true })
+      writeFileSync(join(localeRoot, 'operations', 'encryption.mdx'), '')
+      writeFileSync(join(localeRoot, 'operations', 'nested', 'index.mdx'), '')
+      mkdirSync(join(localeRoot, 'operations', 'section'), { recursive: true })
+      writeFileSync(join(localeRoot, 'operations', 'section', 'topic.mdx'), '')
+      writeFileSync(join(localeRoot, 'operations', 'index.mdx'), '')
+      pages = new Set(collectDocsFiles(root))
+    })
+
+    after(() => {
+      rmSync(root, { recursive: true, force: true })
+    })
+
+    it('checkMetaPages fails on a registered slug without an mdx resolves index.mdx and ignores separator entries', () => {
+      writeFileSync(
+        join(localeRoot, 'operations', 'meta.json'),
+        JSON.stringify({ title: 'Ops', pages: ['---settings---', 'index', 'encryption', 'nested', 'section', 'authorization-indexes', '...', '!hidden', '[Site](https://example.com)'] }),
+      )
+
+      const violations = checkMetaPages(localeRoot, pages)
+
+      // Only the slug with no page is reported: `nested` resolves through its index.mdx, `section` through the pages
+      // it holds, and the separator and the fumadocs special entries are not slugs.
+      assert.equal(violations.length, 1)
+      assert.equal(violations[0].slug, 'authorization-indexes')
+      assert.match(violations[0].reason, /no such page/)
+
+      writeFileSync(join(localeRoot, 'operations', 'authorization-indexes.mdx'), '')
+      assert.deepEqual(checkMetaPages(localeRoot, new Set(collectDocsFiles(root))), [])
+    })
+
+    it('reports a manifest that is not valid JSON and tolerates one without a pages array', () => {
+      writeFileSync(join(localeRoot, 'operations', 'nested', 'meta.json'), '{ not json')
+      const broken = checkMetaPages(localeRoot, pages)
+      assert.equal(broken.some((violation) => violation.reason === 'meta.json is not valid JSON'), true)
+
+      writeFileSync(join(localeRoot, 'operations', 'nested', 'meta.json'), JSON.stringify({ title: 'no pages here' }))
+      assert.equal(checkMetaPages(localeRoot, pages).some((violation) => violation.reason === 'meta.json is not valid JSON'), false)
+    })
+
+    it('authorization-indexes is registered in both operations meta.json files and resolves to the ja and en mdx pages so the docs gate exits zero', () => {
+      const repoRoot = new URL('..', import.meta.url).pathname
+      const realPages = new Set(collectDocsFiles(repoRoot))
+      for (const locale of ['ja', 'en']) {
+        const localeDir = join(repoRoot, DOCS_DIR, locale)
+        assert.equal(realPages.has(join(localeDir, 'operations', 'authorization-indexes.mdx')), true, `${locale} page exists`)
+        assert.deepEqual(checkMetaPages(localeDir, realPages), [], `${locale} manifests all resolve`)
+      }
     })
   })
 

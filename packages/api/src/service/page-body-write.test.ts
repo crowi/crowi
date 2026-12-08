@@ -2,6 +2,7 @@ import { faker } from '@faker-js/faker';
 import mongoose from 'mongoose';
 import { ArtifactInternalError } from 'src/artifact/ingest';
 import { seedStoredArtifactPage } from 'src/test/artifact-fixtures';
+import { pushRevisionForTest } from 'src/test/page-write-helpers';
 import { crowi, Fixture, randomUsername } from 'src/test/setup';
 import { getRawRevisionPointer, resolveCurrentPageBodyKind } from './page-body-write';
 
@@ -34,7 +35,7 @@ describe('page-body-write (R-1 current body kind resolver)', () => {
   const pageWithMarkdownRevision = async (suffix: string) => {
     const page = await newPage(suffix);
     const revision = await Revision.prepareRevision(page, 'body', user, { contentType: 'markdown' });
-    await Page.pushRevision(page, revision, user);
+    await pushRevisionForTest(page, revision, user);
     return { pageId: page._id, revisionId: revision._id };
   };
 

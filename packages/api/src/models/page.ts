@@ -1,18 +1,26 @@
-import type { PageContentType, PageUser } from '@crowi/api-contract';
+import type { PageCallerAccess, PageContentType, PageUser } from '@crowi/api-contract';
 import { RESERVED_TOP_LEVEL_NAMES, USER_TAB_NAMES } from '@crowi/api-contract';
 import type { InvalidateReason } from '@crowi/collab';
 import Debug from 'debug';
 import { Document, Model, model, Schema, Types } from 'mongoose';
 import { ArtifactInternalError } from 'src/artifact/ingest';
 import Crowi from 'src/crowi';
-import { type ArtifactPreWriteAccepted, getRawRevisionPointer, PageContentTypeConflictError, resolveCurrentPageBodyKind } from 'src/service/page-body-write';
-import { changePageVisibility } from 'src/service/page-history/commands/visibility';
+import { getActivationSnapshot } from 'src/service/page-access/activation-snapshot';
+import type { PageContentCommandId } from 'src/service/page-access/page-write-registry';
+import type { ProtectedWriteBaseEvidence } from 'src/service/page-access/protected-page-write';
+import { findReachableRevision, populateCanonicalRevisions } from 'src/service/page-access/revision-reachability';
+import type { AuthorizePageReadOptions, Decision } from 'src/service/page-authorization';
+import type { PageViewer } from 'src/service/page-authorization-read';
+import type { CommittedContentPointerWrite, PageContentWriteContext, PageCreationAuthority, TerminalPageWrite } from 'src/service/page-authorization-write';
+import { type ArtifactPreWriteAccepted, PageContentTypeConflictError } from 'src/service/page-body-write';
 import { allocateContentSequence } from 'src/service/page-history/content-sequence';
 import { deletePageWithMode, PageCleanupIncompleteError, type PageDeletionInput } from 'src/service/page-history/deletion';
-import { mapWithConcurrency, RENAME_TREE_CONCURRENCY } from 'src/util/map-with-concurrency';
+import { assertOutboxAllowsContentSave, isWellFormedPendingEntry, PageHistoryOutboxMalformedError } from 'src/service/page-history/pending-entry-shape';
 import { escapeRegExp } from 'src/util/regex';
 import { PAGE_LIST_REVISION_SELECT } from 'src/util/page-list-projection';
 import { type PopulatedUser, toISOStringOrNull, toPageUser, toStringId } from 'src/util/ts-rest-helpers';
+import { type CreationReceipt, creationReceiptSchema, nullOrValue, type PageAccessTransition, pageAccessTransitionSchema } from './access-components';
+import { AuthorizationModelOperationalError, ensureCollectionAndIndexes, guarded } from './authorization-model-support';
 // Split into their own leaf module (feature-page-history-phase1-model) so
 // `page-history-event.ts` can depend on `GRANTS` without a page.ts <->
 // page-history-event.ts import cycle — see `page-grants.ts`'s doc comment
@@ -26,55 +34,68 @@ import {
   PAGE_HISTORY_EVENT_SOURCES,
   type PageHistoryEventKind,
   type PageHistoryEventSource,
-  type PageHistoryPayloadByKind,
   pageHistoryEventPayloadSchema,
+  type StoredPageHistoryPayloadByKind,
 } from './page-history-event';
-import { RevisionDocument } from './revision';
+import { captureReadPageEvidence } from './page-read-evidence';
+import {
+  creatorPageListMatch,
+  isDraftStatusHiddenFrom,
+  isLegacyPageGrantedFor,
+  isTransitionalPageStatus,
+  PAGE_TRANSITIONAL_STATUSES,
+  pageCreatorId,
+  readStartWithPageListMatch,
+  STATUS_DELETED,
+  STATUS_DEPRECATED,
+  STATUS_DRAFT,
+  STATUS_PUBLISHED,
+  STATUS_RENAMING,
+  STATUS_WIP,
+  STATUSES,
+  startWithPageListMatch,
+  visiblePageGrantOr,
+  visiblePageStatusOr,
+} from './page-visibility';
+import { assertJointPageWriteContext, type JointPageWriteContext, jointPageBaseFilter, PageWriteBoundaryError, registerRawPageModel } from './page-write-site';
+import type { PrepareRevisionOptions, PrepareRevisionPage, RevisionDocument } from './revision';
 import { UserDocument } from './user';
 
-export { GRANT_OWNER, GRANT_PUBLIC, GRANT_RESTRICTED, GRANT_SPECIFIED, GRANTS, PAGE_GRANT_ERROR, PageCleanupIncompleteError };
+type PageWriteService = typeof import('src/service/page-authorization-write');
 
-export const STATUS_WIP = 'wip';
-export const STATUS_PUBLISHED = 'published';
-export const STATUS_DELETED = 'deleted';
-export const STATUS_DEPRECATED = 'deprecated';
-/**
- * RFC-0004: first-class draft state. A page created via `POST
- * /api/pages/drafts` (Phase 3) starts as `draft` and transitions to
- * `published` exactly once when the author first saves. The transition
- * is one-way — there is no path back to `draft`. Draft pages are
- * visible only to their author: listing / search / backlink queries
- * exclude other users' drafts (see `findListByStartWith` /
- * `findListByCreator`), and collab WebSocket connections to a draft
- * page are rejected for non-authors (see `routes/ts-rest/page-collab.ts`
- * + `@crowi/collab` `onAuthenticate`).
- */
-export const STATUS_DRAFT = 'draft';
-/**
- * RFC-0021 Phase 2c-2: the Page is between the entering and leaving CAS of a
- * path-moving command. Unlike every other status this one is transient and
- * belongs to no user-visible lifecycle — it exists so ordinary readers can skip
- * a Page whose path is momentarily ambiguous.
- *
- * It never carries ownership: which command owns the transition is
- * `historyTransition`'s job, and code asking "may I proceed?" must consult that
- * rather than the status.
- */
-export const STATUS_RENAMING = 'renaming';
-export const STATUSES = [STATUS_WIP, STATUS_PUBLISHED, STATUS_DELETED, STATUS_DEPRECATED, STATUS_DRAFT, STATUS_RENAMING] as const;
+/** How many Pages of the full-scan stream share one revision lookup. */
+const STREAM_REVISION_BATCH = 200;
 
-/**
- * Statuses that mean "mid-transition, not a settled state". Readers exclude
- * these; the exclusion itself lands with the writers that produce them.
- *
- * Kept as one array plus one predicate so a future transitional status is added
- * in a single place instead of in every reader's inline string comparison.
- */
-export const PAGE_TRANSITIONAL_STATUSES = [STATUS_RENAMING] as const;
-
-export function isTransitionalPageStatus(status: string | null | undefined): boolean {
-  return status != null && (PAGE_TRANSITIONAL_STATUSES as readonly string[]).includes(status);
-}
+// The legacy visibility vocabulary lives in the dependency-free `page-visibility`
+// leaf (the authorization facade shares it without importing this module); it is
+// re-exported unchanged so every existing `from 'src/models/page'` import keeps working.
+export {
+  creatorPageListMatch,
+  GRANT_OWNER,
+  GRANT_PUBLIC,
+  GRANT_RESTRICTED,
+  GRANT_SPECIFIED,
+  GRANTS,
+  isDraftStatusHiddenFrom,
+  isLegacyPageGrantedFor,
+  isTransitionalPageStatus,
+  PAGE_GRANT_ERROR,
+  PAGE_TRANSITIONAL_STATUSES,
+  PageCleanupIncompleteError,
+  PageContentTypeConflictError,
+  PageHistoryOutboxMalformedError,
+  readStartWithPageListMatch,
+  STATUS_DELETED,
+  STATUS_DEPRECATED,
+  STATUS_DRAFT,
+  STATUS_PUBLISHED,
+  STATUS_RENAMING,
+  STATUS_WIP,
+  STATUSES,
+  startWithPageListMatch,
+  visiblePageGrantOr,
+  visiblePageStatusOr,
+};
 
 /**
  * A user's home page (`/user/<username>`). Its path is bound to the
@@ -86,113 +107,6 @@ export function isTransitionalPageStatus(status: string | null | undefined): boo
  * `isUserHomePath`.
  */
 export const USER_HOME_PAGE_PATH = /^\/user\/[^/]+\/?$/;
-
-/**
- * `$or` status clause for "pages visible to a given viewer" (RFC-0004):
- * published and legacy-null pages are always visible; a `draft` page is
- * visible only to its creator.
- *
- * When the surrounding query is already pinned to a single `creator`,
- * pass that as `creatorId` — the draft clause is then a bare
- * `{ status: 'draft' }`, included only when `viewerId === creatorId`.
- * When the query spans multiple creators, omit `creatorId` — the draft
- * clause carries its own `creator: viewerId` constraint.
- */
-export function visiblePageStatusOr(viewerId: Types.ObjectId | string, creatorId?: Types.ObjectId | string): Array<Record<string, unknown>> {
-  const or: Array<Record<string, unknown>> = [{ status: null }, { status: STATUS_PUBLISHED }];
-  if (creatorId === undefined) {
-    or.push({ status: STATUS_DRAFT, creator: viewerId });
-  } else if (String(viewerId) === String(creatorId)) {
-    or.push({ status: STATUS_DRAFT });
-  }
-  return or;
-}
-/**
- * `$or` grant clause for "pages readable by a given user": public and
- * legacy-null pages are always readable; restricted / specified / owner
- * pages only when the user is in `grantedUsers`; the page's creator can
- * always read it regardless of `grantedUsers` membership (kept in sync
- * with the in-memory `isGrantedFor` rule below).
- */
-export function visiblePageGrantOr(userId: Types.ObjectId | string): Array<Record<string, unknown>> {
-  return [
-    { grant: null },
-    { grant: GRANT_PUBLIC },
-    { grant: GRANT_RESTRICTED, grantedUsers: userId },
-    { grant: GRANT_SPECIFIED, grantedUsers: userId },
-    { grant: GRANT_OWNER, grantedUsers: userId },
-    { creator: userId },
-  ];
-}
-
-/**
- * Match conditions for "pages authored by `creatorId` that `viewerId` can
- * see" — the profile "created pages" set. `findListByCreator` builds its
- * `find()` from this; callers that need an accurate *count* of the same set
- * (`GET /user/{username}` `createdPagesCount`, `GET /user/{username}/pages`
- * `total`, `GET /pages/list?user=` `total` — feature-profile-stats-and-page-total)
- * call it directly instead of re-deriving the conditions inline, so the two
- * queries can never drift apart.
- *
- * Mirrors `findListByCreator`'s own rule: the creator's own drafts are
- * visible only to themself (`visiblePageStatusOr`), and any other viewer is
- * further restricted to `GRANT_PUBLIC` rows — the creator listing never
- * exposes restricted/specified/owner pages to someone other than the
- * creator, even if the viewer is in `grantedUsers`.
- */
-export function creatorPageListMatch(creatorId: Types.ObjectId | string, viewerId: Types.ObjectId | string): Record<string, unknown> {
-  const match: Record<string, unknown> = {
-    creator: creatorId,
-    redirectTo: null,
-    $or: visiblePageStatusOr(viewerId, creatorId),
-  };
-  if (String(creatorId) !== String(viewerId)) {
-    match.grant = GRANT_PUBLIC;
-  }
-  return match;
-}
-
-/**
- * Match conditions for "pages starting with `path`, visible to `viewerId`"
- * — the portal/path-listing set. `findListByStartWith` builds its `find()`
- * from this; `GET /pages/list`'s `total` for the same branch
- * (feature-profile-stats-and-page-total) calls it directly so the listing
- * and its count share one visibility rule.
- *
- * `path` is matched unescaped (`new RegExp('^' + path)`) — pre-existing
- * `findListByStartWith` behaviour, not changed here.
- *
- * `opt.excludeIds` (feature-profile-stats-and-page-total) folds a
- * `_id: $nin` clause into the SAME match `find` and `count` share, for the
- * `portalPage` / `contentPage` ids `GET /pages/list` surfaces separately
- * and drops from `pages`. Excluding them here — rather than filtering the
- * `find()` results afterward — keeps `pages.length` accurate against
- * `limit` at the skip/limit boundary, so `pager.next` and `total` never
- * drift from what a client can actually page through.
- */
-export function startWithPageListMatch(
-  path: string,
-  viewerId: Types.ObjectId | string,
-  opt: { includeDeletedPage?: boolean; excludeIds?: Types.ObjectId[] } = {},
-): Record<string, unknown> {
-  const pathCondition: Record<string, string | RegExp>[] = [{ path: new RegExp(`^${path}`) }];
-  if (path.match(/\/$/) && path.length > 1) {
-    pathCondition.push({ path: path.substring(0, path.length - 1) });
-  }
-  const andClauses: Record<string, unknown>[] = [{ $or: pathCondition }];
-  if (!opt.includeDeletedPage) {
-    andClauses.push({ $or: visiblePageStatusOr(viewerId) });
-  }
-  const match: Record<string, unknown> = {
-    redirectTo: null,
-    $or: visiblePageGrantOr(viewerId),
-    $and: andClauses,
-  };
-  if (opt.excludeIds && opt.excludeIds.length > 0) {
-    match._id = { $nin: opt.excludeIds };
-  }
-  return match;
-}
 
 /** Builds the `Crowi:Page:NotFound` error that callers map onto a 404. */
 function pageNotFoundError(): Error {
@@ -223,6 +137,9 @@ export interface PageDocument extends Document {
   extended: Record<string, any>;
   createdAt: Date;
   updatedAt: Date;
+  /** v1 relation arrays, never selected; only the relation migration and the user dedup name them. */
+  liker?: unknown;
+  seenUsers?: unknown;
   /**
    * RFC-0003: pointer to the most recent `Revision` produced by the
    * collaborative save flow. Semantically identical to the legacy
@@ -295,6 +212,26 @@ export interface PageDocument extends Document {
    */
   contentType?: PageContentType;
 
+  /**
+   * Page authorization model (RFC-0026) — all four are optional and carry no
+   * default, so a pre-existing row stays byte-identical until a migration or a
+   * protected write sets them, and hydrating then saving a Page never writes
+   * defaults back. Absent `effectiveAccessPolicyId` reads as "not migrated" and
+   * is denied by the model evaluator.
+   */
+  /** The policy that currently governs this Page. */
+  effectiveAccessPolicyId?: Types.ObjectId | null;
+  /** Page-local version of the pointer / lifecycle / authorization path; absent reads as 0. */
+  accessGeneration?: number | null;
+  /** The stable path used to resolve authorization ancestors; kept across trash so a deleted Page stays protected by its old policy. */
+  authorizationPath?: string | null;
+  /** Present only while an authorization transition owns this Page; see `PageAccessTransition`. */
+  accessPolicyTransition?: PageAccessTransition | null;
+  /** Plugin metadata slots, keyed by the encoded plugin name; absent when no plugin has written one. */
+  metadata?: Map<string, unknown>;
+  /** The private receipt of a hierarchy creation (RFC-0026 C); absent on every Page created any other way. Never serialized. */
+  creationReceipt?: CreationReceipt;
+
   // dynamic fields
   latestRevision?: Types.ObjectId;
 
@@ -313,13 +250,17 @@ export interface PageDocument extends Document {
   isWIP(): boolean;
   unlink(user: any): any;
   getSlackChannel(): any;
-  updateSlackChannel(slackChannel: string): any;
-  updateExtended(extended: Record<string, any>): any;
   getNotificationTargetUsers(): any;
 }
 
 /** Options for `Page.pushRevision`. */
 export interface PushRevisionOptions {
+  /**
+   * Which registered content command this write is. Only `Page.updatePage` names one other than
+   * the default: it owns the collab lifecycle (Yjs reset, epoch advance), a bare `pushRevision`
+   * (a direct push) does not. A creation context always writes its seed and ignores this.
+   */
+  command?: PageContentCommandId;
   /**
    * When true, leave `lastUpdateUser` / `updatedAt` at their current values
    * instead of bumping them to the acting user / now. Used by body-rewrite
@@ -335,40 +276,76 @@ export interface PushRevisionOptions {
    * model never runs ingest itself.
    */
   artifactPreWrite?: ArtifactPreWriteAccepted;
-  /**
-   * External body write: on success also point `currentRevision` at the new
-   * Revision, drop the persisted Yjs checkpoint and advance the collab epoch
-   * in the same `pageData.save()`. Set by `updatePage`; a direct push omits it.
-   */
-  replaceCollabState?: boolean;
 }
 
-/** Options for `Page.updatePage` (4th arg). */
-export interface UpdatePageOptions extends PushRevisionOptions {
-  grant?: number;
+/** Options for `Page.updatePage` (4th arg). The kind of the new Revision is the context's, resolved from its base. */
+export interface UpdatePageOptions {
   editVia?: string;
-  /**
-   * RFC-0020 §1 — declared body kind for the new Revision. Omit to keep the
-   * current Revision's kind (`'markdown'` for a pointerless Page). A
-   * Markdown-only writer declares `'markdown'` so an artifact Page is
-   * rejected instead of inherited.
-   */
-  contentType?: PageContentType;
+  preserveTimestamps?: boolean;
+  /** Required (with a body equal to the one stored) when the context's kind is artifact; see `PushRevisionOptions`. */
+  artifactPreWrite?: ArtifactPreWriteAccepted;
 }
 
-/** Options for `Page.createPage` (4th arg). */
+/** Options for `Page.createPage`. `creation` says whose creation it is; nothing else may stand in for it. */
 export interface CreatePageOptions {
-  format?: string;
+  creation: PageCreationAuthority;
   grant?: number;
   redirectTo?: string | null;
   allowNonExistentUserPage?: boolean;
+  format?: string;
   editVia?: string;
   /** New pages default to `'markdown'`; Markdown-only writers declare it explicitly. */
   contentType?: PageContentType;
   artifactPreWrite?: ArtifactPreWriteAccepted;
+  /**
+   * RFC-0026 L-3: the typed adapter a joint path operation creates its redirect stub through. The stub is inserted
+   * with a fixed id (so an unknown answer is read back by that id) and with its pointer and authorization path
+   * initialized in the same insert: the source's original pointer and authorization path under model authority, no
+   * pointer and the vacated path under legacy authority. Only with `redirectTo` and the redirect-stub system creation.
+   */
+  redirectStub?: { stubId: Types.ObjectId; effectiveAccessPolicyId: Types.ObjectId | null; authorizationPath: string };
 }
 
-export { PageContentTypeConflictError };
+/**
+ * RFC-0026 L-1: what a trash or a restore pins when it resets the collab lineage under its own marker — the exact
+ * marker at N + 1 and the content base the move's child sealed (revision, current revision and epoch, each with raw
+ * presence). The reset and the epoch's base + 1 land in that one compare-and-set.
+ */
+export interface CollabLineageOwner {
+  context: JointPageWriteContext;
+}
+
+/**
+ * The journal-only cleanup after a lifecycle write whose own update already reset the checkpoint and advanced the
+ * epoch: the rows of `previousEpoch` and older (and rows carrying no epoch) go; rows of a newer epoch stay.
+ */
+export interface CollabJournalCleanup {
+  previousEpoch: number;
+}
+
+export type CreateDraftPageResult =
+  | { kind: 'created'; page: PageDocument }
+  /** The seed did not land (`not-applied`: the caller may remove the empty draft) or could not be judged (`indeterminate`: leave it). */
+  | { kind: 'seed-failed'; pageId: Types.ObjectId; seed: 'not-applied' | 'indeterminate'; error: unknown }
+  /**
+   * Under page-marker-producers: the creation was accepted at its internal path and did not publish in this request.
+   * The Page is never removed to compensate; its author resumes or cancels it by id.
+   */
+  | { kind: 'not-published'; pageId: Types.ObjectId; reason: 'pending' | 'scope-changed' | 'path-conflict' | 'cancelled'; code: string };
+
+type StartWithListSort = { sort?: string; desc?: number; offset?: number; limit?: number; select?: string };
+/** Options of a reading path listing; which statuses it lists is the viewer's lifecycle. */
+export type ReadStartWithListOption = StartWithListSort & { excludeIds?: Types.ObjectId[] };
+/** Options of a path-moving command's member enumeration. */
+export type StartWithListOption = StartWithListSort & { includeDeletedPage?: boolean; excludeIds?: Types.ObjectId[] };
+
+/** The read option only the direct read of one Page (`GET /pages`) passes; see `AuthorizePageReadOptions.deniedRead`. */
+export type DirectPageReadOptions = Pick<AuthorizePageReadOptions, 'deniedRead'>;
+
+/** Options of `findChildSegments`: `projectAccess` resolves the caller's access to the output nodes' own leaf and portal ids (lowercase hex key; null is unknown). Absent, every node's access is null. */
+export interface ChildSegmentOptions {
+  projectAccess?: (pageIds: readonly Types.ObjectId[]) => Promise<ReadonlyMap<string, PageCallerAccess | null>>;
+}
 
 export interface PageModel extends Model<PageDocument> {
   GRANT_PUBLIC: number;
@@ -380,12 +357,11 @@ export interface PageModel extends Model<PageDocument> {
   TYPE_PUBLIC: string;
   TYPE_USER: string;
 
-  populatePageData(pageData, revisionId?: Types.ObjectId | null): Promise<PageDocument>;
-  populatePagesRevision(pages, revisions): any;
+  populatePageData(pageData, revision?: RevisionDocument | null): Promise<PageDocument>;
   populatePageListToAnyObjects(pageIdObjectArray): any;
   updateCommentCount(page, num): any;
   hasPortalPage(path, user, revisionId?): Promise<boolean>;
-  findPortalPage(path, user, revisionId?): Promise<PageDocument | null>;
+  findPortalPage(path: string, viewer: PageViewer, revisionId?: Types.ObjectId | string | null): Promise<PageDocument | null>;
   findExistingTwin(path: string, options?: { excludeId?: unknown }): Promise<PageDocument | null>;
   getGrantLabels(): any;
   normalizePath(path): any;
@@ -400,7 +376,7 @@ export interface PageModel extends Model<PageDocument> {
   exists(query): any;
   findUpdatedList(offset, limit, cb): any;
   findPageById(id): Promise<PageDocument>;
-  findPageByIdAndGrantedUser(id, userData): Promise<PageDocument>;
+  findPageByIdAndGrantedUser(id, userData, readOptions?: DirectPageReadOptions): Promise<PageDocument>;
   /**
    * RFC-0021 §16 — the read a re-entering path-moving command uses instead
    * of `findPageByIdAndGrantedUser`. See the implementation below (right
@@ -415,18 +391,20 @@ export interface PageModel extends Model<PageDocument> {
    * for the eligibility rule and the TOCTOU-safe atomic write.
    */
   findPageByIdForSharedLinkAccess(id, userData): Promise<{ page: PageDocument; granted: boolean }>;
-  findPage(path, userData, revisionId?, ignoreNotFound?): Promise<PageDocument | null>;
+  findPage(path, userData, revisionId?, ignoreNotFound?, readOptions?: DirectPageReadOptions): Promise<PageDocument | null>;
   findPageByPath(path): Promise<PageDocument>;
   isExistByPath(path): any;
   isExistById(id): any;
   isNonExistentUserPage(path: string): Promise<boolean>;
   isNonExistentUserTrashPage(path: string): Promise<boolean>;
-  findListByPageIds(ids, options, viewerId?: Types.ObjectId | string): any;
+  findListByPageIds(ids, options, viewer?: PageViewer): any;
   findPagesByIds(ids, options?: { select?: string }): any;
-  findListByCreator(user, option, currentUser): any;
+  findListByCreator(user, option, viewer: PageViewer): any;
   getStreamOfFindAll(options?): any;
-  findListByStartWith(path, userData, option): Promise<PageDocument[]>;
-  findChildrenByPath(path, userData, option): any;
+  /** A reading surface passes the viewer it resolved; a path-moving command's member enumeration passes the user. */
+  findListByStartWith(path: string, viewer: PageViewer, option: ReadStartWithListOption): Promise<PageDocument[]>;
+  findListByStartWith(path: string, userData: UserDocument, option: StartWithListOption): Promise<PageDocument[]>;
+  findChildrenByPath(path: string, viewer: PageViewer, option?: ReadStartWithListOption): Promise<PageDocument[]>;
   /**
    * `GET /user/{username}/subpages` — path-rooted, fully recursive listing
    * under `prefix` (e.g. `/user/alice/`), self excluded. See the
@@ -435,13 +413,14 @@ export interface PageModel extends Model<PageDocument> {
    */
   findSubpagesByUserNamespace(
     prefix: string,
-    viewerId: Types.ObjectId,
+    viewer: PageViewer,
     options: { limit: number; offset: number },
   ): Promise<{ rawPages: PageDocument[]; total: number }>;
   findChildSegments(
-    path,
-    userData,
+    path: string,
+    viewer: PageViewer,
     depth?: number,
+    options?: ChildSegmentOptions,
   ): Promise<
     Array<{
       segment: string;
@@ -452,6 +431,8 @@ export interface PageModel extends Model<PageDocument> {
       count: number;
       lastUpdatedAt: string | null;
       updater: PageUser | null;
+      pageAccess: PageCallerAccess | null;
+      portalAccess: PageCallerAccess | null;
     }>
   >;
   findUnfurlablePages(type, array, grants?: number[]): any;
@@ -465,14 +446,15 @@ export interface PageModel extends Model<PageDocument> {
    * Page model, so reaching them here costs nothing.
    */
   invalidateLiveCollabDoc(pageId: Types.ObjectId | string, reason?: InvalidateReason): void;
-  purgeCollabLineage(pageId: Types.ObjectId | string): Promise<void>;
-  updateGrant(page, grant, userData, options?: { source?: string }): any;
-  pushToGrantedUsers(page, userData): any;
-  pushRevision(pageData, newRevision, user, options?: PushRevisionOptions): any;
-  createPage(path, body, user, options: CreatePageOptions): any;
-  updatePage(pageData: PageDocument, body, user, options: UpdatePageOptions): any;
-  deletePage(pageData: PageDocument, user): any;
-  revertDeletedPage(pageData: PageDocument, user): Promise<PageDocument>;
+  /** Journal-only: never writes the Page. `'cleaned'`, or `'cleanup-failed'` (best-effort; the TTL sweeps the rest). */
+  purgeCollabLineage(pageId: Types.ObjectId | string, cleanup: CollabJournalCleanup): Promise<'cleaned' | 'cleanup-failed'>;
+  purgeCollabLineage(pageId: Types.ObjectId | string, owner: CollabLineageOwner): Promise<'written' | 'zero-match'>;
+  pushRevision(context: PageContentWriteContext, newRevision: RevisionDocument, options?: PushRevisionOptions): Promise<CommittedContentPointerWrite>;
+  /** The Page an accepted content write returns: its base row, the exact command set it sent and the Revision it saved. */
+  snapshotCommittedWrite(committed: CommittedContentPointerWrite): Promise<PageDocument>;
+  createPage(path: string, body: string, user: UserDocument | null, options: CreatePageOptions): Promise<PageDocument>;
+  createDraftPage(path: string, initialBody: string, user: UserDocument): Promise<CreateDraftPageResult>;
+  updatePage(context: PageContentWriteContext, body: string, user: UserDocument, options?: UpdatePageOptions): Promise<PageDocument>;
   completelyDeletePage(pageData: PageDocument, user: UserDocument | null | undefined, options: PageRemovalInvalidationOption): Promise<PageDocument>;
   removePage(pageData: PageDocument, options: PageRemovalInvalidationOption): any;
   removePageById(pageId, options: PageRemovalInvalidationOption): any;
@@ -481,7 +463,6 @@ export interface PageModel extends Model<PageDocument> {
   rename(pageData, newPagePath, user, options: RenameOptions): any;
   getPathMap(paths, search, replace): any;
   checkPagesRenamable(paths, user): any;
-  renameTree(pathMap, user, options): Promise<RenameTreeResult>;
   allPageCount(): any;
 }
 
@@ -507,7 +488,6 @@ export type PageRemovalInvalidation =
 
 /** `Page.rename` 4th-arg options, extended with the optional invalidation override. */
 export interface RenameOptions {
-  createRedirectPage?: boolean;
   preserveUpdatedAt?: boolean;
   invalidation?: PageLifecycleInvalidation;
 }
@@ -631,7 +611,7 @@ export type PendingHistoryEntry =
         occurredAt: Date;
         operationId: string;
         source: PageHistoryEventSource;
-        payload: PageHistoryPayloadByKind[PageHistoryEventKind];
+        payload: StoredPageHistoryPayloadByKind[PageHistoryEventKind];
       };
     }
   | {
@@ -670,15 +650,18 @@ const historyTrackingSchema = new Schema<HistoryTracking>(
 
 /**
  * RFC-0021 §5.5 — the `page_event` outbox variant mirrors the full
- * `PageHistoryEvent` envelope ahead of materialization. `_id` is
- * deliberately left enabled (Mongoose's subdocument default) rather than
- * declared as a separate field: per RFC §5.3, "`_id` is generated before
- * the Page CAS and copied into the outbox" — this subdocument's own `_id`
- * IS that pre-generated id, explicitly assigned by the caller instead of
- * auto-generated, and `service/page-history/materialize.ts` reuses it
- * verbatim as the materialized `PageHistoryEvent._id` (the idempotency key).
+ * `PageHistoryEvent` envelope ahead of materialization. Per RFC §5.3,
+ * "`_id` is generated before the Page CAS and copied into the outbox" — this
+ * subdocument's own `_id` IS that pre-generated id, explicitly assigned by the
+ * caller, and `service/page-history/materialize.ts` reuses it verbatim as the
+ * materialized `PageHistoryEvent._id` (the idempotency key). It is declared
+ * without a default so that a stored value that is not an ObjectId hydrates
+ * as absent instead of being silently replaced by a freshly generated id,
+ * which would let the entry look well formed and materialize under an id
+ * nobody chose.
  */
 const pendingHistoryEventMirrorSchema = new Schema({
+  _id: { type: Schema.Types.ObjectId, required: true },
   page: { type: Schema.Types.ObjectId, ref: 'Page', required: true },
   sequence: { type: Number, required: true },
   kind: { type: String, enum: PAGE_HISTORY_EVENT_KINDS, required: true },
@@ -721,57 +704,54 @@ const pendingHistoryEntrySchema = new Schema(
 );
 
 /**
- * The field set each `PendingHistoryEntry` variant owns, `entryId` aside
- * (every variant owns it) — used only by this schema's own `pre('validate')`
- * hook below to require/forbid the variant-specific fields. NOT exported:
- * earlier revisions of this feature also fed this table into
- * `service/page-history/materialize.ts`'s drain filter (a content-based
- * "does the entry still look the same" check); the spec later replaced that
- * with matching on `entryId` alone (see `PendingHistoryEntry`'s doc comment),
- * so this table's only remaining job is variant shape validation.
- */
-const PENDING_HISTORY_ENTRY_FIELDS_BY_TYPE: Record<PendingHistoryEntry['type'], readonly string[]> = {
-  page_event: ['entryId', 'event'],
-  content_revision: ['entryId', 'revisionId', 'sequence', 'occurredAt', 'operationId'],
-  migration_revision: ['entryId', 'revisionId', 'sequence', 'migrationOwner'],
-};
-const ALL_PENDING_HISTORY_ENTRY_FIELDS = Array.from(new Set(Object.values(PENDING_HISTORY_ENTRY_FIELDS_BY_TYPE).flat()));
-
-/**
  * Per-variant shape validation (RFC §5.5 / codex review attempt 2 — "a
  * single subdocument without per-variant required/forbidden field
  * constraints [...] can pass schema validation, leading to materializer
- * crashes"). Mirrors `pageHistoryEventSchema`'s own `pre('validate')` hook.
+ * crashes"). The rule itself lives in `service/page-history/pending-entry-shape.ts`,
+ * shared with the content writer and the outbox drain.
  *
  * IMPORTANT scope note: this only fires on the `Page.prototype.save()` /
- * `.validate()` path. Every real outbox claim in this codebase (this
- * schema's own consumers in `service/page-history/repair.ts`, and every
- * `claimOutbox`-style test helper) writes `pendingHistoryEntry` via a raw
- * `Page.updateOne(...{ $set: ... })`, which mongoose does not run document
- * middleware against — so this hook is defense-in-depth for a future
- * `.save()`-based writer, NOT the enforcement `materializePendingEntry`
- * depends on. The load-bearing guard for the `updateOne` path is
- * `assertWellFormedPendingEntry` in `service/page-history/materialize.ts`.
+ * `.validate()` path. Every real outbox claim in this codebase writes
+ * `pendingHistoryEntry` via a raw `updateOne`/`findOneAndUpdate`, which mongoose
+ * does not run document middleware against — so this hook is defense-in-depth
+ * for a `.save()`-based writer, NOT the enforcement the drain and
+ * `Page.pushRevision` depend on.
  */
 pendingHistoryEntrySchema.pre('validate', function () {
-  const allowed = PENDING_HISTORY_ENTRY_FIELDS_BY_TYPE[this.type as keyof typeof PENDING_HISTORY_ENTRY_FIELDS_BY_TYPE];
-  if (allowed == null) {
-    // `type`'s own `enum` validator already rejects an unknown type.
-    return;
-  }
-  const self = this as unknown as Record<string, unknown>;
-  for (const field of ALL_PENDING_HISTORY_ENTRY_FIELDS) {
-    const hasValue = self[field] !== undefined && self[field] !== null;
-    if (!allowed.includes(field) && hasValue) {
-      this.invalidate(field, `${field} is not valid for pendingHistoryEntry type "${this.type}"`);
-    }
-  }
-  for (const field of allowed) {
-    if (self[field] === undefined || self[field] === null) {
-      this.invalidate(field, `${field} is required for pendingHistoryEntry type "${this.type}"`);
-    }
+  if (!isWellFormedPendingEntry(this)) {
+    this.invalidate('type', `pendingHistoryEntry is not well formed for type "${this.type}"`);
   }
 });
+
+// The shared predicate reads the creator's id instead of calling `isCreator`,
+// which throws on a missing creator.
+/**
+ * The three indexes of the creation receipt (C-4c): the prepared-only request identity (unique, so a concurrent
+ * duplicate of one request inserts once), the region scan of prepared creations by requested path, and the prepared
+ * sweep cursor. Published and cancelled receipts leave the partial indexes. Declared once for the schema and the
+ * boot-time verification.
+ */
+const CREATION_RECEIPT_INDEXES = [
+  {
+    key: { 'creationReceipt.actorKey': 1, 'creationReceipt.command': 1, 'creationReceipt.requestedPath': 1, 'creationReceipt.fingerprint': 1 },
+    unique: true,
+    partialFilterExpression: { 'creationReceipt.actorKey': { $type: 'string' }, 'creationReceipt.state': 'prepared' },
+  },
+  {
+    key: { 'creationReceipt.state': 1, 'creationReceipt.requestedPath': 1, _id: 1 },
+    unique: false,
+    partialFilterExpression: { 'creationReceipt.state': 'prepared' },
+  },
+  {
+    key: { 'creationReceipt.state': 1, _id: 1 },
+    unique: false,
+    partialFilterExpression: { 'creationReceipt.state': 'prepared' },
+  },
+] as const satisfies readonly { key: Record<string, 1>; unique: boolean; partialFilterExpression: Record<string, unknown> }[];
+
+function isDraftHiddenFromViewer(page: PageDocument, viewer: { _id: Types.ObjectId | string } | null | undefined): boolean {
+  return isDraftStatusHiddenFrom(page.status, pageCreatorId(page), viewer?._id);
+}
 
 export default (crowi: Crowi) => {
   const debug = Debug('crowi:models:page');
@@ -804,25 +784,44 @@ export default (crowi: Crowi) => {
   }
 
   /**
-   * RFC-0017 Phase 1 §D9/§D10 — defense-in-depth cleanup of the collab
-   * lineage at a delete boundary (soft delete / hard delete / draft cancel)
-   * and re-run (idempotently) after a revert. NOT load-bearing for
-   * correctness: the `collabLifecycleVersion` epoch advance already makes a
-   * pre-transition `yjsState` / `PageYjsUpdate` row non-replayable (stale
-   * epoch), so a purge failure can never resurrect deleted content — this
-   * only reclaims storage / limits how long deleted content is readable from
-   * the append log (privacy). Best-effort: swallow + warn, never throw.
+   * The collab lineage cleanup of a lifecycle transition, in one of two forms.
+   *
+   *  - The owner form (a joint trash / restore): the Y.Doc reset and the epoch's sealed base + 1 in one
+   *    compare-and-set pinned to the owning marker and the content base; then only the captured epoch's rows go, so an
+   *    append that already carries the new epoch survives.
+   *  - The journal-only form: the caller's own write already reset the checkpoint and advanced the epoch, so this
+   *    never writes the Page — it removes the journal rows of `previousEpoch` and older (and rows with no epoch). A row
+   *    of a newer epoch, and any checkpoint, is left alone. Best-effort: the TTL sweeps what a failure leaves.
    */
-  async function purgeCollabLineage(pageId: Types.ObjectId | string): Promise<void> {
+  async function purgeCollabLineage(
+    pageId: Types.ObjectId | string,
+    scope: CollabLineageOwner | CollabJournalCleanup,
+  ): Promise<'written' | 'zero-match' | 'cleaned' | 'cleanup-failed'> {
     const PageYjsUpdate = crowi.model('PageYjsUpdate');
-    try {
-      await Promise.all([
-        Page.updateOne({ _id: pageId }, { $set: { yjsState: null, yjsCheckpointAt: null } }).exec(),
-        PageYjsUpdate.deleteMany({ pageId }).exec(),
-      ]);
-    } catch (err) {
-      debug('purgeCollabLineage failed for page %s: %s', String(pageId), (err as Error)?.message ?? err);
+    if ('previousEpoch' in scope) {
+      try {
+        await PageYjsUpdate.deleteMany({
+          pageId,
+          $or: [{ collabLifecycleVersion: { $lte: scope.previousEpoch } }, { collabLifecycleVersion: { $exists: false } }],
+        }).exec();
+        return 'cleaned';
+      } catch (err) {
+        debug('purgeCollabLineage cleanup failed for page %s: %s', String(pageId), (err as Error)?.message ?? err);
+        return 'cleanup-failed';
+      }
     }
+    assertJointPageWriteContext(scope.context);
+    const base = nullOrValue(scope.context.source.collabLifecycleVersion) ?? 0;
+    const written = await Page.updateOne(jointPageBaseFilter(scope.context), {
+      $set: { yjsState: null, yjsCheckpointAt: null, collabLifecycleVersion: base + 1 },
+    }).exec();
+    if (written.matchedCount === 1) {
+      await PageYjsUpdate.deleteMany({
+        pageId: scope.context.pageId,
+        $or: [{ collabLifecycleVersion: { $lte: base } }, { collabLifecycleVersion: { $exists: false } }],
+      }).exec();
+    }
+    return written.matchedCount === 1 ? 'written' : 'zero-match';
   }
 
   /**
@@ -924,10 +923,33 @@ export default (crowi: Crowi) => {
       // reading as `undefined` on disk; see the `PageDocument` interface
       // field doc above for the full authority contract.
       contentType: { type: String, enum: ['markdown', 'artifact'], required: false },
+      // RFC-0026 authorization fields. `default: undefined` on all four keeps an
+      // existing row's on-disk shape untouched and stops a hydrated document's
+      // `save()` from writing defaults back.
+      effectiveAccessPolicyId: { type: Schema.Types.ObjectId, ref: 'PageAccessPolicy', default: undefined },
+      accessGeneration: { type: Number, default: undefined },
+      authorizationPath: { type: String, default: undefined },
+      accessPolicyTransition: { type: pageAccessTransitionSchema, default: undefined },
+      // Plugin metadata: one slot per loaded plugin, keyed by the base64url of its package name and written only by
+      // the plugin metadata commands. `default: undefined` keeps every row without metadata free of the field.
+      metadata: { type: Map, of: Schema.Types.Mixed, default: undefined },
+      // RFC-0026 C: written only by the hierarchy creation writers. `default: undefined` keeps every other Page free of it.
+      creationReceipt: { type: creationReceiptSchema, default: undefined },
+      // The v1 relation arrays the relation migration copies out and removes, and the user dedup rewrites while they
+      // remain. Declared only so those two maintenance writers can name them (an undeclared path is dropped from an
+      // update); untyped so a malformed legacy value is compared as stored, never loaded and never defaulted.
+      liker: { type: Schema.Types.Mixed, default: undefined, select: false },
+      seenUsers: { type: Schema.Types.Mixed, default: undefined, select: false },
     },
     {
       toJSON: { getters: true },
       toObject: { getters: true },
+      // Neither the collection nor its indexes are built at model compile time:
+      // `ensurePageIndexes`, run by the access-policy bootstrap boot step, is the
+      // only place that creates them, so an option conflict stops boot in a
+      // controlled way instead of surfacing as a swallowed index event.
+      autoIndex: false,
+      autoCreate: false,
     },
   );
 
@@ -935,6 +957,23 @@ export default (crowi: Crowi) => {
   // sorted by `createdAt` desc. Without it the listing scans a single-field
   // index then sorts in memory.
   pageSchema.index({ creator: 1, status: 1, createdAt: -1 });
+  // RFC-0026: resolve "which Pages sit under this policy" and "which Pages sit
+  // under this authorization path" without a collection scan.
+  pageSchema.index({ effectiveAccessPolicyId: 1, status: 1 });
+  pageSchema.index({ authorizationPath: 1, status: 1 });
+  // Operational marker scan. Partial and non-unique: only a Page that carries a
+  // transition marker enters it, and nothing semantic depends on it being unique.
+  pageSchema.index(
+    { 'accessPolicyTransition.operationId': 1, _id: 1 },
+    { partialFilterExpression: { 'accessPolicyTransition.operationId': { $exists: true } } },
+  );
+  for (const spec of CREATION_RECEIPT_INDEXES) pageSchema.index(spec.key, { unique: spec.unique, partialFilterExpression: spec.partialFilterExpression });
+
+  // Every hydrated Page keeps the read evidence of the raw row it came from, before casting, defaults or
+  // population reshape its fields; a read-level authorization of that document decides on this evidence.
+  pageSchema.pre('init', function (raw: Record<string, unknown>) {
+    captureReadPageEvidence(this, raw);
+  });
 
   pageEvent.on('create', pageEvent.onCreate);
   pageEvent.on('update', pageEvent.onUpdate);
@@ -1026,7 +1065,6 @@ export default (crowi: Crowi) => {
 
   // Unlink: Remove redirect origin page
   pageSchema.methods.unlink = async function (userData) {
-    const Page = crowi.model('Page');
     if (this.isUnlinkable(userData)) {
       debug('Unlink page', this._id, this.path);
       try {
@@ -1050,54 +1088,29 @@ export default (crowi: Crowi) => {
     return extended.slack || '';
   };
 
-  pageSchema.methods.updateSlackChannel = function (slackChannel) {
-    const extended: Record<string, any> = this.extended;
-    extended.slack = slackChannel;
-
-    return this.updateExtended(extended);
-  };
-
-  pageSchema.methods.updateExtended = function (extended) {
-    this.extended = extended;
-    return this.save();
-  };
-
-  pageSchema.statics.populatePageData = function (pageData: PageDocument, revisionId) {
-    // `pageData.revision` can already be a live/populated Revision
-    // *Document* here — e.g. right after Page.pushRevision() assigns the
-    // just-created instance, or when `pageData` itself is the result of a
-    // prior populatePageData() call — rather than a bare `ObjectId`.
-    // Capture only its `_id` into `latestRevision`; aliasing the object
-    // itself made `latestRevision` and `revision` share one reference, so
-    // the `.populate('revision', ...)` below mutated it in place and
-    // `toStringId()` (page-response.ts) fell through to
-    // `Document#toString()` — Mongoose's debug inspect override — instead
-    // of returning the id string.
+  /**
+   * Populate a Page for a response: its users, and its `revision`. Without `revision` the Page's own canonical
+   * pointer is populated — never a row naming another Page, and a staged one only when its stage names this Page. A reader
+   * that serves a caller-named Revision resolves it itself, under the evidence it was authorized on, and passes the
+   * resolved document here; this static never looks a caller-named id up.
+   */
+  pageSchema.statics.populatePageData = async function (pageData: PageDocument, revision?: RevisionDocument | null) {
+    // `pageData.revision` can already be a live/populated Revision *Document* here — e.g. when `pageData` itself is
+    // the result of a prior populatePageData() call — rather than a bare `ObjectId`. Capture only its `_id` into
+    // `latestRevision`, so `latestRevision` and `revision` never share one reference.
     const currentRevision = pageData.revision as unknown as RevisionDocument | Types.ObjectId | undefined;
     pageData.latestRevision = currentRevision instanceof Types.ObjectId ? currentRevision : currentRevision?._id;
-    if (revisionId) {
-      pageData.revision = revisionId;
-    }
 
-    return pageData.populate([
+    await pageData.populate([
       { path: 'lastUpdateUser', model: 'User' },
       { path: 'creator', model: 'User' },
-      { path: 'revision', model: 'Revision', populate: { path: 'author', model: 'User' } },
     ]);
-  };
-
-  pageSchema.statics.populatePagesRevision = async function (pages, revisions) {
-    if (pages.length !== revisions.length) {
-      throw new TypeError('page.length must be equal revisions.length');
+    if (revision) {
+      pageData.revision = revision as unknown as Types.ObjectId;
+      return pageData;
     }
-    pages = pages.map((page, i) => {
-      const revision = revisions[i];
-      if (revision) {
-        page.revision = revision;
-      }
-      return page;
-    });
-    return Page.populate(pages, { path: 'revision', model: 'Revision' });
+    await populateCanonicalRevisions(crowi, [pageData], { author: true });
+    return pageData;
   };
 
   pageSchema.statics.populatePageListToAnyObjects = async function (pageIdObjectArray) {
@@ -1120,8 +1133,10 @@ export default (crowi: Crowi) => {
     return pageIdObjectArray;
   };
 
+  /** The comment-count command: exactly `$set { commentCount }`, with nothing about authorization or content. */
   pageSchema.statics.updateCommentCount = function (page, num) {
-    return Page.updateOne({ _id: page }, { commentCount: num }, {});
+    // Executed here: a Query handed back through the boundary view would be refused as a write once awaited.
+    return Page.updateOne({ _id: page }, { $set: { commentCount: num } }).exec();
   };
 
   pageSchema.statics.hasPortalPage = async function (path, user, revisionId) {
@@ -1133,10 +1148,26 @@ export default (crowi: Crowi) => {
     }
   };
 
-  pageSchema.statics.findPortalPage = async function (path, user, revisionId) {
+  /**
+   * The portal / content Page `GET /pages/list` shows beside the listing, read under the viewer the route
+   * resolved for it: a Page the viewer cannot read, and a redirect stub, come back as `null` exactly like an
+   * absent one. A requested revision must belong to the Page (DC-5, as in `findPage`) before it is populated.
+   */
+  pageSchema.statics.findPortalPage = async function (path: string, viewer: PageViewer, revisionId?: Types.ObjectId | string | null) {
     try {
-      const page = await Page.findPage(path, user, revisionId);
-      return page;
+      const page = await Page.findOne({ $and: [{ path }, viewer.readFilter] });
+      if (page === null) return null;
+      if (revisionId && Types.ObjectId.isValid(revisionId)) {
+        // R-A: a requested revision is read only under the evidence this Page was authorized on, and only when it
+        // belongs to the Page and is reachable in that snapshot.
+        const { authorizeRevisionPage } = await loadReadAdapter();
+        const authorized = await authorizeRevisionPage(crowi, page._id, viewer.id, 'read', { lifecycle: 'any' });
+        if (authorized.decision !== 'allow') return null;
+        const requested = await findReachableRevision(crowi, new Types.ObjectId(String(revisionId)), authorized.evidence);
+        if (!requested) return null;
+        return await Page.populatePageData(page, requested);
+      }
+      return await Page.populatePageData(page, null);
     } catch (err) {
       return null;
     }
@@ -1157,7 +1188,9 @@ export default (crowi: Crowi) => {
    *
    * Note: this is a raw existence check independent of grant — the guard is
    * about path uniqueness, not visibility, so a twin the caller cannot see
-   * still blocks (and we never leak it; the guard returns a generic 400).
+   * still blocks. The 400 a guard returns may name the twin's path: it is the
+   * caller's own requested path with the trailing slash flipped, so it tells
+   * them only that something occupies it, never what.
    */
   pageSchema.statics.findExistingTwin = async function (path, options = {}) {
     // The root portal `/` strips to '' — there is no `/x` ↔ `/x/` pairing
@@ -1250,15 +1283,6 @@ export default (crowi: Crowi) => {
     return path.replace(/\/\//g, '/');
   };
 
-  pageSchema.statics.updateRevision = function (pageId, revisionId, cb) {
-    // mongoose 7 dropped the callback form of updateOne(); bridge the promise
-    // to the existing callback signature.
-    Page.updateOne({ _id: pageId }, { revision: revisionId }).then(
-      (data) => cb(null, data),
-      (err) => cb(err, undefined),
-    );
-  };
-
   pageSchema.statics.exists = async function (query) {
     const count = await Page.countDocuments(query);
     return count > 0;
@@ -1278,29 +1302,44 @@ export default (crowi: Crowi) => {
     return Page.populatePageData(pageData, null);
   };
 
-  pageSchema.statics.findPageByIdAndGrantedUser = async function (id, userData) {
+  /**
+   * The read adapter, loaded when a by-id or by-path static first runs rather than at module load: the
+   * authorization service reads Page rows through this module, so a static import here would put the two into
+   * one initialization cycle.
+   */
+  const loadReadAdapter = () => import('src/service/page-authorization-read');
+  // The write service and the protected write gateway read Page rows through this module too; loaded on use for the same reason.
+  const loadWriteService = () => import('src/service/page-authorization-write');
+  const loadProtectedWrite = () => import('src/service/page-access/protected-page-write');
+  const loadHierarchyCreation = () => import('src/service/page-access/hierarchy-creation');
+
+  /** Decide a Page this module just fetched, as the snapshot it was fetched as, for an authenticated reader. */
+  async function authorizeFetchedPage(
+    page: PageDocument,
+    userData: { _id: Types.ObjectId },
+    opts: { reentry?: boolean } & DirectPageReadOptions = {},
+  ): Promise<Decision> {
+    const { authorizePageRead } = await loadReadAdapter();
+    return authorizePageRead(crowi, page, userData._id, 'read', { lifecycle: 'any', ...opts });
+  }
+
+  /** The by-id / by-path statics' error mapping: forbidden stays the grant error, anything else not allowed is not found. */
+  function throwUnlessAllowed(decision: Decision): void {
+    if (decision === 'allow') return;
+    if (decision === 'deny-forbidden') throw new Error('Page is not granted for the user'); // PAGE_GRANT_ERROR
+    throw pageNotFoundError();
+  }
+
+  pageSchema.statics.findPageByIdAndGrantedUser = async function (id, userData, readOptions = {}) {
     const pageData = await Page.findPageById(id);
 
-    // RFC-0004: a draft page is visible only to its author. Collapse a
-    // non-author's by-id access into a not-found error (not a grant
-    // error) so draft existence is never leaked.
-    if (pageData.isDraft() && (!userData || !pageData.isCreator(userData))) {
-      throw pageNotFoundError();
+    // Internal callers without a user: only the draft and mid-move collapses apply, never a grant.
+    if (!userData) {
+      if (isDraftHiddenFromViewer(pageData, userData) || isTransitionalPageStatus(pageData.status)) throw pageNotFoundError();
+      return pageData;
     }
 
-    // RFC-0021 Phase 2c-2: a Page between the entering and leaving CAS of a
-    // path-moving command has an ambiguous path — collapse it into not-found
-    // for the same reason as a draft above, rather than serving a `renaming`
-    // projection. The check sits here rather than in the shared
-    // `findPageById` so it reaches only the readers DC-5 names.
-    if (isTransitionalPageStatus(pageData.status)) {
-      throw pageNotFoundError();
-    }
-
-    if (userData && !pageData.isGrantedFor(userData)) {
-      throw new Error('Page is not granted for the user'); // PAGE_GRANT_ERROR, null);
-    }
-
+    throwUnlessAllowed(await authorizeFetchedPage(pageData, userData, readOptions));
     return pageData;
   };
 
@@ -1309,14 +1348,13 @@ export default (crowi: Crowi) => {
    * (rename / trash / restore / subtree rename) uses in place of
    * `findPageByIdAndGrantedUser` above.
    *
-   * It applies the same draft-hiding and grant enforcement as the granted
-   * read — a caller who has lost access must not get this page's content back
-   * just because they are replaying a request they made while they still had
-   * it. The one check it drops is the transitional-status collapse: a page
-   * between `enterTransition` and `exitTransition` is exactly the page a
-   * re-entry needs to see, so `findPageByIdAndGrantedUser`'s existence-hiding
-   * of it would 404 the retry before the caller's own operation ever gets a
-   * chance to resolve.
+   * It goes through the same read authorization as the granted read — a
+   * caller who has lost access must not get this page's content back just
+   * because they are replaying a request they made while they still had it.
+   * As a re-entry it alone sees through the transitional status and the
+   * transition marker: a page between `enterTransition` and `exitTransition`
+   * is exactly the page a re-entry needs to see, so hiding it would 404 the
+   * retry before the caller's own operation ever gets a chance to resolve.
    *
    * Returns `null` — rather than throwing, as `findPageById` does — when no
    * such Page exists at all, so a caller can tell "gone" from "hidden" and
@@ -1330,111 +1368,42 @@ export default (crowi: Crowi) => {
     }
     const populated = await Page.populatePageData(pageData, null);
 
-    // RFC-0004: same draft existence-hiding rule as `findPageByIdAndGrantedUser`.
-    if (populated.isDraft() && (!userData || !populated.isCreator(userData))) {
-      throw pageNotFoundError();
+    if (!userData) {
+      if (isDraftHiddenFromViewer(populated, userData)) throw pageNotFoundError();
+      return populated;
     }
 
-    if (userData && !populated.isGrantedFor(userData)) {
-      throw new Error('Page is not granted for the user'); // PAGE_GRANT_ERROR, null);
-    }
-
+    throwUnlessAllowed(await authorizeFetchedPage(populated, userData, { reentry: true }));
     return populated;
   };
 
   /**
-   * feature-restricted-grant-share-banner Phase 1 — grant-on-first-access
-   * (invite-link) resolution for the share ID URL. Called ONLY by the
-   * `POST /pages/link-access` handler (which `IdRedirector` alone uses) —
-   * every other by-id path keeps using `findPageByIdAndGrantedUser` above,
-   * unchanged.
+   * The shared-link entry (`POST /pages/link-access`, which `IdRedirector` alone uses): resolve the Page behind a
+   * share id and, when the caller holds the link to a Page they may claim, claim it. Every other by-id read keeps
+   * using `findPageByIdAndGrantedUser`.
    *
-   * This is a pure ACL read/mutation: it never touches the search index or
-   * emits a page event (that's the handler's job, via
-   * `util/page-search-index.ts`'s `indexPageInSearchById` — importing it
-   * here would be circular, since that module already imports
-   * `STATUS_DELETED` / `STATUS_DRAFT` from this one).
-   *
-   * The invite write is attempted only when ALL of the following hold —
-   * otherwise the first read is handed straight to the same `isGrantedFor`
-   * gate every by-id read uses, so pages the caller could already open
-   * (public / their own / already-granted) pass through with zero writes:
-   *   - `grant === GRANT_RESTRICTED`, the caller isn't the creator, and
-   *     isn't already in `grantedUsers`.
-   *   - the page is an actually-published real page: `status` is `null` or
-   *     `STATUS_PUBLISHED` (never invite into a trashed/wip/deprecated/
-   *     draft page) and `redirectTo` is nullish (`== null`, not `===` — a
-   *     rename-redirect stub is a different document with its own `_id`;
-   *     legacy real pages may have `redirectTo` missing rather than
-   *     explicitly `null`).
-   *
-   * When eligible, the write is one atomic `findOneAndUpdate` that pins the
-   * exact same "still a published, still-restricted, not-yet-granted real
-   * page" predicate used above, so a concurrent grant change / soft-delete
-   * between this function's read and its write can never be invited
-   * against stale state (TOCTOU-safe). A `null` result (filter didn't
-   * match — grant changed, page got trashed, or another tab's own claim
-   * beat us to it) re-reads fresh and falls through to the same
-   * `isGrantedFor` gate as the pass-through case.
+   * The claim itself — its eligibility, the Page-only add while the marker arm is off, and the claim operation
+   * (reservation, Page write, actor claim and relation) once it is on — belongs to the mutation operations. This
+   * static maps their outcome to the errors its callers already distinguish: a hidden or unconfirmed claim is not
+   * found, a visible but unclaimable Page is not granted. `granted` is true only when this call added the caller to
+   * the Page. Search indexing and events stay with the handler.
    */
   pageSchema.statics.findPageByIdForSharedLinkAccess = async function (id, userData) {
-    const pageData = await Page.findPageById(id);
-
-    // RFC-0004: a draft page is visible only to its author — same
-    // existence-hiding rule as `findPageByIdAndGrantedUser` above.
-    if (pageData.isDraft() && (!userData || !pageData.isCreator(userData))) {
-      throw pageNotFoundError();
+    if (!userData) {
+      const pageData = await Page.findPageById(id);
+      if (isDraftHiddenFromViewer(pageData, userData)) throw pageNotFoundError();
+      return { page: pageData, granted: false };
     }
-
-    const isEligibleForLinkGrant =
-      !!userData &&
-      pageData.grant === GRANT_RESTRICTED &&
-      !pageData.isCreator(userData) &&
-      !pageData.grantedUsers.some((granted) => granted.equals(userData._id)) &&
-      pageData.isPublished() &&
-      pageData.redirectTo == null;
-
-    let currentPageData = pageData;
-    let granted = false; // did THIS call add the caller to grantedUsers?
-
-    if (isEligibleForLinkGrant) {
-      const updated = await Page.findOneAndUpdate(
-        {
-          _id: pageData._id,
-          grant: GRANT_RESTRICTED,
-          status: { $in: [null, STATUS_PUBLISHED] },
-          redirectTo: null,
-          grantedUsers: { $ne: userData._id },
-        },
-        { $addToSet: { grantedUsers: userData._id } },
-        { returnDocument: 'after' },
-      );
-
-      if (updated) {
-        // Matched: the write committed atomically against a still-eligible
-        // document, and `returnDocument: 'after'` handed back that exact
-        // post-write state — no separate re-read window for a concurrent
-        // delete to land in between write and response.
-        currentPageData = updated;
-        granted = true;
-      } else {
-        // Filter didn't match: a concurrent grant change / soft-delete, or
-        // another tab's own claim, raced ahead of us. Re-read fresh and let
-        // the shared `isGrantedFor` gate below decide (403 if we lost
-        // access, 200 pass-through if the other tab already granted us).
-        currentPageData = await Page.findPageById(id);
-      }
-    }
-
-    if (userData && !currentPageData.isGrantedFor(userData)) {
-      throw new Error('Page is not granted for the user'); // PAGE_GRANT_ERROR, null);
-    }
-
-    return { page: currentPageData, granted };
+    if (!Types.ObjectId.isValid(id)) throw pageNotFoundError();
+    const { runClaimChangeOperation } = await import('src/service/page-access/mutation-operations');
+    const outcome = await runClaimChangeOperation(crowi, { pageId: new Types.ObjectId(String(id)), actorId: userData._id, action: 'add' });
+    if (outcome.kind === 'not-granted') throw new Error('Page is not granted for the user'); // PAGE_GRANT_ERROR
+    if (outcome.kind !== 'applied') throw pageNotFoundError();
+    return { page: outcome.page, granted: outcome.granted };
   };
 
   // find page and check if granted user
-  pageSchema.statics.findPage = async function (path, userData, revisionId, ignoreNotFound) {
+  pageSchema.statics.findPage = async function (path, userData, revisionId, ignoreNotFound, readOptions = {}) {
     // RFC-0021 Phase 2c-2: skip a Page mid-move. `$nin` also matches documents
     // with no `status` field at all, so legacy pages keep resolving.
     const pageData = await Page.findOne({ path, status: { $nin: PAGE_TRANSITIONAL_STATUSES } });
@@ -1447,40 +1416,28 @@ export default (crowi: Crowi) => {
       throw pageNotFoundError();
     }
 
-    // RFC-0004: a draft page is visible only to its author. By-path
-    // access by anyone else collapses into the same not-found error a
-    // missing page raises, so a draft's existence at a path is never
-    // leaked to non-authors.
-    if (pageData.isDraft() && (!userData || !pageData.isCreator(userData))) {
-      throw pageNotFoundError();
-    }
+    // A hidden or pending Page is not found even under `ignoreNotFound`: a create pre-check must never try
+    // to create at the path of a Page the caller cannot see.
+    if (!userData) throw new Error('Page is not granted for the user'); // PAGE_GRANT_ERROR
 
-    if (!pageData.isGrantedFor(userData)) {
-      throw new Error('Page is not granted for the user'); // PAGE_GRANT_ERROR, null);
-    }
-
-    // DC-5 (`feature-revision-page-ref`): `revisionId` is caller-supplied
-    // (`GET /pages?path=...&revision_id=...`) and `populatePageData` below
-    // blindly assigns + populates whatever id it is given, with no
-    // ownership check of its own. `path` is a mutable, reused string — if a
-    // private page is hard-deleted and its path is later reused by an
-    // unrelated public page, a caller who still holds a since-deleted
-    // revision id could otherwise read that private page's body through
-    // the new page's (granted) response. Verify the revision actually
-    // belongs to THIS page via the immutable `page` id ref before trusting
-    // it. Skip the check (preserve legacy behaviour) for values that don't
-    // even look like an ObjectId — some internal callers pass a truthy
-    // non-id sentinel here (see `events/user.ts`'s `onActivated`) and this
-    // fix is scoped to the actual grant-leak, not those pre-existing shapes.
+    // R-A: a requested revision is decided together with the Page: the Page is authorized as version evidence,
+    // and the revision is read under exactly that evidence — it must belong to this Page (DC-5: by the immutable
+    // `page` id, never the reusable path) and be reachable in that snapshot. Anything else is not found.
     if (revisionId && Types.ObjectId.isValid(revisionId)) {
-      const Revision = crowi.model('Revision');
-      const requestedRevision = await Revision.findById(revisionId).select('page').exec();
-      if (!requestedRevision?.page || !requestedRevision.page.equals(pageData._id)) {
+      const { authorizeRevisionPage } = await loadReadAdapter();
+      const authorized = await authorizeRevisionPage(crowi, pageData._id, userData._id, 'read', { lifecycle: 'any', ...readOptions });
+      if (authorized.decision !== 'allow') {
+        throwUnlessAllowed(authorized.decision);
         throw pageNotFoundError();
       }
+      const requested = await findReachableRevision(crowi, new Types.ObjectId(String(revisionId)), authorized.evidence);
+      if (!requested) throw pageNotFoundError();
+      return Page.populatePageData(pageData, requested);
     }
 
-    return Page.populatePageData(pageData, revisionId || null);
+    throwUnlessAllowed(await authorizeFetchedPage(pageData, userData, readOptions));
+
+    return Page.populatePageData(pageData, null);
   };
 
   // find page by path
@@ -1543,7 +1500,7 @@ export default (crowi: Crowi) => {
     return userData === null;
   };
 
-  pageSchema.statics.findListByPageIds = function (ids, options, viewerId?: Types.ObjectId | string) {
+  pageSchema.statics.findListByPageIds = function (ids, options, viewer?: PageViewer) {
     options = options || {};
     const limit = options.limit || 50;
     const offset = options.skip || 0;
@@ -1552,26 +1509,22 @@ export default (crowi: Crowi) => {
     // matches a missing `status`, so legacy pages are unaffected).
     const query: Record<string, unknown> = { _id: { $in: ids }, status: { $nin: PAGE_TRANSITIONAL_STATUSES } };
     // Defense-in-depth (SEC-SEARCH-DELEGATED): when a viewer is given,
-    // re-apply the grant filter here rather than trusting the caller's
+    // re-apply its read filter here rather than trusting the caller's
     // `ids` to already be authorization-checked (e.g. a pluggable search
     // driver's hits).
-    if (viewerId !== undefined) {
-      query.$or = visiblePageGrantOr(viewerId);
+    if (viewer !== undefined) {
+      query.$and = [viewer.readFilter];
     }
 
+    // R-C: each Page's revision comes from its own canonical pointer, populated only when reachable for it.
     const finder = Page.find(query);
     if (options.select) finder.select(options.select);
-    return (
-      finder
-        // .sort({createdAt: -1}) // TODO optionize
-        .skip(offset)
-        .limit(limit)
-        .populate([
-          { path: 'creator', model: 'User' },
-          { path: 'revision', model: 'Revision', select: PAGE_LIST_REVISION_SELECT, populate: { path: 'author' } },
-        ])
-        .exec()
-    );
+    return finder
+      .skip(offset)
+      .limit(limit)
+      .populate([{ path: 'creator', model: 'User' }])
+      .exec()
+      .then((pages) => populateCanonicalRevisions(crowi, pages, { author: true, select: PAGE_LIST_REVISION_SELECT }));
   };
 
   pageSchema.statics.findPagesByIds = function (ids, options: { select?: string } = {}) {
@@ -1585,25 +1538,15 @@ export default (crowi: Crowi) => {
     const finder = Page.find(query);
     if (options.select) finder.select(options.select);
     return finder
-      .populate([
-        { path: 'creator', model: 'User' },
-        {
-          path: 'revision',
-          model: 'Revision',
-          select: PAGE_LIST_REVISION_SELECT,
-          populate: {
-            path: 'author',
-            model: 'User',
-          },
-        },
-      ])
-      .exec();
+      .populate([{ path: 'creator', model: 'User' }])
+      .exec()
+      .then((pages) => populateCanonicalRevisions(crowi, pages, { author: true, select: PAGE_LIST_REVISION_SELECT }));
   };
 
-  pageSchema.statics.findListByCreator = function (user, option, currentUser) {
+  pageSchema.statics.findListByCreator = function (user, option, viewer: PageViewer) {
     const limit = option.limit || 50;
     const offset = option.offset || 0;
-    const conditions = creatorPageListMatch(user._id, currentUser._id);
+    const conditions = creatorPageListMatch(user._id, viewer);
 
     const finder = Page.find(conditions);
     if (option.select) finder.select(option.select);
@@ -1611,8 +1554,8 @@ export default (crowi: Crowi) => {
       .sort({ createdAt: -1 })
       .skip(offset)
       .limit(limit)
-      .populate({ path: 'revision', select: PAGE_LIST_REVISION_SELECT, populate: { path: 'author' } })
-      .exec();
+      .exec()
+      .then((pages) => populateCanonicalRevisions(crowi, pages, { author: true, select: PAGE_LIST_REVISION_SELECT }));
   };
 
   /**
@@ -1628,13 +1571,34 @@ export default (crowi: Crowi) => {
       criteria.grant = GRANT_PUBLIC;
     }
 
-    return Page.find(criteria)
-      .populate([
-        { path: 'creator', model: 'User' },
-        { path: 'revision', model: 'Revision' },
-      ])
+    // R-C: the Pages stream in batches, and each batch's revisions come from the Pages' own canonical pointers,
+    // attached only when reachable for the Page — a consumer's `eachAsync` sees exactly what it saw before.
+    const cursor = Page.find(criteria)
+      .populate([{ path: 'creator', model: 'User' }])
       .lean()
       .cursor();
+    async function* batches(): AsyncGenerator<Record<string, unknown>> {
+      let batch: { _id: Types.ObjectId; revision?: unknown }[] = [];
+      try {
+        for await (const page of cursor) {
+          batch.push(page as unknown as { _id: Types.ObjectId; revision?: unknown });
+          if (batch.length >= STREAM_REVISION_BATCH) {
+            for (const populated of await populateCanonicalRevisions(crowi, batch, { lean: true })) yield populated as unknown as Record<string, unknown>;
+            batch = [];
+          }
+        }
+        for (const populated of await populateCanonicalRevisions(crowi, batch, { lean: true })) yield populated as unknown as Record<string, unknown>;
+      } finally {
+        await cursor.close();
+      }
+    }
+    return {
+      [Symbol.asyncIterator]: () => batches(),
+      async eachAsync(handler: (page: Record<string, unknown>) => unknown | Promise<unknown>): Promise<void> {
+        for await (const page of batches()) await handler(page);
+      },
+      close: () => cursor.close(),
+    };
   };
 
   /**
@@ -1642,21 +1606,16 @@ export default (crowi: Crowi) => {
    *
    * If `path` has `/` at the end, returns '{path}/*' and '{path}' self.
    * If `path` doesn't have `/` at the end, returns '{path}*'
-   * e.g.
+   *
+   * Handed a viewer (a reading surface), the match is `readStartWithPageListMatch`: exactly what the caller's
+   * `Page.countDocuments(readStartWithPageListMatch(...))` counts for `total`. Handed a user (a path-moving
+   * command enumerating its members), it is the legacy `startWithPageListMatch`, unchanged.
    */
-  pageSchema.statics.findListByStartWith = function (path, userData, option) {
-    const includeDeletedPage = option.includeDeletedPage || false;
-    // feature-profile-stats-and-page-total — ids to fold into this call's
-    // match via `_id: $nin` (the `portalPage` / `contentPage` the caller
-    // already resolved and will surface/count separately). Threaded through
-    // to `startWithPageListMatch` so `find` stays behind the exact same
-    // match the caller's `Page.countDocuments(startWithPageListMatch(...))`
-    // uses for `total`.
-    const excludeIds: Types.ObjectId[] | undefined = option.excludeIds;
-
-    if (!option) {
-      option = { sort: 'updatedAt', desc: -1, offset: 0, limit: 50 };
-    }
+  pageSchema.statics.findListByStartWith = function (
+    path: string,
+    viewerOrUser: PageViewer | UserDocument,
+    option: ReadStartWithListOption | StartWithListOption,
+  ) {
     const opt = {
       sort: option.sort || 'updatedAt',
       desc: option.desc || -1,
@@ -1666,27 +1625,29 @@ export default (crowi: Crowi) => {
     const sortOpt = {};
     sortOpt[opt.sort] = opt.desc;
 
-    // FIXME: might be heavy
-    const query = startWithPageListMatch(path, userData._id, { includeDeletedPage, excludeIds });
-    debug('findListByStartWith query:', JSON.stringify({ path, opt, userData: userData._id }));
+    const excludeIds = option.excludeIds;
+    const query =
+      'readFilter' in viewerOrUser
+        ? readStartWithPageListMatch(path, viewerOrUser, { excludeIds })
+        : startWithPageListMatch(path, viewerOrUser._id, { includeDeletedPage: (option as StartWithListOption).includeDeletedPage || false, excludeIds });
+    debug('findListByStartWith query:', JSON.stringify({ path, opt }));
 
     const finder = Page.find(query);
     if (option.select) finder.select(option.select);
     return finder
-      .populate({ path: 'revision', select: PAGE_LIST_REVISION_SELECT, populate: { path: 'author', model: 'User' } })
       .sort(sortOpt)
       .skip(opt.offset)
       .limit(opt.limit)
       .exec()
+      .then((results) => populateCanonicalRevisions(crowi, results, { author: true, select: PAGE_LIST_REVISION_SELECT }))
       .then((results) => {
         debug('findListByStartWith results count:', results.length);
         return results;
       });
   };
 
-  pageSchema.statics.findChildrenByPath = async function (path, userData, option) {
-    path = addTrailingSlash(path);
-    return Page.findListByStartWith(path, userData, { limit: 0, ...option });
+  pageSchema.statics.findChildrenByPath = async function (path: string, viewer: PageViewer, option: ReadStartWithListOption = {}) {
+    return Page.findListByStartWith(addTrailingSlash(path), viewer, { limit: 0, ...option });
   };
 
   /**
@@ -1724,14 +1685,13 @@ export default (crowi: Crowi) => {
    */
   pageSchema.statics.findSubpagesByUserNamespace = async function (
     prefix: string,
-    viewerId: Types.ObjectId,
+    viewer: PageViewer,
     { limit, offset }: { limit: number; offset: number },
   ): Promise<{ rawPages: PageDocument[]; total: number }> {
     const pathRegex = new RegExp(`^${escapeRegExp(prefix)}`);
     const match = {
-      redirectTo: null,
       path: { $regex: pathRegex, $ne: prefix },
-      $and: [{ $or: visiblePageGrantOr(viewerId) }, { $or: visiblePageStatusOr(viewerId) }],
+      $and: [viewer.readFilter],
     };
 
     const [rawPages, total] = await Promise.all([
@@ -1798,16 +1758,16 @@ export default (crowi: Crowi) => {
    * docs saved at that node. `contentType` (only alongside `isPage`) is that
    * node's own page's kind, for the sidebar's artifact marker.
    */
-  pageSchema.statics.findChildSegments = async function (path, userData, depth = 1) {
+  pageSchema.statics.findChildSegments = async function (path: string, viewer: PageViewer, depth = 1, options?: ChildSegmentOptions) {
     const prefix = addTrailingSlash(path);
     const query = {
-      redirectTo: null,
       path: new RegExp(`^${escapeRegExp(prefix)}`),
-      $and: [{ $or: visiblePageGrantOr(userData._id) }, { $or: visiblePageStatusOr(userData._id) }],
+      $and: [viewer.readFilter],
     };
     // Raw `lastUpdateUser` id only — resolving it to a `PageUser` happens
     // once, below, over just the representative ids (see doc comment).
     const docs: Array<{
+      _id: Types.ObjectId;
       path: string;
       status?: string | null;
       updatedAt?: Date;
@@ -1826,6 +1786,11 @@ export default (crowi: Crowi) => {
       // exactly one doc with no deeper remainder per segment).
       selfMeta: SegmentMeta | null;
       selfContentType: PageContentType;
+      // Ids of the node's own leaf page and published portal, kept apart from
+      // the representative metadata so the caller's access to each is evaluated
+      // on that page and never on a descendant.
+      leafId: Types.ObjectId | null;
+      portalId: Types.ObjectId | null;
       // The most-recently-updated metadata among the portal doc and
       // descendants seen so far.
       maxOtherMeta: SegmentMeta | null;
@@ -1862,6 +1827,8 @@ export default (crowi: Crowi) => {
           count: 0,
           selfMeta: null,
           selfContentType: 'markdown',
+          leafId: null,
+          portalId: null,
           maxOtherMeta: null,
           children: [],
         };
@@ -1905,11 +1872,13 @@ export default (crowi: Crowi) => {
           // draft portal (creator-visible via the status filter above) is
           // not yet a real portal, so it must not flag the node.
           entry.hasPortal = doc.status !== STATUS_DRAFT;
+          entry.portalId = entry.hasPortal ? doc._id : null;
           considerOtherMeta(entry, meta);
         } else {
           entry.isPage = true;
           entry.selfMeta = meta;
           entry.selfContentType = doc.contentType ?? 'markdown';
+          entry.leafId = doc._id;
         }
       }
     }
@@ -1953,6 +1922,16 @@ export default (crowi: Crowi) => {
       }
     }
 
+    // One callback for the output nodes' own leaf and portal ids, not for the whole scanned subtree.
+    const accessIds = new Map<string, Types.ObjectId>();
+    for (const { entry } of representatives) {
+      if (entry.isPage && entry.leafId) accessIds.set(entry.leafId.toHexString(), entry.leafId);
+      if (entry.hasPortal && entry.portalId) accessIds.set(entry.portalId.toHexString(), entry.portalId);
+    }
+    const accessById =
+      options?.projectAccess && accessIds.size > 0 ? await options.projectAccess([...accessIds.values()]) : new Map<string, PageCallerAccess | null>();
+    const accessOf = (id: Types.ObjectId | null): PageCallerAccess | null => (id ? (accessById.get(id.toHexString()) ?? null) : null);
+
     return representatives.map(({ entry: e, meta }) => {
       const updaterDoc = meta?.lastUpdateUser ? userMap.get(toStringId(meta.lastUpdateUser)) : undefined;
       return {
@@ -1964,6 +1943,8 @@ export default (crowi: Crowi) => {
         count: e.count,
         lastUpdatedAt: toISOStringOrNull(meta?.updatedAt),
         updater: updaterDoc ? toPageUser(updaterDoc) : null,
+        pageAccess: e.isPage ? accessOf(e.leafId) : null,
+        portalAccess: e.hasPortal ? accessOf(e.portalId) : null,
       };
     });
   };
@@ -1989,111 +1970,69 @@ export default (crowi: Crowi) => {
   // reachable from the path-moving command services. The bodies stay where
   // they are so they keep their `crowi` capture.
   pageSchema.statics.invalidateLiveCollabDoc = (pageId: Types.ObjectId | string, reason?: InvalidateReason) => invalidateLiveCollabDoc(pageId, reason);
-  pageSchema.statics.purgeCollabLineage = (pageId: Types.ObjectId | string) => purgeCollabLineage(pageId);
+  pageSchema.statics.purgeCollabLineage = (pageId: Types.ObjectId | string, scope: CollabLineageOwner | CollabJournalCleanup) =>
+    purgeCollabLineage(pageId, scope);
 
-  pageSchema.statics.updatePageProperty = function (page, updateData, options?: { advanceEpoch?: boolean }) {
+  pageSchema.statics.updatePageProperty = async function (page, updateData, options?: { advanceEpoch?: boolean }) {
     // RFC-0017 Phase 1 §D1/§D10 — a lifecycle caller (rename / soft delete /
-    // revert) folds the `collabLifecycleVersion` epoch `$inc` into THIS SAME
-    // `updateOne` so the field write and the epoch advance land atomically:
-    // there is no window where `path`/`status` is durable but the epoch
-    // hasn't moved yet (or vice versa). Callers that don't pass
-    // `advanceEpoch` (grant changes, metadata edits, …) are unaffected.
-    const update = options?.advanceEpoch ? { $set: updateData, $inc: { collabLifecycleVersion: 1 } } : { $set: updateData };
-    return Page.updateOne({ _id: page._id }, update);
+    // revert) folds the epoch advance into THIS SAME `updateOne` so the field
+    // write and the epoch land atomically. RFC-0026: the advance is the base it
+    // read + 1 as a literal, pinned to that base, so a write that raced it
+    // matches nothing instead of being counted twice; and no write lands on a
+    // Page an authorization or history transition holds.
+    const filter: Record<string, unknown> = { _id: page._id, redirectTo: null, accessPolicyTransition: null, historyTransition: null };
+    const set: Record<string, unknown> = { ...updateData };
+    if (options?.advanceEpoch) {
+      const row = await Page.collection.findOne({ _id: page._id }, { projection: { collabLifecycleVersion: 1 }, readPreference: 'primary' });
+      if (row === null) return { matchedCount: 0, modifiedCount: 0 };
+      const hasEpoch = Object.hasOwn(row, 'collabLifecycleVersion') && row.collabLifecycleVersion !== null;
+      const base = hasEpoch ? Number(row.collabLifecycleVersion) : 0;
+      filter.collabLifecycleVersion = hasEpoch ? base : { $in: [null] };
+      set.collabLifecycleVersion = base + 1;
+    }
+    const written = await Page.updateOne(filter, { $set: set });
+    if (options?.advanceEpoch && written.matchedCount !== 1) throw new Error('Page is being moved by another operation.');
+    return written;
   };
 
   /**
-   * RFC-0021 §6.2 DC-10/DC-12 (Phase 2c-1) — delegates to `changePageVisibility`
-   * so `PUT /pages/grant` and `updatePage`'s body+grant branch both go
-   * through the same CAS-and-event command. `page` is left untouched until
-   * the CAS commits (DC-12: `updatePage`'s failure path fires body-driven
-   * side effects off the ORIGINAL `pageData`, which must still reflect the
-   * DB's grant when that happens — there is no early mutation to undo).
-   *
-   * Populates `revision`/`creator` on the committed after-document before
-   * returning it — `registerBacklinks` (`events/page.ts`, unconditional on
-   * every 'update') needs `data.revision`/`data.creator` populated to
-   * re-register backlinks, and a bare `findOneAndUpdate` result has
-   * neither field populated. A populate failure here must not fail an
-   * already-durable grant change (same "state change already committed,
-   * don't fail the command over it" posture as DC-1's materialize-failure
-   * handling) — it degrades to the unpopulated document, the same shape
-   * `Page.rename`'s own 'update' emit already tolerates.
-   *
-   * Throws on every non-`committed` outcome so both existing callers
-   * (which only ever used the resolved value, never a status) keep their
-   * try/catch contract: `not-found` maps to the exact string
-   * `hono/handlers/page.ts` already matches for its 404 branch;
-   * `contended`/`rejected` map to a distinct, retry-hinting message so
-   * that failure falls through to the handlers' generic 400.
-   * `changePageVisibility`'s plan always rebuilds `grantedUsers`, even for
-   * a same-grant call, so it never returns `noop`; that branch is
-   * unreachable defense-in-depth.
+   * Hands a command's terminal write to the commit gateway as an anonymous callback. Wrapping the arrow in a
+   * call keeps the write attributed to the static that owns it (`pushRevision`), which is the site the
+   * registry names; a named callback would become a site of its own.
    */
-  pageSchema.statics.updateGrant = async function (page, grant, userData, options) {
-    const outcome = await changePageVisibility(crowi, {
-      pageId: page._id,
-      toGrant: grant,
-      actor: userData._id,
-      source: options?.source,
-    });
+  const terminalWrite = (write: TerminalPageWrite): TerminalPageWrite => write;
+  /** The same attribution for a creation's insert and seed callbacks: their writes and reads belong to the static that hands them over. */
+  const ownedByStatic = <F>(callback: F): F => callback;
 
-    if (outcome.status === 'not-found') {
-      throw new Error('Page not found');
+  /**
+   * The one content-pointer writer. Every writer of `revision` — a user's direct push or update, a
+   * maintenance rewrite, the seed of a new Page — comes here with a context that says whose write it is and
+   * which snapshot of the Page it was derived from; a call without an issued context is refused in every mode.
+   * The write itself (staging, the base-pinned compare-and-set, the publish) belongs to the write service;
+   * this static owns the terminal `updateOne` and the effects of an accepted write that belong to every
+   * command: the outbox gate before the candidate exists, and the content sequence after the pointer moved.
+   */
+  pageSchema.statics.pushRevision = async function (context: PageContentWriteContext, newRevision: RevisionDocument, options: PushRevisionOptions = {}) {
+    const [writeService, protectedWrite] = await Promise.all([loadWriteService(), loadProtectedWrite()]);
+    if (!writeService.isIssuedPageContentWriteContext(context)) throw new PageWriteBoundaryError('profile-violation');
+    const evidence = protectedWrite.getProtectedPageWriteBaseEvidence(context.base);
+
+    // RFC-0020 §1 — a Page whose kind is settled never takes a Revision of the other kind; a Page with no
+    // pointer yet takes the first kind it is given.
+    if (
+      (context.kind === 'user' || context.kind === 'maintenance') &&
+      context.baseContentType !== null &&
+      (newRevision.contentType ?? 'markdown') !== context.baseContentType
+    ) {
+      throw new PageContentTypeConflictError(evidence.pageId);
     }
-    if (outcome.status !== 'committed') {
-      throw new Error('Page grant update was not committed — retry');
+    // RFC-0020 §1 — the last chokepoint before a Revision becomes durable: it must be a Revision of this Page, and
+    // an artifact body is accepted only with the handler's matching pre-write proof, never with a Yjs update or
+    // Markdown render output. Re-sending the same saved Revision stays the idempotent pointer write it already is.
+    if (newRevision.page == null || !newRevision.page.equals(evidence.pageId)) {
+      throw new ArtifactInternalError('pushRevision: the Revision is not a Revision of this Page');
     }
-
-    let responsePage = outcome.page;
-    try {
-      responsePage = await responsePage.populate([
-        { path: 'revision', model: 'Revision' },
-        { path: 'creator', model: 'User' },
-      ]);
-    } catch (err) {
-      debug('Page.updateGrant: failed to populate the committed document for page %s: %s', String(page._id), (err as Error)?.message ?? err);
-    }
-
-    page.grant = responsePage.grant;
-    page.grantedUsers = responsePage.grantedUsers;
-
-    debug('Page.updateGrant, saved grantedUsers.', responsePage.path);
-
-    return responsePage;
-  };
-
-  // Instance method でいいのでは
-  pageSchema.statics.pushToGrantedUsers = function (page, userData) {
-    if (!page.grantedUsers || !Array.isArray(page.grantedUsers)) {
-      page.grantedUsers = [];
-    }
-    page.grantedUsers.addToSet(userData);
-    return page.save();
-  };
-
-  pageSchema.statics.pushRevision = async function (pageData, newRevision, user, options = {}) {
-    const isCreate = pageData.revision === undefined;
-    if (isCreate) {
-      debug('pushRevision on Create');
-    }
-
-    // RFC-0020 §1 — the LAST chokepoint every content writer funnels through
-    // before a new Revision becomes durable, so no path (including a direct
-    // `pushRevision` call that bypasses `Page.updatePage`) can persist a
-    // mismatched or unproven Revision. The kind is the CURRENT Revision's
-    // (never the Page hint); a pointerless Page has no settled kind yet.
-    if (!newRevision.isNew || newRevision.page == null || !newRevision.page.equals(pageData._id)) {
-      throw new ArtifactInternalError('pushRevision: the Revision is not an unsaved Revision of this Page');
-    }
-    const rawPointer = getRawRevisionPointer(pageData);
-    const current = await resolveCurrentPageBodyKind(crowi, pageData, rawPointer);
-    const declaredContentType: PageContentType | undefined = newRevision.contentType ?? undefined;
-    if (rawPointer != null && declaredContentType !== undefined && declaredContentType !== current.contentType) {
-      throw new PageContentTypeConflictError(pageData._id);
-    }
-    const resolvedContentType: PageContentType = declaredContentType ?? current.contentType;
-    if (resolvedContentType === 'artifact') {
+    if ((newRevision.contentType ?? 'markdown') === 'artifact') {
       if (options.artifactPreWrite?.ok !== true || options.artifactPreWrite.body !== newRevision.body) {
         throw new ArtifactInternalError('pushRevision: an artifact body requires a matching pre-write success value');
       }
@@ -2104,74 +2043,107 @@ export default (crowi: Crowi) => {
       newRevision.rendererVersion = undefined;
       newRevision.meta = undefined;
     }
-    newRevision.contentType = resolvedContentType;
+    await assertOutboxAllowsContentSave(crowi, evidence.pageId, protectedWrite.getProtectedPageWritePendingHistoryEntry(context.base));
 
-    await newRevision.save();
+    const committed = await writeService.commitContentPointerWrite(crowi, {
+      context,
+      revision: newRevision,
+      command: options.command,
+      preserveTimestamps: options.preserveTimestamps,
+      write: terminalWrite((filter, update) => Page.updateOne(filter, update).exec()),
+    });
 
-    debug('Successfully saved new revision', String(newRevision._id));
-
-    pageData.revision = newRevision;
-    if (options.replaceCollabState) {
-      // This is the external (REST / API) edit path — it bypasses the
-      // collaborative editor. Per RFC-0003 §"Server-side direct Markdown
-      // edits", a direct body write MUST drop the persisted Y.Doc snapshot so
-      // the next `onLoadDocument` rebuilds a fresh doc from this revision
-      // instead of restoring the pre-edit `yjsState`. Re-pointing
-      // `currentRevision` makes that rebuild (`currentRevision ?? revision`)
-      // seed from the new body. The epoch advance is folded into the SAME
-      // read-modify-write as the pointer (RFC-0017 Phase 1 §D1); the
-      // independent `{ _id, currentRevision }` CAS in `executeSave` backstops
-      // its theoretical lost-update window.
-      pageData.currentRevision = newRevision;
-      pageData.yjsState = null;
-      pageData.yjsCheckpointAt = null;
-      pageData.collabLifecycleVersion = (pageData.collabLifecycleVersion ?? 0) + 1;
-    }
-    // RFC-0020 §1 — the list-view hint is co-written in the SAME
-    // `pageData.save()` below as the pointer, never a separate write.
-    pageData.contentType = resolvedContentType;
-    // preserveTimestamps (body-rewrite migrations): keep the page's existing
-    // lastUpdateUser / updatedAt so an `apply` neither bumps the page to the
-    // top of recently-updated lists nor rewrites "last updated by" to the
-    // migration bot. Skip the assignment entirely — a legacy page whose values
-    // are null/undefined is therefore never overwritten with `undefined`.
-    if (!options.preserveTimestamps) {
-      pageData.lastUpdateUser = user;
-      pageData.updatedAt = Date.now();
-    }
-
-    const data = await pageData.save();
-
-    if (!isCreate) {
-      debug('pushRevision on Update');
-    }
-
-    // RFC-0021 §D-1/§D-9 (Phase 2a) — the ONE call site for both routes
-    // 1/2/3 of the spec's 5 content writers (create and update alike;
-    // `isCreate` never gates this, see §D-9). Runs strictly AFTER the
-    // pointer write above commits — sequence assignment is a separate,
-    // resumable step, never folded into this save (§D-1). Never allowed to
-    // turn a successful content save into a failed one (§D-6): the outcome
-    // is logged at `debug` (pageId/revisionId/reason only, per the spec's
-    // operator-output contract) and recovery is left to
-    // `service/page-history/repair.ts` either way. No try/catch here on
-    // purpose: `allocateContentSequence` collapses every internal failure
-    // to `{ allocated: false, reason: 'contended' }` and never rejects, so
-    // a catch around it would be unreachable.
-    const outcome = await allocateContentSequence(crowi, pageData._id, newRevision._id);
+    // RFC-0021 §D-1/§D-9 — sequence assignment runs strictly after the pointer write was accepted and is a
+    // separate, resumable step: it never turns a successful content save into a failed one (it collapses every
+    // internal failure to `{ allocated: false }`), and recovery is left to `service/page-history/repair.ts`.
+    const outcome = await allocateContentSequence(crowi, evidence.pageId, newRevision._id);
     if (!outcome.allocated) {
-      debug('pushRevision: allocateContentSequence did not allocate for page %s revision %s: %s', pageData._id, newRevision._id, outcome.reason);
+      debug('pushRevision: allocateContentSequence did not allocate for page %s revision %s: %s', evidence.pageId, newRevision._id, outcome.reason);
     }
-
-    return data;
+    return committed;
   };
 
-  pageSchema.statics.createPage = async function (path: string, body, user, options) {
+  /**
+   * The Page an accepted write returns and announces, built from the row the attempt began from, the exact
+   * command set it sent and the Revision it saved — never from a read after the write. Fields the command did
+   * not write keep their base values; the populated `revision` is a copy of the saved candidate. Only the users
+   * the snapshot names are populated; nothing else is fetched.
+   */
+  async function buildCommittedPageSnapshot(
+    base: ProtectedWriteBaseEvidence,
+    commandSet: Readonly<Record<string, unknown>>,
+    revision: RevisionDocument,
+  ): Promise<PageDocument> {
     const Revision = crowi.model('Revision');
+    const protectedWrite = await loadProtectedWrite();
+    const projection = protectedWrite.getProtectedPageWriteResponseBase(base);
+    const row: Record<string, unknown> = {};
+    for (const [key, value] of Object.entries(projection)) row[key] = Array.isArray(value) ? [...value] : value;
+    for (const [key, value] of Object.entries(commandSet)) {
+      // A dotted key (a creation's receipt state) is a write to a private field no response carries.
+      if (key === 'revision' || key.includes('.')) continue;
+      row[key] = Array.isArray(value) ? [...value] : value;
+    }
+    row.revision = revision._id;
+    const snapshot = Page.hydrate(row) as PageDocument;
+    const copy = Revision.hydrate(revision.toObject({ depopulate: true })) as RevisionDocument;
+    copy.authorizationStage = undefined;
+    snapshot.revision = copy as unknown as Types.ObjectId;
+    snapshot.latestRevision = revision._id;
+    await Page.populate(snapshot, [
+      { path: 'creator', model: 'User' },
+      { path: 'lastUpdateUser', model: 'User' },
+    ]);
+    await copy.populate({ path: 'author', model: 'User' });
+    return snapshot;
+  }
+
+  pageSchema.statics.snapshotCommittedWrite = function (committed: CommittedContentPointerWrite) {
+    return buildCommittedPageSnapshot(committed.base, committed.commandSet, committed.revision);
+  };
+
+  /** Bounded lineage cleanup: only the PageYjsUpdate rows of the epoch the accepted write superseded, never later ones. */
+  function cleanupSupersededLineage(pageId: Types.ObjectId, previousEpoch: number): void {
+    const PageYjsUpdate = crowi.model('PageYjsUpdate');
+    crowi.trackSideEffect(
+      loadProtectedWrite().then((protectedWrite) =>
+        protectedWrite.runLineageCleanup({ kind: 'accepted' }, { kind: 'previous-epoch', pageId, epoch: previousEpoch }, async (scope) => {
+          if (scope.kind !== 'previous-epoch') return;
+          await PageYjsUpdate.deleteMany({
+            pageId: scope.pageId,
+            $or: [{ collabLifecycleVersion: { $lte: scope.epoch } }, { collabLifecycleVersion: { $exists: false } }],
+          }).exec();
+        }),
+      ),
+    );
+  }
+
+  /**
+   * Create a Page: path checks, the insert with its initial visibility already fixed (a Page is never inserted
+   * public and narrowed afterwards), and the seed Revision through the creation variant of `pushRevision`. A user
+   * creation is authorized on its scope before the insert and again at the seed; a system creation (a user's home
+   * Page, a redirect stub) names its trusted source. The create event, search and notifications run only after the
+   * seed was accepted, on the visibility the seed wrote.
+   */
+  pageSchema.statics.createPage = async function (path: string, body, user, options: CreatePageOptions) {
+    // The boot-time arms decide how the seed is written; an unloaded snapshot refuses before the Page is inserted.
+    getActivationSnapshot(crowi);
+    const writeService = await loadWriteService();
+    const creation = options?.creation;
+    if (!creation || (creation.kind !== 'user' && creation.kind !== 'system')) throw new PageWriteBoundaryError('profile-violation');
+    if (creation.kind === 'user' && !creation.actorId.equals(user?._id)) throw new PageWriteBoundaryError('profile-violation');
     const format = options.format || 'markdown';
     let grant = options.grant || GRANT_PUBLIC;
     const redirectTo = options.redirectTo || null;
     const allowNonExistentUserPage = options.allowNonExistentUserPage || false;
+    // F-1a: the initial ACL as the caller asked for it, before a portal path turns it public — a private intent is
+    // never normalized away first. A redirect stub's ACL comes from the move that leaves it, not from any input.
+    writeService.assertLegacyAuthorizationWritable(crowi, {
+      kind: 'initial-acl',
+      grant: redirectTo === null ? options.grant : undefined,
+      grantedUsers: [],
+      creatorId: user?._id ? String(user._id) : '',
+    });
 
     if (!allowNonExistentUserPage) {
       const isNonExistentUserPage = await Page.isNonExistentUserPage(path);
@@ -2190,211 +2162,289 @@ export default (crowi: Crowi) => {
       throw new Error('Cannot create new page to existed path');
     }
 
-    const newPage = await Page.create({
+    // The one terminal insert of this static, shared by both creation paths.
+    const insertPage = ownedByStatic((doc: Record<string, unknown>) => Page.create(doc) as unknown as Promise<PageDocument>);
+
+    // Under page-marker-producers a real Page is a hierarchy creation: staged, inserted at its internal path and
+    // published under the scope it was accepted in. A redirect stub keeps the marker-null seed below.
+    if (getActivationSnapshot(crowi).arms['page-marker-producers'] && redirectTo === null) {
+      const hierarchy = await loadHierarchyCreation();
+      let context: import('src/service/page-access/hierarchy-creation').HierarchyCreationContext;
+      if (creation.kind === 'user') {
+        context = { kind: 'user', actorId: creation.actorId, command: 'pages.create' };
+      } else if (creation.activation && user?._id && creation.activation.userId.equals(user._id)) {
+        context = { kind: 'system', command: 'user-home', activationId: creation.activation.activationId, userId: creation.activation.userId };
+      } else {
+        throw new PageWriteBoundaryError('profile-violation');
+      }
+      const creator: Types.ObjectId | null = user?._id ?? null;
+      const prepared = await hierarchy.prepareHierarchyCreation(crowi, {
+        context,
+        requestedPath: path,
+        bodyDigest: hierarchy.bodyDigestOf(body),
+        initial: { grant, grantedUsers: creator ? [creator] : [], status: STATUS_PUBLISHED, creator, contentType: options.contentType ?? 'markdown', format },
+        prepareSeed: (ids) =>
+          prepareCreationSeed(ids, {
+            path,
+            body,
+            user: user as UserDocument,
+            format,
+            editVia: options.editVia,
+            contentType: options.contentType,
+            artifactPreWrite: options.artifactPreWrite,
+          }),
+        insert: async (doc) => {
+          await insertPage(doc);
+        },
+      });
+      if (prepared.kind === 'denied') throw new Error('Page is not granted for the user'); // PAGE_GRANT_ERROR
+      if (prepared.kind === 'stage-failed') throw new writeService.PageWriteIndeterminateError();
+      const finished = await hierarchy.finishHierarchyCreation(crowi, { pageId: prepared.pageId, requester: { kind: 'internal' } });
+      if (finished.kind === 'created') return finished.page;
+      throw hierarchy.creationErrorOf(finished);
+    }
+
+    if (creation.kind === 'user' && (await writeService.authorizeCreateScope(crowi, path, creation.actorId)) !== 'allow') {
+      throw new Error('Page is not granted for the user'); // PAGE_GRANT_ERROR
+    }
+
+    const now = Date.now();
+    const grantedUsers: Types.ObjectId[] = user ? [user._id] : [];
+    const stub = options.redirectStub;
+    if (stub && (redirectTo === null || creation.kind !== 'system' || creation.source !== 'redirect-stub')) {
+      throw new PageWriteBoundaryError('profile-violation');
+    }
+    const newPage = await insertPage({
+      ...(stub ? { _id: stub.stubId, effectiveAccessPolicyId: stub.effectiveAccessPolicyId, authorizationPath: stub.authorizationPath } : {}),
       path,
       creator: user,
       lastUpdateUser: user,
-      createdAt: Date.now(),
-      updatedAt: Date.now(),
+      createdAt: now,
+      updatedAt: now,
       redirectTo: redirectTo,
       grant: grant,
       status: STATUS_PUBLISHED,
-      grantedUsers: user ? [user] : [],
+      grantedUsers,
     });
 
-    const newRevision = await Revision.prepareRevision(newPage, body, user, {
-      format,
-      editVia: options.editVia,
-      contentType: options.contentType,
-      artifactPreWrite: options.artifactPreWrite,
+    return seedNewPage(writeService, newPage, {
+      authority: creation,
+      user,
+      body,
+      prepare: { format, editVia: options.editVia, contentType: options.contentType, artifactPreWrite: options.artifactPreWrite },
+      identity: { status: STATUS_PUBLISHED, grant, grantedUsers, redirectTo },
+      event: 'create',
+    }).catch((err) => {
+      // Fixed text + ids only: the caught error may carry the author's input.
+      debug('Push Revision Error on create page', { pageId: String(newPage._id) });
+      throw err;
+    });
+  };
+
+  /**
+   * Seed a just-inserted Page with its first Revision and return the committed snapshot. The base is the
+   * inserted row read back; the seed is pinned to that row's identity, so it can only give this insert its body.
+   */
+  async function seedNewPage(
+    writeService: PageWriteService,
+    newPage: PageDocument,
+    input: {
+      authority: PageCreationAuthority;
+      user: UserDocument | null;
+      body: string;
+      prepare: { format?: string; editVia?: string; contentType?: PageContentType; artifactPreWrite?: ArtifactPreWriteAccepted };
+      identity: { status: string; grant: number; grantedUsers: readonly Types.ObjectId[]; redirectTo: string | null };
+      event: 'create' | null;
+    },
+  ): Promise<PageDocument> {
+    const Revision = crowi.model('Revision');
+    const protectedWrite = await loadProtectedWrite();
+    const begun = await protectedWrite.beginCreationPageWrite(crowi, {
+      pageId: newPage._id,
+      path: newPage.path,
+      creator: input.user?._id ?? null,
+      status: input.identity.status,
+      grant: input.identity.grant,
+      grantedUsers: input.identity.grantedUsers,
+      redirectTo: input.identity.redirectTo,
+      collabLifecycleVersion: newPage.collabLifecycleVersion ?? 0,
+    });
+    if (begun.kind !== 'ok') throw new protectedWrite.ProtectedPageWriteConflictError({ code: 'page-write-conflict' });
+    const newRevision = await Revision.prepareRevision(newPage, input.body, input.user as UserDocument, {
+      format: input.prepare.format,
+      editVia: input.prepare.editVia as PrepareRevisionOptions['editVia'],
+      contentType: input.prepare.contentType,
+      artifactPreWrite: input.prepare.artifactPreWrite,
+    });
+    const context = writeService.issueCreationPageContentWrite({
+      authority: input.authority,
+      actorId: input.user?._id ?? null,
+      path: newPage.path,
+      base: begun.base,
+      contentType: newRevision.contentType ?? 'markdown',
+    });
+    const committed = await Page.pushRevision(context, newRevision, { artifactPreWrite: input.prepare.artifactPreWrite });
+    const snapshot = await buildCommittedPageSnapshot(committed.base, committed.commandSet, committed.revision);
+    if (input.event === 'create') pageEvent.emit('create', snapshot, input.user);
+    return snapshot;
+  }
+
+  /**
+   * The seed of a hierarchy creation, authored before its Page exists: a detached snapshot of the Page id and the
+   * requested path (never the internal path, so relative links and history name the real place), under the fixed
+   * Revision id the creation's receipt records.
+   */
+  async function prepareCreationSeed(
+    ids: { pageId: Types.ObjectId; revisionId: Types.ObjectId },
+    input: {
+      path: string;
+      body: string;
+      user: UserDocument;
+      format: string;
+      editVia?: string;
+      contentType?: PageContentType;
+      artifactPreWrite?: ArtifactPreWriteAccepted;
+    },
+  ): Promise<RevisionDocument> {
+    const Revision = crowi.model('Revision');
+    const snapshot = { _id: ids.pageId, path: input.path, revision: undefined, contentType: undefined } as unknown as PrepareRevisionPage;
+    const seed = await Revision.prepareRevision(snapshot, input.body, input.user, {
+      format: input.format,
+      editVia: input.editVia as PrepareRevisionOptions['editVia'],
+      contentType: input.contentType,
+      artifactPreWrite: input.artifactPreWrite,
+    });
+    seed._id = ids.revisionId;
+    return seed;
+  }
+
+  /**
+   * RFC-0004 — create the caller's draft at `path`: a typed insert (status draft, public grant, the creator as
+   * the only listed user) and its seed. A seed that definitely did not land reports `not-applied`, and only then
+   * may the caller remove the empty draft; an outcome that could not be judged reports `indeterminate` and the
+   * Page is left alone.
+   */
+  pageSchema.statics.createDraftPage = async function (path: string, initialBody: string, user: UserDocument): Promise<CreateDraftPageResult> {
+    // The boot-time arms decide how the seed is written; an unloaded snapshot refuses before the Page is inserted.
+    const arms = getActivationSnapshot(crowi).arms;
+    const writeService = await loadWriteService();
+    // F-1a: a draft starts PUBLIC with only its creator listed, which the model authority reads as "inherit"; a frozen
+    // cutover still refuses it, before anything is staged or inserted.
+    writeService.assertLegacyAuthorizationWritable(crowi, {
+      kind: 'initial-acl',
+      grant: GRANT_PUBLIC,
+      grantedUsers: [String(user._id)],
+      creatorId: String(user._id),
+    });
+    const protectedWrite = await loadProtectedWrite();
+    // The one terminal insert of this static, shared by both creation paths.
+    const insertDraft = ownedByStatic((doc: Record<string, unknown>) => Page.create(doc) as unknown as Promise<PageDocument>);
+    if (arms['page-marker-producers']) {
+      const hierarchy = await loadHierarchyCreation();
+      const prepared = await hierarchy.prepareHierarchyCreation(crowi, {
+        context: { kind: 'user', actorId: user._id, command: 'drafts.create' },
+        requestedPath: path,
+        bodyDigest: hierarchy.bodyDigestOf(initialBody),
+        initial: { grant: GRANT_PUBLIC, grantedUsers: [user._id], status: STATUS_DRAFT, creator: user._id, contentType: 'markdown', format: 'markdown' },
+        prepareSeed: (ids) => prepareCreationSeed(ids, { path, body: initialBody, user, format: 'markdown', contentType: 'markdown' }),
+        insert: async (doc) => {
+          await insertDraft(doc);
+        },
+      });
+      if (prepared.kind === 'denied') throw new Error('Page is not granted for the user'); // PAGE_GRANT_ERROR
+      if (prepared.kind === 'stage-failed') throw new writeService.PageWriteIndeterminateError();
+      const finished = await hierarchy.finishHierarchyCreation(crowi, { pageId: prepared.pageId, requester: { kind: 'author', actorId: user._id } });
+      if (finished.kind === 'created') return { kind: 'created', page: finished.page };
+      const error = hierarchy.creationErrorOf(finished);
+      if (error instanceof hierarchy.CreationNotPublishedError) return { kind: 'not-published', pageId: error.pageId, reason: error.kind, code: error.code };
+      throw error;
+    }
+    if ((await writeService.authorizeCreateScope(crowi, path, user._id)) !== 'allow') {
+      throw new Error('Page is not granted for the user'); // PAGE_GRANT_ERROR
+    }
+    const now = Date.now();
+    const grantedUsers = [user._id];
+    const newPage = await insertDraft({
+      path,
+      creator: user._id,
+      lastUpdateUser: user._id,
+      createdAt: now,
+      updatedAt: now,
+      redirectTo: null,
+      grant: GRANT_PUBLIC,
+      status: STATUS_DRAFT,
+      grantedUsers,
     });
     try {
-      const revisionData = await Page.pushRevision(newPage, newRevision, user, { artifactPreWrite: options.artifactPreWrite });
-      pageEvent.emit('create', revisionData, user);
-      return revisionData;
+      const page = await seedNewPage(writeService, newPage, {
+        authority: writeService.userPageCreation(user._id),
+        user,
+        body: initialBody,
+        prepare: { format: 'markdown', contentType: 'markdown' },
+        identity: { status: STATUS_DRAFT, grant: GRANT_PUBLIC, grantedUsers, redirectTo: null },
+        event: null,
+      });
+      return { kind: 'created', page };
     } catch (err) {
-      // Fixed text + ids only: the caught error may carry the author's input.
-      debug('Push Revision Error on create page', { pageId: String(newPage._id), revisionId: String(newRevision._id) });
-      throw err;
+      if (err instanceof protectedWrite.ProtectedPageWriteInputError) throw err;
+      const indeterminate = err instanceof writeService.PageWriteIndeterminateError || err instanceof AuthorizationModelOperationalError;
+      const seeded = indeterminate ? true : await isSeeded(newPage._id).catch(() => true);
+      return { kind: 'seed-failed', pageId: newPage._id, seed: seeded ? 'indeterminate' : 'not-applied', error: err };
     }
   };
 
-  pageSchema.statics.updatePage = async function (pageData, body, user, options = {}) {
+  /** Whether the Page row carries a content pointer, read from the primary. */
+  async function isSeeded(pageId: Types.ObjectId): Promise<boolean> {
+    const row = await Page.collection.findOne({ _id: pageId }, { projection: { revision: 1 }, readPreference: 'primary' });
+    return row !== null && row.revision instanceof Types.ObjectId;
+  }
+
+  /**
+   * A body update of an existing Page, under the context its attempt began from (a user write opened by
+   * `withPageWriteAuthorization`, or a maintenance rewrite). It owns the collab lifecycle: the new pointer also
+   * becomes `currentRevision`, the persisted Y.Doc is dropped and the epoch advances to base + 1 in the same
+   * write. Once the write is accepted: the superseded lineage's queued Yjs rows are cleaned up (bounded to that
+   * epoch, and a failure never fails the edit), then the update event and the live-document invalidation fire
+   * with the committed snapshot. Visibility never changes here — `PUT /pages/grant` is the only way.
+   */
+  pageSchema.statics.updatePage = async function (context: PageContentWriteContext, body: string, user: UserDocument, options: UpdatePageOptions = {}) {
     const Revision = crowi.model('Revision');
     const Bookmark = crowi.model('Bookmark');
-    const PageYjsUpdate = crowi.model('PageYjsUpdate');
-    // Default to the page's CURRENT grant when the caller doesn't pass one, so a
-    // body-only update leaves visibility untouched. A previous `options.grant ||
-    // null` turned every grant-less call (e.g. `updatePage(page, body, user, {})`
-    // from `rewritePageBody` / migrations) into `null != pageData.grant` → true,
-    // which re-granted the page to `null` + `grantedUsers=[user]` — silently
-    // dropping a public page out of `grant: GRANT_PUBLIC` listings. `??` keeps an
-    // explicit grant change working while making "no grant option" mean "keep".
-    const grant = options.grant ?? pageData.grant;
-    // update existing page
-    // RFC-0020 §1 — `prepareRevision` resolves the current Revision's kind and
-    // rejects a mismatched declaration before the renderer runs; `pushRevision`
-    // re-confirms it right before the Revision becomes durable. An external
-    // write moves `currentRevision`, clears the Yjs checkpoint and advances the
-    // collab epoch only once both checks passed (`replaceCollabState`).
-    const newRevision = await Revision.prepareRevision(pageData, body, user, {
-      editVia: options.editVia,
-      contentType: options.contentType,
-      artifactPreWrite: options.artifactPreWrite,
-    });
+    const writeService = await loadWriteService();
+    if (!writeService.isIssuedPageContentWriteContext(context) || context.kind === 'creation' || context.kind === 'creation-publication')
+      throw new PageWriteBoundaryError('profile-violation');
+    if (!user?._id || (context.kind === 'user' && !context.actorId.equals(user._id))) throw new PageWriteBoundaryError('profile-violation');
 
-    await Page.pushRevision(pageData, newRevision, user, {
+    const page = context.page;
+    const newRevision = await Revision.prepareRevision(
+      { _id: page.pageId, path: page.path, revision: page.revision, contentType: context.contentType } as PrepareRevisionPage,
+      body,
+      user,
+      { editVia: options.editVia as PrepareRevisionOptions['editVia'], contentType: context.contentType, artifactPreWrite: options.artifactPreWrite },
+    );
+    const committed = await Page.pushRevision(context, newRevision, {
       preserveTimestamps: options.preserveTimestamps,
+      command: 'update-page',
       artifactPreWrite: options.artifactPreWrite,
-      replaceCollabState: true,
     });
 
-    // feature-editor-preview-reliability (High, G1) — an external body write
-    // abandons the persisted collab lineage (yjsState nulled above). The
-    // pending `PageYjsUpdate` append rows descend from that OLD lineage, so a
-    // fresh `onLoadDocument` materialisation would replay them on top of the
-    // new revision body and auto-merge stale content back in (contradicting
-    // the "external edit canonical, manual merge" design). Drop them here so
-    // the next materialisation replays nothing. Best-effort + fire-and-forget:
-    // a delete failure must never fail / delay the HTTP write, and the collab
-    // load path has its own time-gated purge as a backstop. `onLoadDocument`
-    // only re-applies rows that POSTDATE this new revision (genuine
-    // not-yet-folded edits), so clearing the pre-edit rows is safe.
-    void PageYjsUpdate.deleteMany({ pageId: pageData._id })
-      .exec()
-      .catch((err: unknown) => {
-        debug('updatePage: PageYjsUpdate.deleteMany failed for page %s: %s', String(pageData._id), (err as Error)?.message ?? err);
-      });
-    const bookmarkCount = await Bookmark.countByPageId(pageData._id);
-
-    // The 4th arg flags "a new revision was created" so events/page.ts can
-    // fan out an UPDATE notification only for body updates (not rename /
-    // metadata-only 'update' emits). updatePage always goes through
-    // pushRevision above, so this path is always a new revision.
-    if (grant != pageData.grant) {
-      try {
-        const data = await Page.updateGrant(pageData, grant, user, { source: options.editVia });
-        pageEvent.emit('update', data, user, bookmarkCount, true);
-        invalidateLiveCollabDoc(pageData._id);
-        return data;
-      } catch (err) {
-        // RFC-0021 §6.2 DC-12 — the body write above (`pushRevision`) is
-        // already durable by this point, so a grant-command failure
-        // (`contended`/`rejected`, surfaced by `Page.updateGrant` as a
-        // thrown `Error`) must not skip the body-driven side effects every
-        // OTHER updatePage path fires unconditionally (search reindex,
-        // backlinks, auto-watch, UPDATE notification, mention dispatch,
-        // live-collab invalidation). `pageData` still reflects the DB's
-        // grant here — `Page.updateGrant` never mutates it before its own
-        // CAS commits — so emitting off it, then rethrowing, keeps
-        // "the body saved" and "the grant didn't change" both true at
-        // once: the response is 400, but everything the durable body
-        // write is supposed to drive still ran.
-        pageEvent.emit('update', pageData, user, bookmarkCount, true);
-        invalidateLiveCollabDoc(pageData._id);
-        throw err;
-      }
-    }
-    pageEvent.emit('update', pageData, user, bookmarkCount, true);
-    // feature-editor-preview-reliability G1 — this external edit just nulled
-    // `yjsState` + bumped `currentRevision` (above). If a collab session is
-    // live on this page in THIS process, the live Y.Doc is now stale: a
-    // force-reload broadcast alone is a no-op under `unloadImmediately`
-    // (the doc survives while ≥1 client stays connected), so we drive the
-    // in-process invalidator (broadcast + tombstone + drain) AFTER the write
-    // committed. Best-effort + fire-and-forget: it must never fail / delay
-    // the HTTP write, and out-of-process / multi-instance live docs are out
-    // of scope (RFC-0003 §5b — documented limitation).
-    invalidateLiveCollabDoc(pageData._id);
-    return pageData;
-  };
-
-  pageSchema.statics.deletePage = async function (pageData, user) {
-    const Share = crowi.model('Share');
-    const newPath = Page.getDeletedPageName(pageData.path);
-    const isNonExistentUserPage = await Page.isNonExistentUserPage(pageData.path);
-    if (Page.isDeletableName(pageData.path) || isNonExistentUserPage) {
-      // RFC-0017 Phase 1 §D1/§D9/AC-21 — the epoch `$inc` rides the SAME
-      // `updateOne` as the STATUS_DELETED write. The `throw` above (non-
-      // deletable) never reaches this line, so a validation failure never
-      // advances the epoch.
-      await Page.updatePageProperty(pageData, { status: STATUS_DELETED, lastUpdateUser: user }, { advanceEpoch: true });
-      pageData.status = STATUS_DELETED;
-
-      // AC-23/AC-24 — emit + collab-lineage purge run IMMEDIATELY after the
-      // status write is durable, so a throw in a later step (Share cleanup,
-      // the `/trash/` rename below) can never suppress the reload prompt or
-      // leave stale yjsState/PageYjsUpdate rows behind. The epoch already
-      // advanced above regardless of either outcome.
-      invalidateLiveCollabDoc(pageData._id, 'page-deleted');
-      await purgeCollabLineage(pageData._id);
-
-      await Share.deleteByPageId(pageData._id);
-
-      // ページ名が /trash/ 以下に存在する場合、おかしなことになる
-      // が、 /trash 以下にページが有るのは、個別に作っていたケースのみ。
-      // 一応しばらく前から uncreatable pages になっているのでこれでいいことにする
-      debug('Deleted the page, and rename it', pageData.path, newPath);
-      // §D7/AC-25 — internal `/trash/` rename: the user-facing event is
-      // `page-deleted` (already emitted above), so this rename's OWN prompt
-      // is suppressed (`mode: 'skip'`) to avoid a spurious second
-      // `page-renamed` broadcast. The epoch still advances (monotonic,
-      // harmless) because `Page.rename`'s epoch `$inc` is unconditional.
-      return Page.rename(pageData, newPath, user, { createRedirectPage: true, invalidation: { mode: 'skip', reason: 'internal-repair' } });
-    }
-    throw new Error('Page is not deletable.');
-  };
-
-  pageSchema.statics.revertDeletedPage = async function (pageData, user) {
-    const newPath = Page.getRevertDeletedPageName(pageData.path);
-
-    const isNonExistentUserPage = await Page.isNonExistentUserPage(newPath);
-    if (isNonExistentUserPage) {
-      throw new Error('Cannot revert non existent user page.');
-    }
-
-    // 削除時、元ページの path には必ず redirectTo 付きで、ページが作成される。
-    // そのため、そいつは削除してOK
-    // が、redirectTo ではないページが存在している場合それは何かがおかしい。(データ補正が必要)
-    const originPageData = await Page.findPageByPath(newPath);
-    if (originPageData.redirectTo !== pageData.path) {
-      throw new Error('The new page of to revert is exists and the redirect path of the page is not the deleted page.');
-    }
-
-    // §D9/AC-28 — the redirect-origin stub cleanup is internal repair, not a
-    // user-facing hard delete: skip its own `page-deleted` prompt.
-    await Page.completelyDeletePage(originPageData, user, {
-      invalidation: { mode: 'skip', reason: 'revert-deleted' },
-      deletion: { mode: 'redirect_stub_cleanup', actor: user?._id ?? null },
-    });
-    // §D1 — status flip epoch-advances (same `updateOne`). This is the
-    // correctness-load-bearing advance: once it lands, the pre-delete
-    // yjsState/PageYjsUpdate lineage is stamped with a stale epoch and can
-    // never be replayed by a future onLoadDocument (AC-29).
-    await Page.updatePageProperty(pageData, { status: STATUS_PUBLISHED, lastUpdateUser: user }, { advanceEpoch: true });
-    pageData.status = STATUS_PUBLISHED;
-
-    debug('Revert deleted the page, and rename again it', pageData, newPath);
-    // Internal restoration rename — skip its own prompt (§D7); epoch still
-    // advances unconditionally.
-    await Page.rename(pageData, newPath, user, { invalidation: { mode: 'skip', reason: 'revert-deleted' } });
-    pageData.path = newPath;
-
-    // §D9 — idempotent re-purge AFTER both epoch-advancing writes landed.
-    // NOT load-bearing for correctness (the epoch advance above already
-    // makes the pre-delete lineage non-replayable) — this only reclaims
-    // storage / bounds how long deleted-era content is readable from the
-    // append log, including any row appended mid-drain before the
-    // `deletePage`-time purge ran (AC-29).
-    await purgeCollabLineage(pageData._id);
-    return pageData;
+    cleanupSupersededLineage(page.pageId, committed.previousEpoch);
+    const bookmarkCount = await Bookmark.countByPageId(page.pageId);
+    const snapshot = await buildCommittedPageSnapshot(committed.base, committed.commandSet, committed.revision);
+    // The 4th arg flags "a new revision was created" so events/page.ts fans out an UPDATE notification only for
+    // body updates (not rename / metadata-only 'update' emits).
+    pageEvent.emit('update', snapshot, user, bookmarkCount, true);
+    // feature-editor-preview-reliability G1 — the persisted Y.Doc was just dropped and `currentRevision` moved, so a
+    // live collab session on this Page in this process is stale. Best-effort and after the write committed.
+    invalidateLiveCollabDoc(page.pageId);
+    return snapshot;
   };
 
   /**
    * This is danger.
    */
   pageSchema.statics.completelyDeletePage = async function (pageData, user, options) {
-    // Delete Bookmarks, Attachments, Revisions, Pages and emit delete
+    // Delete the Page first, then everything that belongs to it.
     const Bookmark = crowi.model('Bookmark');
     const Attachment = crowi.model('Attachment');
     const Comment = crowi.model('Comment');
@@ -2408,20 +2458,15 @@ export default (crowi: Crowi) => {
 
     debug('Completely delete', pageData.path);
 
-    await Bookmark.removeBookmarksByPageId(pageId);
-    await Attachment.removeAttachmentsByPageId(pageId);
-    await Comment.removeCommentsByPageId(pageId);
-
     // RFC-0021 §5.1/§5.6, DC-5 — same aggregation discipline as
-    // `removePage` (see `attemptCleanupStep`/`throwIfCleanupIncomplete`),
-    // applied to this method's own outer steps. `removePageById` (below) can
-    // throw a `PageCleanupIncompleteError` even though the Page row IS
-    // gone (its own inner cleanup partially failed) — that must not skip
-    // THIS method's redirect-origin / Activity cleanup or the `delete`
-    // event, so it is folded in below rather than left to propagate. Any
-    // OTHER exception here means the Page row itself is not gone (the
-    // failure happened before `deletePageWithMode`'s own `Page.deleteOne`) — that
-    // still propagates immediately, and none of the steps below run.
+    // `removePage` (see `attemptCleanupStep`/`throwIfCleanupIncomplete`).
+    // `removePageById` can throw a `PageCleanupIncompleteError` even though
+    // the Page row IS gone (its own inner cleanup partially failed) — that
+    // must not skip THIS method's steps or the `delete` event, so it is
+    // folded in below rather than left to propagate. Any OTHER exception
+    // means the Page row itself is not gone — that propagates immediately,
+    // and none of the steps below run: a Page that is still there keeps
+    // every bookmark, attachment and comment it had (RFC-0026 D-4).
     const failures: CleanupFailures = { steps: [], causes: [] };
 
     try {
@@ -2440,6 +2485,9 @@ export default (crowi: Crowi) => {
       failures.causes.push(err);
     }
 
+    await attemptCleanupStep(failures, 'bookmarks', () => Bookmark.removeBookmarksByPageId(pageId));
+    await attemptCleanupStep(failures, 'attachments', () => Attachment.removeAttachmentsByPageId(pageId));
+    await attemptCleanupStep(failures, 'comments', () => Comment.removeCommentsByPageId(pageId));
     await attemptCleanupStep(failures, 'redirect-origin', () =>
       Page.removeRedirectOriginPageByPath(pageData.path, { mode: 'redirect_stub_cleanup', actor: user?._id ?? null }),
     );
@@ -2518,11 +2566,9 @@ export default (crowi: Crowi) => {
   pageSchema.statics.rename = async function (pageData, newPagePath, user, options: RenameOptions) {
     const Revision = crowi.model('Revision');
     const path = pageData.path;
-    const createRedirectPage = options.createRedirectPage || false;
     const preserveUpdatedAt = options.preserveUpdatedAt || false;
     // §D7 — default `emit`: the typed user-facing / per-descendant rename
-    // contract. Internal repair callers (soft-delete's `/trash/` rename,
-    // `revertDeletedPage`'s restoration rename, user-page activation) pass
+    // contract. Internal repair callers (user-page activation) pass
     // `mode: 'skip'` explicitly at their call sites.
     const invalidation: PageLifecycleInvalidation = options.invalidation ?? { mode: 'emit', reason: 'page-renamed' };
 
@@ -2534,11 +2580,11 @@ export default (crowi: Crowi) => {
     await Page.updatePageProperty(pageData, updateData, { advanceEpoch: true });
 
     // §D7/§6.1/AC-30 — emit immediately after the durable path write (and
-    // BEFORE the `createRedirectPage` early return below), NOT after the
-    // revision-path rewrite. `Revision.updateRevisionListByPath` and the
-    // redirect-page creation are both best-effort follow-ups relative to
-    // the path write that already made the rename durable and advanced the
-    // epoch; if either throws, the reload prompt must still have fired —
+    // BEFORE the follow-ups below), NOT after the
+    // revision-path rewrite. `Revision.updateRevisionListByPath` is a
+    // best-effort follow-up relative to the path write that already made
+    // the rename durable and advanced the epoch; if it throws, the reload
+    // prompt must still have fired —
     // wiring the emit any later would silently swallow it on that throw.
     emitInvalidationIfRequested(pageData._id, invalidation);
 
@@ -2554,14 +2600,6 @@ export default (crowi: Crowi) => {
     const data = await Revision.updateRevisionListByPath(path, { path: newPagePath });
     pageData.path = newPagePath;
 
-    if (createRedirectPage) {
-      const body = 'redirect ' + newPagePath;
-      return Page.createPage(path, body, user, {
-        redirectTo: newPagePath,
-        allowNonExistentUserPage: true,
-        contentType: 'markdown',
-      });
-    }
     pageEvent.emit('update', pageData, user); // update as renamed page
     return data;
   };
@@ -2620,69 +2658,6 @@ export default (crowi: Crowi) => {
     return [error, errors];
   };
 
-  pageSchema.statics.renameTree = async function (pathMap, user, options) {
-    const { createRedirectPage = false, preserveUpdatedAt = true } = options;
-    // Bound the fan-out: each rename emits a page `update` event that triggers
-    // re-indexing / backlink / notification recomputation, so an unbounded
-    // `Promise.all` over a large subtree would fire a reindex storm at the
-    // search backend and Mongo. A small pool keeps the load steady while still
-    // being far faster than fully sequential.
-    await mapWithConcurrency(Object.values(pathMap), RENAME_TREE_CONCURRENCY, async (newPath) => {
-      if (await Page.exists({ path: newPath })) {
-        const newPage = await Page.findPageByPath(newPath);
-        if (newPage.isUnlinkable(user)) {
-          await newPage.unlink(user);
-        } else {
-          throw new Error(`Failed to create this page (${newPage.path}). It already exists.`);
-        }
-      }
-    });
-    // RFC-0017 Phase 1 §D8/AC-31 — allSettled-style reporting. `mapWithConcurrency`'s
-    // worker loop has no cancellation (see its doc comment above): when one
-    // item's `fn` throws, ONLY that worker's `Promise.all` leg rejects — the
-    // OTHER in-flight workers keep pulling and completing later items
-    // regardless, mutating the shared `results` array. Letting a per-item
-    // failure propagate as a throw would therefore reject the overall call
-    // while orphaning whatever those other workers finish afterward: real
-    // renames that already landed (epoch advanced + `page-renamed` emitted
-    // by `Page.rename`, §D7/AC-32) but would never be reported to the
-    // caller. Catching per-item instead means every item always resolves
-    // (nothing reaches `Promise.all` as a rejection), so nothing started
-    // before OR after a sibling's failure is lost from the report.
-    const outcomes = await mapWithConcurrency(
-      Object.entries(pathMap),
-      RENAME_TREE_CONCURRENCY,
-      async ([oldPath, newPath]): Promise<{ ok: true; page: PageDocument } | { ok: false; oldPath: string; error: string }> => {
-        try {
-          const renameOptions: RenameOptions = {
-            createRedirectPage: !isPortalPath(newPath) && createRedirectPage,
-            preserveUpdatedAt,
-          };
-          const oldPage = await Page.findPageByPath(oldPath);
-          // Per-page `Page.rename` epoch-advances + emits `page-renamed` for
-          // ITS OWN documentName (default `mode: 'emit'`, §D7/AC-32) — a
-          // subtree rename therefore invalidates every moved descendant's
-          // live editor individually, not just the root.
-          await Page.rename(oldPage, newPath, user, renameOptions);
-          return { ok: true, page: oldPage };
-        } catch (err) {
-          return { ok: false, oldPath, error: `Failed to update page (${oldPath}).` };
-        }
-      },
-    );
-
-    const successes: PageDocument[] = [];
-    const failures: { oldPath: string; error: string }[] = [];
-    for (const outcome of outcomes) {
-      if (outcome.ok) {
-        successes.push(outcome.page);
-      } else {
-        failures.push({ oldPath: outcome.oldPath, error: outcome.error });
-      }
-    }
-    return { successes, failures };
-  };
-
   pageSchema.statics.allPageCount = function () {
     const query: any = { redirectTo: null, grant: GRANT_PUBLIC };
     return Page.countDocuments(query); // TODO: option にする
@@ -2718,6 +2693,7 @@ export default (crowi: Crowi) => {
   // actually changes via createPage / updatePage. See migrate-backlink task.
 
   const Page = model<PageDocument, PageModel>('Page', pageSchema);
+  registerRawPageModel(crowi, Page);
 
   // 静的プロパティをスキーマではなくモデルに直接割り当て
   Page.GRANT_PUBLIC = GRANT_PUBLIC;
@@ -2731,3 +2707,113 @@ export default (crowi: Crowi) => {
 
   return Page;
 };
+
+declare const rawPageRowBrand: unique symbol;
+/**
+ * A Page row exactly as BSON stores it — never hydrated, so property presence
+ * (absent vs `null` vs a schema default) survives. Only `readRawPageRowForAuthorization`
+ * returns one, and only the authorization evaluator's evidence loader consumes it.
+ */
+export type RawPageRow = Readonly<Record<string, unknown>> & { readonly [rawPageRowBrand]: true };
+
+/**
+ * The sanctioned raw reader for authorization evidence: a native `findOne` pinned to the
+ * primary, with no Mongoose hydration in between. Reading a Page through a document
+ * and reconstructing presence afterwards would lose the very distinction this exists for.
+ * A driver failure surfaces as the redacted operational error and is never retried on a secondary.
+ */
+export async function readRawPageRowForAuthorization(crowi: Crowi, pageId: Types.ObjectId): Promise<RawPageRow | null> {
+  const row = await guarded('page', () => crowi.model('Page').collection.findOne({ _id: pageId }, { readPreference: 'primary' }));
+  return (row ?? null) as RawPageRow | null;
+}
+
+/**
+ * Create the Page collection and every expected index, then verify them on the primary. Called only
+ * from the access-policy bootstrap boot step. Verification is presence-based: an index outside this list
+ * (an old `liker_1`, say) is tolerated and never dropped, while a missing or option-mismatched expected
+ * index stops boot.
+ */
+export async function ensurePageIndexes(_crowi: Crowi): Promise<void> {
+  // The Model Mongoose registered, not `crowi.model('Page')`: that is the boundary view, which refuses the
+  // collection and index builds once a model-authority boot has closed it, and this step runs after that.
+  await ensureCollectionAndIndexes('page', model<PageDocument, PageModel>('Page'), [
+    { key: { path: 1 }, unique: true },
+    { key: { redirectTo: 1 } },
+    { key: { status: 1 } },
+    { key: { grant: 1 } },
+    { key: { creator: 1 } },
+    { key: { lastUpdateUser: 1 } },
+    { key: { creator: 1, status: 1, createdAt: -1 } },
+    { key: { effectiveAccessPolicyId: 1, status: 1 } },
+    { key: { authorizationPath: 1, status: 1 } },
+    { key: { 'accessPolicyTransition.operationId': 1, _id: 1 }, partialFilterExpression: { 'accessPolicyTransition.operationId': { $exists: true } } },
+    ...CREATION_RECEIPT_INDEXES,
+  ]);
+}
+
+/**
+ * A Page as new code may hold it: data fields and pure predicates only. There is no `save`, no
+ * `updateOne`, no `$set` — the four authorization fields in particular cannot be written through it.
+ */
+export type PageDocumentReadView = Readonly<
+  Pick<
+    PageDocument,
+    | '_id'
+    | 'path'
+    | 'redirectTo'
+    | 'status'
+    | 'grant'
+    | 'grantedUsers'
+    | 'creator'
+    | 'lastUpdateUser'
+    | 'revision'
+    | 'currentRevision'
+    | 'commentCount'
+    | 'createdAt'
+    | 'updatedAt'
+    | 'contentType'
+    | 'collabLifecycleVersion'
+    | 'historyTransition'
+    | 'effectiveAccessPolicyId'
+    | 'accessGeneration'
+    | 'authorizationPath'
+    | 'accessPolicyTransition'
+    | 'isPublished'
+    | 'isDeleted'
+    | 'isDeprecated'
+    | 'isDraft'
+    | 'isPublic'
+    | 'isPortal'
+    | 'isWIP'
+    | 'isRedirectOriginPage'
+    | 'isGrantedFor'
+  >
+>;
+
+/**
+ * The read-only statics of the Page model for new code: lookups that return read views, with no generic
+ * `find` / `updateOne` / `create`, no raw collection handle and no arbitrary-object `updatePageProperty`.
+ * The existing `crowi.model('Page')` type is unchanged.
+ */
+export interface PageModelReadView {
+  readonly GRANT_PUBLIC: number;
+  readonly GRANT_RESTRICTED: number;
+  readonly GRANT_SPECIFIED: number;
+  readonly GRANT_OWNER: number;
+  findPageById(id: Types.ObjectId | string): Promise<PageDocumentReadView>;
+  findPageByIdAndGrantedUser(
+    id: Types.ObjectId | string,
+    userData: UserDocument | null | undefined,
+    readOptions?: DirectPageReadOptions,
+  ): Promise<PageDocumentReadView>;
+  findPage(
+    path: string,
+    userData: UserDocument | null | undefined,
+    revisionId?: Types.ObjectId | string,
+    ignoreNotFound?: boolean,
+    readOptions?: DirectPageReadOptions,
+  ): Promise<PageDocumentReadView | null>;
+  findPageByPath(path: string): Promise<PageDocumentReadView>;
+  normalizePath(path: string): string;
+  getUserPagePath(user: UserDocument): string;
+}

@@ -17,9 +17,11 @@ import type { OpenAPIHono } from '@hono/zod-openapi';
 
 import { resolveArtifactPolicySnapshot } from 'src/artifact/policy';
 import type Crowi from 'src/crowi';
+import { readRequestAuthority } from 'src/service/page-authorization-evaluator';
 import { isHtmlSanitizationEnabled, isLinkCardEnabled } from 'src/util/admin-config';
 
 import type { CrowiHonoBindings } from '../app';
+import { isSearchAvailable } from './search';
 
 // Named refs into DYNAMIC_CAPABILITIES (`@crowi/api-contract`) so the tags
 // below are never re-typed as bare string literals in the handler. Positional
@@ -30,8 +32,11 @@ const [CAPABILITY_SEARCH, CAPABILITY_COLLAB, CAPABILITY_COLLAB_REDIS, CAPABILITY
 /**
  * Build the coarse capability list advertised at `GET /app/info`. Static
  * always-on subsystems plus cheap, in-memory dynamic probes:
- *   - `search` when a search driver is active (`getSearcher() !== null`);
- *     otherwise `GET /search` returns 503 and the CLI can pre-empt it.
+ *   - `search` exactly when `GET /search` would run a query: a driver is
+ *     registered and declares `supportsAuthorizationFilter`
+ *     (`isSearchAvailable`, the handler's own gate). Otherwise the search
+ *     route answers 503 and the CLI can pre-empt it. Reads the registered
+ *     driver object only — no authorization is resolved, nothing queried.
  *   - `collab` always (Hocuspocus is library-attached unconditionally);
  *     `collab:redis` additionally when `REDIS_URL` is set so multi-instance
  *     pub/sub is wired up.
@@ -49,7 +54,7 @@ const [CAPABILITY_SEARCH, CAPABILITY_COLLAB, CAPABILITY_COLLAB_REDIS, CAPABILITY
  */
 const buildCapabilities = (crowi: Crowi): Capability[] => {
   const capabilities: Capability[] = [...STATIC_CAPABILITIES];
-  if (crowi.getSearcher() != null) {
+  if (isSearchAvailable(crowi.getSearcher())) {
     capabilities.push(CAPABILITY_SEARCH);
   }
   capabilities.push(CAPABILITY_COLLAB);
@@ -118,6 +123,7 @@ export const registerAppRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app:
         canSelfRegister,
         rendererStylesheets,
         artifactDelivery,
+        authorityMode: readRequestAuthority(crowi).mode,
         htmlSanitizationEnabled: isHtmlSanitizationEnabled(crowi),
       } satisfies AppInfoResponse,
       200,

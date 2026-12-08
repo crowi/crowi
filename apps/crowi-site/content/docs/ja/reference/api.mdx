@@ -28,17 +28,137 @@ Crowi の HTTP API のドキュメントは、稼働中のサーバ自身が配�
 | `bookmarks:read` | ブックマークの読み取り | はい |
 | `bookmarks:write` | ブックマークの追加・削除 | はい |
 | `attachments:read` | 添付ファイルの一覧と取得 | はい |
-| `attachments:write` | 添付ファイルのアップロードと削除 | はい |
+| `attachments:write` | 添付ファイルのアップロード (アップロード URL の発行を含む) と削除 | はい |
 | `notifications:read` | 通知の読み取り | はい |
 | `notifications:write` | 通知の既読化と購読の変更 | はい |
 | `profile:read` | 自分と他ユーザーのプロフィールの読み取り | はい |
 | `profile:write` | 自分のプロフィールの更新 | はい |
+| `page-access:propose` | ページの権限の変更案の保存 (承認は Web)。アンブレラに含まれない | はい |
+| `roles:read` | Role と所属の読み取り (管理者のトークン)。アンブレラに含まれない | はい |
+| `roles:propose` | Role と所属の変更案の保存 (承認は Web)。アンブレラに含まれない | はい |
 | `admin:read` | 管理 API の読み取り | いいえ (予約) |
 | `admin:write` | 管理 API の書き込み | いいえ (予約) |
 
-`admin:read` / `admin:write` は予約済みで、トークンには発行できません。管理 API はブラウザのセッションからのみ使えます。したがって個人アクセストークンに付けられるのは残りの 14 個です。
+`admin:read` / `admin:write` は予約済みで、トークンには発行できません。管理 API はブラウザのセッションからのみ使えます。したがって個人アクセストークンに付けられるのは残りの 17 個です。
 
 トークンの発行手順は [アカウントとセキュリティ](../guide/account-security) を参照してください。
+
+## 呼び出し元の権限 (`access`)
+
+ページを読む応答は、そのページで **今回のリクエストの資格情報** で何ができるかを一緒に返します。返す場所は次のとおりです。
+
+| 読み取り | フィールド |
+| --- | --- |
+| `GET /api/pages` | `page.access` |
+| `GET /api/pages/list` | `pages[].access`、`portalPage.access`、`contentPage.access` |
+| `GET /api/pages/children` | `children[].pageAccess` (その位置のページ)、`children[].portalAccess` (その位置のポータル) |
+| `GET /api/search` | `data[].page.access` |
+
+```json
+{
+  "authorityMode": "model",
+  "accountLevel": "manage",
+  "effectiveLevel": "read",
+  "operations": {
+    "readContent": true,
+    "addComment": false,
+    "editContent": false,
+    "revertRevision": false,
+    "writeAttachments": false,
+    "changePolicy": false
+  }
+}
+```
+
+上の例は、ページを管理できるアカウントが `pages:read` だけのトークンで読んだ場合です。
+
+- `accountLevel` — アカウント自身のレベルです。Role・個人の設定・everyone・リンクを開いて得たアクセスを合わせたもので、トークンのスコープはまだ掛けていません。
+- `effectiveLevel` — `accountLevel` 以下で、このトークンのスコープで使える最も高いレベルです。read は `pages:read`、comment は `comments:write`、edit と manage は `pages:write` で判定します。
+- `operations` — このトークンで試せる操作です。レベルだけでは決まりません (下の表)。たとえば `comments:write` を持たないトークンでは、edit のアカウントでも `addComment` は `false` です。
+
+| 操作 | 必要なレベル | 必要なスコープ | そのほかの条件 |
+| --- | --- | --- | --- |
+| `readContent` | read | `pages:read` | — |
+| `addComment` | comment | `comments:write` | — |
+| `editContent` | edit | `pages:write` | ゴミ箱のページでは不可 |
+| `revertRevision` | edit | `pages:write` | ゴミ箱のページでは不可 |
+| `writeAttachments` | edit | `attachments:write` | — |
+| `changePolicy` | manage | `pages:write` | ブラウザのセッションのみ。トップページ `/` では不可 |
+
+`true` は、いまのアクセスの条件を満たしているという案内です。入力の検証や、ほかの人の同時の変更で実行が失敗することはあります。操作の可否は、実行したときの応答で判断してください。
+
+`null` は「評価できなかった」を表し、許可とも拒否とも扱いません。次の場合に `null` になります。
+
+- ページの権限がまだ有効になっていないサーバ (従来の公開範囲で判定している間)
+- 子一覧で、その位置にページやポータルが無い (配下のページから推定したフォルダ) とき
+- リダイレクト (リネームで残った転送用のページ) のとき
+- 読み取りの最中に権限が変わったなど、その場で確かめられなかったとき
+
+`null` でも、ページの本文・一覧・件数・検索結果・子一覧はそのまま返ります。
+
+変更や作成の応答、ブックマーク・最近見たページ・プロフィールの一覧のページには `access` が付かないことがあります。古いサーバも付けません。無いときは「不明」として扱ってください。
+
+### 権限の要約と確認
+
+`GET /api/pages/{pageId}/access/summary` と `GET /api/pages/{pageId}/access/check` (自分自身) も同じ意味で `accountLevel` / `effectiveLevel` / `operations` を返します。`effectiveLevel` は今回の資格情報で使えるレベルで、アカウント自身のレベルは `accountLevel` です。`canManage` はアカウントがページを管理できるかどうかで、トークンのスコープでは狭まりません。`pages:read` だけのトークンでも、管理者向けの情報 (policy の詳細や影響を受けるページ) はそのまま読めます。policy を変更できるかは `operations.changePolicy` を見てください。
+
+`check` の `evaluation` は、自分を確かめたときは `caller-credential`、ほかのユーザーを確かめたときは `target-account` です。ほかのユーザーのときは、そのアカウント自身の評価を返し、`operations` は `null` です。
+
+### 自分のロールと権限 (`GET /api/access/me`)
+
+自分の所属 Role、Wiki 全体の既定での権限、自分か自分の Role を principal に持つ policy の起点ページを、一度に取得します。スコープは `pages:read` だけ (`pages:write` と `read` / `write` も含意)で、管理者や `profile:read` / `roles:read` は要りません。クエリは `after` (前のページの `next`) と `limit` (1〜200、既定 100) だけで、ほかのキー (`userId` など) は `400` です。
+
+```json
+{
+  "authorityMode": "model",
+  "roles": [{ "id": "...", "name": "Editors" }],
+  "implicitRoles": [{ "id": "...", "name": "everyone" }],
+  "root": { "scope": "root", "bindings": [], "accountLevel": "manage", "effectiveLevel": "read", "operations": { "createPage": false } },
+  "policies": [
+    {
+      "policyId": "...",
+      "anchor": { "pageId": "...", "path": "/team/spec" },
+      "bindings": [{ "principalType": "role", "principalId": "...", "bindingLevel": "manage" }],
+      "accountLevel": "read",
+      "effectiveLevel": "read",
+      "operations": { "readContent": true, "addComment": false, "editContent": false, "revertRevision": false, "writeAttachments": false, "changePolicy": false }
+    }
+  ],
+  "next": null
+}
+```
+
+- `bindings[].bindingLevel` は policy に保存された level です。自分への直接の指定があれば、none を含めて Role の指定より優先されるので、`accountLevel` とは一致しないことがあります。`accountLevel` / `effectiveLevel` / `operations` の意味は上の `access` と同じです。
+- `policies` は読めるページだけです。policy を継承する全ページの一覧ではなく、読めないページの数・ID・パスは返りません。管理者にも同じ境界が適用されます。
+- `root` は Wiki 全体の既定のことで、ページ `/` ではありません。`createPage` は root の下にページを作れるための必要条件で、成功を保証しません。root の level が none のことも正常な値です。
+- `next` が `null` でなければ、`after` に渡して次のページを読みます。ページ送りの途中で変更があれば、最初から読み直せます。
+- `409 POLICY_MODEL_REQUIRED` (ページの権限が有効でないサーバ)、`409 POLICY_REVISION_STALE` (読む間に権限が変わり続けた。再試行)、`503 AUTHORIZATION_UNAVAILABLE` (評価できない状態。部分的な結果は返しません)。応答は `Cache-Control: private, no-store` です。
+
+`GET /api/me/roles` は、有効な資格情報だけで読めます (スコープは不要)。`GET /api/auth/me` は従来のユーザー情報に、サーバが今回認証した資格情報 `credential: { kind: "web" | "pat" | "oauth", scopes: [...] }` を加えます。`scopes` はそのリクエストで有効な集合を並べ替えただけで、アンブレラの展開や保存済みの値との合成はしません。古いサーバは `credential` を返しません。
+
+### 書き込みが拒否されたとき
+
+`PUT /api/pages` (更新) と `POST /api/pages/revert-to-revision` (版の復元) は、拒否の理由を2種類の `403` で区別します。
+
+トークンに `pages:write` スコープが無いときは、対象のページを調べる前に `INSUFFICIENT_SCOPE` を返します。スコープを足してトークンを発行し直してください。
+
+```json
+{ "error": { "code": "INSUFFICIENT_SCOPE", "message": "...", "details": { "requiredScope": "pages:write" } } }
+```
+
+ページを読めるのに編集権限 (`edit`) が無いときは、`PAGE_NOT_GRANTED` に必要なレベルが付きます。スコープを足しても解決しません。ページ上の権限が必要です。`requiredLevel` は必要条件で、Role を変えれば必ず成功するという意味ではありません。
+
+```json
+{ "error": { "code": "PAGE_NOT_GRANTED", "message": "Page is not granted for the user", "details": { "requiredLevel": "edit" } } }
+```
+
+そのページを読めない場合、ページが無い場合、他の人の下書き・ゴミ箱のページなど存在を伏せる対象は、これまでどおり `404 PAGE_NOT_FOUND` で `details` はありません。権限の判定を従来の仕組みで行っている間も、理由は付かず `404` のままです。版の復元で編集権限が無いときは、指定した版が存在するかどうかに関わらず同じ `403` を返します。
+
+ページの作成 (`POST /api/pages`) と下書きの作成 (`POST /api/pages/drafts`) は拒否の理由を返しません。既存の応答 (作成は `400 PAGE_EXISTS`、下書きは `400 invalid_path`) のままです。作成できるかどうかは、ページの `access` で確認してください。
+
+### 更新するときの手順
+
+この機能と `/api/access/me` を含む版へ上げるときは、api のプロセスをすべて止めてから、同じ版をすべてに入れて起動してください。データの移行はありません。古い版と新しい版が同時に動いていると、応答によって `access` の有無や要約の `effectiveLevel` の意味が変わります。
 
 ## MCP ツール
 
@@ -48,10 +168,13 @@ Crowi の HTTP API のドキュメントは、稼働中のサーバ自身が配�
 | --- | --- | --- |
 | `crowi_search_pages` | 全文検索 | `pages:read` |
 | `crowi_get_page` | パスや id でページ本文を読む | `pages:read` |
+| `crowi_get_wiki_guidelines` | この wiki のページ整理方針を読む。ページを作る・移動する前に、置き場所と名前を決める助けにする | `pages:read` |
 | `crowi_list_pages` | パス配下 / ユーザー別のページ一覧 | `pages:read` |
 | `crowi_list_child_pages` | 子ページの一覧 | `pages:read` |
 | `crowi_get_page_history` | ページのリビジョン一覧 | `pages:read` |
 | `crowi_get_revision` | 特定のリビジョンの本文を読む | `pages:read` |
+| `crowi_get_toc` | markdown ページの見出し (anchorId・深さ・文字列) を一覧する | `pages:read` |
+| `crowi_get_section` | markdown ページの 1 つの節を anchorId で読む | `pages:read` |
 | `crowi_get_backlinks` | そのページへのリンク元一覧 | `pages:read` |
 | `crowi_autocomplete_pages` | ページパスの補完候補 | `pages:read` |
 | `crowi_create_page` | ページを作成 (省略可能な `content_type`: `markdown` または `artifact`) | `pages:write` |
@@ -60,6 +183,50 @@ Crowi の HTTP API のドキュメントは、稼働中のサーバ自身が配�
 | `crowi_delete_page` | ゴミ箱へ削除 (または完全削除) | `pages:write` |
 | `crowi_revert_page` | ゴミ箱のページを復元 | `pages:write` |
 | `crowi_revert_to_revision` | 過去のリビジョンの内容に戻す | `pages:write` |
+| `crowi_get_page_access` | ページの権限の要約を読む | `pages:read` |
+| `crowi_get_page_access_policy` | ページ自身の policy を読む | `pages:read` |
+| `crowi_get_page_access_affected` | policy の変更で影響を受けるページを読む (管理できる人のみ) | `pages:read` |
+| `crowi_check_page_access` | ユーザーの有効なアクセスレベルを読む | `pages:read` (他のユーザーは `roles:read`) |
+| `crowi_list_roles` | Role の一覧 | `roles:read` |
+| `crowi_get_role` | Role を 1 件読む | `roles:read` |
+| `crowi_get_role_usage` | Role を使っている policy の一覧 | `roles:read` |
+| `crowi_list_role_members` | Role のメンバーの一覧 | `roles:read` |
+| `crowi_get_user_roles` | ユーザーが属する Role を読む | `roles:read` |
+| `crowi_get_my_roles` | 自分が属する Role を読む | 不要 (有効なトークンだけ) |
+| `crowi_whoami` | サインイン中のユーザーと、今回のトークンの種類・スコープを読む | 不要 (有効なトークンだけ) |
+| `crowi_get_my_access` | 自分の Role・Wiki 全体の既定での権限・読める policy の起点ページを読む (`after` / `limit`) | `pages:read` |
+| `crowi_preview_access_change` | 変更案を保存せずに変更の内容と影響を確認する | `pages:read` と `page-access:propose`、または `roles:read` と `roles:propose` |
+| `crowi_propose_access_change` | 変更案を保存する (承認は人が Web で行う) | 同上 |
+| `crowi_get_access_change_plan` | 変更案の状態を読む | 同上 |
+| `crowi_apply_access_change_plan` | 変更案の実行を要求する (承認はしない) | 同上 |
+| `crowi_preview_policy_restore` | 完了したページの権限の変更を元に戻す変更を、保存せずに確認する | `pages:read` と `page-access:propose` |
+| `crowi_propose_policy_restore` | 完了したページの権限の変更を元に戻す変更案を保存する (承認は人が Web で行う) | `pages:read` と `page-access:propose` |
+| `crowi_begin_attachment_upload` | 添付ファイル用の一時アップロード URL を発行する | `attachments:write` |
+
+### 添付ファイルのアップロード URL
+
+`crowi_begin_attachment_upload` は次の 2 つの route を使います。手順は [AI ツールから使う (MCP)](../guide/mcp#添付ファイルを追加する) にあります。
+
+- `POST /api/pages/{pageId}/attachment-uploads` — 本文 `{ filename, size_bytes, mime_type? }` を受け取り、`{ upload_url, method, headers, expires_at, max_bytes, instructions }` を返します。通常の認証と `attachments:write`、そのページの編集権限 (`edit`) が要ります。何も保存しません。
+- `PUT /api/attachment-uploads/{token}` — `upload_url` そのものです。本文はファイルの生のバイト列で、`Authorization` は見ません (URL が資格です)。`Content-Length` は必須で `size_bytes` と一致しなければならず、`Content-Type` は無視されます。成功すると 201 で `{ attachment, url, markdown }` を返します。URL は 10 分で失効し、使い捨てではありません。ユーザーあたり 1 分に 20 回までです。
+
+PUT のエラーは次のとおりです (`{ error: { code, message } }`。429 だけは `{ error: 'rate_limited', message, details }`)。
+
+| status | `error.code` | 意味 |
+| --- | --- | --- |
+| 400 | `INVALID_PAGE_ID` | ページ id が不正 |
+| 400 | `EMPTY_BODY` | `Content-Length: 0` |
+| 400 | `SIZE_MISMATCH` | `Content-Length` か受け取ったバイト数が `size_bytes` と違う (multipart で包んだ、改行が落ちた、途中で切れたなど) |
+| 401 | `UPLOAD_URL_INVALID` | URL が期限切れか改ざんされている、または発行したユーザーがもういない |
+| 403 | `UPLOAD_FORBIDDEN` | 発行したユーザーが有効な状態ではなくなった |
+| 404 | `PAGE_NOT_FOUND` | ページが無いか、発行したユーザーがそのページを編集できなくなった |
+| 411 | `CONTENT_LENGTH_REQUIRED` | `Content-Length` が無い (chunked) |
+| 413 | `FILE_TOO_LARGE` | 大きさの上限を超えた |
+| 415 | `DISALLOWED_MIME` | 送れない種類のファイル |
+| 429 | `rate_limited` | 回数の上限に達した (`Retry-After` 付き) |
+| 500 | `UPLOAD_FAILED` | 保存に失敗した |
+
+発行の route は、ページ id の不正 (400 `INVALID_PAGE_ID`)・編集できないページ (読めるだけのページを含む。404 `PAGE_NOT_FOUND`)・`size_bytes` の上限超過 (413 `FILE_TOO_LARGE`)・送れない種類 (415 `DISALLOWED_MIME`) のほか、本番で `CLIENT_URL` が設定されていないときに 503 `PUBLIC_ORIGIN_UNSET` を返します。
 
 ## 関連ページ
 

@@ -5,6 +5,9 @@ import Crowi from 'src/crowi';
 import { RENDERER_PIPELINE_VERSION } from 'src/renderer/version';
 import { type ArtifactPreWriteAccepted, getRawRevisionPointer, PageContentTypeConflictError, resolveCurrentPageBodyKind } from 'src/service/page-body-write';
 import { applyRevisionAstBudget } from 'src/util/revision-size-guard';
+import type { RevisionAuthorizationStage } from 'src/service/page-access/protected-page-write';
+import { requireRevisionReaderSnapshot, revisionReachabilityClause } from 'src/service/page-access/revision-reachability';
+import type { PageVersionEvidence } from 'src/service/page-authorization-evaluator';
 import { actorFromUser } from 'src/util/ts-rest-helpers';
 import { PageDocument } from './page';
 // import Debug from 'debug'
@@ -157,7 +160,17 @@ export interface RevisionDocument extends Document {
    * on disk; the response serializer normalizes missing to `'markdown'`.
    */
   contentType?: PageContentType;
+  /**
+   * RFC-0026 — present only on a Revision a protected writer saved before its Page pointer was accepted. Absent
+   * means committed (or written before staging existed). A staged row is reachable only while it is the canonical
+   * pointer of the Page its stage names; publishing removes the field. A `null` or a malformed stage is never read
+   * as absent: it stays unreachable until a sweep or an operator judges it.
+   */
+  authorizationStage?: RevisionAuthorizationStage | null;
 }
+
+/** The Page fields `prepareRevision` reads: the id it stamps, the path it copies, and the pointer that settles the kind. */
+export type PrepareRevisionPage = Pick<PageDocument, '_id' | 'path' | 'revision' | 'contentType'>;
 
 /**
  * Options accepted by `Revision.prepareRevision`. RFC-0003 Phase 5
@@ -197,12 +210,10 @@ export interface PrepareRevisionOptions {
 
 export interface RevisionModel extends Model<RevisionDocument> {
   findLatestRevision(path: string, cb: (err: Error | null, data: RevisionDocument | null) => void): void;
-  findRevision(id: Types.ObjectId): Promise<RevisionDocument | null>;
-  findRevisions(ids): Promise<RevisionDocument[]>;
-  findRevisionIdList(path): Promise<RevisionDocument[]>;
-  findRevisionList(path, options): Promise<RevisionDocument[]>;
+  findRevisionIdList(evidence: Readonly<PageVersionEvidence>): Promise<RevisionDocument[]>;
+  findRevisionList(evidence: Readonly<PageVersionEvidence>): Promise<RevisionDocument[]>;
   updateRevisionListByPath(path, updateData): Promise<RevisionDocument>;
-  prepareRevision(pageData: PageDocument, body: string, user: { _id: Types.ObjectId }, options?: PrepareRevisionOptions): Promise<RevisionDocument>;
+  prepareRevision(pageData: PrepareRevisionPage, body: string, user: { _id: Types.ObjectId }, options?: PrepareRevisionOptions): Promise<RevisionDocument>;
   removeRevisionsByPageId(pageId: Types.ObjectId): Promise<{ deletedCount: number }>;
   updatePath(pathName): void;
   findAuthorsByPage(page): Promise<RevisionDocument['author'][]>;
@@ -376,6 +387,18 @@ export default (crowi: Crowi) => {
       required: false,
       default: undefined,
     },
+    // RFC-0026 — the staging mark of a protected write. `default: undefined` keeps every committed row free of it.
+    authorizationStage: {
+      type: new Schema<RevisionAuthorizationStage>(
+        {
+          id: { type: Schema.Types.ObjectId, required: true },
+          pageId: { type: Schema.Types.ObjectId, required: true },
+          accessVectorDigest: { type: String, required: true },
+        },
+        { _id: false },
+      ),
+      default: undefined,
+    },
   });
 
   // DC-5: every `page`-keyed read sorts or scans by recency — the history
@@ -393,6 +416,9 @@ export default (crowi: Crowi) => {
   // stays: it still serves the unsequenced rows below the tracking boundary,
   // which have no sequence to sort by.
   revisionSchema.index({ page: 1, historySequence: -1, _id: -1 });
+  // RFC-0026 — the staged-Revision sweep walks staged rows per Page in id order. Partial and non-unique: only a
+  // staged row enters it, so committed history pays nothing for it.
+  revisionSchema.index({ 'authorizationStage.pageId': 1, _id: 1 }, { partialFilterExpression: { 'authorizationStage.pageId': { $exists: true } } });
 
   revisionSchema.statics.findLatestRevision = function (path, cb) {
     // mongoose 7 dropped Query#exec(callback); bridge the promise to the
@@ -406,27 +432,24 @@ export default (crowi: Crowi) => {
       );
   };
 
-  revisionSchema.statics.findRevision = function (id) {
-    return Revision.findById(id).populate('author').exec();
-  };
-
-  revisionSchema.statics.findRevisions = async function (ids) {
-    if (!Array.isArray(ids)) {
-      throw new Error('The argument was not Array.');
-    }
-
-    return Revision.find({ _id: { $in: ids } })
-      .sort({ createdAt: -1 })
-      .populate('author')
+  // R-C: a Page's Revision list is keyed by the immutable `page` id of the evidence it was authorized on, with
+  // reachability composed into the query itself, so a staged candidate that did not win is never listed.
+  revisionSchema.statics.findRevisionIdList = function (evidence: Readonly<PageVersionEvidence>) {
+    requireRevisionReaderSnapshot(crowi);
+    return Revision.find({ $and: [{ page: evidence.pageId }, revisionReachabilityClause(evidence)] })
+      .select('_id author createdAt')
+      .sort({ createdAt: -1, _id: -1 })
+      .read('primary')
       .exec();
   };
 
-  revisionSchema.statics.findRevisionIdList = function (path) {
-    return Revision.find({ path: path }).select('_id author createdAt').sort({ createdAt: -1 }).exec();
-  };
-
-  revisionSchema.statics.findRevisionList = function (path, options) {
-    return Revision.find({ path: path }).sort({ createdAt: -1 }).populate('author').exec();
+  revisionSchema.statics.findRevisionList = function (evidence: Readonly<PageVersionEvidence>) {
+    requireRevisionReaderSnapshot(crowi);
+    return Revision.find({ $and: [{ page: evidence.pageId }, revisionReachabilityClause(evidence)] })
+      .sort({ createdAt: -1, _id: -1 })
+      .read('primary')
+      .populate('author')
+      .exec();
   };
 
   revisionSchema.statics.updateRevisionListByPath = function (path, updateData) {

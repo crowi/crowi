@@ -2,8 +2,13 @@ import { Types } from 'mongoose';
 import { randomUUID } from 'node:crypto';
 import Crowi from 'src/crowi';
 import type { HistoryTrackingState, PendingHistoryEntry } from 'src/models/page';
+import { acquirePageWriteSite } from 'src/models/page-write-site';
 import { createLogger } from 'src/util/logger';
 import { drainPendingHistoryEntry, materializePendingEntry } from './materialize';
+
+// Both claims below (promoting an untracked Page to `ready`, and taking the next sequence on a `ready`
+// one) are the same site: they write the same three fields, each behind its own outbox-owner filter.
+const allocateWriter = acquirePageWriteSite('service/page-history/content-sequence.ts#allocateContentSequence');
 
 /**
  * RFC-0021 §5.4/§13.2a — the ONLY writer that assigns `Revision.historySequence`
@@ -270,7 +275,8 @@ export async function allocateContentSequence(
       // outcome — no separate `modifiedCount` bookkeeping needed.
       let claimedSequence: number | null = null;
       if (eligibleForPromotion) {
-        const result = await Page.findOneAndUpdate(
+        const result = await allocateWriter.findOneAndUpdate(
+          crowi,
           {
             _id: pageId,
             // Absent, partial and null `historyTracking` / `historySequence` all
@@ -294,14 +300,15 @@ export async function allocateContentSequence(
             },
           },
           { returnDocument: 'after' },
-        ).exec();
+        );
         if (result != null) {
           claimedSequence = 1;
         }
       } else {
         // Narrowed above for `eligibleForNext`; `page.historySequence` is a finite number here.
         const n = page.historySequence as number;
-        const result = await Page.findOneAndUpdate(
+        const result = await allocateWriter.findOneAndUpdate(
+          crowi,
           {
             _id: pageId,
             'historyTracking.state': 'ready',
@@ -322,7 +329,7 @@ export async function allocateContentSequence(
             },
           },
           { returnDocument: 'after' },
-        ).exec();
+        );
         if (result != null) {
           claimedSequence = n + 1;
         }

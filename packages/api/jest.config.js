@@ -29,7 +29,24 @@
 // `engines` moving to >= 25). Verify with the flag dropped before deleting:
 // the bug is probabilistic, roughly 0.5 crashes/day under continuous
 // parallel use here.
+//
+// `--max-old-space-size=8192` rides the same invocation for the same reason
+// (workers inherit it). The Page write / Revision read completeness gates
+// (`page-write-registry.test.ts`, `page-write-boundary.test.ts`) each build a
+// TypeScript program over every first-party source root with a live type
+// checker; that alone is ~4 GB of heap, against V8's default ~4.2 GB limit on
+// a 16 GB+ machine. On a fresh worker they pass with ~300 MB to spare; after
+// any earlier file on the same worker they die with "Jest worker ran out of
+// memory". The flag only lifts the ceiling — files that need little heap keep
+// using little.
 // ---------------------------------------------------------------------------
+
+const { ANALYSIS_TEST_FILES } = require('./src/test/analysis-test-files');
+
+// CI runs these in a job of their own, one fresh process each; see
+// `src/test/analysis-test-files.js`.
+const analysisIgnorePatterns =
+  process.env.CROWI_TEST_SKIP_ANALYSIS === '1' ? ANALYSIS_TEST_FILES.map((file) => `/${file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) : [];
 
 module.exports = {
   // All imported modules in your tests should be mocked automatically
@@ -160,7 +177,7 @@ module.exports = {
       // exception (it exercises the real boot path via the singleton), so
       // the lookbehind keeps it here. `*.unit.test.ts` files run in the
       // `unit` project below instead, which boots none of Crowi/Mongo/Hono.
-      testPathIgnorePatterns: ['(?<!crowi/index)\\.smoke\\.test\\.ts$', '\\.unit\\.test\\.ts$'],
+      testPathIgnorePatterns: ['(?<!crowi/index)\\.smoke\\.test\\.ts$', '\\.unit\\.test\\.ts$', ...analysisIgnorePatterns],
       moduleNameMapper: {
         '^src/(.*)': '<rootDir>/src/$1',
         '^client/(.*)': '<rootDir>/client/$1',
@@ -202,13 +219,28 @@ module.exports = {
             useESM: false,
           },
         ],
+        // The mongodb driver (>= 7.6) loads its default `os` adapter with a
+        // dynamic `import('os')`. Inside jest's vm context that throws
+        // `ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING_FLAG` (no
+        // `--experimental-vm-modules`, see the faker note above), the driver
+        // swallows the rejection into an empty client metadata document, and
+        // mongod refuses every handshake with "Missing required sub-document
+        // 'driver'". Down-compiling this one file turns the import into a
+        // `require('os')`.
+        '.+/mongodb/lib/runtime_adapters\\.js$': [
+          'ts-jest',
+          {
+            tsconfig: 'tsconfig.json',
+            useESM: false,
+          },
+        ],
       },
       // The leading `.*` in the lookahead alternatives is load-bearing under
       // pnpm: the real path is `node_modules/.pnpm/@faker-js+faker@<v>/
       // node_modules/@faker-js/faker/...`, so the `@faker-js/` segment sits
       // after the SECOND `node_modules/`, and a pattern anchored to the first
       // would still ignore the file.
-      transformIgnorePatterns: ['/node_modules/(?!(.*\\.mjs$|.*@scalar/.+|.*@faker-js/.+))'],
+      transformIgnorePatterns: ['/node_modules/(?!(.*\\.mjs$|.*@scalar/.+|.*@faker-js/.+|.*mongodb/lib/runtime_adapters\\.js$))'],
     },
     {
       displayName: 'unit',

@@ -10,21 +10,22 @@
  * easy to assert in unit tests without touching a real database.
  *
  * Design notes:
- *   - Grant filter mirrors `packages/api/src/models/page.ts`
- *     (`visiblePageGrantOr`): a non-public page (RESTRICTED / SPECIFIED /
- *     OWNER) is hidden unless the viewer created it (`creator`) or is
- *     listed in `grantedUsers`. Anonymous viewers see public pages only;
- *     admins see everything.
- *   - Status filter always drops drafts / deleted pages / redirects so a
- *     keyword search can never leak another user's draft. The search route
- *     has no per-viewer draft filter, so we exclude all drafts here rather
- *     than trying to admit the author's own (matching the ES driver's
- *     `shouldIndex`, which also drops every draft).
+ *   - Authorization picks exactly one branch from `SearchQuery.authorization`:
+ *     the legacy grant filter (mirrors `visiblePageGrantOr` in
+ *     `packages/api/src/models/page-visibility.ts`: a non-public page is
+ *     hidden unless the viewer created it or is listed in `grantedUsers`)
+ *     or the model filter (the page's effective policy is allowed, or its
+ *     exact `(pageId, policyId)` pair is claimed). The two are never OR-ed.
+ *     Anonymous viewers see public pages only. There is no admin exception.
+ *   - Only published / legacy-null status, non-redirect pages outside an
+ *     access transition are searchable, matching the API's search
+ *     hydration. The search route has no per-viewer draft filter, so every
+ *     draft is excluded (matching the ES driver's `shouldIndex`).
  *   - Type filter (portal / public / user) reproduces the legacy
  *     path-shape rules as `$regex` / prefix conditions.
  */
 
-import type { SearchPageType, SearchQueryViewer } from '@crowi/plugin-api';
+import type { SearchAuthorizationFilter, SearchPageType, SearchQueryViewer } from '@crowi/plugin-api';
 
 // Page grant constants — mirror `packages/api/src/models/page.ts`.
 // Hard-coded here because the plugin must not import from @crowi/api
@@ -37,8 +38,6 @@ export const GRANT_OWNER = 4;
 
 // Page status values — mirror `packages/api/src/models/page.ts`.
 export const STATUS_PUBLISHED = 'published';
-export const STATUS_DELETED = 'deleted';
-export const STATUS_DRAFT = 'draft';
 
 export const DEFAULT_LIMIT = 50;
 export const MAX_LIMIT = 200;
@@ -78,22 +77,13 @@ export function keywordRegex(q: string): RegExp | null {
 type MongoCondition = Record<string, unknown>;
 
 /**
- * `$or` clause restricting results to pages the viewer may read. Mirrors
- * `visiblePageGrantOr` but additionally honours the anonymous / admin
- * cases the search route distinguishes.
+ * Legacy `$or` clause restricting results to pages the viewer may read.
+ * Mirrors `visiblePageGrantOr`; a legacy-null grant is public.
  */
-export function grantFilter(viewer?: SearchQueryViewer): MongoCondition[] | null {
+export function grantFilter(viewer?: SearchQueryViewer): MongoCondition[] {
   if (!viewer) {
-    // Anonymous viewer: public pages only. (legacy-null grant is treated
-    // as public.)
     return [{ grant: null }, { grant: GRANT_PUBLIC }];
   }
-  if (viewer.isAdmin) {
-    // Admin sees everything; no grant constraint.
-    return null;
-  }
-  // Non-admin authenticated viewer: public OR pages they created OR pages
-  // explicitly shared with them.
   return [
     { grant: null },
     { grant: GRANT_PUBLIC },
@@ -104,6 +94,32 @@ export function grantFilter(viewer?: SearchQueryViewer): MongoCondition[] | null
     // if they are not listed in grantedUsers.
     { grant: { $ne: GRANT_PUBLIC }, creator: viewer.id },
   ];
+}
+
+/** Matches no document. */
+export const MATCH_NONE: MongoCondition = { _id: { $in: [] } };
+
+/**
+ * The single authorization condition for a query. Legacy authority (or no
+ * authorization at all) uses the legacy grant filter; model authority uses
+ * only the policy / claim sets, so a page without an effective policy never
+ * matches it. A claim matches its exact `(pageId, policyId)` pair only.
+ */
+export function authorizationFilter(viewer?: SearchQueryViewer, authorization?: SearchAuthorizationFilter): MongoCondition {
+  if (!viewer || !authorization || authorization.authority === 'legacy') {
+    return { $or: grantFilter(viewer) };
+  }
+  if (authorization.modelState !== 'ready') {
+    throw new Error('@crowi/plugin-search-mongo: model authorization is unavailable; refusing to search.');
+  }
+  const or: MongoCondition[] = [];
+  if (authorization.allowedPolicyIds.length > 0) {
+    or.push({ effectiveAccessPolicyId: { $in: authorization.allowedPolicyIds } });
+  }
+  for (const claim of authorization.allowedClaims) {
+    or.push({ _id: claim.pageId, effectiveAccessPolicyId: claim.policyId });
+  }
+  return or.length > 0 ? { $or: or } : MATCH_NONE;
 }
 
 /**
@@ -133,6 +149,7 @@ export interface BuildPageFilterParams {
   /** Keyword regex (case-insensitive substring). Null = no path match. */
   keyword: RegExp | null;
   viewer?: SearchQueryViewer;
+  authorization?: SearchAuthorizationFilter;
   type?: SearchPageType;
   pathPrefix?: string;
   /** When true, the filter constrains `path` to the keyword too. */
@@ -146,24 +163,21 @@ export interface BuildPageFilterParams {
  * `_id` separately).
  */
 export function buildPageFilter(params: BuildPageFilterParams): MongoCondition {
-  const { keyword, viewer, type, pathPrefix, matchPath } = params;
+  const { keyword, viewer, authorization, type, pathPrefix, matchPath } = params;
   const and: MongoCondition[] = [];
 
-  // Always exclude drafts, deleted pages and redirects. `$in: [null, '']`
-  // also matches documents where `redirectTo` is unset (Mongo treats a
-  // missing field as `null` for `$in`), so a redirect is anything with a
-  // non-empty target.
-  and.push({ status: { $nin: [STATUS_DRAFT, STATUS_DELETED] } });
-  and.push({ redirectTo: { $in: [null, ''] } });
+  // `null` also matches a missing field, so a legacy page without `status`,
+  // `redirectTo` or `accessPolicyTransition` stays searchable, while any
+  // non-null redirect (the empty string included) is excluded.
+  and.push({ status: { $in: [null, STATUS_PUBLISHED] } });
+  and.push({ redirectTo: null });
+  and.push({ accessPolicyTransition: null });
 
   if (matchPath && keyword) {
     and.push({ path: { $regex: keyword } });
   }
 
-  const grant = grantFilter(viewer);
-  if (grant) {
-    and.push({ $or: grant });
-  }
+  and.push(authorizationFilter(viewer, authorization));
 
   if (type) {
     and.push(typeFilter(type));

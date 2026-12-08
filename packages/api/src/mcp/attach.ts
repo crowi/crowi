@@ -2,12 +2,12 @@
  * RFC-0011 §7 — attach the built-in MCP server to the Hono app.
  *
  * `attachMcp(app, crowi)` registers `app.all('/mcp', …)` under
- * `createMcpAuth(crowi)` (feature-auth-cookie-fallback-scope) so the
- * request carries an authenticated user + `authScopes` from a PAT Bearer
- * ONLY — no cookie, no web-session Bearer, no `oauth_access` (RFC-0022
- * §6.2/§7; see `mcp/auth.ts`'s doc comment for why). Per-tool scope is NOT
- * enforced here: each tool dispatches to a scoped route that runs
- * `requireScope` itself (RFC-0011 §5.2), so a read-only token calling a
+ * `createMcpAuth(crowi)` (feature-auth-cookie-fallback-scope) so the request
+ * carries an authenticated user + `authScopes` from a PAT Bearer or an
+ * MCP-audience OAuth Bearer (no cookie, no web-session Bearer; see
+ * `mcp/auth.ts`'s doc comment for why). Per-tool
+ * scope is NOT enforced here: each tool dispatches to a scoped route that
+ * runs `requireScope` itself (RFC-0011 §5.2), so a read-only token calling a
  * write tool gets the route's 403 mapped to an MCP `isError` result.
  *
  * Unlike `collab/attach.ts` / `notifications/attach.ts` (which attach a
@@ -18,9 +18,14 @@
  * per-request** (`sessionIdGenerator: undefined`) — matches Crowi's
  * per-request JWT model and needs no sticky sessions for multi-instance
  * deployments (RFC-0011 §4). A fresh `McpServer` + transport per request
- * binds that request's identity (the forwarded bearer).
+ * binds that request's identity (handed to tools as a private dispatch context).
+ *
+ * No server-to-client listening stream is offered: `GET` / `HEAD` answer 405.
+ * A stateless server has nothing to push on it, and a held-open SSE response
+ * keeps accumulating memory for as long as the client stays connected.
  */
 
+import { scopeSatisfies } from '@crowi/api-contract';
 import { StreamableHTTPTransport } from '@hono/mcp';
 import type { OpenAPIHono } from '@hono/zod-openapi';
 import { HTTPException } from 'hono/http-exception';
@@ -28,6 +33,7 @@ import { HTTPException } from 'hono/http-exception';
 import type Crowi from 'src/crowi';
 import { createRateLimiter } from 'src/util/rate-limit';
 import { resolveRedisKeyspaceIfEnabled } from 'src/util/redis-keyspace';
+import { resolveWikiGuidelines } from 'src/util/wiki-guidelines';
 
 import type { CrowiHonoBindings } from '../hono/app';
 import { createMcpAuth } from './auth';
@@ -50,6 +56,7 @@ const RATE_WINDOW_MS = 60_000;
  */
 const JSONRPC_RATE_LIMITED = -32000;
 const JSONRPC_AUTH_REQUIRED = -32001;
+const JSONRPC_METHOD_NOT_ALLOWED = -32000;
 
 /** A bare JSON-RPC error envelope (`id: null` — pre-dispatch, no request id). */
 const jsonRpcError = (code: number, message: string) => ({ jsonrpc: '2.0' as const, error: { code, message }, id: null });
@@ -66,7 +73,7 @@ export const attachMcp = (app: OpenAPIHono<CrowiHonoBindings>, crowi: Crowi): vo
   });
 
   // Auth gate: a valid PAT is required to reach the endpoint at all
-  // (feature-auth-cookie-fallback-scope — PAT-only, see `mcp/auth.ts`).
+  // (see `mcp/auth.ts`).
   // Per-tool scope is enforced downstream.
   app.use('/mcp', createMcpAuth(crowi));
 
@@ -90,18 +97,21 @@ export const attachMcp = (app: OpenAPIHono<CrowiHonoBindings>, crowi: Crowi): vo
 
   // The MCP route itself: a fresh server + transport per request.
   app.all('/mcp', async (c) => {
-    const authorization = c.req.header('authorization');
-    if (!authorization) {
-      // `createMcpAuth` never accepts a cookie (feature-auth-cookie-fallback-scope
-      // — PAT-only, no cookie fallback at this boundary at all) and would
-      // have rejected a missing/malformed header already, so an
-      // authenticated request always has a forwardable PAT header here.
-      // This is a defensive type-narrowing guard, not a reachable branch.
+    // Hono routes HEAD through the GET handler, so the method seen here may be either.
+    if (c.req.method === 'GET' || c.req.method === 'HEAD') {
+      return c.json(jsonRpcError(JSONRPC_METHOD_NOT_ALLOWED, 'Method not allowed.'), 405, { Allow: 'POST, DELETE' });
+    }
+    const authContext = c.get('authContext');
+    if (authContext.kind === 'web') {
+      // `createMcpAuth` never resolves a web session; this only narrows the type.
       return c.json(jsonRpcError(JSONRPC_AUTH_REQUIRED, 'MCP requires a Bearer Authorization header.'), 401);
     }
 
-    const dispatch = makeDispatch(app, authorization, c.get('requestId'));
-    const server = buildMcpServer({ dispatch });
+    // Same gate as the `crowi_get_wiki_guidelines` tool's route (`pages:read`), so a narrower token never sees the text.
+    const authScopes = c.get('authScopes');
+    const dispatch = makeDispatch(app, { user: c.get('user'), authScopes, authContext }, c.get('requestId'));
+    const guidelines = authScopes && scopeSatisfies('pages:read', authScopes) ? resolveWikiGuidelines(crowi).guidelines : null;
+    const server = buildMcpServer({ dispatch, guidelines });
 
     const transport = new StreamableHTTPTransport({
       // Stateless: no session id, no long-lived session map.

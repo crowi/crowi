@@ -1,7 +1,7 @@
 'use client';
 
 import { type PageWithRevision, unwrapRenderedAst } from '@crowi/api-contract';
-import { safeDecodeFragment } from '@crowi/api-contract/html-sanitizer';
+import { isReservedChromeId, safeDecodeFragment } from '@crowi/api-contract/html-sanitizer';
 import { m } from '@paraglide/messages.js';
 import { AlertCircle, Check, Copy, Edit2, Link2, RefreshCw, X } from 'lucide-react';
 import Link from 'next/link';
@@ -15,15 +15,17 @@ import {
   mergeImageStyle,
   stripImageDisplayTransportProps,
 } from '@/components/editor/image-display';
-import { authorFigureClassTokens, LI_CLASSNAME, mergeListClassName, OL_CLASSNAME, UL_CLASSNAME } from '@/components/editor/list-classnames';
+import { authorFigureClassTokens, classNameTokens, LI_CLASSNAME, mergeListClassName, OL_CLASSNAME, UL_CLASSNAME } from '@/components/editor/list-classnames';
 import { type RenderMdastResult, renderMdastToReactResult } from '@/components/editor/render-mdast';
 import { Button } from '@/components/ui/button';
+import { findPageContentElementById, PageContentBoundary } from '@/components/page-view/page-content-boundary';
 import { extractAttachmentId, InlineAttachmentLink, InlineAttachmentProvider } from '@/components/page-view/inline-attachment-link';
 import { MarkdownTableFullscreen } from '@/components/page-view/markdown-table-fullscreen';
 import { MentionLink } from '@/components/page-view/mention-link';
 import { isDiagramPresentationReady, pickRendererPresentationAttrs, RendererPresentation } from '@/components/page-view/renderer-presentation';
 import { canonicalizeLegacyAttachmentUrl } from '@/lib/attachment-url';
 import { copyFailureMessage, useCopyFeedback } from '@/lib/use-copy-feedback';
+import { isScrollTargetKey, scrollToSectionWhenReady } from '@/lib/scroll-to-section';
 import { useHtmlSanitizationPolicy } from '@/lib/use-html-sanitization-policy';
 
 interface PageContentProps {
@@ -102,7 +104,10 @@ function HeadingAnchor({ id }: { id?: string }) {
       onClick={handleClick}
       aria-label={label}
       title={label}
-      className="absolute -left-7 top-1/2 -translate-y-1/2 inline-flex items-center justify-center h-6 w-6 rounded text-muted-foreground opacity-0 group-hover/heading:opacity-100 hover:text-foreground hover:bg-muted transition-opacity"
+      // From lg up it hangs in the left gutter the document boundary reserves
+      // (`globals.css`), since the boundary clips paint at its own edge;
+      // narrower screens have no gutter, so it follows the heading text.
+      className="ml-2 inline-flex h-6 w-6 items-center justify-center rounded align-middle text-muted-foreground opacity-0 transition-opacity hover:bg-muted hover:text-foreground focus-visible:opacity-100 group-hover/heading:opacity-100 lg:absolute lg:-left-6 lg:top-1/2 lg:ml-0 lg:-translate-y-1/2"
     >
       {copied ? (
         <Check className="h-4 w-4 text-emerald-600" aria-hidden="true" />
@@ -209,12 +214,23 @@ const HEADING_BASE = {
 type HeadingTag = keyof typeof HEADING_BASE;
 
 function makeHeading(Tag: HeadingTag) {
-  const Heading = ({ children, id, className, ...props }: ChildrenProps & { id?: string; className?: unknown }) => (
-    <Tag id={id} className={mergeListClassName(HEADING_BASE[Tag], className)} {...props}>
-      <HeadingAnchor id={id} />
-      {children}
-    </Tag>
-  );
+  const Heading = ({ children, id, className, ...props }: ChildrenProps & { id?: string; className?: unknown }) => {
+    // The GFM footnote label (`h2.sr-only#footnote-label`) stays a
+    // visually hidden reading reference: no heading styling, no copy link.
+    if (classNameTokens(className).includes('sr-only')) {
+      return (
+        <Tag id={id} className="sr-only" {...props}>
+          {children}
+        </Tag>
+      );
+    }
+    return (
+      <Tag id={id} className={mergeListClassName(HEADING_BASE[Tag], className)} {...props}>
+        {children}
+        <HeadingAnchor id={id} />
+      </Tag>
+    );
+  };
   Heading.displayName = `Heading(${Tag})`;
   return Heading;
 }
@@ -425,8 +441,9 @@ const components = {
   // ("changing an uncontrolled input to be controlled") when `checked`
   // is passed without `onChange` / `readOnly`; force a controlled,
   // non-interactive checkbox. Any other `<input>` passes through.
+  // The body policy only ever lets a disabled checkbox through.
   input: ({ type, checked, ...props }: { type?: string; checked?: unknown; [key: string]: unknown }) =>
-    type === 'checkbox' ? <input type="checkbox" checked={Boolean(checked)} readOnly {...props} /> : <input type={type} {...props} />,
+    type === 'checkbox' ? <input type="checkbox" checked={Boolean(checked)} readOnly {...props} /> : null,
   img: ({
     src,
     alt,
@@ -475,7 +492,7 @@ const components = {
       return (
         <RendererPresentation className={typeof className === 'string' ? className : undefined} presentationAttrs={pickRendererPresentationAttrs(rest)}>
           {/* biome-ignore lint/performance/noImgElement: rich-text rendered as plain markdown */}
-          <img src={srcString} alt={alt || ''} className="max-w-full h-auto" loading="lazy" width={width} height={height} />
+          <img src={srcString} alt={alt || ''} className="max-w-full h-auto" loading="lazy" referrerPolicy="no-referrer" width={width} height={height} />
         </RendererPresentation>
       );
     }
@@ -507,7 +524,7 @@ const components = {
     }
     return (
       // biome-ignore lint/performance/noImgElement: rich-text rendered as plain markdown
-      <img src={srcString} alt={alt || ''} className={imgClassName} loading="lazy" style={mergedStyle} {...restProps} />
+      <img src={srcString} alt={alt || ''} className={imgClassName} loading="lazy" style={mergedStyle} {...restProps} referrerPolicy="no-referrer" />
     );
   },
   // RFC-0015 image display attributes — synthesized standalone-image
@@ -615,12 +632,13 @@ export function PageContent({ page, onEdit }: PageContentProps) {
   // of the same page does not.
   const pathname = usePathname();
   const explicitRevisionId = useSearchParams()?.get('revision_id') ?? '';
-  const sanitization = useHtmlSanitizationPolicy(JSON.stringify([pathname, page._id, explicitRevisionId]));
+  const { snapshot: sanitization, status: sanitizationStatus } = useHtmlSanitizationPolicy(JSON.stringify([pathname, page._id, explicitRevisionId]));
 
   // URL hash is the single source of truth; `useSyncExternalStore`
   // re-renders on every `hashchange` (TOC click, anchor copy, browser
   // back/forward, or our synthetic dispatch from `clearTarget`).
   const targetHash = useSyncExternalStore(subscribeHash, getHashSnapshot, getHashServerSnapshot);
+  const boundaryRef = useRef<HTMLDivElement>(null);
 
   // Strip the hash without scrolling. `replaceState` skips the native
   // `hashchange` event, so we dispatch one ourselves to nudge
@@ -690,10 +708,26 @@ export function PageContent({ page, onEdit }: PageContentProps) {
     // streams. Only re-issue when the target *actually* moved.
     let lastTargetTop = Number.NaN;
 
+    // The hash names a body heading, looked up only inside this body (an
+    // application element sharing the id is never the target). An id in
+    // the reserved generated-id range never names one — the sanitizer
+    // drops those — so it is not looked up at all.
+    if (isReservedChromeId(targetHash)) return;
+    let aliasHandedOff = false;
+
     const tryScroll = () => {
       if (disposed) return false;
-      const target = document.getElementById(targetHash);
-      if (!target) return false;
+      const target = findPageContentElementById(targetHash, boundaryRef.current);
+      if (!target) {
+        // An application section alias (`#comments-heading`) with no body
+        // heading of that name: hand it to the registered-ref helper,
+        // which waits for the section to mount.
+        if (!aliasHandedOff && isScrollTargetKey(targetHash)) {
+          aliasHandedOff = true;
+          scrollToSectionWhenReady(targetHash);
+        }
+        return false;
+      }
       const top = Math.round(target.getBoundingClientRect().top + window.scrollY);
       if (top === lastTargetTop) return true;
       lastTargetTop = top;
@@ -768,9 +802,9 @@ export function PageContent({ page, onEdit }: PageContentProps) {
             never letting React attempt positional reconciliation across a
             revision boundary: every open table Dialog (and any other local
             UI state under here) is discarded instead. */}
-        <div className="crowi-prose min-w-0" key={revisionId}>
+        <PageContentBoundary kind="document" className="crowi-prose min-w-0" key={revisionId} ref={boundaryRef} sanitizationStatus={sanitizationStatus}>
           {renderedNode}
-        </div>
+        </PageContentBoundary>
       </InlineAttachmentProvider>
     </TargetHashContext.Provider>
   );

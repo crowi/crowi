@@ -119,6 +119,9 @@ export async function runBootMigrations(crowi: Crowi, options: RunBootMigrations
   const pendingBlockingIds: string[] = [];
   const pendingCosmeticIds: string[] = [];
   for (const def of registry.byLayer('preflight')) {
+    // An operator-only migration is neither probed nor allowed to gate boot: running with it unapplied is a
+    // supported state, not an unfinished upgrade.
+    if (def.explicitOnly) continue;
     if (!(await runner.isPending(def))) continue;
     switch (def.severity) {
       case 'blocking':

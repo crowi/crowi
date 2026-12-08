@@ -1,6 +1,6 @@
 {
   "name": "@crowi/collab",
-  "version": "0.1.0-alpha.7",
+  "version": "0.1.0-alpha.8",
   "description": "Hocuspocus hooks + save flow library for Crowi 2.0 realtime collaborative editing (RFC-0003). Embedded in the @crowi/api process via attachCollabServer — no longer ships a standalone CLI.",
   "private": true,
   "main": "dist/index.js",
@@ -21,7 +21,7 @@
     "@crowi/api-contract": "workspace:^",
     "@hocuspocus/server": "^4.0.0",
     "debug": "^4.4.3",
-    "mongoose": "^9.7.3",
+    "mongoose": "^9.13.2",
     "y-protocols": "^1.0.6",
     "yjs": "^13.6.8"
   },

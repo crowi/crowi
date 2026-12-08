@@ -1,3 +1,4 @@
+import { PageWriteNotGrantedErrorSchema, type PageWriteRefusalDetails } from '@crowi/api-contract';
 import { formatArtifactRejection } from './artifact-rejection';
 import type { Profile } from './config';
 import { stripTrailingSlash } from './config';
@@ -46,14 +47,17 @@ export class CliError extends Error {
    * rather than trust `apiCode` alone.
    */
   readonly rawBody?: unknown;
+  /** The level a refused page write needs; set only when the body is a schema-valid write refusal. */
+  readonly details?: PageWriteRefusalDetails;
 
-  constructor(message: string, opts: { exitCode?: ExitCode; apiCode?: string; status?: number; rawBody?: unknown } = {}) {
+  constructor(message: string, opts: { exitCode?: ExitCode; apiCode?: string; status?: number; rawBody?: unknown; details?: PageWriteRefusalDetails } = {}) {
     super(message);
     this.name = 'CliError';
     this.exitCode = opts.exitCode ?? EXIT.GENERAL;
     this.apiCode = opts.apiCode;
     this.status = opts.status;
     this.rawBody = opts.rawBody;
+    if (opts.details) this.details = opts.details;
   }
 }
 
@@ -325,10 +329,14 @@ async function parseResponse<T>(response: Response): Promise<T> {
   // generic Crowi error would use. `apiCode` below still comes from
   // `envelope` either way, so `CliError.apiCode` stays `ARTIFACT_WRITE_REJECTED`.
   const artifactMessage = formatArtifactRejection(body);
-  const message =
+  const writeRefusal = artifactMessage === null ? PageWriteNotGrantedErrorSchema.safeParse(body) : undefined;
+  const details = writeRefusal?.success ? writeRefusal.data.error.details : undefined;
+  const baseMessage =
     artifactMessage ?? envelope?.message ?? (typeof body === 'string' && body.trim() !== '' ? body.trim() : `request failed with status ${response.status}`);
+  const message = details ? `${baseMessage}\nrequiredLevel: ${details.requiredLevel}` : baseMessage;
 
   throw new CliError(message, {
+    ...(details ? { details } : {}),
     exitCode: statusToExit(response.status),
     apiCode: envelope?.code,
     status: response.status,

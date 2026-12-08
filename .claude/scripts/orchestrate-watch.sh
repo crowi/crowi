@@ -10,12 +10,14 @@
 #
 # One line per event:
 #   READY_TO_INTEGRATE: <id>                          (lane A — act: verify + /integrate-worktree)
-#   STALLED: <id> (<n> ahead, last commit <d>d ago)   (lane E — act: report only)
+#   STALLED: <id> (<n> ahead, last commit <d>d ago)   (lane E — act: report only;
+#                                                      <n> counts against the worktree's release line)
 #   REVIEW_THRESHOLD: <n> impl commits since <sha>    (lane C — act: /crowi-review <sha>..main)
 #   NEW_DEPENDABOT: #<num> <severity> <package>       (lane D — act: report; /crowi-deps is the fixer)
 #   NEW_FLAKY_ISSUE: #<num> <title>                   (lane F — act: report only; fix is /crowi-fix)
 #   UPDATED_FLAKY_ISSUE: #<num> <title>               (lane F — act: report only; fix is /crowi-fix)
-#   MAIN_INFRA_CHANGED: <sha> [<areas>] -> <ids>      (lane G — act: ask those worktree roles to merge main)
+#   MAIN_INFRA_CHANGED: <sha> [<areas>] -> <ids>      (lane G — act: ask those worktree roles to merge their line;
+#                                                      an id on a line other than main is written <id>@<line>)
 #
 # The lane state files (.feature-state/orchestrate-state.json) are only READ
 # here; the model updates them when it acts on an event (keeps the existing
@@ -43,6 +45,7 @@ set -u
 # Resolves to the real repo root (two dirs up from this script) unless
 # ORCH_ROOT overrides it — see the "Env:" block above for what sets it.
 ROOT="${ORCH_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
+LINE_HELPER=(bash "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/release-line.sh" -C "$ROOT")
 TASKS="$ROOT/.feature-state/tasks"
 STATE="$ROOT/.feature-state/orchestrate-state.json"
 INTERVAL="${ORCH_WATCH_INTERVAL:-60}"
@@ -113,7 +116,15 @@ while true; do
     [ "$wt" = "$ROOT" ] && continue
     id="$(basename "$wt")"; id="${id#crowi-}"
     head="$(git -C "$wt" rev-parse HEAD 2>/dev/null)" || continue
-    n="$(git -C "$wt" rev-list --count main..HEAD 2>/dev/null || echo 0)"
+    # Detached HEAD or an unreadable line falls back to main, as before lines existed.
+    branch="$(git -C "$wt" symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
+    # A line's own integration checkout is never a stalled feature.
+    [ -n "$branch" ] && "${LINE_HELPER[@]}" is-line "$branch" && continue
+    # Parked work (crowiHold) waits for a release on purpose; it is not stalled.
+    [ -n "$branch" ] && "${LINE_HELPER[@]}" held "$branch" && continue
+    line="main"
+    [ -n "$branch" ] && line="$("${LINE_HELPER[@]}" line "$branch" 2>/dev/null || echo main)"
+    n="$(git -C "$wt" rev-list --count "$line..HEAD" 2>/dev/null || echo 0)"
     [ "$n" -gt 0 ] || continue
     IFS=$'\t' read -r long sig <<<"$(jq -r '[(.longLived // false), (.readyForMerge.headSha // "")] | @tsv' "$TASKS/$id.json" 2>/dev/null)"
     [ "$sig" = "$head" ] && continue                       # fresh signal → lane A's job
@@ -250,7 +261,14 @@ EOF
         while read -r wt; do
           [ -n "$wt" ] && [ "$wt" != "$ROOT" ] || continue
           git -C "$wt" merge-base --is-ancestor "$sha" HEAD 2>/dev/null && continue
-          id="$(basename "$wt")"; behind="$behind ${id#crowi-}"
+          branch="$(git -C "$wt" symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
+          # A line's integration checkout takes main in through integrate-worktree's forward merge, not a role.
+          [ -n "$branch" ] && "${LINE_HELPER[@]}" is-line "$branch" && continue
+          line="main"
+          [ -n "$branch" ] && line="$("${LINE_HELPER[@]}" line "$branch" 2>/dev/null || echo main)"
+          id="$(basename "$wt")"; id="${id#crowi-}"
+          [ "$line" = "main" ] || id="$id@$line"
+          behind="$behind $id"
         done <<WORKTREES
 $(git -C "$ROOT" worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p')
 WORKTREES

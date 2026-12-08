@@ -1,17 +1,22 @@
 #!/usr/bin/env bash
 # status.sh — one read-only snapshot of where work stands, as markdown tables:
-# main (unpushed commits), each worktree (ahead/behind, task status, whether
-# its branch is already in main), every spec's status, and the latest release
-# with its team wiki record. Run it before answering "did we already do X?"
-# instead of reconstructing the answer from memory.
+# main (unpushed commits), the release lines other than main (unpushed
+# commits, main commits not merged in yet), each worktree (its line,
+# ahead/behind that line, task status, whether its branch is already in its
+# line), every spec's status, and the latest release with its team wiki
+# record. Run it before answering "did we already do X?" instead of
+# reconstructing the answer from memory.
 #
 # Usage: status.sh [--no-remote]
 #          --no-remote: skip the gh / wiki lookups (offline, faster)
+# Env:   STATUS_ROOT (override the repo root; test-only, see release-line.test.sh)
 set -u
 
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # The main worktree is the first entry of `git worktree list`, whichever
 # checkout this copy of the script runs from.
-ROOT="$(git -C "$(dirname "${BASH_SOURCE[0]}")" worktree list --porcelain | sed -n '1s/^worktree //p')"
+ROOT="${STATUS_ROOT:-$(git -C "$HERE" worktree list --porcelain | sed -n '1s/^worktree //p')}"
+LINE_HELPER=(bash "$HERE/release-line.sh" -C "$ROOT")
 TASKS="$ROOT/.feature-state/tasks"
 SPECS="$ROOT/.feature-state/specs"
 REMOTE=1
@@ -40,23 +45,46 @@ if [ "$unpushed" != "0" ] && [ "$unpushed" != "?" ]; then
   git log --oneline origin/main..main | sed 's/^/- /'
 fi
 
+
+# Lines other than main, only once their branch exists.
+lines_shown=0
+for line in $("${LINE_HELPER[@]}" lines); do
+  [ "$line" = "main" ] && continue
+  drift="$("${LINE_HELPER[@]}" drift "$line" 2>/dev/null)" || continue
+  if [ "$lines_shown" = 0 ]; then
+    echo
+    echo "## release lines"
+    echo
+    echo "| line | head | unpushed | main not merged in | checkout |"
+    echo "|---|---|---|---|---|"
+    lines_shown=1
+  fi
+  unpushed="${drift#unpushed=}"; unpushed="${unpushed%% *}"
+  behind="${drift##*behind_main=}"
+  checkout="$("${LINE_HELPER[@]}" checkout "$line" 2>/dev/null || echo "none (expected $("${LINE_HELPER[@]}" expected-checkout "$line"))")"
+  echo "| $line | $(git rev-parse --short "refs/heads/$line") | $unpushed | $behind | $checkout |"
+done
+
 echo
 echo "## worktrees"
 echo
-echo "| id | branch | ahead | behind | task | in main | last commit |"
-echo "|---|---|---|---|---|---|---|"
+echo "| id | branch | line | ahead | behind | task | in line | last commit |"
+echo "|---|---|---|---|---|---|---|---|"
 git worktree list --porcelain | sed -n 's/^worktree //p' | while read -r wt; do
   [ "$wt" = "$ROOT" ] && continue
-  id="$(basename "$wt")"; id="${id#crowi-}"
   branch="$(git -C "$wt" rev-parse --abbrev-ref HEAD 2>/dev/null || echo '?')"
-  ahead="$(git -C "$wt" rev-list --count main..HEAD 2>/dev/null || echo '?')"
-  behind="$(git -C "$wt" rev-list --count HEAD..main 2>/dev/null || echo '?')"
+  # A line's own integration checkout is listed under "release lines".
+  "${LINE_HELPER[@]}" is-line "$branch" && continue
+  id="$(basename "$wt")"; id="${id#crowi-}"
+  line="$("${LINE_HELPER[@]}" line "$branch" 2>/dev/null || echo '?')"
+  ahead="$(git -C "$wt" rev-list --count "$line..HEAD" 2>/dev/null || echo '?')"
+  behind="$(git -C "$wt" rev-list --count "HEAD..$line" 2>/dev/null || echo '?')"
   task="-"
   [ -f "$TASKS/$id.json" ] && task="$(jq -r '.status // "-"' "$TASKS/$id.json" 2>/dev/null)"
   merged="no"
-  git merge-base --is-ancestor "$(git -C "$wt" rev-parse HEAD)" main 2>/dev/null && merged="yes"
+  git merge-base --is-ancestor "$(git -C "$wt" rev-parse HEAD)" "$line" 2>/dev/null && merged="yes"
   last="$(git -C "$wt" log -1 --format=%cr 2>/dev/null)"
-  echo "| $id | $branch | $ahead | $behind | $task | $merged | $last |"
+  echo "| $id | $branch | $line | $ahead | $behind | $task | $merged | $last |"
 done
 
 echo

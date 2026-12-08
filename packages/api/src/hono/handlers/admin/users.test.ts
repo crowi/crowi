@@ -1,9 +1,9 @@
-import request from 'supertest';
+import type { UserDocument } from 'src/models/user';
 import { app, crowi, Fixture } from 'src/test/setup';
 import { authHeaders } from 'src/test/test-helpers';
 import { createJwtUtil } from 'src/util/jwt';
 import { createMailTokenUtil } from 'src/util/mail-token';
-import type { UserDocument } from 'src/models/user';
+import request from 'supertest';
 
 interface CreateTestUserInput {
   name: string;
@@ -945,5 +945,101 @@ describe('Routes /api/admin/users (Hono)', () => {
       const res = await request(app).delete('/api/admin/users/0123456789abcdef01234567').set(authHeaders(adminToken));
       expect(res.status).toBe(404);
     });
+  });
+});
+
+describe('user home state (RFC-0026 S-2, AC-17)', () => {
+  let adminToken: string;
+  let userToken: string;
+  let homeAdmin: UserDocument;
+
+  beforeAll(async () => {
+    await clearUsers();
+    const created = await createTestUser({ name: 'Home Admin', username: 'homeAdmin', email: 'home-admin@example.com', admin: true });
+    adminToken = created.accessToken;
+    homeAdmin = created.user;
+    userToken = (await createTestUser({ name: 'Home Plain', username: 'homePlain', email: 'home-plain@example.com' })).accessToken;
+  });
+
+  afterAll(async () => {
+    await clearUsers();
+  });
+
+  afterEach(async () => {
+    const { resetArmsForTest } = await import('src/test/page-write-helpers');
+    await resetArmsForTest();
+  });
+
+  const retry = (token: string, id: string) => request(app).post(`/api/admin/users/${id}/home/retry`).set(authHeaders(token));
+
+  it('lists each account with its home state and retries a missing home to done', async () => {
+    const { user } = await createTestUser({ name: 'Home Missing', username: 'homeMissing', email: 'home-missing@example.com' });
+    await crowi.model('UserActivation').ensurePendingMarker(user._id);
+    const listed = await request(app).get('/api/admin/users').set(authHeaders(adminToken));
+    const row = (listed.body.users as { _id: string; home: unknown }[]).find((item) => item._id === String(user._id));
+    expect(row?.home).toEqual({ state: 'pending', code: null });
+
+    const res = await retry(adminToken, String(user._id));
+    expect(res.status).toBe(200);
+    expect(res.body).toEqual({ state: 'done', code: null });
+    const Page = crowi.model('Page');
+    expect(await Page.findOne({ path: Page.getUserPagePath(user) })).not.toBeNull();
+    const after = await request(app).get('/api/admin/users').set(authHeaders(adminToken));
+    expect((after.body.users as { _id: string; home: unknown }[]).find((item) => item._id === String(user._id))?.home).toEqual({ state: 'done', code: null });
+  });
+
+  it('answers 409 HOME_PATH_OCCUPIED when a Page the user cannot use holds the home path, and renames nothing', async () => {
+    const { enableArmsForTest } = await import('src/test/page-write-helpers');
+    await enableArmsForTest('page-marker-producers');
+    const { user } = await createTestUser({ name: 'Home Occupied', username: 'homeOccupied', email: 'home-occupied@example.com' });
+    const [owner] = await seedUsers([{ name: 'Home Squatter', username: 'homeSquatter', email: 'home-squatter@example.com' }]);
+    const Page = crowi.model('Page');
+    const path = Page.getUserPagePath(user);
+    const squatId = new (await import('mongoose')).Types.ObjectId();
+    await Page.collection.insertOne({
+      _id: squatId,
+      path,
+      status: 'published',
+      redirectTo: null,
+      grant: 4,
+      grantedUsers: [owner._id],
+      creator: owner._id,
+      revision: null,
+    });
+
+    const res = await retry(adminToken, String(user._id));
+    expect(res.status).toBe(409);
+    expect(res.body.error.code).toBe('HOME_PATH_OCCUPIED');
+    expect((await Page.collection.findOne({ _id: squatId }))?.path).toBe(path);
+    await Page.collection.deleteOne({ _id: squatId });
+  });
+
+  it('is refused to a non-admin and answers 404 for an unknown or inactive account', async () => {
+    const { user } = await createTestUser({ name: 'Home Guard', username: 'homeGuard', email: 'home-guard@example.com' });
+    expect((await retry(userToken, String(user._id))).status).toBe(403);
+    expect((await retry(adminToken, '0123456789abcdef01234567')).status).toBe(404);
+    const [registered] = await seedUsers([{ name: 'Home Registered', username: 'homeRegistered', email: 'home-registered@example.com' }]);
+    await crowi.model('User').updateOne({ _id: registered._id }, { $set: { status: crowi.model('User').STATUS_REGISTERED } });
+    expect((await retry(adminToken, String(registered._id))).status).toBe(404);
+  });
+
+  it('runs the retry only from an administrator browser session: an admin personal access token or OAuth token is refused and drains nothing', async () => {
+    const { user } = await createTestUser({ name: 'Home Session', username: 'homeSession', email: 'home-session@example.com' });
+    await crowi.model('UserActivation').ensurePendingMarker(user._id);
+    const PersonalAccessToken = crowi.model('PersonalAccessToken');
+    const { token: pat, tokenHash } = PersonalAccessToken.generateToken();
+    await PersonalAccessToken.create({ tokenHash, userId: homeAdmin._id, name: 'home-retry-pat', scopes: ['read', 'write'] });
+    const oauth = createJwtUtil(crowi).signOauthAccessToken({ user: homeAdmin as never, scopes: ['read', 'write'], clientId: 'crowi-cli' });
+    try {
+      for (const headers of [{ Authorization: `Bearer ${pat}` }, { Authorization: `Bearer ${oauth}` }]) {
+        const res = await request(app).post(`/api/admin/users/${user._id}/home/retry`).set(headers);
+        expect({ status: res.status, code: res.body.error?.code }).toEqual({ status: 403, code: 'ADMIN_REQUIRED' });
+      }
+      expect((await crowi.model('UserActivation').findOne({ userId: user._id }))?.status).toBe('pending');
+      const Page = crowi.model('Page');
+      expect(await Page.findOne({ path: Page.getUserPagePath(user) })).toBeNull();
+    } finally {
+      await PersonalAccessToken.deleteMany({ userId: homeAdmin._id });
+    }
   });
 });

@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, it, expect, vi, afterEach, beforeEach } from 'vitest';
 import { render, screen, cleanup, fireEvent, act } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -7,6 +9,7 @@ import type { PageWithRevision } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import { renderMdastToReactNode } from '@/components/editor/render-mdast';
 import { previewComponents } from '@/components/editor/markdown-preview';
+import { producerHtmlFixtures } from '@/components/editor/__fixtures__/page-html';
 import { PageContent } from './page-content';
 
 const expandTableLabel = m['page.table_fullscreen_open']();
@@ -27,13 +30,14 @@ vi.mock('@/lib/api-client', () => ({
 const { policyRef } = vi.hoisted(() => ({
   policyRef: {
     keys: [] as string[],
+    pending: false,
     value: { policy: 'strict' } as { policy: 'strict' | 'relaxed'; iframeOrigins?: { webOrigin: string; apiOrigin: string; artifactOrigin: string | null } },
   },
 }));
 vi.mock('@/lib/use-html-sanitization-policy', () => ({
   useHtmlSanitizationPolicy: (...args: unknown[]) => {
     policyRef.keys.push(args[0] as string);
-    return policyRef.value;
+    return { snapshot: policyRef.value, status: policyRef.pending ? 'pending' : policyRef.value.policy };
   },
 }));
 
@@ -82,6 +86,7 @@ afterEach(() => {
   vi.clearAllMocks();
   policyRef.value = { policy: 'strict' };
   policyRef.keys.length = 0;
+  policyRef.pending = false;
 });
 
 describe('PageContent — attachment render interception', () => {
@@ -296,7 +301,8 @@ describe('PageContent — RFC-0015 image display attributes (AC-B1, AC-B3, AC-X1
       children: [
         {
           type: 'html',
-          value: '<img src="/x.png" alt="raw img" class="user-class" style="border: 1px solid red" data-crowi-image-width="60%">',
+          value:
+            '<img src="/x.png" alt="raw img" class="crowi-link-card-image user-class" style="border-style: solid; border-color: red; margin: -99px" data-crowi-image-width="60%">',
         },
       ],
     };
@@ -315,7 +321,8 @@ describe('PageContent — RFC-0015 image display attributes (AC-B1, AC-B3, AC-X1
       children: [
         {
           type: 'html',
-          value: '<img src="/x.png" alt="raw img" class="user-class" style="border: 1px solid red" data-crowi-image-width="60%">',
+          value:
+            '<img src="/x.png" alt="raw img" class="crowi-link-card-image user-class" style="border-style: solid; border-color: red; margin: -99px" data-crowi-image-width="60%">',
         },
       ],
     };
@@ -455,7 +462,7 @@ describe('PageContent — forged-marker-safe figure gating (AC-B4)', () => {
   it('drops an inline style on an author figure', () => {
     const renderedAst = {
       type: 'root',
-      children: [{ type: 'html', value: '<figure class="user-class" style="border: 1px solid red"><img src="/x.png" alt="pic"></figure>' }],
+      children: [{ type: 'html', value: '<figure style="border-style: solid; border-color: red; position: fixed"><img src="/x.png" alt="pic"></figure>' }],
     };
     renderPage(pageWithAst(renderedAst));
     const figure = screen.getByRole('figure');
@@ -748,10 +755,10 @@ describe('PageContent — expand button click interaction shows the table conten
 });
 
 describe('PageContent — single-mount id safety for raw HTML elements carrying an id', () => {
-  it('keeps exactly one element with a given id in the document, both closed and after opening the dialog', () => {
+  it('keeps exactly one element with a given heading id in the document, both closed and after opening the dialog', () => {
     const renderedAst = {
       type: 'root',
-      children: [{ type: 'html', value: '<table><tbody><tr><td id="pricing">42</td></tr></tbody></table>' }],
+      children: [{ type: 'html', value: '<table><tbody><tr><td><h4 id="pricing">42</h4></td></tr></tbody></table>' }],
     };
     renderPage(pageWithAst(renderedAst));
     expect(document.querySelectorAll('#pricing')).toHaveLength(1);
@@ -872,7 +879,7 @@ describe('PageContent — diagram embeds reuse the shared DiagramEmbed wrapper (
     expect(img.getAttribute('height')).toBe('245');
   });
 
-  it('does NOT wrap a diagram error placeholder (class="fake-diagram-embed fake-diagram-error", no diagram-embed marker) — no zoom button, no dialog', () => {
+  it('does NOT wrap a diagram error placeholder (presentation="diagram" state="error") — status text, no zoom button, no dialog', () => {
     const renderedAst = {
       type: 'root',
       children: [
@@ -887,6 +894,11 @@ describe('PageContent — diagram embeds reuse the shared DiagramEmbed wrapper (
 
     expect(screen.getByRole('status').textContent).toContain('Diagram could not be rendered');
     expect(screen.queryByRole('button', { name: zoomLabel })).toBeNull();
+  });
+
+  it('a role="status" outside the producer error shapes is dropped (RFC-0026 §13 H-5)', () => {
+    renderPage(pageWithAst({ type: 'root', children: [{ type: 'html', value: '<div class="fake-diagram-error" role="status">x</div>' }] }));
+    expect(screen.queryByRole('status')).toBeNull();
   });
 
   it('wraps a different diagram producer\'s SVG success <div> (class="diagram-embed other-fake-diagram-embed") with the same wrapper', () => {
@@ -1153,6 +1165,18 @@ describe('PageContent — page-policy-memo', () => {
     expect(container.querySelector('iframe')).toBeNull();
   });
 
+  it('marks the body with the view status, pending until the policy fetch settles', () => {
+    const page = html('<p>x</p>');
+    policyRef.pending = true;
+    const { container, rerender } = mount(page);
+    const status = () => container.querySelector('[data-crowi-content-boundary="document"]')?.getAttribute('data-crowi-html-sanitization');
+    expect(status()).toBe('pending');
+
+    policyRef.pending = false;
+    rerender(<PageContent page={page} />);
+    expect(status()).toBe('strict');
+  });
+
   it('relaxed without origin information shows no iframe and an iframe on the web origin is rejected', () => {
     policyRef.value = { policy: 'relaxed' };
     const { container, unmount } = mount(html('<iframe src="https://www.youtube.com/embed/a"></iframe>'));
@@ -1234,6 +1258,151 @@ describe('PageContent — page-policy-memo', () => {
     expect((container.querySelector('ul') as HTMLElement).className).toContain('my-list');
   });
 });
+
+/**
+ * RFC-0026 §13 — every rendered body sits in the document boundary, keeps
+ * the producer markers its component map relies on, and resolves hashes
+ * only to body headings.
+ */
+describe('PageContent — body boundary and producer markers (RFC-0026 §13)', () => {
+  it('B-1: renders the body inside the document boundary with the prose class, remounted per revision', () => {
+    const { container, rerender } = renderPage(producerPage('P-7 core', 'rev-a'));
+    const first = container.querySelector('[data-crowi-content-boundary="document"]') as HTMLElement;
+    expect(first.className.split(' ')).toEqual(expect.arrayContaining(['crowi-content-boundary', 'crowi-prose']));
+    rerender(<PageContent page={producerPage('P-7 core', 'rev-b')} />);
+    const second = container.querySelector('[data-crowi-content-boundary="document"]');
+    expect(second).not.toBe(first);
+  });
+
+  it('P-5: a mention becomes the mention component and a broken wikilink keeps its dimmed, non-navigating link', () => {
+    const { container } = renderPage(producerPage('P-5 mention / wikilink'));
+    // `MentionLink` renders plain `@alice` until the user lookup resolves.
+    expect(screen.getByText('@alice').tagName).toBe('SPAN');
+    const broken = screen.getByText('missing').closest('a') as HTMLAnchorElement;
+    expect(broken.getAttribute('href')).toBe('#');
+    expect(broken.className).toContain('decoration-dotted');
+    expect(container.querySelector('a.mention')).toBeNull();
+  });
+
+  it('P-7: heading ids match the stored TOC anchors and the copy link hangs outside its heading only where the boundary has a gutter', () => {
+    const fixture = producerHtmlFixtures['P-7 headings'];
+    const { container } = renderPage(producerPage('P-7 headings'));
+    for (const entry of fixture.toc ?? []) {
+      const heading = container.querySelector(`[id="${CSS.escape(entry.anchorId)}"]`) as HTMLElement;
+      expect(heading).not.toBeNull();
+      expect(heading.closest('section')?.getAttribute('data-section-id')).toBe(entry.anchorId);
+      const copy = heading.querySelector('button') as HTMLButtonElement;
+      expect(copy).not.toBeNull();
+      const tokens = copy.className.split(/\s+/);
+      expect(tokens).toEqual(expect.arrayContaining(['lg:absolute', 'lg:-left-6']));
+      expect(tokens.filter((t) => /^-left-|^absolute$/.test(t))).toEqual([]);
+    }
+  });
+
+  it('P-8: the footnote label renders as a hidden heading with no copy link, and the reference and back reference link to each other', () => {
+    const { container } = renderPage(producerPage('P-8 footnotes (multiple references)'));
+    const label = container.querySelector('#footnote-label') as HTMLElement;
+    expect(label.className).toBe('sr-only');
+    expect(label.querySelector('button')).toBeNull();
+    const refs = Array.from(container.querySelectorAll('a[data-footnote-ref]'));
+    expect(refs.map((a) => a.id)).toEqual(['user-content-fnref-1', 'user-content-fnref-1-2', 'user-content-fnref-note']);
+    for (const backref of Array.from(container.querySelectorAll('a[data-footnote-backref]'))) {
+      const target = (backref.getAttribute('href') as string).slice(1);
+      expect(container.querySelector(`[id="${target}"]`)).not.toBeNull();
+    }
+  });
+
+  it('preview parity: the same producer input renders the same body markers through the preview component map', () => {
+    const fixture = producerHtmlFixtures['P-8 footnotes (golden corpus)'];
+    const { container } = renderPage(producerPage('P-8 footnotes (golden corpus)'));
+    const previewNode = renderMdastToReactNode(fixture.ast, {
+      sectionWrap: false,
+      components: previewComponents as unknown as Parameters<typeof renderMdastToReactNode>[1]['components'],
+    });
+    const preview = render(<>{previewNode}</>);
+    // Attribute selectors, not `#id`: the two renders share one document, and
+    // jsdom resolves an `#id` selector document-wide first.
+    for (const selector of ['a[data-footnote-ref]', '[id="footnote-label"].sr-only', 'li[id="user-content-fn-1"]', 'a[data-footnote-backref]']) {
+      expect(container.querySelector(selector), selector).not.toBeNull();
+      expect(preview.container.querySelector(selector), selector).not.toBeNull();
+    }
+  });
+
+  it('hosts: history, trash, portal and user pages render bodies only through PageContent, and only the shared helper converts AST to React', () => {
+    const root = path.resolve(__dirname, '../..');
+    const read = (rel: string) => fs.readFileSync(path.join(root, rel), 'utf8');
+    for (const host of ['components/page-view/page-view.tsx', 'components/page-list/page-list.tsx', 'app/(auth)/user/[username]/page.tsx']) {
+      expect(read(host)).toMatch(/<PageContent\b/);
+    }
+    const offenders: string[] = [];
+    const walk = (dir: string) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) {
+          if (entry.name !== '__fixtures__') walk(full);
+          continue;
+        }
+        if (!/\.(ts|tsx)$/.test(entry.name) || /\.test\.tsx?$/.test(entry.name)) continue;
+        const text = fs.readFileSync(full, 'utf8');
+        if (/from 'hast-util-to-jsx-runtime'|from 'mdast-util-to-hast'/.test(text)) offenders.push(path.relative(root, full));
+      }
+    };
+    walk(root);
+    expect(offenders.sort()).toEqual(['components/editor/render-mdast.ts']);
+  });
+});
+
+describe('PageContent — URL hash resolution (RFC-0026 §13 H-5 / C-1)', () => {
+  afterEach(() => {
+    window.history.replaceState(null, '', '/');
+  });
+
+  it('a hash in the reserved generated-id range is never looked up', () => {
+    const spy = vi.spyOn(document, 'getElementById');
+    window.history.replaceState(null, '', '/page#_r_1_');
+    renderPage(producerPage('P-7 headings'));
+    expect(spy.mock.calls.some(([id]) => id === '_r_1_')).toBe(false);
+  });
+
+  it('a body heading with the hash id is the target; an application element with the same id is ignored', () => {
+    const scrollIntoView = vi.fn();
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: scrollIntoView });
+    const chrome = document.createElement('h2');
+    chrome.id = 'constructor';
+    document.body.prepend(chrome);
+    window.history.replaceState(null, '', '/page#constructor');
+    const { container } = renderPage(producerPage('P-7 headings'));
+    const calls = scrollIntoView.mock.contexts as HTMLElement[];
+    // The first element with that id in the document is the application's;
+    // the lookup is scoped to the body, so the body heading is the target.
+    const bodyHeading = container.querySelector('[data-crowi-content-boundary] [id="constructor"]');
+    expect(bodyHeading).not.toBeNull();
+    expect(calls).toContain(bodyHeading);
+    expect(calls).not.toContain(chrome);
+    chrome.remove();
+  });
+
+  it('an application section alias with no body heading of that name hands off to the registered section', async () => {
+    vi.useFakeTimers();
+    const { registerScrollTarget, SCROLL_TARGETS } = await import('@/lib/scroll-to-section');
+    const heading = document.createElement('h2');
+    const focus = vi.spyOn(heading, 'focus');
+    Object.defineProperty(heading, 'scrollIntoView', { configurable: true, value: vi.fn() });
+    document.body.appendChild(heading);
+    const unregister = registerScrollTarget(SCROLL_TARGETS.COMMENTS, heading);
+    window.history.replaceState(null, '', `/page#${SCROLL_TARGETS.COMMENTS}`);
+    renderPage(producerPage('P-7 core'));
+    expect(focus).toHaveBeenCalled();
+    unregister();
+    heading.remove();
+    vi.runOnlyPendingTimers();
+    vi.useRealTimers();
+  });
+});
+
+function producerPage(name: keyof typeof producerHtmlFixtures, id = 'rev-p'): PageWithRevision {
+  return pageWithAst(producerHtmlFixtures[name].ast, id);
+}
 
 describe('PageContent — an author <a> without a usable href reads as text', () => {
   it('keeps the element and its anchor name but drops the link styling when the sanitizer removed the href', () => {

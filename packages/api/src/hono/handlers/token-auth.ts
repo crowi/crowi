@@ -261,6 +261,7 @@ export const registerTokenAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>
     })
     .openapi(tokenMeRoute, async (c) => {
       const user = c.get('user');
+      c.header('Cache-Control', 'private, no-store');
       return c.json(
         {
           user: {
@@ -268,6 +269,7 @@ export const registerTokenAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>
             status: user.status,
             createdAt: user.createdAt.toISOString(),
           },
+          credential: { kind: c.get('authContext').kind, scopes: [...c.get('authScopes')].sort() },
         },
         200,
       );

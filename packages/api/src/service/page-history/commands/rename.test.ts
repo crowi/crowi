@@ -1,8 +1,10 @@
 import { Types } from 'mongoose';
 import { STATUS_PUBLISHED, STATUS_RENAMING } from 'src/models/page';
+import { deletePageRowAfterPrepareRevision } from 'src/test/authorization-fixtures';
 import { crowi, Fixture } from 'src/test/setup';
 import * as contentSequenceModule from '../content-sequence';
 import { renamePageCommand, resumeRenameCommand } from './rename';
+import { pushRevisionForTest } from 'src/test/page-write-helpers';
 
 /**
  * RFC-0021 Phase 2c-2a — the rename command (AC-1..AC-7, AC-12, AC-13).
@@ -42,7 +44,7 @@ describe('service/page-history/commands/rename (RFC-0021 Phase 2c-2a)', () => {
       grantedUsers: [user._id],
     });
     const revision = await Revision.prepareRevision(page, 'body', user, { format: 'markdown' });
-    await Page.pushRevision(page, revision, user);
+    await pushRevisionForTest(page, revision, user);
     return Page.findById(page._id);
   }
 
@@ -674,5 +676,300 @@ describe('service/page-history/commands/rename (RFC-0021 Phase 2c-2a)', () => {
         expect(await PageHistoryEvent.countDocuments({ page: page._id })).toBe(0);
       });
     });
+  });
+
+  describe('a redirect stub that cannot be written (RFC-0026 phase 1)', () => {
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    test('returns false and does not propagate a redirect stub target missing error after durable rename', async () => {
+      const page = await createReadyPage('/rename/stub-target-missing');
+      // The stub Page is created, then vanishes before its first revision is pointed at: the explicit update matches nothing.
+      deletePageRowAfterPrepareRevision(crowi, (stub) => stub.path === '/rename/stub-target-missing');
+
+      const outcome = await run(page, '/rename/stub-target-missing-moved', true);
+
+      // The move is durable and reported as such; the stub is simply not there.
+      expect(outcome.status).toBe('committed');
+      expect(outcome).toMatchObject({ redirectCreated: false });
+      const raw = await Page.collection.findOne({ _id: page._id });
+      expect(raw.path).toBe('/rename/stub-target-missing-moved');
+      expect(raw.historyTransition).toBeNull();
+      expect(await Page.countDocuments({ path: '/rename/stub-target-missing' })).toBe(0);
+      const events = await PageHistoryEvent.find({ page: page._id, kind: 'page_renamed' }).lean();
+      expect(events).toHaveLength(1);
+      expect(events[0].payload).toMatchObject({ redirectCreated: false });
+    });
+  });
+
+  describe('D-4: 初回/resume-ownのafterEnter先頭でpage-renamed通知、Revision path更新失敗でも通知済、未採用では呼ばない', () => {
+    test('the page-renamed notification precedes the revision path sync, and still went out when that sync fails', async () => {
+      const page = await createReadyPage('/rename-cmd/d4-first');
+      const order: string[] = [];
+      const invalidate = jest.spyOn(Page, 'invalidateLiveCollabDoc').mockImplementation(((id: Types.ObjectId, reason: string) => {
+        order.push(`invalidate:${String(id)}:${reason}`);
+      }) as never);
+      const sync = jest.spyOn(Revision, 'updateRevisionListByPath').mockImplementationOnce((async () => {
+        order.push('sync');
+        throw new Error('sync failed');
+      }) as never);
+      try {
+        await expect(run(page, '/rename-cmd/d4-first-moved')).rejects.toThrow('sync failed');
+      } finally {
+        invalidate.mockRestore();
+        sync.mockRestore();
+      }
+      expect(order).toEqual([`invalidate:${String(page._id)}:page-renamed`, 'sync']);
+    });
+
+    test('a resume of the same operation notifies again; a rename that never entered and an already-settled resend do not', async () => {
+      const page = await createReadyPage('/rename-cmd/d4-resume');
+      const operationId = nextOperationId();
+      const input = {
+        page,
+        fromPath: page.path,
+        toPath: '/rename-cmd/d4-resume-moved',
+        fromStatus: page.status ?? null,
+        fromStatusPresent: page.status != null,
+        operationId,
+        actor: user._id,
+        user,
+        source: 'web' as const,
+        createRedirectPage: false,
+      };
+      const reasons: string[] = [];
+      const invalidate = jest.spyOn(Page, 'invalidateLiveCollabDoc').mockImplementation(((_id: Types.ObjectId, reason: string) => {
+        reasons.push(reason);
+      }) as never);
+      try {
+        const sync = jest.spyOn(Revision, 'updateRevisionListByPath').mockImplementationOnce((async () => {
+          throw new Error('interrupted');
+        }) as never);
+        await expect(renamePageCommand(crowi, input)).rejects.toThrow('interrupted');
+        sync.mockRestore();
+        // resume-own: the Page still holds this operation's transition.
+        expect((await renamePageCommand(crowi, { ...input, page: await Page.findById(page._id) })).status).toBe('committed');
+        expect(reasons).toEqual(['page-renamed', 'page-renamed']);
+        // already-settled: nothing enters, nothing is told.
+        expect((await renamePageCommand(crowi, { ...input, page: await Page.findById(page._id) })).status).toBe('already-settled');
+        // never entered: another operation holds the Page.
+        const other = await createReadyPage('/rename-cmd/d4-held');
+        await Page.collection.updateOne({ _id: other._id }, { $set: { historyTransition: { operationId: 'someone-else', kind: 'rename' } } });
+        const held = await renamePageCommand(crowi, {
+          ...input,
+          page: other,
+          fromPath: other.path,
+          toPath: '/rename-cmd/d4-held-moved',
+          operationId: nextOperationId(),
+        });
+        expect(held.status).toBe('owned-elsewhere');
+        expect(reasons).toEqual(['page-renamed', 'page-renamed']);
+      } finally {
+        invalidate.mockRestore();
+      }
+    });
+  });
+});
+
+// ---------------------------------------------------------------------------------------------
+// RFC-0026 J-5 / L-3: the rename under the activation arm
+// ---------------------------------------------------------------------------------------------
+
+describe('rename under the activation arm (RFC-0026 J-5 / L-3)', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const fixtures = require('src/test/authorization-fixtures') as typeof import('src/test/authorization-fixtures');
+  const hierarchy = require('src/test/hierarchy-fixtures') as typeof import('src/test/hierarchy-fixtures');
+  const policyModel = require('src/models/page-access-policy') as typeof import('src/models/page-access-policy');
+  const searchIndex = require('src/util/page-search-index') as typeof import('src/util/page-search-index');
+  const renameModule = require('./rename') as typeof import('./rename');
+  const writeHelpers = require('src/test/page-write-helpers') as typeof import('src/test/page-write-helpers');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+  const { clearCollections, collectionOf, makeUser, newId, resetNonRootPolicies } = fixtures;
+  const { armOff, armOn, confirmationOf, planFor, randomTag, readyPage, runHierarchyCommand } = hierarchy;
+
+  let alice: { _id: Types.ObjectId };
+
+  beforeEach(async () => {
+    alice = await makeUser(crowi);
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await armOff();
+    await clearCollections('pages', 'revisions', 'authorizationoperations', 'pagehistoryoperations', 'pagehistoryevents', 'pointeroperationgates' as never);
+    await resetNonRootPolicies();
+  });
+
+  /** An untracked Page whose current Revision is its own (or `foreign`'s), written raw so nothing promoted it yet. */
+  async function untrackedWithRevision(path: string, options: { foreign?: boolean; missing?: boolean } = {}) {
+    const Page = crowi.model('Page');
+    const Revision = crowi.model('Revision');
+    const inserted = await Page.collection.insertOne({
+      path,
+      status: 'published',
+      grant: 1,
+      creator: alice._id,
+      grantedUsers: [alice._id],
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    });
+    const owner = options.foreign ? newId() : inserted.insertedId;
+    const revision = options.missing ? { _id: newId() } : await Revision.create({ page: owner, path, body: 'v0', format: 'markdown', author: alice._id });
+    await Page.collection.updateOne({ _id: inserted.insertedId }, { $set: { revision: revision._id } });
+    return inserted.insertedId;
+  }
+
+  it('AC-6: promotes an untracked Page whose Revision is its own before the move, so the move records its event', async () => {
+    const tag = randomTag();
+    const pageId = await untrackedWithRevision(`/rn-${tag}/a`);
+    await armOn('legacy');
+    expect((await runHierarchyCommand({ command: 'rename', actor: alice, pageId, newPath: `/rn-${tag}/b` })).kind).toBe('completed');
+    expect(await collectionOf('pages').findOne({ _id: pageId })).toMatchObject({ path: `/rn-${tag}/b`, historyTracking: { state: 'ready' } });
+    expect(await collectionOf('pagehistoryevents').findOne({ page: pageId, kind: 'page_renamed' })).not.toBeNull();
+  });
+
+  it('AC-6: a missing or foreign Revision stays untracked and still moves, with no event', async () => {
+    const tag = randomTag();
+    const foreign = await untrackedWithRevision(`/rn-${tag}/f`, { foreign: true });
+    const missing = await untrackedWithRevision(`/rn-${tag}/m`, { missing: true });
+    await armOn('legacy');
+    for (const [pageId, name] of [
+      [foreign, 'f'],
+      [missing, 'm'],
+    ] as const) {
+      expect((await runHierarchyCommand({ command: 'rename', actor: alice, pageId, newPath: `/rn-${tag}/${name}2` })).kind).toBe('completed');
+      const row = await collectionOf('pages').findOne({ _id: pageId });
+      expect(row?.path).toBe(`/rn-${tag}/${name}2`);
+      expect(row?.historyTracking?.state ?? 'untracked').toBe('untracked');
+      expect(await collectionOf('pagehistoryevents').findOne({ page: pageId })).toBeNull();
+    }
+  });
+
+  it('AC-6: a strict reindex failure keeps the marker; once it is repaired the event and the release land together, and an edit right after follows them', async () => {
+    const tag = randomTag();
+    const page = await readyPage(`/rn-${tag}/a`, alice);
+    await armOn('legacy');
+    const strict = jest.spyOn(searchIndex, 'indexPageInSearchByIdStrict').mockResolvedValue({ ok: false, reason: 'SEARCH_INDEX_WRITE_FAILED' });
+    const key = hierarchy.hierarchyKey();
+    expect((await runHierarchyCommand({ command: 'rename', actor: alice, pageId: page._id, newPath: `/rn-${tag}/b`, idempotencyKey: key })).kind).toBe(
+      'pending',
+    );
+    const held = await collectionOf('pages').findOne({ _id: page._id });
+    expect(held?.path).toBe(`/rn-${tag}/b`);
+    expect(held?.accessPolicyTransition).not.toBeNull();
+    expect(await collectionOf('pagehistoryevents').findOne({ page: page._id, kind: 'page_renamed' })).toBeNull();
+
+    strict.mockResolvedValue({ ok: true });
+    await collectionOf('authorizationoperations').updateMany({ state: 'pending' }, { $set: { 'lease.until': new Date(0) } });
+    expect((await runHierarchyCommand({ command: 'rename', actor: alice, pageId: page._id, newPath: `/rn-${tag}/b`, idempotencyKey: key })).kind).toBe(
+      'completed',
+    );
+    const released = await collectionOf('pages').findOne({ _id: page._id });
+    expect(released?.accessPolicyTransition).toBeNull();
+    const renamed = await collectionOf('pagehistoryevents').findOne({ page: page._id, kind: 'page_renamed' });
+    expect(renamed).not.toBeNull();
+    // The next edit is accepted right away, and its history comes after the move's.
+    await armOff();
+    await writeHelpers.updatePageForTest(page._id, 'after the move', alice);
+    const latest = await collectionOf('revisions').find({ page: page._id }).sort({ historySequence: -1 }).limit(1).next();
+    expect(latest?.body).toBe('after the move');
+    expect(latest?.historySequence).toBeGreaterThan(renamed?.sequence as number);
+  });
+
+  it('AC-8: the stub keeps the existing rules (public, the acting user as creator and listed user) even for a private source', async () => {
+    const tag = randomTag();
+    const page = await readyPage(`/rn-${tag}/private`, alice, { grant: 4, grantedUsers: [alice._id] });
+    await armOn('legacy');
+    expect((await runHierarchyCommand({ command: 'rename', actor: alice, pageId: page._id, newPath: `/rn-${tag}/moved`, createRedirect: true })).kind).toBe(
+      'completed',
+    );
+    const stub = await collectionOf('pages').findOne({ path: `/rn-${tag}/private` });
+    expect(stub).toMatchObject({
+      redirectTo: `/rn-${tag}/moved`,
+      grant: 1,
+      creator: alice._id,
+      grantedUsers: [alice._id],
+      effectiveAccessPolicyId: null,
+      authorizationPath: `/rn-${tag}/private`,
+    });
+    // A stub is not a creation: it never enters the creation protocol.
+    expect(stub?.creationReceipt).toBeUndefined();
+  });
+
+  it('AC-8: under model authority the stub starts from the source original pointer and authorization path', async () => {
+    const tag = randomTag();
+    const root = await policyModel.readPolicyByScope(crowi, { kind: 'root' });
+    const page = await readyPage(`/rn-${tag}/a`, alice, { head: root });
+    await armOn('model');
+    const plan = await planFor({
+      command: 'rename',
+      actor: alice,
+      pageId: page._id,
+      oldPath: null,
+      newPath: `/rn-${tag}/b`,
+      includeDescendants: false,
+      createRedirect: true,
+      strategy: null,
+    });
+    expect(
+      (await runHierarchyCommand({ command: 'rename', actor: alice, pageId: page._id, newPath: `/rn-${tag}/b`, createRedirect: true, ...confirmationOf(plan) }))
+        .kind,
+    ).toBe('completed');
+    expect(await collectionOf('pages').findOne({ path: `/rn-${tag}/a` })).toMatchObject({
+      redirectTo: `/rn-${tag}/b`,
+      effectiveAccessPolicyId: root?._id,
+      authorizationPath: `/rn-${tag}/a`,
+    });
+  });
+
+  it('AC-8: an unknown answer is read back by the fixed id, and a path someone else took gets no stub', async () => {
+    const tag = randomTag();
+    const stubId = newId();
+    const Page = crowi.model('Page');
+    // The insert lands but the answer is lost: the read-back by the fixed id says it was made.
+    const realCreate = Page.createPage.bind(Page);
+    jest.spyOn(Page, 'createPage').mockImplementationOnce(async (...args: Parameters<typeof Page.createPage>) => {
+      await realCreate(...args);
+      throw new Error('answer lost');
+    });
+    expect(
+      await renameModule.createJointRedirectStub(crowi, {
+        stubId,
+        fromPath: `/rn-${tag}/gone`,
+        toPath: `/rn-${tag}/here`,
+        user: await hierarchy.loadUser(alice._id),
+        authority: 'legacy',
+        sourcePointer: null,
+        sourceAuthorizationPath: null,
+      }),
+    ).toBe(true);
+    expect(await collectionOf('pages').findOne({ _id: stubId })).toMatchObject({ path: `/rn-${tag}/gone`, redirectTo: `/rn-${tag}/here` });
+    // A resend of the same stub finds its own row and reports it made, without a second insert.
+    expect(
+      await renameModule.createJointRedirectStub(crowi, {
+        stubId,
+        fromPath: `/rn-${tag}/gone`,
+        toPath: `/rn-${tag}/here`,
+        user: await hierarchy.loadUser(alice._id),
+        authority: 'legacy',
+        sourcePointer: null,
+        sourceAuthorizationPath: null,
+      }),
+    ).toBe(true);
+    // A different occupant is never overwritten.
+    const occupant = await readyPage(`/rn-${tag}/taken`, alice);
+    expect(
+      await renameModule.createJointRedirectStub(crowi, {
+        stubId: newId(),
+        fromPath: `/rn-${tag}/taken`,
+        toPath: `/rn-${tag}/x`,
+        user: await hierarchy.loadUser(alice._id),
+        authority: 'legacy',
+        sourcePointer: null,
+        sourceAuthorizationPath: null,
+      }),
+    ).toBe(false);
+    expect(await collectionOf('pages').findOne({ _id: occupant._id })).toMatchObject({ redirectTo: null });
   });
 });

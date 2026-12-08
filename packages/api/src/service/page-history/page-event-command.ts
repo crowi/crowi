@@ -7,8 +7,9 @@ import {
   PAGE_HISTORY_EVENT_SOURCES,
   type PageHistoryEventKind,
   type PageHistoryEventSource,
-  type PageHistoryPayloadByKind,
+  type StoredPageHistoryPayloadByKind,
 } from 'src/models/page-history-event';
+import { acquirePageWriteSite } from 'src/models/page-write-site';
 import { materializePendingEntry } from './materialize';
 
 /**
@@ -26,7 +27,7 @@ import { materializePendingEntry } from './materialize';
  * recreate the `models/page.ts` <-> this-module runtime cycle `page-grants.ts`'s
  * doc comment documents (a `tsx`-run entry point throws a TDZ `ReferenceError`
  * on it), since `models/page.ts` itself imports `commands/visibility.ts` (which
- * imports this module) to delegate `updateGrant`.
+ * imports this module).
  *
  * Two responsibilities the loop below alternates between, decided fresh
  * every iteration by `plan(snapshot)` against a `.lean()` read (never a
@@ -56,6 +57,10 @@ import { materializePendingEntry } from './materialize';
  */
 export interface PageCommandSnapshot {
   _id: Types.ObjectId;
+  /** The content pointer as stored: a Page whose seed has not landed has no ObjectId here. */
+  revision?: unknown;
+  /** The listed users in stored order. */
+  grantedUsers?: Types.ObjectId[] | null;
   grant?: number | null;
   creator?: Types.ObjectId | null;
   status?: string | null;
@@ -80,7 +85,7 @@ export type PageCommandPlanResult =
       expected: Record<string, unknown>;
       /** `$set` clauses for the domain fields being changed, in ADDITION to the history fields the skeleton adds on the event branch. */
       set: Record<string, unknown>;
-      event: { kind: PageHistoryEventKind; payload: PageHistoryPayloadByKind[PageHistoryEventKind] } | null;
+      event: { kind: PageHistoryEventKind; payload: StoredPageHistoryPayloadByKind[PageHistoryEventKind] } | null;
     };
 
 /**
@@ -109,6 +114,37 @@ export interface PageEventCommandInput {
   plan: PageCommandPlan;
   /** Same defaults/semantics as `content-sequence.ts`'s allocator (DC-9: same retry budget). */
   options?: { maxClaimAttempts?: number; maxDrainAssists?: number };
+  /**
+   * Run under the authorization marker this command's operation holds: both terminal writes pin the marker in place
+   * of `accessPolicyTransition: null`. Absent, the command requires that no marker holds the Page.
+   */
+  marker?: MarkerPinnedPageEventExpected;
+  /**
+   * With `marker`: the same terminal write also releases that marker — `accessPolicyTransition: null` and the
+   * generation N + 1 → N + 2 — so the anchor's history entry and the end of its own operation's hold land together,
+   * never one without the other. The marker's generation is the one `marker.accessGeneration` pins.
+   */
+  clearMarker?: true;
+}
+
+/**
+ * The predicate a history command pins when it runs UNDER an authorization marker it owns, in place
+ * of the ordinary `accessPolicyTransition: null`: the marker's operation id, fence and kind, and the
+ * Page's `accessGeneration` at N + 1 (the generation the marker installed). The two are exclusive —
+ * a command either requires no marker or requires one specific marker.
+ */
+export type MarkerPinnedPageEventExpected = {
+  readonly 'accessPolicyTransition.operationId': Types.ObjectId;
+  readonly 'accessPolicyTransition.fence': string;
+  readonly 'accessPolicyTransition.kind': string;
+  readonly accessGeneration: number;
+  readonly accessPolicyTransition?: never;
+};
+
+/** What a marker-owning history command would hand a marker-pinned runner: the pinned predicate and the same plan a plain command has. */
+export interface MarkerPinnedPageEventCommandContract {
+  readonly expected: MarkerPinnedPageEventExpected;
+  readonly plan: PageCommandPlan;
 }
 
 /**
@@ -126,10 +162,16 @@ export type PageEventCommandOutcome =
   | { status: 'contended'; reason: 'claim-budget-exhausted' | 'drain-budget-exhausted' }
   | { status: 'not-found' };
 
+// Two terminal writes, two sites: the event branch and the no-event branch differ in what they may
+// touch (the outbox and the sequence counter are event-only), and both refuse a Page that an
+// authorization transition currently holds.
+const eventWriter = acquirePageWriteSite('service/page-history/page-event-command.ts#runPageEventCommand:event');
+const noEventWriter = acquirePageWriteSite('service/page-history/page-event-command.ts#runPageEventCommand:noEvent');
+
 const DEFAULT_MAX_CLAIM_ATTEMPTS = 3;
 const DEFAULT_MAX_DRAIN_ASSISTS = 5;
 
-const SNAPSHOT_PROJECTION = 'grant creator status historySequence historyTracking pendingHistoryEntry';
+const SNAPSHOT_PROJECTION = 'grant grantedUsers creator status revision historySequence historyTracking pendingHistoryEntry';
 
 /**
  * `PAGE_HISTORY_EVENT_SOURCES` is the closed envelope vocabulary; any other
@@ -144,7 +186,23 @@ export function toPageHistoryEventSource(value: string | null | undefined): Page
   return 'system';
 }
 
+/** No marker at all, or exactly the one this command's operation holds. */
+const markerClause = (marker: MarkerPinnedPageEventExpected | undefined): Record<string, unknown> =>
+  marker
+    ? {
+        'accessPolicyTransition.operationId': marker['accessPolicyTransition.operationId'],
+        'accessPolicyTransition.fence': marker['accessPolicyTransition.fence'],
+        'accessPolicyTransition.kind': marker['accessPolicyTransition.kind'],
+        accessGeneration: marker.accessGeneration,
+      }
+    : { accessPolicyTransition: null };
+
+/** The marker release a `clearMarker` command adds to its own terminal write, or nothing. */
+const markerReleaseSet = (input: PageEventCommandInput): Record<string, unknown> =>
+  input.clearMarker && input.marker ? { accessPolicyTransition: null, accessGeneration: input.marker.accessGeneration + 1 } : {};
+
 export async function runPageEventCommand(crowi: Crowi, input: PageEventCommandInput): Promise<PageEventCommandOutcome> {
+  if (input.clearMarker && !input.marker) return { status: 'rejected', reason: 'clear-without-marker' };
   try {
     const maxClaimAttempts = input.options?.maxClaimAttempts ?? DEFAULT_MAX_CLAIM_ATTEMPTS;
     const maxDrainAssists = input.options?.maxDrainAssists ?? DEFAULT_MAX_DRAIN_ASSISTS;
@@ -225,10 +283,12 @@ export async function runPageEventCommand(crowi: Crowi, input: PageEventCommandI
           'historyTracking.state': 'ready',
           historySequence: n,
           pendingHistoryEntry: null,
+          ...markerClause(input.marker),
         };
         const update = {
           $set: {
             ...result.set,
+            ...markerReleaseSet(input),
             historySequence: n + 1,
             pendingHistoryEntry: {
               entryId,
@@ -248,7 +308,7 @@ export async function runPageEventCommand(crowi: Crowi, input: PageEventCommandI
           },
         };
 
-        const after = await Page.findOneAndUpdate(filter, update, { returnDocument: 'after' }).exec();
+        const after = await eventWriter.findOneAndUpdate(crowi, filter, update, { returnDocument: 'after' });
         if (after == null) {
           // Lost the race — a concurrent writer advanced `historySequence`
           // or filled the outbox between our read and this write. Re-read
@@ -290,8 +350,13 @@ export async function runPageEventCommand(crowi: Crowi, input: PageEventCommandI
       }
       claimAttemptsUsed += 1;
 
-      const noEventFilter: Record<string, unknown> = { _id: input.pageId, ...result.expected, ...trackingFilter };
-      const after = await Page.findOneAndUpdate(noEventFilter, { $set: { ...result.set } }, { returnDocument: 'after' }).exec();
+      const noEventFilter: Record<string, unknown> = { _id: input.pageId, ...result.expected, ...trackingFilter, ...markerClause(input.marker) };
+      const after = await noEventWriter.findOneAndUpdate(
+        crowi,
+        noEventFilter,
+        { $set: { ...result.set, ...markerReleaseSet(input) } },
+        { returnDocument: 'after' },
+      );
       if (after == null) {
         // Lost the race, or the tracking state moved between our read and
         // this write (e.g. a concurrent content save promoted the Page to

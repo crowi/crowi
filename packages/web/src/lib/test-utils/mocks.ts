@@ -36,14 +36,27 @@ import type { Mock } from 'vitest';
  *     nextNavigationMockModule({ push, replace, back }),
  *   );
  */
-export function nextNavigationMockModule(fns: { push: Mock; replace?: Mock; back?: Mock; searchParamsGet?: Mock }) {
+export function nextNavigationMockModule(fns: { push: Mock; replace?: Mock; back?: Mock; searchParamsGet?: Mock; searchParamsGetAll?: Mock }) {
   return {
     useRouter: () => ({
       push: fns.push,
       replace: fns.replace ?? (() => {}),
       back: fns.back ?? (() => {}),
     }),
-    ...(fns.searchParamsGet !== undefined ? { useSearchParams: () => ({ get: fns.searchParamsGet }) } : {}),
+    ...(fns.searchParamsGet !== undefined
+      ? {
+          useSearchParams: () => ({
+            get: fns.searchParamsGet,
+            // Without an explicit `searchParamsGetAll`, `getAll` mirrors `get`: one element when a value exists, none otherwise.
+            getAll:
+              fns.searchParamsGetAll ??
+              ((key: string) => {
+                const value = fns.searchParamsGet?.(key);
+                return value == null ? [] : [value];
+              }),
+          }),
+        }
+      : {}),
   };
 }
 

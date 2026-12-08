@@ -115,14 +115,13 @@ export async function fetchCurrentPage(profile: Profile, pathOrId: string): Prom
  */
 export async function putPage(
   profile: Profile,
-  args: { pageId: string; body: string; revisionId?: string; grant?: number; contentType?: PageContentType },
+  args: { pageId: string; body: string; revisionId?: string; contentType?: PageContentType },
 ): Promise<SaveResult> {
-  const parsed = UpdatePageRequestSchema.safeParse({
-    page_id: args.pageId,
-    body: args.body,
-    revision_id: args.revisionId,
-    grant: args.grant,
-  });
+  // A body update never carries visibility: the request schema is strict, and an existing Page's grant
+  // changes only through `PUT /pages/grant`. An absent revision id is left out rather than sent as undefined.
+  const request: { page_id: string; body: string; revision_id?: string } = { page_id: args.pageId, body: args.body };
+  if (args.revisionId !== undefined) request.revision_id = args.revisionId;
+  const parsed = UpdatePageRequestSchema.safeParse(request);
   if (!parsed.success) {
     throw new CliError(`invalid update: ${parsed.error.issues.map((i) => i.message).join('; ')}`, { exitCode: EXIT.INVALID });
   }
@@ -132,19 +131,54 @@ export async function putPage(
 }
 
 /**
+ * What a create request ended as. `created` is a published page: with its saved state when the server returned the
+ * page, or only its id (a created receipt) when the page is not readable to the caller now. `pending` was accepted
+ * and did not publish: it is not a success, and only `resume` / `cancel` by `pageId` finish it.
+ */
+export type CreateOutcome = { outcome: 'created'; pageId: string | undefined; page?: SaveResult } | { outcome: 'pending'; pageId: string };
+
+type CreationBody = WritePageResponse & { outcome?: unknown; pageId?: unknown };
+
+function createOutcomeOf(result: CreationBody): CreateOutcome {
+  if (result.outcome === 'pending' && typeof result.pageId === 'string') return { outcome: 'pending', pageId: result.pageId };
+  if (result.outcome === 'created' && typeof result.pageId === 'string') return { outcome: 'created', pageId: result.pageId };
+  const page = result.page ?? {};
+  return { outcome: 'created', pageId: page._id, page: { pageId: page._id, path: page.path, revisionId: page.revision?._id, created: true } };
+}
+
+/**
  * Create a new page via `POST /api/pages` (used when an `edit` target did
  * not exist yet, and — via `create`'s RFC-0020 §C-1b unification — by
- * `crowi create` itself).
+ * `crowi create` itself). The answer is a {@link CreateOutcome}, never a
+ * {@link SaveResult} on its own: a 202 must not look like a saved page.
  */
-export async function postPage(profile: Profile, args: { path: string; body: string; grant?: number; contentType?: PageContentType }): Promise<SaveResult> {
+export async function postPage(profile: Profile, args: { path: string; body: string; grant?: number; contentType?: PageContentType }): Promise<CreateOutcome> {
   const parsed = CreatePageRequestSchema.safeParse({ path: args.path, body: args.body, grant: args.grant });
   if (!parsed.success) {
     throw new CliError(`invalid page: ${parsed.error.issues.map((i) => i.message).join('; ')}`, { exitCode: EXIT.INVALID });
   }
-  const result = await authedFetch<WritePageResponse>(profile, 'POST', '/pages', { json: parsed.data, headers: contentTypeHeaders(args.contentType) });
-  const page = result.page ?? {};
-  return { pageId: page._id, path: page.path, revisionId: page.revision?._id, created: true };
+  const result = await authedFetch<CreationBody>(profile, 'POST', '/pages', { json: parsed.data, headers: contentTypeHeaders(args.contentType) });
+  return createOutcomeOf(result);
 }
+
+/**
+ * Resume a creation this user accepted earlier. No body is sent: the content and path are the ones the server
+ * accepted, so a resume never re-uploads anything.
+ */
+export async function resumeCreation(profile: Profile, pageId: string): Promise<CreateOutcome> {
+  const result = await authedFetch<CreationBody>(profile, 'POST', `/pages/${encodeURIComponent(pageId)}/creation/resume`);
+  return createOutcomeOf(result);
+}
+
+/** Cancel a creation this user accepted that has not published. */
+export async function cancelCreation(profile: Profile, pageId: string): Promise<{ outcome: 'cancelled'; pageId: string }> {
+  await authedFetch<unknown>(profile, 'DELETE', `/pages/${encodeURIComponent(pageId)}/creation`);
+  return { outcome: 'cancelled', pageId };
+}
+
+/** The message a pending creation prints instead of "Created": how to finish or drop it. */
+export const pendingCreationMessage = (pageId: string): string =>
+  `Creation pending (page id ${pageId}): it was accepted but is not published yet.\n  Resume: crowi create --resume ${pageId}\n  Cancel: crowi create --cancel ${pageId}`;
 
 /** Whether a thrown error is a 409 optimistic-lock conflict from `PUT /pages`. */
 export function isRevisionConflict(err: unknown): boolean {

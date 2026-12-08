@@ -1,13 +1,14 @@
-import Crowi from 'src/crowi';
-import { Types, Document, Schema, model } from 'mongoose';
-import type { PaginateModel, PaginateOptions, PaginateResult } from 'mongoose';
-import Debug from 'debug';
-import crypto from 'crypto';
-import bcrypt from 'bcryptjs';
 import { UsernameSchema } from '@crowi/api-contract';
-import { googleLoginEnabled, githubLoginEnabled, isDisabledPasswordAuth } from 'src/models/config';
+import bcrypt from 'bcryptjs';
+import crypto from 'crypto';
+import Debug from 'debug';
+import type { PaginateModel, PaginateOptions, PaginateResult } from 'mongoose';
+import { Document, model, Schema, Types } from 'mongoose';
+import Crowi from 'src/crowi';
+import { githubLoginEnabled, googleLoginEnabled, isDisabledPasswordAuth } from 'src/models/config';
 import { createMailTokenUtil } from 'src/util/mail-token';
 import { applyPaginatePlugin } from 'src/util/mongoose-paginate';
+import { guarded } from './authorization-model-support';
 
 const STATUS_REGISTERED = 1;
 const STATUS_ACTIVE = 2;
@@ -158,7 +159,7 @@ export interface UserDocument extends Document {
  * rename so the client-facing JSON contract is unchanged. Re-exported here so
  * existing `import { PaginateResult } from 'models/user'` consumers keep working.
  */
-export type { PaginateResult, PaginateOptions } from 'mongoose';
+export type { PaginateOptions, PaginateResult } from 'mongoose';
 
 export interface UserModel extends PaginateModel<UserDocument> {
   getLanguageLabels(): Record<string, string>;
@@ -198,6 +199,49 @@ export interface UserModel extends PaginateModel<UserDocument> {
   THEME_SYSTEM: string;
   THEME_LIGHT: string;
   THEME_DARK: string;
+}
+
+/**
+ * Ids of the ACTIVE users among `ids` (or among all users when `ids` is omitted),
+ * read from the primary so a user suspended a moment ago is never counted from a
+ * stale secondary. The authorization witness reads use it to decide whether a
+ * Role or `everyone` binding still has someone who can act on it; the status is
+ * the numeric `User.STATUS_ACTIVE`, never the string `'active'`. Unlike
+ * `findUsersByIds`, it lets the caller pin the read preference. A driver failure
+ * surfaces as the authorization family's redacted operational error, like every
+ * other sanctioned authorization read.
+ */
+export async function findActiveUserIdsPrimary(
+  crowi: Crowi,
+  input: { ids?: readonly Types.ObjectId[]; excludeIds?: readonly Types.ObjectId[]; limit: number },
+): Promise<Types.ObjectId[]> {
+  return guarded('user', async () => {
+    const User = crowi.model('User');
+    const idFilter: Record<string, unknown> = {};
+    if (input.ids) idFilter.$in = [...input.ids];
+    if (input.excludeIds && input.excludeIds.length > 0) idFilter.$nin = [...input.excludeIds];
+    const filter: Record<string, unknown> = { status: User.STATUS_ACTIVE };
+    if (Object.keys(idFilter).length > 0) filter._id = idFilter;
+    const rows = await User.find(filter).select('_id').sort({ _id: 1 }).limit(input.limit).read('primary').lean<{ _id: Types.ObjectId }[]>().exec();
+    return rows.map((row) => row._id);
+  });
+}
+
+/**
+ * The name and username of each user among `ids` who still exists, active or not, so a binding of a suspended user can
+ * still be named. A deleted user (its identity is a tombstone) or a missing row is left out; a field the row lacks (an
+ * invited user has no username yet) reads as ''.
+ */
+export async function findUserNamesByIds(crowi: Crowi, ids: readonly Types.ObjectId[]): Promise<{ id: Types.ObjectId; name: string; username: string }[]> {
+  if (ids.length === 0) return [];
+  return guarded('user', async () => {
+    const User = crowi.model('User');
+    const rows = await User.find({ _id: { $in: [...ids] }, status: { $ne: User.STATUS_DELETED } })
+      .select('_id name username')
+      .lean<{ _id: Types.ObjectId; name?: string | null; username?: string | null }[]>()
+      .exec();
+    return rows.map((row) => ({ id: row._id, name: row.name ?? '', username: row.username ?? '' }));
+  });
 }
 
 export default (crowi: Crowi) => {
@@ -292,6 +336,14 @@ export default (crowi: Crowi) => {
   // data so the build never hits E11000 on an in-place v1→v2 upgrade.
   userSchema.index({ email: 1 }, { unique: true, collation: USER_UNIQUE_COLLATION });
   userSchema.index({ username: 1 }, { unique: true, sparse: true, collation: USER_UNIQUE_COLLATION });
+
+  // S-1: every path that saves an account as active records its durable activation marker first, so the home Page
+  // side effect survives a crash between the save and the 'activated' listener and is drained from the marker.
+  // A brand-new account saved active by registration records its marker in `createUserByEmailAndPassword` itself.
+  userSchema.pre('save', async function () {
+    if (this.isNew || this.status !== STATUS_ACTIVE || !this.isModified('status')) return;
+    await crowi.model('UserActivation').ensurePendingMarker(this._id);
+  });
 
   // `onActivated` is async but `emit('activated', ...)` (a synchronous
   // EventEmitter dispatch) does not await it. Track the returned promise so
@@ -1068,16 +1120,21 @@ export default (crowi: Crowi) => {
     newUser.createdAt = Date.now() as any;
     newUser.status = decideUserStatusOnRegistration();
 
+    // S-1: an account registered straight into ACTIVE records its activation marker before it is saved.
+    const markerFirst = newUser.status === STATUS_ACTIVE ? crowi.model('UserActivation').ensurePendingMarker(newUser._id) : Promise.resolve();
+
     // mongoose 7 dropped Document#save(callback); bridge the promise.
-    newUser.save().then(
-      (userData) => {
-        if (userData.status == STATUS_ACTIVE) {
-          userEvent.emit('activated', userData);
-        }
-        return callback(null, userData);
-      },
-      (err) => callback(err as Error, null),
-    );
+    markerFirst
+      .then(() => newUser.save())
+      .then(
+        (userData) => {
+          if (userData.status == STATUS_ACTIVE) {
+            userEvent.emit('activated', userData);
+          }
+          return callback(null, userData);
+        },
+        (err) => callback(err as Error, null),
+      );
   };
 
   userSchema.statics.createUserPictureFilePath = function (user, ext) {

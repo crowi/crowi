@@ -41,7 +41,7 @@ Trusted Publisher 等はそちら)。この skill はエージェント手順に
 
 ## モード 1: pre-flight(すべて read-only)
 
-1. **changeset**: `pnpm changeset status` — 溜まっている changeset と bump 内容。
+1. **changeset**: `pnpm changeset status` — 溜まっている changeset と bump 内容。2.0.0 の正式版より後は、`@crowi/api` / `@crowi/web` / `@crowi/api-contract` が `minor` に上がるのは、ロードマップのマイナーの目玉の機能が入るときだけである (規則は `crowi-changesets` の bump level の節)。目玉の機能でない changeset が `minor` を持っていたら、材料に No-Go の理由として書き、`patch` に直すよう示す。
 2. **Version PR**: `gh pr list --head changeset-release/main --state open --json number,title,url`
    — open なら差分(CHANGELOG / bump)を要約。無ければ「changeset が無い or CI 未走」。
 3. **CI**: `gh run list --branch main --limit 5 --json displayTitle,conclusion,workflowName`
@@ -160,6 +160,11 @@ Bash({ command: 'bash .claude/scripts/pr-merge-watch.sh <N>', description: 'Vers
    ただし **wiki の記録だけは verify が書いてよい**(read-only の例外)。成果物ではなく
    記録なので、再 publish のような不可逆な操作を伴わないため。
 7. **Discord の一言コメントを作る。** 成果物がすべて揃っていたら、報告の最後に `/crowi-release-discord-nits <tag>` を実行し、生成したテキストを報告に添える。CI の告知のスレッドに人が貼るための文面なので、投稿はしない。揃っていない成果物があるときは作らない (告知の前提が崩れているため)。
+8. **X への投稿文を作る。** 7 と同じ条件で、英語の本投稿と、そこへ返信 (add post) でつなぐ日本語の投稿の 2 つを作り、報告に添える。投稿はしない (公開の投稿は人が行う)。
+   - 英語: 1 行目に `Crowi <tag> is out.`、続けてカテゴリ別の箇条書き (7 と同じ CHANGELOG 由来の事実だけ)、GitHub Release の URL、最後に `#crowi`。
+   - 日本語: 1 行目に `Crowi <tag> をリリースしました。`、英語と同じ中身を日本語で書き、最後に `#crowi`。URL は本投稿にあるので付けない。
+   - どちらも X の上限 (280。URL は 23、日本語などの全角文字は 2 と数える) に収め、数えた結果を確かめてから出す。超えたら補足から削る。
+   - セキュリティ修正は、何が直ったかと更新の推奨だけを書き、攻撃の手順は書かない。
 
 ## 鉄則
 

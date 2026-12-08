@@ -1,5 +1,30 @@
 # @crowi/plugin-search-mongo
 
+## 0.1.0-alpha.7
+
+### Minor Changes
+
+- 2b90b6c: Search follows the new page permissions, and administrators use the same search authorization as everyone else. Breaking SDK change: `SearchQueryViewer.isAdmin` is removed, the API passes the resolved authorization as `SearchQuery.authorization` (`SearchAuthorizationFilter` is exported), and a driver must declare `supportsAuthorizationFilter: true` or `GET /search` answers 503 and `/app/info` drops `search`. The Mongo, Elasticsearch and OpenSearch drivers drop their administrator bypass, filter by each page's effective policy and link claims, and report exact totals. The Elasticsearch and OpenSearch drivers index each page's effective policy, treat indexing as a no-op until the first rebuild creates the alias, refuse to write when a concrete index holds the alias name, and refuse to switch the alias after a rebuild unless every document was acknowledged.
+  
+  Plugins see `ctx.model('Page')` as a view that refuses generic writes, and `ctx.pageAccess.isReadableByEveryone` tells whether every signed-in user may read a page. Slack unfurls show a page's excerpt only when everyone may read it.
+
+### Patch Changes
+
+- Updated dependencies [2b90b6c]
+  - @crowi/plugin-api@1.0.0-alpha.12
+
+## 0.1.0-alpha.6
+
+### Patch Changes
+
+- 24ccf7a: Update dependencies that had reported vulnerabilities: `ws` to 8.23 (memory exhaustion from unbounded automatic pong replies, which applied to Crowi's real-time collaboration and notification sockets), `mongoose` to 9.13 (bypasses of `sanitizeProjection` and `sanitizeFilter`, which Crowi does not enable), and the transitive `dompurify` to 3.5 (a `SAFE_FOR_TEMPLATES` bypass; the diagram renderer does not turn that option on), `fast-xml-parser` to 5.12.1 (slow validation of crafted XML attributes) and `cross-spawn` to 7.1 (development tooling only).
+
+## 0.1.0-alpha.5
+
+### Patch Changes
+
+- 1f30089: Updated mongoose to 9.12.1, which fixes vulnerabilities reported in mongoose: prototype pollution through `Schema.prototype.virtual()`, inherited properties being walked when hydrating, setting and merging documents, discriminator key values that match inherited properties bypassing schema casting, and `sanitizeFilter` not being applied to `countDocuments` or when set on a connection. Crowi does not enable `sanitizeFilter`, so the last two were not reached.
+
 ## 0.1.0-alpha.4
 
 ### Patch Changes

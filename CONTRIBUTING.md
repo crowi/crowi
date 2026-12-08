@@ -55,7 +55,7 @@ welcome anytime.
 
 If you're interested in contributing on an ongoing basis — or just want to
 talk to the dev team — join the Crowi Discord community:
-https://discord.gg/jnWzJeu . It's the best place to discuss ideas before they
+https://discord.gg/RyJ2zWPrPe . It's the best place to discuss ideas before they
 become issues or PRs.
 
 ## Development basics

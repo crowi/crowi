@@ -48,6 +48,12 @@ watcher) が次の tick で拾い、裏取りした上で `integrate-worktree` �
 ### Step 1: コンテキスト確認
 
 - `git rev-parse --abbrev-ref HEAD` が `main` でないことを確認 (main なら中止)。
+- ブランチのリリースライン (統合先) を引く。以下の「`$LINE`」はこの値で、`main` か `dev-2.1`。ブランチがライン自身 (`dev-2.1` など) なら中止する:
+
+  ```bash
+  bash .claude/scripts/release-line.sh is-line "$(git symbolic-ref --short HEAD)" && echo "ABORT: on a release line"
+  LINE=$(bash .claude/scripts/release-line.sh line)   # crowiLine。記録が無ければ main
+  ```
 - task id を解決: 引数 > worktree ディレクトリ名 (`basename $(git rev-parse
   --show-toplevel)` の先頭 `crowi-` を除去) > `queue.json` の `currentTask`。
   - id は **orchestrate が worktree を特定する key** (worktree パスが `id` を含む)
@@ -63,14 +69,14 @@ watcher) が次の tick で拾い、裏取りした上で `integrate-worktree` �
 
 1. 作業ツリー clean (`git status --porcelain` が空)。dirty なら
    「commit してから再実行」と促して中止 (勝手に commit はしない)。
-2. `git log main..HEAD` が非空 (= 取り込む commit がある)。
+2. `git log "$LINE..HEAD"` が非空 (= 取り込む commit がある)。
 3. 契約を触っていれば `pnpm --filter @crowi/api-contract build`
 4. `pnpm --filter @crowi/api type-check`
 5. `pnpm --filter @crowi/web type-check`
 6. `pnpm --filter @crowi/api test`
 7. `pnpm lint` (errors=0 必須、warnings は許容)
 8. 契約を触っていれば `pnpm check:openapi` (drift なし)
-9. `bash .claude/skills/_shared/e2e-gate.sh main..HEAD` を実行し、出力行 (`RUN: <理由>` / `SKIP: <理由>`) をそのまま読む。e2e を回すかどうかの判断はこのヘルパー 1 箇所にのみ存在する — ここで独自に diff を取って判定し直さない。**`SKIP:` で始まる行を得られたときだけ skip、それ以外 (`RUN:` はもちろん、ヘルパーが出力を返さなかった場合も含む) はすべて run** として扱う (ヘルパーの失敗が skip を意味してはならない)。run のときは e2e を選択実行して green (`pnpm --filter @crowi/e2e e2e ...`。setup project は自動同伴)。選択ルール: `tests/*.spec.ts` に変更があればその spec のみ、src/ 等の共有部のみの変更なら全 spec (この選択ルールと下記 blocked の扱いは変更しない — ヘルパーが決めるのは run/skip のみ)。**infra (docker の mongo/redis) が落ちていて実行できない場合は fail 扱いではなく「blocked: e2e infra down」として signal を立てず報告**(infra を上げて再実行を促す)
+9. `bash .claude/skills/_shared/e2e-gate.sh "$LINE..HEAD"` を実行し、出力行 (`RUN: <理由>` / `SKIP: <理由>`) をそのまま読む。e2e を回すかどうかの判断はこのヘルパー 1 箇所にのみ存在する — ここで独自に diff を取って判定し直さない。**`SKIP:` で始まる行を得られたときだけ skip、それ以外 (`RUN:` はもちろん、ヘルパーが出力を返さなかった場合も含む) はすべて run** として扱う (ヘルパーの失敗が skip を意味してはならない)。run のときは e2e を選択実行して green (`pnpm --filter @crowi/e2e e2e ...`。setup project は自動同伴)。選択ルール: `tests/*.spec.ts` に変更があればその spec のみ、src/ 等の共有部のみの変更なら全 spec (この選択ルールと下記 blocked の扱いは変更しない — ヘルパーが決めるのは run/skip のみ)。**infra (docker の mongo/redis) が落ちていて実行できない場合は fail 扱いではなく「blocked: e2e infra down」として signal を立てず報告**(infra を上げて再実行を促す)
 10. task.json に `extraGates` (`[{ "name": "<表示名>", "cmd": "<シェルコマンド>", "cwd":
     "<worktree 相対パス。省略時は worktree root>" }]`) があれば、**各エントリを順に**
     `cwd` で `cmd` を bash 実行する。iOS 島の `xcodebuild` / `swift test` のような、標準
@@ -171,8 +177,8 @@ spec を経由していないので、内容は **git から起こす**。最低
 (status / worktree 特定 / `readyForMerge.headSha` 照合) が通る形にしつつ、後で人が
 読めるよう provenance を残す:
 
-- `name` — `git log main..HEAD` の主コミット subject から人間可読な 1 行。
-- `commitInfo.commits` — `git log main..HEAD --oneline` の全行。
+- `name` — `git log "$LINE..HEAD"` の主コミット subject から人間可読な 1 行。
+- `commitInfo.commits` — `git log "$LINE..HEAD" --oneline` の全行。
 - `context` / `acceptanceCriteria` — コミット本文から起こせる範囲で要約 (spec が
   無いので簡潔で可)。起こせなければ `context` のみで `acceptanceCriteria` は省略可。
 - `origin` — synthesize した事実を必ず明記 (下記テンプレの固定文)。

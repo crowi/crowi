@@ -1,9 +1,12 @@
 import type Crowi from 'src/crowi';
+import { createAdminAuthorizationDispatcher } from 'src/service/page-access/admin-operations';
+import { resumeJointHierarchyChild } from 'src/service/page-access/joint-hierarchy';
 import { resumeRenameCommand } from 'src/service/page-history/commands/rename';
 import { resumeSubtreeMemberCommand, settleSubtreeRootAfterMember } from 'src/service/page-history/commands/subtree-rename';
 import { resumeRestoreCommand } from 'src/service/page-history/commands/restore';
 import { resumeTrashCommand } from 'src/service/page-history/commands/trash';
 import {
+  JOINT_CHILD_COMMANDS,
   type StrandedTransitionResumer,
   type StrandedTransitionScanResult,
   type StrandedTransitionInspector,
@@ -102,6 +105,8 @@ export interface RunPageHistoryRepairOptions {
   minAgeMs?: number;
   /** Lets the sweep finish a transition its operation still holds. Without it, those are reported, never silently left as landed. */
   resumeCommand?: StrandedTransitionResumer;
+  /** Hands a joint path operation's child to its parent (defaults to the shared administrator dispatcher). */
+  resumeJointChild?: StrandedTransitionInspector;
 }
 
 /**
@@ -120,6 +125,17 @@ type RepairCommandHandler = {
   onTerminal?: (crowi: Crowi, operation: Parameters<StrandedTransitionTerminalHook>[0]) => ReturnType<StrandedTransitionTerminalHook>;
 };
 
+/**
+ * RFC-0026 J-3: a joint path operation's child is handed to its parent before its Page, its event or its own result
+ * are looked at — the parent's coordinator finishes the move, the stub cleanup and every collection's cleanup of a
+ * hard delete, and only its finalizer ends the children. A child whose parent is missing or not a path operation is
+ * reported, never finished here.
+ */
+const resumeJointChild =
+  (crowi: Crowi): StrandedTransitionInspector =>
+  async (operation) =>
+    resumeJointHierarchyChild(crowi, operation, createAdminAuthorizationDispatcher(crowi));
+
 const REPAIR_COMMANDS: Partial<Record<string, RepairCommandHandler>> = {
   rename: { resume: resumeRenameCommand },
   subtree_rename: {
@@ -136,6 +152,13 @@ const REPAIR_COMMANDS: Partial<Record<string, RepairCommandHandler>> = {
   },
   trash: { resume: resumeTrashCommand },
   restore: { resume: resumeRestoreCommand },
+  // Every joint child (the move, its subtree root and members, the hard delete and each stub cleanup) is the parent's.
+  ...Object.fromEntries(
+    JOINT_CHILD_COMMANDS.map((command) => [
+      command,
+      { inspect: (crowi: Crowi, operation) => resumeJointChild(crowi)(operation) } satisfies RepairCommandHandler,
+    ]),
+  ),
 };
 
 const defaultInspectOperation =
@@ -146,6 +169,8 @@ const defaultInspectOperation =
 const defaultResumeCommand =
   (crowi: Crowi): StrandedTransitionResumer =>
   async (operation) => {
+    // A joint child is never resumed as a command of its own.
+    if (operation.parentAuthorizationOperationId != null) return 'blocked';
     const resume = REPAIR_COMMANDS[operation.command]?.resume;
     return resume == null ? 'blocked' : resume(crowi, operation);
   };
@@ -201,6 +226,7 @@ export async function runPageHistoryRepair(crowi: Crowi, opts: RunPageHistoryRep
       batchSize: opts.batchSize,
       resumeAfterOperationId: opts.resumeAfterOperationId,
       inspectOperation: defaultInspectOperation(crowi),
+      resumeJointChild: opts.resumeJointChild ?? resumeJointChild(crowi),
       resumeCommand: opts.resumeCommand ?? defaultResumeCommand(crowi),
       onTerminalResult: defaultTerminalHook(crowi),
       minAgeMs: opts.minAgeMs,

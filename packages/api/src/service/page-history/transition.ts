@@ -3,8 +3,16 @@ import { Types } from 'mongoose';
 import Crowi from 'src/crowi';
 import { type PageDocument, STATUS_RENAMING } from 'src/models/page';
 import type { PageHistoryEventSource } from 'src/models/page-history-event';
+import { nullOrValue } from 'src/models/access-components';
+import {
+  acquirePageWriteSite,
+  assertJointPageWriteContext,
+  type JointPageWriteContext,
+  jointPageBaseFilter,
+  type PageSiteUpdate,
+} from 'src/models/page-write-site';
 
-import { type PageCommandPlanResult, runPageEventCommand } from './page-event-command';
+import { type PageCommandPlanResult, type PageEventCommandOutcome, runPageEventCommand } from './page-event-command';
 
 /**
  * RFC-0021 Phase 2c-2a — the shared runner behind every command that moves a
@@ -23,6 +31,15 @@ import { type PageCommandPlanResult, runPageEventCommand } from './page-event-co
  * the command service's job. Keeping that boundary is what lets the runner land
  * before the operation record's design is settled.
  */
+
+const enterWriter = acquirePageWriteSite('service/page-history/transition.ts#enterTransition');
+
+/** The one terminal write of this site, shared by the history claim and the joint move. */
+const writeEnter = (
+  crowi: Crowi,
+  filter: Record<string, unknown>,
+  update: PageSiteUpdate<'service/page-history/transition.ts#enterTransition'>,
+): Promise<PageDocument | null> => enterWriter.findOneAndUpdate(crowi, filter, update, { returnDocument: 'after' });
 
 /** How many times to retry step 1 when the Page turns out not to have entered yet (matches the 2c-1 claim budget). */
 const DEFAULT_MAX_ENTER_ATTEMPTS = 3;
@@ -66,8 +83,12 @@ export interface PageTransitionInput {
    * a result.
    */
   buildEvent: () => TransitionEvent;
-  /** Command-specific, idempotent work that must happen once the Page is claimed. Re-run on resume. */
-  afterEnter?: () => Promise<void>;
+  /**
+   * Command-specific, idempotent work that must happen once the Page is claimed. Re-run on resume. `enteredEpoch` is
+   * the epoch the claim left the Page at — the claim's own post-image on the first run, the re-read row on a resume —
+   * so cleanup can be bounded to the lineage the claim superseded and never read a later epoch.
+   */
+  afterEnter?: (entered: { enteredEpoch: number }) => Promise<void>;
   /** Command-specific handling of the path the Page just left (a redirect stub, or nothing). Re-run on resume. */
   settleVacatedPath?: () => Promise<void>;
   options?: { maxEnterAttempts?: number };
@@ -147,28 +168,35 @@ export function classifyResume(page: TransitionPageSnapshot | null | undefined, 
  * while one mid-move is not.
  */
 export async function enterTransition(crowi: Crowi, input: PageTransitionInput): Promise<PageDocument | null> {
-  const Page = crowi.model('Page');
+  // `accessPolicyTransition: null` is the other half of the mutual exclusion: a Page held by an
+  // authorization transition cannot be entered by a history transition, and the reverse holds too.
   const filter: Record<string, unknown> = {
     _id: input.pageId,
     path: input.fromPath,
     historyTransition: null,
+    accessPolicyTransition: null,
     status: input.fromStatusPresent ? input.fromStatus : { $exists: false },
   };
-  return Page.findOneAndUpdate(
-    filter,
-    {
-      $set: { path: input.toPath, status: STATUS_RENAMING, historyTransition: { operationId: input.operationId, kind: input.kind } },
-      // Every existing path-moving write advances the collab lifecycle epoch
-      // (`updatePageProperty`'s `advanceEpoch`, which `rename` / `deletePage` /
-      // `revertDeletedPage` all pass) — that is what forces an editor attached
-      // to the old path off the document. Entering a transition moves the path,
-      // so it has to advance it too, and in THIS update: a separate write would
-      // leave a page whose path moved while its epoch did not if we crashed
-      // between them.
-      $inc: { collabLifecycleVersion: 1 },
+  // A trash or a restore ends the Page's collab lineage: its checkpoint is dropped in the very write that advances the
+  // epoch, so no later write can find a checkpoint the new epoch never made. A rename keeps it.
+  const resetsLineage = input.kind === 'trash' || input.kind === 'restore';
+  return writeEnter(crowi, filter, {
+    $set: {
+      path: input.toPath,
+      status: STATUS_RENAMING,
+      historyTransition: { operationId: input.operationId, kind: input.kind },
+      ...(resetsLineage ? { yjsState: null, yjsCheckpointAt: null } : {}),
     },
-    { returnDocument: 'after' },
-  ).exec();
+    // Every existing path-moving write advances the collab lifecycle epoch
+    // (`updatePageProperty`'s `advanceEpoch`, which `rename` / `deletePage` /
+    // `revertDeletedPage` all pass) — that is what forces an editor attached
+    // to the old path off the document. Entering a transition moves the path,
+    // so it has to advance it too, and in THIS update: a separate write would
+    // leave a page whose path moved while its epoch did not if we crashed
+    // between them. It stays an `$inc`: two transitions racing on one Page must
+    // both count, which a `$set` of base + 1 would lose.
+    $inc: { collabLifecycleVersion: 1 },
+  });
 }
 
 /**
@@ -254,7 +282,84 @@ export async function runPageTransition(crowi: Crowi, input: PageTransitionInput
 
   if (entered == null) return { status: 'contended' };
 
-  await input.afterEnter?.();
+  const enteredEpoch = typeof entered.collabLifecycleVersion === 'number' ? entered.collabLifecycleVersion : 0;
+  await input.afterEnter?.({ enteredEpoch });
   await input.settleVacatedPath?.();
   return exitTransition(crowi, input);
+}
+
+// ---------------------------------------------------------------------------------------------
+// The joint variants (RFC-0026 J-4): a move a path operation drives under its own access marker
+// ---------------------------------------------------------------------------------------------
+
+/** What a joint move leaves the Page at. The pointer fields are present only when the move changes them. */
+export interface JointTransitionFinal {
+  path: string;
+  status: string | null;
+  effectiveAccessPolicyId?: Types.ObjectId | null;
+  authorizationPath?: string | null;
+}
+
+/**
+ * Step 1 of a joint move: in place of `historyTransition: null` and `accessPolicyTransition: null` it pins the exact
+ * marker the parent operation owns at N + 1, the Page's sealed source (path, status, pointer, identity fields) and
+ * its content base (revision, current revision, epoch — each with its raw presence), and it writes the final path,
+ * status and pointer together. The marker is the exclusion, so no history transition is claimed. With
+ * `advanceEpoch` the epoch becomes the sealed base + 1 as a literal: a write that raced the epoch matches nothing.
+ * A zero match is classified by the caller from a fresh read.
+ */
+export async function enterJointTransition(
+  crowi: Crowi,
+  context: JointPageWriteContext,
+  input: { final: JointTransitionFinal; advanceEpoch: boolean },
+): Promise<'written' | 'zero-match'> {
+  assertJointPageWriteContext(context);
+  const source = context.source;
+  const filter: Record<string, unknown> = {
+    ...jointPageBaseFilter(context),
+    path: source.path,
+    redirectTo: null,
+    status: nullOrValue(source.status),
+    effectiveAccessPolicyId: nullOrValue(source.effectiveAccessPolicyId),
+  };
+  const set: Record<string, unknown> = { path: input.final.path, status: input.final.status };
+  if ('effectiveAccessPolicyId' in input.final) set.effectiveAccessPolicyId = input.final.effectiveAccessPolicyId ?? null;
+  if ('authorizationPath' in input.final) set.authorizationPath = input.final.authorizationPath ?? null;
+  if (input.advanceEpoch) set.collabLifecycleVersion = (nullOrValue(source.collabLifecycleVersion) ?? 0) + 1;
+  return (await writeEnter(crowi, filter, { $set: set })) ? 'written' : 'zero-match';
+}
+
+/**
+ * Step 3 of a joint move: the Page's path event (when it tracks history) and the release of the parent's marker at
+ * N + 2 in one CAS, pinned to the marker and the final path. The event is filed under `eventOperationId`, the
+ * identity the child's evidence looks for.
+ */
+export async function exitJointTransition(
+  crowi: Crowi,
+  context: JointPageWriteContext,
+  input: {
+    actor: Types.ObjectId | null;
+    source: PageHistoryEventSource;
+    eventOperationId: string;
+    final: JointTransitionFinal;
+    event: TransitionEvent | null;
+  },
+): Promise<PageEventCommandOutcome> {
+  assertJointPageWriteContext(context);
+  const expected: Record<string, unknown> = { path: input.final.path, redirectTo: null };
+  if ('effectiveAccessPolicyId' in input.final) expected.effectiveAccessPolicyId = input.final.effectiveAccessPolicyId ?? null;
+  return runPageEventCommand(crowi, {
+    pageId: context.pageId,
+    actor: input.actor,
+    source: input.source,
+    operationId: input.eventOperationId,
+    marker: {
+      'accessPolicyTransition.operationId': context.marker.operationId,
+      'accessPolicyTransition.fence': context.marker.fence,
+      'accessPolicyTransition.kind': context.marker.kind,
+      accessGeneration: context.marker.generation,
+    },
+    clearMarker: true,
+    plan: () => ({ decision: 'write', expected, set: {}, event: input.event }),
+  });
 }

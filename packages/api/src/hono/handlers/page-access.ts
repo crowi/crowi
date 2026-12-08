@@ -1,0 +1,480 @@
+/**
+ * `page.access` — a Page's access policy over HTTP: the summary, the policy read, the Pages that follow it, and the
+ * two writes that set or remove the Page's own policy.
+ *
+ * Auth rides on the `/pages/*` JWT apply the revision handler installs; scopes are attached per route. The writes
+ * are one call into `writePageAccessPolicyCommand`, which owns authorization, validation, the comparison against
+ * the state the caller read, the operation and everything it writes. This module only shapes requests and maps
+ * outcomes; it writes nothing itself.
+ *
+ * The reads decide READ (then MANAGE for the affected Pages and the policy's write fields) on one model snapshot and
+ * build their DTO from the policy head that snapshot captured. The Page's current state is read again before the bindings and before the response; if
+ * it no longer matches the snapshot the request answers `409 POLICY_REVISION_STALE` instead of mixing in a later
+ * head.
+ */
+import {
+  getPageAccessAffectedPagesRoute,
+  getPageAccessPolicyRoute,
+  checkPageAccessRoute,
+  getPageAccessSummaryRoute,
+  PAGE_OPERATION_REQUIREMENTS,
+  type PageAccessInheritedFrom,
+  type PageAccessCheck,
+  type PageAccessInheritedPolicy,
+  type PageAccessPolicy,
+  removePageAccessPolicyRoute,
+  replacePageAccessPolicyRoute,
+} from '@crowi/api-contract';
+import type { OpenAPIHono } from '@hono/zod-openapi';
+import type { Context } from 'hono';
+import { createMiddleware } from 'hono/factory';
+import { Types } from 'mongoose';
+import type Crowi from 'src/crowi';
+import { type CanonicalPageAccessBinding, objectIdHex } from 'src/models/page-access-canonical';
+import type { PolicySnapshotHead } from 'src/models/page-access-policy';
+import { compareLevel } from 'src/models/page-permission-level';
+import { readPrincipalNames } from 'src/service/page-access/active-roles';
+import { createAdminAuthorizationDispatcher } from 'src/service/page-access/admin-operations';
+import { readAffectedPages } from 'src/service/page-access/affected-pages';
+import {
+  type PageAccessPolicyAction,
+  type PageAccessPolicyCommandOutcome,
+  type PageAccessPolicyState,
+  readPageAccessPolicyState,
+  writePageAccessPolicyCommand,
+} from 'src/service/page-access/anchor-ops';
+import { isTopPagePath, readVerifiedBindings } from 'src/service/page-access/anchor-resolver';
+import { loadLivePageEvidence, readInheritedFrom } from 'src/service/page-access/inherited-from';
+import { snapshotOfEvidence } from 'src/service/page-authorization';
+import {
+  decisionEvidenceKey,
+  loadRawPageVersionEvidence,
+  operationEligibility,
+  PageEvidenceMalformedError,
+  type PageVersionEvidence,
+  readActiveUserPrimary,
+  readRequestAuthority,
+} from 'src/service/page-authorization-evaluator';
+import { authorizePageAccessView, authorizePageRead, evaluatePageAccessLevel, type PageAccessViewAuthorization } from 'src/service/page-authorization-read';
+import { type CallerAccessCredential, projectCallerAccess } from 'src/service/page-caller-access';
+import { toPageHistoryEventSource } from 'src/service/page-history/page-event-command';
+import { createLogger } from 'src/util/logger';
+import type { CrowiHonoBindings } from '../app';
+import { AUTH_REQUIRED_BODY } from '../middleware/auth';
+import { applyScope } from '../middleware/require-scope';
+import { isWebSession } from './federated-auth';
+import { errorBody, internalError, publicCodeOf, readIdempotencyKey, reply, validationError } from './_helpers/admin-authorization';
+import { refuseUnlessRolesReader } from './_helpers/access-read-gate';
+import { callerCredentialOf } from './_helpers/caller-credential';
+import { PAGE_NOT_FOUND_BODY } from './_helpers/errors';
+import { PAGE_NOT_GRANTED_BODY } from './page-hierarchy-responses';
+
+const logger = () => createLogger('crowi:hono:handlers:page-access');
+
+/** R-4: the deployment still decides with legacy authority, so a policy can be neither read for editing nor written. */
+const POLICY_MODEL_REQUIRED_BODY = {
+  error: { code: 'POLICY_MODEL_REQUIRED' as const, message: 'Page access policies are not in effect on this server yet' as const },
+};
+
+const LEGACY_SUMMARY = {
+  authorityMode: 'legacy' as const,
+  accountLevel: null,
+  operations: null,
+  effectiveLevel: null,
+  canManage: false as const,
+  policyState: null,
+  inheritedFrom: null,
+  linkClaimantEnabled: null,
+};
+
+type AllowedView = Extract<PageAccessViewAuthorization, { kind: 'allowed' }>;
+
+const bindingToWire = (binding: CanonicalPageAccessBinding) => ({
+  principalType: binding.principalType,
+  principalId: binding.principalId,
+  level: binding.level,
+});
+
+/** What a stale or broken read answers: a `409` the caller resolves by reading again, or the not-found every hidden Page answers. */
+class ViewRefusal extends Error {
+  constructor(readonly status: 404 | 409) {
+    super('page access view refused');
+  }
+}
+
+const notFound = (): never => {
+  throw new ViewRefusal(404);
+};
+const stale = (): never => {
+  throw new ViewRefusal(409);
+};
+
+/** The head a Page's state rests on: its own policy when it is an anchor, the inherited one otherwise. */
+const headOfState = (state: PageAccessPolicyState): PolicySnapshotHead => (state.kind === 'explicit' ? state.own : state.effective);
+
+const sameHead = (a: PolicySnapshotHead, b: PolicySnapshotHead): boolean =>
+  a._id.equals(b._id) && a.headRevision === b.headRevision && a.authorizationEpoch === b.authorizationEpoch;
+
+/**
+ * Whether the Page's current state is still the one the snapshot decided on: the same decision inputs (pointer,
+ * generation, no marker, ...), pointing at the captured head at the same revision and epoch.
+ */
+function restsOnView(view: AllowedView, state: PageAccessPolicyState): boolean {
+  const page = state.page;
+  return (
+    page.accessPolicyTransition === null &&
+    page.effectiveAccessPolicyId !== null &&
+    page.effectiveAccessPolicyId.equals(view.head._id) &&
+    decisionEvidenceKey(page) === decisionEvidenceKey(view.pageEvidence) &&
+    sameHead(headOfState(state), view.head)
+  );
+}
+
+/** The state read right before the DTO's bindings and again right before the response; both must rest on the snapshot. */
+async function readRestingState(crowi: Crowi, pageId: Types.ObjectId, view: AllowedView): Promise<PageAccessPolicyState> {
+  const state = await readPageAccessPolicyState(crowi, pageId);
+  if (!state) return notFound();
+  if (!restsOnView(view, state)) return stale();
+  return state;
+}
+
+/** READ (and the levels above it) on one snapshot, or why not: `forbidden` when the Page is readable but not at this level, `hidden` when it is not visible at all or a pending operation holds it. */
+export async function readPageAccessViewOutcome(crowi: Crowi, pageId: Types.ObjectId, actorId: Types.ObjectId): Promise<AllowedView | 'forbidden' | 'hidden'> {
+  const page = await loadLivePageEvidence(crowi, pageId);
+  if (!page) return 'hidden';
+  const view = await authorizePageAccessView(crowi, page, actorId);
+  if (view.kind === 'allowed') return view;
+  return view.decision === 'deny-forbidden' ? 'forbidden' : 'hidden';
+}
+
+/** `readPageAccessViewOutcome`, with a hidden Page answered by the not-found every hidden Page gets. */
+export async function readPageAccessView(crowi: Crowi, pageId: Types.ObjectId, actorId: Types.ObjectId): Promise<AllowedView | 'forbidden'> {
+  const outcome = await readPageAccessViewOutcome(crowi, pageId, actorId);
+  return outcome === 'hidden' ? notFound() : outcome;
+}
+
+/**
+ * The caller's own access on the snapshot the view decided: the account level the view holds, projected through this
+ * request's credential. `canManage` stays the view's raw manage and is never narrowed by it.
+ */
+const callerAccessOf = (view: AllowedView, path: string, credential: CallerAccessCredential) =>
+  projectCallerAccess({
+    accountLevel: view.effectiveLevel,
+    credential,
+    eligibility: operationEligibility(view.pageEvidence, path, view.actorId, 'live'),
+  });
+
+async function buildSummary(crowi: Crowi, pageId: Types.ObjectId, actorId: Types.ObjectId, credential: CallerAccessCredential) {
+  if (readRequestAuthority(crowi).mode !== 'model') {
+    // Legacy authority: the reader is told only that they read the Page and that the legacy visibility applies.
+    const page = await loadLivePageEvidence(crowi, pageId);
+    if (!page) return notFound();
+    const decision = await authorizePageRead(crowi, snapshotOfEvidence(page), actorId, 'read', { lifecycle: 'live' });
+    return decision === 'allow' ? LEGACY_SUMMARY : notFound();
+  }
+  const view = await readPageAccessView(crowi, pageId, actorId);
+  if (view === 'forbidden') return notFound();
+  const state = await readRestingState(crowi, pageId, view);
+  const bindings = await readVerifiedBindings(crowi, view.head);
+  if (!bindings) return notFound();
+  const inheritedFrom = state.kind === 'explicit' ? null : await readInheritedFrom(crowi, view.head.anchorPageId, actorId);
+  await readRestingState(crowi, pageId, view);
+  const access = callerAccessOf(view, state.page.path, credential);
+  return {
+    authorityMode: 'model' as const,
+    accountLevel: access.accountLevel,
+    effectiveLevel: access.effectiveLevel,
+    operations: access.operations,
+    canManage: view.canManage,
+    policyState: state.kind,
+    inheritedFrom,
+    linkClaimantEnabled: bindings.some((binding) => binding.principalType === 'linkClaimant' && compareLevel(binding.level, 'read') >= 0),
+    ownPolicyAllowed: !isTopPagePath(state.page.path),
+  };
+}
+
+const USER_NOT_FOUND_BODY = { error: { code: 'USER_NOT_FOUND' as const, message: 'User not found' as const } };
+
+/**
+ * A user's level on a Page, explained by the caller's own view of it: the caller must read the Page (otherwise 404),
+ * `inheritedFrom` shows only the ancestor paths the caller may read, and another user is evaluated from their own
+ * current state on the snapshot the caller read. Returns a response body for a refusal the handler passes through.
+ */
+async function buildCheck(crowi: Crowi, pageId: Types.ObjectId, callerId: Types.ObjectId, targetId: Types.ObjectId, credential: CallerAccessCredential) {
+  const view = await readPageAccessView(crowi, pageId, callerId);
+  if (view === 'forbidden') return notFound();
+  const state = await readRestingState(crowi, pageId, view);
+  const inheritedFrom = state.kind === 'explicit' ? null : await readInheritedFrom(crowi, view.head.anchorPageId, callerId);
+
+  let level: Pick<PageAccessCheck, 'evaluation' | 'accountLevel' | 'effectiveLevel' | 'operations' | 'canManage'>;
+  if (targetId.equals(callerId)) {
+    const access = callerAccessOf(view, state.page.path, credential);
+    level = {
+      evaluation: 'caller-credential',
+      accountLevel: access.accountLevel,
+      effectiveLevel: access.effectiveLevel,
+      operations: access.operations,
+      canManage: view.canManage,
+    };
+  } else {
+    if (!(await readActiveUserPrimary(crowi, targetId))) return 'user-not-found' as const;
+    const evaluation = await evaluatePageAccessLevel(crowi, view, targetId);
+    if (evaluation.kind === 'actor-unavailable') return 'user-not-found' as const;
+    if (evaluation.kind !== 'ok') return stale();
+    // Another account's own result: no credential of theirs is involved, so no operations are stated.
+    level = {
+      evaluation: 'target-account',
+      accountLevel: evaluation.effectiveLevel,
+      effectiveLevel: evaluation.effectiveLevel,
+      operations: null,
+      canManage: evaluation.canManage,
+    };
+  }
+
+  await readRestingState(crowi, pageId, view);
+  return {
+    pageId: objectIdHex(pageId),
+    userId: objectIdHex(targetId),
+    policyState: state.kind,
+    inheritedFrom,
+    ...level,
+  };
+}
+
+type RemovalTarget = NonNullable<Extract<PageAccessPolicyState, { kind: 'explicit' }>['inherited']>;
+
+/** The policy a removal lands on and its confirmation digests, resolved with the Page itself ignored. */
+async function readRemovalTarget(crowi: Crowi, target: RemovalTarget, actorId: Types.ObjectId): Promise<PageAccessInheritedPolicy> {
+  if (target.policy.headRevision === null) return notFound();
+  const bindings = await readVerifiedBindings(crowi, target.policy);
+  if (!bindings) return notFound();
+  return {
+    policyId: objectIdHex(target.policy._id),
+    headRevision: target.policy.headRevision,
+    authorizationEpoch: target.policy.authorizationEpoch,
+    inheritedFrom: await readInheritedFrom(crowi, target.anchorPageId, actorId),
+    bindings: bindings.map(bindingToWire),
+  };
+}
+
+/**
+ * The policy any reader of the Page may see: who holds which level on it. A manager also reads what only an edit uses —
+ * the own revision a write compares against, and the policy a removal would land on with the principals it names.
+ */
+async function buildPolicy(crowi: Crowi, pageId: Types.ObjectId, actorId: Types.ObjectId): Promise<PageAccessPolicy> {
+  const view = await readPageAccessView(crowi, pageId, actorId);
+  if (view === 'forbidden') return notFound();
+  const state = await readRestingState(crowi, pageId, view);
+  const bindings = await readVerifiedBindings(crowi, view.head);
+  if (!bindings || view.head.headRevision === null) return notFound();
+
+  const target = view.canManage && state.kind === 'explicit' ? (state.inherited ?? notFound()) : null;
+  const inheritedPolicy = target ? await readRemovalTarget(crowi, target, actorId) : null;
+  // Only the principals this policy (or, for its manager, its removal target) binds are named.
+  const names = await readPrincipalNames(crowi, [...bindings, ...(inheritedPolicy?.bindings ?? [])]);
+  if (!names) return notFound();
+
+  const final = await readRestingState(crowi, pageId, view);
+  if (target && !(final.kind === 'explicit' && final.inherited && sameHead(target.policy, final.inherited.policy))) return stale();
+
+  const shared = {
+    policyState: state.kind,
+    policyId: objectIdHex(view.head._id),
+    headRevision: view.head.headRevision,
+    authorizationEpoch: view.head.authorizationEpoch,
+    bindings: bindings.map(bindingToWire),
+    ...names,
+  };
+  if (!view.canManage) return { view: 'reader', ...shared };
+  return { view: 'manager', ...shared, expectedRevision: state.kind === 'explicit' ? view.head.headRevision : null, inheritedPolicy };
+}
+
+/** E-1: one command outcome to its response. Authorization refusals carry nothing beyond the shared bodies. */
+function respondToCommand(c: Context, outcome: PageAccessPolicyCommandOutcome): never {
+  switch (outcome.outcome) {
+    case 'applied':
+    case 'applied-then-superseded':
+      return reply(
+        c,
+        {
+          operationId: outcome.operationId,
+          outcome: outcome.outcome,
+          action: outcome.action,
+          policyId: outcome.policyId,
+          policyRevision: outcome.policyRevision,
+        },
+        200,
+      );
+    case 'hidden':
+    case 'not-found':
+      return c.json(PAGE_NOT_FOUND_BODY, 404) as never;
+    case 'forbidden':
+      return c.json(PAGE_NOT_GRANTED_BODY, 403) as never;
+    case 'pending':
+      return reply(c, { operationId: outcome.operationId, outcome: 'pending', code: 'AUTHORIZATION_INVALIDATION_PENDING' }, 202);
+    case 'busy':
+      return reply(
+        c,
+        errorBody('AUTHORIZATION_OPERATION_IN_PROGRESS', {
+          ...(outcome.operationId ? { operationId: outcome.operationId } : {}),
+          ...(outcome.retryAt ? { retryAt: outcome.retryAt } : {}),
+        }),
+        409,
+      );
+    case 'idempotency-conflict':
+      return reply(c, errorBody('IDEMPOTENCY_KEY_CONFLICT'), 409);
+    case 'invalid-request':
+      if (outcome.bindingErrors) return validationError(c, ['bindings'], { bindingErrors: outcome.bindingErrors });
+      return validationError(c, outcome.code === 'confirmation-digest' ? ['confirmationDigest'] : []);
+    case 'internal-error':
+      return internalError(c);
+    case 'failed': {
+      if (outcome.code === 'policy-model-required') return c.json(POLICY_MODEL_REQUIRED_BODY, 409) as never;
+      const code = publicCodeOf(outcome.code);
+      if (!outcome.replay && code === 'DESTRUCTIVE_CONFIRMATION_REQUIRED' && outcome.digest && outcome.reason) {
+        return reply(c, errorBody(code, { details: { digest: outcome.digest, reason: outcome.reason } }), 409);
+      }
+      return reply(c, errorBody(code), 409);
+    }
+  }
+}
+
+/**
+ * A token proposes a policy change as a plan; only a Web session writes the policy itself. Registered ahead of the
+ * writes' scope guard so a token without the scope, or with a malformed body, is still told it needs a Web approval.
+ */
+const requireWebCredential = createMiddleware<CrowiHonoBindings>(async (c, next) => {
+  if (!c.get('authContext')) return c.json(AUTH_REQUIRED_BODY, 401);
+  if (!isWebSession(c)) return c.json(WEB_APPROVAL_REQUIRED_BODY, 403);
+  await next();
+});
+
+const WEB_APPROVAL_REQUIRED_BODY = {
+  error: { code: 'WEB_APPROVAL_REQUIRED' as const, message: 'A page access policy is changed from a Web session; propose it as an access change plan' },
+};
+
+export const registerPageAccessRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+  for (const route of [replacePageAccessPolicyRoute, removePageAccessPolicyRoute]) app.on(route.method, route.getRoutingPath(), requireWebCredential);
+  const { readContent, changePolicy } = PAGE_OPERATION_REQUIREMENTS;
+  applyScope(app, getPageAccessSummaryRoute, readContent.scope);
+  applyScope(app, getPageAccessPolicyRoute, readContent.scope);
+  applyScope(app, getPageAccessAffectedPagesRoute, readContent.scope);
+  applyScope(app, checkPageAccessRoute, readContent.scope);
+  applyScope(app, replacePageAccessPolicyRoute, changePolicy.scope);
+  applyScope(app, removePageAccessPolicyRoute, changePolicy.scope);
+
+  /** Run one request; a refused view becomes its response, anything unexpected a redacted 500 with the error's name and the Page id. */
+  const guard = async (c: Context, pageId: string, run: () => Promise<never>): Promise<never> => {
+    try {
+      return await run();
+    } catch (err) {
+      if (err instanceof ViewRefusal) {
+        return err.status === 404 ? (c.json(PAGE_NOT_FOUND_BODY, 404) as never) : reply(c, errorBody('POLICY_REVISION_STALE'), 409);
+      }
+      logger().warn('page access request failed', { errorName: err instanceof Error ? err.name : 'unknown', pageId });
+      return internalError(c);
+    }
+  };
+
+  /** One write: the R-4 gate first, then the command with the shared dispatcher and the request's edit channel. */
+  const runCommand = (c: Context<CrowiHonoBindings>, pageId: string, action: PageAccessPolicyAction): Promise<never> =>
+    guard(c, pageId, async () => {
+      const key = readIdempotencyKey(c);
+      if (!key) return validationError(c, ['idempotency-key']);
+      if (readRequestAuthority(crowi).mode !== 'model') return c.json(POLICY_MODEL_REQUIRED_BODY, 409) as never;
+      const outcome = await writePageAccessPolicyCommand(crowi, {
+        pageId: new Types.ObjectId(pageId),
+        actorId: c.get('user')._id as Types.ObjectId,
+        idempotencyKey: key,
+        action,
+        source: toPageHistoryEventSource(c.get('authContext')?.kind),
+        dispatcher: createAdminAuthorizationDispatcher(crowi),
+      });
+      return respondToCommand(c, outcome);
+    });
+
+  const confirmationOf = (body: {
+    confirmDestructive?: boolean;
+    confirmationDigest?: string;
+    confirmationReason?: PageAccessPolicyAction['confirmationReason'];
+  }) => ({
+    ...(body.confirmDestructive !== undefined ? { confirmDestructive: body.confirmDestructive } : {}),
+    ...(body.confirmationDigest !== undefined ? { confirmationDigest: body.confirmationDigest } : {}),
+    ...(body.confirmationReason !== undefined ? { confirmationReason: body.confirmationReason } : {}),
+  });
+
+  return app
+    .openapi(getPageAccessSummaryRoute, async (c) => {
+      const { pageId } = c.req.valid('param');
+      return guard(c, pageId, async () =>
+        reply(c, await buildSummary(crowi, new Types.ObjectId(pageId), c.get('user')._id as Types.ObjectId, callerCredentialOf(c)), 200),
+      );
+    })
+    .openapi(getPageAccessPolicyRoute, async (c) => {
+      const { pageId } = c.req.valid('param');
+      return guard(c, pageId, async () => {
+        if (readRequestAuthority(crowi).mode !== 'model') return c.json(POLICY_MODEL_REQUIRED_BODY, 409) as never;
+        return reply(c, await buildPolicy(crowi, new Types.ObjectId(pageId), c.get('user')._id as Types.ObjectId), 200);
+      });
+    })
+    .openapi(checkPageAccessRoute, async (c) => {
+      const { pageId } = c.req.valid('param');
+      const { userId } = c.req.valid('query');
+      return guard(c, pageId, async () => {
+        const callerId = c.get('user')._id as Types.ObjectId;
+        const targetId = userId === undefined ? callerId : new Types.ObjectId(userId);
+        if (!targetId.equals(callerId)) {
+          const refusal = refuseUnlessRolesReader(c);
+          if (refusal) return refusal as never;
+        }
+        if (readRequestAuthority(crowi).mode !== 'model') return c.json(POLICY_MODEL_REQUIRED_BODY, 409) as never;
+        const check = await buildCheck(crowi, new Types.ObjectId(pageId), callerId, targetId, callerCredentialOf(c));
+        if (check === 'user-not-found') return c.json(USER_NOT_FOUND_BODY, 404) as never;
+        return reply(c, check, 200);
+      });
+    })
+    .openapi(getPageAccessAffectedPagesRoute, async (c) => {
+      const { pageId } = c.req.valid('param');
+      return guard(c, pageId, async () => {
+        if (readRequestAuthority(crowi).mode !== 'model') return c.json(POLICY_MODEL_REQUIRED_BODY, 409) as never;
+        const actorId = c.get('user')._id as Types.ObjectId;
+        // A management view: hidden is 404, readable without MANAGE is 403.
+        const view = await readPageAccessView(crowi, new Types.ObjectId(pageId), actorId);
+        if (view === 'forbidden' || !view.canManage) return c.json(PAGE_NOT_GRANTED_BODY, 403) as never;
+        const page = await loadLivePageEvidence(crowi, view.pageEvidence.pageId);
+        if (!page) return notFound();
+        return reply(
+          c,
+          await readAffectedPages(crowi, { _id: page.pageId, path: page.path, effectiveAccessPolicyId: page.effectiveAccessPolicyId }, actorId),
+          200,
+        );
+      });
+    })
+    .openapi(replacePageAccessPolicyRoute, async (c) => {
+      const { pageId } = c.req.valid('param');
+      const body = c.req.valid('json');
+      // The bindings travel in the order and form the caller wrote; the command validates their meaning.
+      const bindings = body.bindings.map((b) => ({ principalType: b.principalType, principalId: b.principalId, level: b.level }));
+      const action: PageAccessPolicyAction =
+        body.expectedRevision === null
+          ? {
+              kind: 'put',
+              bindings,
+              expectedRevision: null,
+              expectedInheritedSource: { policyId: body.expectedInheritedSource.policyId, headRevision: body.expectedInheritedSource.headRevision },
+              ...confirmationOf(body),
+            }
+          : { kind: 'put', bindings, expectedRevision: body.expectedRevision, ...confirmationOf(body) };
+      return runCommand(c, pageId, action);
+    })
+    .openapi(removePageAccessPolicyRoute, async (c) => {
+      const { pageId } = c.req.valid('param');
+      const body = c.req.valid('json');
+      return runCommand(c, pageId, {
+        kind: 'delete',
+        expectedRevision: body.expectedRevision,
+        expectedInheritedSource: { policyId: body.expectedInheritedSource.policyId, headRevision: body.expectedInheritedSource.headRevision },
+        ...confirmationOf(body),
+      });
+    });
+};

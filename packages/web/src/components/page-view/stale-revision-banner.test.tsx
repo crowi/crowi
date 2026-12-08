@@ -1,4 +1,5 @@
 import { m } from '@paraglide/messages.js';
+import { overwriteGetLocale } from '@paraglide/runtime.js';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { PropsWithChildren } from 'react';
@@ -79,6 +80,24 @@ describe('StaleRevisionBanner — restoring an artifact version (AC-04)', () => 
 
     await waitFor(() => expect(notifyError).toHaveBeenCalledTimes(1));
     expect(notifyError.mock.calls[0][0]).toContain('fixed ingest rejection message');
+    expect(notifyInfo).not.toHaveBeenCalled();
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['en', 'Restoring this page requires edit permission (edit).'],
+    ['ja', 'このページの版の復元には編集権限（edit）が必要です。'],
+  ] as const)('on a readable-but-not-editable refusal, shows the edit requirement (%s) without a success notice or navigation', async (locale, expected) => {
+    overwriteGetLocale(() => locale);
+    const body = { error: { code: 'PAGE_NOT_GRANTED', message: 'Page is not granted for the user', details: { requiredLevel: 'edit' } } };
+    revertToRevision.mockResolvedValue({ ok: false, status: 403, json: async () => body });
+    renderBanner();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: m['page.revert_to_this_version']() }));
+    });
+
+    await waitFor(() => expect(notifyError).toHaveBeenCalledWith(expected));
     expect(notifyInfo).not.toHaveBeenCalled();
     expect(push).not.toHaveBeenCalled();
   });

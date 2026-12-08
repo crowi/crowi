@@ -3,6 +3,10 @@ import { expect, test } from '../src/fixtures';
 import { EditorPage } from '../src/pages/editor-page';
 import { readSharedState } from '../src/shared-state';
 
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 test('collab propagates edits between two authenticated users', async ({ userAPage, userBPage }) => {
   const { pageId } = await readSharedState();
   const editorA = new EditorPage(userAPage);
@@ -17,36 +21,38 @@ test('collab propagates edits between two authenticated users', async ({ userAPa
 
 /**
  * RFC-0017 Phase 1 — rename/delete must invalidate a live collab editor:
- * the client sees a force-reload prompt and never silently merges the
- * lifecycle transition into its still-open (now stale) session, AND a save
- * attempted from that stale session is rejected server-side (the
- * `executeSave` atomic CAS folds `collabLifecycleVersion`) rather than
- * silently landing as a new revision. These tests seed their OWN dedicated
- * page (not the collab.spec.ts shared page above) since a rename/delete
- * permanently mutates it.
+ * the client sees a force-reload prompt, and a save attempted from the
+ * invalidated session is rejected server-side (the `executeSave` atomic CAS
+ * folds `collabLifecycleVersion`) rather than silently landing as a new
+ * revision. These tests seed their OWN dedicated page (not the
+ * collab.spec.ts shared page above) since a rename/delete permanently
+ * mutates it.
  *
  * The reload prompt is `CollabForceReloadDialog`
  * (`packages/web/src/components/editor/collab-force-reload-dialog.tsx`), a
  * Radix `AlertDialog` (`role="alertdialog"`). userB's context is used purely
  * as an authenticated actor for the API call — the mutation is not driven
- * through userB's UI, matching "a different window/API renames or deletes
- * the page" from the task's e2eTargets summary.
+ * through userB's UI.
  *
- * The stale-save attempt (`editorA.clickSave()`) is deliberately fired
- * right after the rename/delete API call resolves, well within the
- * invalidator's `DEFAULT_INVALIDATE_GRACE_MS` (1500ms) drain window before
- * the still-open connection is force-closed — see
- * `packages/collab/src/invalidation.ts`. AC-41's outcome is verified via
- * `getPageBody`, not by inspecting the client's error path: the persisted
- * revision body is asserted to be UNCHANGED from before the mutation, so a
- * regression that let the stale save through would fail this test even if
- * the reload prompt still happened to render for an unrelated reason.
+ * A rename moves the Page to a new lifecycle epoch, and the session that was
+ * open on the old epoch is stopped: its document text is captured into the
+ * recovery copy the dialog offers (copy / download / discard), the editor
+ * reconnects with a fresh token, and it shows the canonical document of the
+ * new epoch. Text that only reached the old epoch's journal is not carried
+ * into the new document, so the recovery copy — not the editor — is where the
+ * text typed before the rename must survive. The collab token endpoint
+ * refuses a deleted page, so after a delete no new session replaces the old
+ * one and that editor keeps its text on screen.
+ *
+ * The stale-save attempt (`editorA.clickSave()`) is fired right after the
+ * rename/delete API call resolves, before the invalidator's drain window
+ * force-closes the connection — see `packages/collab/src/invalidation.ts`.
+ * The outcome is verified via `getPageBody`: the persisted revision body is
+ * asserted to be UNCHANGED from before the mutation, so a regression that let
+ * the stale save through fails even if the reload prompt still renders.
  */
 test.describe('RFC-0017 Phase 1 — rename/delete invalidates a live collab editor', () => {
-  test('rename opens a force-reload prompt and rejects a stale save from the still-open editor (no silent merge, no persistence)', async ({
-    userAPage,
-    userBPage,
-  }) => {
+  test('rename opens a force-reload prompt that keeps the typed text and rejects a stale save (no persistence)', async ({ userAPage, userBPage }) => {
     const path = `/e2e/collab/rfc0017-rename-${Date.now()}`;
     const originalBody = '# RFC-0017 rename target\n\noriginal body';
     const pageId = await createPageViaApi(userAPage.context(), { path, body: originalBody });
@@ -63,12 +69,14 @@ test.describe('RFC-0017 Phase 1 — rename/delete invalidates a live collab edit
     // connection is still alive (pre-force-close).
     await editorA.clickSave();
 
-    // The reload prompt must appear — not a silent content swap.
+    // The reload prompt must appear, so the document swap is never silent,
+    // and it must hold the text this session had typed before the rename.
     await expect(userAPage.getByRole('alertdialog')).toBeVisible({ timeout: 15_000 });
-    // The stale editor content is untouched (no silent merge of the
-    // post-rename state over the live session) — the marker this session
-    // typed before the rename is still exactly what's on screen.
-    await expect(userAPage.locator('.cm-content').first()).toContainText(marker.trim());
+    await expect(userAPage.getByTestId('collab-recovery-copy').getByRole('textbox')).toHaveValue(new RegExp(escapeRegExp(marker.trim())));
+    // The editor reconnected on the new epoch: it shows the canonical
+    // document and accepts input again.
+    await expect(userAPage.locator('.cm-content').first()).toContainText('original body');
+    await expect(userAPage.locator('.cm-content[contenteditable="true"]:not([aria-readonly="true"])').first()).toBeVisible({ timeout: 15_000 });
 
     // AC-41 — the stale save never landed: the persisted revision body is
     // still exactly the pre-rename content, it never picked up the marker
@@ -149,7 +157,11 @@ test.describe('RFC-0017 Phase 1 — rename/delete invalidates a live collab edit
     // `page-renamed` broadcast from its own per-page `Page.rename` call
     // inside `renameTree`), not just the root.
     await expect(userAPage.getByRole('alertdialog')).toBeVisible({ timeout: 15_000 });
-    await expect(userAPage.locator('.cm-content').first()).toContainText(marker.trim());
+    await expect(userAPage.getByTestId('collab-recovery-copy').getByRole('textbox')).toHaveValue(new RegExp(escapeRegExp(marker.trim())));
+    // The editor reconnected on the new epoch: it shows the canonical
+    // document and accepts input again.
+    await expect(userAPage.locator('.cm-content').first()).toContainText('original child body');
+    await expect(userAPage.locator('.cm-content[contenteditable="true"]:not([aria-readonly="true"])').first()).toBeVisible({ timeout: 15_000 });
 
     // AC-41 — the stale save never landed on the CHILD page: its persisted
     // revision body is still exactly the pre-rename content.

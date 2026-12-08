@@ -22,8 +22,11 @@
   "packageManager": "pnpm@10.34.3",
   "pnpm": {
     "overrides": {
-      "fast-xml-parser": "5.7.3",
-      "js-yaml@>=4.0.0 <4.3.2": "4.3.2"
+      "fast-xml-parser": "5.12.1",
+      "js-yaml@>=4.0.0 <4.3.2": "4.3.2",
+      "katex@>=0.11.0 <0.18.2": "^0.18.11",
+      "glob@>=9.0.0 <14.0.6": "^14.0.6",
+      "minimatch@>=7.0.0 <11.0.7": "^11.0.7"
     }
   },
   "scripts": {
@@ -37,7 +40,7 @@
     "build:images": "node scripts/build-images.mjs",
     "test": "turbo run test --output-logs=${TURBO_TEST_LOGS:-errors-only} --concurrency=3 --filter=!@crowi/plugin-renderer-mermaid; s1=$?; turbo run test --output-logs=${TURBO_TEST_LOGS:-errors-only} --concurrency=1 --filter=@crowi/plugin-renderer-mermaid; s2=$?; exit $(( s1 || s2 ))",
     "test:scripts": "node --test scripts/*.test.mjs packages/*/scripts/*.test.mjs .claude/scripts/*.test.mjs .claude/skills/*/tests/*.test.mjs",
-    "test:scripts:sh": "for f in .claude/scripts/git-test-env-isolation.test.sh .claude/scripts/orchestrate-watch.test.sh .claude/scripts/task-state.test.sh .claude/skills/crowi-feature/tests/pipeline-contract-v2-review.test.sh .claude/skills/_shared/tests/validate-implementation-spec.test.sh .claude/skills/_shared/tests/e2e-gate.test.sh; do echo \"--- $f ---\"; bash \"$f\" || exit 1; done",
+    "test:scripts:sh": "for f in .claude/scripts/git-test-env-isolation.test.sh .claude/scripts/orchestrate-watch.test.sh .claude/scripts/release-line.test.sh .claude/scripts/task-state.test.sh .claude/skills/crowi-feature/tests/pipeline-contract-v2-review.test.sh .claude/skills/_shared/tests/validate-implementation-spec.test.sh .claude/skills/_shared/tests/e2e-gate.test.sh; do echo \"--- $f ---\"; bash \"$f\" || exit 1; done",
     "test:flake": "node scripts/test-flake-report.mjs",
     "test:flake-taxonomy": "node scripts/test-flake-taxonomy.mjs",
     "test:server": "turbo run test:server",
@@ -66,6 +69,7 @@
     "@typescript-eslint/parser": "catalog:",
     "eslint": "catalog:",
     "lefthook": "^2.1.6",
+    "modern-web-guidance": "1.0.0",
     "turbo": "^2.9.16"
   }
 }

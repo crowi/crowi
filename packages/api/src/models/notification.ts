@@ -114,6 +114,13 @@ export default (crowi: Crowi) => {
       .exec();
   };
 
+  /**
+   * Creates or extends the notification row for `user` and forwards it to every notifier driver.
+   *
+   * The caller guarantees `user` may read `activity.target`: the watcher fan-out and the mention dispatcher both
+   * select recipients with `selectReadableRecipients` first. It is deliberately not judged again here, because
+   * that would repeat the authorization reads on every activity for every recipient.
+   */
   notificationSchema.statics.upsertByActivity = async function (user, activity, createdAt = null) {
     const { _id: activityId, targetModel, target, action } = activity;
 

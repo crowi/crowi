@@ -8,6 +8,8 @@ import type { PageHistoryOperationDocument } from 'src/models/page-history-opera
 import { allocateContentSequence, readHistoryTrackingState } from '../content-sequence';
 import { hasOperationCompletionEvidence, type StrandedTransitionAction } from '../operation';
 import { type PageTransitionOutcome, runPageTransition } from '../transition';
+import type { UserDocument } from 'src/models/user';
+import { systemPageCreation } from 'src/service/page-authorization-write';
 
 /**
  * RFC-0021 Phase 2c-2a — rename as a history-producing command.
@@ -71,78 +73,124 @@ async function createRedirectStub(crowi: Crowi, fromPath: string, toPath: string
     const occupant = await Page.findOne({ path: fromPath }).exec();
     if (occupant != null) return false;
 
-    await Page.createPage(fromPath, `redirect ${toPath}`, user, { redirectTo: toPath, allowNonExistentUserPage: true, contentType: 'markdown' });
+    await Page.createPage(fromPath, `redirect ${toPath}`, user as UserDocument | null, {
+      creation: systemPageCreation('redirect-stub'),
+      redirectTo: toPath,
+      allowNonExistentUserPage: true,
+      contentType: 'markdown',
+    });
     return true;
   } catch {
     return false;
   }
 }
 
-export async function renamePageCommand(crowi: Crowi, input: RenamePageCommandInput): Promise<RenamePageCommandOutcome> {
+/**
+ * RFC-0021 rename-promotion step, shared by the history rename and the joint path move (RFC-0026 J-5): an untracked
+ * Page whose current Revision is its own is promoted to tracked history in place before it moves, so its move gets a
+ * `page_renamed` event like any other. A missing or foreign Revision leaves it untracked. `proceed` means the move may
+ * go on (promoted, or nothing to promote); `contended` means the promotion has not finished and the same request
+ * should be sent again.
+ *
+ * Never `input.page` from here on: the first delivery of a single-page rename hands the command a
+ * `Page.populatePageData`-processed page, whose `revision` is a populated `Revision` Document rather than the raw
+ * pointer the allocator's CAS filter compares against. A dedicated primary read sidesteps that, and its `path` check
+ * stands in for "is this a first entry, not a resume".
+ */
+export async function promoteUntrackedSource(
+  crowi: Crowi,
+  input: { pageId: Types.ObjectId; fromPath: string },
+): Promise<'proceed' | 'contended' | 'page-missing'> {
   const Page = crowi.model('Page');
+  const Revision = crowi.model('Revision');
+  try {
+    const fresh = (await Page.findById(input.pageId)
+      .select('path revision historyTracking')
+      .read('primary')
+      .lean()
+      .exec()) as UntrackedPromotionSnapshot | null;
+    if (fresh == null) return 'page-missing';
+    const freshRevision = fresh.revision;
+    const isFirstEntry = fresh.path === input.fromPath;
+    const stillUntracked = readHistoryTrackingState(fresh) === 'untracked';
+    if (!stillUntracked || !isFirstEntry || freshRevision == null) return 'proceed';
+    // Ownership, not mere existence: an orphan or foreign Revision would otherwise be "promoted" by a CAS that never
+    // checks ownership itself. `== null` because `Model.exists()` returns `{ _id }` or `null`, never `false`.
+    const owned = await Revision.exists({ _id: freshRevision, page: input.pageId }).read('primary');
+    if (owned == null) return 'proceed';
+    const promotion = await allocateContentSequence(crowi, input.pageId, freshRevision, { promotionOnly: true });
+    const proceeds = (promotion.allocated && promotion.materialized) || (!promotion.allocated && promotion.reason === 'not-eligible');
+    return proceeds ? 'proceed' : 'contended';
+  } catch {
+    return 'contended';
+  }
+}
+
+/**
+ * RFC-0026 L-3: the redirect stub a joint path move leaves at the path it vacated. The existing rules decide whether
+ * one is made and what it is (the acting user as creator, public, through the redirect-stub system creation); the
+ * typed adapter inserts it with a fixed id and its pointer initialized in the same insert — the source's original
+ * pointer and authorization path under model authority, no pointer and the vacated path under legacy authority. An
+ * occupant that is not this stub is never overwritten: the move records that it left no stub. An unknown answer is
+ * read back by the fixed id. Never re-enters the hierarchy creation protocol: a stub is not a creation.
+ */
+export async function createJointRedirectStub(
+  crowi: Crowi,
+  input: {
+    stubId: Types.ObjectId;
+    fromPath: string;
+    toPath: string;
+    user: unknown;
+    authority: 'legacy' | 'model';
+    sourcePointer: Types.ObjectId | null;
+    sourceAuthorizationPath: string | null;
+  },
+): Promise<boolean> {
+  const Page = crowi.model('Page');
+  const occupant = (await Page.findOne({ path: input.fromPath }).read('primary').exec()) as PageDocument | null;
+  if (occupant) return occupant._id.equals(input.stubId);
+  try {
+    await Page.createPage(input.fromPath, `redirect ${input.toPath}`, input.user as UserDocument | null, {
+      creation: systemPageCreation('redirect-stub'),
+      redirectTo: input.toPath,
+      allowNonExistentUserPage: true,
+      contentType: 'markdown',
+      redirectStub: {
+        stubId: input.stubId,
+        effectiveAccessPolicyId: input.authority === 'model' ? input.sourcePointer : null,
+        authorizationPath: input.authority === 'model' ? (input.sourceAuthorizationPath ?? input.fromPath) : input.fromPath,
+      },
+    });
+    return true;
+  } catch {
+    const readBack = (await Page.findById(input.stubId).read('primary').exec()) as PageDocument | null;
+    return readBack !== null && readBack.path === input.fromPath && readBack.redirectTo === input.toPath;
+  }
+}
+
+/**
+ * RFC-0026: what a rename does to the Page once a joint path operation moved it under its own marker (the epoch moved
+ * with the path in the same write): the reload prompt, and the display-only `revision.path` sync. Idempotent.
+ */
+export async function runJointRenameEffects(crowi: Crowi, input: { pageId: Types.ObjectId; fromPath: string; toPath: string }): Promise<void> {
+  crowi.model('Page').invalidateLiveCollabDoc(input.pageId, 'page-renamed');
+  await crowi.model('Revision').updateRevisionListByPath(input.fromPath, { path: input.toPath });
+}
+
+export async function renamePageCommand(crowi: Crowi, input: RenamePageCommandInput): Promise<RenamePageCommandOutcome> {
   const Revision = crowi.model('Revision');
   const pageEvent = crowi.event('Page');
 
   const { fromPath, fromStatus, fromStatusPresent } = input;
   let redirectCreated = false;
 
-  // RFC-0021 rename-promotion step — untracked (pointer-carrying) pages are
-  // promoted to `ready` in-place before the move, so they get a
-  // `page_renamed` event like any other rename. Gated on the SNAPSHOT
-  // `input.page` carries (no DB read yet): `ready`/`migrating` never demote
-  // back to `untracked`, so a stale-but-not-`untracked` snapshot is never a
-  // wrong direction to skip this on, and skipping it is what keeps a
-  // `ready`-page rename at zero extra queries.
+  // Gated on the SNAPSHOT `input.page` carries (no DB read yet): `ready`/`migrating` never demote back to
+  // `untracked`, so a stale-but-not-`untracked` snapshot is never a wrong direction to skip this on, and skipping it
+  // is what keeps a `ready`-page rename at zero extra queries.
   if (readHistoryTrackingState(input.page) === 'untracked') {
-    try {
-      // Never `input.page` from here on: the first delivery of a single-page
-      // rename hands this command a `Page.populatePageData`-processed page,
-      // whose `revision` is a populated `Revision` Document rather than the
-      // raw pointer the allocator's CAS filter compares against — comparing
-      // `String(doc)` there is always false, which would make every such
-      // Page permanently unpromotable. A dedicated read of the current
-      // Document sidesteps that entirely. Pinned to primary because the
-      // `path` check below stands in for "is this a first entry, not a
-      // resume" — a stale secondary read of `path` would let a resume
-      // through as if it were a first entry.
-      const fresh = (await Page.findById(input.page._id)
-        .select('path revision historyTracking')
-        .read('primary')
-        .lean()
-        .exec()) as UntrackedPromotionSnapshot | null;
-
-      if (fresh == null) return { status: 'page-missing' };
-
-      const freshRevision = fresh.revision;
-      const isFirstEntry = fresh.path === input.fromPath;
-      const stillUntracked = readHistoryTrackingState(fresh) === 'untracked';
-
-      if (stillUntracked && isFirstEntry && freshRevision != null) {
-        // Ownership, not mere existence: an orphan (missing `page`) or
-        // foreign (someone else's `page`) Revision would otherwise be
-        // "promoted" by a CAS that never checks ownership itself, jamming
-        // the outbox once `materializePendingEntry`'s own ownership guard
-        // rejects it after the fact. `== null` (not `=== false`) because
-        // `Model.exists()` never returns `false` — only a matching `{ _id
-        // }` or `null`.
-        const owned = await Revision.exists({ _id: freshRevision, page: input.page._id }).read('primary');
-        if (owned != null) {
-          const promotion = await allocateContentSequence(crowi, input.page._id, freshRevision, { promotionOnly: true });
-          const proceedsToTransition = (promotion.allocated && promotion.materialized) || (!promotion.allocated && promotion.reason === 'not-eligible');
-          if (!proceedsToTransition) {
-            // Only these two allocator outcomes mean "page has not moved":
-            // a stuck outbox right after a successful CAS, or a transient
-            // claim/drain-budget exhaustion. Both are retried by resending
-            // the same request — promotion is idempotent, so a retry either
-            // resumes this same promotion or (once it lands) proceeds as a
-            // normal `ready`-page rename.
-            return { status: 'contended', redirectCreated: false };
-          }
-        }
-      }
-    } catch {
-      return { status: 'contended', redirectCreated: false };
-    }
+    const promoted = await promoteUntrackedSource(crowi, { pageId: input.page._id, fromPath: input.fromPath });
+    if (promoted === 'page-missing') return { status: 'page-missing' };
+    if (promoted === 'contended') return { status: 'contended', redirectCreated: false };
   }
 
   const outcome = await runPageTransition(crowi, {
@@ -167,6 +215,10 @@ export async function renamePageCommand(crowi: Crowi, input: RenamePageCommandIn
       payload: { fromPath, toPath: input.toPath, redirectCreated, subtree: input.subtree === true },
     }),
     afterEnter: async () => {
+      // The entering write advanced the epoch: tell the live documents first, so a failing path sync below can never
+      // suppress it. Runs on the first entry and on a resume of this same operation, never for a rename that did not
+      // enter.
+      crowi.model('Page').invalidateLiveCollabDoc(input.page._id, 'page-renamed');
       // Display-only sync of the denormalised `revision.path`. Idempotent, and
       // re-run on resume: history retrieval resolves the owning page through
       // the immutable `revision.page`, so a stale path here is cosmetic.

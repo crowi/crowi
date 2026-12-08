@@ -1,4 +1,4 @@
-import { GetPageRequestSchema } from '@crowi/api-contract';
+import { GetPageRequestSchema, type PageCallerAccess } from '@crowi/api-contract';
 import type { Command } from 'commander';
 
 import { authedFetch, CliError, EXIT } from '../lib/http';
@@ -12,7 +12,9 @@ import { requireProfile } from './_shared';
  * The `GET /api/pages` response (GetPageResponseSchema). Parsed
  * leniently — only the fields the CLI reads are declared. The body (markdown
  * or, for an artifact page, HTML) lives at `page.revision.body`; the current
- * revision id (needed by `edit`) at `page.revision._id`.
+ * revision id (needed by `edit`) at `page.revision._id`. `page.access` is
+ * what this credential may do on the page (null: unknown); a server that
+ * predates it omits the field.
  */
 interface GetPageResponse {
   page?: {
@@ -21,6 +23,7 @@ interface GetPageResponse {
     grant?: number;
     updatedAt?: string;
     contentType?: string;
+    access?: PageCallerAccess | null;
     revision?: {
       _id?: string;
       body?: string;
@@ -61,7 +64,7 @@ async function runGet(pathOrId: string, options: { revision?: string }, command:
  * first non-empty, trimmed line so a piped multi-line list still resolves a
  * single page; errors if stdin is empty.
  */
-async function readReferenceFromStdin(): Promise<string> {
+export async function readReferenceFromStdin(): Promise<string> {
   const chunks: Buffer[] = [];
   for await (const chunk of process.stdin) {
     chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);
@@ -93,6 +96,7 @@ function printPage(body: GetPageResponse, _profile: Profile, globals: GlobalOpti
       revisionId: page.revision?._id,
       updatedAt: page.updatedAt,
       contentType,
+      access: page.access,
       body: text,
     },
     // Human mode: the body alone, so `crowi get <path> > file.md` round-trips.

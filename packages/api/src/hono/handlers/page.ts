@@ -24,6 +24,7 @@ import { createHash, randomUUID } from 'node:crypto';
 
 import {
   type ArtifactWriteRejection,
+  cancelPageCreationRoute,
   claimPageLinkAccessRoute,
   createPageRoute,
   deletePageRoute,
@@ -36,21 +37,28 @@ import {
   likePageRoute,
   listPageChildrenRoute,
   listPagesRoute,
+  movePagePreviewRoute,
+  PAGE_OPERATION_REQUIREMENTS,
+  type PageCallerAccess,
   type PageContentType,
   PageGrantEnum,
   renamePageRoute,
   renameSubtreeRoute,
+  restorePagePreviewRoute,
+  resumePageCreationRoute,
   revertDeletedPageRoute,
   revertToRevisionRoute,
   seenPageRoute,
   setPageGrantRoute,
   setWatchStatusRoute,
+  trashPagePreviewRoute,
   type UserPublic,
   unlikePageRoute,
   updatePageRoute,
 } from '@crowi/api-contract';
 import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
+import type { Context } from 'hono';
 import { createMiddleware } from 'hono/factory';
 import { Types } from 'mongoose';
 
@@ -67,6 +75,7 @@ import {
 } from 'src/artifact/ingest';
 import { type ArtifactPolicySnapshot, isArtifactWriteEnabled, resolveArtifactPolicySnapshot } from 'src/artifact/policy';
 import type Crowi from 'src/crowi';
+import { readAuthorizationOperationByIdentity } from 'src/models/authorization-operation';
 import {
   type CreatePageOptions,
   creatorPageListMatch,
@@ -74,22 +83,62 @@ import {
   PageContentTypeConflictError,
   type PageDocument,
   type PageModel,
+  readStartWithPageListMatch,
   STATUS_DELETED,
   STATUS_PUBLISHED,
-  startWithPageListMatch,
-  type UpdatePageOptions,
-  visiblePageGrantOr,
-  visiblePageStatusOr,
 } from 'src/models/page';
 import type { PageHistoryOperationDocument } from 'src/models/page-history-operation';
+import { DECISION_PAGE_FIELDS } from 'src/models/page-read-evidence';
 import type { SeenDocument } from 'src/models/seen';
 import type { UserDocument } from 'src/models/user';
-import { type ArtifactPreWriteAccepted, getRawRevisionPointer, resolveCurrentPageBodyKind, validatedStoredContentType } from 'src/service/page-body-write';
+import { getActivationSnapshot } from 'src/service/page-access/activation-snapshot';
+import { createAdminAuthorizationDispatcher } from 'src/service/page-access/admin-operations';
+import { isAuthorizationFrozenError } from 'src/service/page-access/cutover-state';
+import { CreationNotPublishedError, cancelHierarchyCreation, finishHierarchyCreation } from 'src/service/page-access/hierarchy-creation';
+import {
+  executeHierarchyCommand,
+  HIERARCHY_OPERATION_COMMANDS,
+  type HierarchyCommandName,
+  type HierarchyCommandOutcome,
+  type HierarchyCommandRequest,
+  hierarchyRequestFingerprint,
+} from 'src/service/page-access/hierarchy-operations';
+import { listJointChildren } from 'src/service/page-access/joint-hierarchy';
+import {
+  buildMovePreview,
+  buildRestorePreview,
+  buildTrashPreview,
+  isHierarchyBusy,
+  landsNonPublicOnTopPage,
+  type MoveExecuteConfirmation,
+  type MovePlanResult,
+  TOP_PAGE_GRANT_PUBLIC_ONLY_ERROR,
+  toMovePreview,
+} from 'src/service/page-access/move-preview';
+import { runLegacyVisibilityOperation } from 'src/service/page-access/mutation-operations';
+import { findReachableRevision, populateCanonicalRevisions } from 'src/service/page-access/revision-reachability';
+import { readRequestAuthority } from 'src/service/page-authorization-evaluator';
+import {
+  authorizePageRead,
+  createCallerAccessNullReporter,
+  type PageViewer,
+  projectViewerCallerAccess,
+  readCallerAccessForPages,
+  readViewer,
+} from 'src/service/page-authorization-read';
+import { authorizePageMutation, userPageCreation, withPageWriteAuthorization } from 'src/service/page-authorization-write';
+import { type ArtifactPreWriteAccepted, validatedStoredContentType } from 'src/service/page-body-write';
 import { renamePageCommand } from 'src/service/page-history/commands/rename';
-import { restorePageCommand } from 'src/service/page-history/commands/restore';
+import { removeRestoreOccupantStub, restorePageCommand } from 'src/service/page-history/commands/restore';
 import { type SubtreeRenameInput, subtreeRenameCommand } from 'src/service/page-history/commands/subtree-rename';
 import { trashPageCommand } from 'src/service/page-history/commands/trash';
-import { completeOperation, createPageHistoryOperation, hasOperationCompletionEvidence, resolvePageHistoryOperation } from 'src/service/page-history/operation';
+import {
+  completeOperation,
+  createPageHistoryOperation,
+  hasOperationCompletionEvidence,
+  type OperationKey,
+  resolvePageHistoryOperation,
+} from 'src/service/page-history/operation';
 import { toPageHistoryEventSource } from 'src/service/page-history/page-event-command';
 import { PAGE_LIST_PAGE_SELECT, PAGE_LIST_REVISION_SELECT } from 'src/util/page-list-projection';
 import {
@@ -111,14 +160,20 @@ import type { CrowiHonoBindings } from '../app';
 import { withRateLimit } from '../middleware/rate-limit';
 import { applyScope } from '../middleware/require-scope';
 
-import { INTERNAL_ERROR_BODY, INVALID_PAGE_ID_BODY, PAGE_NOT_FOUND_BODY } from './_helpers/errors';
+import { callerCredentialOf } from './_helpers/caller-credential';
+import { DIRECT_READ, INTERNAL_ERROR_BODY, INVALID_PAGE_ID_BODY, PAGE_NOT_FOUND_BODY, PAGE_WRITE_NOT_GRANTED_BODY } from './_helpers/errors';
+import { creationCancelledBody, creationConflictBody, creationPendingBody, creationReceiptBody } from './page-creation-responses';
+import { answerOutcome, answerRefusal, hierarchyConflictBody, PAGE_NOT_GRANTED_BODY, sendHierarchyAnswer } from './page-hierarchy-responses';
 
 const debug = Debug('crowi:hono:handlers:page');
 
 const VALID_GRANTS: number[] = Object.values(PageGrantEnum);
 
-const PAGE_NOT_GRANTED_BODY = {
-  error: { code: 'PAGE_NOT_GRANTED' as const, message: 'Page is not granted for the user' as const },
+const EMPTY_ACCESS: ReadonlyMap<string, PageCallerAccess | null> = new Map();
+
+/** A legacy ACL change the authority cutover froze (the fixed contract body; clients branch on the code). */
+const AUTHORIZATION_FROZEN_BODY = {
+  error: { code: 'AUTHORIZATION_FROZEN' as const, message: 'Authorization changes are frozen' as const },
 };
 
 const INVALID_GRANT_BODY = {
@@ -134,6 +189,14 @@ const INVALID_GRANT_BODY = {
 const pageBadRequestBody = (code: string, message: string) => ({
   error: { code, message },
 });
+
+const TOP_PAGE_GRANT_PUBLIC_ONLY_BODY = { error: { ...TOP_PAGE_GRANT_PUBLIC_ONLY_ERROR } };
+
+/** The fixed message of a content write that lost to a concurrent change after it began: re-read and retry. */
+const PAGE_WRITE_RETRY_MESSAGE = 'The page was changed while this request was being applied. Reload the page and try again.';
+
+/** The fixed message of a visibility change that applied nothing and may be retried. */
+const PAGE_GRANT_RETRY_MESSAGE = 'The page visibility could not be changed right now. Try again.';
 
 const pageRevisionConflictBody = () => ({
   error: { code: 'PAGE_REVISION_ERROR' as const, message: 'Revision error.' },
@@ -237,18 +300,6 @@ function readArtifactContentTypeDeclaration(value: string | undefined): PageCont
   if (value === undefined) return 'markdown';
   if (value === 'markdown' || value === 'artifact') return value;
   return AI_D01_CONTENT_TYPE_INVALID;
-}
-
-/**
- * The current Revision's own content-type kind, resolved from the raw
- * revision pointer so a populate that came back empty for a pointer-bearing
- * Page (a dangling reference) is internal-state corruption (a thrown
- * `ArtifactInternalError` -> the fixed 500), never mistaken for a pointerless
- * Page. `hasPointer: false` means the Page has no settled kind yet.
- */
-async function selectedRevisionKind(crowi: Crowi, pageData: PageDocument): Promise<{ hasPointer: boolean; contentType: PageContentType }> {
-  const current = await resolveCurrentPageBodyKind(crowi, pageData, getRawRevisionPointer(pageData));
-  return { hasPointer: current.revisionId !== null, contentType: current.contentType };
 }
 
 /**
@@ -366,7 +417,6 @@ function classifyArtifactModelError(err: unknown, action: string): ArtifactModel
 
 export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
   const Page = crowi.model('Page');
-  const Revision = crowi.model('Revision');
   const User = crowi.model('User');
   const Watcher = crowi.model('Watcher');
   const Like = crowi.model('Like');
@@ -378,6 +428,127 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
   // write. Primary-pinned (spec D-2/D-6): a secondary read could still
   // see the just-deleted Page as present.
   const pageStillExists = async (pageId: Types.ObjectId): Promise<boolean> => (await Page.countDocuments({ _id: pageId }).read('primary').exec()) > 0;
+
+  // `GET /pages/list`'s portal occupancy: true only when the Page at `path` is a redirect stub the caller may
+  // read as a point read. The portal lookup's own read filter drops stubs, so without this a listing could not
+  // tell "nothing here" from "a stub the caller can follow" and would offer to create over it. Every other
+  // outcome — no Page, a real Page, an unreadable one, a failed read — is false, so a hidden Page is
+  // indistinguishable from an absent one.
+  const isOccupiedByReadableStub = async (path: string, user: UserDocument): Promise<boolean> => {
+    try {
+      // eslint-disable-next-line no-restricted-syntax -- decided by authorizePageRead right below; only a boolean leaves this helper
+      const page = await Page.findOne({ path }).select(DECISION_PAGE_FIELDS).exec();
+      if (!page || page.redirectTo == null) return false;
+      return (await authorizePageRead(crowi, page, user._id, 'read', { lifecycle: 'any' })) === 'allow';
+    } catch {
+      return false;
+    }
+  };
+
+  // M-4: a new delete / rename / restore needs `manage` on the Page (over every lifecycle, so a trashed Page can be
+  // restored). A replay or resume of the caller's own matching operation is the continuation of an accepted request
+  // and keeps the re-entry read it already passed; this check is never used to widen that exception.
+  const mayManage = async (page: PageDocument, user: UserDocument): Promise<boolean> =>
+    (await authorizePageMutation(crowi, page, user._id, 'manage', { lifecycle: 'any' })) === 'allow';
+  // The member pages of a new subtree move are each decided at `manage` as the Page they are. A member another
+  // operation holds is not decided here: the move reports it as that member's own failure and moves the rest.
+  const firstUnmanaged = async (pages: readonly PageDocument[], user: UserDocument): Promise<PageDocument | null> => {
+    for (const page of pages) {
+      if (page.accessPolicyTransition || isTransitionalPageStatus(page.status)) continue;
+      if (!(await mayManage(page, user))) return page;
+    }
+    return null;
+  };
+
+  // RFC-0026 row 8b — the path operations under the activation arm. The arm is read from the boot snapshot; a
+  // snapshot that is not loaded throws, and this answers null so the route answers 500 rather than treat an unknown
+  // arm as off.
+  const readMarkerArm = (): boolean | null => {
+    try {
+      return getActivationSnapshot(crowi).arms['page-marker-producers'];
+    } catch {
+      return null;
+    }
+  };
+
+  /**
+   * E-2: whose operation a key names. An old history operation is answered by its own (HEAD) path in the mode it was
+   * stored with; a key that names both an old history operation and an authorization operation, each matching its
+   * own fingerprint, cannot be resolved and is refused. Otherwise the authorization operation (or a new one) decides.
+   */
+  const resolveHierarchyOwner = async (input: {
+    history: { key: OperationKey; fingerprint: string } | null;
+    command: HierarchyCommandName;
+    actorId: Types.ObjectId;
+    idempotencyKey: string;
+    fingerprint: string;
+  }): Promise<'history' | 'identity-conflict' | 'hierarchy'> => {
+    const history = input.history ? await resolvePageHistoryOperation(crowi, input.history.key, input.history.fingerprint) : { kind: 'miss' as const };
+    const authorization = await readAuthorizationOperationByIdentity(crowi, {
+      actorKey: input.actorId.toHexString(),
+      command: HIERARCHY_OPERATION_COMMANDS[input.command],
+      idempotencyKey: input.idempotencyKey,
+    });
+    const historyMatches = history.kind === 'settled' || history.kind === 'in-flight';
+    if (historyMatches && authorization && authorization.requestFingerprint === input.fingerprint) return 'identity-conflict';
+    if (historyMatches) return 'history';
+    if (history.kind === 'fingerprint-mismatch' && !authorization) return 'history';
+    return 'hierarchy';
+  };
+
+  /** The confirmation fields an execute body carries, as they enter both its fingerprint and its request. */
+  const executeConfirmationOf = (body: Omit<MoveExecuteConfirmation, 'strategy'>): Omit<MoveExecuteConfirmation, 'strategy'> => ({
+    previewToken: body.previewToken,
+    scopeConfirmationDigest: body.scopeConfirmationDigest,
+    confirmDestructive: body.confirmDestructive,
+    confirmationDigest: body.confirmationDigest,
+    confirmationReason: body.confirmationReason,
+  });
+
+  /** The legacy grant only guards `/` under the legacy authority; under the model authority it is inert and `/` follows the root policy. */
+  const refusesNonPublicTopPage = (toPath: string, grant: unknown): boolean =>
+    readRequestAuthority(crowi).mode !== 'model' && landsNonPublicOnTopPage(toPath, grant);
+
+  /** Run one path operation under the arm; the dispatcher is the shared one, so a request resumes what the sweep would. */
+  const runHierarchy = (request: Omit<HierarchyCommandRequest, 'dispatcher'>): Promise<HierarchyCommandOutcome> =>
+    executeHierarchyCommand(crowi, { ...request, dispatcher: createAdminAuthorizationDispatcher(crowi) });
+
+  /**
+   * A preview's answer: its refusal, a busy topology over the regions it would touch (decided after the root's own
+   * visibility), or the plan as the caller may see it.
+   */
+  const sendHierarchyAnswerOrPreview = async (c: Context, result: MovePlanResult): Promise<Response> => {
+    if (!result.ok) return sendHierarchyAnswer(c, answerRefusal(result.refusal));
+    const regions = result.plan.command === 'trash' ? [result.plan.rootFrom] : [result.plan.rootFrom, result.plan.rootTo];
+    if (await isHierarchyBusy(crowi, regions)) return sendHierarchyAnswer(c, answerRefusal({ status: 409, code: 'AUTHORIZATION_OPERATION_IN_PROGRESS' }));
+    return c.json(toMovePreview(result.plan), 200);
+  };
+
+  /** How many Pages a subtree operation moved: its member children (none left once their retention ended). */
+  const movedCountOf = async (operationId: string): Promise<number> => {
+    const children = await listJointChildren(crowi, new Types.ObjectId(operationId));
+    return children.filter((child) => child.command === 'hierarchy_subtree_rename_member').length;
+  };
+
+  /** E-3: the Page an answer returns is read again under the caller's current READ; none means 404. */
+  const readCurrentForAnswer = async (pageId: string, user: UserDocument): Promise<PageDocument | null> => {
+    try {
+      return (await Page.findPageByIdForReentry(pageId, user)) as PageDocument | null;
+    } catch {
+      return null;
+    }
+  };
+
+  /**
+   * The Page a completed operation answers with, read again under the caller's current READ (null means 404). A
+   * replay is marked on the response.
+   */
+  const completedPageResponse = async (c: Context, pageId: string, user: UserDocument, replay: boolean) => {
+    const current = await readCurrentForAnswer(pageId, user);
+    if (!current) return null;
+    if (replay) c.header('Idempotency-Replayed', 'true');
+    return pageToResponse(await populateAndEnrich(current, user));
+  };
 
   // Mutation-endpoint convenience: `Page.populatePageData` (revision /
   // creator / lastUpdateUser) followed by `enrichOne` (D-2 relation
@@ -393,14 +564,17 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
   // it is `pages:read`, not write — matching the read-oriented intent of
   // marking a page seen. `like` / `unlike` / `watch` mutate per-user
   // page relations and are `pages:write`.
-  applyScope(app, getPageRoute, 'pages:read');
-  applyScope(app, listPagesRoute, 'pages:read');
-  applyScope(app, listPageChildrenRoute, 'pages:read');
+  const { readContent, editContent, revertRevision } = PAGE_OPERATION_REQUIREMENTS;
+  applyScope(app, getPageRoute, readContent.scope);
+  applyScope(app, listPagesRoute, readContent.scope);
+  applyScope(app, listPageChildrenRoute, readContent.scope);
   applyScope(app, getSeenUsersRoute, 'pages:read');
   applyScope(app, getWatchStatusRoute, 'pages:read');
   applyScope(app, seenPageRoute, 'pages:read');
   applyScope(app, createPageRoute, 'pages:write');
-  applyScope(app, updatePageRoute, 'pages:write');
+  applyScope(app, resumePageCreationRoute, 'pages:write');
+  applyScope(app, cancelPageCreationRoute, 'pages:write');
+  applyScope(app, updatePageRoute, editContent.scope);
   applyScope(app, setPageGrantRoute, 'pages:write');
   applyScope(app, likePageRoute, 'pages:write');
   applyScope(app, unlikePageRoute, 'pages:write');
@@ -411,9 +585,12 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
   applyScope(app, setWatchStatusRoute, 'pages:write');
   applyScope(app, deletePageRoute, 'pages:write');
   applyScope(app, revertDeletedPageRoute, 'pages:write');
-  applyScope(app, revertToRevisionRoute, 'pages:write');
+  applyScope(app, revertToRevisionRoute, revertRevision.scope);
   applyScope(app, renamePageRoute, 'pages:write');
   applyScope(app, renameSubtreeRoute, 'pages:write');
+  applyScope(app, movePagePreviewRoute, 'pages:write');
+  applyScope(app, trashPagePreviewRoute, 'pages:write');
+  applyScope(app, restorePagePreviewRoute, 'pages:write');
 
   // feature-restricted-grant-share-banner Phase 1 — grant-on-first-access
   // is confined to web sessions (RFC-0010 `authContext.kind`). This is the
@@ -501,19 +678,24 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
         try {
           let page: PageDocument | null = null;
 
-          // page_id takes precedence over path (legacy controller order).
+          // page_id takes precedence over path (legacy controller order). A live Page the caller may not read
+          // answers 403: it occupies its path whether or not it is shown, so this read cannot hide it.
           if (page_id) {
-            page = await Page.findPageByIdAndGrantedUser(page_id, user);
+            page = await Page.findPageByIdAndGrantedUser(page_id, user, DIRECT_READ);
           } else if (path) {
-            page = await Page.findPage(path, user, revision_id || null);
+            page = await Page.findPage(path, user, revision_id || null, false, DIRECT_READ);
           }
 
           if (!page) {
             return c.json(PAGE_NOT_FOUND_BODY, 404);
           }
 
+          // Decided on the document the read returned (its captured evidence), never on the enriched copy.
+          const accessById = await readCallerAccessForPages(crowi, [page], user._id, callerCredentialOf(c));
+          const access = accessById.get(page._id.toHexString()) ?? null;
+
           const enrichedPage = await enrichOne(crowi, page, user);
-          const pageResponse = pageToResponse(enrichedPage, { withMeta: true, withRenderedAst: true });
+          const pageResponse = pageToResponse(enrichedPage, { withMeta: true, withRenderedAst: true, access });
 
           // On-the-fly fallback for legacy revisions — one pipeline run
           // produces both meta + renderedAst, stored values win on merge.
@@ -619,6 +801,20 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           // match conditions as its `find()`, so `total` never drifts from
           // what the client can actually page through.
           let total = 0;
+          // Whether a redirect stub the caller may read sits at the listed path itself. Only the portal-bearing
+          // branches (a path outside trash, and the root) ever set it; everywhere else, and on any failure, the
+          // answer is false, the same as an absent or unreadable Page.
+          let portalPathOccupied = false;
+
+          // The listing and its count share one viewer; the portal / content lookups share a second, created
+          // only by the branches that show them.
+          const listViewer = await readViewer(crowi, user._id, 'read', { lifecycle: includeDeletedPage ? 'any' : 'live' });
+          // Memoized: the portal and content pages are projected with the very viewer object that selected them.
+          let portalViewerOnce: Promise<PageViewer> | null = null;
+          const portalViewer = () => {
+            portalViewerOnce ??= readViewer(crowi, user._id, 'read', { lifecycle: 'any' });
+            return portalViewerOnce;
+          };
 
           if (userParam) {
             // List pages by creator.
@@ -630,6 +826,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
                   pager: { prev: null, next: null, offset: 0 },
                   portalPage: null,
                   total: 0,
+                  portalPathOccupied: false,
                 },
                 200,
               );
@@ -641,9 +838,9 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
             // `find` and `count` share `creatorPageListMatch` — the same
             // match `findListByCreator` builds internally — and run in
             // parallel (no id-exclusion dependency in this branch).
-            const creatorMatch = creatorPageListMatch(targetUser._id, user._id);
+            const creatorMatch = creatorPageListMatch(targetUser._id, listViewer);
             const [rawPages, creatorTotal] = await Promise.all([
-              Page.findListByCreator(targetUser, { limit, offset, select: PAGE_LIST_PAGE_SELECT }, user),
+              Page.findListByCreator(targetUser, { limit, offset, select: PAGE_LIST_PAGE_SELECT }, listViewer),
               Page.countDocuments(creatorMatch),
             ]);
             pages = (await Page.populate(rawPages, [{ path: 'creator' }, { path: 'lastUpdateUser' }])) as unknown as PageDocument[];
@@ -656,13 +853,14 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
             // portalPage / contentPage must be resolved BEFORE the pages
             // find+count below: their ids need to fold into the SAME match
             // both queries share (via `excludeIds` — see
-            // `startWithPageListMatch`), or a to-be-dropped row would still
+            // `readStartWithPageListMatch`), or a to-be-dropped row would still
             // count against `skip`/`limit`, silently shrinking
             // `pages.length` below `limit` while more rows remain — which
             // collapses `pager.next` to `null` one page too early even
             // though `total` is still correct. `total` must equal the final
             // `pages` set exactly, so the same ids are excluded from both.
-            const rawPortalPage = isTrashPath ? null : await Page.findPortalPage(path, user, revision_id || null);
+            const viewer = isTrashPath ? null : await portalViewer();
+            const rawPortalPage = viewer ? await Page.findPortalPage(path, viewer, revision_id || null) : null;
             portalPage = rawPortalPage ? ((await Page.populate(rawPortalPage, [{ path: 'creator' }, { path: 'lastUpdateUser' }])) as PageDocument) : null;
 
             // §4 — a portal path (`/foo/`) with no portal document but a
@@ -670,71 +868,37 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
             // content page (grant/draft-respecting; not-found → null) so the
             // client can offer to portalize it. Skipped for /trash and when
             // a real portal already exists (the two are exclusive).
-            if (!isTrashPath && !portalPage && path.endsWith('/')) {
+            if (viewer && !portalPage && path.endsWith('/')) {
               const strippedPath = path.replace(/\/+$/, '');
               if (strippedPath !== '') {
-                const rawContentPage = await Page.findPortalPage(strippedPath, user, null);
+                const rawContentPage = await Page.findPortalPage(strippedPath, viewer, null);
                 contentPage = rawContentPage
                   ? ((await Page.populate(rawContentPage, [{ path: 'creator' }, { path: 'lastUpdateUser' }])) as PageDocument)
                   : null;
               }
             }
 
-            // `find` and `count` now run in parallel and share the exact
-            // same match: `findListByStartWith` builds it internally via
-            // `startWithPageListMatch(path, user._id, { includeDeletedPage,
-            // excludeIds })` — the same call made here for `count` — the
-            // same precedent as the creator branch above sharing
-            // `creatorPageListMatch`.
+            if (viewer) portalPathOccupied = await isOccupiedByReadableStub(path, user);
+
+            // `find` and `count` run in parallel and share the exact same
+            // match: `findListByStartWith` builds it internally via
+            // `readStartWithPageListMatch(path, listViewer, { excludeIds })`
+            // — the same call made here for `count` — the same precedent as
+            // the creator branch above sharing `creatorPageListMatch`.
             const excludedIds = [portalPage?._id, contentPage?._id].filter((id): id is Types.ObjectId => id != null);
             const [rawPages, pathTotal] = await Promise.all([
-              Page.findListByStartWith(path, user, {
-                limit,
-                offset,
-                includeDeletedPage,
-                sort,
-                desc: sortDir,
-                excludeIds: excludedIds,
-                select: PAGE_LIST_PAGE_SELECT,
-              }),
-              Page.countDocuments(startWithPageListMatch(path, user._id, { includeDeletedPage, excludeIds: excludedIds })),
+              Page.findListByStartWith(path, listViewer, { limit, offset, sort, desc: sortDir, excludeIds: excludedIds, select: PAGE_LIST_PAGE_SELECT }),
+              Page.countDocuments(readStartWithPageListMatch(path, listViewer, { excludeIds: excludedIds })),
             ]);
             pages = (await Page.populate(rawPages, [{ path: 'creator' }, { path: 'lastUpdateUser' }])) as unknown as PageDocument[];
             total = pathTotal;
           } else {
-            // List all pages the user can access (including path='/').
-            //
-            // Both visibility predicates come from the Page model:
-            //   visiblePageStatusOr — published + the viewer's own drafts
-            //   visiblePageGrantOr  — public + restricted/specified/owner
-            //                         pages where the viewer is in
-            //                         grantedUsers
-            //
-            // Previously this branch hard-coded `grant: { $in: [1, 2] }`,
-            // which (a) silently dropped GRANT_OWNER and GRANT_SPECIFIED
-            // pages the viewer creates or is granted, and (b) leaked
-            // GRANT_RESTRICTED pages to non-members because the
-            // grantedUsers check was missing. Replacing both predicates
-            // with the model helpers keeps the path-based and root /
-            // no-path branches consistent.
-            //
-            // include_deleted: when set (or when isTrashPath forced it),
-            // omit the status filter entirely — mirrors
-            // `findListByStartWith`, which adds visiblePageStatusOr only
-            // in the `!includeDeletedPage` branch. Without this the root
-            // branch would silently ignore the flag (the status helper
-            // never emits STATUS_DELETED).
-            const andClauses: Record<string, unknown>[] = [{ $or: visiblePageGrantOr(user._id) }];
-            if (!includeDeletedPage) {
-              andClauses.push({ $or: visiblePageStatusOr(user._id) });
-            }
-            // Literal prefix (escaped, start-anchored, case-sensitive).
-            if (path_prefix !== undefined) {
-              andClauses.push({ path: new RegExp(`^${escapeRegExp(path_prefix)}`) });
-            }
+            // List all pages the user can access (including path='/'): the
+            // list viewer's read filter alone, whose lifecycle already says
+            // whether trash is listed, narrowed by a literal prefix (escaped,
+            // start-anchored, case-sensitive) when one was requested.
             const baseConditions = {
-              redirectTo: null,
-              $and: andClauses,
+              $and: [listViewer.readFilter, ...(path_prefix !== undefined ? [{ path: new RegExp(`^${escapeRegExp(path_prefix)}`) }] : [])],
             };
 
             // Same rationale as the path-prefix branch above: `portalPage`
@@ -747,21 +911,23 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
             // leaves it `null`, so `conditions` below falls back to
             // `baseConditions` unchanged).
             if (path === '/') {
-              const rawPortalPage = await Page.findPortalPage(path, user, revision_id || null);
+              const rawPortalPage = await Page.findPortalPage(path, await portalViewer(), revision_id || null);
               portalPage = rawPortalPage ? ((await Page.populate(rawPortalPage, [{ path: 'creator' }, { path: 'lastUpdateUser' }])) as PageDocument) : null;
+              portalPathOccupied = await isOccupiedByReadableStub(path, user);
             }
 
             const conditions = portalPage ? { ...baseConditions, _id: { $nin: [portalPage._id] } } : baseConditions;
             const [rawPages, rootTotal] = await Promise.all([
+              // R-C: each row's revision is its own canonical pointer, attached only when reachable for it.
               Page.find(conditions)
                 .select(PAGE_LIST_PAGE_SELECT)
                 .sort({ [sort]: sortDir })
                 .skip(offset)
                 .limit(limit)
-                .populate({ path: 'revision', select: PAGE_LIST_REVISION_SELECT, populate: { path: 'author' } })
                 .populate('creator')
                 .populate('lastUpdateUser')
-                .exec(),
+                .exec()
+                .then((found) => populateCanonicalRevisions(crowi, found, { author: true, select: PAGE_LIST_REVISION_SELECT })),
               Page.countDocuments(conditions),
             ]);
             pages = rawPages;
@@ -800,7 +966,19 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           const enrichedPortalPage = portalIndex >= 0 ? enrichedTargets[portalIndex] : null;
           const enrichedContentPage = contentIndex >= 0 ? enrichedTargets[contentIndex] : null;
 
-          const pageResponses = enrichedPages.map((page) => pageToListRowResponse(page));
+          const credential = callerCredentialOf(c);
+          const report = createCallerAccessNullReporter();
+          const portalTargets = [portalPage, contentPage].filter((page): page is PageDocument => page !== null);
+          const [listAccess, portalAccess] = await Promise.all([
+            pages.length > 0 ? projectViewerCallerAccess(crowi, listViewer, pages, credential, report) : EMPTY_ACCESS,
+            portalTargets.length > 0
+              ? portalViewer().then((viewer) => projectViewerCallerAccess(crowi, viewer, portalTargets, credential, report))
+              : EMPTY_ACCESS,
+          ]);
+          const accessOf = (map: ReadonlyMap<string, PageCallerAccess | null>, page: PageDocument | null) =>
+            page ? (map.get(page._id.toHexString()) ?? null) : null;
+
+          const pageResponses = enrichedPages.map((page, i) => pageToListRowResponse(page, accessOf(listAccess, pages[i])));
           // The portal document is rendered as a full page (PageContent)
           // by the web client, so — unlike the list rows — it needs
           // `renderedAst`. Mirror the getPage detail path: emit meta +
@@ -808,7 +986,9 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           // version-mismatched revisions still render instead of getting
           // stuck on the "Rendering…" placeholder. List rows stay lean
           // (no renderedAst) as before.
-          const portalPageResponse = enrichedPortalPage ? pageToResponse(enrichedPortalPage, { withMeta: true, withRenderedAst: true }) : null;
+          const portalPageResponse = enrichedPortalPage
+            ? pageToResponse(enrichedPortalPage, { withMeta: true, withRenderedAst: true, access: accessOf(portalAccess, portalPage) })
+            : null;
           // RFC-0020 §1 — same Markdown-only gate as the getPage detail path.
           if (
             portalPageResponse?.revision &&
@@ -835,7 +1015,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           // §4 — content page emitted lean (no renderedAst): the client uses
           // it only to drive the portalize banner (id / path / revision id),
           // never to render the page body.
-          const contentPageResponse = enrichedContentPage ? pageToResponse(enrichedContentPage) : null;
+          const contentPageResponse = enrichedContentPage ? pageToResponse(enrichedContentPage, { access: accessOf(portalAccess, contentPage) }) : null;
 
           const prev = offset > 0 ? Math.max(0, offset - limit) : null;
           const next = pages.length === limit ? offset + limit : null;
@@ -847,6 +1027,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
               portalPage: portalPageResponse,
               contentPage: contentPageResponse,
               total,
+              portalPathOccupied,
               ...(path_prefix !== undefined ? { appliedPathPrefix: path_prefix } : {}),
             },
             200,
@@ -865,7 +1046,24 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
         const { path, depth } = c.req.valid('query');
         debug('listPageChildren called with:', { path, depth, userId: user._id });
         try {
-          const children = await Page.findChildSegments(path, user, depth);
+          const viewer = await readViewer(crowi, user._id, 'read', { lifecycle: 'live' });
+          const credential = callerCredentialOf(c);
+          const report = createCallerAccessNullReporter();
+          // Never rejects: a failure here nulls the output nodes' access and must not reach the scan catch below.
+          const projectAccess = async (pageIds: readonly Types.ObjectId[]): Promise<ReadonlyMap<string, PageCallerAccess | null>> => {
+            try {
+              const rows = await Page.find({ _id: { $in: pageIds }, $and: [viewer.readFilter] })
+                .select(DECISION_PAGE_FIELDS)
+                .lean<Record<string, unknown>[]>()
+                .exec();
+              const projected = await projectViewerCallerAccess(crowi, viewer, rows, credential, report);
+              return new Map(pageIds.map((id) => [id.toHexString(), projected.get(id.toHexString()) ?? null]));
+            } catch (err) {
+              report('reread-failed', err);
+              return new Map(pageIds.map((id) => [id.toHexString(), null]));
+            }
+          };
+          const children = await Page.findChildSegments(path, viewer, depth, { projectAccess });
           return c.json({ children }, 200);
         } catch (err) {
           // Mirror listPages: a scan error collapses to an empty tree
@@ -911,7 +1109,15 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
         }
 
         try {
-          const existing = await Page.findPage(path, user, null, /* ignoreNotFound */ true);
+          // A Page the caller cannot see at the path still occupies it: `findPage` answers not-found for it
+          // even under `ignoreNotFound`, and the create is refused the same way as for a visible one.
+          let existing: PageDocument | null;
+          try {
+            existing = await Page.findPage(path, user, null, /* ignoreNotFound */ true);
+          } catch (lookupErr) {
+            if ((lookupErr as Error).name !== 'Crowi:Page:NotFound') throw lookupErr;
+            return c.json(pageBadRequestBody('PAGE_EXISTS', 'Page exists'), 400);
+          }
           if (existing !== null) {
             return c.json(pageBadRequestBody('PAGE_EXISTS', 'Page exists'), 400);
           }
@@ -920,6 +1126,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           // page whose trailing-slash twin already exists as a real page.
           // Use `normalizePath` so the twin check sees the same path the
           // creation will use.
+          // eslint-disable-next-line no-restricted-syntax -- trailing-slash twin occupancy check; only the twin's path reaches the response
           const twin = await Page.findExistingTwin(normalizedCreatePath);
           if (twin) {
             return c.json(pageTwinExistsBody(twin.path), 400);
@@ -927,7 +1134,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
 
           // RFC-0010 — record the edit channel (web / oauth / pat) so the
           // history view can flag API-token edits.
-          const createOptions: CreatePageOptions = { editVia: c.get('authContext').kind, contentType: declaredContentType };
+          const createOptions: Omit<CreatePageOptions, 'creation'> = { editVia: c.get('authContext').kind, contentType: declaredContentType };
           if (grant !== undefined) createOptions.grant = grant;
 
           // RFC-0020 — a new Page is always pointerless, so there is no
@@ -944,25 +1151,31 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
             createOptions.artifactPreWrite = preWrite;
           }
 
-          const created = (await Page.createPage(path, acceptedBody, user, createOptions)) as PageDocument | null;
-          if (!created) {
-            throw new Error('Failed to create page.');
-          }
-
+          // M-2: the user creates as themself; the model checks the creation scope before the insert and again at the seed.
+          const created = await Page.createPage(path, acceptedBody, user, { ...createOptions, creation: userPageCreation(user._id) });
           // `path` (author-controlled) reaches the debug log only once the
           // request has been durably saved, so a request rejected by the
           // delivery gate, ingest or the save boundary never logs it.
           debug('createPage called with:', { path, grant, userId: user._id });
-
-          const populated = await populateAndEnrich(created, user);
-          return c.json({ page: pageToResponse(populated) }, 200);
+          if (getActivationSnapshot(crowi).arms['page-marker-producers']) {
+            // A hierarchy creation's response projects the Page only while the caller can read it now; otherwise the
+            // created receipt names the id and nothing else.
+            const readable = await Page.findPageByIdAndGrantedUser(created._id, user).catch(() => null);
+            if (!readable) return c.json(creationReceiptBody(created._id), 200);
+          }
+          return c.json({ page: pageToResponse(await enrichOne(crowi, created, user)) }, 200);
         } catch (err) {
+          if (isAuthorizationFrozenError(err)) return c.json(AUTHORIZATION_FROZEN_BODY, 409);
+          if (err instanceof CreationNotPublishedError) {
+            if (err.kind === 'pending') return c.json(creationPendingBody(err.pageId), 202);
+            return c.json(creationConflictBody(err.kind, err.pageId), 409);
+          }
           const classified = classifyArtifactModelError(err, 'creating page');
           if (classified) {
             return classified.httpStatus === 500 ? c.json(INTERNAL_ERROR_BODY, 500) : c.json(classified.body, classified.httpStatus);
           }
           const error = err as Error;
-          debug('Error creating page:', error.message);
+          debug('Error creating page: %s', error.name);
 
           if (error.message === 'Cannot create non existent user page.') {
             return c.json(pageBadRequestBody('NON_EXISTENT_USER_PAGE', error.message), 400);
@@ -976,85 +1189,121 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
         }
       })
       // --------------------------------------------------------------
+      // POST /pages/{pageId}/creation/resume — publish the caller's own accepted creation (C-4a)
+      // --------------------------------------------------------------
+      .openapi(resumePageCreationRoute, async (c) => {
+        const user = c.get('user');
+        const { pageId } = c.req.valid('param');
+        try {
+          const outcome = await finishHierarchyCreation(crowi, { pageId: new Types.ObjectId(pageId), requester: { kind: 'author', actorId: user._id } });
+          switch (outcome.kind) {
+            case 'created':
+            case 'published':
+              return c.json(creationReceiptBody(outcome.pageId), 200);
+            case 'pending':
+              return c.json(creationPendingBody(outcome.pageId), 202);
+            case 'scope-changed':
+            case 'path-conflict':
+            case 'cancelled':
+              return c.json(creationConflictBody(outcome.kind, outcome.pageId), 409);
+            case 'denied':
+            case 'not-found':
+              return c.json(PAGE_NOT_FOUND_BODY, 404);
+          }
+        } catch (err) {
+          debug('resumePageCreation failed: %s', (err as Error).name);
+          return c.json(INTERNAL_ERROR_BODY, 500);
+        }
+      })
+      // --------------------------------------------------------------
+      // DELETE /pages/{pageId}/creation — cancel the caller's own accepted creation (C-4a)
+      // --------------------------------------------------------------
+      .openapi(cancelPageCreationRoute, async (c) => {
+        const user = c.get('user');
+        const { pageId } = c.req.valid('param');
+        try {
+          const outcome = await cancelHierarchyCreation(crowi, { pageId: new Types.ObjectId(pageId), requester: { kind: 'author', actorId: user._id } });
+          switch (outcome.kind) {
+            case 'cancelled':
+              return c.json(creationCancelledBody(outcome.pageId), 200);
+            case 'published':
+            case 'indeterminate':
+              return c.json(creationConflictBody('not-cancellable', outcome.pageId), 409);
+            case 'not-found':
+              return c.json(PAGE_NOT_FOUND_BODY, 404);
+          }
+        } catch (err) {
+          debug('cancelPageCreation failed: %s', (err as Error).name);
+          return c.json(INTERNAL_ERROR_BODY, 500);
+        }
+      })
+      // --------------------------------------------------------------
       // PUT /pages — updatePage
       // --------------------------------------------------------------
       .openapi(updatePageRoute, async (c) => {
         const user = c.get('user');
-        const { page_id, body, revision_id, grant } = c.req.valid('json');
+        const { page_id, body, revision_id } = c.req.valid('json');
 
-        debug('updatePage called with:', { page_id, revision_id, grant, userId: user._id });
+        debug('updatePage called with:', { page_id, revision_id, userId: user._id });
 
-        if (grant !== undefined && !VALID_GRANTS.includes(grant)) {
-          return c.json(INVALID_GRANT_BODY, 400);
+        if (!isValidObjectId(page_id)) {
+          return c.json(pageBadRequestBody('PAGE_UPDATE_FAILED', 'Invalid page id'), 400);
         }
+        const pageId = new Types.ObjectId(page_id);
+        // A `revision_id` that is not even an id cannot be the base: it is a stale lock like any other mismatch.
+        const lock = revision_id === undefined ? undefined : isValidObjectId(revision_id) ? new Types.ObjectId(revision_id) : new Types.ObjectId();
 
         try {
-          const pageData = (await Page.findPageByIdAndGrantedUser(page_id, user)) as PageDocument | null;
-          if (!pageData) {
-            return c.json(PAGE_NOT_FOUND_BODY, 404);
-          }
-
-          if (revision_id && !pageData.isUpdatable(revision_id)) {
-            return c.json(pageRevisionConflictBody(), 409);
-          }
-
-          // RFC-0020 AI-D01/AI-D02 — only validated AFTER the grant lookup
-          // and stale-revision_id check above, so a non-granted caller's
-          // malformed header still gets the existing 404 leak-guard, and a
-          // stale revision_id still wins over any artifact diagnostic
-          // (AC-AI-13). Header omitted -> keep the current Revision's kind
-          // (pointer exists) or 'markdown' (pointerless) — never defaulted
-          // to a literal 'markdown' the way POST's omission is.
-          const headerValue = c.req.header('x-crowi-page-content-type');
-          let resolvedContentType: PageContentType;
-          if (headerValue !== undefined) {
-            const declared = readArtifactContentTypeDeclaration(headerValue);
-            if (isArtifactWriteFailure(declared)) {
-              logArtifactWriteRejection(declared, { pageId: String(pageData._id) });
-              return c.json(artifactWriteRejectionBody(declared), declared.httpStatus);
-            }
-            const current = await selectedRevisionKind(crowi, pageData);
-            if (current.hasPointer && declared !== current.contentType) {
-              logArtifactWriteRejection(AI_D02_CONTENT_TYPE_CONFLICT, { pageId: String(pageData._id) });
+          // M-1 / W-1: one attempt, one snapshot. The lock, the kind and the write are all decided against the
+          // base the attempt began from; nothing the handler read earlier is used.
+          const outcome = await withPageWriteAuthorization(
+            crowi,
+            { pageId, actorId: user._id, level: editContent.level, revisionId: lock, contentTypeHeader: c.req.header('x-crowi-page-content-type') },
+            async (attempt) => {
+              let acceptedBody = body;
+              let artifactPreWrite: ArtifactPreWriteAccepted | undefined;
+              if (attempt.contentType === 'artifact') {
+                const preWrite = await runArtifactPreWrite(crowi, body, 'author', { pageId: page_id });
+                if (!preWrite.ok) return { kind: 'artifact-rejected' as const, preWrite };
+                acceptedBody = preWrite.body;
+                artifactPreWrite = preWrite;
+              }
+              const updated = await Page.updatePage(attempt.contextFor(attempt.contentType), acceptedBody, user, {
+                editVia: c.get('authContext').kind,
+                artifactPreWrite,
+              });
+              return { kind: 'updated' as const, page: updated };
+            },
+          );
+          switch (outcome.kind) {
+            case 'not-found':
+              return c.json(PAGE_NOT_FOUND_BODY, 404);
+            case 'denied':
+              return outcome.refusal ? c.json(PAGE_WRITE_NOT_GRANTED_BODY, 403) : c.json(PAGE_NOT_FOUND_BODY, 404);
+            case 'revision-conflict':
+              return c.json(pageRevisionConflictBody(), 409);
+            case 'content-type-invalid':
+              logArtifactWriteRejection(AI_D01_CONTENT_TYPE_INVALID, { pageId: page_id });
+              return c.json(artifactWriteRejectionBody(AI_D01_CONTENT_TYPE_INVALID), 400);
+            case 'content-type-conflict':
+              logArtifactWriteRejection(AI_D02_CONTENT_TYPE_CONFLICT, { pageId: page_id });
               return c.json(artifactWriteRejectionBody(AI_D02_CONTENT_TYPE_CONFLICT), 400);
-            }
-            resolvedContentType = declared;
-          } else {
-            resolvedContentType = (await selectedRevisionKind(crowi, pageData)).contentType;
+            case 'write-conflict':
+              return c.json(pageBadRequestBody('PAGE_UPDATE_FAILED', PAGE_WRITE_RETRY_MESSAGE), 400);
           }
-
-          // RFC-0010 — record the edit channel (web / oauth / pat) so the
-          // history view can flag API-token edits.
-          const updateOptions: UpdatePageOptions = {
-            grant: grant ?? pageData.grant,
-            editVia: c.get('authContext').kind,
-            contentType: resolvedContentType,
-          };
-
-          let acceptedBody = body;
-          if (resolvedContentType === 'artifact') {
-            const preWrite = await runArtifactPreWrite(crowi, body, 'author', { pageId: String(pageData._id) });
-            if (!preWrite.ok) {
-              return preWrite.httpStatus === 500 ? c.json(INTERNAL_ERROR_BODY, 500) : c.json(preWrite.body, preWrite.httpStatus);
-            }
-            acceptedBody = preWrite.body;
-            updateOptions.artifactPreWrite = preWrite;
+          if (outcome.value.kind === 'artifact-rejected') {
+            const preWrite = outcome.value.preWrite;
+            return preWrite.httpStatus === 500 ? c.json(INTERNAL_ERROR_BODY, 500) : c.json(preWrite.body, preWrite.httpStatus);
           }
-
-          const updated = (await Page.updatePage(pageData, acceptedBody, user, updateOptions)) as PageDocument;
-          const populated = await populateAndEnrich(updated, user);
-          return c.json({ page: pageToResponse(populated) }, 200);
+          // W-1c: the committed snapshot of this attempt; only relation counts from other collections are added.
+          return c.json({ page: pageToResponse(await enrichOne(crowi, outcome.value.page, user)) }, 200);
         } catch (err) {
           const classified = classifyArtifactModelError(err, 'updating page');
           if (classified) {
             return classified.httpStatus === 500 ? c.json(INTERNAL_ERROR_BODY, 500) : c.json(classified.body, classified.httpStatus);
           }
           const error = err as Error;
-          debug('Error updating page:', error.message);
-
-          if (error.message === 'Page not found' || error.message === 'Page is not granted for the user') {
-            return c.json(PAGE_NOT_FOUND_BODY, 404);
-          }
+          debug('Error updating page: %s', error.name);
           return c.json(pageBadRequestBody('PAGE_UPDATE_FAILED', error.message || 'Failed to update page'), 400);
         }
       })
@@ -1071,35 +1320,32 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           return c.json(INVALID_GRANT_BODY, 400);
         }
 
-        try {
-          const pageData = (await Page.findPageByIdAndGrantedUser(page_id, user)) as PageDocument | null;
-          if (!pageData) {
-            return c.json(PAGE_NOT_FOUND_BODY, 404);
-          }
+        if (!isValidObjectId(page_id)) {
+          return c.json(PAGE_NOT_FOUND_BODY, 404);
+        }
 
-          // RFC-0021 §6.2 DC-10 — the edit channel (web / oauth / pat)
+        try {
+          // M-3: `manage` on the Page, through the visibility operation (D-3). The edit channel (web / oauth / pat)
           // becomes the `visibility_changed` event's `source`.
-          const updated = (await Page.updateGrant(pageData, grant, user, { source: c.get('authContext').kind })) as PageDocument;
-          // feature-restricted-grant-share-banner §6 — symmetric with the
-          // claim handler above: `updateGrant` resets `grantedUsers` to just
-          // the actor, so any link-invited co-editors indexed by a prior
-          // claim must be reflected in ES too (fire-and-forget; re-reads
-          // fresh so it always reflects this write, not this in-memory
-          // snapshot). Tracked via `trackSideEffect` (same convention as
-          // `events/page.ts`'s autoWatch/notifyPageUpdate/registerBacklinks)
-          // so the test harness's `drainSideEffects()` can await it before
-          // asserting on the search driver.
+          const outcome = await runLegacyVisibilityOperation(crowi, {
+            pageId: new Types.ObjectId(page_id),
+            actorId: user._id,
+            toGrant: grant,
+            source: c.get('authContext').kind,
+          });
+          if (outcome.kind === 'not-found') return c.json(PAGE_NOT_FOUND_BODY, 404);
+          if (outcome.kind === 'retry') return c.json(pageBadRequestBody('PAGE_GRANT_UPDATE_FAILED', PAGE_GRANT_RETRY_MESSAGE), 400);
+          if (outcome.kind === 'top-page-public-only') return c.json(TOP_PAGE_GRANT_PUBLIC_ONLY_BODY, 400);
+          // feature-restricted-grant-share-banner §6 — the new visibility resets `grantedUsers`, so the search
+          // index is refreshed too (fire-and-forget, tracked so the test harness can drain it).
           crowi.trackSideEffect(indexPageInSearchById(crowi, page_id));
-          const populated = await populateAndEnrich(updated, user);
+          const populated = await populateAndEnrich(outcome.page, user);
           return c.json({ page: pageToResponse(populated) }, 200);
         } catch (err) {
+          if (isAuthorizationFrozenError(err)) return c.json(AUTHORIZATION_FROZEN_BODY, 409);
           const error = err as Error;
-          debug('Error updating page grant:', error.message);
-
-          if (error.message === 'Page not found' || error.message === 'Page is not granted for the user') {
-            return c.json(PAGE_NOT_FOUND_BODY, 404);
-          }
-          return c.json(pageBadRequestBody('PAGE_GRANT_UPDATE_FAILED', error.message || 'Failed to update page grant'), 400);
+          debug('Error updating page grant: %s', error.name);
+          return c.json(pageBadRequestBody('PAGE_GRANT_UPDATE_FAILED', PAGE_GRANT_RETRY_MESSAGE), 400);
         }
       })
       // --------------------------------------------------------------
@@ -1266,8 +1512,9 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           const populated = await populateAndEnrich(page, user);
           return c.json({ page: pageToResponse(populated), granted }, 200);
         } catch (err) {
+          if (isAuthorizationFrozenError(err)) return c.json(AUTHORIZATION_FROZEN_BODY, 409);
           const error = err as Error;
-          debug('Error claiming page link access:', error.message);
+          debug('Error claiming page link access: %s', error.name);
 
           if (error.message === 'Page not found' || error.name === 'Crowi:Page:NotFound') {
             return c.json(PAGE_NOT_FOUND_BODY, 404);
@@ -1328,9 +1575,68 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
       // --------------------------------------------------------------
       .openapi(deletePageRoute, async (c) => {
         const user = c.get('user');
-        const { page_id, revision_id, completely } = c.req.valid('json');
+        const body = c.req.valid('json');
+        const { page_id, revision_id, completely } = body;
 
         debug('deletePage called with:', { page_id, revision_id, completely, userId: user._id });
+
+        const armOn = readMarkerArm();
+
+        if (armOn === null) return c.json(INTERNAL_ERROR_BODY, 500);
+
+        // RFC-0026 D-1: under the arm a hard delete is an operation with an optional Idempotency-Key (one is made up
+        // when none is sent). A resend of the same key and body resumes it even after the Page is gone.
+        if (armOn && completely === true) {
+          const header = c.req.header('idempotency-key');
+          if (header !== undefined && !IDEMPOTENCY_KEY_PATTERN.test(header)) {
+            return c.json(pageBadRequestBody('PAGE_DELETE_FAILED', 'Idempotency-Key must be 16-128 URL-safe characters.'), 400);
+          }
+          if (!isValidObjectId(page_id)) return c.json(PAGE_NOT_FOUND_BODY, 404);
+          try {
+            const idempotencyKey = header ?? `hard-delete-${randomUUID()}`;
+            const fingerprint = hierarchyRequestFingerprint({ command: 'hard-delete', page_id: String(page_id) });
+            const existing = header
+              ? await readAuthorizationOperationByIdentity(crowi, {
+                  actorKey: user._id.toHexString(),
+                  command: HIERARCHY_OPERATION_COMMANDS['hard-delete'],
+                  idempotencyKey,
+                })
+              : null;
+            // The snapshot the first completion answers with: the Page as this request was allowed to delete it.
+            let snapshot: PageDocument | null = null;
+            if (!existing) {
+              try {
+                snapshot = (await Page.findPageByIdAndGrantedUser(page_id, user)) as PageDocument | null;
+              } catch {
+                return c.json(PAGE_NOT_FOUND_BODY, 404);
+              }
+              if (!snapshot) return c.json(PAGE_NOT_FOUND_BODY, 404);
+            }
+            const outcome = await runHierarchy({
+              command: 'hard-delete',
+              actor: user,
+              idempotencyKey,
+              fingerprint,
+              source: toPageHistoryEventSource(c.get('authContext')?.kind),
+              pageId: new Types.ObjectId(page_id),
+              oldPath: null,
+              newPath: null,
+              includeDescendants: false,
+              createRedirect: false,
+              strategy: null,
+            });
+            if (outcome.kind === 'completed') {
+              // Only the request that deleted it answers with the Page; a later resend finds nothing to show.
+              if (!snapshot || outcome.replay) return c.json(PAGE_NOT_FOUND_BODY, 404);
+              const enrichedDeleted = await enrichOne(crowi, snapshot, user);
+              return c.json({ page: pageToResponse(enrichedDeleted) }, 200);
+            }
+            return sendHierarchyAnswer(c, answerOutcome(outcome)) as never;
+          } catch (err) {
+            debug('Error hard-deleting page under the arm: %s', (err as Error).name);
+            return c.json(INTERNAL_ERROR_BODY, 500);
+          }
+        }
 
         try {
           // Hard delete has no Idempotency-Key / operation record of its own
@@ -1347,6 +1653,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           }
 
           if (completely === true) {
+            if (!(await mayManage(pageData, user))) return c.json(PAGE_NOT_FOUND_BODY, 404);
             // Hard delete bypasses the revision check (legacy parity).
             await Page.completelyDeletePage(pageData, user, {
               deletion: { mode: 'user_hard_delete', actor: user._id },
@@ -1378,6 +1685,45 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
             .update(JSON.stringify({ page_id: String(pageData._id), completely: false }))
             .digest('hex');
           const trashKeyTuple = { actor: user._id, command: 'trash' as const, idempotencyKey: trashKey };
+
+          // RFC-0026: under the arm a new trash is an authorization operation; an old history operation keeps its path.
+          if (armOn) {
+            const fingerprint = hierarchyRequestFingerprint({
+              command: 'trash',
+              page_id: String(pageData._id),
+              ...executeConfirmationOf(body),
+            });
+            const owner = await resolveHierarchyOwner({
+              history: { key: trashKeyTuple, fingerprint: trashFingerprint },
+              command: 'trash',
+              actorId: user._id,
+              idempotencyKey: trashKey,
+              fingerprint,
+            });
+            if (owner === 'identity-conflict') return c.json(hierarchyConflictBody('OPERATION_IDENTITY_CONFLICT'), 409);
+            if (owner === 'hierarchy') {
+              const outcome = await runHierarchy({
+                command: 'trash',
+                actor: user,
+                idempotencyKey: trashKey,
+                fingerprint,
+                source: trashSource,
+                pageId: pageData._id,
+                oldPath: null,
+                newPath: null,
+                includeDescendants: false,
+                createRedirect: true,
+                strategy: null,
+                ...executeConfirmationOf(body),
+              });
+              if (outcome.kind === 'completed') {
+                const page = await completedPageResponse(c, String(pageData._id), user, outcome.replay);
+                if (!page) return c.json(PAGE_NOT_FOUND_BODY, 404);
+                return c.json({ page }, 200);
+              }
+              return sendHierarchyAnswer(c, answerOutcome(outcome)) as never;
+            }
+          }
           const inProgressBody = { error: { code: 'PAGE_TRANSITION_IN_PROGRESS' as const, message: 'This page is being moved by another operation.' } };
           const keyConflictBody = {
             error: { code: 'IDEMPOTENCY_KEY_CONFLICT' as const, message: 'This Idempotency-Key was already used for a different request.' },
@@ -1394,6 +1740,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
               const code = operation.result.code ?? 'PAGE_TRANSITION_INCOMPLETE';
               return c.json({ error: { code, message: operation.result.message ?? 'The delete did not complete.' } } as never, 400);
             }
+            // eslint-disable-next-line no-restricted-syntax -- re-read of the page this request already authorized via findPageByIdForReentry
             const current = (await Page.findById(pageData._id)) as PageDocument | null;
             if (!current) return c.json(PAGE_NOT_FOUND_BODY, 404);
             if (isTransitionalPageStatus(current.status)) return c.json(inProgressBody, 409);
@@ -1412,6 +1759,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
             if (operation.page == null || operation.fromPath == null || operation.toPath == null) {
               return c.json(inProgressBody, 409);
             }
+            // eslint-disable-next-line no-restricted-syntax -- the operation record is keyed on the actor and the authorized page_id, so this is the page already authorized
             const resumedPage = (await Page.findById(operation.page)) as PageDocument | null;
             if (!resumedPage) {
               await completeOperation(crowi, operation.operationId, { status: 'moot' });
@@ -1452,6 +1800,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           // transitional — that is genuinely someone else's move in progress,
           // not this caller's to resume.
           if (isTransitionalPageStatus(pageData.status)) return c.json(inProgressBody, 409);
+          if (!(await mayManage(pageData, user))) return c.json(PAGE_NOT_FOUND_BODY, 404);
 
           // Only a first delivery validates deletability, for the same reason
           // rename resolves first: a replay runs against a page already sitting
@@ -1527,9 +1876,14 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
       // --------------------------------------------------------------
       .openapi(revertDeletedPageRoute, async (c) => {
         const user = c.get('user');
-        const { page_id } = c.req.valid('json');
+        const body = c.req.valid('json');
+        const { page_id } = body;
 
         debug('revertDeletedPage called with:', { page_id, userId: user._id });
+
+        const armOn = readMarkerArm();
+
+        if (armOn === null) return c.json(INTERNAL_ERROR_BODY, 500);
 
         try {
           const pageData = (await Page.findPageByIdForReentry(page_id, user)) as PageDocument | null;
@@ -1551,6 +1905,45 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
             .update(JSON.stringify({ page_id: String(pageData._id) }))
             .digest('hex');
           const restoreKeyTuple = { actor: user._id, command: 'restore' as const, idempotencyKey: restoreKey };
+
+          // RFC-0026: under the arm a new restore is an authorization operation; an old history operation keeps its path.
+          if (armOn) {
+            const fingerprint = hierarchyRequestFingerprint({
+              command: 'restore',
+              page_id: String(pageData._id),
+              ...executeConfirmationOf(body),
+            });
+            const owner = await resolveHierarchyOwner({
+              history: { key: restoreKeyTuple, fingerprint: restoreFingerprint },
+              command: 'restore',
+              actorId: user._id,
+              idempotencyKey: restoreKey,
+              fingerprint,
+            });
+            if (owner === 'identity-conflict') return c.json(hierarchyConflictBody('OPERATION_IDENTITY_CONFLICT'), 409);
+            if (owner === 'hierarchy') {
+              const outcome = await runHierarchy({
+                command: 'restore',
+                actor: user,
+                idempotencyKey: restoreKey,
+                fingerprint,
+                source: restoreSource,
+                pageId: pageData._id,
+                oldPath: null,
+                newPath: null,
+                includeDescendants: false,
+                createRedirect: false,
+                strategy: null,
+                ...executeConfirmationOf(body),
+              });
+              if (outcome.kind === 'completed') {
+                const page = await completedPageResponse(c, String(pageData._id), user, outcome.replay);
+                if (!page) return c.json(PAGE_NOT_FOUND_BODY, 404);
+                return c.json({ page }, 200);
+              }
+              return sendHierarchyAnswer(c, answerOutcome(outcome)) as never;
+            }
+          }
           const restoreInProgress = { error: { code: 'PAGE_TRANSITION_IN_PROGRESS' as const, message: 'This page is being moved by another operation.' } };
           const restoreKeyConflict = {
             error: { code: 'IDEMPOTENCY_KEY_CONFLICT' as const, message: 'This Idempotency-Key was already used for a different request.' },
@@ -1567,6 +1960,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
               const code = operation.result.code ?? 'PAGE_TRANSITION_INCOMPLETE';
               return c.json({ error: { code, message: operation.result.message ?? 'The restore did not complete.' } } as never, 400);
             }
+            // eslint-disable-next-line no-restricted-syntax -- re-read of the page this request already authorized via findPageByIdForReentry
             const current = (await Page.findById(pageData._id)) as PageDocument | null;
             if (!current) return c.json(PAGE_NOT_FOUND_BODY, 404);
             if (isTransitionalPageStatus(current.status)) return c.json(restoreInProgress, 409);
@@ -1585,6 +1979,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
             if (operation.page == null || operation.fromPath == null || operation.toPath == null) {
               return c.json(restoreInProgress, 409);
             }
+            // eslint-disable-next-line no-restricted-syntax -- the operation record is keyed on the actor and the authorized page_id, so this is the page already authorized
             const resumedPage = (await Page.findById(operation.page)) as PageDocument | null;
             if (!resumedPage) {
               await completeOperation(crowi, operation.operationId, { status: 'moot' });
@@ -1624,6 +2019,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           // Checked BEFORE the destructive destination cleanup below so a
           // normal request never touches it while the page is mid-move.
           if (isTransitionalPageStatus(pageData.status)) return c.json(restoreInProgress, 409);
+          if (!(await mayManage(pageData, user))) return c.json(PAGE_NOT_FOUND_BODY, 404);
 
           // First delivery only: clear the destination. This is destructive and
           // deliberately sits BEFORE the operation record exists — if it fails
@@ -1635,7 +2031,11 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           if (await Page.isNonExistentUserPage(restoreToPath)) {
             return c.json(pageBadRequestBody('PAGE_REVERT_FAILED', 'Cannot revert non existent user page.'), 400);
           }
-          const occupant = (await Page.findPageByPath(restoreToPath)) as PageDocument | null;
+          if (refusesNonPublicTopPage(restoreToPath, pageData.grant)) return c.json(TOP_PAGE_GRANT_PUBLIC_ONLY_BODY, 400);
+          // findPageByPath throws on a miss, and an empty destination is the
+          // normal case when no redirect stub was left behind.
+          // eslint-disable-next-line no-restricted-syntax -- restore-target occupancy check; only redirectTo is inspected and no body is returned
+          const occupant = (await Page.findOne({ path: restoreToPath })) as PageDocument | null;
           if (occupant != null) {
             // Only the stub this page's own delete left behind may be removed.
             // Anything else means the data is inconsistent and is not ours to
@@ -1646,11 +2046,9 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
                 400,
               );
             }
-            // Internal repair, not a user-facing hard delete — no prompt.
-            await Page.completelyDeletePage(occupant, user, {
-              invalidation: { mode: 'skip', reason: 'revert-deleted' },
-              deletion: { mode: 'redirect_stub_cleanup', actor: user._id },
-            });
+            // Internal repair, not a user-facing hard delete — no prompt. Only this stub goes: the other redirects that
+            // point at the original path lead to the Page that is coming back, and stay (RFC-0026 L-2).
+            await removeRestoreOccupantStub(crowi, occupant, user);
           }
 
           const restoreOperationId = randomUUID();
@@ -1729,94 +2127,128 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           return c.json(pageBadRequestBody('PAGE_REVERT_TO_REVISION_FAILED', 'Invalid revision id'), 400);
         }
 
+        if (!isValidObjectId(page_id)) {
+          return c.json(pageBadRequestBody('PAGE_REVERT_TO_REVISION_FAILED', 'Invalid page id'), 400);
+        }
+        const pageId = new Types.ObjectId(page_id);
+        const targetId = new Types.ObjectId(revision_id);
+
         try {
-          // Grant + draft visibility checks (collapse to 404 — same leak-
-          // guard as updatePage so a non-granted caller can't probe page
-          // existence).
-          const pageData = (await Page.findPageByIdAndGrantedUser(page_id, user)) as PageDocument | null;
-          if (!pageData) {
-            return c.json(PAGE_NOT_FOUND_BODY, 404);
-          }
+          // M-1: an edit of this Page. The Revision to revert TO is read only after the edit was authorized, and only
+          // when it belongs to this Page and is reachable in the very snapshot the attempt began from (R-A); a
+          // missing, foreign or unreachable id is the route's 404.
+          const outcome = await withPageWriteAuthorization(crowi, { pageId, actorId: user._id, level: revertRevision.level }, async (attempt) => {
+            const target = await findReachableRevision(crowi, targetId, attempt.evidence);
+            if (!target) return { kind: 'target-missing' as const };
 
-          // The revision to revert TO. Must belong to this page. DC-5
-          // (`feature-revision-page-ref`): checked via the revision's
-          // immutable `page` id ref, NOT `path` equality — `path` is a
-          // mutable, reused string, so comparing paths would let a caller
-          // with edit access to page B "revert" it to the body of some
-          // unrelated page A's revision, as long as A's path was ever
-          // reused by B (e.g. A was hard-deleted and B later created at the
-          // same path). An orphaned revision (no `page` ref — pre-migration
-          // or a standard-lifecycle deviation) fails closed the same way.
-          const oldRevision = await Revision.findRevision(new Types.ObjectId(revision_id));
-          if (!oldRevision?.page || !oldRevision.page.equals(pageData._id)) {
-            return c.json(pageBadRequestBody('PAGE_REVERT_TO_REVISION_FAILED', 'Revision does not belong to this page'), 400);
-          }
+            // RFC-0020 §1 — a revert stacks the historical body verbatim, so its kind must be the Page's settled kind
+            // (the base Revision's own, never the `Page.contentType` hint); a Page with no pointer takes the target's.
+            const targetContentType: PageContentType = validatedStoredContentType(target.contentType, `revertToRevision: Revision ${target._id}`);
+            if (attempt.baseContentType !== null && targetContentType !== attempt.baseContentType) {
+              return { kind: 'kind-conflict' as const, revisionId: String(target._id) };
+            }
 
-          // RFC-0020 §1 — a revert stacks
-          // the historical Revision's body verbatim, bypassing
-          // `Revision.prepareRevision`'s normal kind-mismatch guard (which
-          // only fires on an explicit `options.contentType`, and this
-          // handler passes none of its own). Without this check, reverting
-          // to a mixed-kind history (possible from a concurrent pointerless
-          // first-save race — see the storage spec's "pointer を持つ Page
-          // の update / revert / quiet rewrite" section) would let artifact
-          // HTML sneak into a Markdown Revision and reach the renderer.
-          // Authority is the populated current Revision
-          // (`selectedRevisionKind`), not the `Page.contentType`
-          // hint, so a mismatch here returns the structured AI-D02
-          // rejection. A pointerless Page has no settled kind to compare
-          // against, so the target Revision's kind is accepted (first save)
-          // rather than compared.
-          const targetContentType: PageContentType = validatedStoredContentType(oldRevision.contentType, `revertToRevision: Revision ${oldRevision._id}`);
-          const currentKind = await selectedRevisionKind(crowi, pageData);
-          if (currentKind.hasPointer && targetContentType !== currentKind.contentType) {
-            logArtifactWriteRejection(AI_D02_CONTENT_TYPE_CONFLICT, { pageId: String(pageData._id), revisionId: String(oldRevision._id) });
+            // Only an artifact target is re-validated through the ingest boundary (source: 'stored-revision').
+            let acceptedBody = target.body;
+            let artifactPreWrite: ArtifactPreWriteAccepted | undefined;
+            if (targetContentType === 'artifact') {
+              const preWrite = await runArtifactPreWrite(crowi, target.body, 'stored-revision', { pageId: page_id, revisionId: String(target._id) });
+              if (!preWrite.ok) return { kind: 'artifact-rejected' as const, preWrite };
+              acceptedBody = preWrite.body;
+              artifactPreWrite = preWrite;
+            }
+            const updated = await Page.updatePage(attempt.contextFor(targetContentType), acceptedBody, user, {
+              editVia: c.get('authContext').kind,
+              artifactPreWrite,
+            });
+            return { kind: 'updated' as const, page: updated };
+          });
+          switch (outcome.kind) {
+            case 'not-found':
+              return c.json(PAGE_NOT_FOUND_BODY, 404);
+            case 'denied':
+              return outcome.refusal ? c.json(PAGE_WRITE_NOT_GRANTED_BODY, 403) : c.json(PAGE_NOT_FOUND_BODY, 404);
+            case 'content-type-conflict':
+              logArtifactWriteRejection(AI_D02_CONTENT_TYPE_CONFLICT, { pageId: page_id });
+              return c.json(artifactWriteRejectionBody(AI_D02_CONTENT_TYPE_CONFLICT), 400);
+            case 'write-conflict':
+              return c.json(pageBadRequestBody('PAGE_REVERT_TO_REVISION_FAILED', PAGE_WRITE_RETRY_MESSAGE), 400);
+            case 'revision-conflict':
+            case 'content-type-invalid':
+              // Neither is requested by a revert; listed so the switch stays exhaustive.
+              return c.json(pageBadRequestBody('PAGE_REVERT_TO_REVISION_FAILED', 'Failed to revert page to revision'), 400);
+          }
+          const value = outcome.value;
+          if (value.kind === 'target-missing') return c.json(PAGE_NOT_FOUND_BODY, 404);
+          if (value.kind === 'kind-conflict') {
+            logArtifactWriteRejection(AI_D02_CONTENT_TYPE_CONFLICT, { pageId: page_id, revisionId: value.revisionId });
             return c.json(artifactWriteRejectionBody(AI_D02_CONTENT_TYPE_CONFLICT), 400);
           }
-
-          // Only a target kind of `artifact` re-validates through the ingest
-          // boundary (source: 'stored-revision' — re-derives digest markers
-          // from the CURRENT rule set rather than trusting whatever was
-          // stored). A Markdown target's body is stacked unchanged, exactly
-          // as before this leaf.
-          let acceptedBody = oldRevision.body;
-          const updateOptions: UpdatePageOptions = { editVia: c.get('authContext').kind, contentType: targetContentType };
-          if (targetContentType === 'artifact') {
-            const preWrite = await runArtifactPreWrite(crowi, oldRevision.body, 'stored-revision', {
-              pageId: String(pageData._id),
-              revisionId: String(oldRevision._id),
-            });
-            if (!preWrite.ok) {
-              return preWrite.httpStatus === 500 ? c.json(INTERNAL_ERROR_BODY, 500) : c.json(preWrite.body, preWrite.httpStatus);
-            }
-            acceptedBody = preWrite.body;
-            updateOptions.artifactPreWrite = preWrite;
+          if (value.kind === 'artifact-rejected') {
+            return value.preWrite.httpStatus === 500 ? c.json(INTERNAL_ERROR_BODY, 500) : c.json(value.preWrite.body, value.preWrite.httpStatus);
           }
-
-          // Stack the old body as a new revision on top of the latest. The
-          // base is pageData.revision (the server-side latest), set inside
-          // prepareRevision — the client never supplies one. No `grant` option
-          // is passed: updatePage defaults to `pageData.grant`, which keeps
-          // the grant-update branch skipped (visibility is preserved).
-          // `contentType` is always passed explicitly (not just when
-          // pointerless) so the pointer-bearing case's resolution matches
-          // the guard above verbatim rather than relying on a separate
-          // "current kind" fallback path.
-          const updated = (await Page.updatePage(pageData, acceptedBody, user, updateOptions)) as PageDocument;
-          const populated = await populateAndEnrich(updated, user);
-          return c.json({ page: pageToResponse(populated) }, 200);
+          return c.json({ page: pageToResponse(await enrichOne(crowi, value.page, user)) }, 200);
         } catch (err) {
           const classified = classifyArtifactModelError(err, 'reverting page to revision');
           if (classified) {
             return classified.httpStatus === 500 ? c.json(INTERNAL_ERROR_BODY, 500) : c.json(classified.body, classified.httpStatus);
           }
           const error = err as Error;
-          debug('Error reverting page to revision:', error.message);
-
-          if (error.message === 'Page not found' || error.message === 'Page is not granted for the user') {
-            return c.json(PAGE_NOT_FOUND_BODY, 404);
-          }
+          debug('Error reverting page to revision: %s', error.name);
           return c.json(pageBadRequestBody('PAGE_REVERT_TO_REVISION_FAILED', error.message || 'Failed to revert page to revision'), 400);
+        }
+      })
+      // --------------------------------------------------------------
+      // POST /pages/move-preview, /pages/trash-preview, /pages/restore-preview
+      //
+      // RFC-0026 M: what a path operation would do, decided as its execute decides it, and nothing written. Counts
+      // cover only Pages the caller can read. Under model authority the answer carries the token, the strategies and
+      // the confirmations an execute needs; under legacy authority it is informational.
+      // --------------------------------------------------------------
+      .openapi(movePagePreviewRoute, async (c) => {
+        const user = c.get('user');
+        const body = c.req.valid('json');
+        try {
+          const byId = 'page_id' in body;
+          if (byId && !isValidObjectId(body.page_id)) return c.json(INVALID_PAGE_ID_BODY, 400);
+          const newPath = Page.normalizePath(body.new_path);
+          const result = await buildMovePreview(crowi, {
+            actor: user,
+            pageId: byId ? new Types.ObjectId(body.page_id) : null,
+            oldPath: byId ? null : body.old_path,
+            newPath,
+            includeDescendants: byId ? body.include_descendants === true : true,
+            createRedirect: body.create_redirect === true,
+            strategy: body.strategy ?? null,
+          });
+          return sendHierarchyAnswerOrPreview(c, result) as never;
+        } catch (err) {
+          debug('movePagePreview failed: %s', (err as Error).name);
+          return c.json(INTERNAL_ERROR_BODY, 500);
+        }
+      })
+      .openapi(trashPagePreviewRoute, async (c) => {
+        const user = c.get('user');
+        const { page_id } = c.req.valid('json');
+        try {
+          if (!isValidObjectId(page_id)) return c.json(INVALID_PAGE_ID_BODY, 400);
+          const result = await buildTrashPreview(crowi, { actor: user, pageId: new Types.ObjectId(page_id) });
+          return sendHierarchyAnswerOrPreview(c, result) as never;
+        } catch (err) {
+          debug('trashPagePreview failed: %s', (err as Error).name);
+          return c.json(INTERNAL_ERROR_BODY, 500);
+        }
+      })
+      .openapi(restorePagePreviewRoute, async (c) => {
+        const user = c.get('user');
+        const { page_id } = c.req.valid('json');
+        try {
+          if (!isValidObjectId(page_id)) return c.json(INVALID_PAGE_ID_BODY, 400);
+          const result = await buildRestorePreview(crowi, { actor: user, pageId: new Types.ObjectId(page_id) });
+          return sendHierarchyAnswerOrPreview(c, result) as never;
+        } catch (err) {
+          debug('restorePagePreview failed: %s', (err as Error).name);
+          return c.json(INTERNAL_ERROR_BODY, 500);
         }
       })
       // --------------------------------------------------------------
@@ -1824,7 +2256,8 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
       // --------------------------------------------------------------
       .openapi(renamePageRoute, async (c) => {
         const user = c.get('user');
-        const { page_id, new_path, revision_id, create_redirect, include_descendants } = c.req.valid('json');
+        const body = c.req.valid('json');
+        const { page_id, new_path, revision_id, create_redirect, include_descendants } = body;
 
         debug('renamePage called with:', { page_id, new_path, revision_id, create_redirect, include_descendants, userId: user._id });
 
@@ -1846,6 +2279,85 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
         // can't be hijacked by renaming another page onto it.
         if (!Page.isCreatableName(newPagePath) || !Page.isRenamableName(newPagePath)) {
           return c.json(pageBadRequestBody('PAGE_INVALID_NAME', `Cannot rename to this page name (${newPagePath})`), 400);
+        }
+
+        const armOn = readMarkerArm();
+
+        if (armOn === null) return c.json(INTERNAL_ERROR_BODY, 500);
+
+        // RFC-0026: under the arm a new move is an authorization operation driven by the topology coordinator. An old
+        // history operation under the same key keeps its own path below, in the mode it was stored with.
+        if (armOn) {
+          const idempotencyKey = c.req.header('idempotency-key');
+          if (!idempotencyKey) {
+            return c.json({ error: { code: 'IDEMPOTENCY_KEY_REQUIRED' as const, message: 'This request requires an Idempotency-Key header.' } }, 400);
+          }
+          if (!IDEMPOTENCY_KEY_PATTERN.test(idempotencyKey)) {
+            return c.json(pageBadRequestBody('PAGE_RENAME_FAILED', 'Idempotency-Key must be 16-128 URL-safe characters.'), 400);
+          }
+          if (!isValidObjectId(page_id)) return c.json(PAGE_NOT_FOUND_BODY, 404);
+          try {
+            const command = include_descendants ? ('subtree-rename' as const) : ('rename' as const);
+            const historyFingerprint = createHash('sha256')
+              .update(JSON.stringify({ page_id: String(page_id), new_path: newPagePath, create_redirect: Boolean(create_redirect) }))
+              .digest('hex');
+            const fingerprint = hierarchyRequestFingerprint({
+              command,
+              page_id: String(page_id),
+              new_path: newPagePath,
+              include_descendants: Boolean(include_descendants),
+              create_redirect: Boolean(create_redirect),
+              strategy: body.strategy,
+              ...executeConfirmationOf(body),
+            });
+            const owner = await resolveHierarchyOwner({
+              history: {
+                key: { actor: user._id, command: include_descendants ? 'subtree_rename' : 'rename', idempotencyKey },
+                fingerprint: historyFingerprint,
+              },
+              command,
+              actorId: user._id,
+              idempotencyKey,
+              fingerprint,
+            });
+            if (owner === 'identity-conflict') return c.json(hierarchyConflictBody('OPERATION_IDENTITY_CONFLICT'), 409);
+            if (owner === 'hierarchy') {
+              const existing = await readAuthorizationOperationByIdentity(crowi, {
+                actorKey: user._id.toHexString(),
+                command: HIERARCHY_OPERATION_COMMANDS[command],
+                idempotencyKey,
+              });
+              // The root's revision precondition is the existing one, judged for a new request only.
+              if (!existing && revision_id) {
+                const current = await readCurrentForAnswer(String(page_id), user);
+                if (current && !current.isUpdatable(revision_id)) return c.json(pageRevisionConflictBody(), 409);
+              }
+              const outcome = await runHierarchy({
+                command,
+                actor: user,
+                idempotencyKey,
+                fingerprint,
+                source: toPageHistoryEventSource(c.get('authContext')?.kind),
+                pageId: new Types.ObjectId(page_id),
+                oldPath: null,
+                newPath: newPagePath,
+                includeDescendants: Boolean(include_descendants),
+                createRedirect: Boolean(create_redirect),
+                strategy: body.strategy ?? null,
+                ...executeConfirmationOf(body),
+              });
+              if (outcome.kind === 'completed') {
+                const page = await completedPageResponse(c, String(page_id), user, outcome.replay);
+                if (!page) return c.json(PAGE_NOT_FOUND_BODY, 404);
+                const renamedCount = include_descendants ? await movedCountOf(outcome.operationId) : 1;
+                return c.json({ page, renamed_count: renamedCount }, 200);
+              }
+              return sendHierarchyAnswer(c, answerOutcome(outcome)) as never;
+            }
+          } catch (err) {
+            debug('Error renaming page under the arm: %s', (err as Error).name);
+            return c.json(INTERNAL_ERROR_BODY, 500);
+          }
         }
 
         const subtreeFingerprint = include_descendants
@@ -1958,11 +2470,16 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
             if (isTransitionalPageStatus(pageData.status)) {
               return c.json(renameInProgressBody, 409);
             }
+            if (!(await mayManage(pageData, user))) return c.json(PAGE_NOT_FOUND_BODY, 404);
+            if (refusesNonPublicTopPage(newPagePath, pageData.grant)) return c.json(TOP_PAGE_GRANT_PUBLIC_ONLY_BODY, 400);
             const oldStripped = pageData.path.replace(/\/+$/, '');
             const descendantRoot = pageData.path.endsWith('/') ? pageData.path : `${pageData.path}/`;
             const selfPaths = new Set([pageData.path, oldStripped]);
             const subtree = (await Page.findListByStartWith(descendantRoot, user, { limit: 0 })) as PageDocument[];
             const descendants = subtree.filter((page) => !selfPaths.has(page.path));
+            const unmanaged = await firstUnmanaged(descendants, user);
+            if (unmanaged)
+              return c.json(renameTreeFailedBody('Some pages cannot be moved by you.', [{ path: unmanaged.path, reasons: ['PAGE_NOT_GRANTED'] }]), 400);
             const newBase = newPagePath.replace(/\/+$/, '');
             const pathMap = Page.getPathMap([{ path: pageData.path }, ...descendants.map((page) => ({ path: page.path }))], pageData.path, newBase) as Record<
               string,
@@ -2001,6 +2518,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
             }
 
             const { outcome } = result;
+            // eslint-disable-next-line no-restricted-syntax -- re-read of the page this request already authorized via findPageByIdForReentry
             const movedRoot = outcome.successes.find((page) => page._id.equals(pageData._id)) ?? ((await Page.findById(pageData._id)) as PageDocument | null);
             if (!movedRoot) return c.json(PAGE_NOT_FOUND_BODY, 404);
             const populated = await populateAndEnrich(movedRoot, user);
@@ -2049,6 +2567,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
               const code = operation.result.code ?? 'PAGE_TRANSITION_INCOMPLETE';
               return c.json({ error: { code, message: operation.result.message ?? 'The rename did not complete.' } } as never, 400);
             }
+            // eslint-disable-next-line no-restricted-syntax -- re-read of the page this request already authorized via findPageByIdForReentry
             const current = (await Page.findById(pageData._id)) as PageDocument | null;
             if (!current) return c.json(PAGE_NOT_FOUND_BODY, 404);
             if (isTransitionalPageStatus(current.status)) {
@@ -2072,6 +2591,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
             if (operation.page == null || operation.fromPath == null || operation.toPath == null) {
               return c.json(renameInProgressBody, 409);
             }
+            // eslint-disable-next-line no-restricted-syntax -- the operation record is keyed on the actor and the authorized page_id, so this is the page already authorized
             const resumedPage = (await Page.findById(operation.page)) as PageDocument | null;
             if (!resumedPage) {
               await completeOperation(crowi, operation.operationId, { status: 'moot' });
@@ -2123,6 +2643,8 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           if (isTransitionalPageStatus(pageData.status)) {
             return c.json(renameInProgressBody, 409);
           }
+          if (!(await mayManage(pageData, user))) return c.json(PAGE_NOT_FOUND_BODY, 404);
+          if (refusesNonPublicTopPage(newPagePath, pageData.grant)) return c.json(TOP_PAGE_GRANT_PUBLIC_ONLY_BODY, 400);
 
           // Only a first delivery validates the destination. A replay must not:
           // by then the page is already sitting at that destination, so the
@@ -2134,6 +2656,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           // path whose trailing-slash twin already exists as a real page. The
           // source page itself is excluded, so portalizing `/x` → `/x/` (where
           // the twin IS the page being moved) is allowed.
+          // eslint-disable-next-line no-restricted-syntax -- trailing-slash twin occupancy check; only the twin's path reaches the response
           const twinAtNewPath = await Page.findExistingTwin(newPagePath, { excludeId: pageData._id });
           if (twinAtNewPath) {
             return c.json(pageTwinExistsBody(twinAtNewPath.path), 400);
@@ -2141,6 +2664,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
 
           // Collision at the destination path — unlink an existing
           // redirect when the caller has permission, otherwise refuse.
+          // eslint-disable-next-line no-restricted-syntax -- rename-target collision check; it reveals only that the path is occupied, as create does
           const existingAtNewPath = await Page.findOne({ path: newPagePath });
           if (existingAtNewPath) {
             if (existingAtNewPath.isUnlinkable(user)) {
@@ -2230,7 +2754,8 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
       // --------------------------------------------------------------
       .openapi(renameSubtreeRoute, async (c) => {
         const user = c.get('user');
-        const { old_path, new_path, create_redirect } = c.req.valid('json');
+        const body = c.req.valid('json');
+        const { old_path, new_path, create_redirect } = body;
 
         debug('renameSubtree called with:', { old_path, new_path, create_redirect, userId: user._id });
 
@@ -2255,6 +2780,55 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
         const requestFingerprint = createHash('sha256')
           .update(JSON.stringify({ old_path: oldBase, new_path: newBase, create_redirect: Boolean(create_redirect) }))
           .digest('hex');
+
+        const armOn = readMarkerArm();
+
+        if (armOn === null) return c.json(INTERNAL_ERROR_BODY, 500);
+        if (armOn) {
+          try {
+            const fingerprint = hierarchyRequestFingerprint({
+              command: 'subtree-rename',
+              old_path: oldBase,
+              new_path: newBase,
+              create_redirect: Boolean(create_redirect),
+              strategy: body.strategy,
+              ...executeConfirmationOf(body),
+            });
+            const owner = await resolveHierarchyOwner({
+              history: { key: { actor: user._id, command: 'subtree_rename', idempotencyKey }, fingerprint: requestFingerprint },
+              command: 'subtree-rename',
+              actorId: user._id,
+              idempotencyKey,
+              fingerprint,
+            });
+            if (owner === 'identity-conflict') return c.json(hierarchyConflictBody('OPERATION_IDENTITY_CONFLICT'), 409);
+            if (owner === 'hierarchy') {
+              const outcome = await runHierarchy({
+                command: 'subtree-rename',
+                actor: user,
+                idempotencyKey,
+                fingerprint,
+                source: toPageHistoryEventSource(c.get('authContext')?.kind),
+                pageId: null,
+                oldPath: oldBase,
+                newPath: newBase,
+                includeDescendants: true,
+                createRedirect: Boolean(create_redirect),
+                strategy: body.strategy ?? null,
+                ...executeConfirmationOf(body),
+              });
+              if (outcome.kind === 'completed') {
+                if (outcome.replay) c.header('Idempotency-Replayed', 'true');
+                return c.json({ renamed_count: await movedCountOf(outcome.operationId) }, 200);
+              }
+              return sendHierarchyAnswer(c, answerOutcome(outcome)) as never;
+            }
+          } catch (err) {
+            debug('Error moving a subtree under the arm: %s', (err as Error).name);
+            return c.json(INTERNAL_ERROR_BODY, 500);
+          }
+        }
+
         const rootResolution = await resolvePageHistoryOperation(crowi, { actor: user._id, command: 'subtree_rename', idempotencyKey }, requestFingerprint);
         if (rootResolution.kind === 'fingerprint-mismatch') {
           return c.json(
@@ -2312,6 +2886,10 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           // `/user/` (or `/`) sweeps in every user's home page
           // (`/user/<name>`), which would bypass the single-page rename
           // guard. Refuse the whole move if any source is a home page.
+          const unmanagedSource = await firstUnmanaged(descendants, user);
+          if (unmanagedSource) {
+            return c.json(renameTreeFailedBody('Some pages cannot be moved by you.', [{ path: unmanagedSource.path, reasons: ['PAGE_NOT_GRANTED'] }]), 400);
+          }
           const protectedSource = descendants.find((p) => !Page.isRenamableName(p.path));
           if (protectedSource) {
             return c.json(

@@ -179,6 +179,38 @@ describe('Routes /api/admin/page-deletions (Hono)', () => {
     expect(logged).not.toContain('/keep-this');
   });
 
+  it('AC-10: lists a record a joint permanent delete wrote with the existing shape — no owner, no cleanup state — and erases it by id or path', async () => {
+    /* eslint-disable @typescript-eslint/no-require-imports */
+    const hierarchy = require('src/test/hierarchy-fixtures') as typeof import('src/test/hierarchy-fixtures');
+    /* eslint-enable @typescript-eslint/no-require-imports */
+    const admin = await crowi.model('User').findOne({ username: 'deletionAdmin' });
+    const path = `/joint-deleted-${hierarchy.randomTag()}`;
+    const page = await hierarchy.readyPage(path, admin as never);
+    await hierarchy.armOn('legacy');
+    try {
+      const outcome = await hierarchy.runHierarchyCommand({ command: 'hard-delete', actor: admin as never, pageId: page._id });
+      expect(outcome.kind).toBe('completed');
+    } finally {
+      await hierarchy.armOff();
+    }
+    const listed = await request(app).get('/api/admin/page-deletions').query({ pageId: page._id.toString() }).set(authHeaders(adminToken));
+    expect(listed.status).toBe(200);
+    expect(listed.body.records).toHaveLength(1);
+    expect(Object.keys(listed.body.records[0]).sort()).toEqual(['_id', 'actor', 'deletedAt', 'mode', 'pageId', 'path']);
+    expect(listed.body.records[0]).toMatchObject({ pageId: page._id.toString(), path, mode: 'user_hard_delete' });
+
+    const logSpy = jest.spyOn(console, 'info').mockImplementation(() => undefined);
+    try {
+      const byId = await request(app).delete('/api/admin/page-deletions').set(authHeaders(adminToken)).send({ recordId: listed.body.records[0]._id });
+      expect(byId.body).toEqual({ deletedCount: 1 });
+      const byPath = await request(app).delete('/api/admin/page-deletions').set(authHeaders(adminToken)).send({ path });
+      // Nothing is left for that path: the erased record was not written again.
+      expect(byPath.status).toBe(404);
+    } finally {
+      logSpy.mockRestore();
+    }
+  });
+
   it('rejects an erase request without a record or path selector', async () => {
     const sentinel = await PageDeletionRecord.create({
       pageId: new Types.ObjectId(),

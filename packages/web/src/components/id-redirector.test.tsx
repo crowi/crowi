@@ -19,9 +19,9 @@ vi.mock('next/navigation', () => nextNavigationMockModule({ push, replace, back 
 const { skipRouteFocusFor } = vi.hoisted(() => ({ skipRouteFocusFor: vi.fn() }));
 vi.mock('@/lib/use-route-focus', () => ({ skipRouteFocusFor }));
 
-const { claimLinkAccess } = vi.hoisted(() => ({ claimLinkAccess: vi.fn() }));
+const { claimLinkAccess, readPage } = vi.hoisted(() => ({ claimLinkAccess: vi.fn(), readPage: vi.fn() }));
 vi.mock('@/lib/api-client', () => ({
-  apiClient: { pages: { 'link-access': { $post: claimLinkAccess } } },
+  apiClient: { pages: { 'link-access': { $post: claimLinkAccess }, $get: readPage } },
 }));
 
 import { IdRedirector } from './id-redirector';
@@ -34,6 +34,7 @@ function renderWithClient(pageId: string) {
 
 beforeEach(() => {
   claimLinkAccess.mockReset();
+  readPage.mockReset().mockResolvedValue({ status: 404, json: async () => ({}) });
   push.mockReset();
   replace.mockReset();
   back.mockReset();
@@ -79,16 +80,28 @@ describe('IdRedirector — resolves via useClaimPageLinkAccess', () => {
     expect(skipRouteFocusFor.mock.invocationCallOrder[0]).toBeLessThan(replace.mock.invocationCallOrder[0]);
   });
 
-  it('renders AccessDeniedCard when the claim resolves as not granted (403)', async () => {
+  it('shows that the page cannot be viewed when the claim resolves as not granted (403)', async () => {
     claimLinkAccess.mockResolvedValue({ status: 403, json: async () => ({}) });
 
     renderWithClient('p1');
 
-    // baseLocale (ja) message text — see messages/ja.json "common.access_denied_title".
-    await waitFor(() => expect(screen.getByText('アクセスが拒否されました')).toBeInTheDocument());
+    // baseLocale (ja) message text — see messages/ja.json "page.read_forbidden_title".
+    await waitFor(() => expect(screen.getByText('このページを閲覧する権限がありません')).toBeInTheDocument());
+    expect(readPage).not.toHaveBeenCalled();
   });
 
-  it('renders NotFoundCard when the claim resolves as not found (404)', async () => {
+  it('shows that the page cannot be viewed when the claim hides it but the page read answers 403', async () => {
+    claimLinkAccess.mockResolvedValue({ status: 404, json: async () => ({}) });
+    readPage.mockResolvedValue({ status: 403, json: async () => ({}) });
+
+    renderWithClient('p1');
+
+    await waitFor(() => expect(screen.getByText('このページを閲覧する権限がありません')).toBeInTheDocument());
+    expect(readPage).toHaveBeenCalledWith({ query: { path: undefined, page_id: 'p1', revision_id: undefined } });
+    expect(screen.queryByText('ページが見つかりません')).toBeNull();
+  });
+
+  it('renders NotFoundCard when the claim and the page read both resolve as not found (404)', async () => {
     claimLinkAccess.mockResolvedValue({ status: 404, json: async () => ({}) });
 
     renderWithClient('p1');

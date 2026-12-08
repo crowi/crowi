@@ -1,4 +1,4 @@
-import { GRANT_PUBLIC } from './constants-grant';
+import { extractHtmlPreview, type HtmlPreview } from './html-preview';
 import { markdownToMrkdwn } from './mrkdwn';
 
 /**
@@ -22,16 +22,16 @@ export interface SlackUnfurlAttachment {
 export type SlackUnfurls = Record<string, SlackUnfurlAttachment>;
 
 /**
- * The minimal resolved-page shape the unfurl builder needs. Filled by
- * `events.ts` from a `ctx.model('Page')` lookup (+ populated revision);
- * keeping the builder a pure function over this shape lets us unit-test
- * the public-vs-restricted branch without Mongo.
+ * A Page the server has decided every signed-in user may read
+ * (`ctx.pageAccess.isReadableByEveryone`), in the minimal shape the rich card
+ * needs. Filled by `events.ts` from a `ctx.model('Page')` lookup (+ populated
+ * revision); any other Page never takes this shape.
  */
 export interface ResolvedPage {
   path: string;
-  grant: number;
-  /** Revision body markdown (public pages only need it). */
   body: string | null;
+  /** Storage format of the current revision; `'artifact'` means an HTML page. */
+  contentType: 'markdown' | 'artifact';
   /** Page `updatedAt` epoch millis, or null when unknown. */
   updatedAtMs: number | null;
 }
@@ -52,15 +52,30 @@ export const EXCERPT_MAX_CHARS = 1000;
 const SOURCE_SCAN_CHARS = EXCERPT_MAX_CHARS * 4;
 
 /**
- * Build the `chat.unfurl` attachment for one shared Crowi link.
+ * The card for a link that gets no rich preview: not everyone may read the
+ * page, or there is no such page.
  *
- * **Data-leakage guard (RFC-0013 §7.1 / §8)**: a Slack unfurl is visible
- * to everyone in the channel, with no Crowi auth in the loop. So only
- * `GRANT_PUBLIC` pages get the rich card (title + excerpt + breadcrumb +
- * updated-at). Any non-public page (restricted / specified / owner) gets
- * a minimal "🔒 restricted" card with NO body and NO path (the path can
- * itself be sensitive) — grant-aware full unfurl needs a Slack-user ↔
- * Crowi-user mapping (Phase 2 account linking) and is out of scope for v1.
+ * It takes the posted URL and nothing about a page on purpose, so the two
+ * cases cannot differ (RFC-0013 §8, RFC-0026 §6).
+ */
+export function buildUnavailableAttachment(url: string): SlackUnfurlAttachment {
+  return {
+    title: '🔒 Crowi page',
+    title_link: url,
+    text: 'This page is restricted or does not exist.',
+  };
+}
+
+/**
+ * Build the rich `chat.unfurl` attachment (title + excerpt + breadcrumb +
+ * updated-at) for a shared link to a Page everyone may read.
+ *
+ * **Data-leakage guard (RFC-0013 §7.1 / §8, RFC-0026 §6)**: a Slack unfurl is
+ * visible to everyone in the channel, with no Crowi auth in the loop. So a
+ * `ResolvedPage` exists only for a Page every signed-in user may read; every
+ * other link gets `buildUnavailableAttachment`. Per-viewer unfurl needs a
+ * Slack-user ↔ Crowi-user mapping (account linking), which this plugin does
+ * not have.
  *
  * The card text is English-only on purpose: it renders inside Slack, not
  * the Crowi UI, and Slack workspaces have no Crowi locale to key off.
@@ -71,17 +86,8 @@ const SOURCE_SCAN_CHARS = EXCERPT_MAX_CHARS * 4;
  * text).
  */
 export function buildUnfurlAttachment(url: string, page: ResolvedPage, baseUrl: string | null = null): SlackUnfurlAttachment {
-  if (page.grant !== GRANT_PUBLIC) {
-    // Restricted: no body AND no footer. The footer would otherwise carry
-    // the page path (`pageBreadcrumb`), which can itself be sensitive — and
-    // for an opaque `/<id>` permalink the posted URL hides the path, so
-    // showing it here would reveal what the link deliberately did not
-    // (RFC-0013 §8 data-leakage guard).
-    return {
-      title: '🔒 Restricted page',
-      title_link: url,
-      text: 'This Crowi page is not public, so its contents are not shown here.',
-    };
+  if (page.contentType === 'artifact') {
+    return buildHtmlAttachment(url, page);
   }
 
   const attachment: SlackUnfurlAttachment = {
@@ -101,6 +107,39 @@ export function buildUnfurlAttachment(url: string, page: ResolvedPage, baseUrl: 
   }
 
   return attachment;
+}
+
+/**
+ * Card for an HTML (artifact) page. The extracted text is plain text, not
+ * Slack markup, so `mrkdwn_in` is omitted and only `& < >` are escaped. On
+ * any extraction failure the card shrinks to title + footer; it never falls
+ * back to treating the HTML as Markdown.
+ */
+function buildHtmlAttachment(url: string, page: ResolvedPage): SlackUnfurlAttachment {
+  let preview: HtmlPreview = { title: null, description: null, text: null };
+  try {
+    preview = extractHtmlPreview(page.body ?? '');
+  } catch {
+    // keep the empty preview
+  }
+
+  const attachment: SlackUnfurlAttachment = {
+    title: preview.title ? escapeSlackText(preview.title) : pageTitle(page.path),
+    title_link: url,
+    footer: `${pageBreadcrumb(page.path)} · HTML page`,
+  };
+  const text = preview.description ?? preview.text;
+  if (text) {
+    attachment.text = escapeSlackText(text);
+  }
+  if (page.updatedAtMs != null) {
+    attachment.ts = String(Math.floor(page.updatedAtMs / 1000));
+  }
+  return attachment;
+}
+
+function escapeSlackText(text: string): string {
+  return text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
 /**
