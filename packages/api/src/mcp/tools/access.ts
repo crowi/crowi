@@ -101,7 +101,7 @@ export const accessTools: ToolDescriptor[] = [
   ),
   readTool(
     'crowi_whoami',
-    'Get the user you are signed in as and the credential this request used: its `kind` (`web`, `pat` or `oauth`) and the exact `scopes` it holds (no umbrella expansion).',
+    'Get the user you are signed in as and the credential this request used: its `kind` (`web`, `pat` or `oauth`) and the exact `scopes` it holds (no umbrella expansion). The email address is omitted for a token without `profile:read`.',
     '/auth/me',
     'none (authenticated caller)',
     {},

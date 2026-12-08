@@ -39,6 +39,7 @@ import {
   UserProfileResponseSchema,
 } from '../schemas/me';
 import { AuthenticationRequiredErrorSchema, ForbiddenErrorSchema, InternalServerErrorSchema } from '../schemas/common';
+import { InsufficientScopeErrorSchema } from '../schemas/oauth';
 
 export const getProfileRoute = createRoute({
   method: 'get',
@@ -216,6 +217,10 @@ export const recentlyViewedPagesRoute = createRoute({
     401: {
       description: 'Authentication required',
       content: { 'application/json': { schema: AuthenticationRequiredErrorSchema } },
+    },
+    403: {
+      description: 'Missing profile:read and/or pages:read scope',
+      content: { 'application/json': { schema: InsufficientScopeErrorSchema } },
     },
     500: {
       description: 'Internal server error',

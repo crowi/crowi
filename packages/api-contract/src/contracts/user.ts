@@ -50,6 +50,10 @@ export const getUserPageRoute = createRoute({
       description: 'Authentication required',
       content: { 'application/json': { schema: AuthenticationRequiredErrorSchema } },
     },
+    403: {
+      description: 'Missing profile:read and/or pages:read scope',
+      content: { 'application/json': { schema: InsufficientScopeErrorSchema } },
+    },
     404: {
       description: 'User not found',
       content: { 'application/json': { schema: UserNotFoundErrorSchema } },
@@ -80,6 +84,10 @@ export const getUserBookmarksRoute = createRoute({
       description: 'Authentication required',
       content: { 'application/json': { schema: AuthenticationRequiredErrorSchema } },
     },
+    403: {
+      description: 'Missing profile:read and/or pages:read scope',
+      content: { 'application/json': { schema: InsufficientScopeErrorSchema } },
+    },
     404: {
       description: 'User not found',
       content: { 'application/json': { schema: UserNotFoundErrorSchema } },
@@ -109,6 +117,10 @@ export const getUserPagesRoute = createRoute({
     401: {
       description: 'Authentication required',
       content: { 'application/json': { schema: AuthenticationRequiredErrorSchema } },
+    },
+    403: {
+      description: 'Missing profile:read and/or pages:read scope',
+      content: { 'application/json': { schema: InsufficientScopeErrorSchema } },
     },
     404: {
       description: 'User not found',

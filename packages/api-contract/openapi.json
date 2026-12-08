@@ -18524,7 +18524,8 @@
                         },
                         "email": {
                           "type": "string",
-                          "format": "email"
+                          "format": "email",
+                          "description": "Omitted for a token that does not satisfy `profile:read`."
                         },
                         "name": {
                           "type": "string"
@@ -18545,7 +18546,6 @@
                       "required": [
                         "id",
                         "username",
-                        "email",
                         "name",
                         "status",
                         "createdAt"
@@ -22562,6 +22562,50 @@
               }
             }
           },
+          "403": {
+            "description": "Missing profile:read and/or pages:read scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "INSUFFICIENT_SCOPE"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "properties": {
+                            "requiredScope": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "requiredScope"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
           "500": {
             "description": "Internal server error",
             "content": {
@@ -26066,6 +26110,50 @@
               }
             }
           },
+          "403": {
+            "description": "Missing profile:read and/or pages:read scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "INSUFFICIENT_SCOPE"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "properties": {
+                            "requiredScope": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "requiredScope"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
           "404": {
             "description": "User not found",
             "content": {
@@ -26812,6 +26900,50 @@
               }
             }
           },
+          "403": {
+            "description": "Missing profile:read and/or pages:read scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "INSUFFICIENT_SCOPE"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "properties": {
+                            "requiredScope": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "requiredScope"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
           "404": {
             "description": "User not found",
             "content": {
@@ -27466,6 +27598,50 @@
                         },
                         "redirectTo": {
                           "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing profile:read and/or pages:read scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "INSUFFICIENT_SCOPE"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "properties": {
+                            "requiredScope": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "requiredScope"
+                          ]
                         }
                       },
                       "required": [
@@ -28823,9 +28999,6 @@
                                     "path": {
                                       "type": "string"
                                     },
-                                    "body": {
-                                      "type": "string"
-                                    },
                                     "format": {
                                       "type": "string",
                                       "default": "markdown"
@@ -28872,96 +29045,6 @@
                                     },
                                     "createdAt": {
                                       "type": "string"
-                                    },
-                                    "meta": {
-                                      "type": "object",
-                                      "properties": {
-                                        "toc": {
-                                          "type": "array",
-                                          "items": {
-                                            "type": "object",
-                                            "properties": {
-                                              "level": {
-                                                "type": "integer",
-                                                "minimum": 1,
-                                                "maximum": 6
-                                              },
-                                              "text": {
-                                                "type": "string"
-                                              },
-                                              "anchorId": {
-                                                "type": "string"
-                                              }
-                                            },
-                                            "required": [
-                                              "level",
-                                              "text",
-                                              "anchorId"
-                                            ]
-                                          }
-                                        },
-                                        "wikiLinks": {
-                                          "type": "array",
-                                          "items": {
-                                            "type": "object",
-                                            "properties": {
-                                              "raw": {
-                                                "type": "string"
-                                              },
-                                              "target": {
-                                                "type": "string"
-                                              },
-                                              "displayText": {
-                                                "type": "string"
-                                              }
-                                            },
-                                            "required": [
-                                              "raw",
-                                              "target"
-                                            ]
-                                          }
-                                        },
-                                        "mentions": {
-                                          "type": "array",
-                                          "items": {
-                                            "type": "object",
-                                            "properties": {
-                                              "username": {
-                                                "type": "string"
-                                              }
-                                            },
-                                            "required": [
-                                              "username"
-                                            ]
-                                          }
-                                        },
-                                        "codeBlockLanguages": {
-                                          "type": "array",
-                                          "items": {
-                                            "type": "string"
-                                          }
-                                        },
-                                        "rawSpaceLinks": {
-                                          "type": "array",
-                                          "items": {
-                                            "type": "string"
-                                          }
-                                        }
-                                      }
-                                    },
-                                    "renderedAst": {
-                                      "anyOf": [
-                                        {
-                                          "$ref": "#/components/schemas/RenderedAstEnvelope"
-                                        },
-                                        {
-                                          "$ref": "#/components/schemas/LegacyRenderedAstRoot"
-                                        }
-                                      ]
-                                    },
-                                    "renderedAstArtifactKey": {
-                                      "type": "string",
-                                      "maxLength": 64
                                     },
                                     "rendererVersion": {
                                       "type": "string"
@@ -29095,7 +29178,6 @@
                                   "required": [
                                     "_id",
                                     "path",
-                                    "body",
                                     "createdAt",
                                     "contentType"
                                   ]

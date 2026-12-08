@@ -22,9 +22,9 @@ export const GetBookmarkRequestSchema = z.object({
 });
 export type GetBookmarkRequest = z.infer<typeof GetBookmarkRequestSchema>;
 
-// POST /bookmarks → { bookmark: Bookmark | null }
+// POST /bookmarks → { bookmark: BookmarkListRow | null }
 export const BookmarkResponseSchema = z.object({
-  bookmark: BookmarkSchema.nullable(),
+  bookmark: BookmarkListRowSchema.nullable(),
 });
 export type BookmarkResponse = z.infer<typeof BookmarkResponseSchema>;
 
