@@ -56,6 +56,42 @@ final class OAuthSignInFlowTests: XCTestCase {
         }
     }
 
+    func testStepUpScopeAddsOnlyPageAccessPropose() async throws {
+        // The everyday request is unchanged.
+        let everyday = OAuthSignInFlow.makeAuthorizeURL(discovery: discovery, codeChallenge: "c", state: "s")
+        let everydayScope = URLComponents(url: everyday, resolvingAgainstBaseURL: false)!.queryItems!.first { $0.name == "scope" }!.value
+        XCTAssertEqual(everydayScope, OAuthSignInFlow.requestedScope)
+        XCTAssertFalse(OAuthSignInFlow.requestedScope.contains("page-access:propose"))
+
+        // The step-up adds exactly that one scope.
+        XCTAssertEqual(OAuthSignInFlow.pageAccessProposeScope, OAuthSignInFlow.requestedScope + " page-access:propose")
+        let capturedAuthorizeURL = URLCapture()
+        MockURLProtocol.requestHandler = { request in
+            let responseBody = Data(#"{ "access_token": "at-2", "refresh_token": "crowi_rt_2", "expires_in": 3600, "token_type": "Bearer" }"#.utf8)
+            return (HTTPURLResponse(url: request.url!, statusCode: 200, httpVersion: nil, headerFields: nil)!, responseBody)
+        }
+        _ = try await OAuthSignInFlow.signIn(
+            discovery: discovery,
+            scope: OAuthSignInFlow.pageAccessProposeScope,
+            presentSession: { authorizeURL in
+                await capturedAuthorizeURL.set(authorizeURL)
+                let state = URLComponents(url: authorizeURL, resolvingAgainstBaseURL: false)!.queryItems!.first { $0.name == "state" }!.value!
+                return URL(string: "crowi-ios://callback?code=the-code&state=\(state)")!
+            },
+            urlSession: MockURLProtocol.makeSession()
+        )
+        let captured = await capturedAuthorizeURL.get()
+        let url = try XCTUnwrap(captured)
+        let scope = URLComponents(url: url, resolvingAgainstBaseURL: false)!.queryItems!.first { $0.name == "scope" }!.value!
+        let requested = Set(scope.split(separator: " ").map(String.init))
+        XCTAssertEqual(requested.subtracting(OAuthSignInFlow.requestedScope.split(separator: " ").map(String.init)), ["page-access:propose"])
+
+        // A declined consent screen is not a malformed callback.
+        XCTAssertThrowsError(try OAuthSignInFlow.parseCallback(URL(string: "crowi-ios://callback?error=access_denied&state=s")!)) { error in
+            XCTAssertEqual(error as? OAuthSignInFlow.SignInError, .accessDenied)
+        }
+    }
+
     // MARK: - parseCallback
 
     func testParseCallbackExtractsCodeAndState() throws {

@@ -30,6 +30,19 @@ public struct ProfileLenient: Sendable, Equatable {
         )
     }
 
+    /// The user a bare access token belongs to, read without touching the
+    /// stored credential. A step-up sign-in uses it to check the new token is
+    /// the same person's before it replaces the stored one.
+    public static func fetchUserID(accessToken: String, apiBaseURL: APIBaseURL, urlSession: URLSession = .shared) async throws -> String? {
+        var request = URLRequest(url: apiBaseURL.appending("me"))
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await urlSession.data(for: request)
+        guard let http = response as? HTTPURLResponse, (200..<300).contains(http.statusCode) else {
+            throw ProfileLenientDecodeError.httpError(status: (response as? HTTPURLResponse)?.statusCode ?? 0)
+        }
+        return try decode(data).id
+    }
+
     /// The signed-in user's own profile.
     public static func fetchMe(using client: AuthenticatedAPIClient) async throws -> ProfileLenient {
         let (data, status) = try await client.get("me")

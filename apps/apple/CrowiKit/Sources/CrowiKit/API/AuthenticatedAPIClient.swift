@@ -74,8 +74,8 @@ public struct AuthenticatedAPIClient: Sendable {
     /// write flows (`PageCreateFlow` / `PageEditSession` / `EngagementActions`)
     /// each branch on the status + the shared `{ error: { code, message } }`
     /// envelope (`APIErrorEnvelopeLenient`) themselves.
-    public func post(_ path: String, json: some Encodable & Sendable) async throws -> (data: Data, status: Int) {
-        try await send(method: .post, path: path, json: json)
+    public func post(_ path: String, json: some Encodable & Sendable, headers: [String: String] = [:]) async throws -> (data: Data, status: Int) {
+        try await send(method: .post, path: path, json: json, headers: headers)
     }
 
     /// `PUT {apiBaseURL}/<path>` with a JSON body — see `post`.
@@ -90,9 +90,13 @@ public struct AuthenticatedAPIClient: Sendable {
         try await send(method: .delete, path: path, json: json)
     }
 
-    private func send(method: HTTPRequest.Method, path: String, json: some Encodable & Sendable) async throws -> (data: Data, status: Int) {
+    private func send(method: HTTPRequest.Method, path: String, json: some Encodable & Sendable, headers: [String: String] = [:]) async throws -> (data: Data, status: Int) {
         var request = HTTPRequest(method: method, scheme: nil, authority: nil, path: Self.encodedPathAndQuery(path: path, query: []))
         request.headerFields[.contentType] = "application/json"
+        for (key, value) in headers {
+            guard let name = HTTPField.Name(key) else { continue }
+            request.headerFields[name] = value
+        }
         // `HTTPBody(Data)` is a fully-buffered, REPLAYABLE body
         // (`iterationBehavior: .multiple`) — required here because
         // `AuthenticatingMiddleware` re-sends the same body once after a

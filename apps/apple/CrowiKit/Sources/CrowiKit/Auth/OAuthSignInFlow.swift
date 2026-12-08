@@ -23,6 +23,12 @@ public enum OAuthSignInFlow {
     public static let requestedScope =
         "pages:read pages:write comments:read comments:write bookmarks:read bookmarks:write attachments:read notifications:read notifications:write profile:read"
 
+    /// The everyday scope plus `page-access:propose`, the one scope the
+    /// server only hands out after the Web consent screen. Requested only by
+    /// the step-up sign-in a page manager starts from the page-access screen,
+    /// so the everyday sign-in keeps skipping consent.
+    public static let pageAccessProposeScope = requestedScope + " page-access:propose"
+
     /// The seeded, trusted, first-party public client
     /// (`packages/api/src/util/oauth-client-seed.ts:34,45`).
     public static let clientID = "crowi-ios"
@@ -35,6 +41,10 @@ public enum OAuthSignInFlow {
     public enum SignInError: Error, Equatable {
         case malformedCallback
         case stateMismatch
+        /// The consent screen was declined (`error=access_denied` on the
+        /// callback). Not a malformed callback: nothing is wrong with the
+        /// round trip, the user just said no.
+        case accessDenied
     }
 
     /// Runs the full flow starting from a bare `workspaceOrigin`: resolves
@@ -48,11 +58,12 @@ public enum OAuthSignInFlow {
     ///   returns a synthetic callback URL with no real webview.
     public static func signIn(
         workspaceOrigin: WorkspaceOrigin,
+        scope: String = requestedScope,
         presentSession: @Sendable (_ authorizeURL: URL) async throws -> URL,
         urlSession: URLSession = .shared
     ) async throws -> StoredTokenPair {
         let discovery = try await OAuthDiscoveryDocument.fetch(workspaceOrigin: workspaceOrigin.baseURL, urlSession: urlSession)
-        return try await signIn(discovery: discovery, presentSession: presentSession, urlSession: urlSession)
+        return try await signIn(discovery: discovery, scope: scope, presentSession: presentSession, urlSession: urlSession)
     }
 
     /// Same flow, given an already-resolved discovery document — kept as a
@@ -60,12 +71,13 @@ public enum OAuthSignInFlow {
     /// directly, without standing up a mock `.well-known` endpoint.
     public static func signIn(
         discovery: OAuthDiscoveryDocument,
+        scope: String = requestedScope,
         presentSession: @Sendable (_ authorizeURL: URL) async throws -> URL,
         urlSession: URLSession = .shared
     ) async throws -> StoredTokenPair {
         let (verifier, challenge) = PKCE.generate()
         let state = UUID().uuidString
-        let authorizeURL = makeAuthorizeURL(discovery: discovery, codeChallenge: challenge, state: state)
+        let authorizeURL = makeAuthorizeURL(discovery: discovery, codeChallenge: challenge, state: state, scope: scope)
 
         let callbackURL = try await presentSession(authorizeURL)
         let (code, returnedState) = try parseCallback(callbackURL)
@@ -90,13 +102,13 @@ public enum OAuthSignInFlow {
     /// `OAuthSignInFlowTests` can assert the exact query items sent, without
     /// needing to drive a full `signIn(...)` call (which would require a
     /// working `presentSession` stub too).
-    static func makeAuthorizeURL(discovery: OAuthDiscoveryDocument, codeChallenge: String, state: String) -> URL {
+    static func makeAuthorizeURL(discovery: OAuthDiscoveryDocument, codeChallenge: String, state: String, scope: String = requestedScope) -> URL {
         var components = URLComponents(url: discovery.authorizationEndpoint, resolvingAgainstBaseURL: false)!
         components.queryItems = [
             URLQueryItem(name: "response_type", value: "code"),
             URLQueryItem(name: "client_id", value: clientID),
             URLQueryItem(name: "redirect_uri", value: redirectURI),
-            URLQueryItem(name: "scope", value: requestedScope),
+            URLQueryItem(name: "scope", value: scope),
             URLQueryItem(name: "state", value: state),
             URLQueryItem(name: "code_challenge", value: codeChallenge),
             URLQueryItem(name: "code_challenge_method", value: "S256"),
@@ -106,6 +118,11 @@ public enum OAuthSignInFlow {
     }
 
     static func parseCallback(_ url: URL) throws -> (code: String, state: String?) {
+        if let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+            components.queryItems?.first(where: { $0.name == "error" })?.value == "access_denied"
+        {
+            throw SignInError.accessDenied
+        }
         guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
             let code = components.queryItems?.first(where: { $0.name == "code" })?.value
         else {
@@ -113,5 +130,17 @@ public enum OAuthSignInFlow {
         }
         let state = components.queryItems?.first(where: { $0.name == "state" })?.value
         return (code, state)
+    }
+
+    /// Best-effort RFC 7009 revocation of a refresh token the app decided not
+    /// to keep (a step-up sign-in that landed on another account, or the
+    /// credential a step-up replaced). Failure is ignored, like sign-out.
+    public static func revokeBestEffort(refreshToken: String, workspaceOrigin: WorkspaceOrigin, urlSession: URLSession = .shared) async {
+        guard let discovery = try? await OAuthDiscoveryDocument.fetch(workspaceOrigin: workspaceOrigin.baseURL, urlSession: urlSession) else { return }
+        var request = URLRequest(url: discovery.revocationEndpoint)
+        request.httpMethod = "POST"
+        request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
+        request.httpBody = OAuthTokenExchange.formEncode([("token", refreshToken), ("client_id", clientID)])
+        _ = try? await urlSession.data(for: request)
     }
 }

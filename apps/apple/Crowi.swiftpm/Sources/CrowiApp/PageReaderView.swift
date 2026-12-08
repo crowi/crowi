@@ -55,6 +55,10 @@ struct PageReaderView: View {
     @State private var isLoading = false
     @State private var loadErrorMessage: String?
     @State private var showEditor = false
+    /// Whether the "Access" item is offered: the RBAC model is in force and the
+    /// caller manages this page (`GET /pages/{pageId}/access/summary`).
+    @State private var showsAccessEntry = false
+    @State private var showAccess = false
 
     @State private var showTableOfContents = false
     /// Derived ONCE per page (`apply(_:)`), not per render: extracting it is a
@@ -188,7 +192,18 @@ struct PageReaderView: View {
                 apply(latest)
             }
         }
+        .sheet(isPresented: $showAccess, onDismiss: {
+            Task {
+                await load()
+                await refreshAccessEntry()
+            }
+        }) {
+            if let page {
+                PageAccessView(session: session, pageId: page.id)
+            }
+        }
         .task(id: path) { await load() }
+        .task(id: page?.id) { await refreshAccessEntry() }
         .refreshable { await load() }
     }
 
@@ -332,6 +347,15 @@ struct PageReaderView: View {
                 }
                 .disabled(engagement?.isTogglingWatch ?? true)
             }
+            if showsAccessEntry {
+                Section {
+                    Button {
+                        showAccess = true
+                    } label: {
+                        Label("Access", systemImage: "lock.shield")
+                    }
+                }
+            }
         }
     }
 
@@ -465,6 +489,15 @@ struct PageReaderView: View {
     private func likedByMe(_ page: PageLenient) -> Bool {
         guard let myProfileId, let liker = page.liker else { return false }
         return liker.contains(myProfileId)
+    }
+
+    private func refreshAccessEntry() async {
+        guard let id = page?.id else {
+            showsAccessEntry = false
+            return
+        }
+        let summary = try? await PageAccessSummaryLenient.fetch(pageId: id, using: session.apiClient)
+        showsAccessEntry = summary?.showsAccessEntry ?? false
     }
 
     private func load() async {

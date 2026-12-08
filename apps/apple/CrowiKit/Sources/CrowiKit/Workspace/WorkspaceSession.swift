@@ -170,6 +170,18 @@ public final class WorkspaceSession: ObservableObject {
         await activated()
     }
 
+    /// Swaps the stored credential for one obtained by a step-up sign-in (the
+    /// same user, with an extra scope) and revokes the one it replaces, if the
+    /// server can be reached. The new pair is saved before anything is revoked.
+    public func replaceCredential(with pair: StoredTokenPair) async throws {
+        let previous = try? context.loadTokens()
+        try context.saveTokens(pair)
+        await activated()
+        if let previous, previous.refreshToken != pair.refreshToken {
+            await OAuthSignInFlow.revokeBestEffort(refreshToken: previous.refreshToken, workspaceOrigin: context.workspace.workspaceOrigin)
+        }
+    }
+
     /// A read failure here (the Keychain refusing the item for any reason)
     /// counts as "no credential" — the screens behind it cannot work either
     /// way, and offering sign-in is the only useful thing to show.
