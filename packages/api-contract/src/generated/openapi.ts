@@ -30868,8 +30868,8 @@ export interface paths {
         get?: never;
         put?: never;
         /**
-         * Mail a user a password-reset link and sign them out
-         * @description The link goes only to the user's own address. The user is signed out of every web session and earlier reset links stop working.
+         * Mail a user a password-reset link, sign them out and disable their password
+         * @description The link goes only to the user's own address. The user is signed out of every web session, their current password stops working and earlier reset links stop working.
          */
         post: {
             parameters: {

@@ -176,7 +176,8 @@ export type AdminUserMutationResponse = z.infer<typeof AdminUserMutationResponse
 
 /**
  * Response body for POST /admin/users/:id/reset-password. The user is mailed a
- * reset link and signed out; neither a password nor the link is returned.
+ * reset link, signed out, and can no longer use their current password; neither
+ * a password nor the link is returned.
  */
 export const ResetPasswordResponseSchema = z.object({
   user: UserPublicSchema,
@@ -196,8 +197,9 @@ export const MailNotConfiguredErrorSchema = z.object({
 export type MailNotConfiguredError = z.infer<typeof MailNotConfiguredErrorSchema>;
 
 /**
- * 502 of POST /admin/users/:id/reset-password: the user was signed out and the
- * earlier reset links no longer work, but the mail with the new link was not sent.
+ * 502 of POST /admin/users/:id/reset-password: the user was signed out, their
+ * password and the earlier reset links no longer work, but the mail with the new
+ * link was not sent.
  */
 export const MailDeliveryFailedErrorSchema = z.object({
   error: z.object({

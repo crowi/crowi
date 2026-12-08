@@ -102,7 +102,7 @@
   "POST /admin/roles/{id}/members": "519d999f33804f60826f59bb04f17509c24f8a5dca9c63e93e9463882c5722b7",
   "POST /admin/users/invite": "cf483e27061f7943b19f6ebe73aa206fe2ac34633a6afa1e0e47f2e586a190b4",
   "POST /admin/users/{id}/resend-invite": "5935ae5856540e82d1cba0c6b85e241f40bb0f3a05b0e9c2d431f858af884d8e",
-  "POST /admin/users/{id}/reset-password": "2d6bb812b42098f9b6ef6764000d53ae94cf5d2fdd69a9c9203149d0e7919082",
+  "POST /admin/users/{id}/reset-password": "6c4a8ad8c871683e19d369395ac65e982663e2655b5cb014a104cd49f54a5bb2",
   "POST /attachments/upload": "415bff5f49c775e7745caefe79b33f094b9049824d34fe79af717d6997842e6d",
   "POST /auth/activate": "770c5cad55f6bb570ff1732dc8c0df1e3e7ce6a177fdf4194364f800a33a7d06",
   "POST /auth/confirm-email-change": "3a523cb74c2237781edfb506f65997178c4310bc2d6172a71b5949307706044d",
