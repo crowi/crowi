@@ -265,6 +265,8 @@ describe('authorization model boundary', () => {
     expect(reads).toEqual(['readCurrentPolicy', 'readPageScopePoliciesByAnchors', 'readPolicyByScope', 'readPolicyHeadsByPrincipals']);
     expect(exportsOf(policyModule)).toEqual([
       'ensurePageAccessPolicyIndexes',
+      // A yes/no probe that returns no policy content: the boot and the backfill refuse policy data without an activation row.
+      'hasPageScopePolicy',
       'insertHeadedPolicy',
       'readCurrentPolicy',
       'readPageScopePoliciesByAnchors',
