@@ -156,6 +156,20 @@ describe('UsersTable — row menu on a linked user (AC-10)', () => {
     expect(screen.queryByRole('menuitem', { name: m['admin.users.action.unlink_identity']({ provider: 'Google' }) })).not.toBeInTheDocument();
   });
 
+  it("disables the operating admin's own password reset, so a sole admin cannot remove their own password", () => {
+    const onAction = vi.fn();
+    const user = makeUser({ _id: 'admin1', id: 'admin1' });
+    render(<UsersTable users={[user]} pager={PAGER} onPageChange={vi.fn()} onAction={onAction} currentUserId="admin1" />);
+    openRowMenu();
+
+    const item = screen.getByRole('menuitem', { name: m['admin.users.action.reset_password']() });
+    expect(item).toHaveAttribute('title', m['admin.users.action.self_disabled_hint']());
+    expect(item).toHaveAttribute('aria-disabled', 'true');
+
+    fireEvent.click(item);
+    expect(onAction).not.toHaveBeenCalled();
+  });
+
   it("disables the operating admin's own unlink item, so a passwordless admin cannot lock themselves out from the row menu", () => {
     const onAction = vi.fn();
     const user = makeUser({ _id: 'admin1', id: 'admin1', linkedProviders: ['google'] });

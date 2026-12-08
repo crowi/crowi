@@ -51,19 +51,27 @@ const readWireError = async (response: Response): Promise<{ code?: string; messa
   }
 };
 
+const ADMIN_MAIL_ERROR_MESSAGES = {
+  MAIL_NOT_CONFIGURED: () => m['admin.users.action.mail_not_configured'](),
+  CLIENT_URL_NOT_CONFIGURED: () => m['admin.users.action.client_url_not_configured'](),
+  MAIL_DELIVERY_FAILED: () => m['admin.users.action.reset_password_mail_failed'](),
+};
+
 /** A refusal or failure to do with mail, which the screens show in their own words rather than the wire message. */
 export class AdminMailError extends Error {
-  readonly code: 'MAIL_NOT_CONFIGURED' | 'MAIL_DELIVERY_FAILED';
+  readonly code: keyof typeof ADMIN_MAIL_ERROR_MESSAGES;
   constructor(code: AdminMailError['code']) {
-    super(code === 'MAIL_NOT_CONFIGURED' ? m['admin.users.action.mail_not_configured']() : m['admin.users.action.reset_password_mail_failed']());
+    super(ADMIN_MAIL_ERROR_MESSAGES[code]());
     this.name = 'AdminMailError';
     this.code = code;
   }
 }
 
+const isAdminMailErrorCode = (code: string | undefined): code is AdminMailError['code'] => code !== undefined && Object.hasOwn(ADMIN_MAIL_ERROR_MESSAGES, code);
+
 const throwAdminUserError = async (response: Response, fallback: string): Promise<never> => {
   const { code, message: wire } = await readWireError(response);
-  if (code === 'MAIL_NOT_CONFIGURED' || code === 'MAIL_DELIVERY_FAILED') {
+  if (isAdminMailErrorCode(code)) {
     throw new AdminMailError(code);
   }
   if (response.status === 401 || response.status === 403) {

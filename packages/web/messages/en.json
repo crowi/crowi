@@ -462,6 +462,7 @@
   "admin.users.action.invite_submit": "Send invitations",
   "admin.users.action.invite_submit_pending": "Sending...",
   "admin.users.action.make_admin": "Grant admin",
+  "admin.users.action.client_url_not_configured": "The CLIENT_URL environment variable is not set on the server, so a reset link cannot be made. Set CLIENT_URL first",
   "admin.users.action.mail_not_configured": "Mail is not configured. Set it up under \"Mail\" in the admin screens",
   "admin.users.action.mail_settings_link": "Open mail settings",
   "admin.users.action.mail_unavailable_hint": "Unavailable because mail is not configured",

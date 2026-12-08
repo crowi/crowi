@@ -462,6 +462,7 @@
   "admin.users.action.invite_submit": "招待を送信",
   "admin.users.action.invite_submit_pending": "送信中...",
   "admin.users.action.make_admin": "管理者に昇格",
+  "admin.users.action.client_url_not_configured": "サーバーの環境変数 CLIENT_URL が設定されていないため、再設定のリンクを作れません。CLIENT_URL を設定してください",
   "admin.users.action.mail_not_configured": "メールが設定されていません。管理画面の『メール』で設定してください",
   "admin.users.action.mail_settings_link": "メールの設定を開く",
   "admin.users.action.mail_unavailable_hint": "メールが設定されていないため使えません",

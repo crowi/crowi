@@ -259,9 +259,10 @@ function RowActionMenu({ user, isSelf, providerLabels, onAction, mailUnavailable
           {m['admin.users.action.update_email']()}
         </DropdownMenuItem>
         <DropdownMenuItem
-          disabled={mailUnavailable}
+          disabled={isSelf || mailUnavailable}
+          title={isSelf ? m['admin.users.action.self_disabled_hint']() : undefined}
           aria-describedby={mailUnavailable ? mailNoticeId : undefined}
-          onSelect={() => onAction({ kind: 'reset-password', user })}
+          onSelect={() => !isSelf && onAction({ kind: 'reset-password', user })}
         >
           {m['admin.users.action.reset_password']()}
         </DropdownMenuItem>
