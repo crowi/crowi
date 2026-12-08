@@ -22656,7 +22656,7 @@
           }
         ],
         "summary": "List the current user's own Roles",
-        "description": "The active Roles the caller is an explicit member of (`roles`), as id and display name, so a page manager can choose a Role by name, and the implicit everyone Role (`implicitRoles`, one entry when an active everyone Role exists, otherwise empty). Never lists Roles the caller is not a member of or inactive Roles. Needs a valid credential but no scope.",
+        "description": "The active Roles the caller is an explicit member of (`roles`), as id and display name, so a page manager can choose a Role by name, and the implicit everyone Role (`implicitRoles`, one entry when an active everyone Role exists, otherwise empty). Never lists Roles the caller is not a member of or inactive Roles. Needs the pages:read scope.",
         "responses": {
           "200": {
             "description": "The caller's active Role memberships",
@@ -22736,6 +22736,50 @@
                         },
                         "redirectTo": {
                           "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Missing pages:read scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "INSUFFICIENT_SCOPE"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "properties": {
+                            "requiredScope": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "requiredScope"
+                          ]
                         }
                       },
                       "required": [

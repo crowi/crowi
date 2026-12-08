@@ -236,7 +236,7 @@ export const myRolesRoute = createRoute({
   security: [{ bearerAuth: [] }],
   summary: "List the current user's own Roles",
   description:
-    'The active Roles the caller is an explicit member of (`roles`), as id and display name, so a page manager can choose a Role by name, and the implicit everyone Role (`implicitRoles`, one entry when an active everyone Role exists, otherwise empty). Never lists Roles the caller is not a member of or inactive Roles. Needs a valid credential but no scope.',
+    'The active Roles the caller is an explicit member of (`roles`), as id and display name, so a page manager can choose a Role by name, and the implicit everyone Role (`implicitRoles`, one entry when an active everyone Role exists, otherwise empty). Never lists Roles the caller is not a member of or inactive Roles. Needs the pages:read scope.',
   responses: {
     200: {
       description: "The caller's active Role memberships",
@@ -245,6 +245,10 @@ export const myRolesRoute = createRoute({
     401: {
       description: 'Authentication required',
       content: { 'application/json': { schema: AuthenticationRequiredErrorSchema } },
+    },
+    403: {
+      description: 'Missing pages:read scope',
+      content: { 'application/json': { schema: InsufficientScopeErrorSchema } },
     },
   },
 });

@@ -1456,6 +1456,8 @@ describe('MCP server (/api/mcp)', () => {
 
       const refused = outcome(await callTool('crowi_get_my_access', {}, narrow));
       expect(refused.isError).toBe(true);
+      const rolesRefused = outcome(await callTool('crowi_get_my_roles', {}, narrow));
+      expect(rolesRefused.isError).toBe(true);
 
       const reader = await patToken(user, ['pages:read']);
       const readerWho = outcome(await callTool('crowi_whoami', {}, reader));
