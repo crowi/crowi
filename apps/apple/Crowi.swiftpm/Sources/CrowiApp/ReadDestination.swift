@@ -11,8 +11,9 @@ enum ReadDestination: Hashable {
     case page(path: String)
     /// A page named by ID — the shape crowi's "copy link" produces, so it is
     /// how most links between pages arrive. Resolved to a path on landing
-    /// (`SharedPageLinkView`).
-    case pageById(String)
+    /// (`SharedPageLinkView`). `accessKey` is a link-share join link's
+    /// `?access=` value: only the browser hand-off uses it.
+    case pageById(String, accessKey: String? = nil)
     case search
     case revisionHistory(pageId: String, pagePath: String)
     /// `nil` username = the signed-in user's own profile (`GET /me`).

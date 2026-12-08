@@ -5,7 +5,7 @@ import XCTest
 
 /// `feature-ios-phase2-write` §10 — the create 4-branch state machine.
 /// Error fixtures are the LITERAL bodies `handlers/page.ts`'s `createPage`
-/// emits (`pageBadRequestBody` / `pageTwinExistsBody` / `INVALID_GRANT_BODY`),
+/// emits (`pageBadRequestBody` / `pageTwinExistsBody`),
 /// so a server wire-shape drift breaks these tests.
 final class PageCreateFlowTests: XCTestCase {
     // MARK: - Fixtures (verbatim server bodies)
@@ -21,11 +21,6 @@ final class PageCreateFlowTests: XCTestCase {
 
     private let nonExistentUserPageBody = Data("""
         { "error": { "code": "NON_EXISTENT_USER_PAGE", "message": "Cannot create non existent user page." } }
-        """.utf8)
-
-    private let invalidGrantBody = Data(
-        """
-        { "error": { "code": "INVALID_GRANT", "message": "grant must be one of 1 (public), 2 (restricted), 3 (specified), 4 (owner)" } }
         """.utf8)
 
     private let createFailedBody = Data("""
@@ -44,12 +39,12 @@ final class PageCreateFlowTests: XCTestCase {
 
     // MARK: - Success
 
-    func testCreateSuccessDecodesTheCreatedPageAndSendsPathBodyGrant() async throws {
+    func testCreateOmitsGrant() async throws {
         let recorder = WireRecorder()
         let detailBody = pageDetailBody()
         let client = makeWireRecordedClient(recorder: recorder) { _ in (200, detailBody) }
 
-        let outcome = try await PageCreateFlow(client: client).create(path: "/team/eng/weekly", body: "# hello", grant: .restricted)
+        let outcome = try await PageCreateFlow(client: client).create(path: "/team/eng/weekly", body: "# hello")
 
         guard case .created(let page) = outcome else {
             return XCTFail("expected .created, got \(outcome)")
@@ -64,18 +59,7 @@ final class PageCreateFlowTests: XCTestCase {
         let json = try XCTUnwrap(request.jsonObject)
         XCTAssertEqual(json["path"] as? String, "/team/eng/weekly")
         XCTAssertEqual(json["body"] as? String, "# hello")
-        XCTAssertEqual(json["grant"] as? Int, 2)
-    }
-
-    func testNilGrantOmitsTheFieldEntirely() async throws {
-        let recorder = WireRecorder()
-        let detailBody = pageDetailBody()
-        let client = makeWireRecordedClient(recorder: recorder) { _ in (200, detailBody) }
-
-        _ = try await PageCreateFlow(client: client).create(path: "/team/eng/weekly", body: "x", grant: nil)
-
-        let json = try XCTUnwrap(recorder.requests.first?.jsonObject)
-        XCTAssertFalse(json.keys.contains("grant"), "nil grant means 'server default' — the key must be absent, not null")
+        XCTAssertFalse(json.keys.contains("grant"), "the new page inherits its parent's access: no grant is sent")
     }
 
     // MARK: - PAGE_EXISTS (grant-collapse-aware)
@@ -88,7 +72,7 @@ final class PageCreateFlowTests: XCTestCase {
             request.method == .post ? (400, errorBody) : (200, detailBody)
         }
 
-        let outcome = try await PageCreateFlow(client: client).create(path: "/team/eng/weekly", body: "x", grant: nil)
+        let outcome = try await PageCreateFlow(client: client).create(path: "/team/eng/weekly", body: "x")
 
         guard case .pageExists(let existing) = outcome else {
             return XCTFail("expected .pageExists, got \(outcome)")
@@ -112,7 +96,7 @@ final class PageCreateFlowTests: XCTestCase {
             request.method == .post ? (400, errorBody) : (404, notFound)
         }
 
-        let outcome = try await PageCreateFlow(client: client).create(path: "/secret/page", body: "x", grant: nil)
+        let outcome = try await PageCreateFlow(client: client).create(path: "/secret/page", body: "x")
 
         XCTAssertEqual(outcome, .pathTaken)
     }
@@ -132,7 +116,7 @@ final class PageCreateFlowTests: XCTestCase {
         }
 
         do {
-            _ = try await PageCreateFlow(client: client).create(path: "/team/eng/weekly", body: "x", grant: nil)
+            _ = try await PageCreateFlow(client: client).create(path: "/team/eng/weekly", body: "x")
             XCTFail("expected the follow-up transport URLError to propagate, not a .pathTaken degrade")
         } catch {
             XCTAssertTrue(error is URLError, "expected URLError, got \(error)")
@@ -150,7 +134,7 @@ final class PageCreateFlowTests: XCTestCase {
         let client = makeWireRecordedClient(recorder: recorder) { _ in (400, errorBody) }
 
         // Attempting the slashless side → the twin is the slashed side.
-        let outcome = try await PageCreateFlow(client: client).create(path: "/team/eng", body: "x", grant: nil)
+        let outcome = try await PageCreateFlow(client: client).create(path: "/team/eng", body: "x")
 
         XCTAssertEqual(outcome, .twinExists(twinPath: "/team/eng/"))
 
@@ -158,7 +142,7 @@ final class PageCreateFlowTests: XCTestCase {
         // slashless twin — proof it is a client-side toggle of the ATTEMPTED
         // path, not a parse of the response message (which here names
         // `/team/eng/` either way).
-        let reverseOutcome = try await PageCreateFlow(client: client).create(path: "/team/eng/", body: "x", grant: nil)
+        let reverseOutcome = try await PageCreateFlow(client: client).create(path: "/team/eng/", body: "x")
 
         XCTAssertEqual(reverseOutcome, .twinExists(twinPath: "/team/eng"))
     }
@@ -170,44 +154,9 @@ final class PageCreateFlowTests: XCTestCase {
         let errorBody = nonExistentUserPageBody
         let client = makeWireRecordedClient(recorder: recorder) { _ in (400, errorBody) }
 
-        let outcome = try await PageCreateFlow(client: client).create(path: "/user/ghost/memo", body: "x", grant: nil)
+        let outcome = try await PageCreateFlow(client: client).create(path: "/user/ghost/memo", body: "x")
 
         XCTAssertEqual(outcome, .nonExistentUserPage)
-    }
-
-    // MARK: - INVALID_GRANT (defensive fallback)
-
-    func testInvalidGrantRetriesExactlyOnceWithTheDefaultGrant() async throws {
-        let recorder = WireRecorder()
-        let errorBody = invalidGrantBody
-        let detailBody = pageDetailBody()
-        let client = makeWireRecordedClient(recorder: recorder) { request in
-            guard let json = request.jsonObject else { return (400, errorBody) }
-            return json.keys.contains("grant") ? (400, errorBody) : (200, detailBody)
-        }
-
-        let outcome = try await PageCreateFlow(client: client).create(path: "/team/eng/weekly", body: "x", grant: .ownerOnly)
-
-        guard case .created = outcome else {
-            return XCTFail("expected .created after the default-grant retry, got \(outcome)")
-        }
-        let posts = recorder.requests.filter { $0.method == .post }
-        XCTAssertEqual(posts.count, 2, "exactly one retry")
-        XCTAssertEqual(posts[0].jsonObject?["grant"] as? Int, 4)
-        XCTAssertFalse(posts[1].jsonObject?.keys.contains("grant") ?? true, "the retry falls back to the server default by omitting grant")
-    }
-
-    func testInvalidGrantOnTheRetryItselfDegradesToCreateFailed() async throws {
-        let recorder = WireRecorder()
-        let errorBody = invalidGrantBody
-        let client = makeWireRecordedClient(recorder: recorder) { _ in (400, errorBody) }
-
-        let outcome = try await PageCreateFlow(client: client).create(path: "/p", body: "x", grant: .publicPage)
-
-        guard case .createFailed = outcome else {
-            return XCTFail("expected .createFailed, got \(outcome)")
-        }
-        XCTAssertEqual(recorder.requests.count, 2, "never more than one retry")
     }
 
     // MARK: - Residual / unknown codes
@@ -217,7 +166,7 @@ final class PageCreateFlowTests: XCTestCase {
         let errorBody = createFailedBody
         let client = makeWireRecordedClient(recorder: recorder) { _ in (400, errorBody) }
 
-        let outcome = try await PageCreateFlow(client: client).create(path: "/p", body: "x", grant: nil)
+        let outcome = try await PageCreateFlow(client: client).create(path: "/p", body: "x")
 
         XCTAssertEqual(outcome, .createFailed(message: "Failed to create page."))
     }
@@ -226,7 +175,7 @@ final class PageCreateFlowTests: XCTestCase {
         let recorder = WireRecorder()
         let client = makeWireRecordedClient(recorder: recorder) { _ in (400, Data("not json".utf8)) }
 
-        let outcome = try await PageCreateFlow(client: client).create(path: "/p", body: "x", grant: nil)
+        let outcome = try await PageCreateFlow(client: client).create(path: "/p", body: "x")
 
         XCTAssertEqual(outcome, .createFailed(message: nil))
     }
@@ -238,7 +187,7 @@ final class PageCreateFlowTests: XCTestCase {
         let client = makeWireRecordedClient(recorder: recorder) { _ in throw URLError(.notConnectedToInternet) }
 
         do {
-            _ = try await PageCreateFlow(client: client).create(path: "/p", body: "x", grant: nil)
+            _ = try await PageCreateFlow(client: client).create(path: "/p", body: "x")
             XCTFail("expected the URLError to propagate (no queue, no silent retry)")
         } catch {
             XCTAssertTrue(error is URLError)

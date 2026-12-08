@@ -45,24 +45,20 @@ public struct PageCreateFlow: Sendable {
         self.client = client
     }
 
-    /// Attempt to create a page. `grant: nil` omits the field entirely so
-    /// the server applies its default (public).
-    public func create(path: String, body: String, grant: PageGrantOption?) async throws -> PageCreateOutcome {
-        try await create(path: Self.normalizedPath(path), body: body, grantValue: grant?.rawValue, isInvalidGrantRetry: false)
+    /// Attempt to create a page. No `grant` is sent: the new page inherits
+    /// its parent's access policy server-side.
+    public func create(path: String, body: String) async throws -> PageCreateOutcome {
+        try await submit(path: Self.normalizedPath(path), body: body)
     }
 
-    /// The `POST /pages` body (`CreatePageRequestSchema`). `grant` is
-    /// optional — the synthesized `Encodable` conformance omits a `nil`
-    /// optional entirely (`encodeIfPresent`), which is what "use the server
-    /// default" means on the wire.
+    /// The `POST /pages` body (`CreatePageRequestSchema`).
     private struct CreatePageBody: Encodable {
         let path: String
         let body: String
-        let grant: Int?
     }
 
-    private func create(path: String, body: String, grantValue: Int?, isInvalidGrantRetry: Bool) async throws -> PageCreateOutcome {
-        let (data, status) = try await client.post("pages", json: CreatePageBody(path: path, body: body, grant: grantValue))
+    private func submit(path: String, body: String) async throws -> PageCreateOutcome {
+        let (data, status) = try await client.post("pages", json: CreatePageBody(path: path, body: body))
         if status.isSuccessfulHTTPStatus {
             let page = try GetPageResponseLenient.decode(data).page
             return .created(page)
@@ -92,12 +88,6 @@ public struct PageCreateFlow: Sendable {
             return .twinExists(twinPath: Self.twinPath(of: path))
         case "NON_EXISTENT_USER_PAGE":
             return .nonExistentUserPage
-        case "INVALID_GRANT" where !isInvalidGrantRetry:
-            // Structurally unreachable while the picker emits only
-            // `PageGrantOption` values — but if a future server tightens
-            // the set, fall back to the default grant exactly once
-            // (spec: "万一受けたら既定 grant に fallback").
-            return try await create(path: path, body: body, grantValue: nil, isInvalidGrantRetry: true)
         default:
             return .createFailed(message: envelope.message)
         }
@@ -113,7 +103,7 @@ public struct PageCreateFlow: Sendable {
     /// Minimal client-side normalization (trim + ensure a leading `/`) so
     /// the twin derivation and the follow-up open see the same path shape
     /// the server's own `normalizePath` will produce for it.
-    static func normalizedPath(_ raw: String) -> String {
+    public static func normalizedPath(_ raw: String) -> String {
         let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         return trimmed.hasPrefix("/") ? trimmed : "/" + trimmed
     }

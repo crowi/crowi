@@ -110,7 +110,7 @@ struct PageAccessView: View {
     private func unavailableTitle(_ reason: PageAccessChangeFlow.UnavailableReason) -> LocalizedStringKey {
         switch reason {
         case .serverCannotPropose: "This server can't change access from the app. Change it on the Web."
-        case .notManageable: "You can't manage this page's access."
+        case .notManageable: "This page's access isn't available."
         case .loadFailed: "Couldn't load this page's access."
         }
     }
@@ -180,10 +180,12 @@ struct PageAccessView: View {
         if let link = draft.linkLevel {
             Section("Link sharing") { LabeledContent("Anyone with the link", value: levelName(link)) }
         }
-        Section {
-            Text("This page follows the wiki-wide default, so it can't be changed here.")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
+        if flow.canManage {
+            Section {
+                Text("This page follows the wiki-wide default, so it can't be changed here.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            }
         }
     }
 

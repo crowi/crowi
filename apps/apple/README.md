@@ -118,8 +118,7 @@ apps/apple/
 │   │   │                       #   PageEditSession (the client-enforced
 │   │   │                       #   revision_id optimistic lock — the app's
 │   │   │                       #   SOLE PUT /pages construction path),
-│   │   │                       #   PageGrantOption (structurally-valid grant
-│   │   │                       #   picker values), EngagementActions +
+│   │   │                       #   EngagementActions +
 │   │   │                       #   PageEngagementModel (single-shot toggles,
 │   │   │                       #   optimistic update + revert on failure)
 │   │   ├── Images/              # gate C: WorkspaceImageLoader (the §6.1
@@ -548,11 +547,8 @@ the in-memory editor/form state).
   ever promising openability), `PAGE_TWIN_EXISTS` (the twin path is derived
   client-side by toggling the attempted path's trailing slash — the response
   only carries it inside prose), `NON_EXISTENT_USER_PAGE` (its own
-  explanation), `INVALID_GRANT` (structurally prevented by
-  **`Editing/PageGrantOption.swift`**'s closed enum — public/restricted/
-  owner-only; SPECIFIED is deliberately absent since the create request
-  carries no `grantedUsers` — with a one-shot default-grant retry as the
-  defensive fallback), plus the residual generic failure.
+  explanation), a create sends no `grant` (the new page inherits its
+  parent's access), plus the residual generic failure.
 - **`Editing/PageEditSession.swift`** — the CLIENT-enforced optimistic lock
   (the server's `revision_id` is optional and omission silently overwrites,
   so the discipline lives here): constructible ONLY from a detail `GET`

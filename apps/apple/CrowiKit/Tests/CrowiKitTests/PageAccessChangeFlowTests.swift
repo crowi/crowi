@@ -127,10 +127,46 @@ final class PageAccessChangeFlowTests: XCTestCase {
     // MARK: - AC-4
 
     @MainActor
-    func testEntryShownOnlyForManagersUnderRbac() throws {
+    func testEntryShownToEveryReaderUnderRbac() throws {
         XCTAssertTrue(try PageAccessSummaryLenient.decode(summaryJSON()).showsAccessEntry)
-        XCTAssertFalse(try PageAccessSummaryLenient.decode(summaryJSON(canManage: false)).showsAccessEntry)
+        XCTAssertTrue(try PageAccessSummaryLenient.decode(summaryJSON(canManage: false)).showsAccessEntry)
+        XCTAssertFalse(try PageAccessSummaryLenient.decode(summaryJSON(canManage: false)).allowsManaging)
+        XCTAssertTrue(try PageAccessSummaryLenient.decode(summaryJSON()).allowsManaging)
         XCTAssertFalse(try PageAccessSummaryLenient.decode(summaryJSON(mode: "legacy")).showsAccessEntry)
+    }
+
+    func testInheritanceSourceForANewChild() throws {
+        let inherited = try PageAccessSummaryLenient.decode(Data(#"{ "authorityMode": "model", "canManage": false, "policyState": "inherited", "inheritedFrom": { "kind": "page", "path": "/team" } }"#.utf8))
+        XCTAssertEqual(inherited.inheritanceSourcePath(originPath: "/team/eng"), "/team")
+        let root = try PageAccessSummaryLenient.decode(Data(#"{ "authorityMode": "model", "canManage": false, "policyState": "inherited", "inheritedFrom": { "kind": "root", "path": null } }"#.utf8))
+        XCTAssertNil(root.inheritanceSourcePath(originPath: "/team/eng"))
+        XCTAssertEqual(try PageAccessSummaryLenient.decode(summaryJSON()).inheritanceSourcePath(originPath: "/team/eng"), "/team/eng")
+        XCTAssertNil(try PageAccessSummaryLenient.decode(summaryJSON(mode: "legacy")).inheritanceSourcePath(originPath: "/team/eng"))
+    }
+
+    @MainActor
+    func testReadOnlyAccessForNonManagers() async {
+        var script = standardScript()
+        script.summary = summaryJSON(canManage: false)
+        script.policy = policyJSON(view: "reader")
+        let recorder = WireRecorder()
+        // A non-manager reads the policy even when the server takes no proposals.
+        let flow = makeFlow(script: script, recorder: recorder, capabilities: ["pages"])
+        await flow.load()
+        XCTAssertEqual(flow.state, .ready)
+        XCTAssertFalse(flow.canEdit)
+        XCTAssertFalse(flow.canManage)
+        XCTAssertNotNil(flow.draft, "the read-only sections render from the policy")
+        await flow.requestPreview()
+        XCTAssertEqual(flow.state, .ready)
+        XCTAssertFalse(recorder.requests.contains { $0.path == "/access-change-plans/preview" })
+
+        // A manager keeps the editor.
+        let manager = makeFlow(script: standardScript(), recorder: WireRecorder())
+        await manager.load()
+        XCTAssertEqual(manager.state, .ready)
+        XCTAssertTrue(manager.canEdit)
+        XCTAssertTrue(manager.canManage)
     }
 
     @MainActor
@@ -160,13 +196,15 @@ final class PageAccessChangeFlowTests: XCTestCase {
         script.summary = summaryJSON(canManage: false)
         let notManager = makeFlow(script: script, recorder: WireRecorder())
         await notManager.load()
-        XCTAssertEqual(notManager.state, .unavailable(.notManageable))
+        XCTAssertEqual(notManager.state, .ready)
+        XCTAssertFalse(notManager.canEdit)
 
         script = standardScript()
         script.policy = policyJSON(view: "reader")
         let reader = makeFlow(script: script, recorder: WireRecorder())
         await reader.load()
-        XCTAssertEqual(reader.state, .unavailable(.notManageable))
+        XCTAssertEqual(reader.state, .ready)
+        XCTAssertFalse(reader.canEdit)
     }
 
     // MARK: - AC-5

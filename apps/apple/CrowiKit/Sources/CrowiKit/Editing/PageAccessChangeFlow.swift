@@ -224,20 +224,20 @@ public final class PageAccessChangeFlow: ObservableObject {
         self.sleep = sleep
     }
 
+    /// Whether the caller manages the page (the policy is shown read-only
+    /// otherwise).
+    public var canManage: Bool { summary?.allowsManaging ?? false }
+
     /// Whether the draft may be edited: the server can take proposals and the
     /// page may hold a policy of its own (the top page may not).
     public var canEdit: Bool {
-        capabilities.contains(Self.proposeScope) && summary?.ownPolicyAllowed == true && (policy?.isManager ?? false)
+        capabilities.contains(Self.proposeScope) && canManage && summary?.ownPolicyAllowed == true && (policy?.isManager ?? false)
     }
 
     // MARK: - Reading
 
     public func load() async {
         notice = nil
-        guard capabilities.contains(Self.proposeScope) else {
-            state = .unavailable(.serverCannotPropose)
-            return
-        }
         state = .loading
         do {
             let summary = try await PageAccessSummaryLenient.fetch(pageId: pageId, using: client)
@@ -246,16 +246,22 @@ public final class PageAccessChangeFlow: ObservableObject {
                 state = .unavailable(.notManageable)
                 return
             }
-            let policy = try await PageAccessPolicyLenient.fetch(pageId: pageId, using: client)
-            guard policy.isManager else {
-                state = .unavailable(.notManageable)
+            // A caller who manages the page needs the server to take
+            // proposals; everyone else only reads the policy.
+            if summary.allowsManaging, !capabilities.contains(Self.proposeScope) {
+                state = .unavailable(.serverCannotPropose)
                 return
             }
+            let policy = try await PageAccessPolicyLenient.fetch(pageId: pageId, using: client)
             self.policy = policy
+            draft = PageAccessDraft(pageId: pageId, policy: policy)
+            guard summary.allowsManaging, policy.isManager else {
+                state = .ready
+                return
+            }
             // The role choices are a convenience: a failed read leaves the
             // roles the policy already names.
             myRoles = try? await MyRolesLenient.fetch(using: client)
-            draft = PageAccessDraft(pageId: pageId, policy: policy)
             state = .ready
         } catch let error as PageAccessLenientDecodeError {
             if case .httpError(let status) = error, status == 404 || status == 403 {
@@ -485,7 +491,7 @@ public final class PageAccessChangeFlow: ObservableObject {
         do {
             let summary = try await PageAccessSummaryLenient.fetch(pageId: pageId, using: client)
             self.summary = summary
-            guard summary.showsAccessEntry else {
+            guard summary.allowsManaging else {
                 state = .managementLost
                 return
             }

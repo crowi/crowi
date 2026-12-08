@@ -76,7 +76,7 @@ public struct WorkspacePageMarkdownView: View {
     let onNavigateToRelativePath: (String) -> Void
     /// Absent where the host cannot resolve a share URL's id; such a link
     /// then goes to the browser rather than nowhere.
-    var onNavigateToPageId: ((String) -> Void)?
+    var onNavigateToPageId: ((String, String?) -> Void)?
     /// Where an EXTERNAL link goes. Absent means the system browser, which
     /// leaves the app — and coming back can mean coming back to a process iOS
     /// terminated meanwhile, with the reading position gone. A host that can
@@ -109,7 +109,7 @@ public struct WorkspacePageMarkdownView: View {
         onNavigateToWikiLink: @escaping (String) -> Void,
         onNavigateToMention: @escaping (String) -> Void,
         onNavigateToRelativePath: @escaping (String) -> Void,
-        onNavigateToPageId: ((String) -> Void)? = nil,
+        onNavigateToPageId: ((String, String?) -> Void)? = nil,
         onOpenExternalURL: ((URL) -> Void)? = nil,
         onOpenAttachment: ((String) -> Void)? = nil,
         imageViewer: ImageViewerConfiguration? = nil
@@ -229,8 +229,8 @@ public struct WorkspacePageMarkdownView: View {
                             // A workspace-relative real Markdown link — also
                             // in-app navigation, not a system open.
                             let path = externalURL.relativeString
-                            if case .pageId(let id) = WorkspaceLinkRouter.internalLink(forPath: path), let onNavigateToPageId {
-                                onNavigateToPageId(id)
+                            if case .pageId(let id, _) = WorkspaceLinkRouter.internalLink(forPath: path), let onNavigateToPageId {
+                                onNavigateToPageId(id, nil)
                                 return .handled
                             }
                             onNavigateToRelativePath(path)
@@ -240,9 +240,9 @@ public struct WorkspacePageMarkdownView: View {
                         case .pagePath(let path):
                             onNavigateToRelativePath(path)
                             return .handled
-                        case .pageId(let id):
+                        case .pageId(let id, let accessKey):
                             guard let onNavigateToPageId else { return .systemAction }
-                            onNavigateToPageId(id)
+                            onNavigateToPageId(id, accessKey)
                             return .handled
                         case nil:
                             if let onOpenExternalURL {

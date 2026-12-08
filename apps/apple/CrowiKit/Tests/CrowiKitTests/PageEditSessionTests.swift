@@ -260,4 +260,27 @@ final class PageEditSessionTests: XCTestCase {
         }
         XCTAssertEqual(session.state, .editing)
     }
+
+    @MainActor
+    func testForbiddenSaveKeepsBody() async throws {
+        let notGranted = Data("""
+            { "error": { "code": "PAGE_NOT_GRANTED", "message": "No access" } }
+            """.utf8)
+        for (status, body) in [(403, notGranted), (404, Data())] {
+            let client = makeWireRecordedClient(recorder: WireRecorder()) { _ in (status, body) }
+            let session = try XCTUnwrap(PageEditSession(detail: detailResponse(), client: client))
+
+            let outcome = try await session.save(body: "my unsaved text")
+
+            XCTAssertEqual(outcome, .forbidden)
+            XCTAssertEqual(session.state, .editing, "the editor stays open so the text can be copied out")
+        }
+
+        // A 403 with another code is an ordinary failure, not a lost grant.
+        let other = Data(#"{ "error": { "code": "SOMETHING_ELSE", "message": "no" } }"#.utf8)
+        let client = makeWireRecordedClient(recorder: WireRecorder()) { _ in (403, other) }
+        let session = try XCTUnwrap(PageEditSession(detail: detailResponse(), client: client))
+        let outcome = try await session.save(body: "x")
+        XCTAssertEqual(outcome, .failed(message: "no"))
+    }
 }

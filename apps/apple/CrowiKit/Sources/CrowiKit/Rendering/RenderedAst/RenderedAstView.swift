@@ -36,7 +36,7 @@ public struct RenderedAstView: View {
     let onNavigateToRelativePath: (String) -> Void
     /// Absent where the host cannot resolve a share URL's id; such a link
     /// then goes to the browser rather than nowhere.
-    let onNavigateToPageId: ((String) -> Void)?
+    let onNavigateToPageId: ((String, String?) -> Void)?
     let onNavigateToFragment: ((String) -> Void)?
     /// Where an EXTERNAL link goes. Absent means the system browser, which
     /// leaves the app — and coming back can mean coming back to a process iOS
@@ -61,7 +61,7 @@ public struct RenderedAstView: View {
         onNavigateToWikiLink: @escaping (String) -> Void,
         onNavigateToMention: @escaping (String) -> Void,
         onNavigateToRelativePath: @escaping (String) -> Void,
-        onNavigateToPageId: ((String) -> Void)? = nil,
+        onNavigateToPageId: ((String, String?) -> Void)? = nil,
         onNavigateToFragment: ((String) -> Void)? = nil,
         onOpenExternalURL: ((URL) -> Void)? = nil,
         onOpenAttachment: ((String) -> Void)? = nil,
@@ -165,8 +165,8 @@ public struct RenderedAstView: View {
                     return .discarded
                 }
                 let path = raw.removingPercentEncoding ?? raw
-                if case .pageId(let id) = WorkspaceLinkRouter.internalLink(forPath: path), let onNavigateToPageId {
-                    onNavigateToPageId(id)
+                if case .pageId(let id, _) = WorkspaceLinkRouter.internalLink(forPath: path), let onNavigateToPageId {
+                    onNavigateToPageId(id, nil)
                     return .handled
                 }
                 onNavigateToRelativePath(path)
@@ -176,9 +176,9 @@ public struct RenderedAstView: View {
             case .pagePath(let path):
                 onNavigateToRelativePath(path)
                 return .handled
-            case .pageId(let id):
+            case .pageId(let id, let accessKey):
                 guard let onNavigateToPageId else { return .systemAction }
-                onNavigateToPageId(id)
+                onNavigateToPageId(id, accessKey)
                 return .handled
             case nil:
                 if let onOpenExternalURL {

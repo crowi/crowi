@@ -5,7 +5,10 @@ public enum WorkspaceInternalLink: Equatable, Sendable {
     case pagePath(String)
     /// Crowi's "copy link" writes the page's id, not its path, so most links
     /// pasted between pages arrive in this shape.
-    case pageId(String)
+    /// `accessKey` is the `?access=` value of a link-share join link
+    /// (`/<page id>?access=<key>`). It is only ever carried to the browser
+    /// URL: the app cannot join a share, so it never sends the key to the API.
+    case pageId(String, accessKey: String? = nil)
 }
 
 /// Which links in a page body the app opens itself.
@@ -20,7 +23,9 @@ public enum WorkspaceLinkRouter {
         guard isSameOrigin(url, as: workspaceOrigin) else { return nil }
         let path = url.path
         guard path.hasPrefix("/") else { return nil }
-        return internalLink(forPath: path)
+        let accessKey = URLComponents(url: url, resolvingAgainstBaseURL: false)?
+            .queryItems?.first(where: { $0.name == "access" })?.value
+        return internalLink(forPath: path, accessKey: accessKey)
     }
 
     /// The attachment id a URL refers to, or `nil`.
@@ -43,11 +48,27 @@ public enum WorkspaceLinkRouter {
 
     /// The destination for a link that is already workspace-relative.
     public static func internalLink(forPath path: String) -> WorkspaceInternalLink {
+        internalLink(forPath: path, accessKey: nil)
+    }
+
+    private static func internalLink(forPath path: String, accessKey: String?) -> WorkspaceInternalLink {
         let segments = path.split(separator: "/", omittingEmptySubsequences: true)
         if segments.count == 1, isObjectId(String(segments[0])) {
-            return .pageId(String(segments[0]))
+            return .pageId(String(segments[0]), accessKey: accessKey?.isEmpty == false ? accessKey : nil)
         }
         return .pagePath(path)
+    }
+
+    /// The browser URL for a page named by id: `/<id>`, plus `?access=<key>`
+    /// for a link-share join link, so that following it in Safari performs
+    /// the join the app cannot.
+    public static func browserURL(workspaceOrigin: URL, pageId: String, accessKey: String?) -> URL {
+        let base = workspaceOrigin.appendingPathComponent(pageId)
+        guard let accessKey, !accessKey.isEmpty,
+              var components = URLComponents(url: base, resolvingAgainstBaseURL: false)
+        else { return base }
+        components.queryItems = [URLQueryItem(name: "access", value: accessKey)]
+        return components.url ?? base
     }
 
     /// A 24-character hex string — a Mongo `ObjectId`, which is the only

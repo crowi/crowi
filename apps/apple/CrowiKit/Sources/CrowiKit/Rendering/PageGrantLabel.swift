@@ -1,8 +1,6 @@
 /// Display label for a raw page grant number (`PageGrantEnum`: 1 public /
-/// 2 restricted / 3 specified / 4 owner). Separate from `PageGrantOption`
-/// (the create/edit picker), which deliberately omits `specified` — history
-/// is read-only display and must be able to show every grant a page has
-/// ever actually had, including one the picker itself cannot set.
+/// 2 restricted / 3 specified / 4 owner). History is read-only display and
+/// must be able to show every grant a page has ever actually had.
 public enum PageGrantLabel {
     public static func label(for grant: Int?) -> String {
         switch grant {

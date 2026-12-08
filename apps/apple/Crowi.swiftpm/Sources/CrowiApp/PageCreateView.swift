@@ -3,8 +3,9 @@ import SwiftUI
 
 /// RFC-0016 §8 / `feature-ios-phase2-write` — the create-page form: path
 /// input (seeded from the origin the user came from, so creating from
-/// inside `/team/eng/` starts there), grant picker (`PageGrantOption` —
-/// structurally valid values only), and a plain body editor (task
+/// inside `/team/eng/` starts there), the inherited-access notice (the page
+/// takes its parent's access policy; there is no visibility picker), and a
+/// plain body editor (task
 /// openQuestion resolved: v1 keeps the editor deliberately simple; design
 /// polish is a later phase's concern). Every `PageCreateOutcome` branch
 /// gets its own alert wording — the spec's "4 種の 400 を個別 UX で受ける".
@@ -15,7 +16,8 @@ struct PageCreateView: View {
 
     @State private var path: String
     @State private var bodyText = ""
-    @State private var grant: PageGrantOption = .publicPage
+    /// Where the new page's access comes from, when the origin page tells us.
+    @State private var inheritanceSource: String?
     @State private var isCreating = false
     @State private var presentedOutcome: PageCreateOutcome?
     @State private var showTransportError = false
@@ -37,12 +39,12 @@ struct PageCreateView: View {
                     #endif
                     .font(.body.monospaced())
             }
-            Section("Visibility") {
-                Picker("Visibility", selection: $grant) {
-                    ForEach(PageGrantOption.allCases) { option in
-                        Text(option.displayName).tag(option)
-                    }
-                }
+            Section {
+                Text(inheritanceNotice)
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+            } header: {
+                Text("Access")
             }
             Section("Body") {
                 TextEditor(text: $bodyText)
@@ -54,6 +56,7 @@ struct PageCreateView: View {
         #if canImport(UIKit)
         .navigationBarTitleDisplayMode(.inline)
         #endif
+        .task(id: originPath) { await loadInheritanceSource() }
         .toolbar {
             ToolbarItem(placement: .confirmationAction) {
                 Button("Create") {
@@ -88,11 +91,36 @@ struct PageCreateView: View {
         return !trimmed.isEmpty && trimmed != "/"
     }
 
+    private var inheritanceNotice: String {
+        guard let inheritanceSource, isUnderOrigin else {
+            return "This page inherits its access from its parent."
+        }
+        return "This page inherits its access from \(inheritanceSource)."
+    }
+
+    /// The origin's own access says nothing about a page created elsewhere.
+    private var isUnderOrigin: Bool {
+        let origin = Self.seededPath(fromOrigin: originPath)
+        return origin != "/" && PageCreateFlow.normalizedPath(path).hasPrefix(origin)
+    }
+
+    /// Best-effort: any failure leaves the generic sentence.
+    private func loadInheritanceSource() async {
+        inheritanceSource = nil
+        let origin = originPath.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard origin != "", origin != "/" else { return }
+        let originPage = origin.hasSuffix("/") ? String(origin.dropLast()) : origin
+        guard let page = try? await GetPageResponseLenient.fetch(path: originPage, using: session.apiClient).page,
+              let summary = try? await PageAccessSummaryLenient.fetch(pageId: page.id, using: session.apiClient)
+        else { return }
+        inheritanceSource = summary.inheritanceSourcePath(originPath: originPage)
+    }
+
     private func create() async {
         isCreating = true
         defer { isCreating = false }
         do {
-            let outcome = try await PageCreateFlow(client: session.apiClient).create(path: path, body: bodyText, grant: grant)
+            let outcome = try await PageCreateFlow(client: session.apiClient).create(path: path, body: bodyText)
             if case .created(let page) = outcome {
                 // The success envelope IS the detail shape — upsert the read
                 // cache and open the new page without a refetch.

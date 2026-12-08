@@ -17,6 +17,20 @@ final class WorkspaceLinkRouterTests: XCTestCase {
         XCTAssertEqual(link("https://wiki.almoha.net/6a7567cb7fb9c4c95f9b3603"), .pageId("6a7567cb7fb9c4c95f9b3603"))
     }
 
+    func testPageIdLinkKeepsAccessKey() {
+        XCTAssertEqual(
+            link("https://wiki.almoha.net/6a7567cb7fb9c4c95f9b3603?access=k3y"),
+            .pageId("6a7567cb7fb9c4c95f9b3603", accessKey: "k3y")
+        )
+        XCTAssertEqual(link("https://wiki.almoha.net/6a7567cb7fb9c4c95f9b3603?access="), .pageId("6a7567cb7fb9c4c95f9b3603"))
+        XCTAssertEqual(link("https://wiki.almoha.net/6a7567cb7fb9c4c95f9b3603?other=1"), .pageId("6a7567cb7fb9c4c95f9b3603"))
+
+        let withKey = WorkspaceLinkRouter.browserURL(workspaceOrigin: origin, pageId: "6a7567cb7fb9c4c95f9b3603", accessKey: "k3y")
+        XCTAssertEqual(withKey.absoluteString, "https://wiki.almoha.net/6a7567cb7fb9c4c95f9b3603?access=k3y")
+        let withoutKey = WorkspaceLinkRouter.browserURL(workspaceOrigin: origin, pageId: "6a7567cb7fb9c4c95f9b3603", accessKey: nil)
+        XCTAssertEqual(withoutKey.absoluteString, "https://wiki.almoha.net/6a7567cb7fb9c4c95f9b3603")
+    }
+
     func testAnotherSiteIsNotInternal() {
         XCTAssertNil(link("https://example.com/6a7567cb7fb9c4c95f9b3603"))
         XCTAssertNil(link("https://wiki.almoha.net.evil.example/page"))

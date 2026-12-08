@@ -16,6 +16,10 @@ public enum PageEditSaveOutcome: Sendable, Equatable {
     /// state (a pending conflict MUST be resolved explicitly first — there
     /// is no path that silently retries over it).
     case failed(message: String?)
+    /// `403 PAGE_NOT_GRANTED` or `404`: the caller lost the right to edit
+    /// (or the page is gone) while editing. The state returns to `.editing`
+    /// with the user's text untouched in the editor, so it can be copied out.
+    case forbidden
 }
 
 /// RFC-0016 §8 / `feature-ios-phase2-write` — the CLIENT-enforced optimistic
@@ -135,6 +139,9 @@ public final class PageEditSession {
             }
             let envelope = APIErrorEnvelopeLenient.decode(data)
             state = .editing
+            if status == 404 || (status == 403 && envelope.code == "PAGE_NOT_GRANTED") {
+                return .forbidden
+            }
             return .failed(message: envelope.message)
         } catch {
             state = .editing

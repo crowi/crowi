@@ -74,7 +74,7 @@ struct PageBodyView: View {
                     onNavigateToWikiLink: { target in onSelectDestination(.page(path: target)) },
                     onNavigateToMention: { username in onSelectDestination(.profile(username: username)) },
                     onNavigateToRelativePath: openRelative,
-                    onNavigateToPageId: { pageId in onSelectDestination(.pageById(pageId)) },
+                    onNavigateToPageId: { pageId, accessKey in onSelectDestination(.pageById(pageId, accessKey: accessKey)) },
                     onNavigateToFragment: onNavigateToFragment,
                     onOpenExternalURL: openExternally,
                     onOpenAttachment: { attachment = PreviewedAttachment(id: $0) },
@@ -88,7 +88,7 @@ struct PageBodyView: View {
                     onNavigateToWikiLink: { target in onSelectDestination(.page(path: target)) },
                     onNavigateToMention: { username in onSelectDestination(.profile(username: username)) },
                     onNavigateToRelativePath: openRelative,
-                    onNavigateToPageId: { pageId in onSelectDestination(.pageById(pageId)) },
+                    onNavigateToPageId: { pageId, accessKey in onSelectDestination(.pageById(pageId, accessKey: accessKey)) },
                     onOpenExternalURL: openExternally,
                     onOpenAttachment: { attachment = PreviewedAttachment(id: $0) },
                     imageViewer: viewer
@@ -110,7 +110,7 @@ struct PageBodyView: View {
     private func openRelative(_ target: String) {
         guard let resolved = WikiPathResolver.resolve(sourcePath: sourcePath, ref: target) else { return }
         switch WikiPathResolver.isExternalRef(target) ? nil : WorkspaceLinkRouter.internalLink(forPath: resolved) {
-        case .pageId(let id): onSelectDestination(.pageById(id))
+        case .pageId(let id, _): onSelectDestination(.pageById(id))
         default: onSelectDestination(.page(path: resolved))
         }
     }

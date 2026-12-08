@@ -1,6 +1,10 @@
 import CrowiKit
 import SwiftUI
 
+#if canImport(UIKit)
+import UIKit
+#endif
+
 /// RFC-0016 §8 / `feature-ios-phase2-write` — the quick-edit editor,
 /// presented as a sheet from `PageReaderView`. On appear it ALWAYS runs a
 /// fresh detail `GET` (never trusts the reader's on-screen state, which may
@@ -33,6 +37,9 @@ struct PageEditorView: View {
     @State private var showConflictAlert = false
     @State private var conflictLatest: PageLenient?
     @State private var saveErrorMessage: String?
+    /// Saving was refused because the caller lost the right to edit; the text
+    /// stays here so it can be copied out.
+    @State private var isForbidden = false
 
     var body: some View {
         NavigationStack {
@@ -52,6 +59,13 @@ struct PageEditorView: View {
                     // for the keyboard, which is what makes the bottom of the
                     // editor reachable at all.
                     Form {
+                        if isForbidden {
+                            Section {
+                                Text("You no longer have permission to edit this page. Your text is still here.")
+                                    .font(.footnote)
+                                Button("Copy Text") { copyBody() }
+                            }
+                        }
                         Section {
                             TextEditor(text: $bodyText)
                                 .font(.body.monospaced())
@@ -77,7 +91,7 @@ struct PageEditorView: View {
                     Button("Save") {
                         Task { await save() }
                     }
-                    .disabled(editSession == nil || isSaving)
+                    .disabled(editSession == nil || isSaving || isForbidden)
                 }
             }
         }
@@ -139,6 +153,12 @@ struct PageEditorView: View {
         }
     }
 
+    private func copyBody() {
+        #if canImport(UIKit)
+        UIPasteboard.general.string = bodyText
+        #endif
+    }
+
     private func save() async {
         guard let editSession else { return }
         // An unresolved conflict re-presents its alert instead of saving —
@@ -159,6 +179,8 @@ struct PageEditorView: View {
             case .conflict(let latest):
                 conflictLatest = latest
                 showConflictAlert = true
+            case .forbidden:
+                isForbidden = true
             case .failed(let message):
                 saveErrorMessage = message ?? "Try again. Your edits are still in the editor."
             }

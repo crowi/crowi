@@ -59,6 +59,11 @@ struct PageReaderView: View {
     /// caller manages this page (`GET /pages/{pageId}/access/summary`).
     @State private var showsAccessEntry = false
     @State private var showAccess = false
+    /// The last read answered 403 `PAGE_NOT_GRANTED`: the page is replaced by
+    /// the "can't view" screen.
+    @State private var isNotGranted = false
+    /// The reason an operation drawn dimmed was refused, shown on tap.
+    @State private var deniedReason: String?
 
     @State private var showTableOfContents = false
     /// Derived ONCE per page (`apply(_:)`), not per render: extracting it is a
@@ -83,13 +88,18 @@ struct PageReaderView: View {
         ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
-                    if let page, let body = page.revision?.body {
+                    if isNotGranted {
+                        PageUnavailableView(browserURL: browserURL)
+                    } else if let page, let body = page.revision?.body {
                         // A refresh that FAILED must not look like one that
                         // confirmed server truth — see `load()`'s catch.
                         if let loadErrorMessage {
                             Label(loadErrorMessage, systemImage: "exclamationmark.triangle")
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
+                        }
+                        if let chip = page.access?.chip {
+                            accessChip(chip)
                         }
                         header(for: page)
                         PageBodyView(
@@ -192,6 +202,11 @@ struct PageReaderView: View {
                 apply(latest)
             }
         }
+        .alert("Not allowed", isPresented: Binding(get: { deniedReason != nil }, set: { if !$0 { deniedReason = nil } })) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text(deniedReason ?? "")
+        }
         .sheet(isPresented: $showAccess, onDismiss: {
             Task {
                 await load()
@@ -262,12 +277,20 @@ struct PageReaderView: View {
             // (the web has none either, and the collaborative editor refuses
             // one); it is written over MCP or the CLI.
             if page?.displayedContentType != .artifact {
+                let gate = page?.access?.editGate ?? .open(requiredLevel: "Edit")
                 Button {
-                    showEditor = true
+                    if gate.isAllowed {
+                        showEditor = true
+                    } else {
+                        deniedReason = gate.deniedReason
+                    }
                 } label: {
                     Label("Edit", systemImage: "square.and.pencil")
                 }
                 .disabled(page == nil)
+                // Dimmed rather than disabled: a disabled control cannot say why.
+                .opacity(gate.isAllowed ? 1 : 0.4)
+                .accessibilityHint(gate.isAllowed ? "" : gate.deniedReason)
             }
 
             Button {
@@ -376,6 +399,25 @@ struct PageReaderView: View {
         .accessibilityLabel("\(title), \(count)")
     }
 
+    private func accessChip(_ chip: PageAccessChip) -> some View {
+        Button {
+            showAccess = true
+        } label: {
+            Text(chip.title)
+                .font(.footnote.weight(.semibold))
+                .padding(.horizontal, 10)
+                .padding(.vertical, 4)
+                .background(Capsule().fill(CrowiTheme.muted))
+                .foregroundStyle(CrowiTheme.mutedForeground)
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Shows who can access this page")
+    }
+
+    private var browserURL: URL {
+        session.context.workspace.workspaceOrigin.pageURL(forPath: page?.path ?? path) ?? session.context.workspace.workspaceOrigin.baseURL
+    }
+
     private func scroll(to anchor: String, using proxy: ScrollViewProxy) {
         withAnimation {
             proxy.scrollTo(anchor, anchor: .top)
@@ -457,6 +499,7 @@ struct PageReaderView: View {
                     session: session,
                     pageId: page.id,
                     revisionId: revisionId,
+                    gate: page.access?.commentGate ?? .open(requiredLevel: "Comment"),
                     authorImageURLString: myProfileImage,
                     authorName: myProfileName,
                     authorUsername: myProfileUsername
@@ -509,6 +552,7 @@ struct PageReaderView: View {
         do {
             let response = try await GetPageResponseLenient.fetch(path: path, using: session.apiClient)
             apply(response.page)
+            isNotGranted = false
             loadErrorMessage = nil
             CachedPage.upsert(from: response.page, in: session.modelContext)
             let actions = EngagementActions(client: session.apiClient)
@@ -547,6 +591,9 @@ struct PageReaderView: View {
             )
             engagementModel.applySeenMarkResult(await seenMarkResult)
             engagement = engagementModel
+        } catch PageLenientDecodeError.notGranted {
+            isNotGranted = true
+            loadErrorMessage = nil
         } catch {
             // A cancelled load is not a failure: the view went away, or the
             // pull-to-refresh control tore its task down. Report nothing and

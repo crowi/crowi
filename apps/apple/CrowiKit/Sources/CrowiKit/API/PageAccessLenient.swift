@@ -38,12 +38,18 @@ public struct PageAccessSummaryLenient: Sendable, Equatable {
     /// default. Absent on a host that predates the field: treated as allowed.
     public let ownPolicyAllowed: Bool
     public let policyState: String?
+    /// The page the policy is inherited from, when it is.
+    public let inheritedFromPath: String?
 
     public var isModel: Bool { authorityMode == "model" }
 
-    /// The page screen shows the "Access" item only when the RBAC model is in
-    /// force and the caller manages the page.
-    public var showsAccessEntry: Bool { isModel && canManage }
+    /// The page screen shows the "Access" item to every reader once the RBAC
+    /// model is in force; a caller who cannot manage the page gets the
+    /// read-only view of the policy.
+    public var showsAccessEntry: Bool { isModel }
+
+    /// Whether the caller may go on to change the policy.
+    public var allowsManaging: Bool { isModel && canManage }
 
     public static func decode(_ data: Data) throws -> PageAccessSummaryLenient {
         guard let object = try JSONSerialization.jsonObject(with: data) as? [String: Any] else {
@@ -53,8 +59,22 @@ public struct PageAccessSummaryLenient: Sendable, Equatable {
             authorityMode: object["authorityMode"] as? String,
             canManage: object["canManage"] as? Bool ?? false,
             ownPolicyAllowed: object["ownPolicyAllowed"] as? Bool ?? true,
-            policyState: object["policyState"] as? String
+            policyState: object["policyState"] as? String,
+            inheritedFromPath: (object["inheritedFrom"] as? [String: Any])?["path"] as? String
         )
+    }
+
+    /// The page a new child of `originPath` would inherit its access from:
+    /// the page itself when it carries its own policy, otherwise the ancestor
+    /// it inherits from. `nil` when that is not known (root default, or a
+    /// path the caller may not see).
+    public func inheritanceSourcePath(originPath: String) -> String? {
+        guard isModel else { return nil }
+        switch policyState {
+        case "explicit": return originPath
+        case "inherited": return inheritedFromPath
+        default: return nil
+        }
     }
 
     public static func fetch(pageId: String, using client: AuthenticatedAPIClient) async throws -> PageAccessSummaryLenient {

@@ -8,6 +8,19 @@ public enum PageLenientDecodeError: Error, Equatable {
     case notAnObject
     case missingPage
     case httpError(status: Int)
+    /// `403 PAGE_NOT_GRANTED` on a read: the page exists but the caller may
+    /// not read it. Distinct from a 404 (no such page) and from any other 403.
+    case notGranted
+}
+
+extension PageLenientDecodeError {
+    /// The error for a non-2xx page read.
+    static func forRead(status: Int, data: Data) -> PageLenientDecodeError {
+        if status == 403, APIErrorEnvelopeLenient.decode(data).code == "PAGE_NOT_GRANTED" {
+            return .notGranted
+        }
+        return .httpError(status: status)
+    }
 }
 
 /// `PageSchema.revision` (`packages/api-contract/src/schemas/page.ts:129`) is
@@ -96,6 +109,9 @@ public struct PageLenient: Sendable, Equatable {
     /// revision. `revision.contentType` wins whenever the revision is
     /// populated; see `displayedContentType`.
     public let contentType: PageContentType?
+    /// The caller's own access to this page. `nil` on list rows, cached
+    /// reconstructions and servers that predate the field.
+    public let access: PageCallerAccessLenient?
 
     /// What the reader must render this page as. Markdown when neither the
     /// revision nor the page says otherwise.
@@ -140,8 +156,10 @@ public struct PageLenient: Sendable, Equatable {
         lastUpdateUserName: String? = nil,
         lastUpdateUserUsername: String? = nil,
         lastUpdateUserImage: String? = nil,
-        contentType: PageContentType? = nil
+        contentType: PageContentType? = nil,
+        access: PageCallerAccessLenient? = nil
     ) {
+        self.access = access
         self.id = id
         self.path = path
         self.revision = revision
@@ -173,7 +191,8 @@ public struct PageLenient: Sendable, Equatable {
             lastUpdateUserName: lastUpdateUser?["name"] as? String,
             lastUpdateUserUsername: lastUpdateUser?["username"] as? String,
             lastUpdateUserImage: lastUpdateUser?["image"] as? String,
-            contentType: PageContentType.decode(object["contentType"])
+            contentType: PageContentType.decode(object["contentType"]),
+            access: PageCallerAccessLenient.decode(object["access"])
         )
     }
 }
@@ -203,7 +222,7 @@ public struct GetPageResponseLenient: Sendable, Equatable {
     /// `body`-carrying revision (§8).
     public static func fetch(path: String, using client: AuthenticatedAPIClient) async throws -> GetPageResponseLenient {
         let (data, status) = try await client.get("pages", query: [URLQueryItem(name: "path", value: path)], headers: astNegotiationHeaders)
-        guard status.isSuccessfulHTTPStatus else { throw PageLenientDecodeError.httpError(status: status) }
+        guard status.isSuccessfulHTTPStatus else { throw PageLenientDecodeError.forRead(status: status, data: data) }
         return try decode(data)
     }
 
@@ -211,7 +230,7 @@ public struct GetPageResponseLenient: Sendable, Equatable {
     /// page from a cached/list row that only carries the id.
     public static func fetch(pageId: String, using client: AuthenticatedAPIClient) async throws -> GetPageResponseLenient {
         let (data, status) = try await client.get("pages", query: [URLQueryItem(name: "page_id", value: pageId)], headers: astNegotiationHeaders)
-        guard status.isSuccessfulHTTPStatus else { throw PageLenientDecodeError.httpError(status: status) }
+        guard status.isSuccessfulHTTPStatus else { throw PageLenientDecodeError.forRead(status: status, data: data) }
         return try decode(data)
     }
 }

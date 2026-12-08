@@ -25,16 +25,22 @@ import SwiftUI
 struct SharedPageLinkView: View {
     let session: WorkspaceSession
     let pageId: String
+    /// The join link's `?access=` value. Never sent to the API (the app
+    /// cannot join a share); it only rides on the Safari URL.
+    var accessKey: String?
     let onSelectDestination: (ReadDestination) -> Void
 
     @Environment(\.openURL) private var openURL
     @State private var path: String?
     @State private var failure: String?
+    @State private var isNotGranted = false
 
     var body: some View {
         Group {
             if let path {
                 PageReaderView(session: session, path: path, onSelectDestination: onSelectDestination)
+            } else if isNotGranted {
+                PageUnavailableView(browserURL: browserURL)
             } else if let failure {
                 notice(failure)
             } else {
@@ -69,7 +75,7 @@ struct SharedPageLinkView: View {
     }
 
     private var browserURL: URL {
-        session.context.workspace.workspaceOrigin.baseURL.appendingPathComponent(pageId)
+        WorkspaceLinkRouter.browserURL(workspaceOrigin: session.context.workspace.workspaceOrigin.baseURL, pageId: pageId, accessKey: accessKey)
     }
 
     private func resolve() async {
@@ -77,9 +83,15 @@ struct SharedPageLinkView: View {
             let response = try await GetPageResponseLenient.fetch(pageId: pageId, using: session.apiClient)
             path = response.page.path
             failure = nil
+            isNotGranted = false
+        } catch PageLenientDecodeError.notGranted {
+            failure = nil
+            isNotGranted = true
         } catch PageLenientDecodeError.httpError(let status) where status == 404 {
+            isNotGranted = false
             failure = "That page doesn't exist, or it hasn't been shared with you yet."
         } catch {
+            isNotGranted = false
             failure = "Couldn't open that link."
         }
     }

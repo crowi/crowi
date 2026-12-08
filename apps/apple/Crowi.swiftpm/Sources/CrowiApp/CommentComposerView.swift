@@ -14,6 +14,9 @@ struct CommentComposerView: View {
     let session: WorkspaceSession
     let pageId: String
     let revisionId: String
+    /// Whether the caller may comment here. A denied composer is drawn dimmed
+    /// and answers a tap with the reason; the server still decides.
+    let gate: PageOperationGate
     /// The signed-in user's avatar/name for the composer's leading disc.
     let authorImageURLString: String?
     let authorName: String?
@@ -36,6 +39,14 @@ struct CommentComposerView: View {
                 loader: session.imageCache,
                 onSend: { Task { await post() } }
             )
+            .opacity(gate.isAllowed ? 1 : 0.4)
+            .overlay {
+                if !gate.isAllowed {
+                    Color.clear
+                        .contentShape(Rectangle())
+                        .onTapGesture { errorMessage = gate.deniedReason }
+                }
+            }
             if let errorMessage {
                 // §7.4 fail-fast: the text stays in the field, retry is the
                 // same send button.
@@ -50,7 +61,7 @@ struct CommentComposerView: View {
         // The button is disabled in the same state, but a send can also be
         // reached by a stale tap landing after the text was cleared — the
         // gate is the model's, not the view's.
-        guard CrowiCommentComposer.canSend(text: text, isPosting: isPosting) else { return }
+        guard gate.isAllowed, CrowiCommentComposer.canSend(text: text, isPosting: isPosting) else { return }
         isPosting = true
         defer { isPosting = false }
         do {
