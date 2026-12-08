@@ -187,6 +187,26 @@ describe('Routes /api/me/oauth-sessions (Hono)', () => {
       void newer;
     });
 
+    it('lists an external connection under its approved name', async () => {
+      const clientId = 'https://chatgpt.com/oauth/client.json';
+      await OAuthClient().create({
+        clientId,
+        name: clientId,
+        type: 'public',
+        source: 'cimd',
+        status: 'active',
+        approvedName: 'ChatGPT',
+      });
+      try {
+        await createRow('crowi_rt_external', { clientId });
+        const res = await list();
+        expect(res.status).toBe(200);
+        expect(res.body.oauthSessions).toEqual([expect.objectContaining({ clientId, clientName: 'ChatGPT' })]);
+      } finally {
+        await OAuthClient().deleteMany({ clientId });
+      }
+    });
+
     it('falls back to the raw clientId when the client is unregistered (AC-2)', async () => {
       await createRow('crowi_rt_unregistered', { clientId: 'not-a-registered-client' });
 

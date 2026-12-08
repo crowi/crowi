@@ -1,0 +1,151 @@
+import { crowi } from 'src/test/setup';
+
+import type { ExternalOAuthPolicy } from './external-oauth-policy';
+import {
+  admitOAuthClient,
+  type OAuthClientPath,
+  type OAuthClientResolution,
+  type OAuthClientStatus,
+  resolveOAuthClient,
+  resolveOAuthClientNames,
+} from './oauth-client-resolver';
+
+const PATHS: readonly OAuthClientPath[] = ['authorize', 'exchange', 'refresh', 'mcp', 'device'];
+const CIMD = 'https://chatgpt.com/oauth/client.json';
+
+const resolution = (over: Partial<OAuthClientResolution>): OAuthClientResolution => ({
+  clientId: CIMD,
+  displayName: 'ChatGPT',
+  metadataHost: 'chatgpt.com',
+  redirectUris: [],
+  allowedScopes: [],
+  type: 'public',
+  source: 'cimd',
+  trusted: false,
+  firstParty: false,
+  status: 'active',
+  ...over,
+});
+
+const open: ExternalOAuthPolicy = { enabled: true, allowedHosts: ['chatgpt.com'], scopeCap: 'read_write' };
+
+describe('oauth client resolver', () => {
+  const Client = () => crowi.model('OAuthClient');
+  const row = (clientId: string, extra: Record<string, unknown> = {}) => ({
+    clientId,
+    name: `name of ${clientId}`,
+    type: 'public',
+    secretHash: null,
+    redirectUris: ['https://stored.example.com/cb'],
+    allowedScopes: ['pages:read', 'pages:write'],
+    firstParty: false,
+    trusted: false,
+    source: 'cimd',
+    status: 'active',
+    ...extra,
+  });
+  const insert = (clientId: string, extra: Record<string, unknown> = {}) => Client().collection.insertOne(row(clientId, extra));
+
+  beforeEach(async () => {
+    await Client().deleteMany({});
+  });
+  afterEach(() => jest.restoreAllMocks());
+  afterAll(async () => {
+    await Client().deleteMany({});
+  });
+
+  it('admitOAuthClient matches table A for every path, source, status and policy', () => {
+    const policies: Array<[string, ExternalOAuthPolicy | null, boolean]> = [
+      ['not read', null, false],
+      ['open', open, true],
+      ['read only', { ...open, scopeCap: 'read' }, true],
+      ['switched off', { ...open, enabled: false }, false],
+      ['host not listed', { ...open, allowedHosts: [] }, false],
+      ['parent domain only', { ...open, allowedHosts: ['com', 'sub.chatgpt.com'] }, false],
+    ];
+    const externalAllowed: Record<OAuthClientStatus, readonly OAuthClientPath[]> = {
+      pending: ['exchange', 'refresh', 'mcp'],
+      active: ['authorize', 'exchange', 'refresh', 'mcp'],
+      revoked: [],
+    };
+    for (const [label, policy, policyOpen] of policies) {
+      for (const path of PATHS) {
+        const seeded = resolution({ source: 'seeded', clientId: 'crowi-cli', metadataHost: null });
+        expect([label, path, admitOAuthClient(seeded, policy, path)]).toEqual([label, path, true]);
+        for (const status of ['pending', 'active', 'revoked'] as const) {
+          const expected = policyOpen && externalAllowed[status].includes(path);
+          expect([label, path, status, admitOAuthClient(resolution({ status }), policy, path)]).toEqual([label, path, status, expected]);
+        }
+      }
+    }
+  });
+
+  it('resolveOAuthClient normalizes records and treats malformed rows as unknown', async () => {
+    const malformed: Array<[string, Record<string, unknown>]> = [
+      ['no-source', { source: undefined }],
+      ['no-status', { source: 'seeded', status: undefined }],
+      ['http://chatgpt.com/client.json', {}],
+      ['not a url', {}],
+      ['https://chatgpt.com:8443/oauth/client.json', {}],
+      ['https://user@chatgpt.com/client.json', {}],
+      ['https://chatgpt.com/client.json#x', {}],
+      ['https://a.example.com/confidential', { type: 'confidential' }],
+      ['https://a.example.com/secret', { secretHash: 'abc' }],
+      ['https://a.example.com/trusted', { trusted: true }],
+      ['https://a.example.com/first-party', { firstParty: true }],
+    ];
+    for (const [clientId, extra] of malformed) {
+      const doc = row(clientId, extra);
+      for (const key of Object.keys(extra)) if (extra[key] === undefined) delete (doc as Record<string, unknown>)[key];
+      await Client().collection.insertOne(doc);
+    }
+    for (const clientId of ['missing', ...malformed.map(([id]) => id)]) {
+      expect([clientId, await resolveOAuthClient(crowi, clientId)]).toEqual([clientId, { ok: false, reason: 'unknown' }]);
+    }
+
+    await insert(CIMD, {
+      status: 'pending',
+      allowedScopes: ['pages:read', 'write', 'comments:write'],
+      approvedRedirectUris: ['https://chatgpt.com/cb'],
+    });
+    expect(await resolveOAuthClient(crowi, CIMD)).toEqual({
+      ok: true,
+      client: {
+        clientId: CIMD,
+        displayName: CIMD,
+        metadataHost: 'chatgpt.com',
+        redirectUris: ['https://chatgpt.com/cb'],
+        allowedScopes: ['pages:read'],
+        type: 'public',
+        source: 'cimd',
+        trusted: false,
+        firstParty: false,
+        status: 'pending',
+      },
+    });
+    await Client().collection.updateOne({ clientId: CIMD }, { $set: { approvedName: 'ChatGPT' } });
+    expect(await resolveOAuthClient(crowi, CIMD)).toMatchObject({ ok: true, client: { displayName: 'ChatGPT' } });
+
+    jest.spyOn(Client(), 'findByClientId').mockRejectedValueOnce(new Error('db down'));
+    await expect(resolveOAuthClient(crowi, CIMD)).rejects.toThrow('db down');
+  });
+
+  it('resolveOAuthClientNames uses approved names and never throws', async () => {
+    await insert('crowi-cli', { source: 'seeded', firstParty: true });
+    await insert(CIMD, { approvedName: 'ChatGPT' });
+    await insert('https://a.example.com/trusted', { trusted: true, approvedName: 'Impostor' });
+    const ids = ['crowi-cli', CIMD, 'https://a.example.com/trusted', 'missing'];
+
+    expect(await resolveOAuthClientNames(crowi, ids)).toEqual(
+      new Map([
+        ['crowi-cli', 'name of crowi-cli'],
+        [CIMD, 'ChatGPT'],
+      ]),
+    );
+
+    jest.spyOn(Client(), 'find').mockImplementation(() => {
+      throw new Error('db down');
+    });
+    expect(await resolveOAuthClientNames(crowi, ids)).toEqual(new Map());
+  });
+});

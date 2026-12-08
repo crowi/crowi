@@ -40,6 +40,12 @@
  * (RFC 9207) and the bound access token must be the identical string, or a
  * client refuses the connection: all of them come from `buildIssuer`.
  *
+ * Clients are read through `service/oauth-client-resolver.ts`, which applies the
+ * external-client admission rules per path. A refusal looks exactly like an
+ * unknown client (authorize / deny / device) or one fixed `invalid_grant`
+ * (token), so a response never says why. External clients only ever obtain
+ * MCP-bound codes and tokens, narrowed to the policy's scope cap.
+ *
  * Token storage: authorization codes and refresh tokens are stored as
  * SHA-256 hashes only; the plaintext is returned once and never persisted
  * (same model as PATs). Access tokens are stateless scope-bearing JWTs
@@ -71,6 +77,14 @@ import type { Context } from 'hono';
 import type { Types } from 'mongoose';
 
 import type Crowi from 'src/crowi';
+import { readPermittedExternalScopes } from 'src/service/external-oauth-policy';
+import {
+  narrowToPermittedScopes,
+  type OAuthClientResolution,
+  resolveAdmittedOAuthClient,
+  resolveOAuthClient,
+  touchExternalOAuthClient,
+} from 'src/service/oauth-client-resolver';
 import { createJwtUtil } from 'src/util/jwt';
 import { buildAuthorizationResponseUri, isRedirectUriAllowed } from 'src/util/oauth-redirect-uri';
 import { isWithinReuseGrace } from 'src/util/oauth-refresh-grace';
@@ -79,7 +93,6 @@ import {
   buildMcpBinding,
   buildMcpResource,
   DEV_CLIENT_BASE_URL,
-  MCP_PERMITTED_SCOPES,
   type McpBinding,
   PROTECTED_RESOURCE_METADATA_PATH,
   resolveRequestedResource,
@@ -146,6 +159,8 @@ const oauthError = (error: OAuthError['error'], description?: string): OAuthErro
 
 const INVALID_REFRESH_BODY = oauthError('invalid_grant', 'Refresh token is invalid, expired, or revoked');
 const INVALID_GRANT_BODY = oauthError('invalid_grant', 'The authorization was revoked');
+const UNKNOWN_CLIENT_BODY = oauthError('invalid_client', 'Unknown client');
+const INELIGIBLE_CLIENT_BODY = oauthError('invalid_grant', 'The client is not eligible');
 const INVALID_TARGET_BODY = oauthError('invalid_target', 'The requested resource is invalid or not supported');
 const RESOURCE_MISMATCH_BODY = oauthError('invalid_grant', 'The requested resource does not match the authorized resource');
 
@@ -191,7 +206,6 @@ async function readRawResource(c: Context): Promise<unknown> {
 }
 
 export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
-  const OAuthClient = crowi.model('OAuthClient');
   const OAuthAuthorizationCode = crowi.model('OAuthAuthorizationCode');
   const OAuthRefreshToken = crowi.model('OAuthRefreshToken');
   const OAuthTokenFamilyRevocation = crowi.model('OAuthTokenFamilyRevocation');
@@ -210,17 +224,13 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
   app.use('/oauth/device/verify', createJwtAuth(crowi));
 
   /**
-   * Validate a client + space-delimited scope string (shared by the
-   * authorize-code and device-code authorization endpoints). Returns the
+   * Validate a space-delimited scope string against a resolved client (shared
+   * by the authorize-code and device-code authorization endpoints). Returns the
    * granted scope list, or an `oauthError` envelope describing the failure.
    * `redirect_uri` validation is authorize-specific and intentionally not
    * handled here (the device flow has no redirect_uri).
    */
-  const validateClientAndScopes = async (clientId: string, scopeStr: string): Promise<{ granted: string[] } | { error: OAuthError }> => {
-    const client = await OAuthClient.findByClientId(clientId);
-    if (!client) {
-      return { error: oauthError('invalid_client', 'Unknown client') };
-    }
+  const validateClientAndScopes = (client: OAuthClientResolution, scopeStr: string): { granted: string[] } | { error: OAuthError } => {
     const requested = scopeStr.split(/\s+/).filter((s) => s.length > 0);
     const allowed = new Set(client.allowedScopes);
     const granted = requested.filter((s) => isScope(s) && allowed.has(s));
@@ -248,13 +258,13 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
   // `CLIENT_URL`), where the other grants still need an issuer.
   const oauthIssuer = (): string => buildIssuer(crowi) ?? clientBaseUrl();
 
-  const protectedResourceMetadata = (): ProtectedResourceMetadata | null => {
+  const protectedResourceMetadata = async (): Promise<ProtectedResourceMetadata | null> => {
     const resource = buildMcpResource(crowi);
     if (resource === null) return null;
     return {
       resource,
       authorization_servers: [oauthIssuer()],
-      scopes_supported: [...MCP_PERMITTED_SCOPES],
+      scopes_supported: [...(await readPermittedExternalScopes(crowi))],
       bearer_methods_supported: ['header'],
       resource_name: 'Crowi MCP',
     };
@@ -270,12 +280,13 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
       const { client_id, redirect_uri, scope, code_challenge, code_challenge_method, state, resource } = c.req.valid('json');
 
       try {
-        const client = await OAuthClient.findByClientId(client_id);
-        if (!client) {
-          return c.json(oauthError('invalid_client', 'Unknown client'), 400);
+        const admission = await resolveAdmittedOAuthClient(crowi, client_id, 'authorize');
+        if (!admission.ok) {
+          return c.json(UNKNOWN_CLIENT_BODY, 400);
         }
+        const { client } = admission;
 
-        // redirect_uri must be registered (loopback host match, any port);
+        // redirect_uri must be registered (see `util/oauth-redirect-uri.ts`);
         // validate before anything else so we never bounce a code to an
         // attacker-controlled URI.
         if (!isRedirectUriAllowed(client, redirect_uri)) {
@@ -290,7 +301,7 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
 
         // Requested scopes must be catalog scopes AND within the client's
         // allowed set (shared with the device-authorize endpoint).
-        const scopeCheck = await validateClientAndScopes(client_id, scope);
+        const scopeCheck = validateClientAndScopes(client, scope);
         if ('error' in scopeCheck) {
           return c.json(scopeCheck.error, 400);
         }
@@ -299,7 +310,8 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
         // After client / redirect / PKCE / scope so an invalid request never
         // learns how its `resource` was judged.
         const requestedResource = resolveRequestedResource(crowi, resource);
-        if (requestedResource.kind === 'invalid') {
+        // An external client's code is always MCP-bound, so it can never become a REST token.
+        if (requestedResource.kind === 'invalid' || (client.source === 'cimd' && requestedResource.kind !== 'mcp')) {
           return c.json(INVALID_TARGET_BODY, 400);
         }
 
@@ -316,6 +328,8 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
           ...(requestedResource.kind === 'mcp' ? { resource: requestedResource.resource } : {}),
         });
 
+        await touchExternalOAuthClient(crowi, client, 'lastAuthorizedAt');
+
         return c.json({ redirectUri: buildAuthorizationResponseUri(redirect_uri, { code, state, iss: oauthIssuer() }) }, 200);
       } catch (err) {
         debug('authorize failed:', err);
@@ -329,12 +343,12 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
       const { client_id, redirect_uri, state } = c.req.valid('json');
 
       try {
-        const client = await OAuthClient.findByClientId(client_id);
-        if (!client) {
-          return c.json(oauthError('invalid_client', 'Unknown client'), 400);
+        const admission = await resolveAdmittedOAuthClient(crowi, client_id, 'authorize');
+        if (!admission.ok) {
+          return c.json(UNKNOWN_CLIENT_BODY, 400);
         }
         // Never bounce the browser to an unregistered URI (RFC 6749 §4.1.2.1).
-        if (!isRedirectUriAllowed(client, redirect_uri)) {
+        if (!isRedirectUriAllowed(admission.client, redirect_uri)) {
           return c.json(oauthError('invalid_request', 'redirect_uri is not registered for this client'), 400);
         }
         return c.json({ redirectUri: buildAuthorizationResponseUri(redirect_uri, { error: 'access_denied', state, iss: oauthIssuer() }) }, 200);
@@ -383,7 +397,17 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
             return c.json(oauthError('invalid_grant', 'PKCE verification failed'), 400);
           }
 
+          // The code is already consumed: a refusal from here on needs a new authorization.
+          const admission = await resolveAdmittedOAuthClient(crowi, record.clientId, 'exchange');
+          if (!admission.ok) {
+            return c.json(INELIGIBLE_CLIENT_BODY, 400);
+          }
+
           const bound = record.resource ?? null;
+          const scopes = narrowToPermittedScopes(record.scopes, admission.permittedScopes);
+          if (admission.client.source === 'cimd' && (bound === null || scopes.length === 0)) {
+            return c.json(INELIGIBLE_CLIENT_BODY, 400);
+          }
           if (requested.kind === 'mcp' && requested.resource !== bound) {
             return c.json(RESOURCE_MISMATCH_BODY, 400);
           }
@@ -397,8 +421,9 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
             return c.json(oauthError('invalid_grant', 'User is no longer active'), 400);
           }
 
-          const issued = await issueTokens({ user, clientId: record.clientId, scopes: record.scopes, familyId, binding });
+          const issued = await issueTokens({ user, clientId: record.clientId, scopes, familyId, binding });
           if (!issued) return c.json(INVALID_GRANT_BODY, 400);
+          await touchExternalOAuthClient(crowi, admission.client, 'lastUsedAt');
           return c.json(issued, 200);
         }
 
@@ -446,8 +471,16 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
             return c.json(oauthError('invalid_grant', 'client_id mismatch'), 400);
           }
 
-          // Resource checks leave the presented row untouched.
+          // Client and resource checks leave the presented row untouched, so
+          // restoring the policy lets the same refresh token continue.
+          const admission = await resolveAdmittedOAuthClient(crowi, active.clientId, 'refresh');
+          if (!admission.ok) {
+            return c.json(INELIGIBLE_CLIENT_BODY, 400);
+          }
           const bound = active.resource ?? null;
+          if (admission.client.source === 'cimd' && bound === null) {
+            return c.json(INELIGIBLE_CLIENT_BODY, 400);
+          }
           if (requested.kind === 'mcp' && requested.resource !== bound) {
             return c.json(RESOURCE_MISMATCH_BODY, 400);
           }
@@ -467,6 +500,11 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
               return c.json(oauthError('invalid_scope', 'Requested scope exceeds the granted scope'), 400);
             }
             nextScopes = requested;
+          }
+          // The successor stores the narrowed set, so raising the cap again never widens this chain.
+          nextScopes = narrowToPermittedScopes(nextScopes, admission.permittedScopes);
+          if (admission.client.source === 'cimd' && nextScopes.length === 0) {
+            return c.json(INELIGIBLE_CLIENT_BODY, 400);
           }
 
           const user = await User.findById(active.userId);
@@ -497,6 +535,7 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
           active.revokedAt = new Date();
           active.rotatedTo = successorHash;
           await active.save();
+          await touchExternalOAuthClient(crowi, admission.client, 'lastUsedAt');
 
           return c.json(issued, 200);
         }
@@ -542,6 +581,10 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
           const consumed = await OAuthDeviceCode.consume(hash);
           if (!consumed) {
             return c.json(oauthError('expired_token', 'Device code is invalid, expired, or already used'), 400);
+          }
+
+          if (!(await resolveAdmittedOAuthClient(crowi, consumed.clientId, 'device')).ok) {
+            return c.json(INELIGIBLE_CLIENT_BODY, 400);
           }
 
           const user = await User.findById(consumed.userId);
@@ -617,7 +660,7 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
       );
     })
     .openapi(protectedResourceMetadataRoute, async (c) => {
-      const metadata = protectedResourceMetadata();
+      const metadata = await protectedResourceMetadata();
       return metadata ? c.json(metadata, 200) : c.json(METADATA_NOT_FOUND_BODY, 404);
     })
     .openapi(deviceAuthorizeRoute, async (c) => {
@@ -627,7 +670,11 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
         if (resource !== undefined) {
           return c.json(INVALID_TARGET_BODY, 400);
         }
-        const scopeCheck = await validateClientAndScopes(client_id, scope);
+        const admission = await resolveAdmittedOAuthClient(crowi, client_id, 'device');
+        if (!admission.ok) {
+          return c.json(UNKNOWN_CLIENT_BODY, 400);
+        }
+        const scopeCheck = validateClientAndScopes(admission.client, scope);
         if ('error' in scopeCheck) {
           return c.json(scopeCheck.error, 400);
         }
@@ -711,18 +758,20 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
       // rendering: a trusted client skips ConsentCard entirely. Never
       // returns redirectUris / allowedScopes.
       const { client_id } = c.req.valid('query');
-      const client = await OAuthClient.findByClientId(client_id);
-      if (!client) {
+      const resolved = await resolveOAuthClient(crowi, client_id);
+      // An external client's name and status are not readable from this public route.
+      if (!resolved.ok || resolved.client.source === 'cimd') {
         return c.json(CLIENT_NOT_FOUND_BODY, 404);
       }
-      return c.json({ clientId: client.clientId, name: client.name, firstParty: client.firstParty, trusted: client.trusted }, 200);
+      const { clientId, displayName, firstParty, trusted } = resolved.client;
+      return c.json({ clientId, name: displayName, firstParty, trusted }, 200);
     });
 
   // RFC 9728 path-suffixed location of the same document. A plain route because
   // the suffix follows the MCP URL. Hono's `/*` also matches the bare and
   // trailing-slash paths, so it is registered after the contract route.
-  app.get(`${PROTECTED_RESOURCE_METADATA_PATH}/*`, (c) => {
-    const metadata = protectedResourceMetadata();
+  app.get(`${PROTECTED_RESOURCE_METADATA_PATH}/*`, async (c) => {
+    const metadata = await protectedResourceMetadata();
     const suffix = c.req.path.slice(PROTECTED_RESOURCE_METADATA_PATH.length);
     if (!metadata || suffix !== new URL(metadata.resource).pathname) {
       return c.json(METADATA_NOT_FOUND_BODY, 404);

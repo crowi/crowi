@@ -28,11 +28,13 @@
  * caught here — it propagates to the app's `onError` (500), same posture as
  * `createJwtAuth`.
  */
+import type { Scope } from '@crowi/api-contract';
 import { createMiddleware } from 'hono/factory';
 
 import type Crowi from 'src/crowi';
 
-import { buildIssuer, buildMcpResource, buildProtectedResourceMetadataUrl, MCP_PERMITTED_SCOPES, type ResourceSource } from 'src/util/oauth-resource';
+import { readPermittedExternalScopes } from 'src/service/external-oauth-policy';
+import { buildIssuer, buildMcpResource, buildProtectedResourceMetadataUrl, type ResourceSource } from 'src/util/oauth-resource';
 
 import {
   AUDIENCE_POLICY_FORBID,
@@ -59,11 +61,11 @@ const MCP_HEADER_TOKEN_KINDS: ReadonlySet<HeaderTokenKind> = new Set(['pat']);
 const MCP_HEADER_TOKEN_KINDS_WITH_OAUTH: ReadonlySet<HeaderTokenKind> = new Set(['pat', 'oauth_access']);
 
 /** `invalidToken` is false only when the request presented no `Authorization` header at all. */
-export const buildMcpChallenge = (source: ResourceSource, { invalidToken }: { invalidToken: boolean }): string => {
+export const buildMcpChallenge = (source: ResourceSource, { invalidToken, scopes }: { invalidToken: boolean; scopes: readonly Scope[] }): string => {
   const metadataUrl = buildProtectedResourceMetadataUrl(source);
   const params = [
     ...(metadataUrl === null ? [] : [`resource_metadata="${metadataUrl}"`]),
-    `scope="${MCP_PERMITTED_SCOPES.join(' ')}"`,
+    `scope="${scopes.join(' ')}"`,
     ...(invalidToken ? ['error="invalid_token"', 'error_description="The access token is invalid"'] : []),
   ];
   return `Bearer ${params.join(', ')}`;
@@ -85,7 +87,7 @@ export const createMcpAuth = (crowi: Crowi) => {
         // Same presence test as `resolveCredential`; this boundary never reads the cookie.
         const invalidToken = c.req.header('authorization') !== undefined;
         return c.json(jsonRpcError(JSONRPC_AUTH_REQUIRED, 'MCP requires a valid Personal Access Token or OAuth access token.'), 401, {
-          'WWW-Authenticate': buildMcpChallenge(crowi, { invalidToken }),
+          'WWW-Authenticate': buildMcpChallenge(crowi, { invalidToken, scopes: await readPermittedExternalScopes(crowi) }),
         });
       }
       // 403 (UserStatusError) — passed through unchanged, not wrapped in a
