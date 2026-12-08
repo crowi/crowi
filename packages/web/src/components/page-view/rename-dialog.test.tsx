@@ -2,7 +2,7 @@ import type { MovePagePreviewRequest, MovePreview, PageWithRevision } from '@cro
 import { m } from '@paraglide/messages.js';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { RenamePageResult, RenamePageVariables } from '@/lib/use-page-mutations';
+import { type RenamePageResult, type RenamePageVariables, RenameTreeConflictError } from '@/lib/use-page-mutations';
 
 const { mutateAsync, previewAsync, replace, usePageList, useMovePreview, useRenamePage, useRenameSubtree } = vi.hoisted(() => ({
   mutateAsync: vi.fn<(variables: RenamePageVariables) => Promise<RenamePageResult>>(),
@@ -147,6 +147,26 @@ describe('RenameDialog', () => {
       m['page.hierarchy.effect_flatten_self'](),
       m['page.hierarchy.effect_source_remainder']({ count: 2, path: '/docs/original', parent: '/docs/' }),
     ]);
+  });
+
+  it('shows the separate-move message for DESTINATION_SCOPE_DIFFERS, and the usual one for other conflicts', async () => {
+    const refuseWith = (reason: string) =>
+      previewAsync.mockRejectedValueOnce(new RenameTreeConflictError('refused', [{ path: '/docs/renamed/child', reasons: [reason] }], false));
+    refuseWith('DESTINATION_SCOPE_DIFFERS');
+    render(<RenameDialog page={page} open onOpenChange={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText(m['page.rename.new_path']()), { target: { value: '/docs/renamed' } });
+    fireEvent.click(screen.getByRole('button', { name: m['page.rename.submit']() }));
+
+    await screen.findByText(m['page.rename.conflict_tree_scope_differs']());
+    expect(screen.queryByText(m['page.rename.conflict_tree_description']())).toBeNull();
+    expect(screen.getByText('/docs/renamed/child')).toBeTruthy();
+
+    refuseWith('rename_tree.error.already_exists');
+    fireEvent.click(screen.getByRole('button', { name: m['page.rename.submit']() }));
+
+    await screen.findByText(m['page.rename.conflict_tree_description']());
+    expect(screen.queryByText(m['page.rename.conflict_tree_scope_differs']())).toBeNull();
+    expect(mutateAsync).not.toHaveBeenCalled();
   });
 
   it('a pending answer is reported without closing or navigating', async () => {

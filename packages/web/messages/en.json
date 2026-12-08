@@ -1545,6 +1545,7 @@
   "page.rename.conflict_title": "Edit conflict",
   "page.rename.conflict_tree_description": "These destination paths already exist or are not valid. Resolve them and try again.",
   "page.rename.conflict_tree_partial": "Some pages may have already been moved. Check the subtree before retrying.",
+  "page.rename.conflict_tree_scope_differs": "These destinations are inside an area with its own access policy. Move these pages separately.",
   "page.rename.conflict_tree_title": "Some pages could not be moved",
   "page.rename.current_path": "Current path",
   "page.rename.descendants_collapse": "Show less",

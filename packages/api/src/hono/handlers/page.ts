@@ -112,6 +112,7 @@ import {
   landsNonPublicOnTopPage,
   type MoveExecuteConfirmation,
   type MovePlanResult,
+  restoreDestinationOf,
   TOP_PAGE_GRANT_PUBLIC_ONLY_ERROR,
   toMovePreview,
 } from 'src/service/page-access/move-preview';
@@ -261,6 +262,11 @@ async function executeSubtreeRename(
     const [hasError, errorsByPath] = (await Page.checkPagesRenamable(Object.values(pathMap), user)) as [boolean, Record<string, string[]>];
     if (hasError) {
       return { ok: false, kind: 'validation', conflicts: toConflicts(errorsByPath) };
+    }
+    // A user home page is bound to its username: no member of a subtree may land there either.
+    const homeLandings = Object.values(pathMap).filter((path) => !Page.isRenamableName(path));
+    if (homeLandings.length > 0) {
+      return { ok: false, kind: 'validation', conflicts: homeLandings.map((path) => ({ path, reasons: ['PAGE_INVALID_NAME'] })) };
     }
   }
 
@@ -2037,7 +2043,9 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           // legacy restore's (the stub is gone, the page is still in the trash,
           // and asking again finds no occupant). A replay short-circuits above,
           // so it never re-runs against a page that already came back.
-          const restoreToPath = Page.getRevertDeletedPageName(pageData.path);
+          const restorable = restoreDestinationOf({ path: pageData.path, status: pageData.status ?? null });
+          if (!restorable.ok) return c.json(PAGE_NOT_FOUND_BODY, 404);
+          const restoreToPath = restorable.toPath;
           if (await Page.isNonExistentUserPage(restoreToPath)) {
             return c.json(pageBadRequestBody('PAGE_REVERT_FAILED', 'Cannot revert non existent user page.'), 400);
           }
@@ -2453,6 +2461,9 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           // before the single-page section (where the trash/restore handlers'
           // equivalent constant is declared) even exists.
           const renameInProgressBody = { error: { code: 'PAGE_TRANSITION_IN_PROGRESS' as const, message: 'This page is being moved by another operation.' } };
+
+          // A trashed page is restored first, never renamed out of the trash.
+          if (pageData.isDeleted()) return c.json(PAGE_NOT_FOUND_BODY, 404);
 
           // The user home page (`/user/<username>`) is bound to the username
           // and must not be renamed (mirrors `isDeletableName`). Checked on
