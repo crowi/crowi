@@ -1,5 +1,5 @@
 /**
- * Shared `bookmarkToResponse` serializer used by `bookmark.ts` and
+ * Shared bookmark serializers used by `bookmark.ts` and
  * `user.ts` (both expose a bookmark-embedding response shape).
  */
 import type { Types } from 'mongoose';
@@ -8,7 +8,7 @@ import type Crowi from 'src/crowi';
 import type { BookmarkDocument } from 'src/models/bookmark';
 import type { PageDocument } from 'src/models/page';
 import type { UserDocument } from 'src/models/user';
-import { type EnrichedPage, type PageLike, pageToListRowResponse, pageToResponse, populatePageRelationData } from 'src/util/page-response';
+import { type EnrichedPage, type PageLike, pageToListRowResponse, populatePageRelationData } from 'src/util/page-response';
 import { type PopulatedUser, isPopulatedUser, toISOStringOrNull, toPageUser, toStringId } from 'src/util/ts-rest-helpers';
 
 export interface BookmarkLike {
@@ -20,24 +20,13 @@ export interface BookmarkLike {
 }
 
 /**
- * Serialize a Bookmark document into the wire shape (feature-page-relations-collections
- * D-2). `bookmark` supplies `_id` / `user` / `createdAt` only — `page` is
- * NEVER read off `bookmark.page` (or its `toObject()` re-serialization,
- * which drops the enrichment fields `Object.assign`-mutated onto a
- * populated Page document); it always comes from `enrichedPage`, resolved
- * by the caller via `populatePageRelationData` and matched to this
- * bookmark by page id. `enrichedPage: null` means either "no page to
- * show" or (for `getBookmarkRoute`, which does not use this helper at
- * all — see that route) not applicable.
- */
-export const bookmarkToResponse = (bookmark: BookmarkDocument | BookmarkLike, enrichedPage: EnrichedPage | null) => {
-  return { ...bookmarkBase(bookmark), page: enrichedPage ? pageToResponse(enrichedPage) : null };
-};
-
-/**
- * List-row counterpart of `bookmarkToResponse`: the page is serialized as a
- * body-less list row. Used only by the bookmark list endpoints and the
- * profile's `recentBookmarks`.
+ * Serialize a Bookmark document into the wire shape, with the page as a
+ * body-less list row. `bookmark` supplies `_id` / `user` / `createdAt` only —
+ * `page` is NEVER read off `bookmark.page` (or its `toObject()`
+ * re-serialization, which drops the enrichment fields `Object.assign`-mutated
+ * onto a populated Page document); it always comes from `enrichedPage`,
+ * resolved by the caller via `populatePageRelationData` and matched to this
+ * bookmark by page id.
  */
 export const bookmarkToListRowResponse = (bookmark: BookmarkDocument | BookmarkLike, enrichedPage: EnrichedPage) => {
   return { ...bookmarkBase(bookmark), page: pageToListRowResponse(enrichedPage) };
@@ -59,8 +48,8 @@ const bookmarkBase = (bookmark: BookmarkDocument | BookmarkLike) => {
  * filtered to entries with a populated `page`) and need the identical D-2
  * pipeline: one batched `populatePageRelationData` call for every bookmarked
  * Page, matched back to its bookmark by page id (never by array position —
- * see `bookmarkToResponse`'s doc comment), then serialized. Pulled out here
- * so both call sites share it verbatim instead of re-deriving the same
+ * see `bookmarkToListRowResponse`'s doc comment), then serialized. Pulled out
+ * here so both call sites share it verbatim instead of re-deriving the same
  * map-by-id.
  */
 export async function bookmarksToResponseList(crowi: Crowi, bookmarks: BookmarkDocument[], viewer: UserDocument | null) {

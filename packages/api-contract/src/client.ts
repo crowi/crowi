@@ -449,7 +449,8 @@ const stubListUsers: ListUsersResponse = {
 const stubBookmarkResponse: BookmarkResponse = { bookmark: null };
 // feature-page-relations-collections D-2 — `getBookmarkRoute` has its own
 // response schema now (`bookmark.page` is a bare id string, never
-// populated); `addBookmarkRoute` keeps using `stubBookmarkResponse` above.
+// populated); `addBookmarkRoute` uses `stubBookmarkResponse` above, whose
+// `bookmark.page` is a body-less list row.
 const stubGetBookmarkResponse: GetBookmarkResponse = { bookmark: null };
 const stubListMyBookmarks: ListMyBookmarksResponse = { bookmarks: [], pager: stubPager, total: 0 };
 const stubRemoveBookmark: RemoveBookmarkResponse = { ok: true };

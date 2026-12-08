@@ -264,7 +264,7 @@ describe('Routes /api/me/oauth-sessions (Hono)', () => {
       const delRes = await del(id);
       expect(delRes.status).toBe(200);
 
-      const apiRes = await request(app).get('/api/me/recently-viewed-pages').set('Authorization', `Bearer ${pair.access_token}`);
+      const apiRes = await request(app).get('/api/me').set('Authorization', `Bearer ${pair.access_token}`);
       expect(apiRes.status).toBe(200);
     });
 
