@@ -195,10 +195,11 @@ function waitForOpen(ws: WebSocket, timeoutMs = 5000): Promise<void> {
 }
 
 async function waitUntil(predicate: () => boolean | Promise<boolean>, timeoutMs = 5000): Promise<void> {
-  const start = Date.now();
+  // Not `Date.now()`: tests that move the wall clock still need the wait to expire.
+  const start = performance.now();
   for (;;) {
     if (await predicate()) return;
-    if (Date.now() - start > timeoutMs) throw new Error(`waitUntil timed out after ${timeoutMs}ms`);
+    if (performance.now() - start > timeoutMs) throw new Error(`waitUntil timed out after ${timeoutMs}ms`);
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
 }
@@ -522,8 +523,7 @@ describe('attachPresenceServer (feature-presence-consistency-fixes)', () => {
         await crowi.model('User').updateOne({ _id: userId }, { $set: { authVersion: 1 } });
         const start = Date.now();
         jest.spyOn(Date, 'now').mockReturnValue(start + 61_000);
-        // `waitUntil` measures with the mocked clock, so poll a bounded number of times instead.
-        for (let i = 0; i < 100 && tab.closeCode === null; i += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+        await waitUntil(() => tab.closeCode !== null);
         expect(tab.closeCode).toBe(WS_CLOSE_CODES.INVALID_TOKEN);
       } finally {
         jest.restoreAllMocks();
