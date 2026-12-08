@@ -136,8 +136,8 @@ export const registerAdminUsersRoutes = <E extends OpenAPIHono<CrowiHonoBindings
   app.use('/admin/users', createJwtAdminRequired(crowi));
 
   /**
-   * Sign the user out and mail them a reset link. `inactive` changed nothing; `mail-failed` leaves the user
-   * signed out without a link. The sender's error goes to the debug log only.
+   * Sign the user out, remove their password and mail them a reset link. `inactive` changed nothing;
+   * `mail-failed` leaves the user without a password or a link. The sender's error goes to the debug log only.
    */
   const sendAdminResetLink = async (userId: UserDocument['_id']) => {
     const issued = await issueAdminPasswordResetLink(crowi, userId);

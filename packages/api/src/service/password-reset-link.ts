@@ -16,15 +16,15 @@ export function mintPasswordResetUrl(crowi: Crowi, user: Pick<UserDocument, '_id
 }
 
 /**
- * The administrator-initiated reset. One update signs the user out of every web session (`authVersion`) and
- * kills every reset link issued before (`passwordResetGeneration`); the returned link carries the new
- * generation. `null` when the user is not active, in which case nothing changed.
+ * The administrator-initiated reset. One update signs the user out of every web session (`authVersion`),
+ * removes the current password and kills every reset link issued before (`passwordResetGeneration`); the
+ * returned link carries the new generation. `null` when the user is not active, in which case nothing changed.
  */
 export async function issueAdminPasswordResetLink(crowi: Crowi, userId: Types.ObjectId): Promise<{ user: UserDocument; url: string; expiresAt: Date } | null> {
   const User = crowi.model('User');
   const user = await User.findOneAndUpdate(
     { _id: userId, status: User.STATUS_ACTIVE },
-    { $inc: { authVersion: 1, passwordResetGeneration: 1 } },
+    { $inc: { authVersion: 1, passwordResetGeneration: 1 }, $unset: { password: '' } },
     { returnDocument: 'after' },
   );
   if (!user) return null;

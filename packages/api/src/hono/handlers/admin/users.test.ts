@@ -1,6 +1,7 @@
 import type { UserDocument } from 'src/models/user';
 import * as adminActionAudit from 'src/service/admin-action-audit';
 import { collectionOf } from 'src/test/authorization-fixtures';
+import { type ConfigRow, restoreCrowiConfig, snapshotCrowiConfig } from 'src/test/config-snapshot';
 import { app, crowi, Fixture } from 'src/test/setup';
 import { authHeaders } from 'src/test/test-helpers';
 import { createJwtUtil } from 'src/util/jwt';
@@ -89,6 +90,8 @@ const credentialsOf = async (userId: unknown) => {
 const sessionStatus = async (token: string) => (await request(app).get('/api/me').set(authHeaders(token))).status;
 
 const consumeResetLink = (token: string, password: string) => request(app).post('/api/auth/reset-password').send({ token, password });
+
+const login = (email: string, password: string) => request(app).post('/api/auth/login').send({ email, password });
 
 const resultsByEmail = <T extends { email: string }>(results: T[]): Map<string, T> => new Map(results.map((r) => [r.email, r]));
 
@@ -598,8 +601,24 @@ describe('Routes /api/admin/users (Hono)', () => {
 
     describe('POST /api/admin/users/:id/reset-password', () => {
       const resetPassword = () => request(app).post(`/api/admin/users/${target._id}/reset-password`).set(authHeaders(adminToken)).send({});
+      let configSnapshot: ConfigRow[];
+
+      // /auth/login answers 503 until the application is installed.
+      beforeAll(async () => {
+        configSnapshot = await snapshotCrowiConfig(crowi);
+        await crowi.model('Config').applicationInstall();
+        await crowi.getConfigService().load();
+      });
+
+      afterAll(async () => {
+        await restoreCrowiConfig(crowi, configSnapshot);
+      });
 
       it('reset-password returns no password, mails a link and appends a user.password-reset row', async () => {
+        await target.setPassword('OriginalPassw0rd!');
+        await target.save();
+        expect((await login(target.email, 'OriginalPassw0rd!')).status).toBe(200);
+
         const res = await resetPassword();
 
         expect(res.status).toBe(200);
@@ -616,6 +635,19 @@ describe('Routes /api/admin/users (Hono)', () => {
         expect(mail.send).toHaveBeenCalledTimes(1);
         expect(mail.send.mock.calls[0][0]).toMatchObject({ to: target.email, htmlTemplate: 'adminPasswordReset' });
         expect((mail.send.mock.calls[0][0] as SentMail).vars.resetUrl).toMatch(/\/reset-password\?token=/);
+
+        expect((await credentialsOf(target._id)).password).toBeNull();
+        expect((await login(target.email, 'OriginalPassw0rd!')).status).toBe(401);
+      });
+
+      it('a password login of a user who has no password fails whatever is typed', async () => {
+        expect((await credentialsOf(target._id)).password).toBeNull();
+
+        for (const typed of ['any-password', 'undefined']) {
+          const res = await login(target.email, typed);
+          expect(res.status).toBe(401);
+          expect(res.body.error.code).toBe('INVALID_CREDENTIALS');
+        }
       });
 
       it('returns 404 for a non-existent id', async () => {
@@ -678,6 +710,7 @@ describe('Routes /api/admin/users (Hono)', () => {
         expect(auditSpy).toHaveBeenCalledTimes(1);
         expect(await credentialsOf(target._id)).toEqual(original);
         expect(await sessionStatus(session)).toBe(200);
+        expect((await login(target.email, 'OriginalPassw0rd!')).status).toBe(200);
         expect(mail.send).not.toHaveBeenCalled();
 
         mail.send.mockRejectedValueOnce(new Error('smtp refused target@example.com'));
@@ -685,6 +718,7 @@ describe('Routes /api/admin/users (Hono)', () => {
         expect(undelivered.status).toBe(502);
         expect(undelivered.body.error.code).toBe('MAIL_DELIVERY_FAILED');
         expect(JSON.stringify(undelivered.body)).not.toContain('smtp refused');
+        expect((await credentialsOf(target._id)).password).toBeNull();
         expect(await auditRowsAbout(target._id)).toHaveLength(1);
       });
     });
