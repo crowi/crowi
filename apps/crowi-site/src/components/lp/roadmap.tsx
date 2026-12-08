@@ -12,8 +12,7 @@ export function Roadmap({ roadmap, releaseVersion }: { roadmap: Dictionary['road
       <div className="lp-wrap flex flex-col gap-12">
         <div className="flex flex-wrap items-end justify-between gap-6">
           <div>
-            <p className="lp-eyebrow">{roadmap.eyebrow}</p>
-            <h2 className="lp-h2 mt-3 mb-3 text-balance">{roadmap.title}</h2>
+            <h2 className="lp-h2 mb-3 text-balance">{roadmap.title}</h2>
             <p className="max-w-[640px] text-[17px] text-[var(--cw-fg-soft)]">{roadmap.lead}</p>
           </div>
           <a href="#roadmap" className="lp-link font-semibold">

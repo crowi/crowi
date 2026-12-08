@@ -153,9 +153,8 @@
     ]
   },
   "roadmap": {
-    "eyebrow": "ROADMAP",
-    "title": "See what's next.",
-    "lead": "In 2.x, each major feature gets a minor version release. Smaller features, security fixes, and refinements will continue to ship in between.",
+    "title": "Roadmap",
+    "lead": "Major features arrive in minor versions such as 2.1 and 2.2. Smaller improvements and fixes ship as they are ready.",
     "detail": "Roadmap details →",
     "items": [
       { "version": "2.0", "status": "released", "statusLabel": "Released", "title": "A complete rebuild", "body": "A new API and editor, collaborative editing, page-level permissions, MCP, and CLI." },
