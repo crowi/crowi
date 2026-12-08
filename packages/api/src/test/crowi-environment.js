@@ -605,16 +605,17 @@ class CrowiEnvironment extends NodeEnvironment {
           `envCount=${envKeys.length} envMongoKeys=${envKeys.filter((k) => k.startsWith('MONGO')).join(',') || '(none)'}.`,
       );
     } else {
-      // No external Mongo and no docker server reachable (global-setup.js
-      // would have set MONGO_URI otherwise): spin up an in-process
-      // memory-server. This is the "no infrastructure" fallback for
-      // machines without the docker stack. Pin to 8.0.4 so the binary
+      // Reached only when global-setup.js recorded the `memory-server`
+      // strategy, i.e. the run explicitly opted in with
+      // `CROWI_TEST_ALLOW_MEMORY_MONGO=1` (without the opt-in, global-setup.js
+      // throws when no external Mongo is reachable): spin up an in-process
+      // memory-server. Pin to 8.0.4 so the binary
       // matches the `mongo:8.0.4` docker image used in CI's `services`
       // block — keeps wire-protocol + index behaviour byte-identical
       // between the two execution paths so we don't get "passes locally,
       // fails in CI" mismatches from minor MongoDB version drift.
       // NOTE: under `--maxWorkers=N` this path spawns a mongod per file
-      // and can SIGSEGV on large runs; prefer `docker compose up -d`
+      // and can SIGSEGV on large runs; prefer a real test MongoDB
       // (auto-detected by global-setup.js) for full runs.
       const { MongoMemoryServer } = require('mongodb-memory-server');
       this.memory = await MongoMemoryServer.create({ binary: { version: '8.0.4' } });

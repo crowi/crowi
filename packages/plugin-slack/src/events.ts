@@ -1,7 +1,7 @@
 import type { Context } from 'hono';
 import type { PluginContext } from '@crowi/plugin-api';
 import { verifySlackSignature } from './signature';
-import { type ResolvedPage, type SlackUnfurls, buildUnfurlAttachment } from './unfurl';
+import { type ResolvedPage, type SlackUnfurls, buildUnavailableAttachment, buildUnfurlAttachment } from './unfurl';
 import { postUnfurls } from './slack-client';
 import { extractPagePaths, isPageIdPath, pageIdFromPath } from './link-parse';
 
@@ -115,8 +115,8 @@ interface UnfurlSharedLinksArgs {
 }
 
 /**
- * Resolve each shared Crowi link to a Page, build a per-link unfurl
- * attachment, and post them in a single `chat.unfurl` call. Runs
+ * Give every shared Crowi page link one of the two cards (rich, or the shared
+ * unavailable one) and post them in a single `chat.unfurl` call. Runs
  * asynchronously after the handler has already ACKed.
  */
 async function unfurlSharedLinks(args: UnfurlSharedLinksArgs): Promise<void> {
@@ -137,13 +137,7 @@ async function unfurlSharedLinks(args: UnfurlSharedLinksArgs): Promise<void> {
   const unfurls: SlackUnfurls = {};
   for (const [url, path] of urlToPath) {
     const page = await resolvePage(ctx, path);
-    if (page) {
-      unfurls[url] = buildUnfurlAttachment(url, page, baseUrl);
-    }
-  }
-
-  if (Object.keys(unfurls).length === 0) {
-    return;
+    unfurls[url] = page ? buildUnfurlAttachment(url, page, baseUrl) : buildUnavailableAttachment(url);
   }
 
   await postUnfurls({ channel, ts: messageTs, unfurls });
@@ -169,9 +163,10 @@ interface PageModelLike {
 
 /**
  * Look up a page by path (or by `_id` for a bare-hex permalink) and shape
- * it into `ResolvedPage`. The revision is populated so the branch for a Page
- * everyone may read can build an excerpt; no body leaves for any other Page.
- * Returns null when the page does not exist.
+ * it into `ResolvedPage`. Returns null both when the page does not exist and
+ * when not everyone may read it: the caller must not be able to tell the two
+ * apart, or the card posted to Slack would reveal that a page exists
+ * (RFC-0013 §8, RFC-0026 §6).
  */
 export async function resolvePage(ctx: PluginContext, path: string): Promise<ResolvedPage | null> {
   const Page = ctx.model('Page') as PageModelLike;
@@ -180,14 +175,15 @@ export async function resolvePage(ctx: PluginContext, path: string): Promise<Res
   if (!doc) {
     return null;
   }
-  const updatedAt = doc.updatedAt ? new Date(doc.updatedAt) : null;
   // Who may read the Page is the server's question, answered under the authority it runs under: a legacy `grant` alone
   // says nothing once the page access policies decide.
-  const readableByEveryone = await ctx.pageAccess.isReadableByEveryone(doc._id.toString());
+  if (!(await ctx.pageAccess.isReadableByEveryone(doc._id.toString()))) {
+    return null;
+  }
+  const updatedAt = doc.updatedAt ? new Date(doc.updatedAt) : null;
   return {
     path: doc.path,
-    readableByEveryone,
-    body: readableByEveryone ? (doc.revision?.body ?? null) : null,
+    body: doc.revision?.body ?? null,
     contentType: doc.revision?.contentType === 'artifact' ? 'artifact' : 'markdown',
     updatedAtMs: updatedAt ? updatedAt.getTime() : null,
   };
