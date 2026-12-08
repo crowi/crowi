@@ -97,7 +97,7 @@ Collaboration, presence ("viewing now") and notification connections are closed 
 | Personal access token | it is revoked or expires |
 | OAuth access token | it expires |
 
-- Collaboration and notification connections are closed by a check that runs every 15 seconds. A presence connection is closed at the first heartbeat after its 60-second cached decision expires.
+- Collaboration and notification connections are closed by a check that runs every 15 seconds. A presence connection is closed once its 60-second cached decision expires, at the next heartbeat or by a check that runs every 15 seconds.
 - A connection closed for a reason in the table gets close code 4401. The web app fetches a new token and reconnects: it resumes if the credential still works (the tab that changed the password, for instance), and asks you to sign in again if it does not.
 - A connection token already issued from a revoked credential cannot open a connection.
 - While the credential check itself is failing, open connections are not closed.

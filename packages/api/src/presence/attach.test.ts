@@ -125,9 +125,9 @@ interface TestServer {
   attachment: AttachedPresence;
 }
 
-async function startTestServer(): Promise<TestServer> {
+async function startTestServer(options?: Parameters<typeof attachPresenceServer>[2]): Promise<TestServer> {
   const server = http.createServer();
-  const attachment = await attachPresenceServer(server, crowi);
+  const attachment = await attachPresenceServer(server, crowi, options);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const port = (server.address() as AddressInfo).port;
   return { server, port, attachment };
@@ -508,6 +508,25 @@ describe('attachPresenceServer (feature-presence-consistency-fixes)', () => {
         await waitUntil(() => again.closeCode !== null);
         expect(again.closeCode).toBe(WS_CLOSE_CODES.INVALID_TOKEN);
       } finally {
+        await crowi.model('User').updateOne({ _id: userId }, { $set: { authVersion: 0 } });
+        await stopTestServer(testServer);
+      }
+    });
+
+    it('closes a revoked connection that never sends a heartbeat', async () => {
+      const testServer = await startTestServer({ sweepIntervalMs: 20 });
+      try {
+        const forPage = await rawPage({});
+        const tab = open(testServer.port, forPage);
+        await joined(tab);
+        await crowi.model('User').updateOne({ _id: userId }, { $set: { authVersion: 1 } });
+        const start = Date.now();
+        jest.spyOn(Date, 'now').mockReturnValue(start + 61_000);
+        // `waitUntil` measures with the mocked clock, so poll a bounded number of times instead.
+        for (let i = 0; i < 100 && tab.closeCode === null; i += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+        expect(tab.closeCode).toBe(WS_CLOSE_CODES.INVALID_TOKEN);
+      } finally {
+        jest.restoreAllMocks();
         await crowi.model('User').updateOne({ _id: userId }, { $set: { authVersion: 0 } });
         await stopTestServer(testServer);
       }

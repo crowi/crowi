@@ -49,6 +49,8 @@ const { INVALID_TOKEN, FORBIDDEN: NO_ACCESS, SHUTDOWN, INTERNAL_ERROR: JOIN_FAIL
  * heartbeat interval. RFC-0005 §"Permission boundary".
  */
 const PERMISSION_CACHE_TTL_MS = 60_000;
+/** How often the server itself looks for connections whose cached decision has lapsed. */
+const LAPSED_SWEEP_INTERVAL_MS = 15_000;
 
 /**
  * Public surface returned from `attachPresenceServer`. The api boot
@@ -251,7 +253,7 @@ export type PresenceFeed = keyof ReturnType<typeof createFeedHandlers>;
  * Boot order: call after `setupModels`. The api's `Crowi.start`
  * invokes this right before `server.listen`, next to `attachCollabServer`.
  */
-export async function attachPresenceServer(httpServer: HttpServer, crowi: Crowi): Promise<AttachedPresence> {
+export async function attachPresenceServer(httpServer: HttpServer, crowi: Crowi, options: { sweepIntervalMs?: number } = {}): Promise<AttachedPresence> {
   const presenceTokenUtil = createPresenceTokenUtil();
   const presence: PresenceService = await getPresenceService(crowi);
   const Page = crowi.model('Page') as unknown as PresencePageModel;
@@ -633,13 +635,25 @@ export async function attachPresenceServer(httpServer: HttpServer, crowi: Crowi)
 
   debug('presence attached to http.Server (path=%s)', PRESENCE_PATH);
 
-  const recheckConnections = async (target: RecheckTarget): Promise<void> => {
-    const selected = [...connections.values()].filter(
-      (conn) => conn.open && (target === 'all' || ('pageId' in target ? conn.pageId === target.pageId : conn.userId === target.userId)),
-    );
+  const recheckWhere = async (matches: (conn: PresenceConnection) => boolean): Promise<void> => {
+    const selected = [...connections.values()].filter((conn) => conn.open && matches(conn));
     // At most 32 decisions at once, the same bound the collab registry uses.
     for (let i = 0; i < selected.length; i += 32) await Promise.all(selected.slice(i, i + 32).map((conn) => recheckOne(conn)));
   };
+
+  const recheckConnections = (target: RecheckTarget): Promise<void> =>
+    recheckWhere((conn) => target === 'all' || ('pageId' in target ? conn.pageId === target.pageId : conn.userId === target.userId));
+
+  // Heartbeats are sent by the client, and feeds keep flowing to one that sends none, so the re-check cannot depend on them.
+  let sweeping = false;
+  const sweepTimer = setInterval(() => {
+    if (sweeping) return;
+    sweeping = true;
+    void recheckWhere((conn) => Date.now() >= conn.permittedUntil).finally(() => {
+      sweeping = false;
+    });
+  }, options.sweepIntervalMs ?? LAPSED_SWEEP_INTERVAL_MS);
+  sweepTimer.unref();
 
   let didShutdown = false;
   return {
@@ -647,6 +661,7 @@ export async function attachPresenceServer(httpServer: HttpServer, crowi: Crowi)
     async shutdown() {
       if (didShutdown) return;
       didShutdown = true;
+      clearInterval(sweepTimer);
 
       // Stop reacting to viewer-list + page-updated + comment-changed
       // changes BEFORE the drain sequence starts closing sockets.
