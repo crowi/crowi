@@ -11587,6 +11587,7 @@ components:
         - bookmarks
         - attachments
         - notifications
+        - page-access:propose
         - search
         - collab
         - collab:redis

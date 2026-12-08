@@ -29,8 +29,11 @@ const debug = Debug('crowi:util:oauth-client-seed');
  * `trusted` flag lets the web authorize page skip the consent screen
  * (`hono/handlers/oauth.ts` / the `/oauth/authorize` web page). It shares
  * the same issuable-scope catalog as `crowi-cli`, minus the explicit
- * permission scopes: a trusted client skips consent for ordinary scopes,
- * and an explicit scope must never be granted without one.
+ * permission scopes, except `page-access:propose`. A trusted client skips
+ * consent for ordinary scopes, but the web authorize page always shows the
+ * consent screen when an explicit scope is requested, so
+ * `page-access:propose` only reaches the app once the user presses allow.
+ * `roles:read` / `roles:propose` stay out of reach of the app.
  *
  * An existing `crowi-cli` row whose `allowedScopes` is exactly the 14
  * scopes that predate the explicit permission scopes gets the three new
@@ -58,6 +61,8 @@ const PRE_EXPLICIT_SCOPES = [
   'profile:write',
 ] as const;
 
+const IOS_PAGE_ACCESS_PROPOSE_SCOPE = 'page-access:propose';
+
 const EXPLICIT_ISSUABLE_SCOPES = ISSUABLE_SCOPES.filter(isExplicitPermissionScope);
 
 interface OAuthClientSeedSpec {
@@ -75,7 +80,7 @@ const SEED_SPECS: readonly OAuthClientSeedSpec[] = [
     name: 'Crowi for iOS',
     redirectUris: ['crowi-ios://callback'],
     trusted: true,
-    allowedScopes: ISSUABLE_SCOPES.filter((scope) => !isExplicitPermissionScope(scope)),
+    allowedScopes: ISSUABLE_SCOPES.filter((scope) => !isExplicitPermissionScope(scope) || scope === IOS_PAGE_ACCESS_PROPOSE_SCOPE),
   },
 ];
 
@@ -114,5 +119,13 @@ export async function runOAuthClientSeed(crowi: Crowi): Promise<void> {
   );
   if (extended.modifiedCount) {
     console.log(`[crowi] Added the explicit permission scopes to OAuth client '${CROWI_CLI_CLIENT_ID}'.`);
+  }
+
+  const iosExtended = await OAuthClient.updateOne(
+    { clientId: CROWI_IOS_CLIENT_ID, firstParty: true, trusted: true, allowedScopes: { $all: [...PRE_EXPLICIT_SCOPES], $size: PRE_EXPLICIT_SCOPES.length } },
+    { $addToSet: { allowedScopes: IOS_PAGE_ACCESS_PROPOSE_SCOPE } },
+  );
+  if (iosExtended.modifiedCount) {
+    console.log(`[crowi] Added '${IOS_PAGE_ACCESS_PROPOSE_SCOPE}' to OAuth client '${CROWI_IOS_CLIENT_ID}'.`);
   }
 }

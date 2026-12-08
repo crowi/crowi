@@ -44,7 +44,7 @@ describe('runOAuthClientSeed', () => {
     expect(second?.createdAt.getTime()).toBe(first?.createdAt.getTime());
   });
 
-  it('seeds the crowi-ios public, trusted, first-party client with a custom-scheme redirect', async () => {
+  it('seeds crowi-ios with page-access:propose and no role scopes (public, trusted, custom-scheme redirect)', async () => {
     await runOAuthClientSeed(crowi);
     const client = await OAuthClient().findByClientId('crowi-ios');
     expect(client).not.toBeNull();
@@ -53,8 +53,10 @@ describe('runOAuthClientSeed', () => {
     expect(client?.firstParty).toBe(true);
     expect(client?.trusted).toBe(true);
     expect(client?.redirectUris).toEqual(['crowi-ios://callback']);
-    expect(client?.allowedScopes).toEqual(ISSUABLE_SCOPES.filter((scope) => !isExplicitPermissionScope(scope)));
+    expect(client?.allowedScopes).toEqual(ISSUABLE_SCOPES.filter((scope) => !isExplicitPermissionScope(scope) || scope === 'page-access:propose'));
+    expect(client?.allowedScopes).toContain('page-access:propose');
     expect(client?.allowedScopes).not.toContain('roles:read');
+    expect(client?.allowedScopes).not.toContain('roles:propose');
     expect(client?.allowedScopes).not.toContain('admin:read');
   });
 
@@ -131,11 +133,50 @@ describe('runOAuthClientSeed', () => {
       expect((await OAuthClient().findByClientId('crowi-cli'))?.allowedScopes).toEqual([...PRE_EXPLICIT, 'roles:read']);
     });
 
-    it('does not widen crowi-ios', async () => {
+    it('does not widen crowi-ios beyond page-access:propose', async () => {
       await runOAuthClientSeed(crowi);
       await runOAuthClientSeed(crowi);
       const ios = await OAuthClient().findByClientId('crowi-ios');
-      expect(ios?.allowedScopes).not.toEqual(expect.arrayContaining(NEW_SCOPES));
+      expect(ios?.allowedScopes).not.toContain('roles:read');
+      expect(ios?.allowedScopes).not.toContain('roles:propose');
+    });
+
+    describe('extends only an untouched crowi-ios row with page-access:propose', () => {
+      const insertIos = (allowedScopes: string[], overrides: { firstParty?: boolean; trusted?: boolean } = {}) =>
+        OAuthClient().create({
+          clientId: 'crowi-ios',
+          name: 'Crowi for iOS',
+          type: 'public',
+          secretHash: null,
+          redirectUris: ['crowi-ios://callback'],
+          allowedScopes,
+          firstParty: overrides.firstParty ?? true,
+          trusted: overrides.trusted ?? true,
+        });
+
+      it('adds the scope once to a row with exactly the 14 earlier scopes', async () => {
+        await insertIos(PRE_EXPLICIT);
+        await runOAuthClientSeed(crowi);
+        expect((await OAuthClient().findByClientId('crowi-ios'))?.allowedScopes).toEqual([...PRE_EXPLICIT, 'page-access:propose']);
+        await runOAuthClientSeed(crowi);
+        expect((await OAuthClient().findByClientId('crowi-ios'))?.allowedScopes).toEqual([...PRE_EXPLICIT, 'page-access:propose']);
+      });
+
+      it('leaves an admin-edited row and a non-first-party / non-trusted row alone', async () => {
+        await insertIos(['pages:read']);
+        await runOAuthClientSeed(crowi);
+        expect((await OAuthClient().findByClientId('crowi-ios'))?.allowedScopes).toEqual(['pages:read']);
+
+        await OAuthClient().deleteMany({ clientId: 'crowi-ios' });
+        await insertIos(PRE_EXPLICIT, { trusted: false });
+        await runOAuthClientSeed(crowi);
+        expect((await OAuthClient().findByClientId('crowi-ios'))?.allowedScopes).toEqual(PRE_EXPLICIT);
+
+        await OAuthClient().deleteMany({ clientId: 'crowi-ios' });
+        await insertIos(PRE_EXPLICIT, { firstParty: false });
+        await runOAuthClientSeed(crowi);
+        expect((await OAuthClient().findByClientId('crowi-ios'))?.allowedScopes).toEqual(PRE_EXPLICIT);
+      });
     });
   });
 });
