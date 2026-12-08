@@ -11,10 +11,11 @@ const AUDIT_PAGE_MAX = 200;
 const CURSOR_MAX_LENGTH = 512;
 
 /**
- * The administrators-only record of Role, membership, external-key and root-policy changes. It is kept
- * out of page history, activity and notifications so Role and membership information never reaches
- * ordinary users. Append-only: one row per operation, keyed by the operation id, so a resumed operation
- * converges on the row it already wrote.
+ * The administrators-only record of Role, membership, external-key and root-policy changes, of what an
+ * administrator did to a user's credentials and email address, and of an administrator cancelling a pending
+ * page creation. It is kept out of page history, activity and notifications so Role and membership
+ * information never reaches ordinary users. Append-only: one row per operation, keyed by the operation id,
+ * so a resumed operation converges on the row it already wrote.
  *
  * Like the authority models, its Model never leaves this file and no plugin can be handed it. That is a
  * visibility boundary only; the audit trail is not an input to any authorization decision.
@@ -30,6 +31,10 @@ const AUTHORIZATION_AUDIT_KINDS = [
   'external-key.unset',
   'root-policy.replace',
   'recovery.repair',
+  'user.password-reset',
+  'user.identity-unlink',
+  'user.email-change',
+  'page-creation.cancel',
 ] as const;
 
 export type AuthorizationAuditKind = (typeof AUTHORIZATION_AUDIT_KINDS)[number];

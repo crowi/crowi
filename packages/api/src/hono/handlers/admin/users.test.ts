@@ -1,4 +1,6 @@
 import type { UserDocument } from 'src/models/user';
+import * as adminActionAudit from 'src/service/admin-action-audit';
+import { collectionOf } from 'src/test/authorization-fixtures';
 import { app, crowi, Fixture } from 'src/test/setup';
 import { authHeaders } from 'src/test/test-helpers';
 import { createJwtUtil } from 'src/util/jwt';
@@ -63,6 +65,30 @@ const clearUsers = async () => {
   await User.deleteMany({ _id: { $in: [...ownedUserIds] } });
   ownedUserIds.clear();
 };
+
+// No mail sender is configured in tests, so every route that mails needs both: the readiness answer and the send.
+const mockMail = ({ configured = true } = {}) => ({
+  isConfigured: jest.spyOn(crowi.getMailer(), 'isConfigured').mockReturnValue(configured),
+  send: jest.spyOn(crowi.getMailer(), 'send').mockResolvedValue(undefined),
+});
+
+type SentMail = { to: string; htmlTemplate: string; vars: { resetUrl: string } };
+
+const mailedResetToken = (send: jest.SpyInstance, call = 0): string => {
+  const { vars } = send.mock.calls[call][0] as SentMail;
+  return new URL(vars.resetUrl, 'http://localhost').searchParams.get('token') as string;
+};
+
+const auditRowsAbout = (userId: unknown) => collectionOf('authorizationauditevents').find({ 'target.userId': userId }).toArray();
+
+const credentialsOf = async (userId: unknown) => {
+  const user = await crowi.model('User').findById(userId).select('+password');
+  return { password: user?.password ?? null, authVersion: user?.authVersion ?? 0, resetGeneration: user?.passwordResetGeneration ?? 0 };
+};
+
+const sessionStatus = async (token: string) => (await request(app).get('/api/me').set(authHeaders(token))).status;
+
+const consumeResetLink = (token: string, password: string) => request(app).post('/api/auth/reset-password').send({ token, password });
 
 const resultsByEmail = <T extends { email: string }>(results: T[]): Map<string, T> => new Map(results.map((r) => [r.email, r]));
 
@@ -296,6 +322,7 @@ describe('Routes /api/admin/users (Hono)', () => {
   describe('POST /api/admin/users/invite', () => {
     let adminToken: string;
     let userToken: string;
+    let mail: ReturnType<typeof mockMail>;
 
     beforeEach(async () => {
       await clearUsers();
@@ -315,6 +342,25 @@ describe('Routes /api/admin/users (Hono)', () => {
         admin: false,
       });
       userToken = normal.accessToken;
+      mail = mockMail();
+    });
+
+    afterEach(async () => {
+      await crowi.drainSideEffects();
+      jest.restoreAllMocks();
+    });
+
+    it('invite always sends the invitation mail', async () => {
+      // `sendEmail: false` is what an older web build sends; the field is no longer part of the request.
+      const res = await request(app)
+        .post('/api/admin/users/invite')
+        .set(authHeaders(adminToken))
+        .send({ emailList: ['always-mailed@example.com'], sendEmail: false });
+      expect(res.status).toBe(200);
+      await crowi.drainSideEffects();
+
+      expect(mail.send).toHaveBeenCalledTimes(1);
+      expect(mail.send.mock.calls[0][0]).toMatchObject({ to: 'always-mailed@example.com', htmlTemplate: 'invite' });
     });
 
     it('returns 401 without auth', async () => {
@@ -341,7 +387,7 @@ describe('Routes /api/admin/users (Hono)', () => {
       const res = await request(app)
         .post('/api/admin/users/invite')
         .set(authHeaders(adminToken))
-        .send({ emailList: ['newcomer1@example.com', 'newcomer2@example.com'], sendEmail: false });
+        .send({ emailList: ['newcomer1@example.com', 'newcomer2@example.com'] });
 
       expect(res.status).toBe(200);
       expect(res.body.results).toHaveLength(2);
@@ -395,7 +441,7 @@ describe('Routes /api/admin/users (Hono)', () => {
         const res = await request(app)
           .post('/api/admin/users/invite')
           .set(authHeaders(adminToken))
-          .send({ emailList: ['failing@example.com', 'succeeding@example.com'], sendEmail: false });
+          .send({ emailList: ['failing@example.com', 'succeeding@example.com'] });
 
         expect(res.status).toBe(200);
         const byEmail = resultsByEmail(res.body.results as Array<{ email: string; status: string }>);
@@ -411,6 +457,8 @@ describe('Routes /api/admin/users (Hono)', () => {
     let adminToken: string;
     let userToken: string;
     let target: UserDocument;
+    let adminId: string;
+    let mail: ReturnType<typeof mockMail>;
 
     beforeEach(async () => {
       await clearUsers();
@@ -422,6 +470,7 @@ describe('Routes /api/admin/users (Hono)', () => {
         admin: true,
       });
       adminToken = admin.accessToken;
+      adminId = admin.user._id.toString();
 
       const normal = await createTestUser({
         name: 'Mut Normal',
@@ -432,6 +481,11 @@ describe('Routes /api/admin/users (Hono)', () => {
       userToken = normal.accessToken;
 
       target = await createPlainUser({ name: 'Target', username: 'target', email: 'target@example.com' });
+      mail = mockMail();
+    });
+
+    afterEach(() => {
+      jest.restoreAllMocks();
     });
 
     describe('PATCH /api/admin/users/:id (AC-3: name only, email removed from this route)', () => {
@@ -543,13 +597,25 @@ describe('Routes /api/admin/users (Hono)', () => {
     });
 
     describe('POST /api/admin/users/:id/reset-password', () => {
-      it('returns the new plaintext password and updated user', async () => {
-        const res = await request(app).post(`/api/admin/users/${target._id}/reset-password`).set(authHeaders(adminToken)).send({});
+      const resetPassword = () => request(app).post(`/api/admin/users/${target._id}/reset-password`).set(authHeaders(adminToken)).send({});
+
+      it('reset-password returns no password, mails a link and appends a user.password-reset row', async () => {
+        const res = await resetPassword();
+
         expect(res.status).toBe(200);
-        expect(typeof res.body.newPassword).toBe('string');
-        expect(res.body.newPassword.length).toBeGreaterThan(0);
+        expect(Object.keys(res.body)).toEqual(['user']);
         expect(res.body.user._id).toBe(target._id.toString());
         expect(res.body.user).not.toHaveProperty('password');
+        expect(JSON.stringify(res.body)).not.toContain('token');
+
+        const rows = await auditRowsAbout(target._id);
+        expect(rows).toHaveLength(1);
+        expect(rows[0]).toMatchObject({ kind: 'user.password-reset', outcome: 'succeeded', detail: null });
+        expect(String(rows[0].actorId)).toBe(adminId);
+
+        expect(mail.send).toHaveBeenCalledTimes(1);
+        expect(mail.send.mock.calls[0][0]).toMatchObject({ to: target.email, htmlTemplate: 'adminPasswordReset' });
+        expect((mail.send.mock.calls[0][0] as SentMail).vars.resetUrl).toMatch(/\/reset-password\?token=/);
       });
 
       it('returns 404 for a non-existent id', async () => {
@@ -557,60 +623,69 @@ describe('Routes /api/admin/users (Hono)', () => {
         expect(res.status).toBe(404);
       });
 
-      it("evicts the target's existing sessions", async () => {
-        // An admin reset is the action taken *because* an account is
-        // suspected compromised, so it has to strand whoever else is
-        // holding a session — otherwise the admin hands the owner a new
-        // password while the attacker keeps their access.
+      it('the mailed link is single-use, signs the user in and evicts old sessions', async () => {
         const victimToken = createJwtUtil(crowi).generateTokens(target).accessToken;
+        expect(await sessionStatus(victimToken)).toBe(200);
 
-        const before = await request(app).get('/api/me').set(authHeaders(victimToken));
-        expect(before.status).toBe(200);
+        expect((await resetPassword()).status).toBe(200);
+        expect(await sessionStatus(victimToken)).toBe(401);
 
-        const res = await request(app).post(`/api/admin/users/${target._id}/reset-password`).set(authHeaders(adminToken)).send({});
-        expect(res.status).toBe(200);
+        const token = mailedResetToken(mail.send);
+        const consumed = await consumeResetLink(token, 'chosen-by-the-owner');
+        expect(consumed.status).toBe(200);
+        expect(await sessionStatus(consumed.body.accessToken)).toBe(200);
+        expect((await crowi.model('User').findById(target._id).select('+password'))?.isPasswordValid('chosen-by-the-owner')).toBe(true);
 
-        const after = await request(app).get('/api/me').set(authHeaders(victimToken));
-        expect(after.status).toBe(401);
+        expect((await consumeResetLink(token, 'second-attempt-pw')).status).toBe(401);
       });
 
-      it('invalidates password-reset links issued before the reset', async () => {
-        // Same hole from the mail side: a reset link already in the
-        // target's (possibly attacker-controlled) inbox must not survive
-        // an admin reset. Asserted end-to-end against the real reset routes
-        // rather than by watching the counter move — a counter assertion
-        // would still pass if the reset verifier stopped consulting it, or
-        // if the admin path bumped a field nothing checks.
-        const User = crowi.model('User');
-        const before = await User.findById(target._id);
-        const staleLink = createMailTokenUtil().signMailToken({
+      it('a second reset invalidates the first link, as does one issued before any reset', async () => {
+        const before = await crowi.model('User').findById(target._id);
+        const selfService = createMailTokenUtil().signMailToken({
           purpose: 'reset',
           userId: target._id.toString(),
           email: before.email,
           resetGeneration: before.passwordResetGeneration ?? 0,
         }).token;
 
-        // The link is live right up until the admin resets.
-        const validBefore = await request(app).get('/api/auth/reset-password').query({ token: staleLink });
-        expect(validBefore.status).toBe(200);
+        expect((await resetPassword()).status).toBe(200);
+        expect((await resetPassword()).status).toBe(200);
 
-        const res = await request(app).post(`/api/admin/users/${target._id}/reset-password`).set(authHeaders(adminToken)).send({});
-        expect(res.status).toBe(200);
+        for (const stale of [selfService, mailedResetToken(mail.send, 0)]) {
+          expect((await request(app).get('/api/auth/reset-password').query({ token: stale })).status).toBe(401);
+          expect((await consumeResetLink(stale, 'attacker-chosen-pw')).status).toBe(401);
+        }
+        expect((await consumeResetLink(mailedResetToken(mail.send, 1), 'chosen-by-the-owner')).status).toBe(200);
+      });
 
-        const validAfter = await request(app).get('/api/auth/reset-password').query({ token: staleLink });
-        expect(validAfter.status).toBe(401);
-        expect(validAfter.body.error.code).toBe('INVALID_RESET_TOKEN');
+      it('reset-password refuses inactive users, reports mail failure, and sends nothing when the audit write fails', async () => {
+        const User = crowi.model('User');
+        await target.setPassword('OriginalPassw0rd!');
+        await target.save();
+        const session = createJwtUtil(crowi).generateTokens(target).accessToken;
+        const original = await credentialsOf(target._id);
 
-        const consumed = await request(app)
-          .post('/api/auth/reset-password')
-          .set({ 'Content-Type': 'application/json' })
-          .send({ token: staleLink, password: 'attacker-chosen-pw' });
-        expect(consumed.status).toBe(401);
+        await User.updateOne({ _id: target._id }, { $set: { status: User.STATUS_SUSPENDED } });
+        const inactive = await resetPassword();
+        expect(inactive.status).toBe(409);
+        expect(inactive.body.error.code).toBe('CONFLICT');
+        expect(await credentialsOf(target._id)).toEqual(original);
+        expect(await auditRowsAbout(target._id)).toHaveLength(0);
+        await User.updateOne({ _id: target._id }, { $set: { status: User.STATUS_ACTIVE } });
 
-        // ...and the admin-issued password is what actually stands.
-        const reloaded = await User.findById(target._id).select('+password');
-        expect(reloaded?.isPasswordValid('attacker-chosen-pw')).toBe(false);
-        expect(reloaded?.isPasswordValid(res.body.newPassword)).toBe(true);
+        const auditSpy = jest.spyOn(adminActionAudit, 'appendAdminActionAudit').mockRejectedValueOnce(new Error('audit down'));
+        expect((await resetPassword()).status).toBe(500);
+        expect(auditSpy).toHaveBeenCalledTimes(1);
+        expect(await credentialsOf(target._id)).toEqual(original);
+        expect(await sessionStatus(session)).toBe(200);
+        expect(mail.send).not.toHaveBeenCalled();
+
+        mail.send.mockRejectedValueOnce(new Error('smtp refused target@example.com'));
+        const undelivered = await resetPassword();
+        expect(undelivered.status).toBe(502);
+        expect(undelivered.body.error.code).toBe('MAIL_DELIVERY_FAILED');
+        expect(JSON.stringify(undelivered.body)).not.toContain('smtp refused');
+        expect(await auditRowsAbout(target._id)).toHaveLength(1);
       });
     });
 
@@ -625,6 +700,26 @@ describe('Routes /api/admin/users (Hono)', () => {
         const other = await createPlainUser({ name: 'Other2', username: 'other2', email: 'other2@example.com' });
         const res = await request(app).put(`/api/admin/users/${target._id}/email`).set(authHeaders(adminToken)).send({ email: other.email });
         expect(res.status).toBe(409);
+      });
+
+      it('an admin email change appends a user.email-change row once', async () => {
+        const change = () => request(app).put(`/api/admin/users/${target._id}/email`).set(authHeaders(adminToken)).send({ email: 'moved@example.com' });
+
+        expect((await change()).status).toBe(200);
+        expect((await change()).status).toBe(200);
+
+        const rows = await auditRowsAbout(target._id);
+        expect(rows.map((row) => row.kind)).toEqual(['user.email-change']);
+        expect(String(rows[0].actorId)).toBe(adminId);
+        expect(JSON.stringify(rows)).not.toContain('@');
+      });
+
+      it('leaves the email unchanged when the audit write fails', async () => {
+        jest.spyOn(adminActionAudit, 'appendAdminActionAudit').mockRejectedValueOnce(new Error('audit down'));
+        const res = await request(app).put(`/api/admin/users/${target._id}/email`).set(authHeaders(adminToken)).send({ email: 'unrecorded@example.com' });
+
+        expect(res.status).toBe(500);
+        expect((await crowi.model('User').findById(target._id))?.email).toBe(target.email);
       });
 
       it('returns 404 for a non-existent id', async () => {
@@ -679,6 +774,8 @@ describe('Routes /api/admin/users (Hono)', () => {
     });
 
     describe('DELETE /api/admin/users/:id/identities/:provider (admin unlink)', () => {
+      const unlinkGoogle = () => request(app).delete(`/api/admin/users/${target._id}/identities/google`).set(authHeaders(adminToken));
+
       it('returns 401 without auth', async () => {
         const res = await request(app).delete(`/api/admin/users/${target._id}/identities/google`);
         expect(res.status).toBe(401);
@@ -705,38 +802,102 @@ describe('Routes /api/admin/users (Hono)', () => {
         expect(res.body.error.code).toBe('NOT_LINKED');
       });
 
-      it('AC-4: removes the identity of a user who already has a password, reports passwordIssued:false, and leaves the password unchanged', async () => {
+      it('unlink of a user who has a password changes no credential, mails nothing and records the unlink', async () => {
         const UserIdentity = crowi.model('UserIdentity');
         await target.setPassword('OriginalPassw0rd!');
         await target.save();
         await UserIdentity.create({ userId: target._id, provider: 'google', providerUserId: 'sub-ac4' });
+        const session = createJwtUtil(crowi).generateTokens(target).accessToken;
+        const original = await credentialsOf(target._id);
 
-        const res = await request(app).delete(`/api/admin/users/${target._id}/identities/google`).set(authHeaders(adminToken));
+        const res = await unlinkGoogle();
 
         expect(res.status).toBe(200);
-        expect(res.body.passwordIssued).toBe(false);
-        expect(res.body.newPassword).toBeUndefined();
+        expect(Object.keys(res.body).sort()).toEqual(['passwordSetup', 'user']);
+        expect(res.body.passwordSetup).toBeNull();
         expect(await UserIdentity.countDocuments({ userId: target._id, provider: 'google' })).toBe(0);
-        const reloaded = await crowi.model('User').findById(target._id).select('+password');
-        expect(reloaded?.isPasswordValid('OriginalPassw0rd!')).toBe(true);
+        expect(await credentialsOf(target._id)).toEqual(original);
+        expect(await sessionStatus(session)).toBe(200);
+        expect(mail.send).not.toHaveBeenCalled();
+        const rows = await auditRowsAbout(target._id);
+        expect(rows).toHaveLength(1);
+        expect(rows[0]).toMatchObject({ kind: 'user.identity-unlink', detail: null, target: { provider: 'google' } });
       });
 
-      it('AC-5: issues a new password for a user with none, returns it, and removes the identity', async () => {
+      it('unlink mails a reset link instead of a password and appends a user.identity-unlink row', async () => {
         const UserIdentity = crowi.model('UserIdentity');
         // `createPlainUser` (Fixture.generate) sets no password — exactly the
         // JIT-federated-only account this path exists for.
         expect((await target.populateSecrets()).isPasswordSet()).toBe(false);
         await UserIdentity.create({ userId: target._id, provider: 'google', providerUserId: 'sub-ac5' });
+        const session = createJwtUtil(crowi).generateTokens(target).accessToken;
 
-        const res = await request(app).delete(`/api/admin/users/${target._id}/identities/google`).set(authHeaders(adminToken));
+        const res = await unlinkGoogle();
 
         expect(res.status).toBe(200);
-        expect(res.body.passwordIssued).toBe(true);
-        expect(typeof res.body.newPassword).toBe('string');
-        expect(res.body.newPassword.length).toBeGreaterThan(0);
+        expect(Object.keys(res.body).sort()).toEqual(['passwordSetup', 'user']);
+        expect(res.body.passwordSetup).toBe('mailed');
         expect(await UserIdentity.countDocuments({ userId: target._id, provider: 'google' })).toBe(0);
-        const reloaded = await crowi.model('User').findById(target._id).select('+password');
-        expect(reloaded?.isPasswordValid(res.body.newPassword)).toBe(true);
+        expect((await credentialsOf(target._id)).password).toBeNull();
+        expect(await sessionStatus(session)).toBe(401);
+        expect(mail.send).toHaveBeenCalledTimes(1);
+        expect(mail.send.mock.calls[0][0]).toMatchObject({ to: target.email, htmlTemplate: 'adminPasswordReset' });
+        const rows = await auditRowsAbout(target._id);
+        expect(rows).toHaveLength(1);
+        expect(rows[0]).toMatchObject({ kind: 'user.identity-unlink', detail: 'password-reset', target: { provider: 'google' } });
+        expect(String(rows[0].actorId)).toBe(adminId);
+
+        expect((await consumeResetLink(mailedResetToken(mail.send), 'chosen-by-the-owner')).status).toBe(200);
+      });
+
+      it('reports a failed mail, skips the reset for a suspended user, and removes nothing when the audit write fails', async () => {
+        const User = crowi.model('User');
+        const UserIdentity = crowi.model('UserIdentity');
+        const link = () => UserIdentity.create({ userId: target._id, provider: 'google', providerUserId: 'sub-unlink-failures' });
+        const linked = () => UserIdentity.countDocuments({ userId: target._id, provider: 'google' });
+        await link();
+
+        jest.spyOn(adminActionAudit, 'appendAdminActionAudit').mockRejectedValueOnce(new Error('audit down'));
+        expect((await unlinkGoogle()).status).toBe(500);
+        expect(await linked()).toBe(1);
+        expect(mail.send).not.toHaveBeenCalled();
+
+        mail.send.mockRejectedValueOnce(new Error('smtp down'));
+        const undelivered = await unlinkGoogle();
+        expect(undelivered.status).toBe(200);
+        expect(undelivered.body.passwordSetup).toBe('mail-failed');
+        expect(await linked()).toBe(0);
+
+        await link();
+        await User.updateOne({ _id: target._id }, { $set: { status: User.STATUS_SUSPENDED } });
+        mail.send.mockClear();
+        mail.isConfigured.mockReturnValue(false);
+        const suspended = await unlinkGoogle();
+        expect(suspended.status).toBe(200);
+        expect(suspended.body.passwordSetup).toBeNull();
+        expect(mail.send).not.toHaveBeenCalled();
+      });
+
+      it('unlink of a passwordless user is refused without mail; existing refusals append no row', async () => {
+        const UserIdentity = crowi.model('UserIdentity');
+        mail.isConfigured.mockReturnValue(false);
+
+        const notLinked = await unlinkGoogle();
+        expect(notLinked.status).toBe(404);
+
+        await UserIdentity.create({ userId: target._id, provider: 'google', providerUserId: 'sub-no-mail' });
+        const original = await credentialsOf(target._id);
+        const refused = await unlinkGoogle();
+        expect(refused.status).toBe(409);
+        expect(refused.body.error.code).toBe('MAIL_NOT_CONFIGURED');
+        expect(await UserIdentity.countDocuments({ userId: target._id, provider: 'google' })).toBe(1);
+        expect(await credentialsOf(target._id)).toEqual(original);
+        expect(await auditRowsAbout(target._id)).toHaveLength(0);
+
+        await target.setPassword('OriginalPassw0rd!');
+        await target.save();
+        expect((await unlinkGoogle()).status).toBe(200);
+        expect(await UserIdentity.countDocuments({ userId: target._id, provider: 'google' })).toBe(0);
       });
 
       it('AC-6: refuses to unlink the operating admin themself with 409 CANNOT_UNLINK_SELF, changing nothing (identity AND password unchanged)', async () => {
@@ -754,6 +915,7 @@ describe('Routes /api/admin/users (Hono)', () => {
         expect(await UserIdentity.countDocuments({ userId: admin._id, provider: 'google' })).toBe(1);
         const reloaded = await crowi.model('User').findById(admin._id).select('+password');
         expect(reloaded?.isPasswordValid('AdminOwnPassw0rd!')).toBe(true);
+        expect(await auditRowsAbout(admin._id)).toHaveLength(0);
       });
 
       it('AC-7: refuses when password auth is disabled instance-wide with 409 PASSWORD_AUTH_DISABLED, changing nothing (no identity removed, no password issued)', async () => {
@@ -772,32 +934,10 @@ describe('Routes /api/admin/users (Hono)', () => {
           expect(await UserIdentity.countDocuments({ userId: target._id, provider: 'google' })).toBe(1);
           const reloaded = await crowi.model('User').findById(target._id).select('+password');
           expect(reloaded?.isPasswordSet()).toBe(false);
+          expect(await auditRowsAbout(target._id)).toHaveLength(0);
         } finally {
           await Config.updateConfig('crowi', 'auth:disablePasswordAuth', false);
           await crowi.getConfigService().load();
-        }
-      });
-
-      it('AC-5 concurrency: two concurrent unlinks of the same passwordless user never both report a newly-issued password', async () => {
-        const UserIdentity = crowi.model('UserIdentity');
-        expect((await target.populateSecrets()).isPasswordSet()).toBe(false);
-        await UserIdentity.create({ userId: target._id, provider: 'google', providerUserId: 'sub-ac5-race' });
-
-        const [resA, resB] = await Promise.all([
-          request(app).delete(`/api/admin/users/${target._id}/identities/google`).set(authHeaders(adminToken)),
-          request(app).delete(`/api/admin/users/${target._id}/identities/google`).set(authHeaders(adminToken)),
-        ]);
-
-        // Either request may lose the NOT_LINKED race once the other has
-        // already removed the identity (both are correct outcomes); what
-        // must never happen is two DIFFERENT `newPassword`s both claiming to
-        // be what got stored — `User.issuePasswordIfUnset`'s atomic
-        // `findOneAndUpdate` filter is what rules that out.
-        const issuedPasswords = [resA, resB].filter((r) => r.body.passwordIssued === true).map((r) => r.body.newPassword);
-        expect(issuedPasswords.length).toBeLessThanOrEqual(1);
-        if (issuedPasswords.length === 1) {
-          const reloaded = await crowi.model('User').findById(target._id).select('+password');
-          expect(reloaded?.isPasswordValid(issuedPasswords[0])).toBe(true);
         }
       });
     });
@@ -823,11 +963,11 @@ describe('Routes /api/admin/users (Hono)', () => {
       // No mail sender is registered in tests, so getMailer().send() would
       // throw "Mail sender not registered". Spy on it so each test controls
       // whether the (single, memoized) mailer resolves or rejects.
-      sendSpy = jest.spyOn(crowi.getMailer(), 'send').mockResolvedValue(undefined);
+      sendSpy = mockMail().send;
     });
 
     afterEach(() => {
-      sendSpy.mockRestore();
+      jest.restoreAllMocks();
     });
 
     it('returns 401 without auth', async () => {
@@ -878,6 +1018,38 @@ describe('Routes /api/admin/users (Hono)', () => {
       sendSpy.mockRejectedValueOnce(new Error('smtp down'));
       const res = await request(app).post(`/api/admin/users/${invited._id}/resend-invite`).set(authHeaders(adminToken));
       expect(res.status).toBe(500);
+    });
+  });
+
+  describe('without a configured mail sender', () => {
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it('reset, invite and resend are refused without mail and change nothing', async () => {
+      await clearUsers();
+      const User = crowi.model('User');
+      const { accessToken } = await createTestUser({ name: 'NM Admin', username: 'nmadmin', email: 'nm-admin@example.com', admin: true });
+      const active = await createPlainUser({ name: 'NM Active', username: 'nmactive', email: 'nm-active@example.com' });
+      const invited = await createPlainUser({ name: 'NM Invited', username: 'nminvited', email: 'nm-invited@example.com' });
+      await User.updateOne({ _id: invited._id }, { $set: { status: User.STATUS_INVITED } });
+      const mail = mockMail({ configured: false });
+      const original = await credentialsOf(active._id);
+
+      const responses = [
+        await request(app).post(`/api/admin/users/${active._id}/reset-password`).set(authHeaders(accessToken)).send({}),
+        await request(app)
+          .post('/api/admin/users/invite')
+          .set(authHeaders(accessToken))
+          .send({ emailList: ['nm-newcomer@example.com'] }),
+        await request(app).post(`/api/admin/users/${invited._id}/resend-invite`).set(authHeaders(accessToken)),
+      ];
+
+      expect(responses.map((res) => [res.status, res.body.error?.code])).toEqual(Array(3).fill([409, 'MAIL_NOT_CONFIGURED']));
+      expect(await User.countDocuments({ email: 'nm-newcomer@example.com' })).toBe(0);
+      expect(await credentialsOf(active._id)).toEqual(original);
+      expect(await auditRowsAbout(active._id)).toHaveLength(0);
+      expect(mail.send).not.toHaveBeenCalled();
     });
   });
 

@@ -21,6 +21,7 @@ import { AuthorizationModelValidationError, SnapshotIntegrityError } from 'src/m
 import { type CanonicalPageAccessBinding, objectIdHex } from 'src/models/page-access-canonical';
 import { readCurrentPolicyGrants } from 'src/models/page-access-grant';
 import { readPolicyByScope } from 'src/models/page-access-policy';
+import { appendAdminActionAudit } from 'src/service/admin-action-audit';
 import { readPrincipalNames, readUserNames } from 'src/service/page-access/active-roles';
 import { createAdminAuthorizationDispatcher, runRootPolicyEdit } from 'src/service/page-access/admin-operations';
 import { runAdminAuthorizationSweep } from 'src/service/page-access/admin-sweep';
@@ -183,6 +184,10 @@ export const registerAdminAccessRoutes = <E extends OpenAPIHono<CrowiHonoBinding
         const outcome = await cancelHierarchyCreation(crowi, { pageId: new Types.ObjectId(pageId), requester: { kind: 'admin' } });
         switch (outcome.kind) {
           case 'cancelled':
+            // A replay was cancelled earlier (possibly by its author), not by this request.
+            if (!outcome.replay) {
+              await appendAdminActionAudit(crowi, { actorId: c.get('user')._id, kind: 'page-creation.cancel', target: { pageId: outcome.pageId } });
+            }
             return reply(c, creationCancelledBody(outcome.pageId), 200);
           case 'published':
           case 'indeterminate':
