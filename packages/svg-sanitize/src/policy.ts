@@ -7,12 +7,9 @@
 export interface SanitizeSvgPolicy {
   /**
    * When `true`, `href` / `xlink:href` values pointing at an `https:`
-   * URL are preserved (PlantUML's existing "preserves href to a safe
-   * URL" behaviour, consumed starting Phase 3). When `false`, every
-   * `href` / `xlink:href` is stripped unless it is a local fragment
-   * reference (`#id`) — Mermaid's strict policy (spec §1 layer 1 already
-   * disables Mermaid's own click callbacks, so no link should survive
-   * either).
+   * URL are preserved. When `false`, every `href` / `xlink:href` is
+   * stripped unless it is a local fragment reference (`#id`) — the policy
+   * both first-party diagram renderers use.
    *
    * Regardless of this flag, `javascript:`, `data:`, and
    * protocol-relative (`//host/...`) URLs are ALWAYS stripped — no
