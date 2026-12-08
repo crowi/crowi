@@ -9,6 +9,8 @@ invitations. Like storage and search, mail delivery goes through a
 (`mail.driver`), with the driver implementation provided by a
 `@crowi/plugin-mail-*` plugin.
 
+**Invitations and administrator-initiated password resets cannot be used until mail is configured.**
+
 The settings live in two places. **The sender address (`from`) is the
 only core setting**, edited from the mail settings screen in the admin UI
 (`/admin/mail`). **Each driver's connection details and credentials (SMTP

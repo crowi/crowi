@@ -22,7 +22,7 @@ If you forget your password, the login screen can email you a reset link. A rese
 
 Resetting your password through the emailed link signs out your other login sessions and also **revokes every authorized app and every personal access token**. If you suspect your account was taken over, a reset locks out connected apps as well. An access token already issued to an app still works until it expires (one hour by default).
 
-When an administrator resets your password from the admin panel, every session is signed out and any outstanding reset link is invalidated, but authorized apps and personal access tokens are not revoked.
+When an administrator resets your password from the admin panel, a reset link is mailed to your address. Every session is signed out and earlier reset links stop working at that point. Authorized apps and personal access tokens are revoked when you use the link to set a new password.
 
 ## Personal access tokens
 
@@ -72,7 +72,7 @@ If you leave the flow part-way it expires within a few minutes; start again from
 
 To unlink, you must be able to sign in with a password. Unlinking is refused when you have no password set, or when password sign-in is disabled for the whole instance. Only the presence of a password counts: having another provider linked does not qualify.
 
-If you cannot unlink because you have no password, ask an administrator. For an account with no password, an administrator can issue one and then unlink.
+If you cannot unlink because you have no password, ask an administrator. An administrator can also unlink an account that has no password; a link to set one is then mailed to your address.
 
 ## Related pages
 
