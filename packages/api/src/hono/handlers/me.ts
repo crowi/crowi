@@ -176,6 +176,10 @@ export const registerMeRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: 
   // no scope guard here.
   applyScope(app, getProfileRoute, 'profile:read');
   applyScope(app, recentlyViewedPagesRoute, 'profile:read');
+  // It returns page rows, so it needs pages:read as well.
+  applyScope(app, recentlyViewedPagesRoute, 'pages:read');
+  // The same Role memberships `/access/me` serves, so it asks for the same scope.
+  applyScope(app, myRolesRoute, 'pages:read');
   applyScope(app, updateProfileRoute, 'profile:write');
   applyScope(app, updateThemeRoute, 'profile:write');
   applyScope(app, uploadPictureRoute, 'profile:write');

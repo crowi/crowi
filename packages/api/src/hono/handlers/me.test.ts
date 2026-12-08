@@ -386,6 +386,21 @@ describe('Routes /api/me (Hono)', () => {
       expect(res.body).toEqual({ pages: [] });
     });
 
+    it('recently viewed pages need profile:read and pages:read', async () => {
+      const user = await User().findOne({ email: EMAIL });
+      const get = (...scopes: ('profile:read' | 'pages:read' | 'read')[]) => {
+        const token = createJwtUtil(crowi).signOauthAccessToken({ user: user as UserDocument, scopes, clientId: 'crowi-cli' });
+        return request(app).get('/api/me/recently-viewed-pages').set('Authorization', `Bearer ${token}`);
+      };
+
+      for (const refused of [await get('profile:read'), await get('pages:read')]) {
+        expect(refused.status).toBe(403);
+        expect(refused.body.error.code).toBe('INSUFFICIENT_SCOPE');
+      }
+      expect((await get('profile:read', 'pages:read')).status).toBe(200);
+      expect((await get('read')).status).toBe(200);
+    });
+
     // AC-4/D-2 — the final (ordered, capped-at-5) page set is enriched in
     // ONE batched call, and each page carries its own real likerCount/isLiked.
     it('AC-4: batch-enriches the final recently-viewed set with real likerCount/isLiked, in one call', async () => {

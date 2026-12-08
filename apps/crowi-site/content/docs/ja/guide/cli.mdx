@@ -93,7 +93,7 @@ crowi access me --limit 20
 crowi access me --after <next>
 ```
 
-`access me` はスコープ `pages:read` (既定のログインに含まれます) だけで読めます。三つの level (`binding level` / `account level` / `effective level`) の意味は、上の「そのページで何ができるかを確かめる」と同じです。表示は policy の起点のページだけで、継承する全ページの一覧ではありません。`crowi me roles` は特別なスコープなしで読めます。
+`access me` はスコープ `pages:read` (既定のログインに含まれます) だけで読めます。三つの level (`binding level` / `account level` / `effective level`) の意味は、上の「そのページで何ができるかを確かめる」と同じです。表示は policy の起点のページだけで、継承する全ページの一覧ではありません。`crowi me roles` も `pages:read` で読めます。
 
 `--scope` はリクエスト送信前に **サーバの発行可能カタログと照合** されるため、
 タイプミスや、そもそも発行できない管理者向けスコープは即座に弾かれます。

@@ -285,8 +285,8 @@ describe('Routes /api/oauth (Hono)', () => {
       const { code, verifier } = await authorizeOk('profile:read');
       const tokenRes = await token({ grant_type: 'authorization_code', code, code_verifier: verifier, redirect_uri: REDIRECT, client_id: 'crowi-cli' });
       const accessToken = tokenRes.body.access_token;
-      // /me/recently-viewed-pages requires profile:read; the OAuth token holds it.
-      const apiRes = await request(app).get('/api/me/recently-viewed-pages').set('Authorization', `Bearer ${accessToken}`);
+      // /me requires profile:read; the OAuth token holds it.
+      const apiRes = await request(app).get('/api/me').set('Authorization', `Bearer ${accessToken}`);
       expect(apiRes.status).toBe(200);
       // A token lacking the scope is rejected with 403 INSUFFICIENT_SCOPE.
       const denied = await authorizeOk('pages:read');
@@ -297,7 +297,7 @@ describe('Routes /api/oauth (Hono)', () => {
         redirect_uri: REDIRECT,
         client_id: 'crowi-cli',
       });
-      const deniedApi = await request(app).get('/api/me/recently-viewed-pages').set('Authorization', `Bearer ${deniedTokenRes.body.access_token}`);
+      const deniedApi = await request(app).get('/api/me').set('Authorization', `Bearer ${deniedTokenRes.body.access_token}`);
       expect(deniedApi.status).toBe(403);
     });
 
@@ -607,13 +607,13 @@ describe('Routes /api/oauth (Hono)', () => {
       const { token: plain, tokenHash } = PAT().generateToken();
       await PAT().create({ tokenHash, userId: user._id, name: 'cli', scopes: ['profile:read'] });
       // PAT authenticates first.
-      const before = await request(app).get('/api/me/recently-viewed-pages').set('Authorization', `Bearer ${plain}`);
+      const before = await request(app).get('/api/me').set('Authorization', `Bearer ${plain}`);
       expect(before.status).toBe(200);
 
       const revoke = await request(app).post('/api/oauth/revoke').send({ token: plain });
       expect(revoke.status).toBe(200);
 
-      const after = await request(app).get('/api/me/recently-viewed-pages').set('Authorization', `Bearer ${plain}`);
+      const after = await request(app).get('/api/me').set('Authorization', `Bearer ${plain}`);
       expect(after.status).toBe(401);
     });
 
@@ -957,7 +957,7 @@ describe('Routes /api/oauth (Hono)', () => {
       expect(issued.body.scope).toBe('profile:read');
 
       // The issued access token reaches a profile:read-scoped API.
-      const api = await request(app).get('/api/me/recently-viewed-pages').set('Authorization', `Bearer ${issued.body.access_token}`);
+      const api = await request(app).get('/api/me').set('Authorization', `Bearer ${issued.body.access_token}`);
       expect(api.status).toBe(200);
 
       // Single-use: a second exchange of the same (now consumed) device_code fails.

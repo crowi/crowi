@@ -385,6 +385,27 @@ describe('Routes /api/auth (Hono)', () => {
       });
     });
 
+    it('omits email without profile:read and keeps the credential', async () => {
+      const user = await User().findOne({ email: ME_EMAIL });
+      const me = async (...scopes: ('pages:read' | 'profile:read' | 'read')[]) => {
+        const token = createJwtUtil(crowi).signOauthAccessToken({ user: user as never, scopes, clientId: 'crowi-cli' });
+        const res = await request(app).get('/api/auth/me').set('Authorization', `Bearer ${token}`);
+        expect(res.status).toBe(200);
+        return res.body;
+      };
+
+      for (const body of [await me('pages:read'), await me()]) {
+        expect(body.user).not.toHaveProperty('email');
+        expect(body.user).toMatchObject({ id: String(user!._id), username: user!.username });
+        expect(body.credential.kind).toBe('oauth');
+      }
+      expect((await me('pages:read')).credential.scopes).toEqual(['pages:read']);
+      expect((await me('profile:read')).user.email).toBe(ME_EMAIL);
+      expect((await me('read')).user.email).toBe(ME_EMAIL);
+      const web = await request(app).get('/api/auth/me').set('Authorization', `Bearer ${accessToken}`);
+      expect(web.body.user.email).toBe(ME_EMAIL);
+    });
+
     it('reports the credential this request used: kind and its exact granted scopes, sorted, never stored profile values', async () => {
       const res = await request(app).get('/api/auth/me').set('Authorization', `Bearer ${accessToken}`);
       expect(res.body.credential.kind).toBe('web');
