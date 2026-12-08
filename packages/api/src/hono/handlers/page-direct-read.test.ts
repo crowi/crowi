@@ -101,7 +101,7 @@ describe('GET /pages answers a live Page the caller may not read with 403, and k
     });
   });
 
-  it('refuses a create at the occupied path with the existing conflict answer, telling no more than the 403 does', async () => {
+  it('refuses a create at the occupied path with the R-1 draft answer, telling no more than the 403 does', async () => {
     await anchored(`${PREFIX}salary/`);
     await asModel(async () => {
       const created = await request(app)
@@ -113,7 +113,10 @@ describe('GET /pages answers a live Page the caller may not read with 403, and k
         .post('/api/pages/drafts')
         .set(authHeaders(stranger.accessToken))
         .send({ path: `${PREFIX}salary/` });
-      expect({ status: draft.status, error: draft.body.error }).toEqual({ status: 400, error: 'path_taken' });
+      expect({ status: draft.status, body: draft.body }).toEqual({
+        status: 400,
+        body: { error: 'invalid_path', message: 'Page is not granted for the user' },
+      });
     });
   });
 });

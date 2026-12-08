@@ -80,7 +80,7 @@ describe('page-visibility', () => {
         });
       });
 
-      describe('routes every authenticated point read through the read adapter and keeps the draft helper for the internal no-user branch only', () => {
+      describe('routes every authenticated point read through the read adapter and answers a read without a viewer as not found', () => {
         it('D-8 の古いsource gate更新とshared draft rule維持', () => {
           const pageSource = stripComments(read('models/page.ts'));
           for (const name of ['findPageByIdAndGrantedUser', 'findPageByIdForReentry', 'findPage']) {
@@ -97,8 +97,11 @@ describe('page-visibility', () => {
             delegates: true,
             legacy: false,
           });
-          // The no-user branches of the by-id statics still collapse drafts through the shared helper.
-          expect(pageSource).toContain('isDraftStatusHiddenFrom(page.status');
+          // Without a viewer, every point-read static refuses before it reads anything.
+          for (const name of ['findPageByIdAndGrantedUser', 'findPageByIdForReentry', 'findPageByIdForSharedLinkAccess', 'findPage']) {
+            const body = sliceBetween(pageSource, new RegExp(`pageSchema\\.statics\\.${name} = async function`), /pageSchema\.statics\.\w+ = /);
+            expect({ name, refuses: /\{\s*if \(!userData\) throw pageNotFoundError\(\);/.test(body) }).toEqual({ name, refuses: true });
+          }
 
           const revisionOwner = sliceBetween(stripComments(read('util/ts-rest-helpers.ts')), /export const resolveGrantedRevisionOwner/, /$^/);
           expect(revisionOwner).toContain('authorizePageRead(crowi, page');

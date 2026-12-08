@@ -1,6 +1,6 @@
 import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
-import { CutoverError, readActivationAndCutover } from 'src/models/authorization-activation-state';
+import { CutoverError, ensureActivationRow, hasActivationRow, readActivationAndCutover } from 'src/models/authorization-activation-state';
 import { isObjectId } from 'src/models/authorization-model-support';
 import { type CanonicalBindingDigest, objectIdHex as hex, type LowercaseObjectIdHex } from 'src/models/page-access-canonical';
 import {
@@ -34,6 +34,7 @@ import {
   reconcileLegacyAccess,
   verifiedHeadDigest,
 } from './cutover-reconcile';
+import { assertActivationRowCoversPolicyData } from './cutover-state';
 import {
   computeActionableManagers,
   createSnapshot,
@@ -268,15 +269,21 @@ async function validateConfirmations(crowi: Crowi, input: readonly BackfillConfi
 
 /**
  * B: migrate every covered Page (live Pages in path order, then the trash and the stubs) and every actor, then
- * reconcile. Refuses before its first write when the cutover is model, the model-authority arm is on, or a confirmation
- * entry does not match.
+ * reconcile. Without an activation row it refuses, writing nothing, when policy data exists, and otherwise creates the
+ * all-off row first, so a migrated database always has one. A cutover at model only reconciles. An enabled
+ * model-authority arm, or a confirmation entry that does not match, is refused before any other write.
  */
 export async function runLegacyAccessBackfill(crowi: Crowi, confirmations: readonly BackfillConfirmation[] = []): Promise<CutoverReconciliation> {
+  // Only when there is no row: ensuring one next to a corrupt row would add to the corruption.
+  if (!(await hasActivationRow(crowi))) {
+    await assertActivationRowCoversPolicyData(crowi);
+    await ensureActivationRow(crowi);
+  }
   const activation = await readActivationAndCutover(crowi);
   if (activation.cutover.mode === 'model') return reconcileLegacyAccess(crowi);
   if (activation.arms['model-authority']) throw new CutoverError('backfill-arm-enabled');
 
-  // Confirmations are checked before anything is written, the bootstrap included. A confirmation names a Page whose
+  // Confirmations are checked before anything else is written, the bootstrap included. A confirmation names a Page whose
   // migrated bindings hold no active manager, which a PUBLIC Page (granting `everyone`) never is, so the digests it can
   // match do not depend on which `everyone` Role exists yet.
   const knownEveryone = await readEveryoneHex(crowi);

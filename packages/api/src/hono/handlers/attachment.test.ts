@@ -892,7 +892,7 @@ describe('Routes /api attachments (Hono)', () => {
       }
     });
 
-    describe('returns 404 (not the placeholder) when the caller lacks grant on the page', () => {
+    describe('serves the placeholder when the caller lacks grant on the page', () => {
       it('P-1 のmetadata / usage / raw・original・download streamの認可と応答維持', async () => {
         const page = await createPageViaApi(accessToken, `${PATH_PREFIX}grant-fail`, '# secret', 4 /* GRANT_OWNER */);
         const upload = await request(app)
@@ -902,9 +902,10 @@ describe('Routes /api attachments (Hono)', () => {
         expect(upload.status).toBe(200);
         const id = upload.body.attachment._id;
 
-        const res = await request(app).get(`/api/attachments/${id}`).set(authHeaders(otherAccessToken));
-        expect(res.status).toBe(404);
-        expect(res.body.error.code).toBe('ATTACHMENT_NOT_FOUND');
+        const res = await request(app).get(`/api/attachments/${id}`).set(authHeaders(otherAccessToken)).buffer(true).parse(bufferParser);
+        expect(res.status).toBe(200);
+        expect(res.headers['content-type']).toBe('image/png');
+        expect((res.body as Buffer).equals(fileNotFoundImage)).toBe(true);
       });
     });
 
@@ -1134,7 +1135,7 @@ describe('Routes /api attachments (Hono)', () => {
       expect(received.equals(fileNotFoundImage)).toBe(true);
     });
 
-    describe('returns 404 (not the placeholder) when the caller lacks grant on the page', () => {
+    describe('serves the placeholder when the caller lacks grant on the page', () => {
       it('P-1 のmetadata / usage / raw・original・download streamの認可と応答維持', async () => {
         const page = await createPageViaApi(accessToken, `${PATH_PREFIX}original-grant-fail`, '# secret', 4 /* GRANT_OWNER */);
         const upload = await request(app)
@@ -1144,9 +1145,10 @@ describe('Routes /api attachments (Hono)', () => {
         expect(upload.status).toBe(200);
         const id = upload.body.attachment._id;
 
-        const res = await request(app).get(`/api/attachments/${id}/original`).set(authHeaders(otherAccessToken));
-        expect(res.status).toBe(404);
-        expect(res.body.error.code).toBe('ATTACHMENT_NOT_FOUND');
+        const res = await request(app).get(`/api/attachments/${id}/original`).set(authHeaders(otherAccessToken)).buffer(true).parse(bufferParser);
+        expect(res.status).toBe(200);
+        expect(res.headers['content-type']).toBe('image/png');
+        expect((res.body as Buffer).equals(fileNotFoundImage)).toBe(true);
       });
     });
 

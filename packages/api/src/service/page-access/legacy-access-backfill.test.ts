@@ -1,4 +1,5 @@
 import mongoose, { Types } from 'mongoose';
+import { ensureActivationRow, readActivationAndCutover } from 'src/models/authorization-activation-state';
 import * as grantModule from 'src/models/page-access-grant';
 import { readCurrentPolicy, readPolicyByScope } from 'src/models/page-access-policy';
 import { readUserAuthorizationState } from 'src/models/user-authorization-state';
@@ -76,6 +77,66 @@ describe('legacy access backfill', () => {
     jest.restoreAllMocks();
     setRequestAuthorityForTests(crowi, null);
     await resetWorld();
+  });
+
+  describe('the activation row', () => {
+    const stored = (name: Parameters<typeof collectionOf>[0]) => collectionOf(name).find({}).sort({ _id: 1 }).toArray();
+    const snapshot = async () => ({
+      pages: await stored('pages'),
+      policies: await stored('pageaccesspolicies'),
+      actors: await stored('userauthorizationstates'),
+      claims: await stored('pagelinkclaims'),
+      activation: await stored('authorizationactivationstates'),
+    });
+
+    it('refuses before any write when the activation row is missing and policy data exists', async () => {
+      const { publishPolicy, binding, pageUnder } = await import('src/test/authorization-fixtures');
+      const creator = await makeUser(crowi);
+      const member = await makeUser(crowi);
+
+      // (a) a restricted Page with its own policy: its legacy ACL is the public default of a model-born Page.
+      const ownId = newId();
+      const own = await publishPolicy(crowi, [binding('user', creator._id, 'manage')], { kind: 'page', anchorPageId: ownId });
+      await pageUnder(own, { _id: ownId, path: nextPath('own'), creator: creator._id });
+
+      // (b) a public child created under a restricted ancestor, naming the ancestor's policy.
+      const base = nextPath('ancestor');
+      const ancestorId = newId();
+      const ancestor = await publishPolicy(crowi, [binding('user', creator._id, 'manage')], { kind: 'page', anchorPageId: ancestorId });
+      await pageUnder(ancestor, { _id: ancestorId, path: base, grant: 4, creator: creator._id, grantedUsers: [creator._id] });
+      await pageUnder(ancestor, { path: `${base}/child`, creator: creator._id });
+
+      // (c) a link claim no legacy ACL gives.
+      await claimPageFor(crowi, member._id, ownId);
+
+      const before = await snapshot();
+      expect(before.activation).toEqual([]);
+      await expect(runLegacyAccessBackfill(crowi)).rejects.toMatchObject({
+        code: 'cutover-state-corrupt',
+        detail: { reason: 'activation-row-missing' },
+      });
+      expect(await snapshot()).toEqual(before);
+    });
+
+    it('creates an all-off row on a legacy database and still converges a changed grant', async () => {
+      const owner = await makeUser(crowi);
+      const pageId = await insert({ grant: 4, creator: owner._id, grantedUsers: [owner._id] });
+      expect(await stored('authorizationactivationstates')).toEqual([]);
+
+      expect(isReconciliationClean(await runLegacyAccessBackfill(crowi))).toBe(true);
+      expect(await stored('authorizationactivationstates')).toHaveLength(1);
+      const activation = await readActivationAndCutover(crowi);
+      expect(Object.values(activation.arms)).toEqual([false, false, false]);
+      expect(activation.cutover).toMatchObject({ mode: 'legacy', version: 0 });
+
+      const policyId = (await rowOf(pageId)).effectiveAccessPolicyId as Types.ObjectId;
+      const head = (await readCurrentPolicy(crowi, policyId))?.headRevision;
+      const other = await makeUser(crowi);
+      await pages().updateOne({ _id: pageId }, { $set: { grantedUsers: [owner._id, other._id] } });
+      expect(isReconciliationClean(await runLegacyAccessBackfill(crowi))).toBe(true);
+      expect((await readCurrentPolicy(crowi, policyId))?.headRevision).not.toBe(head);
+      expect((await bindingsOf(pageId))?.map((b) => b[1]).sort()).toEqual([hexOf(owner._id), hexOf(other._id)].sort());
+    });
   });
 
   // Case: AC-3 — the meaning of every legacy grant.
@@ -223,6 +284,7 @@ describe('legacy access backfill', () => {
     it('reuses a page-scope policy row the Page already has even with its pointer null, and keeps a root an administrator changed', async () => {
       const owner = await makeUser(crowi);
       const pageId = await insert({ grant: 4, creator: owner._id, grantedUsers: [owner._id] });
+      await ensureActivationRow(crowi);
       const { publishPolicy, binding } = await import('src/test/authorization-fixtures');
       const someoneElse = await makeUser(crowi);
       const existing = await publishPolicy(crowi, [binding('user', owner._id, 'read'), binding('user', someoneElse._id, 'manage')], {
@@ -298,6 +360,7 @@ describe('legacy access backfill', () => {
 
     it('keeps an equivalent policy a trashed Page already names, and gives it one of its own otherwise', async () => {
       const owner = await makeUser(crowi);
+      await ensureActivationRow(crowi);
       const { publishPolicy, binding } = await import('src/test/authorization-fixtures');
       const kept = await publishPolicy(crowi, [binding('user', owner._id, 'manage')]);
       const keeps = await insert({

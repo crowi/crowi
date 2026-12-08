@@ -12,9 +12,9 @@
  *
  *  - `addComment` authorizes `comment` on the Page through the facade and
  *    answers every refusal with the same 404 (existence-leak guard).
- *  - `deleteComment` separates grant (403 PAGE_NOT_GRANTED) from
- *    missing comment (404 COMMENT_NOT_FOUND) — the ts-rest tests
- *    asserted both branches explicitly.
+ *  - `deleteComment` answers an unreadable page like a missing one
+ *    (404 COMMENT_NOT_FOUND); 403 PAGE_NOT_GRANTED is only for a caller
+ *    who can read the page but lacks the level the removal needs.
  *  - The Comment post-save hook (commentCount / Activity emission)
  *    runs independently of this handler; we do not duplicate that
  *    work.
@@ -260,11 +260,9 @@ export const registerCommentRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(
         const error = err as Error;
         debug('Error deleting comment:', error.message);
 
-        if (error.message === 'Page not found') {
+        // An unreadable Page answers as a missing one, so the reply does not confirm that it exists.
+        if (error.message === 'Page not found' || error.message === 'Page is not granted for the user') {
           return c.json(COMMENT_NOT_FOUND_BODY, 404);
-        }
-        if (error.message === 'Page is not granted for the user') {
-          return c.json(PAGE_NOT_GRANTED_BODY, 403);
         }
 
         return c.json(invalidRequestBody(error.message || 'Failed to delete comment'), 400);

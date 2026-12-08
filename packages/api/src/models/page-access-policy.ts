@@ -120,6 +120,15 @@ export async function readPolicyByScope(crowi: Crowi, scope: PolicyScopeInput, b
   );
 }
 
+/** Whether any page-scope policy row exists, whatever it holds. The root row is created on legacy boots too, so it does not count. */
+export async function hasPageScopePolicy(crowi: Crowi): Promise<boolean> {
+  return guarded(
+    MODULE,
+    async () =>
+      (await compilePageAccessPolicy(crowi).collection.findOne({ scopeKey: { $ne: 'root' } }, { projection: { _id: 1 }, readPreference: 'primary' })) !== null,
+  );
+}
+
 /**
  * Policy heads whose principal summary intersects `principalKeys`, from the primary in `_id`
  * order with an exclusive cursor. Heads without a revision are returned too, so the caller
