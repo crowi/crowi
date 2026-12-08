@@ -1,6 +1,7 @@
 import mongoose, { Types } from 'mongoose';
 import { STATUS_DRAFT, STATUS_PUBLISHED } from 'src/models/page';
 import { PAGE_WRITE_SITE_PROFILES } from 'src/models/page-write-site-keys';
+import { claimWithKey } from 'src/test/authorization-fixtures';
 import { creationFor, pushRevisionForTest, updatePageForTest } from 'src/test/page-write-helpers';
 import { crowi, Fixture } from 'src/test/setup';
 import { publishDraftPage } from './commands/publish-draft';
@@ -549,7 +550,7 @@ describe('service/page-history/page-event-command — runPageEventCommand / chan
     test('the link-access claim ($addToSet on grantedUsers) creates no event', async () => {
       const created = await Page.createPage('/pec/ac16-link-access', 'v1', user, { creation: creationFor(user), grant: Page.GRANT_RESTRICTED });
 
-      const { granted } = await Page.findPageByIdForSharedLinkAccess(created._id, otherUser);
+      const { granted } = await claimWithKey(crowi, created._id, otherUser);
       expect(granted).toBe(true);
 
       expect(await PageHistoryEvent.countDocuments({ page: created._id })).toBe(0);

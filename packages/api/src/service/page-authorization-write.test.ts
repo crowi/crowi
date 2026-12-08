@@ -4,6 +4,7 @@ import { AuthorizationModelOperationalError } from 'src/models/authorization-mod
 import * as authorizationOperationModel from 'src/models/authorization-operation';
 import { readAuthorizationOperationPrimary } from 'src/models/authorization-operation';
 import * as pageLinkClaimModule from 'src/models/page-link-claim';
+import { ensurePageLinkShare, readPageLinkShare } from 'src/models/page-link-share';
 import { PageWriteBoundaryError } from 'src/models/page-write-site';
 import * as userAuthorizationState from 'src/models/user-authorization-state';
 import {
@@ -20,6 +21,7 @@ import {
   binding,
   failNativeCalls,
   insertRawPage,
+  linkClaim,
   makeUser,
   newDriverFailure,
   pageUnder,
@@ -189,9 +191,7 @@ describe('arm-on smoke paths', () => {
     const owner = await makeUser(crowi);
     const guest = await makeUser(crowi);
     const page = await createPage(owner, 'visibility-compat-collab-probe', { grant: 2 });
-    expect(
-      await runClaimChangeOperation(crowi, { pageId: page._id, actorId: guest._id, action: 'add' }, { ports: createRecordingPorts().ports }),
-    ).toMatchObject({
+    expect(await runClaimChangeOperation(crowi, await linkClaim(crowi, page._id, guest._id), { ports: createRecordingPorts().ports })).toMatchObject({
       kind: 'applied',
       granted: true,
     });
@@ -215,7 +215,7 @@ describe('arm-on smoke paths', () => {
     const page = await createPage(owner, 'claim-smoke', { grant: 2 });
     await enableArmsForTest('page-marker-producers');
 
-    const outcome = await runClaimChangeOperation(crowi, { pageId: page._id, actorId: claimant._id, action: 'add' }, { ports: createRecordingPorts().ports });
+    const outcome = await runClaimChangeOperation(crowi, await linkClaim(crowi, page._id, claimant._id), { ports: createRecordingPorts().ports });
     expect(outcome).toMatchObject({ kind: 'applied', granted: true });
     expect(await listedOf(page._id)).toEqual([String(owner._id), String(claimant._id)]);
     expect(await claimsOf(claimant._id)).toEqual([String(page._id)]);
@@ -570,9 +570,9 @@ describe('page-authorization-write (test plan)', () => {
       expect(
         (await runLegacyVisibilityOperation(crowi, { pageId: marked._id, actorId: owner._id, toGrant: 2 }, { ports: createRecordingPorts().ports })).kind,
       ).toBe('applied');
-      expect(
-        (await runClaimChangeOperation(crowi, { pageId: marked._id, actorId: claimant._id, action: 'add' }, { ports: createRecordingPorts().ports })).kind,
-      ).toBe('applied');
+      expect((await runClaimChangeOperation(crowi, await linkClaim(crowi, marked._id, claimant._id), { ports: createRecordingPorts().ports })).kind).toBe(
+        'applied',
+      );
       const markerWrites = grantWrites(writes).filter(
         (write) => !('accessPolicyTransition' in write.update.$set && write.update.$set.accessPolicyTransition === null),
       );
@@ -591,7 +591,7 @@ describe('page-authorization-write (test plan)', () => {
       // An unseeded Page is refused at the entry: no operation, no reservation, no ACL change.
       const unseeded = await insertRawPage({ status: 'published', grant: 2, creator: owner._id, grantedUsers: [owner._id], redirectTo: null });
       expect((await runLegacyVisibilityOperation(crowi, { pageId: unseeded, actorId: owner._id, toGrant: 4 })).kind).toBe('retry');
-      expect((await runClaimChangeOperation(crowi, { pageId: unseeded, actorId: claimant._id, action: 'add' })).kind).toBe('not-found');
+      expect((await runClaimChangeOperation(crowi, await linkClaim(crowi, unseeded, claimant._id))).kind).toBe('not-found');
       expect(await pages().findOne({ _id: unseeded })).toMatchObject({ grant: 2, grantedUsers: [owner._id] });
       expect(await operations().countDocuments({ 'intent.pageId': unseeded.toHexString() })).toBe(0);
       expect((await readPageLinkClaimSlotPrimary(crowi, { userId: claimant._id, pageId: unseeded })).reservation).toBeNull();
@@ -676,7 +676,7 @@ describe('page-authorization-write (test plan)', () => {
       const acker = await makeUser(crowi);
       const acked = await createPage(owner, 'claim-ack-loss', { grant: 2 });
       onPageSet('grantedUsers', { throwAfter: true });
-      expect(await runClaimChangeOperation(crowi, { pageId: acked._id, actorId: acker._id, action: 'add' }, { ports })).toMatchObject({
+      expect(await runClaimChangeOperation(crowi, await linkClaim(crowi, acked._id, acker._id), { ports })).toMatchObject({
         kind: 'applied',
         granted: true,
       });
@@ -690,7 +690,7 @@ describe('page-authorization-write (test plan)', () => {
         if (handle.operation.command === 'link-claim-add' && 'domainApplied' in patch) throw crash();
         return realAdvance(handle, patch);
       });
-      await expect(runClaimChangeOperation(crowi, { pageId: first._id, actorId: claimant._id, action: 'add' }, { ports })).rejects.toThrow('simulated crash');
+      await expect(runClaimChangeOperation(crowi, await linkClaim(crowi, first._id, claimant._id), { ports })).rejects.toThrow('simulated crash');
       jest.restoreAllMocks();
       expect(await listedOf(first._id)).toContain(String(claimant._id));
       expect(await claimsOf(claimant._id)).toEqual([]);
@@ -701,7 +701,7 @@ describe('page-authorization-write (test plan)', () => {
       // The promotion is interrupted after the latch: the sweep finishes the actor side without writing the Page again.
       const second = await createPage(owner, 'claim-crash-promote', { grant: 2 });
       jest.spyOn(userAuthorizationState, 'promotePageLinkClaimSlot').mockRejectedValueOnce(crash());
-      await expect(runClaimChangeOperation(crowi, { pageId: second._id, actorId: claimant._id, action: 'add' }, { ports })).rejects.toThrow('simulated crash');
+      await expect(runClaimChangeOperation(crowi, await linkClaim(crowi, second._id, claimant._id), { ports })).rejects.toThrow('simulated crash');
       jest.restoreAllMocks();
       const pending = await latestOperation('claim-change', claimant._id);
       expect(readOperationProgress(pending as never)).toMatchObject({ domainApplied: true });
@@ -712,7 +712,7 @@ describe('page-authorization-write (test plan)', () => {
       // The relation write between the actor CAS and the end is interrupted: the relations are reconciled to the actor.
       const third = await createPage(owner, 'claim-relation', { grant: 2 });
       jest.spyOn(pageLinkClaimModule, 'addPageLinkClaim').mockRejectedValueOnce(crash());
-      expect((await runClaimChangeOperation(crowi, { pageId: third._id, actorId: claimant._id, action: 'add' }, { ports })).kind).toBe('applied');
+      expect((await runClaimChangeOperation(crowi, await linkClaim(crowi, third._id, claimant._id), { ports })).kind).toBe('applied');
       jest.restoreAllMocks();
       const relations = (await pageLinkClaimModule.readPageLinkClaims(crowi, { userId: claimant._id })).map((row) => String(row.pageId));
       expect(relations).toContain(String(third._id));
@@ -720,10 +720,9 @@ describe('page-authorization-write (test plan)', () => {
       // Two Pages at once: both Page writes land, one promotion goes stale on the generation the other advanced, and both converge.
       const other = await makeUser(crowi);
       const [a, b] = [await createPage(owner, 'pair-a', { grant: 2 }), await createPage(owner, 'pair-b', { grant: 2 })];
-      const both = await Promise.all([
-        runClaimChangeOperation(crowi, { pageId: a._id, actorId: other._id, action: 'add' }, { ports }),
-        runClaimChangeOperation(crowi, { pageId: b._id, actorId: other._id, action: 'add' }, { ports }),
-      ]);
+      const firstInput = await linkClaim(crowi, a._id, other._id);
+      const secondInput = await linkClaim(crowi, b._id, other._id);
+      const both = await Promise.all([runClaimChangeOperation(crowi, firstInput, { ports }), runClaimChangeOperation(crowi, secondInput, { ports })]);
       expect(both.map((outcome) => outcome.kind)).toEqual(['applied', 'applied']);
       expect((await claimsOf(other._id)).sort()).toEqual([String(a._id), String(b._id)].sort());
       expect(await listedOf(a._id)).toContain(String(other._id));
@@ -791,7 +790,7 @@ describe('page-authorization-write (test plan)', () => {
           }
           return realPromote(c, input);
         });
-        const claim = await runClaimChangeOperation(crowi, { pageId: page._id, actorId: claimant._id, action: 'add' }, { ports });
+        const claim = await runClaimChangeOperation(crowi, await linkClaim(crowi, page._id, claimant._id), { ports });
         await visibilityDone;
         jest.restoreAllMocks();
         await sweep(ports);
@@ -897,7 +896,8 @@ describe('page-authorization-write (test plan)', () => {
           const hanging = hangingPorts();
           if (failure === 'unsaved') failInvalidationSave();
           const options = failure === 'unsaved' ? { ports: createRecordingPorts().ports } : { ports: hanging.ports, followUpWaitMs: 50 };
-          const outcome = await runClaimChangeOperation(crowi, { pageId: page._id, actorId: claimant._id, action }, options);
+          const input = action === 'add' ? await linkClaim(crowi, page._id, claimant._id) : { pageId: page._id, actorId: claimant._id, action };
+          const outcome = await runClaimChangeOperation(crowi, input, options);
           jest.restoreAllMocks();
           expect({ failure, action, kind: outcome.kind }).toEqual({ failure, action, kind: 'applied' });
           if (action === 'add') expect(outcome.kind === 'applied' && outcome.granted).toBe(true);
@@ -934,7 +934,7 @@ describe('page-authorization-write (test plan)', () => {
       jest.spyOn(userAuthorizationState, 'findUserIdsWithPageClaimPrimary').mockImplementation(async (c, pageId, options) => {
         if (!injected) {
           injected = true;
-          await runClaimChangeOperation(crowi, { pageId: page._id, actorId: early._id, action: 'add' }, { ports });
+          await runClaimChangeOperation(crowi, await linkClaim(crowi, page._id, early._id), { ports });
         }
         return realFind(c, pageId, options);
       });
@@ -953,7 +953,7 @@ describe('page-authorization-write (test plan)', () => {
       let claimUnderMarker: Awaited<ReturnType<typeof runClaimChangeOperation>> | null = null;
       jest.spyOn(visibilityCommand, 'changePageVisibility').mockImplementation(async (c, input) => {
         if (input.mode === 'marker' && !claimUnderMarker)
-          claimUnderMarker = await runClaimChangeOperation(crowi, { pageId: held._id, actorId: late._id, action: 'add' }, { ports });
+          claimUnderMarker = await runClaimChangeOperation(crowi, await linkClaim(crowi, held._id, late._id), { ports });
         return realChange(c, input);
       });
       expect((await runLegacyVisibilityOperation(crowi, { pageId: held._id, actorId: owner._id, toGrant: 4 }, { ports })).kind).toBe('applied');
@@ -968,7 +968,7 @@ describe('page-authorization-write (test plan)', () => {
       const resent = await createPage(owner, 'resent', { grant: 2 });
       // Every Page write of the claim's three attempts fails before it lands: the claim stays reserved and unlatched.
       onPageSet('grantedUsers', { throwBefore: true, times: 3 });
-      expect((await runClaimChangeOperation(crowi, { pageId: resent._id, actorId: stalled._id, action: 'add' }, { ports })).kind).toBe('not-found');
+      expect((await runClaimChangeOperation(crowi, await linkClaim(crowi, resent._id, stalled._id), { ports })).kind).toBe('not-found');
       jest.restoreAllMocks();
       expect((await readPageLinkClaimSlotPrimary(crowi, { userId: stalled._id, pageId: resent._id })).reservation).not.toBeNull();
       const generationBefore = (await evidenceOf(resent._id)).accessGeneration;
@@ -1019,7 +1019,7 @@ describe('page-authorization-write (test plan)', () => {
       const page = await createPage(owner, 'reservation-crash', { grant: 2 });
       // Every Page write of the claim's three attempts fails before it lands: the claim stays reserved and unlatched.
       onPageSet('grantedUsers', { throwBefore: true, times: 3 });
-      expect((await runClaimChangeOperation(crowi, { pageId: page._id, actorId: resumed._id, action: 'add' }, { ports })).kind).toBe('not-found');
+      expect((await runClaimChangeOperation(crowi, await linkClaim(crowi, page._id, resumed._id), { ports })).kind).toBe('not-found');
       jest.restoreAllMocks();
       await sweep(ports);
       expect(await claimsOf(resumed._id)).toEqual([String(page._id)]);
@@ -1030,7 +1030,7 @@ describe('page-authorization-write (test plan)', () => {
       const bystander = new Types.ObjectId();
       const raced = await createPage(owner, 'array-race', { grant: 2 });
       onPageSet('grantedUsers', { before: () => pages().updateOne({ _id: raced._id }, { $push: { grantedUsers: bystander } } as never) });
-      expect((await runClaimChangeOperation(crowi, { pageId: raced._id, actorId: racer._id, action: 'add' }, { ports })).kind).toBe('applied');
+      expect((await runClaimChangeOperation(crowi, await linkClaim(crowi, raced._id, racer._id), { ports })).kind).toBe('applied');
       jest.restoreAllMocks();
       expect(await listedOf(raced._id)).toEqual([String(owner._id), String(bystander), String(racer._id)]);
 
@@ -1038,7 +1038,7 @@ describe('page-authorization-write (test plan)', () => {
       const expired = await makeUser(crowi);
       const moved = await createPage(owner, 'expired', { grant: 2 });
       onPageSet('grantedUsers', { throwBefore: true, times: 3 });
-      expect((await runClaimChangeOperation(crowi, { pageId: moved._id, actorId: expired._id, action: 'add' }, { ports })).kind).toBe('not-found');
+      expect((await runClaimChangeOperation(crowi, await linkClaim(crowi, moved._id, expired._id), { ports })).kind).toBe('not-found');
       jest.restoreAllMocks();
       await pages().updateOne({ _id: moved._id }, { $set: { accessGeneration: 7 } });
       await sweep(ports);
@@ -1058,7 +1058,7 @@ describe('page-authorization-write (test plan)', () => {
       });
       const capped = await createPage(owner, 'capped', { grant: 2 });
       let writes = capturePageWrites();
-      expect((await runClaimChangeOperation(crowi, { pageId: capped._id, actorId: full._id, action: 'add' }, { ports })).kind).toBe('not-found');
+      expect((await runClaimChangeOperation(crowi, await linkClaim(crowi, capped._id, full._id), { ports })).kind).toBe('not-found');
       expect(writes.filter((write) => write.update.$set && 'grantedUsers' in write.update.$set)).toEqual([]);
       jest.restoreAllMocks();
       expect(await listedOf(capped._id)).toEqual([String(owner._id)]);
@@ -1076,7 +1076,7 @@ describe('page-authorization-write (test plan)', () => {
       });
       setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
       writes = capturePageWrites();
-      expect((await runClaimChangeOperation(crowi, { pageId: governed, actorId: full._id, action: 'add' }, { ports })).kind).toBe('not-found');
+      expect((await runClaimChangeOperation(crowi, await linkClaim(crowi, governed, full._id), { ports })).kind).toBe('not-found');
       expect(writes.filter((write) => write.update.$set && 'grantedUsers' in write.update.$set)).toEqual([]);
       setRequestAuthorityForTests(crowi, null);
       expect(await listedOf(governed)).toEqual([String(owner._id)]);
@@ -1093,7 +1093,7 @@ describe('page-authorization-write (test plan)', () => {
 
       // U's claim latches its Page write and stops before the promotion: its lease is still live.
       jest.spyOn(userAuthorizationState, 'promotePageLinkClaimSlot').mockRejectedValueOnce(crash());
-      await expect(runClaimChangeOperation(crowi, { pageId: page._id, actorId: user._id, action: 'add' }, { ports })).rejects.toThrow('simulated crash');
+      await expect(runClaimChangeOperation(crowi, await linkClaim(crowi, page._id, user._id), { ports })).rejects.toThrow('simulated crash');
       jest.restoreAllMocks();
       const old = await latestOperation('claim-change', user._id);
       expect(readOperationProgress(old as never).domainApplied).toBe(true);
@@ -1104,7 +1104,7 @@ describe('page-authorization-write (test plan)', () => {
       expect(await listedOf(page._id)).not.toContain(String(user._id));
 
       // U opens the link again while the latched old lease is still live: a new operation with a new key claims the Page.
-      expect((await runClaimChangeOperation(crowi, { pageId: page._id, actorId: user._id, action: 'add' }, { ports })).kind).toBe('applied');
+      expect((await runClaimChangeOperation(crowi, await linkClaim(crowi, page._id, user._id), { ports })).kind).toBe('applied');
       const fresh = await latestOperation('claim-change', user._id);
       expect(String(fresh?._id)).not.toBe(String(old?._id));
       expect(fresh?.idempotencyKey).not.toBe(old?.idempotencyKey);
@@ -1121,18 +1121,18 @@ describe('page-authorization-write (test plan)', () => {
       const second = await createPage(owner, 'e1-mismatch', { grant: 2 });
       // Every Page write of the claim's three attempts fails before it lands: the claim stays reserved and unlatched.
       onPageSet('grantedUsers', { throwBefore: true, times: 3 });
-      expect((await runClaimChangeOperation(crowi, { pageId: second._id, actorId: other._id, action: 'add' }, { ports })).kind).toBe('not-found');
+      expect((await runClaimChangeOperation(crowi, await linkClaim(crowi, second._id, other._id), { ports })).kind).toBe('not-found');
       jest.restoreAllMocks();
       const unlatched = await latestOperation('claim-change', other._id);
       expect((await runClaimChangeOperation(crowi, { pageId: second._id, actorId: other._id, action: 'remove' }, { ports })).kind).toBe('not-found');
       expect(await operations().countDocuments({ kind: 'claim-change', actorKey: other._id.toHexString() })).toBe(1);
       // The same input while that attempt's lease is live is busy: pending, never guessed as unapplied.
-      expect((await runClaimChangeOperation(crowi, { pageId: second._id, actorId: other._id, action: 'add' }, { ports })).kind).toBe('not-found');
+      expect((await runClaimChangeOperation(crowi, await linkClaim(crowi, second._id, other._id), { ports })).kind).toBe('not-found');
       expect(await operations().countDocuments({ kind: 'claim-change', actorKey: other._id.toHexString() })).toBe(1);
       expect(await listedOf(second._id)).not.toContain(String(other._id));
       // Once the lease lapses, the same input resumes that very operation.
       await expireLease(operations() as never, unlatched?._id as Types.ObjectId);
-      expect((await runClaimChangeOperation(crowi, { pageId: second._id, actorId: other._id, action: 'add' }, { ports })).kind).toBe('applied');
+      expect((await runClaimChangeOperation(crowi, await linkClaim(crowi, second._id, other._id), { ports })).kind).toBe('applied');
       expect(String((await latestOperation('claim-change', other._id))?._id)).toBe(String(unlatched?._id));
     });
   });
@@ -1146,6 +1146,7 @@ describe('page-authorization-write (test plan)', () => {
 
       // The holder stops after the marker; the next holder resumes with the same fence and finishes.
       const page = await createPage(owner, 'v1-resume', { grant: 2 });
+      await ensurePageLinkShare(crowi, { pageId: page._id, actorId: owner._id });
       jest.spyOn(visibilityCommand, 'changePageVisibility').mockRejectedValueOnce(crash());
       await expect(runLegacyVisibilityOperation(crowi, { pageId: page._id, actorId: owner._id, toGrant: 4 }, { ports })).rejects.toThrow('simulated crash');
       jest.restoreAllMocks();
@@ -1161,10 +1162,12 @@ describe('page-authorization-write (test plan)', () => {
       jest.restoreAllMocks();
       expect(fenceUsed).toBe(markerBefore?.fence);
       expect(await pages().findOne({ _id: page._id })).toMatchObject({ grant: 4, accessPolicyTransition: null });
+      expect(await readPageLinkShare(crowi, page._id)).toBeNull();
 
       // The barrier is interrupted: the marker stays, the change is not latched and the answer is the retry (400).
       const barred = await createPage(owner, 'v1-barrier', { grant: 2 });
       await pages().updateOne({ _id: barred._id }, { $set: { grantedUsers: [owner._id, claimant._id] } });
+      await ensurePageLinkShare(crowi, { pageId: barred._id, actorId: owner._id });
       jest.spyOn(userAuthorizationState, 'compareAndSetClaims').mockRejectedValueOnce(crash());
       await expect(runLegacyVisibilityOperation(crowi, { pageId: barred._id, actorId: owner._id, toGrant: 4 }, { ports })).rejects.toThrow('simulated crash');
       jest.restoreAllMocks();
@@ -1178,6 +1181,7 @@ describe('page-authorization-write (test plan)', () => {
       expect((await runLegacyVisibilityOperation(crowi, { pageId: barred._id, actorId: owner._id, toGrant: 4 }, { ports })).kind).toBe('retry');
       await sweep(ports);
       expect(await pages().findOne({ _id: barred._id })).toMatchObject({ grant: 4, accessPolicyTransition: null });
+      expect(await readPageLinkShare(crowi, barred._id)).toBeNull();
 
       // The lease is lost right after the invalidation: the latched change still answers applied (200), the operation stays
       // pending with the marker standing, and the next holder clears it.
@@ -1212,7 +1216,7 @@ describe('page-authorization-write (test plan)', () => {
         if (handle.operation.command === 'link-claim-add' && 'domainApplied' in patch) throw crash();
         return realAdvance(handle, patch);
       });
-      await expect(runClaimChangeOperation(crowi, { pageId: page._id, actorId: user._id, action: 'add' }, { ports })).rejects.toThrow('simulated crash');
+      await expect(runClaimChangeOperation(crowi, await linkClaim(crowi, page._id, user._id), { ports })).rejects.toThrow('simulated crash');
       jest.restoreAllMocks();
       const old = await latestOperation('claim-change', user._id);
       expect(readOperationProgress(old as never).domainApplied).not.toBe(true);
@@ -1220,7 +1224,7 @@ describe('page-authorization-write (test plan)', () => {
       await expireLease(operations() as never, old?._id as Types.ObjectId);
 
       // The same request again: the primary shows the change, so the old attempt's latch is supplemented and a new operation answers.
-      expect((await runClaimChangeOperation(crowi, { pageId: page._id, actorId: user._id, action: 'add' }, { ports })).kind).toBe('applied');
+      expect((await runClaimChangeOperation(crowi, await linkClaim(crowi, page._id, user._id), { ports })).kind).toBe('applied');
       const fresh = await latestOperation('claim-change', user._id);
       expect(String(fresh?._id)).not.toBe(String(old?._id));
       expect(readOperationProgress((await readAuthorizationOperationPrimary(crowi, old?._id as Types.ObjectId)) as never).domainApplied).toBe(true);
@@ -1235,7 +1239,7 @@ describe('page-authorization-write (test plan)', () => {
         if (handle.operation.command === 'link-claim-add' && 'domainApplied' in patch) throw crash();
         return realAdvance(handle, patch);
       });
-      await expect(runClaimChangeOperation(crowi, { pageId: landed._id, actorId: remover._id, action: 'add' }, { ports })).rejects.toThrow('simulated crash');
+      await expect(runClaimChangeOperation(crowi, await linkClaim(crowi, landed._id, remover._id), { ports })).rejects.toThrow('simulated crash');
       jest.restoreAllMocks();
       const landedAdd = await latestOperation('claim-change', remover._id, 'link-claim-add');
       expect(readOperationProgress(landedAdd as never).domainApplied).not.toBe(true);
@@ -1252,7 +1256,7 @@ describe('page-authorization-write (test plan)', () => {
       const refused = await makeUser(crowi);
       const unlanded = await createPage(owner, 'unlatched-then-remove', { grant: 2 });
       onPageSet('grantedUsers', { throwBefore: true, times: 3 });
-      expect((await runClaimChangeOperation(crowi, { pageId: unlanded._id, actorId: refused._id, action: 'add' }, { ports })).kind).toBe('not-found');
+      expect((await runClaimChangeOperation(crowi, await linkClaim(crowi, unlanded._id, refused._id), { ports })).kind).toBe('not-found');
       jest.restoreAllMocks();
       const unlandedAdd = await latestOperation('claim-change', refused._id);
       await expireLease(operations() as never, unlandedAdd?._id as Types.ObjectId);
@@ -1313,11 +1317,7 @@ describe('page-authorization-write (test plan)', () => {
           }
           return result;
         }) as never);
-        const outcome = await runClaimChangeOperation(
-          crowi,
-          { pageId: page._id, actorId: claimant._id, action: 'add' },
-          { ports: createRecordingPorts().ports },
-        );
+        const outcome = await runClaimChangeOperation(crowi, await linkClaim(crowi, page._id, claimant._id), { ports: createRecordingPorts().ports });
         jest.restoreAllMocks();
         expect(fired).toBe(true);
         expect(outcome.kind).toBe('applied');
@@ -1526,11 +1526,11 @@ describe('runLegacyVisibilityOperation/runClaimChangeOperation/createPage/prepar
           code: 'authorization-frozen',
         });
       }
-      await expect(runClaimChangeOperation(crowi, { pageId: page._id, actorId: claimant._id, action: 'add' })).rejects.toMatchObject({
+      await expect(runClaimChangeOperation(crowi, await linkClaim(crowi, page._id, claimant._id))).rejects.toMatchObject({
         code: 'authorization-frozen',
       });
       // The owner's own read through the claim path needs no write and is answered.
-      expect((await runClaimChangeOperation(crowi, { pageId: page._id, actorId: owner._id, action: 'add' })).kind).toBe('applied');
+      expect((await runClaimChangeOperation(crowi, await linkClaim(crowi, page._id, owner._id))).kind).toBe('applied');
     });
     expect(await counts()).toEqual(before);
     expect(await pages().findOne({ _id: page._id })).toEqual(row);

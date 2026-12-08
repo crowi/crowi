@@ -47,6 +47,7 @@ import {
   reconcileActorRelations,
   replayRoleRemoval,
 } from 'src/models/user-authorization-state';
+import { readRequestAuthority } from '../page-authorization-evaluator';
 import type { AuditAppender, AuthorizationOperationPorts, DurableIntentEvidence, DurableIntentEvidenceInspector } from './authorization-operation-types';
 import {
   type AuthorizationOperationDispatcher,
@@ -116,7 +117,7 @@ export type AdminAuditDescriptor = {
   at: string;
   actorId: string;
   kind: AuthorizationAuditKind;
-  target: { roleId?: string; userId?: string; policyId?: string; provider?: string };
+  target: { roleId?: string; userId?: string; policyId?: string; pageId?: string; provider?: string };
   outcome: 'succeeded';
   detail?: string;
   /** Set only when the operation executes an approved permission-change plan. */
@@ -193,18 +194,21 @@ export function validateAdminAuditDescriptor(kind: AdminOperationKind, intent: u
   return audit as AdminAuditDescriptor;
 }
 
+/** The audit kinds a link claim or its share record leaves; they are not admin operations. */
+const LINK_AUDIT_KINDS: readonly AuthorizationAuditKind[] = ['link-claim.add', 'link-claim.remove', 'link-share.regenerate'];
+
 /** Whether a stored descriptor is well formed on its own (the appender has no intent to compare it with). */
 function isWellFormedDescriptor(audit: unknown): audit is AdminAuditDescriptor {
   if (!isRecord(audit)) return false;
   if (!isCanonicalIso(audit.at) || !isLowercaseObjectIdHex(audit.actorId) || audit.outcome !== 'succeeded') return false;
-  if (!Object.values(AUDIT_KIND_OF).includes(audit.kind as AuthorizationAuditKind)) return false;
+  if (![...Object.values(AUDIT_KIND_OF), ...LINK_AUDIT_KINDS].includes(audit.kind as AuthorizationAuditKind)) return false;
   if (audit.detail !== undefined && (typeof audit.detail !== 'string' || !DETAIL_CODE.test(audit.detail))) return false;
   if (audit.proposal !== undefined && !isAuthorizationAuditProposal(audit.proposal)) return false;
   if (!isRecord(audit.target)) return false;
   for (const [key, value] of Object.entries(audit.target)) {
     if (key === 'provider') {
       if (typeof value !== 'string' || !EXTERNAL_KEY_PROVIDER.test(value)) return false;
-    } else if (!['roleId', 'userId', 'policyId'].includes(key) || !isLowercaseObjectIdHex(value)) {
+    } else if (!['roleId', 'userId', 'policyId', 'pageId'].includes(key) || !isLowercaseObjectIdHex(value)) {
       return false;
     }
   }
@@ -223,10 +227,11 @@ export function createAdminAuditAppender(): AuditAppender {
     }
     const audit = payload.audit;
     if (!isWellFormedDescriptor(audit)) throw new AuthorizationModelValidationError('admin-operations', 'audit descriptor');
-    const target: { roleId?: Types.ObjectId; userId?: Types.ObjectId; policyId?: Types.ObjectId; provider?: string } = {};
+    const target: { roleId?: Types.ObjectId; userId?: Types.ObjectId; policyId?: Types.ObjectId; pageId?: Types.ObjectId; provider?: string } = {};
     if (audit.target.roleId) target.roleId = new Types.ObjectId(audit.target.roleId);
     if (audit.target.userId) target.userId = new Types.ObjectId(audit.target.userId);
     if (audit.target.policyId) target.policyId = new Types.ObjectId(audit.target.policyId);
+    if (audit.target.pageId) target.pageId = new Types.ObjectId(audit.target.pageId);
     if (audit.target.provider) target.provider = audit.target.provider;
     await appendAuthorizationAuditEvent(crowi, {
       operationId: payload.operationId,
@@ -258,14 +263,21 @@ export type RepairAuditDescriptor = { kind: 'descriptor'; descriptor: AdminAudit
 
 /**
  * D-3: the audit a known operation a repair drives must leave, checked against the operation's own fixed intent the
- * way its owner checks it. An admin kind must carry its full descriptor; every other known kind's contract is no audit
- * row at all, so a stored descriptor there is as invalid as a missing one on an admin kind.
+ * way its owner checks it. An admin kind must carry its full descriptor and a link claim carries one about its own Page
+ * (one accepted before claims were audited carries none); every other known kind's contract is no audit row at all, so
+ * a stored descriptor there is as invalid as a missing one on an admin kind.
  */
 export function readRepairAuditDescriptor(operation: Pick<AuthorizationOperationDocument, 'kind' | 'command' | 'intent'>): RepairAuditDescriptor {
   const kind = adminKindOf(operation);
   if (kind) {
     const descriptor = validateAdminAuditDescriptor(kind, operation.intent);
     return descriptor ? { kind: 'descriptor', descriptor } : { kind: 'invalid' };
+  }
+  if (operation.kind === 'claim-change' && isRecord(operation.intent) && operation.intent.audit !== null) {
+    const { audit, pageId } = operation.intent;
+    return isWellFormedDescriptor(audit) && LINK_AUDIT_KINDS.includes(audit.kind) && audit.target.pageId === pageId
+      ? { kind: 'descriptor', descriptor: audit }
+      : { kind: 'invalid' };
   }
   return isRecord(operation.intent) && operation.intent.audit === null ? { kind: 'none' } : { kind: 'invalid' };
 }
@@ -1553,6 +1565,8 @@ export type RootPolicyEditOutcome =
   | AdminOperationOutcome
   | { kind: 'root-missing' }
   | { kind: 'scope-mismatch' }
+  /** Link claims left over from before could not all be retired, so the edit that would share by link again was not started. */
+  | { kind: 'link-claims-pending' }
   | { kind: 'invalid-bindings'; errors: { index: number; code: string }[] };
 
 const ROOT_REPLACE_COMMAND = 'admin.access.root-policy.replace';
@@ -1613,7 +1627,16 @@ export async function runRootPolicyEdit(crowi: Crowi, context: AdminOperationCon
     DESTRUCTIVE_REASONS.includes(request.confirmationReason);
   const confirmation = confirmed ? { destructive: true, digest: validation.digest, reason: request.confirmationReason } : { destructive: false };
   const policyHex = objectIdHex(root._id);
-  return startAdminOperation(crowi, context, {
+  const { retireDisabledLinkClaimsUnder, retireRootLinkClaimsBefore } = await import('./link-share');
+  // Before the cutover the default decides nothing yet, and the claims of the Pages that follow it are the legacy ones.
+  const retires = readRequestAuthority(crowi).mode === 'model';
+  if (
+    retires &&
+    (await retireRootLinkClaimsBefore(crowi, { policyId: root._id, bindings: validation.bindings, actorId: context.actorId })).kind === 'incomplete'
+  ) {
+    return { kind: 'link-claims-pending' };
+  }
+  const outcome = await startAdminOperation(crowi, context, {
     kind: 'policy-edit',
     action: 'root-replace',
     command: ROOT_REPLACE_COMMAND,
@@ -1626,6 +1649,8 @@ export async function runRootPolicyEdit(crowi: Crowi, context: AdminOperationCon
       invalidation: { kind: 'policy', policyId: policyHex },
     },
   });
+  if (retires && outcome.kind === 'succeeded') await retireDisabledLinkClaimsUnder(crowi, { policyId: root._id, actorId: context.actorId });
+  return outcome;
 }
 
 // ---------------------------------------------------------------------------------------------

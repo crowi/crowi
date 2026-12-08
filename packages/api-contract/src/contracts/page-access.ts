@@ -22,6 +22,10 @@ import {
   PageAccessMutationResultSchema,
   PageAccessPolicySchema,
   PageAccessSummarySchema,
+  PageLinkClaimantsSchema,
+  PageLinkClaimRevocationSchema,
+  PageLinkShareErrorSchema,
+  PageLinkShareKeySchema,
   RemovePageAccessPolicyRequestSchema,
   ReplacePageAccessPolicyRequestSchema,
   WebApprovalRequiredErrorSchema,
@@ -170,7 +174,82 @@ export const removePageAccessPolicyRoute = createRoute({
   },
 });
 
+const linkShareResponses = {
+  400: { description: 'VALIDATION_ERROR (page id)', content: json(PageLinkShareErrorSchema) },
+  401: { description: 'Authentication required', content: json(AuthenticationRequiredErrorSchema) },
+  403: {
+    description:
+      'WEB_APPROVAL_REQUIRED (any OAuth / PAT credential) / PAGE_NOT_GRANTED (the caller may read the Page but not manage its share) / INSUFFICIENT_SCOPE',
+    content: json(z.union([WebApprovalRequiredErrorSchema, PageNotGrantedErrorSchema, InsufficientScopeErrorSchema])),
+  },
+  404: { description: 'PAGE_NOT_FOUND: missing, a redirect, not readable or in transition', content: json(PageNotFoundErrorSchema) },
+  500: { description: 'Internal server error', content: json(InternalServerErrorSchema) },
+} as const;
+
+export const getPageLinkShareRoute = createRoute({
+  method: 'get',
+  path: '/pages/{pageId}/access/link-share',
+  tags: ['page.access'],
+  security: [{ bearerAuth: [] }],
+  summary: "The access key of the Page's share URL, for a manager of the share on a Web session",
+  request: { params: PageAccessParamSchema },
+  responses: {
+    200: { description: 'The key', content: json(PageLinkShareKeySchema) },
+    409: { description: 'LINK_SHARE_DISABLED: the Page does not share by link / POLICY_REVISION_STALE', content: json(PageLinkShareErrorSchema) },
+    ...linkShareResponses,
+  },
+});
+
+export const regeneratePageLinkShareRoute = createRoute({
+  method: 'post',
+  path: '/pages/{pageId}/access/link-share/regenerate',
+  tags: ['page.access'],
+  security: [{ bearerAuth: [] }],
+  summary: 'Replace the access key, so the URLs handed out before stop admitting new people',
+  request: { params: PageAccessParamSchema },
+  responses: {
+    200: { description: 'The new key', content: json(PageLinkShareKeySchema) },
+    409: { description: 'LINK_SHARE_DISABLED: the Page does not share by link / POLICY_REVISION_STALE', content: json(PageLinkShareErrorSchema) },
+    ...linkShareResponses,
+  },
+});
+
+export const getPageLinkClaimantsRoute = createRoute({
+  method: 'get',
+  path: '/pages/{pageId}/access/link-share/claims',
+  tags: ['page.access'],
+  security: [{ bearerAuth: [] }],
+  summary: 'The people who joined the Page through its link',
+  request: { params: PageAccessParamSchema },
+  responses: {
+    200: { description: 'The count and up to 100 claimants', content: json(PageLinkClaimantsSchema) },
+    409: { description: 'POLICY_MODEL_REQUIRED / POLICY_REVISION_STALE', content: json(PageLinkShareErrorSchema) },
+    ...linkShareResponses,
+  },
+});
+
+export const revokePageLinkClaimRoute = createRoute({
+  method: 'delete',
+  path: '/pages/{pageId}/access/link-share/claims/{userId}',
+  tags: ['page.access'],
+  security: [{ bearerAuth: [] }],
+  summary: "Remove one person's link claim on the Page",
+  request: { params: PageAccessParamSchema.extend({ userId: z.string().regex(/^[0-9a-f]{24}$/) }) },
+  responses: {
+    200: { description: 'Whether a claim was removed', content: json(PageLinkClaimRevocationSchema) },
+    409: {
+      description: 'POLICY_MODEL_REQUIRED / POLICY_REVISION_STALE / AUTHORIZATION_OPERATION_IN_PROGRESS: the claim could not be removed yet',
+      content: json(PageLinkShareErrorSchema),
+    },
+    ...linkShareResponses,
+  },
+});
+
 export const pageAccessRoutes = {
+  getPageLinkShareRoute,
+  regeneratePageLinkShareRoute,
+  getPageLinkClaimantsRoute,
+  revokePageLinkClaimRoute,
   getPageAccessSummaryRoute,
   getPageAccessPolicyRoute,
   getPageAccessAffectedPagesRoute,

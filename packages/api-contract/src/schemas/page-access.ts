@@ -238,3 +238,27 @@ export const WebApprovalRequiredErrorSchema = z.strictObject({
   }),
 });
 export type WebApprovalRequiredError = z.infer<typeof WebApprovalRequiredErrorSchema>;
+
+/** The key a share URL of the Page carries (`/<pageId>?access=<accessKey>`). Only a manager of the share reads it. */
+export const PageLinkShareKeySchema = z.object({ accessKey: z.string() });
+export type PageLinkShareKey = z.infer<typeof PageLinkShareKeySchema>;
+
+/** Who joined the Page through its link: the count, and up to 100 of them in `userId` order. */
+export const PageLinkClaimantsSchema = z.object({
+  claimantCount: z.number().int(),
+  claimants: z.array(z.object({ userId: z.string(), username: z.string(), name: z.string() })),
+  claimantsTruncated: z.boolean(),
+});
+export type PageLinkClaimants = z.infer<typeof PageLinkClaimantsSchema>;
+
+/** `revoked` is false when the user held no claim. */
+export const PageLinkClaimRevocationSchema = z.object({ revoked: z.boolean() });
+export type PageLinkClaimRevocation = z.infer<typeof PageLinkClaimRevocationSchema>;
+
+export const PageLinkShareErrorSchema = z.object({
+  error: z.object({
+    code: z.enum(['VALIDATION_ERROR', 'POLICY_MODEL_REQUIRED', 'LINK_SHARE_DISABLED', 'POLICY_REVISION_STALE', 'AUTHORIZATION_OPERATION_IN_PROGRESS']),
+    message: z.string(),
+  }),
+});
+export type PageLinkShareError = z.infer<typeof PageLinkShareErrorSchema>;

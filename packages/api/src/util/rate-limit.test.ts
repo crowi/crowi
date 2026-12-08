@@ -115,6 +115,23 @@ describe('createRateLimiter', () => {
       expect(r2.allowed).toBe(true);
     });
 
+    it('onRedisError local keeps counting when redis throws', async () => {
+      const client: RateLimitRedisClient = {
+        async incr() {
+          throw new Error('redis down');
+        },
+        async pExpire() {},
+      };
+      const options = { name: 'test', limit: 30, windowMs: 60_000, redisClient: client, keyspace: TEST_KEYSPACE };
+      const limiter = createRateLimiter({ ...options, onRedisError: 'local' });
+      for (let i = 0; i < 30; i++) expect((await limiter.hit('alice')).allowed).toBe(true);
+      expect((await limiter.hit('alice')).allowed).toBe(false);
+      expect((await limiter.hit('bob')).allowed).toBe(true);
+
+      const open = createRateLimiter(options);
+      for (let i = 0; i < 31; i++) expect((await open.hit('alice')).allowed).toBe(true);
+    });
+
     it('throws at construction (not at hit() time) when redisClient is supplied without a keyspace — a programmer error, not a fail-open Redis concern', () => {
       const { client } = makeFakeRedis();
       expect(() => createRateLimiter({ name: 'test', limit: 1, windowMs: 60_000, redisClient: client })).toThrow(/keyspace.*required/i);

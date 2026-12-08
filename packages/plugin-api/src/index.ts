@@ -45,6 +45,7 @@ export type { NotificationPayload, NotifierDriver, NotifierRegistry } from './re
 export type {
   SearchableDoc,
   SearchDriver,
+  SearchRebuildOptions,
   SearchHit,
   SearchHits,
   SearchPageType,
