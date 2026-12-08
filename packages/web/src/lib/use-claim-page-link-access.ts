@@ -12,9 +12,10 @@ import type { PageState } from './use-page';
  * feature-restricted-grant-share-banner Phase 1 — grant-on-first-access.
  *
  * `IdRedirector` is the ONLY caller of `POST /pages/link-access`
- * (`claimPageLinkAccessRoute`). Every id-URL landing must re-attempt the
- * claim on mount so a `GRANT_RESTRICTED` page's first visitor is actually
- * added to `grantedUsers` — a normal read-through cache (like `usePage`'s
+ * (`claimPageLinkAccessRoute`), and only for a share URL: one that carries the
+ * Page's access key. An id URL without a key reads the Page and never comes
+ * here. Every share-URL landing must re-attempt the claim on mount so a
+ * first visitor is actually added — a normal read-through cache (like `usePage`'s
  * 30s `staleTime`) would let an earlier "not granted" or "already granted"
  * resolution silently reuse the cached result and skip the write on a
  * later visit. The cache is therefore intentionally defeated: `staleTime`
@@ -26,6 +27,17 @@ import type { PageState } from './use-page';
  * `isError`, which `IdRedirector`'s existing `ErrorAlert` branch already
  * renders.
  */
+
+class ClaimRequestError extends Error {
+  constructor(readonly status: number) {
+    super('Failed to claim page link access');
+  }
+}
+
+export interface ClaimPageLinkAccessState extends PageState {
+  /** The server answered the claim with something other than 401, so the key in the URL has served its purpose. */
+  answered: boolean;
+}
 
 function invalidateAfterClaim(queryClient: QueryClient, page: PageWithRevision): void {
   // Only a GRANT_RESTRICTED resolution can have just added the caller to
@@ -42,14 +54,15 @@ function invalidateAfterClaim(queryClient: QueryClient, page: PageWithRevision):
   queryClient.invalidateQueries({ queryKey: pageChildrenKeys.all });
 }
 
-export function useClaimPageLinkAccess(pageId: string): PageState {
+export function useClaimPageLinkAccess(pageId: string, accessKey: string | null): ClaimPageLinkAccessState {
   const queryClient = useQueryClient();
 
   const query = useQuery({
+    // The key stays out of the query key, where devtools and persisted caches would show it.
     queryKey: ['page-link-access', pageId],
     queryFn: async () => {
       const response = await apiClient.pages['link-access'].$post({
-        json: { page_id: pageId },
+        json: { page_id: pageId, access: accessKey as string },
       });
 
       if (response.status === 200) {
@@ -81,9 +94,9 @@ export function useClaimPageLinkAccess(pageId: string): PageState {
 
       // 400 (invalid id) / 401 (auth required) / 429 (rate limited) — no
       // dedicated branch, surfaced as a generic error.
-      throw new Error('Failed to claim page link access');
+      throw new ClaimRequestError(response.status);
     },
-    enabled: Boolean(pageId),
+    enabled: Boolean(pageId && accessKey),
     retry: false,
     staleTime: 0,
     gcTime: 0,
@@ -93,6 +106,7 @@ export function useClaimPageLinkAccess(pageId: string): PageState {
   });
 
   return {
+    answered: query.data !== undefined || (query.error instanceof ClaimRequestError && query.error.status !== 401),
     page: query.data?.page ?? null,
     isLoading: query.isLoading,
     isError: query.isError,

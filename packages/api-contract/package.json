@@ -35,9 +35,9 @@
     "access": "public"
   },
   "scripts": {
-    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && tsup",
-    "dev": "tsup --watch --no-clean",
-    "type-check": "tsc --noEmit",
+    "build": "node -e \"require('node:fs').rmSync('dist',{recursive:true,force:true})\" && node --max-old-space-size=8192 node_modules/tsup/dist/cli-default.js",
+    "dev": "node --max-old-space-size=8192 node_modules/tsup/dist/cli-default.js --watch --no-clean",
+    "type-check": "node --max-old-space-size=8192 node_modules/typescript/bin/tsc --noEmit",
     "generate-openapi": "tsx scripts/generate-openapi.ts",
     "generate-openapi-types": "tsx scripts/generate-openapi-types.ts",
     "generate": "pnpm generate-openapi && pnpm generate-openapi-types",

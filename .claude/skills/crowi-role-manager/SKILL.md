@@ -64,3 +64,5 @@ Bash({ command: 'pgrep -f "^bash .*manager-watch.sh" >/dev/null && echo already-
 ## 終了/引き継ぎ
 
 セッションを畳む前に、進行中(稼働 worktree・返信待ちの agmsg・保留中の kickoff / レビュー裁定・GATED phase)があれば memory に handoff エントリを1件書く(`handoff_*`)。次セッションの本 skill 起動手順 4 がそれを拾う。
+
+- **リリースの後に畳む**: alpha・RC のリリースを出したら、その返信の中で handoff を書き、新しいセッションに移ることを 1 回だけ勧める (移るかどうかはユーザーが決める)。1 つのセッションを続けると、応答のたびに読み直す量が増え続ける (2026-12-06〜08 の 3 日で、1 日の cache read が 120M → 156M → 216M に増えた)。

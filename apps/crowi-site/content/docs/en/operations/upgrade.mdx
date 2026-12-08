@@ -63,6 +63,10 @@ Before sending traffic, do not trust the deployment tool's "done" signal alone â
 
 A replica that fails either check has not switched yet. On rollback, run the same checks the other way round (`/api/openapi.json` 404, `/api/v2/openapi.json` 200), and roll every replica back together: a mixed fleet has the same problem as a partial upgrade.
 
+### The release that adds a key to page share URLs
+
+Joining an "anyone with the link" page now needs the share URL with its key. People who already joined are not affected. Someone who received an earlier URL without a key and has not joined yet cannot join with it and needs the new URL from someone who manages the page. On a wiki that has switched to page permissions, rebuilding the search index (`crowi-admin rebuild search`) after the upgrade is recommended.
+
 ### A release that bumps the renderer version
 
 Rendered page output is stored on the revision and reused only when the renderer version that produced it matches the running one exactly. After a bump, older pages are re-rendered on every read and the result is not stored. Rebuild the stored output once, **immediately after** deploying.

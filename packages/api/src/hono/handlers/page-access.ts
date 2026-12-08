@@ -24,6 +24,10 @@ import {
   type PageAccessPolicy,
   removePageAccessPolicyRoute,
   replacePageAccessPolicyRoute,
+  getPageLinkClaimantsRoute,
+  getPageLinkShareRoute,
+  regeneratePageLinkShareRoute,
+  revokePageLinkClaimRoute,
 } from '@crowi/api-contract';
 import type { OpenAPIHono } from '@hono/zod-openapi';
 import type { Context } from 'hono';
@@ -32,6 +36,7 @@ import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { type CanonicalPageAccessBinding, objectIdHex } from 'src/models/page-access-canonical';
 import type { PolicySnapshotHead } from 'src/models/page-access-policy';
+import { GRANT_RESTRICTED } from 'src/models/page-grants';
 import { compareLevel } from 'src/models/page-permission-level';
 import { readPrincipalNames } from 'src/service/page-access/active-roles';
 import { createAdminAuthorizationDispatcher } from 'src/service/page-access/admin-operations';
@@ -45,6 +50,16 @@ import {
 } from 'src/service/page-access/anchor-ops';
 import { isTopPagePath, readVerifiedBindings } from 'src/service/page-access/anchor-resolver';
 import { loadLivePageEvidence, readInheritedFrom } from 'src/service/page-access/inherited-from';
+import {
+  type LinkShareAccess,
+  type LinkShareKeyOutcome,
+  type PageLinkClaimantsOutcome,
+  type RevokePageLinkClaimOutcome,
+  readPageLinkClaimants,
+  readPageLinkShareKey,
+  regeneratePageLinkShare,
+  revokePageLinkClaim,
+} from 'src/service/page-access/link-share';
 import { snapshotOfEvidence } from 'src/service/page-authorization';
 import {
   decisionEvidenceKey,
@@ -289,6 +304,46 @@ async function buildPolicy(crowi: Crowi, pageId: Types.ObjectId, actorId: Types.
   return { view: 'manager', ...shared, expectedRevision: state.kind === 'explicit' ? view.head.headRevision : null, inheritedPolicy };
 }
 
+/**
+ * What decides who manages a Page's share: its read (and MANAGE and current bindings) under model authority, or
+ * its legacy visibility, where every reader holds full rights. A Page the caller does not read is not found.
+ */
+async function readLinkShareAccess(crowi: Crowi, pageId: Types.ObjectId, actorId: Types.ObjectId): Promise<LinkShareAccess | 'forbidden'> {
+  if (readRequestAuthority(crowi).mode !== 'model') {
+    const page = await loadLivePageEvidence(crowi, pageId);
+    if (!page) return notFound();
+    const decision = await authorizePageRead(crowi, snapshotOfEvidence(page), actorId, 'read', { lifecycle: 'live' });
+    if (decision !== 'allow') return notFound();
+    return { authority: 'legacy', canManage: page.grant === GRANT_RESTRICTED };
+  }
+  const view = await readPageAccessView(crowi, pageId, actorId);
+  if (view === 'forbidden') return 'forbidden';
+  const bindings = await readVerifiedBindings(crowi, view.head);
+  if (!bindings) return notFound();
+  return { authority: 'model', canManage: view.canManage, bindings };
+}
+
+const LINK_SHARE_DISABLED_BODY = { error: { code: 'LINK_SHARE_DISABLED' as const, message: 'Link sharing is not enabled on this page' } };
+
+type LinkShareResult = LinkShareKeyOutcome | PageLinkClaimantsOutcome | RevokePageLinkClaimOutcome;
+
+function respondToLinkShare(c: Context, result: LinkShareResult): never {
+  switch (result.kind) {
+    case 'ok': {
+      const { kind: _kind, ...body } = result;
+      return reply(c, body, 200);
+    }
+    case 'forbidden':
+      return c.json(PAGE_NOT_GRANTED_BODY, 403) as never;
+    case 'link-share-disabled':
+      return reply(c, LINK_SHARE_DISABLED_BODY, 409);
+    case 'policy-model-required':
+      return c.json(POLICY_MODEL_REQUIRED_BODY, 409) as never;
+    case 'in-progress':
+      return reply(c, errorBody('AUTHORIZATION_OPERATION_IN_PROGRESS'), 409);
+  }
+}
+
 /** E-1: one command outcome to its response. Authorization refusals carry nothing beyond the shared bodies. */
 function respondToCommand(c: Context, outcome: PageAccessPolicyCommandOutcome): never {
   switch (outcome.outcome) {
@@ -323,6 +378,8 @@ function respondToCommand(c: Context, outcome: PageAccessPolicyCommandOutcome): 
       );
     case 'idempotency-conflict':
       return reply(c, errorBody('IDEMPOTENCY_KEY_CONFLICT'), 409);
+    case 'link-claims-pending':
+      return reply(c, errorBody('AUTHORIZATION_OPERATION_IN_PROGRESS'), 409);
     case 'invalid-request':
       if (outcome.bindingErrors) return validationError(c, ['bindings'], { bindingErrors: outcome.bindingErrors });
       return validationError(c, outcome.code === 'confirmation-digest' ? ['confirmationDigest'] : []);
@@ -354,7 +411,16 @@ const WEB_APPROVAL_REQUIRED_BODY = {
 };
 
 export const registerPageAccessRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
-  for (const route of [replacePageAccessPolicyRoute, removePageAccessPolicyRoute]) app.on(route.method, route.getRoutingPath(), requireWebCredential);
+  for (const route of [
+    replacePageAccessPolicyRoute,
+    removePageAccessPolicyRoute,
+    getPageLinkShareRoute,
+    regeneratePageLinkShareRoute,
+    getPageLinkClaimantsRoute,
+    revokePageLinkClaimRoute,
+  ]) {
+    app.on(route.method, route.getRoutingPath(), requireWebCredential);
+  }
   const { readContent, changePolicy } = PAGE_OPERATION_REQUIREMENTS;
   applyScope(app, getPageAccessSummaryRoute, readContent.scope);
   applyScope(app, getPageAccessPolicyRoute, readContent.scope);
@@ -362,6 +428,10 @@ export const registerPageAccessRoutes = <E extends OpenAPIHono<CrowiHonoBindings
   applyScope(app, checkPageAccessRoute, readContent.scope);
   applyScope(app, replacePageAccessPolicyRoute, changePolicy.scope);
   applyScope(app, removePageAccessPolicyRoute, changePolicy.scope);
+  applyScope(app, getPageLinkShareRoute, readContent.scope);
+  applyScope(app, getPageLinkClaimantsRoute, readContent.scope);
+  applyScope(app, regeneratePageLinkShareRoute, changePolicy.scope);
+  applyScope(app, revokePageLinkClaimRoute, changePolicy.scope);
 
   /** Run one request; a refused view becomes its response, anything unexpected a redacted 500 with the error's name and the Page id. */
   const guard = async (c: Context, pageId: string, run: () => Promise<never>): Promise<never> => {
@@ -391,6 +461,20 @@ export const registerPageAccessRoutes = <E extends OpenAPIHono<CrowiHonoBindings
         dispatcher: createAdminAuthorizationDispatcher(crowi),
       });
       return respondToCommand(c, outcome);
+    });
+
+  /** One link-share request: decide who the caller is to the Page, then hand that to the service. */
+  const runLinkShare = (
+    c: Context<CrowiHonoBindings>,
+    pageId: string,
+    run: (input: { pageId: Types.ObjectId; actorId: Types.ObjectId; access: LinkShareAccess }) => Promise<LinkShareResult>,
+  ): Promise<never> =>
+    guard(c, pageId, async () => {
+      const id = new Types.ObjectId(pageId);
+      const actorId = c.get('user')._id as Types.ObjectId;
+      const access = await readLinkShareAccess(crowi, id, actorId);
+      if (access === 'forbidden') return c.json(PAGE_NOT_GRANTED_BODY, 403) as never;
+      return respondToLinkShare(c, await run({ pageId: id, actorId, access }));
     });
 
   const confirmationOf = (body: {
@@ -466,6 +550,13 @@ export const registerPageAccessRoutes = <E extends OpenAPIHono<CrowiHonoBindings
             }
           : { kind: 'put', bindings, expectedRevision: body.expectedRevision, ...confirmationOf(body) };
       return runCommand(c, pageId, action);
+    })
+    .openapi(getPageLinkShareRoute, async (c) => runLinkShare(c, c.req.valid('param').pageId, (input) => readPageLinkShareKey(crowi, input)))
+    .openapi(regeneratePageLinkShareRoute, async (c) => runLinkShare(c, c.req.valid('param').pageId, (input) => regeneratePageLinkShare(crowi, input)))
+    .openapi(getPageLinkClaimantsRoute, async (c) => runLinkShare(c, c.req.valid('param').pageId, (input) => readPageLinkClaimants(crowi, input)))
+    .openapi(revokePageLinkClaimRoute, async (c) => {
+      const { pageId, userId } = c.req.valid('param');
+      return runLinkShare(c, pageId, (input) => revokePageLinkClaim(crowi, { ...input, userId: new Types.ObjectId(userId) }));
     })
     .openapi(removePageAccessPolicyRoute, async (c) => {
       const { pageId } = c.req.valid('param');

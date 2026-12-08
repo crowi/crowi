@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
@@ -13,20 +13,34 @@ import { pagePathToHref } from '@/lib/page-path';
 import { skipRouteFocusFor } from '@/lib/use-route-focus';
 import { m } from '@paraglide/messages.js';
 
+/** A value of any other shape (a share URL cut off part-way) cannot claim, so the id URL only reads the Page. */
+const ACCESS_KEY_SHAPE = /^[A-Za-z0-9_-]{22}$/;
+
 interface IdRedirectorProps {
   pageId: string;
+  /** The `access` value of a share URL; without one the id URL only reads the Page. */
+  accessKey?: string | null;
 }
 
-export function IdRedirector({ pageId }: IdRedirectorProps) {
+export function IdRedirector({ pageId, accessKey }: IdRedirectorProps) {
   const router = useRouter();
-  // feature-restricted-grant-share-banner Phase 1 — id-URL landings must
-  // go through `POST /pages/link-access` (grant-on-first-access for
-  // GRANT_RESTRICTED pages), not the plain read-only `usePage({ page_id })`
-  // — otherwise a GRANT_RESTRICTED page's share URL never actually invites
-  // its first visitor into `grantedUsers`.
-  const { page, isLoading, isError, error, notFound, notGranted } = useClaimPageLinkAccess(pageId);
-  // The claim hides a Page the caller may not read the same as an absent one; the page read tells the two apart.
-  const pageRead = usePage({ page_id: notFound ? pageId : undefined });
+  // Kept from the first render: the key leaves the URL below, and the prop goes with it.
+  const [key] = useState(() => (accessKey && ACCESS_KEY_SHAPE.test(accessKey) ? accessKey : null));
+  const claim = useClaimPageLinkAccess(pageId, key);
+  // Without a key this read resolves the id. With one, the claim hides a Page the caller may not read the same as an
+  // absent one, and this read tells the two apart.
+  const read = usePage({ page_id: !key || claim.notFound ? pageId : undefined });
+  const { page, isError, error, notFound, notGranted } = key ? claim : read;
+  const isLoading = claim.isLoading || read.isLoading;
+
+  // A 401 keeps the key: the login round trip builds its return URL from the current one.
+  useEffect(() => {
+    if (!claim.answered) return;
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has('access')) return;
+    url.searchParams.delete('access');
+    window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`);
+  }, [claim.answered]);
 
   // Use replace (not push) so the id URL stays out of browser history. The
   // replace is still part of opening the id URL, so the shell must not move
@@ -42,11 +56,11 @@ export function IdRedirector({ pageId }: IdRedirectorProps) {
     return <LoadingSpinner message={m['page.redirecting']({ path: page.path })} />;
   }
 
-  if (isLoading || pageRead.isLoading) {
+  if (isLoading) {
     return <LoadingSpinner message={m['page.id_redirector_looking_up']()} />;
   }
 
-  if (notGranted || pageRead.notGranted) {
+  if (notGranted || read.notGranted) {
     return <PageReadForbidden />;
   }
 

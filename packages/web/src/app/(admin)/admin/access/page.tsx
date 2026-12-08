@@ -315,6 +315,9 @@ const AUDIT_KIND_LABELS: Record<AuthorizationAuditEvent['kind'], () => string> =
   'user.identity-unlink': () => m['admin.access.audit_kind_user_identity_unlink'](),
   'user.email-change': () => m['admin.access.audit_kind_user_email_change'](),
   'page-creation.cancel': () => m['admin.access.audit_kind_page_creation_cancel'](),
+  'link-claim.add': () => m['admin.access.audit_kind_link_claim_add'](),
+  'link-claim.remove': () => m['admin.access.audit_kind_link_claim_remove'](),
+  'link-share.regenerate': () => m['admin.access.audit_kind_link_share_regenerate'](),
 };
 
 const AUDIT_OUTCOME_LABELS: Record<AuthorizationAuditEvent['outcome'], () => string> = {

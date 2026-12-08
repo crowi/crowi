@@ -123,6 +123,7 @@ export const registerAdminAccessRoutes = <E extends OpenAPIHono<CrowiHonoBinding
         if (outcome.kind === 'root-missing') return reply(c, errorBody('NOT_FOUND'), 404);
         if (outcome.kind === 'scope-mismatch') return scopeMismatch(c, { scope: 'root' });
         if (outcome.kind === 'invalid-bindings') return validationError(c, ['bindings'], { bindingErrors: outcome.errors });
+        if (outcome.kind === 'link-claims-pending') return reply(c, errorBody('AUTHORIZATION_OPERATION_IN_PROGRESS'), 409);
         return respondToOperation(c, outcome);
       }),
     )

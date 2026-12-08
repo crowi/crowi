@@ -664,7 +664,7 @@ const streamDoc = (id: string, overrides: Partial<PageStreamDoc> = {}): PageStre
   ...overrides,
 });
 
-const rebuildWith = async (docs: PageStreamDoc[], log = makeLog()) => {
+const rebuildWith = async (docs: PageStreamDoc[], log = makeLog(), options?: { legacyAcl?: boolean }) => {
   const { driver } = makeDriver({
     log,
     iteratePages: async (handler) => {
@@ -676,12 +676,24 @@ const rebuildWith = async (docs: PageStreamDoc[], log = makeLog()) => {
   });
   const client = installFakes(driver.client);
   client.indices.existsAlias.mockResolvedValue(ok(false));
-  await driver.rebuild?.();
+  await driver.rebuild?.(options);
   const ops = client.bulk.mock.calls.flatMap((call) => bulkOpsOf(call[0]));
   const sources = new Map<string, Record<string, unknown>>();
   for (let i = 0; i < ops.length; i += 2) sources.set((ops[i] as { index: { _id: string } }).index._id, ops[i + 1] as Record<string, unknown>);
   return { driver, client, sources };
 };
+
+describe('legacy ACL fields in the rebuild', () => {
+  it('rebuild without legacyAcl omits granted_users', async () => {
+    const pageId = 'aaaaaaaaaaaaaaaaaaaaaaaa';
+    const docs = [streamDoc(pageId, { grantedUsers: ['u1'] })];
+
+    expect((await rebuildWith(docs)).sources.get(pageId)?.granted_users).toEqual(['u1']);
+    const without = (await rebuildWith(docs, makeLog(), { legacyAcl: false })).sources.get(pageId) ?? {};
+    expect(without.path).toBe(`/${pageId}`);
+    expect('granted_users' in without).toBe(false);
+  });
+});
 
 describe('D-2 authorization source keys', () => {
   it('D-2の同じ射影matrixをOSでも検証', async () => {

@@ -35,6 +35,9 @@ const AUTHORIZATION_AUDIT_KINDS = [
   'user.identity-unlink',
   'user.email-change',
   'page-creation.cancel',
+  'link-claim.add',
+  'link-claim.remove',
+  'link-share.regenerate',
 ] as const;
 
 export type AuthorizationAuditKind = (typeof AUTHORIZATION_AUDIT_KINDS)[number];

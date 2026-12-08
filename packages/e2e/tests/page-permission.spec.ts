@@ -19,6 +19,7 @@ const PAGE_SETTINGS = /^(Page settings|ページ設定)$/;
 const VISIBILITY = /^(Visibility|公開範囲)(?:: .+)?$/;
 const RESTRICTED_OPTION = /^(Anyone with the link|リンクを知っている人(?:のみ)?)$/;
 const LEGACY_BANNER_TITLE = /^(Share this link to invite an editor|リンクを共有すると編集メンバーを招待できます)$/;
+const SHARE_URL = /^(Share URL|共有の URL)$/;
 const POLICY_BANNER_TITLE = /^(Share this link to give access|リンクを共有してアクセスを渡せます)$/;
 const POLICY_MANAGED = /(managed by the access policy|アクセスポリシーで管理します)/;
 const CREATE_OWN = /^(Create settings for this page|このページ専用の設定を作る)$/;
@@ -221,8 +222,11 @@ test.describe('page access UI (RFC-0026 row 7)', () => {
       await expect(userAPage.getByText(POLICY_BANNER_TITLE)).toBeVisible();
       await expect(userAPage.getByText(LEGACY_BANNER_TITLE)).toHaveCount(0);
 
-      await userBPage.goto(`/${pageId}`);
+      const shareUrl = await userAPage.getByRole('textbox', { name: SHARE_URL }).inputValue();
+      expect(new URL(shareUrl).pathname).toBe(`/${pageId}`);
+      await userBPage.goto(shareUrl);
       await expect(userBPage.locator(BOUNDARY).first()).toContainText('shared body');
+      await expect(userBPage).not.toHaveURL(/access=/);
       // The claim is the user's own now: the page opens by its path too.
       await openPage(userBPage, path);
       await expect(userBPage.locator(BOUNDARY).first()).toContainText('shared body');

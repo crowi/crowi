@@ -701,6 +701,24 @@ describe('pageToResponse — D-2 projection always emits 3 required relation fie
   });
 });
 
+describe('pageToResponse — the legacy ACL stays on the server', () => {
+  it('page responses carry no grantedUsers', () => {
+    const page = {
+      _id: new Types.ObjectId(),
+      path: '/acl',
+      grant: 2,
+      grantedUsers: [new Types.ObjectId()],
+      createdAt: new Date(),
+      likerCount: 0,
+      seenUsersCount: 0,
+      isLiked: false,
+    } as unknown as EnrichedPage;
+
+    expect('grantedUsers' in pageToResponse(page)).toBe(false);
+    expect('grantedUsers' in pageToListRowResponse(page)).toBe(false);
+  });
+});
+
 describe('RFC-0020 §1 — content type discriminator', () => {
   function makeRevision(overrides: Partial<PopulatedRevision> = {}): PopulatedRevision {
     return {
