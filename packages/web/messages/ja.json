@@ -474,7 +474,7 @@
   "admin.users.action.reset_password_failed": "パスワードのリセットに失敗しました。",
   "admin.users.action.reset_password_mail_failed": "メールを送れませんでした。メールの設定を確かめてください",
   "admin.users.action.reset_password_pending": "リセット中...",
-  "admin.users.action.reset_password_sent": "{email} に再設定のリンクを送りました。本人のログインはすべてサインアウトされました。本人はメールのリンクで新しいパスワードを設定します",
+  "admin.users.action.reset_password_sent": "{email} に再設定のリンクを送りました。本人のログインはすべてサインアウトされ、今のパスワードは使えなくなりました。本人はメールのリンクで新しいパスワードを設定します",
   "admin.users.action.role_failed": "管理者権限の更新に失敗しました。",
   "admin.users.action.self_disabled_hint": "自分自身に対して実行できない操作です。",
   "admin.users.action.status_failed": "ユーザー状態の更新に失敗しました。",

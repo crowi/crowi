@@ -474,7 +474,7 @@
   "admin.users.action.reset_password_failed": "Failed to reset password.",
   "admin.users.action.reset_password_mail_failed": "The mail could not be sent. Check the mail settings",
   "admin.users.action.reset_password_pending": "Resetting...",
-  "admin.users.action.reset_password_sent": "A reset link was sent to {email}. All of their sessions were signed out. They set a new password from the link in the mail",
+  "admin.users.action.reset_password_sent": "A reset link was sent to {email}. All of their sessions were signed out and their current password no longer works. They set a new password from the link in the mail",
   "admin.users.action.role_failed": "Failed to update admin permission.",
   "admin.users.action.self_disabled_hint": "You cannot perform this action on your own account.",
   "admin.users.action.status_failed": "Failed to update user status.",

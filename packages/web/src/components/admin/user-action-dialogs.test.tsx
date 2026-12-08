@@ -196,7 +196,7 @@ describe('ResetPasswordResultDialog', () => {
   it('names the address the link went to and shows no password field', () => {
     render(<ResetPasswordResultDialog sentTo="dave@example.com" pending={false} errorMessage={null} onOpenChange={vi.fn()} />);
 
-    expect(screen.getByText(/^dave@example.com に再設定のリンクを送りました。/)).toBeInTheDocument();
+    expect(screen.getByText(/^dave@example.com に再設定のリンクを送りました。.*今のパスワードは使えなくなりました。/)).toBeInTheDocument();
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
   });
 
