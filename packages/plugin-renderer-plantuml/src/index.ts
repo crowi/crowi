@@ -1,10 +1,9 @@
 import { createHash } from 'node:crypto';
 import { z } from 'zod/v3';
 import type { CodeBlockInfo, CodeBlockRenderer, CrowiPlugin, RenderError, RendererRegistry, RenderResult, StructuredRenderPayload } from '@crowi/plugin-api';
-import { extractSvgDimensions, sanitizeSvg as sanitizeSvgShared } from '@crowi/plugin-api';
+import { extractSvgDimensions, sanitizeSvg } from '@crowi/plugin-api';
 import { encode as encodePlantUml } from './encoder';
 import { extractPngDimensions } from './png-dimensions';
-import { sanitizeSvg } from './sanitize';
 
 /**
  * @crowi/plugin-renderer-plantuml
@@ -12,7 +11,8 @@ import { sanitizeSvg } from './sanitize';
  * Renders ```plantuml fenced code blocks via an operator-configured
  * PlantUML server. The diagram source is deflate+base64-encoded
  * (`plantuml-encoder`) and fetched from `${serverUrl}/${format}/${encoded}`,
- * then either inlined as SVG (sanitized) or embedded as a base64 PNG.
+ * then embedded as an `<img>` with a base64 `data:` URL (SVG is sanitized
+ * first, PNG is embedded as-is).
  *
  * Phase 6 ships this as the first user of `addCodeBlockRenderer`
  * and the cache contract (Phase 4 PluginRenderCache). Failures are
@@ -38,7 +38,7 @@ export const plantumlConfigSchema = z.object({
   outputFormat: z
     .enum(['svg', 'png'])
     .default('svg')
-    .describe('Image format the server returns. SVG is preferred (smaller, interactive); PNG is a fallback for installs whose server only serves PNG.'),
+    .describe('Image format the server returns. SVG is preferred (smaller, scalable); PNG is a fallback for installs whose server only serves PNG.'),
 });
 
 export type PlantUmlConfig = z.infer<typeof plantumlConfigSchema>;
@@ -47,6 +47,11 @@ export type PlantUmlConfig = z.infer<typeof plantumlConfigSchema>;
 const FETCH_TIMEOUT_MS = 10_000;
 /** Fresh cache TTL — 1 hour. SWR window = 4h via cachedRender default. */
 const CACHE_TTL_SEC = 60 * 60;
+/**
+ * `data-crowi-renderer-*` is the producer-agnostic contract Web's `renderer-presentation.tsx` reads
+ * (click-to-enlarge, dark-mode neutral face); the classes serve legacy ASTs and renderer-specific CSS.
+ */
+const DIAGRAM_IMG_ATTRS = 'class="diagram-embed plantuml-embed" data-crowi-renderer-presentation="diagram" data-crowi-renderer-state="ready"';
 
 /**
  * Build the CodeBlockRenderer instance, bound to a resolved config.
@@ -57,8 +62,7 @@ export function createPlantUmlRenderer(config: PlantUmlConfig): CodeBlockRendere
   return {
     // Phase 3 (feature-plugin-renderer-mermaid spec §9): bumped from 1 to
     // 2 when the sanitizer switched from the regex-based implementation
-    // to the shared svg-sanitize package (bundled into this dist, not a
-    // runtime dependency — see `sanitize.ts`) and the output class changed
+    // to the shared svg-sanitize package and the output class changed
     // from `plantuml-embed` to `diagram-embed plantuml-embed`.
     // feature-renderer-plugin-boundary Phase 2 (§3.1)
     // bumps 2 → 3: success output additionally carries the generic
@@ -79,7 +83,12 @@ export function createPlantUmlRenderer(config: PlantUmlConfig): CodeBlockRendere
     // unchanged byte-for-byte). Without the bump, pre-RFC-0023 cache
     // hits (no `structured`) would keep serving sidecar-less results
     // until natural TTL expiry.
-    cacheVersion: 4,
+    //
+    // 4 → 5: SVG success output is an `<img>` data URL instead of inline
+    // SVG, so cached inline-SVG rows must not be served again. Unlike the
+    // earlier bumps it is paired with `RENDERER_PIPELINE_VERSION` 2.0.1, so
+    // saved ASTs holding inline SVG recompute too.
+    cacheVersion: 5,
     reservation: { variant: 'aspect', aspectRatio: 16 / 9 },
     computeEmbedKey: (info: CodeBlockInfo) => {
       // Hash the diagram source only — operator changing serverUrl /
@@ -117,8 +126,7 @@ export function createPlantUmlRenderer(config: PlantUmlConfig): CodeBlockRendere
       }
 
       if (config.outputFormat === 'svg') {
-        const svg = await response.text();
-        const sanitized = sanitizeSvg(svg);
+        const sanitized = sanitizeSvg(await response.text(), { allowSafeHref: false });
         if (!sanitized.ok) {
           // The server-supplied SVG failed the shared sanitizer's
           // structural checks (malformed XML, non-svg root, ...) — treat
@@ -129,18 +137,7 @@ export function createPlantUmlRenderer(config: PlantUmlConfig): CodeBlockRendere
             error: { code: 'unknown', message: `PlantUML server returned an SVG document rejected by the sanitizer (${sanitized.reason})` },
           };
         }
-        return {
-          // `data-crowi-renderer-presentation="diagram"
-          // data-crowi-renderer-state="ready"` (feature-renderer-plugin-
-          // boundary Phase 2 §3.1) is the producer-agnostic contract
-          // Web's `renderer-presentation.tsx` reads for the
-          // click-to-enlarge / dark-mode-neutral-face treatment;
-          // `diagram-embed plantuml-embed` stay alongside it, unchanged,
-          // for legacy-AST dual-accept + renderer-specific CSS.
-          html: `<div class="diagram-embed plantuml-embed" data-crowi-renderer-presentation="diagram" data-crowi-renderer-state="ready">${sanitized.svg}</div>`,
-          ttlSec: CACHE_TTL_SEC,
-          ...buildSvgStructured(svg),
-        };
+        return { ...buildSvgResult(sanitized.svg), ttlSec: CACHE_TTL_SEC };
       }
 
       // PNG path — base64 the binary body. The plugin returns a
@@ -150,7 +147,7 @@ export function createPlantUmlRenderer(config: PlantUmlConfig): CodeBlockRendere
       const buf = Buffer.from(await response.arrayBuffer());
       const b64 = buf.toString('base64');
       return {
-        html: `<img class="diagram-embed plantuml-embed" data-crowi-renderer-presentation="diagram" data-crowi-renderer-state="ready" alt="" src="data:image/png;base64,${b64}">`,
+        html: `<img ${DIAGRAM_IMG_ATTRS} alt="" src="data:image/png;base64,${b64}">`,
         ttlSec: CACHE_TTL_SEC,
         ...buildPngStructured(buf, b64),
       };
@@ -158,38 +155,35 @@ export function createPlantUmlRenderer(config: PlantUmlConfig): CodeBlockRendere
   };
 }
 
-/** Fixed accessible alt for the sidecar — never derived from diagram source (same adversarial rule as Mermaid's alt). */
+/** Fixed accessible alt for the SVG `<img>` and both sidecars — never derived from diagram source (same adversarial rule as Mermaid's alt). */
 const SIDECAR_ALT = 'PlantUML diagram';
 /** Wire-schema intrinsic dimension bounds (`CrowiDimensionSchema`, RFC-0023 §7). */
 const MAX_SIDECAR_DIMENSION = 16_384;
 
 /**
- * RFC-0023 §1/§10 — the SVG branch's `crowiDiagram` sidecar. The
- * sidecar SVG runs through an INDEPENDENT second sanitisation pass with
- * `allowSafeHref: false` (unlike the html branch's `allowSafeHref:
- * true` pass): declared clients render the typed node natively and must
- * never receive live foreign links. The two passes fail independently —
- * this helper failing (strict sanitize reject / underivable dimensions)
- * only drops `structured` (html-only fallback), never the html; and it
- * never reuses the html branch's sanitised output.
+ * The SVG is never inlined into the page: the web re-reads generated HTML with
+ * an HTML parser, which can see elements where the XML parser the sanitizer
+ * uses saw none. Inside an `<img>` the SVG is not part of the document.
+ *
+ * The `<img>` and the RFC-0023 `crowiDiagram` sidecar share one sanitized
+ * payload. `width`/`height` give the image its intrinsic size (the sanitizer
+ * drops the root `style` attribute); the sidecar is omitted when the size is
+ * underivable or outside the wire schema's range.
  */
-function buildSvgStructured(rawSvg: string): { structured?: StructuredRenderPayload } {
-  const strict = sanitizeSvgShared(rawSvg, { allowSafeHref: false });
-  if (!strict.ok) return {};
-  const dims = extractSvgDimensions(strict.svg);
-  if (!dims || !dimsWithinWire(dims)) return {};
+function buildSvgResult(svg: string): { html: string; structured?: StructuredRenderPayload } {
+  const base64 = Buffer.from(svg, 'utf8').toString('base64');
+  const dims = extractSvgDimensions(svg);
+  const sizeAttrs = dims ? ` width="${dims.width}" height="${dims.height}"` : '';
+  const html = `<img ${DIAGRAM_IMG_ATTRS} alt="${SIDECAR_ALT}" src="data:image/svg+xml;base64,${base64}"${sizeAttrs}>`;
+  if (!dims || !dimsWithinWire(dims)) return { html };
   return {
+    html,
     structured: {
       node: {
         type: 'crowiDiagram',
         kind: 'plantuml',
         alt: SIDECAR_ALT,
-        image: {
-          mediaType: 'image/svg+xml',
-          base64: Buffer.from(strict.svg, 'utf8').toString('base64'),
-          width: dims.width,
-          height: dims.height,
-        },
+        image: { mediaType: 'image/svg+xml', base64, width: dims.width, height: dims.height },
       },
     },
   };
@@ -238,9 +232,9 @@ const plugin: CrowiPlugin = {
   configI18n: {
     ja: {
       serverUrl: { label: 'サーバー URL', description: 'PlantUML サーバーのベース URL。' },
-      format: {
+      outputFormat: {
         label: '画像形式',
-        description: 'サーバーが返す画像形式。SVG 推奨（軽量で対話的）。PNG は SVG を返せないサーバー向けのフォールバックです。',
+        description: 'サーバーが返す画像形式。SVG 推奨（軽量で拡大に強い）。PNG は SVG を返せないサーバー向けのフォールバックです。',
       },
     },
   },

@@ -346,8 +346,10 @@ describe('computeRevisionRenderArtifactsAsync — renderPending marker scan on t
   // feature-html-sanitizer-web bumps it to 2.0.0 (major): producers stamp
   // `data.g = 1` on every generated `html` node, which an older stored AST
   // lacks, so it recomputes per read.
-  it('RENDERER_PIPELINE_VERSION is 2.0.0 (generated html provenance mark, major bump)', () => {
-    expect(RENDERER_PIPELINE_VERSION).toBe('2.0.0');
+  // 2.0.1 (patch): PlantUML SVG became an `<img>` data URL, so a stored AST
+  // still holding inline SVG must recompute per read.
+  it('RENDERER_PIPELINE_VERSION is 2.0.1 (PlantUML SVG embedded as an image, patch bump)', () => {
+    expect(RENDERER_PIPELINE_VERSION).toBe('2.0.1');
   });
 
   it('recomputes a 1.3.0-stored AST on read so generated html carries data.g = 1, leaving the stored AST object untouched', async () => {
