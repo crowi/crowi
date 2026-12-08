@@ -113,6 +113,9 @@ class FakeRedis extends EventEmitter implements NotificationsRedisClient {
  * deterministic slug; the distinct-instance-keyspace describe block below
  * passes a distinct `clientUrl` per instance instead.
  */
+/** `fakeCrowi` carries no models, so the credential check is stubbed. */
+const liveCredential = { checkCredential: async () => 'live' as const };
+
 const fakeCrowi = (redis: NotificationsRedisClient | null, clientUrl = 'https://notifications-test.example.com'): Crowi =>
   ({ redis, getBaseUrl: () => clientUrl, getEnv: () => ({}) as NodeJS.ProcessEnv }) as unknown as Crowi;
 
@@ -136,7 +139,7 @@ async function startTestServer(opts: { redis?: 'on' | 'off' } = {}): Promise<Tes
   const primary = opts.redis === 'off' ? null : new FakeRedis();
   const server = http.createServer();
   const crowi = fakeCrowi(primary);
-  const attachment = await attachNotificationsServer(server, crowi);
+  const attachment = await attachNotificationsServer(server, crowi, liveCredential);
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const port = (server.address() as AddressInfo).port;
   return { server, port, attachment, primary };
@@ -232,7 +235,8 @@ function expectWsClose(url: string, timeoutMs = 10000): Promise<number> {
   });
 }
 
-const validTokenFor = (userId: string): string => createNotificationsTokenUtil().signNotificationsToken({ selfUserId: userId }).token;
+const validTokenFor = (userId: string): string =>
+  createNotificationsTokenUtil().signNotificationsToken({ cred: { kind: 'web', authVersion: 0 }, selfUserId: userId }).token;
 
 /**
  * Poll until `predicate()` returns true or the timeout elapses.
@@ -438,7 +442,7 @@ describe('attachNotificationsServer — distinct instance keyspace (feature-redi
       expect(channelA).not.toBe(channelB);
 
       const httpServerB = http.createServer();
-      const attachmentB = await attachNotificationsServer(httpServerB, crowiB);
+      const attachmentB = await attachNotificationsServer(httpServerB, crowiB, liveCredential);
       await new Promise<void>((resolve) => httpServerB.listen(0, '127.0.0.1', resolve));
       const portB = (httpServerB.address() as AddressInfo).port;
 
@@ -701,7 +705,7 @@ describe('attachNotificationsServer — subscriber outage survives (feature-redi
 
     const server = http.createServer();
     const crowi = fakeCrowi(primary);
-    const attachment = await attachNotificationsServer(server, crowi);
+    const attachment = await attachNotificationsServer(server, crowi, liveCredential);
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     const port = (server.address() as AddressInfo).port;
     expect(dups).toHaveLength(1);
@@ -766,6 +770,52 @@ describe('attachNotificationsServer — subscriber outage survives (feature-redi
         ws.on('close', () => resolve());
         ws.close();
       });
+    } finally {
+      await stopNotificationsHttpServer(server, attachment);
+    }
+  }, 15000);
+});
+
+describe('attachNotificationsServer — credential re-check', () => {
+  it('a revoked credential or a suspended user closes notifications connections', async () => {
+    let answer: () => Promise<'live' | 'revoked'> = async () => 'live';
+    const checked: string[] = [];
+    const server = http.createServer();
+    const attachment = await attachNotificationsServer(server, fakeCrowi(null), {
+      checkCredential: (userId) => {
+        checked.push(userId);
+        return answer();
+      },
+    });
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const port = (server.address() as AddressInfo).port;
+    const url = `ws://127.0.0.1:${port}/notifications/user-cred?token=${validTokenFor('user-cred')}`;
+
+    try {
+      const tabs = [new WebSocket(url), new WebSocket(url)];
+      const codes: number[] = [];
+      for (const tab of tabs) tab.on('close', (code: number) => codes.push(code));
+      await Promise.all(tabs.map((tab) => new Promise<void>((resolve) => tab.on('open', () => resolve()))));
+      checked.length = 0;
+
+      // An unreadable credential keeps the connections; the two tabs share one check.
+      answer = async () => {
+        throw new Error('read failed');
+      };
+      await attachment.recheckCredentials();
+      expect(checked).toEqual(['user-cred']);
+      expect(tabs.map((tab) => tab.readyState)).toEqual([WebSocket.OPEN, WebSocket.OPEN]);
+
+      answer = async () => 'revoked';
+      await attachment.recheckCredentials();
+      await waitUntil(() => codes.length === 2);
+      expect(codes).toEqual([4401, 4401]);
+
+      expect(await expectWsClose(url)).toBe(4401);
+      answer = async () => {
+        throw new Error('read failed');
+      };
+      expect(await expectWsClose(url)).toBe(4401);
     } finally {
       await stopNotificationsHttpServer(server, attachment);
     }

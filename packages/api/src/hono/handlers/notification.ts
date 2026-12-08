@@ -44,6 +44,7 @@ import type { PageDocument } from 'src/models/page';
 import { authorizePagesRead } from 'src/service/page-authorization-read';
 import { createNotificationsTokenUtil } from 'src/util/notifications-token';
 import { isValidObjectId, toISOStringOrNull, toStringId, toUserPublic } from 'src/util/ts-rest-helpers';
+import { credentialRefOf } from 'src/util/ws-credential';
 
 import type { CrowiHonoBindings } from '../app';
 import { createJwtAuth } from '../middleware/auth';
@@ -259,7 +260,7 @@ export const registerNotificationRoutes = <E extends OpenAPIHono<CrowiHonoBindin
         debug('getNotificationsToken called by:', { userId });
 
         try {
-          const { token, expiresAt } = notificationsTokenUtil.signNotificationsToken({ selfUserId: userId });
+          const { token, expiresAt } = notificationsTokenUtil.signNotificationsToken({ selfUserId: userId, cred: credentialRefOf(c) });
           return c.json(
             {
               token,

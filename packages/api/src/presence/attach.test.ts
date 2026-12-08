@@ -235,7 +235,7 @@ describe('attachPresenceServer (feature-presence-consistency-fixes)', () => {
   });
 
   function mintPresenceToken(): string {
-    return createPresenceTokenUtil().signPresenceToken({ userId, pageId }).token;
+    return createPresenceTokenUtil().signPresenceToken({ cred: { kind: 'web', authVersion: 0 }, userId, pageId }).token;
   }
 
   describe('happy path (regression guard)', () => {
@@ -281,7 +281,7 @@ describe('attachPresenceServer (feature-presence-consistency-fixes)', () => {
       return _id.toString();
     };
     const open = (port: number, forPage: string, forUser = userId) => {
-      const token = createPresenceTokenUtil().signPresenceToken({ userId: forUser, pageId: forPage }).token;
+      const token = createPresenceTokenUtil().signPresenceToken({ cred: { kind: 'web', authVersion: 0 }, userId: forUser, pageId: forPage }).token;
       return connectWs(`ws://127.0.0.1:${port}/presence/${encodeURIComponent(forPage)}?token=${encodeURIComponent(token)}`);
     };
 
@@ -374,7 +374,7 @@ describe('attachPresenceServer (feature-presence-consistency-fixes)', () => {
       return _id.toString();
     };
     const open = (port: number, forPage: string, forUser = userId) => {
-      const token = createPresenceTokenUtil().signPresenceToken({ userId: forUser, pageId: forPage }).token;
+      const token = createPresenceTokenUtil().signPresenceToken({ cred: { kind: 'web', authVersion: 0 }, userId: forUser, pageId: forPage }).token;
       return connectWs(`ws://127.0.0.1:${port}/presence/${encodeURIComponent(forPage)}?token=${encodeURIComponent(token)}`);
     };
     const joined = (tab: CapturedWs) => waitUntil(() => tab.messages.some((m) => m.type === 'viewers'));
@@ -481,6 +481,34 @@ describe('attachPresenceServer (feature-presence-consistency-fixes)', () => {
         await waitUntil(() => order.includes('join-settled') && order.indexOf('leave', order.indexOf('join-settled')) > -1);
         expect(await presence.listViewers(forPage)).toEqual([]);
       } finally {
+        await stopTestServer(testServer);
+      }
+    });
+
+    it('a revoked credential closes and refuses presence connections', async () => {
+      const testServer = await startTestServer();
+      try {
+        const forPage = await rawPage({});
+        const tab = open(testServer.port, forPage);
+        await joined(tab);
+        const credentials = await import('src/util/ws-credential');
+        const check = jest.spyOn(credentials, 'checkWsCredential').mockRejectedValueOnce(new Error('down'));
+        await testServer.attachment.recheckConnections({ userId });
+        expect(check).toHaveBeenCalledTimes(1);
+        expect(tab.closeCode).toBeNull();
+
+        check.mockRestore();
+        // The token was minted for generation 0, so a moved generation is a revoked session.
+        await crowi.model('User').updateOne({ _id: userId }, { $set: { authVersion: 1 } });
+        await testServer.attachment.recheckConnections({ userId });
+        await waitUntil(() => tab.closeCode !== null);
+        expect(tab.closeCode).toBe(WS_CLOSE_CODES.INVALID_TOKEN);
+
+        const again = open(testServer.port, forPage);
+        await waitUntil(() => again.closeCode !== null);
+        expect(again.closeCode).toBe(WS_CLOSE_CODES.INVALID_TOKEN);
+      } finally {
+        await crowi.model('User').updateOne({ _id: userId }, { $set: { authVersion: 0 } });
         await stopTestServer(testServer);
       }
     });

@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { NotificationsTokenPayloadSchema, type NotificationsTokenPayload } from '@crowi/api-contract';
+import { NotificationsTokenPayloadSchema, type NotificationsTokenPayload, type WsCredentialRef } from '@crowi/api-contract';
 
 import { createSignedTokenUtil } from './signed-token-factory';
 
@@ -38,6 +38,8 @@ export interface NotificationsTokenClaims {
    * channel even with a valid token.
    */
   selfUserId: string;
+  /** The credential the token was minted with. */
+  cred: WsCredentialRef;
 }
 
 export interface SignNotificationsTokenResult {

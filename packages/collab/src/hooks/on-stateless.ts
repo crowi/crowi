@@ -14,12 +14,14 @@ export interface OnStatelessDeps {
   rechecker: Pick<CollabAuthorizationRechecker, 'bindConnection'>;
 }
 
+const readonlyRefusal: CollabSaveErrorPayload = { kind: 'crowi:save-error', code: 'READONLY', message: 'connection is readonly' };
+
 /**
  * Hocuspocus's `onStateless` hook carries the client's `crowi:save`. Anything that is not JSON or not a save is left
- * for other consumers of the channel. A save runs on the connection's own registry entry (bound here, with no await
- * before the save takes its snapshot) and always answers on the same connection — `crowi:save-ok` with the revision
- * id, or `crowi:save-error` with a fixed code and message. The hook never throws: a thrown error would close the
- * connection and lose the user's unsaved edits.
+ * for other consumers of the channel. A readonly connection's save is refused before the save flow. A save runs on the
+ * connection's own registry entry (bound here, with no await before the save takes its snapshot) and always answers on
+ * the same connection — `crowi:save-ok` with the revision id, or `crowi:save-error` with a fixed code and message. The
+ * hook never throws: a thrown error would close the connection and lose the user's unsaved edits.
  */
 export function createOnStateless(deps: OnStatelessDeps) {
   return async (data: onStatelessPayload): Promise<void> => {
@@ -35,6 +37,12 @@ export function createOnStateless(deps: OnStatelessDeps) {
     const message = CollabSaveMessageSchema.safeParse(parsed);
     if (!message.success) {
       debug('skip: payload does not match crowi:save schema');
+      return;
+    }
+
+    if (connection.readOnly) {
+      // Answered, never thrown: a throw from this hook closes nothing and only leaves an unhandled rejection.
+      connection.sendStateless(JSON.stringify(readonlyRefusal));
       return;
     }
 
@@ -55,7 +63,7 @@ export function createOnStateless(deps: OnStatelessDeps) {
         err instanceof CollabSaveError
           ? { kind: 'crowi:save-error', code: err.code, message: err.message }
           : err instanceof CollabNotAuthorizedError
-            ? { kind: 'crowi:save-error', code: 'READONLY', message: 'connection is readonly' }
+            ? readonlyRefusal
             : { kind: 'crowi:save-error', code: 'DB_ERROR', message: 'the save could not be completed' };
       connection.sendStateless(JSON.stringify(errPayload));
       console.warn(`[crowi:collab] save failed for page ${documentName}: ${errPayload.code}`);

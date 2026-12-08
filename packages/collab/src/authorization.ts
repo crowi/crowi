@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import type { SerializedAccessVectorV1 } from '@crowi/api-contract';
+import type { SerializedAccessVectorV1, WsCredentialRef } from '@crowi/api-contract';
 import Debug from 'debug';
 import type * as Y from 'yjs';
 import type { DocEpochStore } from './doc-epoch';
@@ -11,8 +11,9 @@ const debug = Debug('crowi:collab:authorization');
 /**
  * The live connection registry of one collab engine: who is connected, the last authorization decision each
  * connection holds, and the real socket each one rides on. A decision is re-checked on notification and on a fixed
- * tick; a definite loss closes the real WebSocket, while an uncertain answer (still checking, a failed read, a
- * pending transition) keeps the last definite decision and never turns into a denial.
+ * tick, together with the credential it was opened with; a definite loss closes the real WebSocket, while an uncertain
+ * answer (still checking, a failed read, a pending transition) keeps the last definite decision and never turns into a
+ * denial.
  *
  * A connection is keyed by a server-minted id, never by the context object: Hocuspocus copies the context into new
  * objects (hook payloads, token sync), so identity lookups would silently miss.
@@ -20,12 +21,15 @@ const debug = Debug('crowi:collab:authorization');
 
 export type RecheckTarget = { pageId: string } | { userId: string } | 'all';
 
-export type CollabCloseReason = 'page-access-revoked' | 'page-lifecycle-changed' | 'collab-unavailable';
+export type CollabCloseReason = 'page-access-revoked' | 'page-lifecycle-changed' | 'collab-unavailable' | 'forbidden-message' | 'credential-revoked';
 
 const CLOSE_CODES: Readonly<Record<CollabCloseReason, number>> = {
   'page-access-revoked': 4403,
   'page-lifecycle-changed': 4409,
   'collab-unavailable': 1013,
+  'forbidden-message': 4403,
+  // "Stale token", not "access lost": the client fetches a fresh token, which a still-valid credential is given.
+  'credential-revoked': 4401,
 };
 
 /** The real socket a connection rides on. `close` must reach the transport, not only the Yjs protocol. */
@@ -121,6 +125,7 @@ interface AccessState {
   readonly pageId: string;
   readonly epoch: number;
   readonly av: SerializedAccessVectorV1;
+  readonly credential: WsCredentialRef;
   readonly transport: TransportState | null;
   readonly: boolean;
   /** Admitted editable: a confirmed edit loss closes it. */
@@ -274,32 +279,36 @@ export function createCollabAuthorizationRechecker(options: CreateCollabAuthoriz
   async function runCheck(state: AccessState): Promise<void> {
     await acquireProbeSlot();
     const generation = ++state.generation;
-    let settledByDeadline = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
       if (!state.open || state.disposed || stopped) return;
       state.phase = 'checking';
       const probe = port.probe(state.pageId, state.userId);
+      const credential = port.checkCredential(state.userId, state.credential, state.editable ? 'pages:write' : 'pages:read');
       const deadline = new Promise<'timeout'>((resolve) => {
         timer = setTimeout(() => resolve('timeout'), deadlineMs);
         timer.unref?.();
       });
-      const first = await Promise.race([
-        probe.then(
-          (value) => ({ value }) as const,
-          () => 'error' as const,
-        ),
-        deadline,
-      ]);
-      if (first === 'timeout' || first === 'error') {
-        settledByDeadline = first === 'timeout';
+      const settle = <T>(query: Promise<T>) =>
+        Promise.race([
+          query.then(
+            (value) => ({ value }) as const,
+            () => 'error' as const,
+          ),
+          deadline,
+        ]);
+      const [probed, checked] = await Promise.all([settle(probe), settle(credential)]);
+      const current = generation === state.generation && state.open && !state.disposed && !stopped;
+      // A revoked credential closes whatever became of the probe; an unreadable one says nothing.
+      if (current && typeof checked === 'object' && checked.value === 'revoked') closeAccess(state.id, 'credential-revoked');
+      if (probed === 'timeout' || probed === 'error') {
         if (generation === state.generation && state.open && !state.disposed) state.phase = 'failed';
-        // A query that outlived its deadline keeps its probe slot until it settles; its answer is discarded.
-        if (settledByDeadline) await probe.catch(() => undefined);
-        return;
+      } else if (generation === state.generation && !stopped) {
+        applyResult(state, probed.value);
       }
-      if (generation !== state.generation || stopped) return;
-      applyResult(state, first.value);
+      // A query that outlived its deadline keeps its probe slot until it settles; its answer is discarded.
+      if (probed === 'timeout') await probe.catch(() => undefined);
+      if (checked === 'timeout') await credential.catch(() => undefined);
     } finally {
       if (timer) clearTimeout(timer);
       releaseProbeSlot();
@@ -349,6 +358,7 @@ export function createCollabAuthorizationRechecker(options: CreateCollabAuthoriz
         pageId: context.pageId,
         epoch: context.epoch,
         av: context.av,
+        credential: context.credential,
         transport: transportState,
         readonly: context.readonly,
         editable: !context.readonly,

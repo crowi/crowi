@@ -319,16 +319,24 @@ describe('Routes /api/pages/:id/yjs-token (Hono getYjsToken)', () => {
       authorityVersion: 0,
       legacyPageAuthorizationDigest: 'a'.repeat(64),
     };
-    const { token } = util.signWsToken({ userId: userHex, pageId: pageHex, readonly: true, epoch: 0, av });
+    const { token } = util.signWsToken({ cred: { kind: 'web', authVersion: 0 }, userId: userHex, pageId: pageHex, readonly: true, epoch: 0, av });
     const payload = util.verifyWsToken(token);
     expect(payload).toMatchObject({ userId: userHex, pageId: pageHex, readonly: true, epoch: 0, av });
-    const foreign = util.signWsToken({ userId: userHex, pageId: pageHex, readonly: true, epoch: 0, av: { ...av, actorId: 'b'.repeat(24) } });
+    const foreign = util.signWsToken({
+      cred: { kind: 'web', authVersion: 0 },
+      userId: userHex,
+      pageId: pageHex,
+      readonly: true,
+      epoch: 0,
+      av: { ...av, actorId: 'b'.repeat(24) },
+    });
     expect(util.verifyWsToken(foreign.token)).toBeNull();
     const legacy = (util.signWsToken as unknown as (claims: Record<string, unknown>) => { token: string })({
       userId: userHex,
       pageId: pageHex,
       readonly: true,
       epoch: 0,
+      cred: { kind: 'web', authVersion: 0 },
     });
     expect(util.verifyWsToken(legacy.token)).toBeNull();
   });

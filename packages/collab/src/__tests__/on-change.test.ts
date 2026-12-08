@@ -24,6 +24,8 @@ function makePersistence(): Pick<CollabPersistencePort, 'appendJournal' | 'count
   };
 }
 
+const contributorsTracker = { record: jest.fn() };
+
 const payload = (document: Y.Doc, extra: Record<string, unknown> = {}) =>
   ({ documentName: 'page-1', document, update: new Uint8Array([1, 2, 3]), context: {}, ...extra }) as unknown as onChangePayload;
 
@@ -32,7 +34,7 @@ describe('createOnChange — document-fixed epoch journal', () => {
     const docEpochs = createDocEpochStore();
     const persistence = makePersistence();
     const compactor: Pick<Compactor, 'compactDocument'> = { compactDocument: jest.fn() };
-    const onChange = createOnChange({ persistence, compactor, docEpochs });
+    const onChange = createOnChange({ persistence, compactor, docEpochs, contributorsTracker });
     const doc = new Y.Doc();
     docEpochs.bindDocument(doc, 4);
     await onChange(payload(doc));
@@ -43,7 +45,7 @@ describe('createOnChange — document-fixed epoch journal', () => {
   test('an older document keeps its own epoch after the shared per-page epoch moved on (no re-tagging, no refusal)', async () => {
     const docEpochs = createDocEpochStore();
     const persistence = makePersistence();
-    const onChange = createOnChange({ persistence, compactor: { compactDocument: jest.fn() }, docEpochs });
+    const onChange = createOnChange({ persistence, compactor: { compactDocument: jest.fn() }, docEpochs, contributorsTracker });
     const oldDoc = new Y.Doc();
     docEpochs.bindDocument(oldDoc, 2);
     const newDoc = new Y.Doc();
@@ -65,7 +67,7 @@ describe('createOnChange — document-fixed epoch journal', () => {
   test('an update with no client connection (Redis or server origin) is journalled the same way', async () => {
     const docEpochs = createDocEpochStore();
     const persistence = makePersistence();
-    const onChange = createOnChange({ persistence, compactor: { compactDocument: jest.fn() }, docEpochs });
+    const onChange = createOnChange({ persistence, compactor: { compactDocument: jest.fn() }, docEpochs, contributorsTracker });
     const doc = new Y.Doc();
     docEpochs.bindDocument(doc, 0);
     await onChange(payload(doc, { connection: undefined, context: {} }));
@@ -75,7 +77,7 @@ describe('createOnChange — document-fixed epoch journal', () => {
   test('a document no load recorded is not journalled', async () => {
     const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
     const persistence = makePersistence();
-    const onChange = createOnChange({ persistence, compactor: { compactDocument: jest.fn() }, docEpochs: createDocEpochStore() });
+    const onChange = createOnChange({ persistence, compactor: { compactDocument: jest.fn() }, docEpochs: createDocEpochStore(), contributorsTracker });
     await onChange(payload(new Y.Doc()));
     expect(persistence.rows).toHaveLength(0);
     warnSpy.mockRestore();
@@ -86,11 +88,38 @@ describe('createOnChange — document-fixed epoch journal', () => {
     const persistence = makePersistence();
     persistence.count = 150;
     const compactDocument = jest.fn().mockResolvedValue(null);
-    const onChange = createOnChange({ persistence, compactor: { compactDocument }, docEpochs });
+    const onChange = createOnChange({ persistence, compactor: { compactDocument }, docEpochs, contributorsTracker });
     const doc = new Y.Doc();
     docEpochs.bindDocument(doc, 5);
     for (let i = 0; i < 10; i++) await onChange(payload(doc));
     expect(compactDocument).toHaveBeenCalledTimes(1);
     expect(compactDocument).toHaveBeenCalledWith('page-1', doc, 5);
+  });
+
+  test('records the connection user before the first await, never redis or local', async () => {
+    const docEpochs = createDocEpochStore();
+    const persistence = makePersistence();
+    const record = jest.fn();
+    let appended!: () => void;
+    // The append never settles during the assertions: what is recorded by now was recorded before awaiting it.
+    persistence.appendJournal = () =>
+      new Promise<void>((resolve) => {
+        appended = resolve;
+      });
+    const onChange = createOnChange({ persistence, compactor: { compactDocument: jest.fn() }, docEpochs, contributorsTracker: { record } });
+    const doc = new Y.Doc();
+    docEpochs.bindDocument(doc, 3);
+
+    const pending = onChange(payload(doc, { context: { userId: 'alice' }, transactionOrigin: { source: 'connection' } }));
+    expect(record.mock.calls).toEqual([['page-1', 3, 'alice']]);
+    appended();
+    await pending;
+
+    for (const transactionOrigin of [{ source: 'redis' }, { source: 'local' }, undefined]) {
+      const other = onChange(payload(doc, { context: { userId: 'bob' }, transactionOrigin }));
+      appended();
+      await other;
+    }
+    expect(record).toHaveBeenCalledTimes(1);
   });
 });
