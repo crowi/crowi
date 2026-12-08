@@ -321,6 +321,58 @@ describe('extractPagePaths', () => {
     expect(out.get(encoded)).toBe('/team/my page');
   });
 
+  it('drops app screens and routes where no page can live, so they get no card', () => {
+    const screens = [
+      '/admin',
+      '/admin/users',
+      '/_search?q=x',
+      '/_r/5e1b2c3d4f5a6b7c8d9e0f12',
+      '/_edit/team/handbook',
+      '/-/health',
+      '/login',
+      '/logout',
+      '/me',
+      '/me/creating-pages',
+      '/register',
+      '/installer',
+      '/api/health',
+      '/activate?token=x',
+      '/confirm-email',
+      '/forgot-password',
+      '/reset-password',
+      '/invite/accept',
+      '/oauth/authorize',
+      '/oauth/device',
+      '/trash',
+      '/user',
+      '/user/',
+      '/user/alice/bookmarks',
+    ].map((path) => `${BASE_URL}${path}`);
+
+    expect([...extractPagePaths(screens, BASE_URL).keys()]).toEqual([]);
+  });
+
+  it('keeps every path a page can live at, including look-alikes of the screens', () => {
+    const paths = [
+      '/meeting',
+      '/apiary',
+      '/team/admin',
+      '/team/',
+      '/trash/team/handbook',
+      '/user/alice',
+      '/user/alice/memo',
+      '/invite/guests',
+      '/oauth/setup-guide',
+    ];
+
+    const out = extractPagePaths(
+      paths.map((path) => `${BASE_URL}${path}`),
+      BASE_URL,
+    );
+
+    expect([...out.values()]).toEqual(paths);
+  });
+
   it('detects a bare ObjectId permalink', () => {
     expect(isPageIdPath('/5e1b2c3d4f5a6b7c8d9e0f12')).toBe(true);
     expect(isPageIdPath('/team/handbook')).toBe(false);
