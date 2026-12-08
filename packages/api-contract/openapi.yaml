@@ -4892,9 +4892,6 @@ components:
             type: string
             format: email
           minItems: 1
-        sendEmail:
-          type: boolean
-          default: false
       required:
         - emailList
     InvitedUserResult:
@@ -5029,11 +5026,8 @@ components:
             - name
             - email
             - createdAt
-        newPassword:
-          type: string
       required:
         - user
-        - newPassword
     UpdateAdminUserEmailRequest:
       type: object
       properties:
@@ -5132,10 +5126,13 @@ components:
           type: string
         activePlugin:
           type: string
+        ready:
+          type: boolean
       required:
         - from
         - activeDriver
         - activePlugin
+        - ready
     UpdateMailSettingsRequest:
       type: object
       properties:
@@ -6187,6 +6184,10 @@ components:
             - external-key.unset
             - root-policy.replace
             - recovery.repair
+            - user.password-reset
+            - user.identity-unlink
+            - user.email-change
+            - page-creation.cancel
         target:
           type: object
           properties:
@@ -78897,10 +78898,13 @@ paths:
                     type: string
                   activePlugin:
                     type: string
+                  ready:
+                    type: boolean
                 required:
                   - from
                   - activeDriver
                   - activePlugin
+                  - ready
         '401':
           description: Authentication required
           content:
@@ -80049,7 +80053,9 @@ paths:
         - admin.users
       security:
         - bearerAuth: []
-      summary: Invite a batch of users by email; returns per-email status
+      summary: >-
+        Invite a batch of users by email and mail each an invitation; returns
+        per-email status
       requestBody:
         content:
           application/json:
@@ -80062,9 +80068,6 @@ paths:
                     type: string
                     format: email
                   minItems: 1
-                sendEmail:
-                  type: boolean
-                  default: false
               required:
                 - emailList
       responses:
@@ -80198,6 +80201,27 @@ paths:
                         enum:
                           - Admin permission required
                       redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '409':
+          description: Mail is not configured; nobody was created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - MAIL_NOT_CONFIGURED
+                      message:
                         type: string
                     required:
                       - code
@@ -81381,7 +81405,10 @@ paths:
         - admin.users
       security:
         - bearerAuth: []
-      summary: Reset a user's password to a random value (returns plaintext)
+      summary: Mail a user a password-reset link and sign them out
+      description: >-
+        The link goes only to the user's own address. The user is signed out of
+        every web session and earlier reset links stop working.
       parameters:
         - schema:
             type: string
@@ -81390,7 +81417,7 @@ paths:
           in: path
       responses:
         '200':
-          description: Updated user + new plaintext password
+          description: The reset link was mailed
           content:
             application/json:
               schema:
@@ -81434,11 +81461,8 @@ paths:
                       - name
                       - email
                       - createdAt
-                  newPassword:
-                    type: string
                 required:
                   - user
-                  - newPassword
         '400':
           description: Invalid id
           content:
@@ -81547,6 +81571,46 @@ paths:
                       - message
                 required:
                   - error
+        '409':
+          description: >-
+            Mail is not configured (MAIL_NOT_CONFIGURED), or the user is not
+            active (CONFLICT)
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - MAIL_NOT_CONFIGURED
+                          message:
+                            type: string
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - CONFLICT
+                          message:
+                            type: string
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
         '500':
           description: Internal server error
           content:
@@ -81565,6 +81629,27 @@ paths:
                         type: string
                         enum:
                           - Internal server error
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '502':
+          description: The mail with the reset link could not be sent
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - MAIL_DELIVERY_FAILED
+                      message:
+                        type: string
                     required:
                       - code
                       - message
@@ -81743,27 +81828,44 @@ paths:
                   - error
         '409':
           description: >-
-            User is not in the INVITED status, so there is no pending invite to
-            resend
+            The user is not in the INVITED status (CONFLICT), or mail is not
+            configured (MAIL_NOT_CONFIGURED)
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: object
+                anyOf:
+                  - type: object
                     properties:
-                      code:
-                        type: string
-                        enum:
-                          - CONFLICT
-                      message:
-                        type: string
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - CONFLICT
+                          message:
+                            type: string
+                        required:
+                          - code
+                          - message
                     required:
-                      - code
-                      - message
-                required:
-                  - error
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - MAIL_NOT_CONFIGURED
+                          message:
+                            type: string
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
         '500':
           description: Internal server error (e.g. the invitation email failed to send)
           content:
@@ -82051,8 +82153,8 @@ paths:
       responses:
         '200':
           description: >-
-            Identity removed; passwordIssued/newPassword report whether a
-            password was generated
+            Identity removed; passwordSetup reports whether a password-reset
+            link was mailed to a user who had no password
           content:
             application/json:
               schema:
@@ -82096,13 +82198,17 @@ paths:
                       - name
                       - email
                       - createdAt
-                  passwordIssued:
-                    type: boolean
-                  newPassword:
-                    type: string
+                  passwordSetup:
+                    type:
+                      - string
+                      - 'null'
+                    enum:
+                      - mailed
+                      - mail-failed
+                      - null
                 required:
                   - user
-                  - passwordIssued
+                  - passwordSetup
         '400':
           description: Invalid id
           content:
@@ -82214,28 +82320,46 @@ paths:
                   - error
         '409':
           description: >-
-            Refused: the target is the operating admin themself, or password
-            auth is disabled instance-wide
+            Refused: the target is the operating admin themself, password auth
+            is disabled instance-wide, or the target has no password and mail is
+            not configured
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: object
+                anyOf:
+                  - type: object
                     properties:
-                      code:
-                        type: string
-                        enum:
-                          - CANNOT_UNLINK_SELF
-                          - PASSWORD_AUTH_DISABLED
-                      message:
-                        type: string
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - CANNOT_UNLINK_SELF
+                              - PASSWORD_AUTH_DISABLED
+                          message:
+                            type: string
+                        required:
+                          - code
+                          - message
                     required:
-                      - code
-                      - message
-                required:
-                  - error
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - MAIL_NOT_CONFIGURED
+                          message:
+                            type: string
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
         '500':
           description: Internal server error
           content:
@@ -90037,6 +90161,10 @@ paths:
                             - external-key.unset
                             - root-policy.replace
                             - recovery.repair
+                            - user.password-reset
+                            - user.identity-unlink
+                            - user.email-change
+                            - page-creation.cancel
                         target:
                           type: object
                           properties:

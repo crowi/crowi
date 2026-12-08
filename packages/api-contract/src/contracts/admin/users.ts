@@ -31,6 +31,8 @@ import {
   InviteUsersResponseSchema,
   ListAdminUsersRequestSchema,
   ListAdminUsersResponseSchema,
+  MailDeliveryFailedErrorSchema,
+  MailNotConfiguredErrorSchema,
   PendingUsersCountResponseSchema,
   ResetPasswordResponseSchema,
   RetryUserHomeBlockedErrorSchema,
@@ -114,7 +116,7 @@ export const inviteUsersRoute = createRoute({
   path: '/admin/users/invite',
   tags: ['admin.users'],
   security: [{ bearerAuth: [] }],
-  summary: 'Invite a batch of users by email; returns per-email status',
+  summary: 'Invite a batch of users by email and mail each an invitation; returns per-email status',
   request: {
     body: {
       content: { 'application/json': { schema: InviteUsersRequestSchema } },
@@ -136,6 +138,10 @@ export const inviteUsersRoute = createRoute({
     403: {
       description: 'Admin permission required',
       content: { 'application/json': { schema: AdminRequiredErrorSchema } },
+    },
+    409: {
+      description: 'Mail is not configured; nobody was created',
+      content: { 'application/json': { schema: MailNotConfiguredErrorSchema } },
     },
     500: {
       description: 'Internal server error',
@@ -337,13 +343,14 @@ export const resetPasswordRoute = createRoute({
   path: '/admin/users/{id}/reset-password',
   tags: ['admin.users'],
   security: [{ bearerAuth: [] }],
-  summary: "Reset a user's password to a random value (returns plaintext)",
+  summary: 'Mail a user a password-reset link and sign them out',
+  description: "The link goes only to the user's own address. The user is signed out of every web session and earlier reset links stop working.",
   request: {
     params: AdminUserIdParamSchema,
   },
   responses: {
     200: {
-      description: 'Updated user + new plaintext password',
+      description: 'The reset link was mailed',
       content: { 'application/json': { schema: ResetPasswordResponseSchema } },
     },
     400: {
@@ -361,6 +368,14 @@ export const resetPasswordRoute = createRoute({
     404: {
       description: 'User not found',
       content: { 'application/json': { schema: NotFoundErrorSchema } },
+    },
+    409: {
+      description: 'Mail is not configured (MAIL_NOT_CONFIGURED), or the user is not active (CONFLICT)',
+      content: { 'application/json': { schema: z.union([MailNotConfiguredErrorSchema, ConflictErrorSchema]) } },
+    },
+    502: {
+      description: 'The mail with the reset link could not be sent',
+      content: { 'application/json': { schema: MailDeliveryFailedErrorSchema } },
     },
     500: {
       description: 'Internal server error',
@@ -400,8 +415,8 @@ export const resendInviteRoute = createRoute({
       content: { 'application/json': { schema: NotFoundErrorSchema } },
     },
     409: {
-      description: 'User is not in the INVITED status, so there is no pending invite to resend',
-      content: { 'application/json': { schema: ConflictErrorSchema } },
+      description: 'The user is not in the INVITED status (CONFLICT), or mail is not configured (MAIL_NOT_CONFIGURED)',
+      content: { 'application/json': { schema: z.union([ConflictErrorSchema, MailNotConfiguredErrorSchema]) } },
     },
     500: {
       description: 'Internal server error (e.g. the invitation email failed to send)',
@@ -465,7 +480,7 @@ export const unlinkUserIdentityRoute = createRoute({
   },
   responses: {
     200: {
-      description: 'Identity removed; passwordIssued/newPassword report whether a password was generated',
+      description: 'Identity removed; passwordSetup reports whether a password-reset link was mailed to a user who had no password',
       content: { 'application/json': { schema: UnlinkUserIdentityResponseSchema } },
     },
     400: {
@@ -485,8 +500,9 @@ export const unlinkUserIdentityRoute = createRoute({
       content: { 'application/json': { schema: UnlinkUserIdentityNotFoundErrorSchema } },
     },
     409: {
-      description: 'Refused: the target is the operating admin themself, or password auth is disabled instance-wide',
-      content: { 'application/json': { schema: UnlinkUserIdentityConflictErrorSchema } },
+      description:
+        'Refused: the target is the operating admin themself, password auth is disabled instance-wide, or the target has no password and mail is not configured',
+      content: { 'application/json': { schema: z.union([UnlinkUserIdentityConflictErrorSchema, MailNotConfiguredErrorSchema]) } },
     },
     500: {
       description: 'Internal server error',
@@ -619,6 +635,8 @@ export type {
   InviteUsersResponse,
   ListAdminUsersRequest,
   ListAdminUsersResponse,
+  MailDeliveryFailedError,
+  MailNotConfiguredError,
   ResetPasswordResponse,
   SearchAdminUsersByEmailRequest,
   SearchAdminUsersByEmailResponse,

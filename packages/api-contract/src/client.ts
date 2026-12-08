@@ -656,6 +656,7 @@ const stubMailSettings: GetMailSettingsResponse = {
   from: '',
   activeDriver: '',
   activePlugin: '',
+  ready: false,
 };
 const stubUpdateMailSettings: UpdateMailSettingsResponse = { ok: true };
 const stubSendTestMail: SendTestMailResponse = { ok: true, to: '' };
@@ -675,8 +676,8 @@ const stubListAdminUsers: ListAdminUsersResponse = { users: [], pager: stubAdmin
 const stubSearchAdminUsersByEmail: SearchAdminUsersByEmailResponse = { users: [] };
 const stubInviteUsers: InviteUsersResponse = { results: [] };
 const stubAdminUserMutation: AdminUserMutationResponse = { user: stubUserPublic };
-const stubResetPassword: ResetPasswordResponse = { user: stubUserPublic, newPassword: '' };
-const stubUnlinkUserIdentity: UnlinkUserIdentityResponse = { user: stubUserPublic, passwordIssued: false };
+const stubResetPassword: ResetPasswordResponse = { user: stubUserPublic };
+const stubUnlinkUserIdentity: UnlinkUserIdentityResponse = { user: stubUserPublic, passwordSetup: null };
 const stubDeleteAdminUser: DeleteAdminUserResponse = { deletedId: '' };
 const stubPendingUsersCount: PendingUsersCountResponse = { count: 0 };
 const stubListPlugins: ListPluginsResponse = { plugins: [] };

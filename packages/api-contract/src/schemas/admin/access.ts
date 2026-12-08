@@ -102,6 +102,10 @@ export const AUTHORIZATION_AUDIT_KINDS = [
   'external-key.unset',
   'root-policy.replace',
   'recovery.repair',
+  'user.password-reset',
+  'user.identity-unlink',
+  'user.email-change',
+  'page-creation.cancel',
 ] as const;
 
 export const AuthorizationAuditEventSchema = z.object({
