@@ -21,6 +21,7 @@
     "@crowi/api-contract": "workspace:^",
     "@hocuspocus/server": "^4.0.0",
     "debug": "^4.4.3",
+    "lib0": "^0.2.47",
     "mongoose": "^9.13.2",
     "y-protocols": "^1.0.6",
     "yjs": "^13.6.8"

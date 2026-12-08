@@ -18,7 +18,7 @@ describe('ws-token access vector claim', () => {
     authorityVersion: 0,
     legacyPageAuthorizationDigest: 'a'.repeat(64),
   };
-  const claims = { userId, pageId, readonly: false, epoch: 3, av };
+  const claims = { userId, pageId, readonly: false, epoch: 3, av, cred: { kind: 'web' as const, authVersion: 0 } };
 
   it('round trips the payload with its whole vector', () => {
     const util = createWsTokenUtil();
@@ -28,7 +28,7 @@ describe('ws-token access vector claim', () => {
     const payload = util.verifyWsToken(token);
     expect(payload).toMatchObject(claims);
     expect(payload && equalSerializedAccessVector(payload.av, av)).toBe(true);
-    expect(Object.keys(payload ?? {}).sort()).toEqual(['av', 'epoch', 'exp', 'iat', 'pageId', 'readonly', 'userId']);
+    expect(Object.keys(payload ?? {}).sort()).toEqual(['av', 'cred', 'epoch', 'exp', 'iat', 'pageId', 'readonly', 'userId']);
     expect(util.verifyWsToken(`${token}x`)).toBeNull();
   });
 

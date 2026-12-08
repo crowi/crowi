@@ -65,7 +65,7 @@ describe('createMailTokenUtil', () => {
   it('does not cross-verify a notifications token (issuer isolation)', () => {
     const mailUtil = createMailTokenUtil();
     const notifUtil = createNotificationsTokenUtil();
-    const { token } = notifUtil.signNotificationsToken({ selfUserId: 'user-1' });
+    const { token } = notifUtil.signNotificationsToken({ cred: { kind: 'web', authVersion: 0 }, selfUserId: 'user-1' });
     expect(mailUtil.verifyMailToken(token, 'invite')).toBeNull();
   });
 

@@ -1,4 +1,5 @@
 import { z } from '@hono/zod-openapi';
+import { WsCredentialRefSchema } from './collab';
 
 /**
  * RFC-0005 shared schemas for the page-presence feature ("who is
@@ -47,6 +48,7 @@ export type PresenceTokenResponse = z.infer<typeof PresenceTokenResponseSchema>;
 export const PresenceTokenPayloadSchema = z.object({
   userId: z.string(),
   pageId: z.string(),
+  cred: WsCredentialRefSchema,
   iat: z.number().int(),
   exp: z.number().int(),
 });

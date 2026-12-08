@@ -231,7 +231,7 @@ vi.mock('@/lib/use-presence', async () => {
           presenceUnmounts.value += 1;
         };
       }, []);
-      return undefined;
+      return { viewers: [] };
     },
   };
 });

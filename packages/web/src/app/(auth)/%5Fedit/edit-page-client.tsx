@@ -1,6 +1,6 @@
 'use client';
 
-import type { PageWithRevision } from '@crowi/api-contract';
+import type { PageWithRevision, PresenceViewer } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import { useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, Loader2, Save, X } from 'lucide-react';
@@ -224,6 +224,9 @@ interface EditorShellProps {
    * tell the viewer's own input apart.
    */
   onLocalEdit?: () => void;
+  /** The page's presence viewers, shown beside the realtime peers. */
+  presenceViewers?: PresenceViewer[];
+  selfUserId?: string | null;
 }
 
 function EditorShell({
@@ -246,6 +249,8 @@ function EditorShell({
   onAfterSave,
   autoFocusOnReady = false,
   onLocalEdit,
+  presenceViewers,
+  selfUserId,
 }: EditorShellProps) {
   // RFC-0003 Phase 7: a single Hocuspocus connection (= one Y.Doc +
   // one provider) is shared by the wide + narrow editor panes. Both
@@ -828,7 +833,14 @@ function EditorShell({
             <p className="text-muted-foreground truncate text-sm">{subtitle}</p>
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            {realtimePageId && <CollabPresenceAvatars awareness={session.awareness} localClientId={session.awareness?.clientID ?? null} />}
+            {realtimePageId && (
+              <CollabPresenceAvatars
+                awareness={session.awareness}
+                localClientId={session.awareness?.clientID ?? null}
+                viewers={presenceViewers}
+                selfUserId={selfUserId}
+              />
+            )}
             {/* Close (was the footer Cancel button): X in the top-right
                 corner. Routes through `handleCancelClick`, so it still
                 guards unsaved changes via the dialog. */}
@@ -1234,9 +1246,7 @@ function MarkdownPageEditor({ page, autoFocusOnReady, pageQueryStatus, onModifie
   // *viewers* see, carrying the ✏️ editing badge (which `listViewers`
   // joins from the collab editing signal). Without this an editor is
   // absent from the presence channel and vanishes from viewers' rows.
-  // The returned viewer list is intentionally unused here — the editor
-  // shows peers via `CollabPresenceAvatars`, not this row.
-  usePresence(pageId);
+  const { viewers: presenceViewers } = usePresence(pageId);
 
   // RFC-0003 Phase 7: in realtime mode the canonical body lives in
   // Y.Text. We still keep a React-side `body` string for the preview
@@ -1342,6 +1352,8 @@ function MarkdownPageEditor({ page, autoFocusOnReady, pageQueryStatus, onModifie
         grantControl={grantControl}
         onAfterSave={handleAfterSave}
         autoFocusOnReady={autoFocusOnReady}
+        presenceViewers={presenceViewers}
+        selfUserId={user?.id ?? null}
       />
       <SessionReauthModal />
     </SessionReauthProvider>

@@ -1,4 +1,4 @@
-import { PresenceTokenPayloadSchema, type PresenceTokenPayload } from '@crowi/api-contract';
+import { PresenceTokenPayloadSchema, type PresenceTokenPayload, type WsCredentialRef } from '@crowi/api-contract';
 
 import { createSignedTokenUtil } from './signed-token-factory';
 
@@ -28,6 +28,8 @@ const PRESENCE_TOKEN_TTL_SECONDS = 300;
 export interface PresenceTokenClaims {
   userId: string;
   pageId: string;
+  /** The credential the token was minted with. */
+  cred: WsCredentialRef;
 }
 
 export interface SignPresenceTokenResult {

@@ -68,14 +68,14 @@ export const AUTH_REQUIRED_BODY: AuthenticationRequiredError = {
  *    claim and is granted **all** scopes, so `requireScope` always passes
  *    and the existing UI behaviour is unchanged.
  *  - `oauth`: an OAuth access token (`type: 'oauth_access'`). Scopes are
- *    limited to the token's `scope` claim and `clientId` identifies the
- *    issuing client.
+ *    limited to the token's `scope` claim, `clientId` identifies the
+ *    issuing client and `expiresAt` (seconds) is the token's own `exp`.
  *  - `pat`: a Personal Access Token (`crowi_pat_…` opaque Bearer,
  *    RFC-0010 Phase 2). Scopes are the stored token's `scopes`; `tokenId`
  *    is the PAT document id. Handlers that must stay web-session-only
  *    (e.g. PAT management) branch on `kind !== 'web'`.
  */
-export type AuthContext = { kind: 'web'; via: 'header' | 'cookie' } | { kind: 'oauth'; clientId: string } | { kind: 'pat'; tokenId: string };
+export type AuthContext = { kind: 'web'; via: 'header' | 'cookie' } | { kind: 'oauth'; clientId: string; expiresAt: number } | { kind: 'pat'; tokenId: string };
 
 /**
  * The already-authenticated caller of an in-process MCP tool dispatch
@@ -287,6 +287,12 @@ export async function resolveCredential(c: Context<{ Variables: HonoAuthVariable
         return { ok: false, status: 401 };
       }
     }
+    // Every issued token is signed with an `exp`; an OAuth token without one has no lifetime to hold a connection to.
+    const { exp } = payload as { exp?: unknown };
+    const expiresAt = typeof exp === 'number' && Number.isInteger(exp) ? exp : null;
+    if (payload.type === 'oauth_access' && expiresAt === null) {
+      return { ok: false, status: 401 };
+    }
     resolved = {
       userId: payload.userId,
       familyId,
@@ -300,7 +306,7 @@ export async function resolveCredential(c: Context<{ Variables: HonoAuthVariable
         c.set('user', user);
         if (payload.type === 'oauth_access') {
           c.set('authScopes', parseScopeClaim(payload.scope));
-          c.set('authContext', { kind: 'oauth', clientId: payload.client_id });
+          c.set('authContext', { kind: 'oauth', clientId: payload.client_id, expiresAt: expiresAt as number });
         } else {
           c.set('authScopes', ALL_SCOPES);
           c.set('authContext', { kind: 'web', via: fromCookie ? 'cookie' : 'header' });

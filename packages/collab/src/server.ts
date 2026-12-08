@@ -8,12 +8,12 @@ import { createDocBaseRevisionStore } from './doc-base-revision';
 import { createDocEpochStore } from './doc-epoch';
 import { createBeforeSync } from './hooks/before-sync';
 import { createOnAuthenticate, createOnTokenSync, type OnAuthenticateDeps } from './hooks/on-authenticate';
-import { createOnAwarenessUpdate } from './hooks/on-awareness-update';
 import { createOnChange } from './hooks/on-change';
 import { createOnDisconnect } from './hooks/on-disconnect';
 import { createOnLoadDocument } from './hooks/on-load-document';
 import { createOnStateless } from './hooks/on-stateless';
 import { createOnStoreDocument } from './hooks/on-store-document';
+import { guardInboundFrame, keepAliveFrame } from './inbound-frame';
 import { createInvalidatedPagesStore, createPageInvalidator, type PageInvalidator } from './invalidation';
 import type { CollabAuthorizationPort, CollabContentSequenceAllocator, CollabDraftPublisher, CollabPersistencePort } from './models';
 import { noopPresenceHooks, type PresenceHooks } from './presence';
@@ -121,9 +121,8 @@ export function createCollabServer(opts: CreateCollabServerOptions): CollabEngin
   const connected = markEditingOnConnected(presence);
   const onLoadDocument = createOnLoadDocument({ persistence, docBaseRevisions, docEpochRevisions, invalidatedPages });
   const onStoreDocument = createOnStoreDocument({ persistence, compactor, docEpochs: docEpochRevisions, docBaseRevisions, invalidatedPages });
-  const onChange = createOnChange({ persistence, compactor, docEpochs: docEpochRevisions });
+  const onChange = createOnChange({ persistence, compactor, docEpochs: docEpochRevisions, contributorsTracker });
   const onStateless = createOnStateless({ saveFlow, rechecker });
-  const onAwarenessUpdate = createOnAwarenessUpdate({ contributorsTracker });
 
   const hocuspocus = new AuthorizedHocuspocus(
     {
@@ -144,6 +143,13 @@ export function createCollabServer(opts: CreateCollabServerOptions): CollabEngin
         // `connected` fires, so binding cannot wait for that hook.
         const access = rechecker.bindConnection(payload.connection, payload.context);
         if (!access.current().open) throw new CollabNotAuthorizedError();
+        const verdict = guardInboundFrame(payload.update, payload.connection.readOnly);
+        if (verdict === 'refuse') {
+          // A throw only detaches the document; the socket has to be closed here.
+          rechecker.closeAccess(access.connectionId, 'forbidden-message');
+          throw new CollabNotAuthorizedError();
+        }
+        if (verdict === 'neutralized') payload.connection.send(keepAliveFrame(payload.connection.messageAddress));
       },
       async beforeSync(payload) {
         await beforeSync(payload as unknown as Parameters<typeof beforeSync>[0]);
@@ -163,9 +169,6 @@ export function createCollabServer(opts: CreateCollabServerOptions): CollabEngin
       },
       async onStateless(payload) {
         await onStateless(payload);
-      },
-      async onAwarenessUpdate(payload) {
-        await onAwarenessUpdate(payload);
       },
       async onDisconnect(payload) {
         await onDisconnect(payload);

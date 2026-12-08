@@ -2,20 +2,21 @@
 process.env.WS_TOKEN_SECRET = process.env.WS_TOKEN_SECRET ?? 'test-ws-token-secret-base64-32bytes-=';
 
 import path from 'node:path';
-import type { SerializedAccessVectorV1 } from '@crowi/api-contract';
+import type { SerializedAccessVectorV1, WsCredentialRef } from '@crowi/api-contract';
 import { Types } from 'mongoose';
 import * as Y from 'yjs';
 import { createCompactor } from '../compaction';
 import { createDocBaseRevisionStore } from '../doc-base-revision';
 import { createDocEpochStore } from '../doc-epoch';
 import { createOnAuthenticate } from '../hooks/on-authenticate';
+import { createContributorsTracker } from '../contributors';
 import { createOnChange } from '../hooks/on-change';
 import { createOnLoadDocument } from '../hooks/on-load-document';
 import { createOnStoreDocument } from '../hooks/on-store-document';
 import { createInvalidatedPagesStore } from '../invalidation';
 import type { CollabWsTokenUtil } from '../types';
 import { CONTENT_FIELD } from '../yjs-doc';
-import { createTestAuthorization, createTestPersistence, createTestRechecker, makeBroadcastDoc, makeFixtures, testVector } from './fixtures';
+import { createTestAuthorization, createTestPersistence, createTestRechecker, makeBroadcastDoc, makeFixtures, testVector, testCredential } from './fixtures';
 import { registerTestModels, type SmokeMongo, startInMemoryMongo, type TestModels } from './setup';
 
 /**
@@ -27,7 +28,9 @@ const apiPkgPath = require.resolve('@crowi/api/package.json', { paths: [process.
 // eslint-disable-next-line @typescript-eslint/no-var-requires, @typescript-eslint/no-require-imports
 const apiWsToken = require(path.join(path.dirname(apiPkgPath), 'dist', 'util', 'ws-token.js')) as {
   createWsTokenUtil(): {
-    signWsToken(claims: { userId: string; pageId: string; readonly: boolean; epoch: number; av: SerializedAccessVectorV1 }): { token: string };
+    signWsToken(claims: { userId: string; pageId: string; readonly: boolean; epoch: number; av: SerializedAccessVectorV1; cred: WsCredentialRef }): {
+      token: string;
+    };
     verifyWsToken: CollabWsTokenUtil['verifyWsToken'];
   };
 };
@@ -51,7 +54,7 @@ describe('@crowi/collab hook smoke', () => {
     const { pageId } = await fixtures.seedPage({ creator: user._id });
     await fixtures.seedRevision(pageId, 'seed body');
     const util = apiWsToken.createWsTokenUtil();
-    const { token } = util.signWsToken({ userId, pageId, readonly: false, epoch: 0, av: testVector(pageId, userId) });
+    const { token } = util.signWsToken({ userId, pageId, readonly: false, epoch: 0, av: testVector(pageId, userId), cred: testCredential });
 
     const persistence = createTestPersistence(models).port;
     const authorization = createTestAuthorization(models).port;
@@ -65,7 +68,7 @@ describe('@crowi/collab hook smoke', () => {
       docEpochRevisions: docEpochs,
       invalidatedPages: createInvalidatedPagesStore(),
     });
-    const onChange = createOnChange({ persistence, compactor, docEpochs });
+    const onChange = createOnChange({ persistence, compactor, docEpochs, contributorsTracker: createContributorsTracker() });
     const onStore = createOnStoreDocument({ persistence, compactor, docEpochs });
 
     const context = await onAuthenticate({
