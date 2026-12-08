@@ -9683,7 +9683,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Resolve a page by id, granting first-time link-share access to GRANT_RESTRICTED pages */
+        /** Claim link-share access to a page with the access key of its share URL */
         post: {
             parameters: {
                 query?: never;
@@ -9695,6 +9695,7 @@ export interface paths {
                 content: {
                     "application/json": {
                         page_id: string;
+                        access: string;
                     };
                 };
             };
@@ -9837,7 +9838,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Invalid page_id */
+                /** @description Invalid page_id or access */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -9846,8 +9847,14 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "INVALID_PAGE_ID";
+                                code: "VALIDATION_ERROR";
                                 message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
                             };
                         };
                     };
@@ -12032,6 +12039,613 @@ export interface paths {
             };
         };
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/pages/{pageId}/access/link-share": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The access key of the Page's share URL, for a manager of the share on a Web session */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    pageId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The key */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            accessKey: string;
+                        };
+                    };
+                };
+                /** @description VALIDATION_ERROR (page id) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "POLICY_MODEL_REQUIRED" | "LINK_SHARE_DISABLED" | "POLICY_REVISION_STALE" | "AUTHORIZATION_OPERATION_IN_PROGRESS";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description WEB_APPROVAL_REQUIRED (any OAuth / PAT credential) / PAGE_NOT_GRANTED (the caller may read the Page but not manage its share) / INSUFFICIENT_SCOPE */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "WEB_APPROVAL_REQUIRED";
+                                message: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "PAGE_NOT_GRANTED";
+                                /** @enum {string} */
+                                message: "Page is not granted for the user";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description PAGE_NOT_FOUND: missing, a redirect, not readable or in transition */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "PAGE_NOT_FOUND";
+                                /** @enum {string} */
+                                message: "Page not found";
+                            };
+                        };
+                    };
+                };
+                /** @description LINK_SHARE_DISABLED: the Page does not share by link / POLICY_REVISION_STALE */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "POLICY_MODEL_REQUIRED" | "LINK_SHARE_DISABLED" | "POLICY_REVISION_STALE" | "AUTHORIZATION_OPERATION_IN_PROGRESS";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/pages/{pageId}/access/link-share/regenerate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Replace the access key, so the URLs handed out before stop admitting new people */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    pageId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The new key */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            accessKey: string;
+                        };
+                    };
+                };
+                /** @description VALIDATION_ERROR (page id) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "POLICY_MODEL_REQUIRED" | "LINK_SHARE_DISABLED" | "POLICY_REVISION_STALE" | "AUTHORIZATION_OPERATION_IN_PROGRESS";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description WEB_APPROVAL_REQUIRED (any OAuth / PAT credential) / PAGE_NOT_GRANTED (the caller may read the Page but not manage its share) / INSUFFICIENT_SCOPE */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "WEB_APPROVAL_REQUIRED";
+                                message: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "PAGE_NOT_GRANTED";
+                                /** @enum {string} */
+                                message: "Page is not granted for the user";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description PAGE_NOT_FOUND: missing, a redirect, not readable or in transition */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "PAGE_NOT_FOUND";
+                                /** @enum {string} */
+                                message: "Page not found";
+                            };
+                        };
+                    };
+                };
+                /** @description LINK_SHARE_DISABLED: the Page does not share by link / POLICY_REVISION_STALE */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "POLICY_MODEL_REQUIRED" | "LINK_SHARE_DISABLED" | "POLICY_REVISION_STALE" | "AUTHORIZATION_OPERATION_IN_PROGRESS";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/pages/{pageId}/access/link-share/claims": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The people who joined the Page through its link */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    pageId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The count and up to 100 claimants */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            claimantCount: number;
+                            claimants: {
+                                userId: string;
+                                username: string;
+                                name: string;
+                            }[];
+                            claimantsTruncated: boolean;
+                        };
+                    };
+                };
+                /** @description VALIDATION_ERROR (page id) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "POLICY_MODEL_REQUIRED" | "LINK_SHARE_DISABLED" | "POLICY_REVISION_STALE" | "AUTHORIZATION_OPERATION_IN_PROGRESS";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description WEB_APPROVAL_REQUIRED (any OAuth / PAT credential) / PAGE_NOT_GRANTED (the caller may read the Page but not manage its share) / INSUFFICIENT_SCOPE */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "WEB_APPROVAL_REQUIRED";
+                                message: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "PAGE_NOT_GRANTED";
+                                /** @enum {string} */
+                                message: "Page is not granted for the user";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description PAGE_NOT_FOUND: missing, a redirect, not readable or in transition */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "PAGE_NOT_FOUND";
+                                /** @enum {string} */
+                                message: "Page not found";
+                            };
+                        };
+                    };
+                };
+                /** @description POLICY_MODEL_REQUIRED / POLICY_REVISION_STALE */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "POLICY_MODEL_REQUIRED" | "LINK_SHARE_DISABLED" | "POLICY_REVISION_STALE" | "AUTHORIZATION_OPERATION_IN_PROGRESS";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/pages/{pageId}/access/link-share/claims/{userId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Remove one person's link claim on the Page */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    pageId: string;
+                    userId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Whether a claim was removed */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            revoked: boolean;
+                        };
+                    };
+                };
+                /** @description VALIDATION_ERROR (page id) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "POLICY_MODEL_REQUIRED" | "LINK_SHARE_DISABLED" | "POLICY_REVISION_STALE" | "AUTHORIZATION_OPERATION_IN_PROGRESS";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description WEB_APPROVAL_REQUIRED (any OAuth / PAT credential) / PAGE_NOT_GRANTED (the caller may read the Page but not manage its share) / INSUFFICIENT_SCOPE */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "WEB_APPROVAL_REQUIRED";
+                                message: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "PAGE_NOT_GRANTED";
+                                /** @enum {string} */
+                                message: "Page is not granted for the user";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description PAGE_NOT_FOUND: missing, a redirect, not readable or in transition */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "PAGE_NOT_FOUND";
+                                /** @enum {string} */
+                                message: "Page not found";
+                            };
+                        };
+                    };
+                };
+                /** @description POLICY_MODEL_REQUIRED / POLICY_REVISION_STALE / AUTHORIZATION_OPERATION_IN_PROGRESS: the claim could not be removed yet */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "POLICY_MODEL_REQUIRED" | "LINK_SHARE_DISABLED" | "POLICY_REVISION_STALE" | "AUTHORIZATION_OPERATION_IN_PROGRESS";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
         options?: never;
         head?: never;
         patch?: never;
@@ -35698,7 +36312,7 @@ export interface paths {
                                 at: string;
                                 actorId: string;
                                 /** @enum {string} */
-                                kind: "role.create" | "role.update" | "role.delete" | "membership.add" | "membership.remove" | "external-key.set" | "external-key.unset" | "root-policy.replace" | "recovery.repair";
+                                kind: "role.create" | "role.update" | "role.delete" | "membership.add" | "membership.remove" | "external-key.set" | "external-key.unset" | "root-policy.replace" | "recovery.repair" | "link-claim.add" | "link-claim.remove" | "link-share.regenerate";
                                 target: {
                                     roleId?: string;
                                     userId?: string;
@@ -39424,7 +40038,7 @@ export interface components {
             at: string;
             actorId: string;
             /** @enum {string} */
-            kind: "role.create" | "role.update" | "role.delete" | "membership.add" | "membership.remove" | "external-key.set" | "external-key.unset" | "root-policy.replace" | "recovery.repair";
+            kind: "role.create" | "role.update" | "role.delete" | "membership.add" | "membership.remove" | "external-key.set" | "external-key.unset" | "root-policy.replace" | "recovery.repair" | "link-claim.add" | "link-claim.remove" | "link-share.regenerate";
             target: {
                 roleId?: string;
                 userId?: string;

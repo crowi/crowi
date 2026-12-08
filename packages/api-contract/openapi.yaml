@@ -6187,6 +6187,9 @@ components:
             - external-key.unset
             - root-policy.replace
             - recovery.repair
+            - link-claim.add
+            - link-claim.remove
+            - link-share.regenerate
         target:
           type: object
           properties:
@@ -29041,9 +29044,7 @@ paths:
         - page
       security:
         - bearerAuth: []
-      summary: >-
-        Resolve a page by id, granting first-time link-share access to
-        GRANT_RESTRICTED pages
+      summary: Claim link-share access to a page with the access key of its share URL
       requestBody:
         content:
           application/json:
@@ -29052,8 +29053,13 @@ paths:
               properties:
                 page_id:
                   type: string
+                  pattern: ^[0-9a-f]{24}$/i
+                access:
+                  type: string
+                  pattern: ^[A-Za-z0-9_-]{22}$
               required:
                 - page_id
+                - access
       responses:
         '200':
           description: >-
@@ -29442,7 +29448,7 @@ paths:
                   - page
                   - granted
         '400':
-          description: Invalid page_id
+          description: Invalid page_id or access
           content:
             application/json:
               schema:
@@ -29454,9 +29460,25 @@ paths:
                       code:
                         type: string
                         enum:
-                          - INVALID_PAGE_ID
+                          - VALIDATION_ERROR
                       message:
                         type: string
+                      details:
+                        type: object
+                        properties:
+                          fieldErrors:
+                            type: object
+                            additionalProperties:
+                              type: array
+                              items:
+                                type: string
+                          formErrors:
+                            type: array
+                            items:
+                              type: string
+                        required:
+                          - fieldErrors
+                          - formErrors
                     required:
                       - code
                       - message
@@ -33774,6 +33796,902 @@ paths:
                       - error
         '500':
           description: Internal error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INTERNAL_ERROR
+                      message:
+                        type: string
+                        enum:
+                          - Internal server error
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+  /pages/{pageId}/access/link-share:
+    get:
+      tags:
+        - page.access
+      security:
+        - bearerAuth: []
+      summary: >-
+        The access key of the Page's share URL, for a manager of the share on a
+        Web session
+      parameters:
+        - schema:
+            type: string
+            pattern: ^[0-9a-f]{24}$
+          required: true
+          name: pageId
+          in: path
+      responses:
+        '200':
+          description: The key
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  accessKey:
+                    type: string
+                required:
+                  - accessKey
+        '400':
+          description: VALIDATION_ERROR (page id)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - VALIDATION_ERROR
+                          - POLICY_MODEL_REQUIRED
+                          - LINK_SHARE_DISABLED
+                          - POLICY_REVISION_STALE
+                          - AUTHORIZATION_OPERATION_IN_PROGRESS
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - AUTHENTICATION_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Authentication is required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '403':
+          description: >-
+            WEB_APPROVAL_REQUIRED (any OAuth / PAT credential) /
+            PAGE_NOT_GRANTED (the caller may read the Page but not manage its
+            share) / INSUFFICIENT_SCOPE
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - WEB_APPROVAL_REQUIRED
+                          message:
+                            type: string
+                        required:
+                          - code
+                          - message
+                        additionalProperties: false
+                    required:
+                      - error
+                    additionalProperties: false
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - PAGE_NOT_GRANTED
+                          message:
+                            type: string
+                            enum:
+                              - Page is not granted for the user
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - INSUFFICIENT_SCOPE
+                          message:
+                            type: string
+                          details:
+                            type: object
+                            properties:
+                              requiredScope:
+                                type: string
+                            required:
+                              - requiredScope
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+        '404':
+          description: 'PAGE_NOT_FOUND: missing, a redirect, not readable or in transition'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - PAGE_NOT_FOUND
+                      message:
+                        type: string
+                        enum:
+                          - Page not found
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '409':
+          description: >-
+            LINK_SHARE_DISABLED: the Page does not share by link /
+            POLICY_REVISION_STALE
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - VALIDATION_ERROR
+                          - POLICY_MODEL_REQUIRED
+                          - LINK_SHARE_DISABLED
+                          - POLICY_REVISION_STALE
+                          - AUTHORIZATION_OPERATION_IN_PROGRESS
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INTERNAL_ERROR
+                      message:
+                        type: string
+                        enum:
+                          - Internal server error
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+  /pages/{pageId}/access/link-share/regenerate:
+    post:
+      tags:
+        - page.access
+      security:
+        - bearerAuth: []
+      summary: >-
+        Replace the access key, so the URLs handed out before stop admitting new
+        people
+      parameters:
+        - schema:
+            type: string
+            pattern: ^[0-9a-f]{24}$
+          required: true
+          name: pageId
+          in: path
+      responses:
+        '200':
+          description: The new key
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  accessKey:
+                    type: string
+                required:
+                  - accessKey
+        '400':
+          description: VALIDATION_ERROR (page id)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - VALIDATION_ERROR
+                          - POLICY_MODEL_REQUIRED
+                          - LINK_SHARE_DISABLED
+                          - POLICY_REVISION_STALE
+                          - AUTHORIZATION_OPERATION_IN_PROGRESS
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - AUTHENTICATION_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Authentication is required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '403':
+          description: >-
+            WEB_APPROVAL_REQUIRED (any OAuth / PAT credential) /
+            PAGE_NOT_GRANTED (the caller may read the Page but not manage its
+            share) / INSUFFICIENT_SCOPE
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - WEB_APPROVAL_REQUIRED
+                          message:
+                            type: string
+                        required:
+                          - code
+                          - message
+                        additionalProperties: false
+                    required:
+                      - error
+                    additionalProperties: false
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - PAGE_NOT_GRANTED
+                          message:
+                            type: string
+                            enum:
+                              - Page is not granted for the user
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - INSUFFICIENT_SCOPE
+                          message:
+                            type: string
+                          details:
+                            type: object
+                            properties:
+                              requiredScope:
+                                type: string
+                            required:
+                              - requiredScope
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+        '404':
+          description: 'PAGE_NOT_FOUND: missing, a redirect, not readable or in transition'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - PAGE_NOT_FOUND
+                      message:
+                        type: string
+                        enum:
+                          - Page not found
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '409':
+          description: >-
+            LINK_SHARE_DISABLED: the Page does not share by link /
+            POLICY_REVISION_STALE
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - VALIDATION_ERROR
+                          - POLICY_MODEL_REQUIRED
+                          - LINK_SHARE_DISABLED
+                          - POLICY_REVISION_STALE
+                          - AUTHORIZATION_OPERATION_IN_PROGRESS
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INTERNAL_ERROR
+                      message:
+                        type: string
+                        enum:
+                          - Internal server error
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+  /pages/{pageId}/access/link-share/claims:
+    get:
+      tags:
+        - page.access
+      security:
+        - bearerAuth: []
+      summary: The people who joined the Page through its link
+      parameters:
+        - schema:
+            type: string
+            pattern: ^[0-9a-f]{24}$
+          required: true
+          name: pageId
+          in: path
+      responses:
+        '200':
+          description: The count and up to 100 claimants
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  claimantCount:
+                    type: integer
+                  claimants:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        userId:
+                          type: string
+                        username:
+                          type: string
+                        name:
+                          type: string
+                      required:
+                        - userId
+                        - username
+                        - name
+                  claimantsTruncated:
+                    type: boolean
+                required:
+                  - claimantCount
+                  - claimants
+                  - claimantsTruncated
+        '400':
+          description: VALIDATION_ERROR (page id)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - VALIDATION_ERROR
+                          - POLICY_MODEL_REQUIRED
+                          - LINK_SHARE_DISABLED
+                          - POLICY_REVISION_STALE
+                          - AUTHORIZATION_OPERATION_IN_PROGRESS
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - AUTHENTICATION_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Authentication is required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '403':
+          description: >-
+            WEB_APPROVAL_REQUIRED (any OAuth / PAT credential) /
+            PAGE_NOT_GRANTED (the caller may read the Page but not manage its
+            share) / INSUFFICIENT_SCOPE
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - WEB_APPROVAL_REQUIRED
+                          message:
+                            type: string
+                        required:
+                          - code
+                          - message
+                        additionalProperties: false
+                    required:
+                      - error
+                    additionalProperties: false
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - PAGE_NOT_GRANTED
+                          message:
+                            type: string
+                            enum:
+                              - Page is not granted for the user
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - INSUFFICIENT_SCOPE
+                          message:
+                            type: string
+                          details:
+                            type: object
+                            properties:
+                              requiredScope:
+                                type: string
+                            required:
+                              - requiredScope
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+        '404':
+          description: 'PAGE_NOT_FOUND: missing, a redirect, not readable or in transition'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - PAGE_NOT_FOUND
+                      message:
+                        type: string
+                        enum:
+                          - Page not found
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '409':
+          description: POLICY_MODEL_REQUIRED / POLICY_REVISION_STALE
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - VALIDATION_ERROR
+                          - POLICY_MODEL_REQUIRED
+                          - LINK_SHARE_DISABLED
+                          - POLICY_REVISION_STALE
+                          - AUTHORIZATION_OPERATION_IN_PROGRESS
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INTERNAL_ERROR
+                      message:
+                        type: string
+                        enum:
+                          - Internal server error
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+  /pages/{pageId}/access/link-share/claims/{userId}:
+    delete:
+      tags:
+        - page.access
+      security:
+        - bearerAuth: []
+      summary: Remove one person's link claim on the Page
+      parameters:
+        - schema:
+            type: string
+            pattern: ^[0-9a-f]{24}$
+          required: true
+          name: pageId
+          in: path
+        - schema:
+            type: string
+            pattern: ^[0-9a-f]{24}$
+          required: true
+          name: userId
+          in: path
+      responses:
+        '200':
+          description: Whether a claim was removed
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  revoked:
+                    type: boolean
+                required:
+                  - revoked
+        '400':
+          description: VALIDATION_ERROR (page id)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - VALIDATION_ERROR
+                          - POLICY_MODEL_REQUIRED
+                          - LINK_SHARE_DISABLED
+                          - POLICY_REVISION_STALE
+                          - AUTHORIZATION_OPERATION_IN_PROGRESS
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - AUTHENTICATION_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Authentication is required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '403':
+          description: >-
+            WEB_APPROVAL_REQUIRED (any OAuth / PAT credential) /
+            PAGE_NOT_GRANTED (the caller may read the Page but not manage its
+            share) / INSUFFICIENT_SCOPE
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - WEB_APPROVAL_REQUIRED
+                          message:
+                            type: string
+                        required:
+                          - code
+                          - message
+                        additionalProperties: false
+                    required:
+                      - error
+                    additionalProperties: false
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - PAGE_NOT_GRANTED
+                          message:
+                            type: string
+                            enum:
+                              - Page is not granted for the user
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - INSUFFICIENT_SCOPE
+                          message:
+                            type: string
+                          details:
+                            type: object
+                            properties:
+                              requiredScope:
+                                type: string
+                            required:
+                              - requiredScope
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+        '404':
+          description: 'PAGE_NOT_FOUND: missing, a redirect, not readable or in transition'
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - PAGE_NOT_FOUND
+                      message:
+                        type: string
+                        enum:
+                          - Page not found
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '409':
+          description: >-
+            POLICY_MODEL_REQUIRED / POLICY_REVISION_STALE /
+            AUTHORIZATION_OPERATION_IN_PROGRESS: the claim could not be removed
+            yet
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - VALIDATION_ERROR
+                          - POLICY_MODEL_REQUIRED
+                          - LINK_SHARE_DISABLED
+                          - POLICY_REVISION_STALE
+                          - AUTHORIZATION_OPERATION_IN_PROGRESS
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '500':
+          description: Internal server error
           content:
             application/json:
               schema:
@@ -90037,6 +90955,9 @@ paths:
                             - external-key.unset
                             - root-policy.replace
                             - recovery.repair
+                            - link-claim.add
+                            - link-claim.remove
+                            - link-share.regenerate
                         target:
                           type: object
                           properties:
