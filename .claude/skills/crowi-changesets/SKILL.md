@@ -32,13 +32,14 @@ From 2.0.0 stable on, the product version (`@crowi/api` / `@crowi/web` / `@crowi
 - `minor` is reserved for the one big feature a roadmap minor is named after (2.1 = MCP over OAuth, 2.2 = Discord sign-in and role sync, 2.3 = iOS app, 2.4 = TOTP and passkeys; the list grows with the roadmap). Only the changeset that completes that feature uses `minor`.
 - Every other change to these three packages uses `patch`, including small new features and new endpoints that ship between roadmap minors. A `minor` here would bump the product to the next roadmap number before its feature exists.
 - Packages outside the `fixed` group (`@crowi/cli`, `@crowi/plugin-api`, the plugins) keep plain semver.
+- A stable release is tagged with the product version (`v2.0.1`, same tag on the GitHub Release and the Docker images), and the Docker image bundles the plugins. So once out of pre mode, a changeset that bumps any package bundled in the image (`@crowi/plugin-*`, `@crowi/plugin-api`, `@crowi/runner`, `@crowi/admin-cli`, `@crowi/collab`) also lists `'@crowi/api': patch`; the `fixed` group bumps web and api-contract with it. `scripts/check-changeset-product-bump.mjs` enforces this in pre-commit, pre-push, PR CI and the release workflow. In pre mode (`.changeset/pre.json` with `mode: "pre"`) the plugin alone is enough.
 
 Choosing the target package:
 - Changed API behavior → `@crowi/api`.
 - Changed Web UI → `@crowi/web` (private, so it is never published, but a CHANGELOG.md is still generated).
 - Changed an API contract → `@crowi/api-contract` (linked group, so api / web bump together).
 - Extended the plugin SDK → `@crowi/plugin-api` + the affected individual plugins.
-- Updated a single plugin → that plugin only.
+- Updated a single plugin → that plugin (plus `@crowi/api: patch` once stable, see above).
 
 Commands:
 ```bash
