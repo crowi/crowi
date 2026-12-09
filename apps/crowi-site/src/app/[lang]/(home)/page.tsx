@@ -6,6 +6,7 @@ import { LpFooter } from '@/components/lp/lp-footer';
 import { OpenSource } from '@/components/lp/open-source';
 import { Plugins } from '@/components/lp/plugins';
 import { ProofStrip } from '@/components/lp/proof-strip';
+import { Releases } from '@/components/lp/releases';
 import { Roadmap } from '@/components/lp/roadmap';
 import { SelfHosted } from '@/components/lp/self-hosted';
 import { SharedPageMap } from '@/components/lp/shared-page-map';
@@ -13,6 +14,7 @@ import { Trust } from '@/components/lp/trust';
 import { UseCases } from '@/components/lp/use-cases';
 import { getDictionary } from '@/lib/dictionaries';
 import { isLocale } from '@/lib/i18n';
+import { getRecentReleases } from '@/lib/releases';
 
 export async function generateMetadata({ params }: { params: Promise<{ lang: string }> }): Promise<Metadata> {
   const { lang } = await params;
@@ -26,6 +28,7 @@ export default async function MarketingHome({ params }: { params: Promise<{ lang
   const { lang } = await params;
   if (!isLocale(lang)) notFound();
   const dict = await getDictionary(lang);
+  const recentReleases = await getRecentReleases();
 
   return (
     <div className="flex flex-1 flex-col bg-[var(--cw-bg)] leading-[1.7] text-[var(--cw-fg)]">
@@ -38,6 +41,7 @@ export default async function MarketingHome({ params }: { params: Promise<{ lang
       <SelfHosted lang={lang} start={dict.start} />
       <Plugins lang={lang} plugins={dict.plugins} />
       <Features lang={lang} features={dict.features} />
+      <Releases lang={lang} releases={dict.releases} cards={recentReleases} />
       <Roadmap roadmap={dict.roadmap} releaseVersion={dict.release.version} />
       <OpenSource openSource={dict.openSource} />
       <LpFooter lang={lang} footer={dict.footer} />

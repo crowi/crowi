@@ -152,6 +152,14 @@
       }
     ]
   },
+  "releases": {
+    "title": "Recent releases",
+    "lead": "The full notes for each release are on GitHub.",
+    "all": "All releases →",
+    "latest": "Latest",
+    "more": "Read the release notes →",
+    "fallback": "Bug fixes and dependency updates."
+  },
   "roadmap": {
     "title": "Roadmap",
     "lead": "Major features arrive in minor versions such as 2.1 and 2.2. Smaller improvements and fixes ship as they are ready.",

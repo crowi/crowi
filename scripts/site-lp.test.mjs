@@ -6,6 +6,7 @@ import { dirname, join, relative, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { collectDocsFiles } from './check-docs-links.mjs'
+import { firstSentence, summarize, toCards } from '../apps/crowi-site/src/lib/release-notes.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const SITE = join(ROOT, 'apps', 'crowi-site')
@@ -58,7 +59,7 @@ function checkRoadmap(roadmap) {
   assert.deepEqual(findBanned(JSON.stringify(roadmap), ROADMAP_INTERNAL), [], 'the roadmap names something internal')
 }
 
-const SECTION_IDS = ['top', 'usecases', 'ai', 'start', 'plugins', 'features', 'roadmap', 'github']
+const SECTION_IDS = ['top', 'usecases', 'ai', 'start', 'plugins', 'features', 'releases', 'roadmap', 'github']
 
 function walk(value, visit, key) {
   visit(value, key)
@@ -170,4 +171,49 @@ test('a wrong format or an oversized image fails', () => {
   const webp = Buffer.from('RIFF0000WEBP')
   assert.throws(() => checkImage('a', Buffer.from('\x89PNG\r\n\x1a\n0000'), 1))
   assert.throws(() => checkImage('a', Buffer.concat([webp, Buffer.alloc(1024)]), 1))
+})
+
+const release = (tag, publishedAt, body = '', extra = {}) => ({
+  tag_name: tag,
+  html_url: `https://github.com/crowi/crowi/releases/tag/${tag}`,
+  published_at: publishedAt,
+  draft: false,
+  prerelease: true,
+  body,
+  ...extra,
+})
+
+test('the recent releases are the newest distribution releases, newest first', () => {
+  const cards = toCards([
+    release('@crowi/plugin-slack@0.1.0', '2026-12-09T00:00:00Z'),
+    release('v2.0.0-alpha.30', '2026-11-30T00:00:00Z'),
+    release('v2.0.0-alpha.32', '2026-12-07T00:00:00Z'),
+    release('v2.0.0-alpha.31', '2026-12-05T00:00:00Z'),
+    release('v2.0.0-alpha.29', '2026-11-20T00:00:00Z'),
+    release('v2.0.0-alpha.33', '2026-12-08T00:00:00Z', '', { draft: true }),
+  ])
+  assert.deepEqual(
+    cards.map((card) => [card.version, card.date]),
+    [
+      ['2.0.0-alpha.32', '2026-12-07'],
+      ['2.0.0-alpha.31', '2026-12-05'],
+      ['2.0.0-alpha.30', '2026-11-30'],
+    ],
+  )
+})
+
+test('a release is summarised by its security notice, else by its first feature entry', () => {
+  const security = '# v\n## Security\nThis release fixes **CVE-2026-1**: incorrect authorization. More text.\n- Affected: x\n### Minor Changes\n- abc1234: Other.'
+  assert.equal(summarize(security), 'This release fixes CVE-2026-1: incorrect authorization.')
+  const feature = '## Crowi core\n### `@crowi/api` 1\n### Patch Changes\n- aaaaaaa: Fix.\n### Minor Changes\n- 7694ae3: MCP clients can now attach files (RFC-0022) to a page. Also raises a limit.'
+  assert.equal(summarize(feature), 'MCP clients can now attach files to a page.')
+  assert.equal(summarize('### Patch Changes\n- aaaaaaa: Fix.'), null)
+  assert.equal(summarize(null), null)
+})
+
+test('a summary is one sentence, without internal references, of a length a card can hold', () => {
+  assert.equal(firstSentence('Pages now have permissions (RFC-0026). Second.'), 'Pages now have permissions.')
+  assert.equal(firstSentence(`MCP clients can now attach files: crowi_begin_upload issues a URL${' that is long'.repeat(20)}.`), 'MCP clients can now attach files.')
+  const long = firstSentence(`${'word '.repeat(80)}end.`)
+  assert.ok(long.length <= 201 && long.endsWith('…'))
 })
