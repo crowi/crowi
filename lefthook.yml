@@ -28,8 +28,8 @@ pre-commit:
       glob: ".changeset/*.md"
       run: node scripts/check-changeset-ignored-mix.mjs
     # Outside pre mode a stable release is tagged with the product version, so
-    # a changeset that bumps a package bundled in the Docker image must also
-    # bump @crowi/api, or the release refuses to publish it.
+    # a changeset that bumps a published package or one bundled in the Docker
+    # image must also bump @crowi/api, or the release refuses to publish it.
     - name: changeset-product-bump
       glob: ".changeset/*.{md,json}"
       run: node scripts/check-changeset-product-bump.mjs

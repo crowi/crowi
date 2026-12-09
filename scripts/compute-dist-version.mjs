@@ -21,7 +21,7 @@
 //     would alter the image without a new product version and the image tag
 //     would be reused for different contents. Two checks rule that out instead
 //     of a counter: scripts/check-changeset-product-bump.mjs makes a changeset
-//     that bumps a bundled package also bump @crowi/api, and `--preflight`
+//     that bumps a published or bundled package also bump @crowi/api, and `--preflight`
 //     (below) fails the release before `changeset publish` when `v<version>`
 //     already exists but packages are waiting to be published. As a last
 //     backstop the default mode exits 1 instead of printing an existing tag.

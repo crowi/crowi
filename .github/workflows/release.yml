@@ -79,8 +79,8 @@ jobs:
         run: pnpm check:packages
 
       # Outside pre mode the distribution version is the product version
-      # (@crowi/api), so a release that changes a bundled package without
-      # bumping it would reuse an existing tag for a changed image. The first
+      # (@crowi/api), so a release that publishes a package or changes the
+      # image without bumping it would reuse an existing tag. The first
       # check stops such changesets before they become a Version PR; the
       # preflight stops the publish itself when the stable tag `v<version>`
       # already exists and packages are waiting to be published. Both are

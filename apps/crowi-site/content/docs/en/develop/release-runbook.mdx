@@ -113,9 +113,7 @@ reference).
    bumps the versions (in alpha pre mode it produces `-alpha.N`).
 3. **GO = merge the Version PR.** Reviewing the PR diff (versions + CHANGELOG) and
    merging it is the GO decision for the release.
-4. **npm publish (automatic).** The merge runs `release.yml`, and
-   `pnpm changeset publish` publishes each package via **OIDC trusted publishing**
-   (no `NPM_TOKEN`, with provenance). Outside pre mode, two checks run first and stop the release before anything is published: pending changesets that bump a package bundled in the Docker image must also bump `@crowi/api` (`scripts/check-changeset-product-bump.mjs`), and the stable tag `v<@crowi/api version>` must not exist yet while packages are waiting to be published (`scripts/compute-dist-version.mjs --preflight`).
+4. **npm publish (automatic).** The merge runs `release.yml`, and `pnpm changeset publish` publishes each package via **OIDC trusted publishing** (no `NPM_TOKEN`, with provenance). Outside pre mode, two checks run first and stop the release before anything is published: pending changesets that bump a published package or a package bundled in the Docker image must also bump `@crowi/api` (`scripts/check-changeset-product-bump.mjs`), and the stable tag `v<@crowi/api version>` must not exist yet while packages are waiting to be published (`scripts/compute-dist-version.mjs --preflight`).
 5. **Distribution tag (automatic).** Only on a successful publish, CI creates and pushes the distribution tag and uploads a `dist-version` artifact. In pre mode the tag is `v2.0.0-rc.N` (= max existing `v2.0.0-rc.*` + 1); once stable it is `v<@crowi/api version>`, such as `v2.0.1`.
 6. **Aggregate GitHub Release (automatic).** `scripts/aggregate-release-notes.mjs`
    pulls the section that matches the just-published version out of every
@@ -165,7 +163,7 @@ each npm package's version.
 
 - **Every publishing release gets a new distribution version.** Even a plugin-only patch release cuts a new distribution version and a new image, to avoid the immutable-tag violation of "the same tag, different contents".
 - **In pre mode it is numbered as max existing `v2.0.0-<channel>.*` git tag + 1** (`v2.0.0-rc.0`, `v2.0.0-rc.1`, …). It advances regardless of whether any npm package bumped.
-- **Once stable it equals the product version**: the version of `@crowi/api` / `@crowi/web` / `@crowi/api-contract`, which the changesets `fixed` group keeps in step (`v2.0.0`, `v2.0.1`, …). Changesets does not carry a plugin bump over to `@crowi/api`, so a change to any package bundled in the image must bump `@crowi/api` too. CI and the pre-push hook reject pending changesets that do not, and the release workflow refuses to publish when the tag for the current product version already exists.
+- **Once stable it equals the product version**: the version of `@crowi/api` / `@crowi/web` / `@crowi/api-contract`, which the changesets `fixed` group keeps in step (`v2.0.0`, `v2.0.1`, …). Changesets does not carry a plugin (or `@crowi/cli`) bump over to `@crowi/api`, so a change to any published package or any package bundled in the image must bump `@crowi/api` too. The pre-commit and pre-push hooks, CI on pull requests and the release workflow reject pending changesets that do not, and the release workflow refuses to publish when the tag for the current product version already exists.
 - **Tag rules**:
   - Immutable: `crowi/crowi:2.0.0-alpha.N` (full) / `:2.0.0-alpha.N-slim` (slim)
   - Moving: `:alpha` / `:alpha-slim` (point to the latest of that channel)

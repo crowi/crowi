@@ -834,8 +834,8 @@ jobs:
         continue-on-error: true
 
       # Blocking, unlike the status above: outside pre mode, a changeset that
-      # bumps a package bundled in the Docker image must also bump @crowi/api,
-      # or the release refuses to publish (see compute-dist-version.mjs). A
-      # no-op in pre mode.
+      # bumps a published package or one bundled in the Docker image must also
+      # bump @crowi/api, or the release refuses to publish (see
+      # compute-dist-version.mjs). A no-op in pre mode.
       - name: Check changesets bump the product group
         run: node scripts/check-changeset-product-bump.mjs
