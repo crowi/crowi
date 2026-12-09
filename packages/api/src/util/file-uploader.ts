@@ -122,7 +122,7 @@ export default (crowi: Crowi): FileUploader => ({
     }
     // Drivers without signedUrl (e.g. local) fall back to the Hono
     // streaming endpoint mounted at `/api/attachments/by-key/:key`.
-    // The `by-key` route only accepts keys under the `user/` prefix
+    // The `by-key` route only accepts `user/<ObjectId>.<ext>` keys
     // (profile pictures); attachment-row-backed files use the
     // `/api/attachments/:id` route via `Attachment.fileUrl`.
     return `${BY_KEY_URL_PREFIX}${encodeURIComponent(filePath)}`;

@@ -7,7 +7,7 @@ import { Callout } from 'fumadocs-ui/components/callout';
 
 このページは Crowi 2.0 のメンテナ向けリリース runbook です。リリースの仕組みは
 **実装済み**ですが、実際の publish には **一度きりの外部設定（人手）** が前提です。
-このページはその外部設定と、通常リリースの流れ、channel 切替（alpha→beta→stable）、
+このページはその外部設定と、通常リリースの流れ、channel 切替（alpha→rc→stable）、
 Docker / Elasticsearch image の出し方をまとめます。
 
 <Callout type="info">
@@ -132,7 +132,7 @@ OIDC publish の前提は次の組合せです（CI 設定済み・参考情報�
 </Callout>
 
 <Callout type="warn">
-  **alpha / beta の間、`@crowi/plugin-slack` だけは publish 後に `latest` を手で動かす必要があります。**
+  **alpha / rc の間、`@crowi/plugin-slack` だけは publish 後に `latest` を手で動かす必要があります。**
 
   changesets は pre mode のとき、パッケージごとに dist tag を選びます。公開済みバージョンが
   すべて pre tag（`alpha`）付きのプレリリースなら `latest` へ、1 つでもそれ以外があれば
@@ -194,19 +194,18 @@ Docker image は npm 各パッケージの版とは **独立した「Crowi デ�
 
 ## channel の切替（pre-mode の出入り・手動）
 
-alpha → beta → stable の切替だけは手動で、それぞれ **PR 1 回** で行います。
+alpha → rc → stable の切替だけは手動で、それぞれ 1 回の commit で行います。
 
-### alpha → beta
+### alpha → rc
 
 ```bash
 pnpm changeset pre exit
-pnpm changeset pre enter beta
+pnpm changeset pre enter rc
 ```
 
-この変更（`.changeset/pre.json`）を PR にしてマージすると、以降の Version PR が
-`2.0.0-beta.0` から始まります。
+この変更（`.changeset/pre.json`）が main に入ると、以降のリリースは `v2.0.0-rc.0` から数えます (GitHub Release・Docker の tag)。npm のパッケージの版は prerelease の番号を引き継ぐので、`2.0.0-alpha.33` の次は `2.0.0-rc.34` になります。
 
-### beta → stable
+### rc → stable
 
 ```bash
 pnpm changeset pre exit
@@ -291,7 +290,7 @@ pnpm changeset pre exit
 - **Docker(api) ビルドが `ERR_PNPM_DEPLOY_NONINJECTED_WORKSPACE` で落ちる**: pnpm 10 で
   `pnpm deploy` が injected workspace を要求するようになったためです。`packages/api/Dockerfile`
   は `pnpm deploy --legacy` で v10 以前の挙動を維持しています。
-- **消費済みの `.changeset/*.md` が削除されず `.changeset/pre/` に移る（バグではない）**: prerelease（`pre` mode）中の `changeset version` は、消費した changeset を削除せず `.changeset/pre/` へ移します。stable（2.0.0）リリースに向けて「beta → stable」の `changeset pre exit` → `changeset version` を実行した時点で、ディレクトリごと消費され、stable の CHANGELOG はそこから作られます。中のファイルを編集・削除するのは、その変更を stable のリリースノートに載せたくないときだけにしてください。
+- **消費済みの `.changeset/*.md` が削除されず `.changeset/pre/` に移る（バグではない）**: prerelease（`pre` mode）中の `changeset version` は、消費した changeset を削除せず `.changeset/pre/` へ移します。stable（2.0.0）リリースに向けて「rc → stable」の `changeset pre exit` → `changeset version` を実行した時点で、ディレクトリごと消費され、stable の CHANGELOG はそこから作られます。中のファイルを編集・削除するのは、その変更を stable のリリースノートに載せたくないときだけにしてください。
 
 ## 関連
 

@@ -118,6 +118,21 @@ describe('@crowi/plugin-storage-local driver', () => {
     await expect(driver.put('../escape.txt', Buffer.from('x'), { contentType: 'text/plain' })).rejects.toThrow(/outside of rootDir/);
   });
 
+  it('rejects a dot-dot segment even when it resolves inside rootDir', async () => {
+    const driver = createLocalDriver({ rootDir: tmpDir });
+    await driver.put('attachment/x/y.png', Buffer.from('original'), { contentType: 'image/png' });
+
+    for (const key of ['user/../attachment/x/y.png', 'user\\..\\attachment\\x\\y.png']) {
+      await expect(driver.get(key)).rejects.toThrow(/outside of rootDir/);
+      await expect(driver.put(key, Buffer.from('overwritten'), { contentType: 'image/png' })).rejects.toThrow(/outside of rootDir/);
+      await expect(driver.delete(key)).rejects.toThrow(/outside of rootDir/);
+    }
+    expect(await readAll(await driver.get('attachment/x/y.png'))).toBe('original');
+
+    await driver.put('attachment/x/a..b.png', Buffer.from('dots'), { contentType: 'image/png' });
+    expect(await readAll(await driver.get('attachment/x/a..b.png'))).toBe('dots');
+  });
+
   it('rejects absolute keys outside rootDir', async () => {
     const driver = createLocalDriver({ rootDir: tmpDir });
     await expect(driver.put('/etc/passwd', Buffer.from('x'), { contentType: 'text/plain' })).rejects.toThrow(/outside of rootDir/);
