@@ -33,26 +33,14 @@ import { fileURLToPath } from 'node:url'
 
 const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
-const args = process.argv.slice(2)
-const getOpt = (name, fallback) => {
-  const i = args.indexOf(name)
-  return i !== -1 && args[i + 1] !== undefined ? args[i + 1] : fallback
-}
-
-const variant = getOpt('--variant', 'full')
-const RUNNER_DIRS = { full: 'apps/crowi-runner', slim: 'apps/crowi-runner-slim' }
-const runnerDir = RUNNER_DIRS[variant]
-if (!runnerDir) {
-  console.error(`bundle-manifest: unknown --variant '${variant}' (expected full | slim)`)
-  process.exit(1)
-}
+export const RUNNER_DIRS = { full: 'apps/crowi-runner', slim: 'apps/crowi-runner-slim' }
 
 // Index every workspace package under packages/ by its npm name → { version,
-// crowiDeps }. crowiDeps is the set of @crowi/* names in dependencies (the
-// runtime closure we follow; devDependencies are not in the prod image).
-const indexWorkspacePackages = () => {
+// private, crowiDeps }. crowiDeps is the set of @crowi/* names in dependencies
+// (the runtime closure we follow; devDependencies are not in the prod image).
+export const indexWorkspacePackages = (root = repoRoot) => {
   const byName = new Map()
-  const pkgsRoot = path.join(repoRoot, 'packages')
+  const pkgsRoot = path.join(root, 'packages')
   for (const dir of readdirSync(pkgsRoot)) {
     const pkgJsonPath = path.join(pkgsRoot, dir, 'package.json')
     let json
@@ -63,37 +51,56 @@ const indexWorkspacePackages = () => {
     }
     if (!json.name) continue
     const crowiDeps = Object.keys(json.dependencies ?? {}).filter((d) => d.startsWith('@crowi/'))
-    byName.set(json.name, { version: json.version, crowiDeps })
+    byName.set(json.name, { version: json.version, private: json.private === true, crowiDeps })
   }
   return byName
 }
 
-const workspace = indexWorkspacePackages()
-
-// Seed = the runner project's direct @crowi/* dependencies for this variant.
-const runnerPkg = JSON.parse(readFileSync(path.join(repoRoot, runnerDir, 'package.json'), 'utf8'))
-const seeds = Object.keys(runnerPkg.dependencies ?? {}).filter((d) => d.startsWith('@crowi/'))
-
-// Transitive @crowi/* closure (BFS). A package not found in the workspace index
-// (e.g. an external @crowi/* — none today) is skipped with a warning to stderr.
-const manifest = {}
-const queue = [...seeds]
-const visited = new Set()
-while (queue.length > 0) {
-  const name = queue.shift()
-  if (visited.has(name)) continue
-  visited.add(name)
-  const entry = workspace.get(name)
-  if (!entry) {
-    console.error(`bundle-manifest: WARNING ${name} not found in workspace packages/ — skipped`)
-    continue
-  }
-  manifest[name] = entry.version
-  for (const dep of entry.crowiDeps) {
-    if (!visited.has(dep)) queue.push(dep)
-  }
+// The runner project's direct @crowi/* dependencies for a variant.
+export const runnerSeeds = (variant, root = repoRoot) => {
+  const runnerPkg = JSON.parse(readFileSync(path.join(root, RUNNER_DIRS[variant], 'package.json'), 'utf8'))
+  return Object.keys(runnerPkg.dependencies ?? {}).filter((d) => d.startsWith('@crowi/'))
 }
 
-// Sort by package name for a stable, diff-friendly label value.
-const sorted = Object.fromEntries(Object.keys(manifest).sort().map((k) => [k, manifest[k]]))
-process.stdout.write(`${JSON.stringify(sorted)}\n`)
+// Transitive @crowi/* closure (BFS) of `seeds` over `workspace`, as a Map
+// name → entry in visit order. A name not found in the workspace index (e.g.
+// an external @crowi/* — none today) is reported through `onMissing`.
+export const bundleClosure = (seeds, workspace, onMissing = () => {}) => {
+  const closure = new Map()
+  const queue = [...seeds]
+  const visited = new Set()
+  while (queue.length > 0) {
+    const name = queue.shift()
+    if (visited.has(name)) continue
+    visited.add(name)
+    const entry = workspace.get(name)
+    if (!entry) {
+      onMissing(name)
+      continue
+    }
+    closure.set(name, entry)
+    for (const dep of entry.crowiDeps) {
+      if (!visited.has(dep)) queue.push(dep)
+    }
+  }
+  return closure
+}
+
+if (import.meta.url === `file://${process.argv[1]}`) {
+  const args = process.argv.slice(2)
+  const getOpt = (name, fallback) => {
+    const i = args.indexOf(name)
+    return i !== -1 && args[i + 1] !== undefined ? args[i + 1] : fallback
+  }
+  const variant = getOpt('--variant', 'full')
+  if (!RUNNER_DIRS[variant]) {
+    console.error(`bundle-manifest: unknown --variant '${variant}' (expected full | slim)`)
+    process.exit(1)
+  }
+  const closure = bundleClosure(runnerSeeds(variant), indexWorkspacePackages(), (name) =>
+    console.error(`bundle-manifest: WARNING ${name} not found in workspace packages/ — skipped`),
+  )
+  // Sort by package name for a stable, diff-friendly label value.
+  const sorted = Object.fromEntries([...closure.keys()].sort().map((k) => [k, closure.get(k).version]))
+  process.stdout.write(`${JSON.stringify(sorted)}\n`)
+}

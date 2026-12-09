@@ -14,7 +14,8 @@ test('a prerelease tags the exact version and its channel, never latest', () => 
 })
 
 test('a stable version moves latest', () => {
-  assert.deepEqual(tagsFor('v2.0.0.0', 'full'), ['2.0.0.0', 'latest'])
+  assert.deepEqual(tagsFor('v2.0.1', 'full'), ['2.0.1', 'latest'])
+  assert.deepEqual(tagsFor('v2.0.1', 'slim'), ['2.0.1-slim', 'latest-slim'])
 })
 
 test('an unstable build tags the moving unstable tag and the short sha', () => {
@@ -27,7 +28,7 @@ test('an unstable build tags the moving unstable tag and the short sha', () => {
 })
 
 test('unstable tags never overlap a release tag', () => {
-  const release = new Set([...tagsFor('v2.0.0-alpha.28', 'full'), ...tagsFor('v2.0.0.0', 'full')])
+  const release = new Set([...tagsFor('v2.0.0-alpha.28', 'full'), ...tagsFor('v2.0.1', 'full')])
   for (const t of unstableTagsFor(SHA, 'full')) assert.equal(release.has(t), false, t)
 })
 
