@@ -156,6 +156,8 @@ describe('runOAuthClientSeed', () => {
           allowedScopes,
           firstParty: overrides.firstParty ?? true,
           trusted: overrides.trusted ?? true,
+          source: 'seeded',
+          status: 'active',
         });
 
       it('adds the scope once to a row with exactly the 14 earlier scopes', async () => {
