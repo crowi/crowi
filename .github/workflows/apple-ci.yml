@@ -12,7 +12,7 @@ on:
       - 'apps/apple/**'
       - '.github/workflows/apple-ci.yml'
   pull_request:
-    branches: [main, dev, dev2-2]
+    branches: [main, dev, dev2-2, 'dev-2.*']
     paths:
       - 'apps/apple/**'
       - '.github/workflows/apple-ci.yml'
