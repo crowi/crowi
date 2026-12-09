@@ -7,7 +7,7 @@ import { Callout } from 'fumadocs-ui/components/callout';
 
 このページは Crowi 2.0 のメンテナ向けリリース runbook です。リリースの仕組みは
 **実装済み**ですが、実際の publish には **一度きりの外部設定（人手）** が前提です。
-このページはその外部設定と、通常リリースの流れ、プレリリースの運用、
+このページはその外部設定と、通常リリースの流れ、channel 切替（alpha→rc→stable）、
 Docker / Elasticsearch image の出し方をまとめます。
 
 <Callout type="info">
@@ -131,6 +131,29 @@ OIDC publish の前提は次の組合せです（CI 設定済み・参考情報�
   Release はタグを bot App のトークンで push するので、そのタグは**他の workflow の `on: push: tags` を起動します**。それでも `docker.yml` は製品版タグの push ではなく **`workflow_run`（Release の完了）** で発火します。Release run が upload した `dist-version` artifact の有無で「publish があった run か」を判定するためで、タグのトリガーを足すと 1 回のリリースで二重に build されます。publish が無かった（Version PR を作っただけの）run では image を build しません。
 </Callout>
 
+<Callout type="warn">
+  **alpha / rc の間、`@crowi/plugin-slack` だけは publish 後に `latest` を手で動かす必要があります。**
+
+  changesets は pre mode のとき、パッケージごとに dist tag を選びます。公開済みバージョンが
+  すべて pre tag（`alpha`）付きのプレリリースなら `latest` へ、1 つでもそれ以外があれば
+  「通常リリース済み」とみなして pre tag へ publish します。22 パッケージ中 21 個は前者ですが、
+  `@crowi/plugin-slack` には alpha より前に手動 publish された `0.1.0-dev` があるため後者に
+  分類され、**`latest` が初回公開版のまま止まります**。放置すると
+  `npm i @crowi/plugin-slack` が数か月前のコードを入れます。
+
+  このパッケージを含むリリースの後に:
+
+  ```bash
+  npm dist-tag add @crowi/plugin-slack@<今回のバージョン> latest
+  ```
+
+  **`publish` に `--tag` を足して回避することはできません** — pre mode では
+  `changeset publish` が明示 tag を拒否して exit 1 になり、publish 自体が走りません
+  （その先の製品版タグ・GitHub Release・Docker も全部止まります）。`0.1.0-dev` は
+  `@crowi/api` が公開 metadata に devDependency として持っているため unpublish もできず、
+  `npm deprecate` では判定が変わりません。**pre mode を抜ければ解消します。**
+</Callout>
+
 ## 製品版（distribution version）モデル
 
 Docker image は npm 各パッケージの版とは **独立した「Crowi ディストリビューション版」**
@@ -170,16 +193,30 @@ Docker image は npm 各パッケージの版とは **独立した「Crowi デ�
 
 ## プレリリースの運用（pre mode の出入り・手動）
 
-pre mode の出入りは手動で、それぞれ **PR 1 回** で行います。
+alpha → rc → stable の切替だけは手動で、それぞれ 1 回の commit で行います。
+
+### alpha → rc
 
 ```bash
-pnpm changeset pre enter <タグ>   # pre mode に入る（タグの例: alpha / beta）
-pnpm changeset pre exit           # pre mode を抜ける
+pnpm changeset pre exit
+pnpm changeset pre enter rc
 ```
 
-この変更（`.changeset/pre.json`）を PR にしてマージすると反映されます。段階を移すときは `pre exit` と `pre enter <次のタグ>` を続けて実行し、`pre exit` だけを実行して出すと stable の版になります。
+この変更（`.changeset/pre.json`）が main に入ると、以降のリリースは `v2.0.0-rc.0` から数えます (GitHub Release・Docker の tag)。npm のパッケージの版は prerelease の番号を引き継ぐので、`2.0.0-alpha.33` の次は `2.0.0-rc.34` になります。
 
-pre mode の間は、版が `-<タグ>.N` 付きになり、製品版タグは `v<api の版>-<タグ>.<通し番号>`（例: `v2.1.0-alpha.0`）になります。Docker はチャネルタグ（`<タグ>` / `<タグ>-slim`）を動かし、`latest` / `latest-slim` は動かしません。
+### rc → stable
+
+```bash
+pnpm changeset pre exit
+```
+
+を PR にしてマージすると pre mode を抜け、stable の版が出ます。
+
+<Callout type="warn">
+  **`latest` が v2 を指すのは stable で初めて** です（prerelease は `latest` を奪わない方針）。
+  npm の無印 `crowi` と Docker `latest` / `latest-slim` の v2 切替は、
+  無印パッケージの整理とあわせて stable リリースで行います。
+</Callout>
 
 <Callout type="info">
   `latest` / `latest-slim` は最新の stable を指します。**製品版タグの形** は stable では 4 つの数字の `v<major.minor.patch>.<通し番号>`（例: `v2.0.0.0`）です。
@@ -250,7 +287,7 @@ pre mode の間は、版が `-<タグ>.N` 付きになり、製品版タグは `
 - **Docker(api) ビルドが `ERR_PNPM_DEPLOY_NONINJECTED_WORKSPACE` で落ちる**: pnpm 10 で
   `pnpm deploy` が injected workspace を要求するようになったためです。`packages/api/Dockerfile`
   は `pnpm deploy --legacy` で v10 以前の挙動を維持しています。
-- **消費済みの `.changeset/*.md` が削除されず `.changeset/pre/` に移る（バグではない）**: pre mode 中の `changeset version` は、消費した changeset を削除せず `.changeset/pre/` へ移します。`changeset pre exit` → `changeset version` を実行した時点で、ディレクトリごと消費され、stable の CHANGELOG はそこから作られます。中のファイルを編集・削除するのは、その変更を stable のリリースノートに載せたくないときだけにしてください。
+- **消費済みの `.changeset/*.md` が削除されず `.changeset/pre/` に移る（バグではない）**: prerelease（`pre` mode）中の `changeset version` は、消費した changeset を削除せず `.changeset/pre/` へ移します。stable（2.0.0）リリースに向けて「rc → stable」の `changeset pre exit` → `changeset version` を実行した時点で、ディレクトリごと消費され、stable の CHANGELOG はそこから作られます。中のファイルを編集・削除するのは、その変更を stable のリリースノートに載せたくないときだけにしてください。
 
 ## 関連
 

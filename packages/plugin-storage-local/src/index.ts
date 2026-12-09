@@ -203,11 +203,12 @@ const DERIVATIVES_KEY_SEGMENT = 'derivatives';
 export function createLocalDriver(config: LocalStorageConfig): LocalStorageDriver {
   const root = path.isAbsolute(config.rootDir) ? config.rootDir : path.resolve(process.cwd(), config.rootDir);
 
-  // Reject `..` / absolute paths that would escape rootDir
-  // (e.g. key = '../../etc/passwd').
+  // Reject any `..` segment, plus absolute paths that would escape rootDir.
+  // Staying inside rootDir is not enough: callers authorize a key by its
+  // prefix, so `..` must not move it to another subtree.
   const resolveSafe = (key: string): string => {
     const resolved = path.resolve(root, key);
-    if (resolved !== root && !resolved.startsWith(root + path.sep)) {
+    if (key.split(/[/\\]/).includes('..') || (resolved !== root && !resolved.startsWith(root + path.sep))) {
       throw new Error(`Storage key '${key}' resolves outside of rootDir`);
     }
     return resolved;

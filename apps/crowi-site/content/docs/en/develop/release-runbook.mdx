@@ -5,7 +5,11 @@ description: How to release Crowi 2.0 — changesets + npm Trusted Publishing (O
 
 import { Callout } from 'fumadocs-ui/components/callout';
 
-This is the release runbook for Crowi 2.0 maintainers. The release machinery is **already implemented**, but publishing requires a **one-time external setup (by hand)**. This page covers that setup, the normal release flow, prerelease operation, and publishing the Docker / Elasticsearch images.
+This is the release runbook for Crowi 2.0 maintainers. The release machinery is
+**already implemented**, but actually publishing requires a **one-time external
+setup (by hand)**. This page covers that external setup, the normal release flow,
+channel switching (alpha→rc→stable), and how to cut the Docker / Elasticsearch
+images.
 
 <Callout type="info">
   Releases are automated with [changesets](https://github.com/changesets/changesets)
@@ -121,6 +125,30 @@ reference).
   Release pushes its tags with the bot App's token, so they **do** trigger other workflows' `on: push: tags`. `docker.yml` nonetheless fires on **`workflow_run` (Release completion)**, not on the distribution-tag push: it decides "was this a publishing run?" by whether the Release run uploaded a `dist-version` artifact, and a tag trigger added next to it would build every release twice. A run that only opened a Version PR (no publish) does not build images.
 </Callout>
 
+<Callout type="warn">
+  **While in alpha / rc, `@crowi/plugin-slack` needs its `latest` moved by hand after any release that publishes it.**
+
+  In pre mode changesets picks the dist tag per package: a package whose every published
+  version is a prerelease carrying the pre tag (`alpha`) goes to `latest`; one with even a
+  single version outside that counts as having had a regular release and goes to the pre tag
+  instead. Twenty-one of the twenty-two are the former. `@crowi/plugin-slack` is not, because a
+  `0.1.0-dev` was published by hand before its alphas — so **its `latest` stays frozen at its
+  first published version**, and `npm i @crowi/plugin-slack` installs months-old code.
+
+  After a release that publishes it:
+
+  ```bash
+  npm dist-tag add @crowi/plugin-slack@<the version just released> latest
+  ```
+
+  **Adding `--tag` to the publish command is not a workaround** — in pre mode
+  `changeset publish` rejects an explicit tag and exits 1, so nothing publishes at all and the
+  distribution tag, GitHub Release and Docker steps never run. The `0.1.0-dev` cannot be
+  unpublished either (`@crowi/api` lists it in its published devDependencies, which npm counts
+  as a dependent), and `npm deprecate` does not change the check. **Leaving pre mode resolves
+  it.**
+</Callout>
+
 ## Distribution version model
 
 The Docker image carries a **"Crowi distribution version" that is independent** of
@@ -160,16 +188,32 @@ To fix just one plugin (for example a dependency security update):
 
 ## Prerelease operation (entering / exiting pre mode, manual)
 
-Entering and exiting pre mode are manual operations, each done in **one PR**.
+Only the alpha → rc → stable transitions are manual, each done in one commit.
+
+### alpha → rc
 
 ```bash
-pnpm changeset pre enter <tag>   # enter pre mode (for example, alpha or beta)
-pnpm changeset pre exit          # exit pre mode
+pnpm changeset pre exit
+pnpm changeset pre enter rc
 ```
 
-Merge the change to `.changeset/pre.json` in a PR to apply it. To switch stages, run `pre exit` followed by `pre enter <next-tag>`. Running only `pre exit` makes the next release stable.
+Once this change (`.changeset/pre.json`) is on main, releases count from `v2.0.0-rc.0` (the GitHub Release and the Docker tags). npm package versions keep their prerelease number, so `2.0.0-alpha.33` is followed by `2.0.0-rc.34`.
 
-In pre mode, package versions have a `-<tag>.N` suffix and distribution tags take the form `v<api version>-<tag>.<counter>` (for example `v2.1.0-alpha.0`). Docker moves the channel tags (`<tag>` / `<tag>-slim`) and leaves `latest` / `latest-slim` unchanged.
+### rc → stable
+
+Merging
+
+```bash
+pnpm changeset pre exit
+```
+
+as a PR exits pre mode and produces stable versions.
+
+<Callout type="warn">
+  **`latest` points to v2 only at stable** (prereleases do not take `latest`).
+  Flipping the bare npm `crowi` package and Docker `latest` / `latest-slim` to v2
+  happens together with the bare-package cleanup at the stable release.
+</Callout>
 
 <Callout type="info">
   `latest` / `latest-slim` point to the latest stable release. **Stable distribution tags** use four numbers: `v<major.minor.patch>.<counter>` (for example `v2.0.0.0`).
@@ -247,7 +291,7 @@ an `es-v*` tag push (auxiliary).
 - **Docker (api) build fails with `ERR_PNPM_DEPLOY_NONINJECTED_WORKSPACE`**: pnpm 10
   changed `pnpm deploy` to refuse non-injected workspaces; `packages/api/Dockerfile`
   passes `pnpm deploy --legacy` to keep the pre-v10 behaviour.
-- **Consumed `.changeset/*.md` files move to `.changeset/pre/` instead of being deleted (not a bug)**: in pre mode, `changeset version` moves consumed changesets into `.changeset/pre/`. Running `changeset pre exit` followed by `changeset version` consumes the whole directory and builds the stable CHANGELOG from those files. Edit or delete a file there only if its change should not appear in the stable release notes.
+- **Consumed `.changeset/*.md` files move to `.changeset/pre/` instead of being deleted (not a bug)**: while in prerelease (`pre` mode), `changeset version` moves every changeset it consumed into `.changeset/pre/`. They are consumed for good, with the whole directory, when "rc → stable" runs `changeset pre exit` followed by `changeset version` for the 2.0.0 release, and that run builds the stable CHANGELOG entries from them. Edit or delete a file there only when its change should not appear in the stable release notes.
 
 ## Related
 
