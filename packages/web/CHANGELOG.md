@@ -1,5 +1,19 @@
 # @crowi/web
 
+## 2.0.0-rc.34
+
+### Patch Changes
+
+- cea7bcf: An administrator's password reset now mails the user a reset link, signs them out and disables their current password; no screen shows an administrator a password any more, including when unlinking an external account. Invitations are always mailed. Password resets and invitations now require mail to be configured. An administrator cannot reset their own password from the user list, and a reset is refused while `CLIENT_URL` is not set. Sending a reset link, unlinking an external account, changing a user's email address and cancelling a pending page creation are recorded in the administrator audit history.
+- 183da12: Hardened realtime collaboration connections: what a read-only connection can send to editors is now restricted, only people who actually edited are recorded as collaborators, and revoking a credential now closes the collaboration, presence and notification connections opened with it.
+- 1a1213b: Link-share URLs now carry an unguessable key, and only the people who manage the share can see it, replace it, and remove participants. URLs handed out before this release no longer admit new people, and turning link sharing off removes those who joined. On wikis using the new page permissions, rebuilding the search index is recommended.
+- 74ae09b: Deleting a role on the admin Roles page now asks for confirmation first, and says that a role a page's permissions still use cannot be deleted.
+- 43a121e: Moving a folder no longer places pages into an area with its own access policy inside the destination, or onto a user's home page path; the move dialog says to move such pages separately. Restore now accepts only pages that are in the trash, and rename only pages that are not.
+- Updated dependencies [cea7bcf]
+- Updated dependencies [1a1213b]
+- Updated dependencies [ed12407]
+  - @crowi/api-contract@2.0.0-rc.34
+
 ## 2.0.0-alpha.33
 
 ### Major Changes

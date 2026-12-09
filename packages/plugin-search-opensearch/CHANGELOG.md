@@ -1,5 +1,14 @@
 # @crowi/plugin-search-opensearch
 
+## 0.1.0-rc.7
+
+### Patch Changes
+
+- 1a1213b: Link-share URLs now carry an unguessable key, and only the people who manage the share can see it, replace it, and remove participants. URLs handed out before this release no longer admit new people, and turning link sharing off removes those who joined. On wikis using the new page permissions, rebuilding the search index is recommended.
+- Updated dependencies [1a1213b]
+- Updated dependencies [8425d17]
+  - @crowi/plugin-api@1.0.0-rc.13
+
 ## 0.1.0-alpha.6
 
 ### Minor Changes

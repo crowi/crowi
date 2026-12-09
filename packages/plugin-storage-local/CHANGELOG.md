@@ -1,5 +1,14 @@
 # @crowi/plugin-storage-local
 
+## 0.1.0-rc.6
+
+### Patch Changes
+
+- 301a4ae: Security fix: the profile picture route no longer returns files other than profile pictures.
+- Updated dependencies [1a1213b]
+- Updated dependencies [8425d17]
+  - @crowi/plugin-api@1.0.0-rc.13
+
 ## 0.1.0-alpha.5
 
 ### Patch Changes
