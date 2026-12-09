@@ -9,9 +9,14 @@ Crowi ships with an **MCP (Model Context Protocol) server** built in. Any MCP-ca
 
 The endpoint is `/api/mcp` on the same address you open the wiki with, for example `https://wiki.example.com/api/mcp`.
 
+There are two ways to connect.
+
+- Claude Code, Codex CLI and similar clients connect with a **personal access token** (steps 1 and 2 below).
+- ChatGPT and Claude.ai connect over **OAuth** (see [Connecting from ChatGPT or Claude.ai over OAuth](#connecting-from-chatgpt-or-claudeai-over-oauth)).
+
 ## 1. Create a token
 
-MCP authenticates with a **personal access token**. Issue one following [Account and security](./account-security).
+To connect with a personal access token, issue one following [Account and security](./account-security).
 
 Most MCP tools use three scopes. `pages:read` allows search, reading, history, backlinks and page listings; `pages:write` allows creating, updating, renaming, deleting and restoring; `attachments:write` allows adding attachments. Reading Roles and proposing permission changes need further scopes of their own (see [Proposing permission changes](#proposing-permission-changes)); the full catalog is on [HTTP API](../reference/api).
 
@@ -37,6 +42,32 @@ Once connected, the client sees the `crowi_*` tools and the AI can call them on 
 When it connects, the AI receives the wiki's page-organization guidelines (where and under what names pages are created) as set by the administrators. Administrators edit them under "Page guidelines" in the admin panel; a wiki that has not been edited sends a built-in default. The AI can re-read them any time with the `crowi_get_wiki_guidelines` tool. The guidelines are advice for the AI: the server does not validate or reject page names or locations.
 
 They are sent once, when the client connects (`initialize`). If an administrator changes them, a client that is already connected keeps the old text until it runs `initialize` again. The tool and `crowi guidelines` in the CLI always return the current text.
+
+## Connecting from ChatGPT or Claude.ai over OAuth
+
+The custom connectors of ChatGPT and Claude.ai connect over OAuth, without issuing a token. This works only on a wiki whose administrator has enabled such connections (see [AI integrations](../operations/ai-integrations)).
+
+1. On the service's screen for adding a custom connector, enter the MCP URL. Use the URL shown on the administrator's AI integrations screen (of the form `https://wiki.example.com/api/mcp`) exactly, with no trailing `/`. On a wiki whose address has a path (such as `https://example.com/wiki`), OAuth connections cannot be used.
+2. Crowi's sign-in and consent screens open. For a service used for the first time you may see "Waiting for an administrator's approval"; after it is approved, start again from the service.
+3. Check what the consent screen says, choose the permission and allow the connection.
+
+On the consent screen, check these points.
+
+- The app's name and host (`chatgpt.com` for ChatGPT, `claude.ai` for Claude.ai)
+- The "MCP URL" it connects to
+- That "Signed in as" is the account you mean to use
+
+<Callout type="warn">
+  If you allow it, the content of the wiki may be sent to the external service. If you allow read and write, the app creates and changes Crowi pages as you. **Do not allow it unless you started the connection from that service yourself.**
+</Callout>
+
+Under "Permission to grant" you pick "Read only" or "Read and write" (read and write is preselected). When the administrator has limited external connections to read only, the choice is fixed to read only, and existing connections can no longer write either. Raising the limit again does not widen existing connections: when you need to write, connect again from the service and pick read and write. A tool you lack permission for just returns an error; there is no prompt to grant more on the spot.
+
+An external connection can read and write pages. To add attachments or propose permission changes, connect with a personal access token.
+
+To disconnect, revoke the connection under "Authorized apps" in [Account and security](./account-security). It stops from the next request.
+
+Clients that redirect to your own computer (loopback), such as Claude Code, cannot use this OAuth connection. Connect them with a personal access token.
 
 ## Available tools
 
@@ -141,7 +172,7 @@ An AI can propose a permission change but cannot finalize one. MCP creates and s
 | `crowi_get_access_change_plan` | Read the state of a proposal | Same |
 | `crowi_apply_access_change_plan` | Request execution of an approved proposal | Same |
 
-The three new scopes (`page-access:propose` / `roles:read` / `roles:propose`) are not part of existing tokens or of the `read` / `write` umbrellas. MCP connects only with a personal access token, so add the scopes you need (`page-access:propose` and `pages:read` for page proposals, `roles:propose` and `roles:read` for Role and membership proposals) to the scopes you already use for MCP, issue a personal access token, and replace the Authorization set in your MCP client with that token. That is how you re-authorize.
+The three new scopes (`page-access:propose` / `roles:read` / `roles:propose`) are not part of existing tokens or of the `read` / `write` umbrellas. External connections such as ChatGPT and Claude.ai are not given these permission-proposal scopes. Use a personal access token: add the scopes you need (`page-access:propose` and `pages:read` for page proposals, `roles:propose` and `roles:read` for Role and membership proposals) to the scopes you already use for MCP, issue a personal access token, and replace the Authorization set in your MCP client with that token. That is how you re-authorize.
 
 `idempotencyKey` of `crowi_propose_access_change` is required: before calling, the AI makes up a URL-safe key of 16 to 128 characters and keeps it. If the response is lost, call again with the same key and the same arguments and the original stored proposal comes back. A response with `replay` true is the proposal stored under that key whatever its state, so track that proposal. If it is waiting, a person approves it; if it is executing, completed or failed, read the result with the get tool or `crowi_apply_access_change_plan`. If it was rejected, a person declined it, so do not submit the same change again. A new proposal is a separate action with a different key.
 
@@ -180,5 +211,6 @@ The reasons for a refusal are in `error.details.blockers` of `structuredContent`
 
 - [Account and security](./account-security) — managing and revoking tokens
 - [CLI (command line)](./cli) — using the same token from the command line
+- [AI integrations](../operations/ai-integrations) — setting up OAuth connections (administrators)
 - [Search](./search) — how search works on the wiki side
 - [HTTP API](../reference/api) — the scope and MCP tool tables
