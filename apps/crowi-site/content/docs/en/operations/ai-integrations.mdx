@@ -1,0 +1,152 @@
+---
+title: AI integrations (ChatGPT and Claude.ai)
+description: Setting up and running OAuth connections from external MCP clients such as ChatGPT and Claude.ai
+---
+
+import { Callout } from 'fumadocs-ui/components/callout';
+
+The custom connectors of ChatGPT and Claude.ai can connect to Crowi's MCP server over OAuth. A user enters the MCP URL, signs in to Crowi and gives consent. Whether such connections are allowed, who may connect and how much they may do are decided by an administrator under **AI integrations** in the admin panel. The instructions for users are in [Using Crowi from AI tools (MCP)](../guide/mcp).
+
+## Turning it on
+
+Under **AI integrations** in the admin panel, turn on "Allow external MCP OAuth clients" and save.
+
+| Setting | Default |
+| --- | --- |
+| Allow external MCP OAuth clients | Off |
+| Allowed metadata hosts | Empty |
+| Maximum access for external connections | Read and write |
+
+While it is off, authorization, token exchange and refresh, and MCP calls of external clients are all stopped. Personal access tokens, the CLI and the iOS app are not affected.
+
+## Allowed hosts
+
+An external client uses, as its `client_id`, the URL of a document describing itself (a Client ID Metadata Document). Write the host name of that URL in "Allowed metadata hosts", one per line. Host names are matched exactly: subdomains, ports, paths and wildcards cannot be written.
+
+| Service | Host |
+| --- | --- |
+| ChatGPT | `chatgpt.com` |
+| Claude.ai | `claude.ai` |
+
+The `client_id` of ChatGPT is either a fixed URL (`https://chatgpt.com/oauth/client.json`) or a URL whose path differs per callback. The host is `chatgpt.com` in both forms.
+
+## Approving a client and adding one by URL
+
+Allowing a host is not enough: each client also needs approval. When a user first tries to connect, the client becomes pending and the user sees "Waiting for an administrator's approval". Approve it in the "OAuth clients" list on the AI integrations screen. After the approval, the user starts again from the service where the connection was begun.
+
+You can also add a `client_id` URL with "Add a client by URL" before any user tries. A client added this way is approved. Adding works only after external connections are allowed and the URL's host is in the allowed hosts.
+
+| Service | `client_id` URL |
+| --- | --- |
+| Claude.ai | `https://claude.ai/oauth/mcp-oauth-client-metadata` |
+| ChatGPT | `https://chatgpt.com/oauth/client.json` |
+
+If the redirect URIs a client publishes change from what was approved, the client returns to pending. New connections are refused until you approve it again; existing connections continue.
+
+## The MCP URL users enter
+
+Users enter into the service exactly the URL shown as "MCP URL" on the AI integrations screen. It has the form `<CLIENT_URL>/api/mcp`, with no trailing `/`. Claude.ai compares the URL that was entered with the MCP URL Crowi returns, including the path.
+
+- There is no setting to serve MCP from an origin other than the wiki's.
+- With a `CLIENT_URL` that has a path, such as `https://example.com/wiki`, OAuth connections cannot be used. Connections with a personal access token work.
+- In production, without `CLIENT_URL` the AI integrations screen shows no URL and external connections cannot be used.
+
+## Deployment requirements
+
+### Where web and api live
+
+Use a deployment that puts web and api on the same origin (the recommended layout in [Deployment topologies](./deployment)).
+
+When web and api are on different sites (different registrable domains, such as `wiki.example.com` and `api.example.net`), allowing and cancelling on the authorization screen always fail. Not only ChatGPT and Claude.ai but also signing in from the CLI and the iOS app stops working, because the cookie that ties an authorization to the browser that began it is not sent on requests to another site. Separate origins within one site (such as `wiki.example.com` and `api.example.com`) work.
+
+<Callout type="warn">
+  **Serve production over HTTPS.** In production (`NODE_ENV=production`) that cookie is sent over HTTPS only. If you serve anything other than localhost over plain HTTP, authorization fails for ChatGPT, Claude.ai, the CLI and the iOS app. This is the same condition as for signing in with an external account.
+</Callout>
+
+### The front proxy and reachability
+
+Route `/.well-known/*` to the api in the front proxy. The Caddy and nginx examples in [Deployment topologies](./deployment) already do. Crowi answers these three paths under it:
+
+- `/.well-known/oauth-protected-resource`
+- `/.well-known/oauth-protected-resource/api/mcp`
+- `/.well-known/oauth-authorization-server`
+
+These three, together with `/api/mcp` and `/api/oauth/token`, must be reachable from the outbound addresses of the connecting service. If you restrict callers by IP address, or put a WAF or Basic authentication in front, allow the ranges the connecting service publishes. Requests from Claude.ai come from the range Anthropic publishes, `160.79.104.0/21`.
+
+### Traffic from Crowi to the service
+
+Crowi fetches a client's document directly from port 443 of that host. It does not use outbound proxy settings such as `HTTPS_PROXY`. Where outbound traffic requires a proxy, the document cannot be fetched, so new connections and "Add a client by URL" always fail with a message to try again later. Crowi does not fetch from a host whose name resolves to an address that is not public.
+
+## Scopes and revocation
+
+### How much a connection may do
+
+On the consent screen the user picks "Read only" or "Read and write" under "Permission to grant". Read and write is preselected. An external connection can only do what the user's own page permissions, the choice made at consent and the administrator's maximum all allow.
+
+The only scopes an external connection can use are reading and writing pages. The tools that add attachments and the tools that propose permission changes are not available; use them with a personal access token. A tool the connection lacks permission for returns an ordinary tool error, with no prompt to grant more on the spot.
+
+Lowering "Maximum access for external connections" to read only has these effects:
+
+- New consent is fixed to read only.
+- Writes on existing connections stop too, as tool errors.
+- From the next refresh, the token is read-only.
+
+Raising the maximum back to read and write does not widen existing connections. When writing is needed, connect again from the client and pick read and write on the consent screen.
+
+### What revocation does
+
+| Action | Effect | If undone |
+| --- | --- | --- |
+| A user revokes the connection under authorized apps | It stops from that connection's next MCP request | Does not resume |
+| An administrator revokes the client | The next request of every user stops. The client cannot be approved again | Does not resume |
+| An administrator removes the host from the list, or turns the permission off | The affected connections stop | Resumes when restored |
+
+A user's revocation stops an MCP connection without waiting for the access token already issued to expire. This differs from revoking a token for the general API, such as the CLI's (see [Account and security](../guide/account-security)).
+
+### Connections without a refresh token
+
+A client whose document does not allow refreshing gets no refresh token. Its connection ends when the access token expires (one hour). It appears neither under authorized apps nor in the administrator's connection list.
+
+## Troubleshooting
+
+### External connections are turned off
+
+While it is off, Crowi does not announce support for this connection method (Client ID Metadata Documents). Claude.ai tries another registration method, fails, and reports only a generic authorization failure. ChatGPT also fails to connect on its own screen. Crowi's screens do not show the cause, so first check that the permission is on and check the allowed hosts.
+
+Turning it off also stops existing connections at their next request. Unlike revocation, turning it back on resumes the connections that have not expired.
+
+### The service's document cannot be fetched
+
+When the service's document cannot be fetched, only new connections and "Add a client by URL" ask you to try again later. Users who are already connected are not affected. If it never clears, check whether outbound traffic in your deployment requires a proxy (see "Traffic from Crowi to the service").
+
+## Replacing versions
+
+When upgrading to the version that introduces this feature, and whenever you replace versions after external connections are enabled, stop every api replica and then start the new version. Do not replace them one at a time. Replace web and api together, on the same version: if an old web and a new api are mixed, allowing on the authorization screen fails.
+
+If you like, turn external connections off first and turn them back on after the new version is up and checked. Existing OAuth client records are migrated automatically at boot; there is nothing extra for the operator to do. The whole procedure is in [Upgrading](./upgrade).
+
+## Connecting from ChatGPT
+
+1. The administrator allows external connections and adds `chatgpt.com` to the allowed hosts, and optionally approves the client in advance with "Add a client by URL".
+2. On the screen for adding a custom connector in ChatGPT, the user enters the MCP URL shown on the AI integrations screen and chooses OAuth as the authentication method.
+3. Crowi's sign-in and consent screens open. The user checks the account and the host (`chatgpt.com`) and allows the connection.
+
+## Connecting from Claude.ai
+
+1. The administrator allows external connections and adds `claude.ai` to the allowed hosts, and optionally approves the client in advance with "Add a client by URL".
+2. On the screen for adding a custom connector in Claude.ai, the user enters the MCP URL shown on the AI integrations screen.
+3. Crowi's sign-in and consent screens open. The user checks the account and the host (`claude.ai`) and allows the connection.
+
+If connecting fails, first check that external connections are allowed and check the allowed hosts.
+
+## Clients that are not covered
+
+Clients that redirect to the user's own computer (loopback), such as Claude Code, cannot use this kind of OAuth connection. Keep connecting them with a personal access token (see [Using Crowi from AI tools (MCP)](../guide/mcp)).
+
+## Related pages
+
+- [Using Crowi from AI tools (MCP)](../guide/mcp) — how users connect
+- [Account and security](../guide/account-security) — reviewing and revoking authorized apps
+- [Deployment topologies](./deployment) — setting up the front proxy
+- [Upgrading](./upgrade) — replacing versions
+- [Admin panel](./admin) — the other admin settings

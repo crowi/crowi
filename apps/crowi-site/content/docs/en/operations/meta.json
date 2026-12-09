@@ -23,6 +23,7 @@
     "---Admin panel---",
     "admin",
     "federated-auth",
+    "ai-integrations",
     "slack",
     "---Maintain---",
     "backup",
