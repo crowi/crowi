@@ -74,22 +74,22 @@ export const registerUserRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
   app.use('/user/*', createJwtAuth(crowi));
   app.use('/users', createJwtAuth(crowi));
 
-  // RFC-0010 — public user pages + member directory are profile:read.
-  applyScope(app, getUserPageRoute, 'profile:read');
-  applyScope(app, getUserBookmarksRoute, 'profile:read');
-  applyScope(app, getUserPagesRoute, 'profile:read');
-  applyScope(app, listMembersRoute, 'profile:read');
-  // `getUserSubpagesRoute` requires BOTH scopes (AND): `profile:read`
-  // because resolving `{username}` is a profile-namespace lookup (same as
-  // the three routes above), and `pages:read` because the payload is a
-  // listing of page resources (same scope every other page-listing route
-  // requires). Two `applyScope` calls on the SAME route register two
+  // RFC-0010 — the member directory is profile:read. The four routes that
+  // return page rows require BOTH `profile:read` (resolving `{username}` is a
+  // profile-namespace lookup) and `pages:read` (the payload lists page
+  // resources). Two `applyScope` calls on the SAME route register two
   // independent `requireScope` middlewares on the same method+routing-path;
-  // Hono runs method-scoped middleware in registration order via `next()`,
-  // so either guard failing short-circuits before the other guard / the
-  // handler runs — i.e. the stack is AND, not OR. This relies on
-  // `applyScope` registering on `route.getRoutingPath()` (not the OpenAPI
-  // `{username}` form) so it actually matches the real request path.
+  // Hono runs them in registration order via `next()`, so either guard failing
+  // short-circuits — the stack is AND, not OR. This relies on `applyScope`
+  // registering on `route.getRoutingPath()` (not the OpenAPI `{username}`
+  // form) so it actually matches the real request path.
+  applyScope(app, listMembersRoute, 'profile:read');
+  applyScope(app, getUserPageRoute, 'profile:read');
+  applyScope(app, getUserPageRoute, 'pages:read');
+  applyScope(app, getUserBookmarksRoute, 'profile:read');
+  applyScope(app, getUserBookmarksRoute, 'pages:read');
+  applyScope(app, getUserPagesRoute, 'profile:read');
+  applyScope(app, getUserPagesRoute, 'pages:read');
   applyScope(app, getUserSubpagesRoute, 'profile:read');
   applyScope(app, getUserSubpagesRoute, 'pages:read');
 

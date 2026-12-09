@@ -17,6 +17,7 @@ import * as grantModule from './page-access-grant';
 import * as policyModule from './page-access-policy';
 import * as manifestModule from './page-access-snapshot-manifest';
 import * as claimModule from './page-link-claim';
+import * as shareModule from './page-link-share';
 import * as roleModule from './role';
 import * as externalKeyModule from './role-external-key';
 import * as externalKeyWriteModule from './role-external-key-write-state';
@@ -31,6 +32,7 @@ const authorizationModelNames = [
   'PageAccessSnapshotManifest',
   'PageAccessGrant',
   'PageLinkClaim',
+  'PageLinkShare',
   'UserAuthorizationState',
   'AuthorizationOperation',
   'AuthorizationAuditEvent',
@@ -47,6 +49,7 @@ const OWNERS: Record<(typeof authorizationModelNames)[number], string> = {
   PageAccessSnapshotManifest: 'packages/api/src/models/page-access-snapshot-manifest.ts',
   PageAccessGrant: 'packages/api/src/models/page-access-grant.ts',
   PageLinkClaim: 'packages/api/src/models/page-link-claim.ts',
+  PageLinkShare: 'packages/api/src/models/page-link-share.ts',
   UserAuthorizationState: 'packages/api/src/models/user-authorization-state.ts',
   AuthorizationOperation: 'packages/api/src/models/authorization-operation.ts',
   AuthorizationAuditEvent: 'packages/api/src/models/authorization-audit-event.ts',
@@ -265,6 +268,8 @@ describe('authorization model boundary', () => {
     expect(reads).toEqual(['readCurrentPolicy', 'readPageScopePoliciesByAnchors', 'readPolicyByScope', 'readPolicyHeadsByPrincipals']);
     expect(exportsOf(policyModule)).toEqual([
       'ensurePageAccessPolicyIndexes',
+      // A yes/no probe that returns no policy content: the boot and the backfill refuse policy data without an activation row.
+      'hasPageScopePolicy',
       'insertHeadedPolicy',
       'readCurrentPolicy',
       'readPageScopePoliciesByAnchors',
@@ -300,12 +305,14 @@ describe('authorization model boundary', () => {
         'compareAndSetClaims',
         'compareAndSetRoleIds',
         'countClaimReservationsPrimary',
+        'countUsersWithPageClaimPrimary',
         'discardPageLinkClaimSlot',
         'ensureUserAuthorizationStateIndexes',
         'findActiveEveryoneManageWitness',
         'findActiveRoleManageWitness',
         'findUserIdsWithPageClaimPrimary',
         'hasRoleMembersPrimary',
+        'listClaimedPageIdsPrimary',
         'promotePageLinkClaimSlot',
         'readPageLinkClaimSlotPrimary',
         'readRoleIdsCasEvidence',
@@ -342,6 +349,14 @@ describe('authorization model boundary', () => {
       'reconcilePageLinkClaimsForUser',
       'removePageLinkClaim',
       'scanPageLinkClaimActors',
+    ]);
+    expect(exportsOf(shareModule)).toEqual([
+      'deletePageLinkShare',
+      'ensurePageLinkShare',
+      'ensurePageLinkShareIndexes',
+      'listPageLinkSharePageIds',
+      'readPageLinkShare',
+      'rotatePageLinkShare',
     ]);
     // The operation module's sanctioned persistence: the semantic operations only, never a filter or a handle.
     expect(exportsOf(operationModule)).toEqual([

@@ -269,7 +269,7 @@ describe('AC-5 (security-critical regression): a placeholder signing secret must
 
   it('presence token is not signed with the placeholder secret', () => {
     withEnv('WS_TOKEN_SECRET', PLACEHOLDER, () => {
-      const { token } = createPresenceTokenUtil().signPresenceToken({ userId: 'user-1', pageId: 'page-1' });
+      const { token } = createPresenceTokenUtil().signPresenceToken({ cred: { kind: 'web', authVersion: 0 }, userId: 'user-1', pageId: 'page-1' });
       const forged = jwt.sign(decodeClaimsWithoutIssuer(token), PLACEHOLDER, { issuer: 'crowi-presence', algorithm: 'HS256' });
       expect(forged).not.toBe(token);
       expect(createPresenceTokenUtil().verifyPresenceToken(forged)).toBeNull();
@@ -278,7 +278,7 @@ describe('AC-5 (security-critical regression): a placeholder signing secret must
 
   it('notifications token is not signed with the placeholder secret', () => {
     withEnv('WS_TOKEN_SECRET', PLACEHOLDER, () => {
-      const { token } = createNotificationsTokenUtil().signNotificationsToken({ selfUserId: 'user-1' });
+      const { token } = createNotificationsTokenUtil().signNotificationsToken({ cred: { kind: 'web', authVersion: 0 }, selfUserId: 'user-1' });
       const forged = jwt.sign(decodeClaimsWithoutIssuer(token), PLACEHOLDER, { issuer: 'crowi-notifications', algorithm: 'HS256' });
       expect(forged).not.toBe(token);
       expect(createNotificationsTokenUtil().verifyNotificationsToken(forged)).toBeNull();
@@ -287,7 +287,13 @@ describe('AC-5 (security-critical regression): a placeholder signing secret must
 
   it('collab wsToken is not signed with the placeholder secret (pre-existing protection, kept for parity)', () => {
     withEnv('WS_TOKEN_SECRET', PLACEHOLDER, () => {
-      const { token } = createWsTokenUtil().signWsToken({ userId: 'user-1', pageId: 'page-1', readonly: false, epoch: 0 });
+      const { token } = createWsTokenUtil().signWsToken({
+        cred: { kind: 'web', authVersion: 0 },
+        userId: 'user-1',
+        pageId: 'page-1',
+        readonly: false,
+        epoch: 0,
+      });
       const forged = jwt.sign(decodeClaimsWithoutIssuer(token), PLACEHOLDER, { issuer: 'crowi-collab', algorithm: 'HS256' });
       expect(forged).not.toBe(token);
       expect(createWsTokenUtil().verifyWsToken(forged)).toBeNull();

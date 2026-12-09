@@ -1,4 +1,5 @@
 import { z } from '@hono/zod-openapi';
+import { WsCredentialRefSchema } from './collab';
 import { PageSchema, PagerSchema } from './page';
 import { UserPublicSchema } from './user-public';
 
@@ -139,6 +140,7 @@ export type NotificationsTokenResponse = z.infer<typeof NotificationsTokenRespon
  */
 export const NotificationsTokenPayloadSchema = z.object({
   selfUserId: z.string(),
+  cred: WsCredentialRefSchema,
   // Random UUID mixed into every signed token so two tokens minted
   // within the same second still produce byte-different JWT strings.
   // The browser uses the token as a React effect dependency to drive

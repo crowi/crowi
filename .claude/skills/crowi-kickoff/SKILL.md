@@ -163,6 +163,7 @@ planner fallback で実装できるが、安価なモデルへ設計判断を残
 - `.feature-state/tasks/<id>.json` が存在し status が
   `PLANNED / IN_PROGRESS / REVIEW / NEEDS_WORK / READY_TO_INTEGRATE` なら中止(進行中 or 統合待ち)。
   `COMMITTED` / `INTEGRATED` の化石なら警告つきで続行可(再着手のケース)。
+- **同時に動く実装の worktree は 2 本まで** (sotarok の決定。crowi のテストは CPU とメモリを大きく使い、並べるとマシンが重くなり、負荷で落ちるテストも増える)。数えるのは、tasks の status が `PLANNED / IN_PROGRESS / REVIEW / NEEDS_WORK / APPROVED / COMMITTED` の worktree (取り込み待ちの `READY_TO_INTEGRATE` と、待機の印 `crowiHold` を付けた worktree は数えない)。2 本に達していたら、worktree を作らずに `kickoff-chain.json` の待ち行列に足し、空いたら integrate-worktree の Step 9 で順に着手する。planner から何本届いても、同時に起動しない。
 
 ### Step 3.5: main を origin と揃える (取り込みと送信)
 
@@ -183,7 +184,7 @@ git push origin HEAD:main           # 未 push の commit があれば送る
 
 #### `LINE` が `dev-2.1` のとき: dev-2.1 に main を取り込む
 
-main を揃えた後に続けて行う。main の取り込みと送信は上のとおりで、dev-2.1 は**送らない** (dev-2.1 の push はユーザーの指示を待つ)。
+main を揃えた後に続けて行う。main の取り込みと送信は上のとおり。dev-2.1 は main への draft PR を持っているので、取り込んだら `git push origin dev-2.1:refs/heads/dev-2.1` で送る (`--force` は使わない。CLAUDE.md の「Release lines」節が正本)。
 
 1. 統合用の checkout があるかを確かめ、無ければ main worktree から作る。`--no-project-hooks` は Claude のセッションを起動しないためで、`.feature-state` の配線もされない (この checkout では lock も task も読まないので要らない):
 
@@ -319,7 +320,7 @@ signal を受けたら orchestrate A と同じ裏取り(clean / headSha 一致 /
 ### Step 6: 報告
 
 - worktree path / branch / window(投入済み or 手動手順)
-- リリースライン (`main` か `dev-2.1`)。dev-2.1 のときは、main を dev-2.1 に取り込んだか (取り込んだ commit 数、または取り込む commit が無かったこと) と、dev-2.1 は送っていないことを 1 行で書く
+- リリースライン (`main` か `dev-2.1`)。dev-2.1 のときは、main を dev-2.1 に取り込んだか (取り込んだ commit 数、または取り込む commit が無かったこと) と、dev-2.1 を送ったことを 1 行で書く
 - signal watcher を張った(or 既存)ことを 1 行
 - 次に人間がやること(通常なし。spec が multi-phase で gated phase を含むならその旨)
 - **staleness warnings**: Step 2 で保持した `WARN:` がある spec id ごとに見出しを立て、配下に validator の raw `WARN:` 行を原文のまま転記する(要約・書き換えしない)。`WARN:` が無かった spec には見出しを出さない。
@@ -333,7 +334,7 @@ WARN: referenced path changed but grounded symbol lines are identical: <path> (s
 
 ## 鉄則
 
-- **push しない** (例外は Step 3.5 の main の送信だけ。dev-2.1 は送らない) / **spec を書き換えない** / **not ready を勝手に ready 扱いしない**
+- **push しない** (例外は Step 3.5 の main と dev-2.1 の送信だけ) / **spec を書き換えない** / **not ready を勝手に ready 扱いしない**
 - dev-2.1 に main を取り込むのは merge だけ。dev-2.1 を rebase しない・main に dev-2.1 を merge しない
 - worktree は gw 経由のみ(`git worktree add/remove` 直呼び禁止)
 - 投入する指示は**最初の 1 通のみ**。以後 worktree セッションの作業に割り込まない

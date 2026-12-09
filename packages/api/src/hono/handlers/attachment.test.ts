@@ -892,7 +892,7 @@ describe('Routes /api attachments (Hono)', () => {
       }
     });
 
-    describe('returns 404 (not the placeholder) when the caller lacks grant on the page', () => {
+    describe('serves the placeholder when the caller lacks grant on the page', () => {
       it('P-1 のmetadata / usage / raw・original・download streamの認可と応答維持', async () => {
         const page = await createPageViaApi(accessToken, `${PATH_PREFIX}grant-fail`, '# secret', 4 /* GRANT_OWNER */);
         const upload = await request(app)
@@ -902,9 +902,10 @@ describe('Routes /api attachments (Hono)', () => {
         expect(upload.status).toBe(200);
         const id = upload.body.attachment._id;
 
-        const res = await request(app).get(`/api/attachments/${id}`).set(authHeaders(otherAccessToken));
-        expect(res.status).toBe(404);
-        expect(res.body.error.code).toBe('ATTACHMENT_NOT_FOUND');
+        const res = await request(app).get(`/api/attachments/${id}`).set(authHeaders(otherAccessToken)).buffer(true).parse(bufferParser);
+        expect(res.status).toBe(200);
+        expect(res.headers['content-type']).toBe('image/png');
+        expect((res.body as Buffer).equals(fileNotFoundImage)).toBe(true);
       });
     });
 
@@ -1070,20 +1071,51 @@ describe('Routes /api attachments (Hono)', () => {
         }
       });
 
-      it('/attachments/:id itself still has no scope check — a pages:read-only OAuth token can access it (pre-existing gap, unchanged by this feature — spec §3)', async () => {
-        const page = await createPageViaApi(accessToken, `${PATH_PREFIX}no-scope-gap`, '# gap');
+      it('requires attachments:read on GET /attachments/:id', async () => {
+        const page = await createPageViaApi(accessToken, `${PATH_PREFIX}scope-by-id`, '# scope');
         const upload = await request(app)
           .post(`/api/pages/${page._id}/attachments`)
           .set(authHeaders(accessToken))
           .attach('file', pngBuffer, { filename: 'pixel.png', contentType: 'image/png' });
         expect(upload.status).toBe(200);
         const id = upload.body.attachment._id;
+        const tokenWith = (scope: 'pages:read' | 'attachments:read') =>
+          createJwtUtil(crowi).signOauthAccessToken({ user: { _id: userId } as never, scopes: [scope], clientId: 'crowi-cli' });
 
-        const scoped = await createTestUser({ name: 'Attach No Scope Gap', username: 'attachNoScopeGap', email: 'attach-no-scope-gap@example.com' });
-        const oauthToken = createJwtUtil(crowi).signOauthAccessToken({ user: scoped.user, scopes: ['pages:read'], clientId: 'crowi-cli' });
-
-        const res = await request(app).get(`/api/attachments/${id}`).set(authHeaders(oauthToken));
+        for (const target of [id, '000000000000000000000000']) {
+          const refused = await request(app)
+            .get(`/api/attachments/${target}`)
+            .set(authHeaders(tokenWith('pages:read')));
+          expect(refused.status).toBe(403);
+          expect(refused.body.error.code).toBe('INSUFFICIENT_SCOPE');
+        }
+        const head = await request(app)
+          .head(`/api/attachments/${id}`)
+          .set(authHeaders(tokenWith('pages:read')));
+        expect(head.status).toBe(403);
+        const res = await request(app)
+          .get(`/api/attachments/${id}`)
+          .set(authHeaders(tokenWith('attachments:read')))
+          .buffer(true)
+          .parse(bufferParser);
         expect(res.status).toBe(200);
+        expect((res.body as Buffer).equals(pngBuffer)).toBe(true);
+      });
+
+      it('web session header and cookie still stream, DELETE with attachments:write still passes', async () => {
+        const page = await createPageViaApi(accessToken, `${PATH_PREFIX}scope-session`, '# session');
+        const upload = await request(app)
+          .post(`/api/pages/${page._id}/attachments`)
+          .set(authHeaders(accessToken))
+          .attach('file', pngBuffer, { filename: 'pixel.png', contentType: 'image/png' });
+        const id = upload.body.attachment._id;
+
+        for (const headers of [authHeaders(accessToken), cookieHeaders(accessToken)]) {
+          expect((await request(app).get(`/api/attachments/${id}`).set(headers)).status).toBe(200);
+          expect((await request(app).head(`/api/attachments/${id}`).set(headers)).status).toBe(200);
+        }
+        const writer = createJwtUtil(crowi).signOauthAccessToken({ user: { _id: userId } as never, scopes: ['attachments:write'], clientId: 'crowi-cli' });
+        expect((await request(app).delete(`/api/attachments/${id}`).set(authHeaders(writer))).status).toBe(200);
       });
     });
   });
@@ -1103,7 +1135,7 @@ describe('Routes /api attachments (Hono)', () => {
       expect(received.equals(fileNotFoundImage)).toBe(true);
     });
 
-    describe('returns 404 (not the placeholder) when the caller lacks grant on the page', () => {
+    describe('serves the placeholder when the caller lacks grant on the page', () => {
       it('P-1 のmetadata / usage / raw・original・download streamの認可と応答維持', async () => {
         const page = await createPageViaApi(accessToken, `${PATH_PREFIX}original-grant-fail`, '# secret', 4 /* GRANT_OWNER */);
         const upload = await request(app)
@@ -1113,9 +1145,10 @@ describe('Routes /api attachments (Hono)', () => {
         expect(upload.status).toBe(200);
         const id = upload.body.attachment._id;
 
-        const res = await request(app).get(`/api/attachments/${id}/original`).set(authHeaders(otherAccessToken));
-        expect(res.status).toBe(404);
-        expect(res.body.error.code).toBe('ATTACHMENT_NOT_FOUND');
+        const res = await request(app).get(`/api/attachments/${id}/original`).set(authHeaders(otherAccessToken)).buffer(true).parse(bufferParser);
+        expect(res.status).toBe(200);
+        expect(res.headers['content-type']).toBe('image/png');
+        expect((res.body as Buffer).equals(fileNotFoundImage)).toBe(true);
       });
     });
 

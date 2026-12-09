@@ -311,6 +311,13 @@ const AUDIT_KIND_LABELS: Record<AuthorizationAuditEvent['kind'], () => string> =
   'external-key.unset': () => m['admin.access.audit_kind_external_key_unset'](),
   'root-policy.replace': () => m['admin.access.audit_kind_root_policy_replace'](),
   'recovery.repair': () => m['admin.access.audit_kind_recovery_repair'](),
+  'user.password-reset': () => m['admin.access.audit_kind_user_password_reset'](),
+  'user.identity-unlink': () => m['admin.access.audit_kind_user_identity_unlink'](),
+  'user.email-change': () => m['admin.access.audit_kind_user_email_change'](),
+  'page-creation.cancel': () => m['admin.access.audit_kind_page_creation_cancel'](),
+  'link-claim.add': () => m['admin.access.audit_kind_link_claim_add'](),
+  'link-claim.remove': () => m['admin.access.audit_kind_link_claim_remove'](),
+  'link-share.regenerate': () => m['admin.access.audit_kind_link_share_regenerate'](),
 };
 
 const AUDIT_OUTCOME_LABELS: Record<AuthorizationAuditEvent['outcome'], () => string> = {
@@ -402,6 +409,7 @@ function AuditRow({ event, roleName, userNames }: { event: AuthorizationAuditEve
         </time>
         <span className="font-medium">{AUDIT_KIND_LABELS[event.kind]()}</span>
         {roleName && <span>{m['admin.access.audit_target_role']({ name: roleName })}</span>}
+        {event.detail === 'password-reset' && <span>{m['admin.access.audit_detail_password_reset']()}</span>}
         <span className={event.outcome === 'succeeded' ? 'text-muted-foreground' : 'text-destructive'}>{AUDIT_OUTCOME_LABELS[event.outcome]()}</span>
       </span>
       <span className="text-muted-foreground flex flex-wrap gap-x-2 text-xs break-all">

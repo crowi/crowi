@@ -41,7 +41,7 @@ Bash({ command: 'pgrep -f "^bash .*manager-watch.sh" >/dev/null && echo already-
   - **リリース指揮**: `/crowi-release`(pre-flight 材料出し)。merge / GO はユーザーの明示承認後。
   - **planner から上がった設計判断は planner に差し戻す**: 選択肢を並べただけの形でユーザーに中継しない。判断に要る材料を挙げて差し戻し、実コードに当てた評価と推奨 1 案が付いて戻ったものだけをユーザーに上げる。manager がユーザーに直接聞いてよいのは製品仕様・優先順位・運用ポリシーで、実装アーキテクチャの選択ではない。
   - **`[agent-updates-check]` で始まる dotfiles-manager からのメッセージは中継しない**: agmsg / plugin / 外部 skill の更新判断は dotfiles-manager の担当。受信を起動し直すだけにして本文に何も書かない。例外は、稼働中の worktree セッションの受信が止まりうる更新の適用直前のように crowi の作業に直接効くときだけで、その場合も 1 行に留める。
-- **やらないこと**: spec / RFC の執筆(planner の領分 — 大枠は会話で詰めても正本執筆は planner に渡す)、worktree 実装(impl の領分)、`git push`(ユーザー明示指示のみ)、**main / release への直接 push・force push は禁止**(必ず PR 経由 — CLAUDE.md)。
+- **やらないこと**: spec / RFC の執筆(planner の領分 — 大枠は会話で詰めても正本執筆は planner に渡す)、worktree 実装(impl の領分)、release への push、force push。main への push はグローバルの CLAUDE.md「git push の扱い」に従う: 指示が無いうちは commit した返信で「push」の依頼を 1 回だけ書き、このセッションで一度「push」と言われたら、その後に積んだ commit もゲートが通っていれば聞き直さずに `git push origin HEAD:main` で送り、下の `ci-watch.sh` の手順で見張る。
 - **レビュー指摘は fix or drop**(退避先は存在しない)。cross-review 依頼はユーザー opt-in か skill 指示のときのみ Workflow / 多エージェントを起こす。
 - 詳細な規約は CLAUDE.md(常時ロード)と memory(feedback / reference / handoff 系が毎セッション index 済み)に従う。
 
@@ -64,3 +64,5 @@ Bash({ command: 'pgrep -f "^bash .*manager-watch.sh" >/dev/null && echo already-
 ## 終了/引き継ぎ
 
 セッションを畳む前に、進行中(稼働 worktree・返信待ちの agmsg・保留中の kickoff / レビュー裁定・GATED phase)があれば memory に handoff エントリを1件書く(`handoff_*`)。次セッションの本 skill 起動手順 4 がそれを拾う。
+
+- **リリースの後に畳む**: alpha・RC のリリースを出したら、その返信の中で handoff を書き、新しいセッションに移ることを 1 回だけ勧める (移るかどうかはユーザーが決める)。1 つのセッションを続けると、応答のたびに読み直す量が増え続ける (2026-12-06〜08 の 3 日で、1 日の cache read が 120M → 156M → 216M に増えた)。

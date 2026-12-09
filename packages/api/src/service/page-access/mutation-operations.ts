@@ -9,6 +9,7 @@ import type { PageDocument } from 'src/models/page';
 import { objectIdHex } from 'src/models/page-access-canonical';
 import { GRANT_PUBLIC } from 'src/models/page-grants';
 import { addPageLinkClaim, removePageLinkClaim } from 'src/models/page-link-claim';
+import { deletePageLinkShare } from 'src/models/page-link-share';
 import { acquirePageWriteSite } from 'src/models/page-write-site';
 import {
   compareAndSetClaims,
@@ -436,6 +437,8 @@ export async function runLegacyVisibilityOperation(
   const decision = await authorizeVisibilityChange(crowi, evidence, input.actorId, input.toGrant);
   if (decision !== 'allow') return { kind: decision };
 
+  // Before the write: a change that then fails costs only a new share URL, never a stale key that still works.
+  await deletePageLinkShare(crowi, input.pageId);
   const outcome = await changePageVisibility(crowi, { pageId: input.pageId, toGrant: input.toGrant, actor: input.actorId, source: input.source });
   if (outcome.status === 'not-found') return { kind: 'not-found' };
   if (outcome.status !== 'committed') return { kind: 'retry' };
@@ -664,8 +667,10 @@ async function executeVisibility(
     if ((await advanceOperationProgress(handle, { firstDurableStep: true, visibilityWritten: true })) === 'lease-lost') return 'lease-lost';
   }
 
-  // 3. The removal barrier of every claimant, then the latch.
+  // 3. The removal barrier of every claimant and of the share record, then the latch.
   if (handle.progress.domainApplied !== true) {
+    // Any change of visibility ends the link that was handed out; a later change back asks for a new key.
+    await deletePageLinkShare(crowi, intent.pageId);
     for (const claimant of intent.claimantIds) {
       const step = await removeClaimBarrier(handle, claimant, intent.pageId);
       if (step !== 'applied') return step;
@@ -938,6 +943,19 @@ export type ClaimChangeOutcome =
   /** The Page is visible to exist but not readable and not claimable. */
   | { kind: 'not-granted' };
 
+export type ClaimChangeInput =
+  | { pageId: Types.ObjectId; actorId: Types.ObjectId; action: 'add'; accessKey: string }
+  | {
+      pageId: Types.ObjectId;
+      actorId: Types.ObjectId;
+      action: 'remove';
+      /** Who the audit names; the claimant when absent. */
+      auditActorId?: Types.ObjectId;
+      auditDetail?: ClaimRemovalDetail;
+    };
+
+export type ClaimRemovalDetail = 'revoked' | 'link-share-disabled' | 'policy-changed';
+
 /** The eligibility and read decision of a link claim on the current Page, in this request's own fresh context. */
 async function claimDecisions(
   crowi: Crowi,
@@ -960,11 +978,7 @@ async function claimDecisions(
  * the reservation to the actor's claim with its relation, and only then — re-authorized in a fresh context — answers
  * with the Page. A listed actor whose claim is missing is completed the same way (an unchanged Page write).
  */
-export async function runClaimChangeOperation(
-  crowi: Crowi,
-  input: { pageId: Types.ObjectId; actorId: Types.ObjectId; action: 'add' | 'remove' },
-  options: MutationOperationOptions = {},
-): Promise<ClaimChangeOutcome> {
+export async function runClaimChangeOperation(crowi: Crowi, input: ClaimChangeInput, options: MutationOperationOptions = {}): Promise<ClaimChangeOutcome> {
   const ports = options.ports ?? createDefaultAuthorizationPorts();
   const afterLatch = detachAfterLatch(options.followUpWaitMs ?? FOLLOW_UP_WAIT_MS);
   if (input.action === 'remove') return runClaimRemove(crowi, input, ports, afterLatch);
@@ -973,7 +987,11 @@ export async function runClaimChangeOperation(
   const evidence = snapshot.evidence;
   // W-3b: a Page whose seed has not landed is never claimed, nor passed through; the request is the generic not-found.
   if (!isSeededPointer(evidence.raw.revision.present ? evidence.raw.revision.value : undefined)) return { kind: 'not-found' };
-  const decisions = await claimDecisions(crowi, evidence, input.actorId);
+  const decided = await claimDecisions(crowi, evidence, input.actorId);
+  // The key is checked once, before any branch that adds the actor: without it this request holds no claim eligibility.
+  const { verifyPageLinkShareKey } = await import('./link-share');
+  const keyed = await verifyPageLinkShareKey(crowi, input.pageId, input.accessKey);
+  const decisions = keyed ? decided : { ...decided, eligibility: 'ineligible' as const };
   const markerArm = getActivationSnapshot(crowi).arms['page-marker-producers'];
   const listed = evidence.grantedUsers.some((id) => id.equals(input.actorId));
 
@@ -1098,13 +1116,26 @@ interface ClaimSink {
   superseded?: boolean;
 }
 
-const claimIntentOf = (pageId: Types.ObjectId, actorId: Types.ObjectId, action: 'add' | 'remove', sourceGeneration: number) => ({
+const claimIntentOf = (
+  pageId: Types.ObjectId,
+  actorId: Types.ObjectId,
+  action: 'add' | 'remove',
+  sourceGeneration: number,
+  removal: { auditActorId?: Types.ObjectId; auditDetail?: ClaimRemovalDetail } = {},
+) => ({
   pageId: objectIdHex(pageId),
   input: { action },
   actorId,
   reservationId: new Types.ObjectId(),
   sourceGeneration,
-  audit: null,
+  audit: {
+    at: new Date().toISOString(),
+    actorId: objectIdHex(removal.auditActorId ?? actorId),
+    kind: action === 'add' ? 'link-claim.add' : 'link-claim.remove',
+    target: action === 'add' ? { pageId: objectIdHex(pageId) } : { pageId: objectIdHex(pageId), userId: objectIdHex(actorId) },
+    outcome: 'succeeded',
+    ...(action === 'remove' ? { detail: removal.auditDetail ?? 'revoked' } : {}),
+  },
   invalidation: { kind: 'actor', userId: objectIdHex(actorId) },
 });
 
@@ -1285,7 +1316,7 @@ async function finishClaimObligations(handle: OperationHandle, context: Dispatch
 
 async function runClaimRemove(
   crowi: Crowi,
-  input: { pageId: Types.ObjectId; actorId: Types.ObjectId },
+  input: Extract<ClaimChangeInput, { action: 'remove' }>,
   ports: AuthorizationOperationPorts,
   afterLatch: AfterLatch,
 ): Promise<ClaimChangeOutcome> {
@@ -1298,7 +1329,7 @@ async function runClaimRemove(
     input: { action: 'remove' },
     buildIntent: async () => {
       const evidence = await loadEvidence(crowi, input.pageId);
-      return { kind: 'intent', intent: claimIntentOf(input.pageId, input.actorId, 'remove', evidence ? evidence.accessGeneration : 0) };
+      return { kind: 'intent', intent: claimIntentOf(input.pageId, input.actorId, 'remove', evidence ? evidence.accessGeneration : 0, input) };
     },
     latchEvidence: (operation) => claimLatchEvidence(crowi, operation),
   });

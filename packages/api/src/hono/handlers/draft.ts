@@ -24,6 +24,9 @@
  *    idempotent re-POST on their own draft path.
  *  - 400 `{ error: 'invalid_path' | 'path_taken', message }` for
  *    uncreatable paths / published-page collisions.
+ *  - 400 `{ error: 'invalid_path', message: 'Page is not granted for the
+ *    user' }` for a caller who may not create at the path, whatever occupies
+ *    it or its trailing-slash twin.
  *  - 409 `{ error: 'path_taken_by_draft', owner, message }` when
  *    another user holds the draft.
  *  - 404 `{ error: 'draft_not_found', message }` collapses "no such
@@ -99,6 +102,12 @@ export const registerDraftRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
           return c.json({ error: 'invalid_path' as const, message: `Cannot create a page at this path (${path}).` }, 400);
         }
 
+        // Decided before any lookup: the occupancy answers below would otherwise reveal Pages that a direct read
+        // hides (stubs, Pages mid-move, drafts) to a caller who may not create here.
+        if ((await authorizeCreateScope(crowi, path, user._id)) !== 'allow') {
+          return c.json({ error: 'invalid_path' as const, message: 'Page is not granted for the user' }, 400);
+        }
+
         // §6 (feature-update-pages-list-ux) — block the `/x` ↔ `/x/`
         // double-state at the editor's create entry point: if the
         // trailing-slash twin already exists as a real page, refuse the
@@ -136,11 +145,6 @@ export const registerDraftRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
               return c.json({ error: 'invalid_path' as const, message: ARTIFACT_DRAFT_REJECTED_MESSAGE }, 400);
             }
             return c.json({ pageId: existing._id.toString() }, 201);
-          }
-          // Another user's draft is hidden: name its owner only to a caller who may create at this path, and answer
-          // anyone else exactly as a refused creation at a free path would.
-          if ((await authorizeCreateScope(crowi, path, user._id)) !== 'allow') {
-            return c.json({ error: 'invalid_path' as const, message: 'Page is not granted for the user' }, 400);
           }
           const owner = existing.creator ? ((await User.findById(existing.creator)) as UserDocument | null) : null;
           return c.json(

@@ -1,5 +1,6 @@
 'use client';
 
+import type { PresenceViewer } from '@crowi/api-contract';
 import { useEffect, useMemo, useState } from 'react';
 import { UserAvatar } from '@/components/user-avatar';
 import { useAwarenessStates, type AwarenessState } from '@/lib/use-awareness-states';
@@ -25,6 +26,13 @@ interface CollabPresenceAvatarsProps {
    * the awareness instance through props.
    */
   localClientId: number | null | undefined;
+  /**
+   * The page's presence viewers. A readonly connection publishes no awareness, so this is how readonly peers (viewers,
+   * editors over the cap) appear here.
+   */
+  viewers?: PresenceViewer[];
+  /** The signed-in user, left out of `viewers`. */
+  selfUserId?: string | null;
   className?: string;
 }
 
@@ -32,12 +40,13 @@ interface CollabPresenceAvatarsProps {
  * Header-right presence indicator: stacks every remote peer's avatar
  * with their cursor color as a border (so it visually ties back to the
  * caret painted by yCollab). Active typists get a bouncing-dots overlay
- * driven by `typingAt`.
+ * driven by `typingAt`. Presence viewers with no awareness state follow,
+ * without a ring or dots.
  *
- * Renders `null` when no remote peers are connected — the header should
- * stay clean in the single-user case.
+ * Renders `null` when nobody else is here — the header should stay clean
+ * in the single-user case.
  */
-export function CollabPresenceAvatars({ awareness, localClientId, className }: CollabPresenceAvatarsProps) {
+export function CollabPresenceAvatars({ awareness, localClientId, viewers, selfUserId, className }: CollabPresenceAvatarsProps) {
   const states = useAwarenessStates(awareness);
 
   // 1 Hz tick so the typing overlay clears within ~1 s of someone
@@ -86,12 +95,27 @@ export function CollabPresenceAvatars({ awareness, localClientId, className }: C
     return out.sort((a, b) => a.clientId - b.clientId);
   }, [states, localClientId, nowMs]);
 
-  if (peers.length === 0) return null;
+  const shownIds = new Set<string | undefined>(peers.map((p) => p.user.id));
+  const watchers: PresenceViewer[] = [];
+  for (const viewer of viewers ?? []) {
+    if (viewer.userId === selfUserId || shownIds.has(viewer.userId)) continue;
+    shownIds.add(viewer.userId);
+    watchers.push(viewer);
+  }
+
+  if (peers.length === 0 && watchers.length === 0) return null;
 
   return (
     <div className={`flex items-center -space-x-2 ${className ?? ''}`}>
       {peers.map((p) => (
         <CollabPresenceAvatar key={p.clientId} user={p.user} typing={p.typing} />
+      ))}
+      {watchers.map((viewer) => (
+        <div key={viewer.userId} className="relative inline-flex" title={viewer.displayName} aria-label={viewer.displayName}>
+          <span className="ring-background inline-flex rounded-full ring-2">
+            <UserAvatar user={{ username: viewer.username, name: viewer.displayName, image: viewer.avatarUrl }} size="sm" />
+          </span>
+        </div>
       ))}
     </div>
   );

@@ -348,11 +348,15 @@ Keep the following in mind when renaming:
   only job is to forward to the new URL. This is useful when you want to
   avoid breaking external links to the old path. However, no redirect page
   is created when the destination is a portal page (ending with `/`).
+- A page in the trash cannot be renamed. [Restore](./trash) it first.
 
 > **Tip**: When you want to move a whole parent path at once (for example
 > everything under `/old-team/` to `/new-team/`), you can rename the entire
 > subtree in one operation. Collision checks for each page run up front, and
-> if even one collides the whole operation is aborted.
+> if even one collides the whole operation is aborted. A user's home page path
+> (`/user/<username>`) cannot be a destination. The move can also be aborted
+> when part of the destination is under a different access policy; in that
+> case, move those pages separately.
 
 ## Deleting a page
 

@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import type { SerializedAccessVectorV1 } from '@crowi/api-contract';
+import type { SerializedAccessVectorV1, WsCredentialRef } from '@crowi/api-contract';
 import mongoose, { type Model, Types } from 'mongoose';
 import * as Y from 'yjs';
 import { type CollabAuthorizationRechecker, type CollabConnectionAccess, createCollabAuthorizationRechecker } from '../authorization';
@@ -110,6 +110,8 @@ export function makeFixtures(models: TestModels): CollabFixtures {
 export interface TestAuthorizationControls {
   /** Per page/user decision override; default allow/allow. */
   decide: (pageId: string, userId: string) => { read: CollabDecision; edit: CollabDecision } | 'denied' | 'throw';
+  /** What a credential check answers; default live. */
+  credential: (userId: string, cred: WsCredentialRef, scope: 'pages:read' | 'pages:write') => 'live' | 'revoked' | 'throw';
   /** Bumped to change the vector a probe returns (a vector-only change). */
   vectorVersion: number;
   /** A probe delay (ms), to hold a re-check in flight. */
@@ -119,6 +121,8 @@ export interface TestAuthorizationControls {
   probeCalls: number;
   admissionCalls: number;
 }
+
+export const testCredential: WsCredentialRef = { kind: 'web', authVersion: 0 };
 
 const hex = (value: string): string => (Types.ObjectId.isValid(value) ? new Types.ObjectId(value).toHexString() : value);
 
@@ -139,6 +143,7 @@ export function createTestAuthorization(models: TestModels): { port: CollabAutho
   const Page = models.Page as AnyModel;
   const controls: TestAuthorizationControls = {
     decide: () => ({ read: 'allow', edit: 'allow' }),
+    credential: () => 'live',
     vectorVersion: 0,
     probeDelayMs: 0,
     admissionFailures: 0,
@@ -175,6 +180,11 @@ export function createTestAuthorization(models: TestModels): { port: CollabAutho
       const facts = await readFacts(pageId);
       return facts ? { epoch: facts.epoch, status: facts.status, contentType: facts.contentType } : null;
     },
+    async checkCredential(userId, cred, scope) {
+      const state = controls.credential(userId, cred, scope);
+      if (state === 'throw') throw new Error('credential read failed');
+      return state;
+    },
   };
   return { port, controls };
 }
@@ -185,7 +195,14 @@ export function bindTestAccess(
   input: { pageId: string; userId: string; epoch: number; document: Y.Doc; readonly?: boolean; decisions?: { read: CollabDecision; edit: CollabDecision } },
 ): CollabConnectionAccess {
   const access = rechecker.createAccess(
-    { userId: input.userId, pageId: input.pageId, readonly: input.readonly ?? false, epoch: input.epoch, av: testVector(input.pageId, input.userId) },
+    {
+      userId: input.userId,
+      pageId: input.pageId,
+      readonly: input.readonly ?? false,
+      epoch: input.epoch,
+      av: testVector(input.pageId, input.userId),
+      credential: testCredential,
+    },
     input.decisions ?? { read: 'allow', edit: 'allow' },
     null,
   );

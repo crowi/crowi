@@ -112,6 +112,7 @@ import {
   landsNonPublicOnTopPage,
   type MoveExecuteConfirmation,
   type MovePlanResult,
+  restoreDestinationOf,
   TOP_PAGE_GRANT_PUBLIC_ONLY_ERROR,
   toMovePreview,
 } from 'src/service/page-access/move-preview';
@@ -126,7 +127,7 @@ import {
   readCallerAccessForPages,
   readViewer,
 } from 'src/service/page-authorization-read';
-import { authorizePageMutation, userPageCreation, withPageWriteAuthorization } from 'src/service/page-authorization-write';
+import { authorizeCreateScope, authorizePageMutation, userPageCreation, withPageWriteAuthorization } from 'src/service/page-authorization-write';
 import { type ArtifactPreWriteAccepted, validatedStoredContentType } from 'src/service/page-body-write';
 import { renamePageCommand } from 'src/service/page-history/commands/rename';
 import { removeRestoreOccupantStub, restorePageCommand } from 'src/service/page-history/commands/restore';
@@ -261,6 +262,11 @@ async function executeSubtreeRename(
     const [hasError, errorsByPath] = (await Page.checkPagesRenamable(Object.values(pathMap), user)) as [boolean, Record<string, string[]>];
     if (hasError) {
       return { ok: false, kind: 'validation', conflicts: toConflicts(errorsByPath) };
+    }
+    // A user home page is bound to its username: no member of a subtree may land there either.
+    const homeLandings = Object.values(pathMap).filter((path) => !Page.isRenamableName(path));
+    if (homeLandings.length > 0) {
+      return { ok: false, kind: 'validation', conflicts: homeLandings.map((path) => ({ path, reasons: ['PAGE_INVALID_NAME'] })) };
     }
   }
 
@@ -617,23 +623,18 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
 
   // Per-user rate limit for the claim endpoint — same limiter/middleware
   // shape as `autocomplete.ts` (30 req/min/user; `IdRedirector` fires this
-  // at most once per id-URL navigation, so real usage is far below budget
-  // while an ObjectId-enumeration sweep is throttled to a crawl).
+  // only when an invite URL is opened, so real usage is far below budget).
   //
-  // This throttle is anti-enumeration only, NOT an access gate: the gates
-  // (web-session middleware, `pages:write` scope, GRANT_RESTRICTED-published
-  // filter, atomic findOneAndUpdate) never touch Redis. `createRateLimiter`
-  // fails OPEN on a Redis outage (rate-limit.ts) — an accepted tradeoff here
-  // (reviewed 2026-07-12, CROWI-GRANT-REVIEW-003): a claim needs the exact
-  // 12-byte ObjectId, whose ~64 non-time bits make brute force infeasible
-  // even unthrottled, and GRANT_RESTRICTED semantics already treat "holds the
-  // id URL" as intended access. Do not re-flag as a bypass.
+  // The access gate is the Page's random access key, checked by the claim
+  // itself; this throttle only caps how many keys one user can try. It is
+  // counted in this process when Redis throws, so the cap never disappears.
   const linkAccessRateLimiter = createRateLimiter({
     name: 'page-link-access',
     limit: 30,
     windowMs: 60_000,
     redisClient: crowi.redis ?? null,
     keyspace: resolveRedisKeyspaceIfEnabled(crowi),
+    onRedisError: 'local',
   });
   const linkAccessRateLimitMiddleware = withRateLimit({
     limiter: linkAccessRateLimiter,
@@ -1115,11 +1116,17 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
         }
 
         try {
+          // Decided before any lookup, so a caller who may not create here gets one answer whatever occupies the
+          // path or its trailing-slash twin.
+          if ((await authorizeCreateScope(crowi, normalizedCreatePath, user._id)) !== 'allow') {
+            return c.json(pageBadRequestBody('PAGE_EXISTS', 'Page exists'), 400);
+          }
+
           // A Page the caller cannot see at the path still occupies it: `findPage` answers not-found for it
           // even under `ignoreNotFound`, and the create is refused the same way as for a visible one.
           let existing: PageDocument | null;
           try {
-            existing = await Page.findPage(path, user, null, /* ignoreNotFound */ true);
+            existing = await Page.findPage(normalizedCreatePath, user, null, /* ignoreNotFound */ true);
           } catch (lookupErr) {
             if ((lookupErr as Error).name !== 'Crowi:Page:NotFound') throw lookupErr;
             return c.json(pageBadRequestBody('PAGE_EXISTS', 'Page exists'), 400);
@@ -1130,8 +1137,6 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
 
           // §6 — block the `/x` ↔ `/x/` double-state: refuse to create a
           // page whose trailing-slash twin already exists as a real page.
-          // Use `normalizePath` so the twin check sees the same path the
-          // creation will use.
           // eslint-disable-next-line no-restricted-syntax -- trailing-slash twin occupancy check; only the twin's path reaches the response
           const twin = await Page.findExistingTwin(normalizedCreatePath);
           if (twin) {
@@ -1158,11 +1163,11 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           }
 
           // M-2: the user creates as themself; the model checks the creation scope before the insert and again at the seed.
-          const created = await Page.createPage(path, acceptedBody, user, { ...createOptions, creation: userPageCreation(user._id) });
-          // `path` (author-controlled) reaches the debug log only once the
+          const created = await Page.createPage(normalizedCreatePath, acceptedBody, user, { ...createOptions, creation: userPageCreation(user._id) });
+          // The path (author-controlled) reaches the debug log only once the
           // request has been durably saved, so a request rejected by the
           // delivery gate, ingest or the save boundary never logs it.
-          debug('createPage called with:', { path, grant, userId: user._id });
+          debug('createPage called with:', { path: normalizedCreatePath, grant, userId: user._id });
           if (getActivationSnapshot(crowi).arms['page-marker-producers']) {
             // A hierarchy creation's response projects the Page only while the caller can read it now; otherwise the
             // created receipt names the id and nothing else.
@@ -1493,16 +1498,12 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
       // --------------------------------------------------------------
       .openapi(claimPageLinkAccessRoute, async (c) => {
         const user = c.get('user');
-        const { page_id } = c.req.valid('json');
+        const { page_id, access } = c.req.valid('json');
 
         debug('claimPageLinkAccess called with:', { page_id, userId: user._id });
 
-        if (!isValidObjectId(page_id)) {
-          return c.json(INVALID_PAGE_ID_BODY, 400);
-        }
-
         try {
-          const { page, granted } = await Page.findPageByIdForSharedLinkAccess(page_id, user);
+          const { page, granted } = await Page.findPageByIdForSharedLinkAccess(page_id, user, access);
 
           // Only reindex when a write actually happened — public / creator
           // / already-granted pass-through calls make zero ACL changes, so
@@ -2033,7 +2034,9 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           // legacy restore's (the stub is gone, the page is still in the trash,
           // and asking again finds no occupant). A replay short-circuits above,
           // so it never re-runs against a page that already came back.
-          const restoreToPath = Page.getRevertDeletedPageName(pageData.path);
+          const restorable = restoreDestinationOf({ path: pageData.path, status: pageData.status ?? null });
+          if (!restorable.ok) return c.json(PAGE_NOT_FOUND_BODY, 404);
+          const restoreToPath = restorable.toPath;
           if (await Page.isNonExistentUserPage(restoreToPath)) {
             return c.json(pageBadRequestBody('PAGE_REVERT_FAILED', 'Cannot revert non existent user page.'), 400);
           }
@@ -2449,6 +2452,9 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           // before the single-page section (where the trash/restore handlers'
           // equivalent constant is declared) even exists.
           const renameInProgressBody = { error: { code: 'PAGE_TRANSITION_IN_PROGRESS' as const, message: 'This page is being moved by another operation.' } };
+
+          // A trashed page is restored first, never renamed out of the trash.
+          if (pageData.isDeleted()) return c.json(PAGE_NOT_FOUND_BODY, 404);
 
           // The user home page (`/user/<username>`) is bound to the username
           // and must not be renamed (mirrors `isDeletableName`). Checked on

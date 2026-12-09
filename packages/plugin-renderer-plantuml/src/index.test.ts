@@ -1,7 +1,6 @@
 import type { CodeBlockRenderer, PluginContext, RenderContext, RendererRegistry, RenderResult } from '@crowi/plugin-api';
 import plantumlPlugin, { createPlantUmlRenderer, plantumlConfigSchema } from './index';
 import { encode } from './encoder';
-import { sanitizeSvg } from './sanitize';
 
 /**
  * Minimal RenderContext stub — only `log` is consulted by the plugin.
@@ -28,6 +27,13 @@ const DEFAULT_CONFIG = plantumlConfigSchema.parse({});
 const FAKE_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><path d="M0 0 L10 10"/></svg>';
 
 const fetchMock = jest.fn<Promise<Response>, [string, RequestInit?]>();
+
+/** The SVG document carried by the rendered `<img>`'s `data:` URL. */
+function decodeSrcSvg(html: string): string {
+  const match = /src="data:image\/svg\+xml;base64,([^"]*)"/.exec(html);
+  if (!match) throw new Error(`no svg data URL in: ${html}`);
+  return Buffer.from(match[1], 'base64').toString('utf8');
+}
 
 beforeAll(() => {
   // Override Node's global fetch with a per-suite jest mock so each
@@ -180,79 +186,8 @@ describe('encoder', () => {
   });
 });
 
-/**
- * `sanitizeSvg` (`./sanitize.ts`) is now a thin adapter over the shared
- * `@crowi/svg-sanitize` package (feature-plugin-renderer-mermaid
- * spec §9, Phase 3) — that package's own `sanitize.test.ts` is the
- * exhaustive vector suite (script / foreignObject / on* / javascript: /
- * data: / protocol-relative / CSS @import & url() / xmlns tricks /
- * DOCTYPE / processing instructions / xml:base / SMIL, plus a benign
- * "plantuml-shaped SVG survives with structure intact" regression using
- * this exact `allowSafeHref: true` policy). Duplicating that suite here
- * would just be two copies of the same assertions to keep in sync — this
- * describe block is deliberately narrow: it proves the ADAPTER is wired
- * correctly (right policy, right return shape) and that PlantUML's own
- * "preserves href to a safe URL" contract survived the swap.
- */
-describe('SVG sanitization (sanitizeSvg — adapter over @crowi/svg-sanitize)', () => {
-  const SVG_NS = 'xmlns="http://www.w3.org/2000/svg"';
-
-  it('preserves a benign svg + path + text element', () => {
-    const input = `<svg ${SVG_NS}><path d="M0 0 L1 1"/><g><text x="0" y="0">Hi</text></g></svg>`;
-    const result = sanitizeSvg(input);
-    expect(result.ok).toBe(true);
-    if (result.ok) {
-      expect(result.svg).toContain('<path');
-      expect(result.svg).toContain('Hi');
-    }
-  });
-
-  it('strips a top-level <script> block (delegated to the shared sanitizer)', () => {
-    const input = `<svg ${SVG_NS}><script>alert(1)</script><path d="M0 0"/></svg>`;
-    const result = sanitizeSvg(input);
-    expect(result.ok).toBe(true);
-    if (result.ok) {
-      expect(result.svg).not.toMatch(/<script/i);
-      expect(result.svg).not.toMatch(/alert\(1\)/);
-      expect(result.svg).toContain('<path');
-    }
-  });
-
-  it('strips href="javascript:..." even though allowSafeHref is true (only https survives)', () => {
-    const input = `<svg ${SVG_NS}><a href="javascript:alert(1)">x</a></svg>`;
-    const result = sanitizeSvg(input);
-    expect(result.ok).toBe(true);
-    if (result.ok) {
-      expect(result.svg).not.toMatch(/javascript:/i);
-    }
-  });
-
-  it('is idempotent', () => {
-    const input = `<svg ${SVG_NS}><script>x</script><a href="javascript:y" onclick="z"></a></svg>`;
-    const once = sanitizeSvg(input);
-    expect(once.ok).toBe(true);
-    if (!once.ok) return;
-    const twice = sanitizeSvg(once.svg);
-    expect(twice).toEqual(once);
-  });
-
-  it('preserves href to a safe https URL (PlantUML allowSafeHref: true policy)', () => {
-    const input = `<svg ${SVG_NS}><a href="https://example.com">x</a></svg>`;
-    const result = sanitizeSvg(input);
-    expect(result.ok).toBe(true);
-    if (result.ok) {
-      expect(result.svg).toContain('href="https://example.com"');
-    }
-  });
-
-  it('rejects malformed / non-svg-root input instead of falling back to unsanitized output', () => {
-    expect(sanitizeSvg('not xml at all <<<').ok).toBe(false);
-    expect(sanitizeSvg('<html><body>no svg here</body></html>').ok).toBe(false);
-  });
-});
-
 describe('render path (success)', () => {
-  it('fetches the configured URL with the encoded diagram + wraps SVG output', async () => {
+  it('fetches the configured URL with the encoded diagram + embeds SVG output', async () => {
     fetchMock.mockResolvedValueOnce(new Response(FAKE_SVG, { status: 200 }));
 
     const renderer = createPlantUmlRenderer(DEFAULT_CONFIG);
@@ -261,20 +196,42 @@ describe('render path (success)', () => {
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [calledUrl] = fetchMock.mock.calls[0];
     expect(calledUrl).toMatch(/^http:\/\/plantuml:8080\/svg\//);
-    expect(result.html).toContain('<div class="diagram-embed plantuml-embed" data-crowi-renderer-presentation="diagram" data-crowi-renderer-state="ready">');
-    expect(result.html).toContain('<svg');
     expect(result.ttlSec).toBe(60 * 60);
     expect(result.error).toBeUndefined();
   });
 
-  it('sanitizes the PlantUML server SVG response', async () => {
-    const dirty = '<svg xmlns="http://www.w3.org/2000/svg"><script>bad()</script><path d="M0 0"/></svg>';
+  it('embeds the sanitized svg as a data-url img with dimensions and a matching sidecar', async () => {
+    const dirty =
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50"><script>bad()</script><a href="https://safe.example/x"><path d="M0 0 L10 10"/></a></svg>';
     fetchMock.mockResolvedValueOnce(new Response(dirty, { status: 200 }));
     const renderer = createPlantUmlRenderer(DEFAULT_CONFIG);
+    const result = (await renderer.render({ lang: 'plantuml', source: 'A -> B' }, stubCtx)) as RenderResult;
+
+    expect(result.html).toMatch(
+      /^<img class="diagram-embed plantuml-embed" data-crowi-renderer-presentation="diagram" data-crowi-renderer-state="ready" alt="PlantUML diagram" src="data:image\/svg\+xml;base64,[A-Za-z0-9+/=]+" width="100" height="50">$/,
+    );
+    const svg = decodeSrcSvg(result.html);
+    expect(svg).toContain('<path');
+    expect(svg).not.toContain('script');
+    expect(svg).not.toContain('https://safe.example/x');
+    expect(result.structured?.node).toMatchObject({
+      type: 'crowiDiagram',
+      kind: 'plantuml',
+      alt: 'PlantUML diagram',
+      image: { mediaType: 'image/svg+xml', base64: Buffer.from(svg, 'utf8').toString('base64'), width: 100, height: 50 },
+    });
+  });
+
+  it('never emits inline svg markup or comments from a crafted server response', async () => {
+    const crafted = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><!--><p><iframe srcdoc="x"></iframe></p>--><path d="M0 0"/></svg>';
+    fetchMock.mockResolvedValueOnce(new Response(crafted, { status: 200 }));
+    const renderer = createPlantUmlRenderer(DEFAULT_CONFIG);
     const result = (await renderer.render({ lang: 'plantuml', source: 'x' }, stubCtx)) as RenderResult;
-    expect(result.html).not.toMatch(/<script/i);
-    expect(result.html).toContain('<path');
     expect(result.error).toBeUndefined();
+    expect(result.html).not.toContain('<svg');
+    expect(result.html).not.toContain('<iframe');
+    expect(result.html).not.toContain('<!--');
+    expect(decodeSrcSvg(result.html)).not.toContain('<!--');
   });
 
   it('maps a sanitizer-rejected (malformed) SVG response to RenderError code:"unknown" instead of falling back to unsanitized output', async () => {
@@ -305,41 +262,22 @@ describe('render path (success)', () => {
     expect(k1).toBe(k2);
   });
 
-  it('declares cacheVersion=4 (bumped from 3 — RFC-0023 §13, the structured sidecar addition invalidates pre-existing PluginRenderCache rows) and aspect-ratio reservation', () => {
+  it('declares cacheVersion=5 (bumped from 4 — cached inline-SVG rows must not be served again) and aspect-ratio reservation', () => {
     const renderer = createPlantUmlRenderer(DEFAULT_CONFIG);
-    expect(renderer.cacheVersion).toBe(4);
+    expect(renderer.cacheVersion).toBe(5);
     expect(renderer.reservation).toEqual({ variant: 'aspect', aspectRatio: 16 / 9 });
   });
 
   // RFC-0023 §1/§10 — the crowiDiagram structured sidecar.
   describe('structured sidecar (RFC-0023)', () => {
-    it('SVG mode: emits structured with intrinsic viewBox dimensions and an INDEPENDENT allowSafeHref:false sanitisation pass', async () => {
-      const svgWithLink = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50"><a href="https://safe.example/x"><path d="M0 0 L10 10"/></a></svg>';
-      fetchMock.mockResolvedValueOnce(new Response(svgWithLink, { status: 200 }));
-      const renderer = createPlantUmlRenderer(DEFAULT_CONFIG);
-      const result = await renderer.render({ lang: 'plantuml', source: 'A -> B' }, stubCtx);
-      // html branch keeps its allowSafeHref:true pass — the safe https
-      // link SURVIVES in the inline SVG the web reads (unchanged
-      // shipped contract)...
-      expect(result.html).toContain('https://safe.example/x');
-      // ...while the sidecar SVG went through the strict pass and the
-      // link is gone (declared clients never receive live links).
-      const structured = (result as { structured?: { node: { image: { base64: string; width: number; height: number; mediaType: string } } } }).structured;
-      expect(structured).toBeDefined();
-      const sidecarSvg = Buffer.from(structured!.node.image.base64, 'base64').toString('utf8');
-      expect(sidecarSvg).not.toContain('https://safe.example/x');
-      expect(structured!.node.image.mediaType).toBe('image/svg+xml');
-      expect(structured!.node.image.width).toBe(100);
-      expect(structured!.node.image.height).toBe(50);
-    });
-
-    it('SVG mode: an underivable viewBox falls back to html-only (no structured, html untouched)', async () => {
+    it('SVG mode: an underivable viewBox falls back to html-only (an unsized <img>, no structured)', async () => {
       const noViewBox = '<svg xmlns="http://www.w3.org/2000/svg"><path d="M0 0 L10 10"/></svg>';
       fetchMock.mockResolvedValueOnce(new Response(noViewBox, { status: 200 }));
       const renderer = createPlantUmlRenderer(DEFAULT_CONFIG);
-      const result = await renderer.render({ lang: 'plantuml', source: 'A -> B' }, stubCtx);
-      expect(result.html).toContain('diagram-embed');
-      expect((result as { structured?: unknown }).structured).toBeUndefined();
+      const result = (await renderer.render({ lang: 'plantuml', source: 'A -> B' }, stubCtx)) as RenderResult;
+      expect(result.html).toMatch(/^<img class="diagram-embed plantuml-embed" /);
+      expect(result.html).not.toContain('width=');
+      expect(result.structured).toBeUndefined();
     });
 
     it('PNG mode: derives dimensions from the IHDR chunk; a non-PNG body falls back to html-only', async () => {

@@ -41,7 +41,7 @@ Web はページを表示するとき、本文の著者が書いた HTML を許�
 
 ## SVG のサニタイズ
 
-SVG を生成・中継するレンダラは、SDK が提供する `sanitizeSvg` (と寸法を読む `extractSvgDimensions`) を使います。ファーストパーティの PlantUML / Mermaid が使っているものと同じ実装で、`script` / イベントハンドラ / `javascript:` などを除去します。自前でサニタイズを実装しないでください。依存に足すのは SDK パッケージだけです。
+SVG を生成・中継するレンダラは、SDK が提供する `sanitizeSvg` (と寸法を読む `extractSvgDimensions`) を使います。ファーストパーティの PlantUML / Mermaid が使っているものと同じ実装で、`script` / イベントハンドラ / `javascript:` などを除去します。自前でサニタイズを実装しないでください。依存に足すのは SDK パッケージだけです。サニタイズした SVG も HTML に直接埋め込まず、base64 の `data:` URL (`data:image/svg+xml;base64`) として `<img>` に埋め込んで返します。
 
 ## Mermaid の隔離
 

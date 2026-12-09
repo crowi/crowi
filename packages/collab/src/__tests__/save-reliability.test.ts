@@ -1,7 +1,7 @@
 import { Types } from 'mongoose';
 import * as Y from 'yjs';
 import { CONTENT_FIELD } from '../yjs-doc';
-import { createSaveHarness, makeFixtures } from './fixtures';
+import { createSaveHarness, makeFixtures, testCredential } from './fixtures';
 import { registerTestModels, type SmokeMongo, startInMemoryMongo, type TestModels } from './setup';
 
 /**
@@ -74,7 +74,14 @@ describe('save reliability', () => {
       const editorA = await h.open(pageId, a._id.toHexString());
       // Both editors share the one server document.
       const accessB = h.rechecker.createAccess(
-        { userId: b._id.toHexString(), pageId, readonly: false, epoch: editorA.access.current().epoch, av: editorA.access.current().av },
+        {
+          userId: b._id.toHexString(),
+          pageId,
+          readonly: false,
+          epoch: editorA.access.current().epoch,
+          av: editorA.access.current().av,
+          credential: testCredential,
+        },
         { read: 'allow', edit: 'allow' },
         null,
       );

@@ -28,9 +28,16 @@ You can set permissions for the following:
 - **Everyone**: All users who can sign in to the wiki. Choose their level at the top of the settings.
 - **Role**: A group of users. Members receive whichever level is higher: the role’s level or Everyone’s level.
 - **User**: An individually added user receives only the level set for them. Everyone’s and their roles’ permissions are not added, so setting a user to **None** excludes that user.
-- **Link holders**: Signed-in users who have opened the page’s ID link. Enable **Give access to anyone with the link** to choose a level up to **Edit**. This access does not extend to pages below it.
+- **Link holders**: Signed-in users who have opened the page’s share URL. Enable **Give access to anyone with the link** to choose a level up to **Edit**. This access does not extend to pages below it.
 
 To set Everyone to **None**, set at least one role, user or link-holder access.
+
+A page whose permissions give something to anyone with the link has a share URL. Only people with manage permission on the page can see it, in the banner at the top of the page and in the permission panel. There they can also:
+
+- **Replace the URL**: URLs handed out so far no longer admit anyone new. People who already joined stay.
+- **Remove a participant**: remove the people who joined one at a time. Someone who still has the URL can join again, so replace the URL as well to stop that.
+
+When the link setting is removed, or a move or similar changes which permission settings the page follows, everyone who joined is removed and earlier URLs stop working.
 
 ## Inheritance
 
@@ -81,13 +88,14 @@ An upgraded wiki uses the older per-page visibility settings until an administra
 | Visibility | CLI `--grant` value | Description |
 | ---------- | ------------------- | ----------- |
 | Public | `1` | All signed-in users can view and edit. The default. |
-| Anyone with the link | `2` | Restricted to people with the link. A signed-in user who opens the page’s ID URL (`/<page id>`) automatically becomes an editor the first time they open it. |
+| Anyone with the link | `2` | Restricted to people with the link. A signed-in user who opens the share URL (`/<page id>?access=<key>`) becomes an editor of that page. |
 | Just me | `4` | Only the creator can access it. If someone else changes the page to this setting, that person can access it too. |
 
 These settings work as follows:
 
 - For pages that are not Public, visibility is checked when viewing, editing, commenting or opening history.
-- The first time a signed-in user opens the ID URL of an **Anyone with the link** page, they become an editor. From then on, including when opening the regular page path directly, they can view, edit, move, delete and change sharing settings. This is not read-only access. Individual membership cannot be revoked separately: when any editor re-saves the sharing settings, the people who joined through the link lose that membership together, except the person saving and the creator. These pages show a persistent **Share this link to invite an editor** banner with the share URL and a copy button.
+- A signed-in user who opens the share URL of an **Anyone with the link** page becomes an editor of that page. From then on, including when opening the regular page path directly, they can view, edit, move, delete and change sharing settings. This is not read-only access. Changing the page’s sharing settings (visibility) removes everyone who joined through the link.
+- Joining needs the key carried by the share URL; the page’s ID URL (`/<page id>`) alone does not admit anyone. People who manage an **Anyone with the link** page see a banner near the top of the screen with the share URL and a copy button. Hand out that URL to invite someone.
 - Opening the ID URL of a **Just me** page without access shows a screen saying you do not have permission to view it.
 - Portal pages (paths ending in `/`) are Public when created. The top page (`/`) is always Public.
 

@@ -13,6 +13,7 @@ import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 
 import type Crowi from 'src/crowi';
+import { mintPasswordResetUrl } from 'src/service/password-reset-link';
 import { createJwtUtil } from 'src/util/jwt';
 import { createMailTokenUtil } from 'src/util/mail-token';
 
@@ -48,15 +49,9 @@ export const registerPasswordResetRoutes = <E extends OpenAPIHono<CrowiHonoBindi
           // non-mutating, because bumping the counter on *request* would
           // let anyone who knows an address invalidate the links its owner
           // already received (a trivial denial of service). The counter
-          // only ever moves when a link is actually consumed, below.
-          const { token } = mailTokenUtil.signMailToken({
-            purpose: 'reset',
-            userId: user._id.toString(),
-            email,
-            resetGeneration: user.passwordResetGeneration ?? 0,
-          });
-          const baseUrl = crowi.getBaseUrl() || '';
-          const resetUrl = `${baseUrl}/reset-password?token=${token}`;
+          // only moves when a link is consumed below, or when an
+          // administrator sends one.
+          const { url: resetUrl } = mintPasswordResetUrl(crowi, { _id: user._id, email, passwordResetGeneration: user.passwordResetGeneration });
 
           // Fire-and-forget: do NOT await. Awaiting only on the
           // account-exists branch would make it slower than the

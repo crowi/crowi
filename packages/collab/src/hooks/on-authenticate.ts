@@ -1,4 +1,4 @@
-import { equalSerializedAccessVector } from '@crowi/api-contract';
+import { equalSerializedAccessVector, equalWsCredentialRef } from '@crowi/api-contract';
 import type { onAuthenticatePayload } from '@hocuspocus/server';
 import Debug from 'debug';
 import { type CollabAuthorizationRechecker, CollabNotAuthorizedError } from '../authorization';
@@ -44,7 +44,8 @@ export interface OnAuthenticateDeps {
  *      Page is the document being opened.
  *   2. A fresh probe of the primary: its whole vector must equal the token's and its epoch the token's epoch. An
  *      active actor who may read the Page, a live (not deleted) Markdown Page, a draft only for its author. A token
- *      minted editable needs a fresh edit allow too: it is refused, never quietly downgraded.
+ *      minted editable needs a fresh edit allow too: it is refused, never quietly downgraded. The credential the token
+ *      was minted with must still be valid; one that cannot be read is refused as well.
  *   3. The connection is registered under a server id and its editor slot is acquired; the final readonly goes into
  *      both `connectionConfig.readOnly` and the fixed context. Anything failing after registration disposes it.
  *
@@ -74,10 +75,18 @@ export function createOnAuthenticate(deps: OnAuthenticateDeps) {
     }
 
     let probe: Awaited<ReturnType<CollabAuthorizationPort['probe']>>;
+    let credential: Awaited<ReturnType<CollabAuthorizationPort['checkCredential']>>;
     try {
-      probe = await deps.authorization.probe(claims.pageId, claims.userId);
+      [probe, credential] = await Promise.all([
+        deps.authorization.probe(claims.pageId, claims.userId),
+        deps.authorization.checkCredential(claims.userId, claims.cred, claims.readonly ? 'pages:read' : 'pages:write'),
+      ]);
     } catch {
       debug('reject: authorization probe failed for page %s', claims.pageId);
+      throw new CollabNotAuthorizedError();
+    }
+    if (credential !== 'live') {
+      debug('reject: the credential behind the token is revoked (page %s)', claims.pageId);
       throw new CollabNotAuthorizedError();
     }
     if (probe.kind !== 'versioned') throw new CollabNotAuthorizedError();
@@ -93,7 +102,7 @@ export function createOnAuthenticate(deps: OnAuthenticateDeps) {
 
     const transport = deps.rechecker.transportFor(request as object);
     const access = deps.rechecker.createAccess(
-      { userId: claims.userId, pageId: claims.pageId, readonly: claims.readonly, epoch: facts.epoch, av: claims.av },
+      { userId: claims.userId, pageId: claims.pageId, readonly: claims.readonly, epoch: facts.epoch, av: claims.av, credential: claims.cred },
       decisions,
       transport,
     );
@@ -110,7 +119,15 @@ export function createOnAuthenticate(deps: OnAuthenticateDeps) {
       deps.rechecker.admit(access.connectionId, readonly);
       data.connectionConfig.readOnly = readonly;
       debug('accept: user=%s page=%s readonly=%s connection=%s', claims.userId, claims.pageId, readonly, access.connectionId);
-      return { userId: claims.userId, pageId: claims.pageId, readonly, epoch: facts.epoch, av: claims.av, connectionId: access.connectionId };
+      return {
+        userId: claims.userId,
+        pageId: claims.pageId,
+        readonly,
+        epoch: facts.epoch,
+        av: claims.av,
+        connectionId: access.connectionId,
+        credential: claims.cred,
+      };
     } catch (err) {
       await deps.rechecker.disposeAccess(access.connectionId);
       throw err instanceof CollabNotAuthorizedError ? err : new CollabNotAuthorizedError();
@@ -127,8 +144,9 @@ export interface OnTokenSyncDeps {
 /**
  * Build the `onTokenSync` hook. A token a live connection sends is checked like an authentication token (signature,
  * the connection's own actor and Page) and the Page is probed afresh, but the connection's fixed identity — its id,
- * epoch, vector and readonly — is never replaced: a token sync returns no context additions. A token that fails, or
- * a fresh probe that loses the Page, closes the real socket so the client re-authenticates from scratch.
+ * epoch, vector, readonly and credential — is never replaced: a token sync returns no context additions. A token that
+ * fails, one minted with another credential, or a fresh probe that loses the Page, closes the real socket so the client
+ * re-authenticates from scratch.
  */
 export function createOnTokenSync(deps: OnTokenSyncDeps) {
   return async (data: { token: string; context: CollabContext }): Promise<void> => {
@@ -138,6 +156,10 @@ export function createOnTokenSync(deps: OnTokenSyncDeps) {
     const claims = data.token ? deps.wsTokenUtil.verifyWsToken(data.token) : null;
     if (!claims || claims.userId !== context.userId || claims.pageId !== context.pageId) {
       deps.rechecker.closeAccess(access.connectionId, 'page-access-revoked');
+      throw new CollabNotAuthorizedError();
+    }
+    if (!equalWsCredentialRef(claims.cred, context.credential)) {
+      deps.rechecker.closeAccess(access.connectionId, 'credential-revoked');
       throw new CollabNotAuthorizedError();
     }
     try {

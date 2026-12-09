@@ -6,16 +6,13 @@ export type SanitizeSvgResult = { ok: true; svg: string } | { ok: false; reason:
 
 /**
  * DOM-based SVG sanitizer shared by `@crowi/plugin-renderer-mermaid` and
- * (from Phase 3) `@crowi/plugin-renderer-plantuml`. Spec §2 layer 2 / §9.
+ * `@crowi/plugin-renderer-plantuml`. Spec §2 layer 2 / §9.
  *
  * Design: allowlist-first for elements (unknown/unexpected element names
  * are dropped with their whole subtree — safer than trying to enumerate
  * every dangerous tag), then a small set of attribute-level rules that
  * apply uniformly to every surviving element. This is a from-scratch DOM
- * walk, not a regex pass (`packages/plugin-renderer-plantuml/src/
- * sanitize.ts`'s existing implementation is explicitly documented there
- * as "not a substitute for DOMPurify" — this package is the replacement
- * both renderers converge on, PlantUML starting Phase 3).
+ * walk, not a regex pass.
  *
  * What gets removed:
  *   - Any element not in `ALLOWED_ELEMENTS` (`script`, `foreignObject`,
@@ -49,6 +46,10 @@ export type SanitizeSvgResult = { ok: true; svg: string } | { ok: false; reason:
  *     isolation.
  *   - `ProcessingInstruction` nodes anywhere in the tree
  *     (`<?xml-stylesheet ...?>` etc).
+ *   - Comment nodes inside the root. CDATA sections are rewritten as text
+ *     nodes with the same characters (a label inside one stays visible).
+ *     Comments, CDATA and processing instructions are read differently by
+ *     XML and HTML parsers, so none of them may reach the output.
  *   - `href` / `xlink:href` values that are not a local fragment
  *     reference (`#id`) and not allowed by `policy.allowSafeHref`.
  *     `javascript:`, `data:`, and protocol-relative (`//...`) values are
@@ -236,8 +237,10 @@ const ALLOWED_ELEMENTS = new Set([
   'feDisplacementMap',
 ]);
 
-const PROCESSING_INSTRUCTION_NODE = 7;
 const ELEMENT_NODE = 1;
+const CDATA_SECTION_NODE = 4;
+const PROCESSING_INSTRUCTION_NODE = 7;
+const COMMENT_NODE = 8;
 
 function sanitizeElementTree(el: Element, policy: SanitizeSvgPolicy, isRoot: boolean): void {
   sanitizeAttributes(el, policy, isRoot);
@@ -250,11 +253,16 @@ function sanitizeElementTree(el: Element, policy: SanitizeSvgPolicy, isRoot: boo
   }
 
   for (const child of Array.from(el.childNodes)) {
-    if (child.nodeType === PROCESSING_INSTRUCTION_NODE) {
+    if (child.nodeType === PROCESSING_INSTRUCTION_NODE || child.nodeType === COMMENT_NODE) {
       el.removeChild(child);
       continue;
     }
-    if (child.nodeType !== ELEMENT_NODE) continue; // text / comment / cdata — left as-is
+    if (child.nodeType === CDATA_SECTION_NODE) {
+      // A CDATA node only exists inside a parsed document, so `ownerDocument` is set.
+      el.replaceChild(el.ownerDocument!.createTextNode(child.nodeValue ?? ''), child);
+      continue;
+    }
+    if (child.nodeType !== ELEMENT_NODE) continue; // text — left as-is
     const childEl = child as Element;
     // Both the localName allowlist AND the SVG-namespace/no-prefix check
     // are required (spec §2/AC1) — a foreign-namespace element such as

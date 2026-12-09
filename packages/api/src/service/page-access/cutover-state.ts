@@ -1,12 +1,19 @@
 import type Crowi from 'src/crowi';
 import type { AuthorizationActivationState } from 'src/models/authorization-activation-state';
-import { CutoverError, type CutoverState, isBornModelCutover, readActivationAndCutover } from 'src/models/authorization-activation-state';
+import { CutoverError, type CutoverState, hasActivationRow, isBornModelCutover, readActivationAndCutover } from 'src/models/authorization-activation-state';
 import { guarded } from 'src/models/authorization-model-support';
+import { hasPageScopePolicy } from 'src/models/page-access-policy';
 import { GRANT_PUBLIC } from 'src/models/page-grants';
 import { STATUS_DELETED } from 'src/models/page-visibility';
 
 export type { CutoverEvidence, CutoverIndexReceipt, CutoverMode, CutoverState } from 'src/models/authorization-activation-state';
 export { CutoverError };
+
+const ACTIVATION_ROW_MISSING_REMEDY =
+  'Pages point to access policies, or page-scope policies exist, but the authorizationactivationstates row is missing, so this database cannot be read as legacy. Stop every replica and restore the database, that row included, from one backup taken at a single point in time; if the row never existed because authorization-backfill ran before any other upgrade migration, restore the backup taken before authorization-backfill. If you deleted the row on a wiki that was installed under the model authority, load the legacy data into an empty database instead. Never create or delete that row by hand';
+
+const BORN_MODEL_WITH_LEGACY_PAGES_REMEDY =
+  'This wiki was installed under the model authority, then legacy data was loaded into it. Stop every replica, load the legacy data into an empty database instead, start this release on it and apply the upgrade migrations. Deleting the authorizationactivationstates row is possible only when no page has ever been created on this wiki (trashed or deleted pages included); startup refuses it otherwise';
 
 /**
  * The cutover mode a process runs under, read once at boot. Every mode change happens while every API replica and
@@ -71,11 +78,28 @@ export async function assertBornModelHoldsNoLegacyData(crowi: Crowi, cutover: Cu
       ),
   );
   if (!unmigrated) return;
-  throw new CutoverError('cutover-unmigrated-data', {
-    reason: 'born-model-with-legacy-pages',
-    remedy:
-      'This wiki was installed under the model authority, then legacy data was loaded into it. Stop every replica, delete the authorizationactivationstates row, then apply the upgrade migrations',
-  });
+  throw new CutoverError('cutover-unmigrated-data', { reason: 'born-model-with-legacy-pages', remedy: BORN_MODEL_WITH_LEGACY_PAGES_REMEDY });
+}
+
+/**
+ * Data that only makes sense next to the activation row: a Page naming an access policy, or a page-scope policy, in
+ * any Page status. Pages are read from the raw collection because this runs before the Page write boundary is set up.
+ */
+export async function holdsPolicyData(crowi: Crowi): Promise<boolean> {
+  const pointed = await guarded('page', () =>
+    crowi.model('Page').collection.findOne({ effectiveAccessPolicyId: { $ne: null } }, { projection: { _id: 1 }, readPreference: 'primary' }),
+  );
+  return pointed !== null || (await hasPageScopePolicy(crowi));
+}
+
+/**
+ * A missing activation row reads as legacy, and a Page created under the model authority carries the public legacy
+ * grant, so policy data without the row must never be served or migrated as legacy.
+ */
+export async function assertActivationRowCoversPolicyData(crowi: Crowi): Promise<void> {
+  if (await hasActivationRow(crowi)) return;
+  if (!(await holdsPolicyData(crowi))) return;
+  throw new CutoverError('cutover-state-corrupt', { reason: 'activation-row-missing', remedy: ACTIVATION_ROW_MISSING_REMEDY });
 }
 
 export type LegacyAuthorizationWrite =

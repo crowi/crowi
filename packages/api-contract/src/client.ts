@@ -449,7 +449,8 @@ const stubListUsers: ListUsersResponse = {
 const stubBookmarkResponse: BookmarkResponse = { bookmark: null };
 // feature-page-relations-collections D-2 — `getBookmarkRoute` has its own
 // response schema now (`bookmark.page` is a bare id string, never
-// populated); `addBookmarkRoute` keeps using `stubBookmarkResponse` above.
+// populated); `addBookmarkRoute` uses `stubBookmarkResponse` above, whose
+// `bookmark.page` is a body-less list row.
 const stubGetBookmarkResponse: GetBookmarkResponse = { bookmark: null };
 const stubListMyBookmarks: ListMyBookmarksResponse = { bookmarks: [], pager: stubPager, total: 0 };
 const stubRemoveBookmark: RemoveBookmarkResponse = { ok: true };
@@ -655,6 +656,7 @@ const stubMailSettings: GetMailSettingsResponse = {
   from: '',
   activeDriver: '',
   activePlugin: '',
+  ready: false,
 };
 const stubUpdateMailSettings: UpdateMailSettingsResponse = { ok: true };
 const stubSendTestMail: SendTestMailResponse = { ok: true, to: '' };
@@ -674,8 +676,8 @@ const stubListAdminUsers: ListAdminUsersResponse = { users: [], pager: stubAdmin
 const stubSearchAdminUsersByEmail: SearchAdminUsersByEmailResponse = { users: [] };
 const stubInviteUsers: InviteUsersResponse = { results: [] };
 const stubAdminUserMutation: AdminUserMutationResponse = { user: stubUserPublic };
-const stubResetPassword: ResetPasswordResponse = { user: stubUserPublic, newPassword: '' };
-const stubUnlinkUserIdentity: UnlinkUserIdentityResponse = { user: stubUserPublic, passwordIssued: false };
+const stubResetPassword: ResetPasswordResponse = { user: stubUserPublic };
+const stubUnlinkUserIdentity: UnlinkUserIdentityResponse = { user: stubUserPublic, passwordSetup: null };
 const stubDeleteAdminUser: DeleteAdminUserResponse = { deletedId: '' };
 const stubPendingUsersCount: PendingUsersCountResponse = { count: 0 };
 const stubListPlugins: ListPluginsResponse = { plugins: [] };
@@ -1072,7 +1074,11 @@ const pageAccessContractApp = new OpenAPIHono()
     ),
   )
   .openapi(pageAccessRoutes.replacePageAccessPolicyRoute, (c) => c.json(stubPageAccessResult, 200))
-  .openapi(pageAccessRoutes.removePageAccessPolicyRoute, (c) => c.json({ ...stubPageAccessResult, action: 'delete' as const }, 200));
+  .openapi(pageAccessRoutes.removePageAccessPolicyRoute, (c) => c.json({ ...stubPageAccessResult, action: 'delete' as const }, 200))
+  .openapi(pageAccessRoutes.getPageLinkShareRoute, (c) => c.json({ accessKey: '' }, 200))
+  .openapi(pageAccessRoutes.regeneratePageLinkShareRoute, (c) => c.json({ accessKey: '' }, 200))
+  .openapi(pageAccessRoutes.getPageLinkClaimantsRoute, (c) => c.json({ claimantCount: 0, claimants: [], claimantsTruncated: false }, 200))
+  .openapi(pageAccessRoutes.revokePageLinkClaimRoute, (c) => c.json({ revoked: false }, 200));
 
 /** The permission-change plan routes (`/access-change-plans`), on their own chain (TS2589 mitigation, see the file header). */
 const stubAccessChangePlan = {

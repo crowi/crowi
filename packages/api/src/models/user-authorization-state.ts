@@ -803,6 +803,41 @@ export async function findUserIdsWithPageClaimPrimary(
   });
 }
 
+const CLAIMED_PAGE_PAGE_MAX = 512;
+
+/**
+ * Every Page some actor holds a claim on, `pageId`-ascending with an exclusive cursor, from the primary and from the
+ * authoritative claim sets (never the relation rows, which can lag).
+ */
+export async function listClaimedPageIdsPrimary(
+  crowi: Crowi,
+  options: { after?: Types.ObjectId | null } = {},
+): Promise<Readonly<{ items: readonly Types.ObjectId[]; next: Types.ObjectId | null }>> {
+  return guarded(MODULE, async () => {
+    const after = options.after;
+    const rows = (await compileUserAuthorizationState(crowi)
+      .collection.aggregate(
+        [
+          { $match: { 'claims.pageId': after ? { $gt: after } : { $exists: true } } },
+          { $unwind: '$claims' },
+          ...(after ? [{ $match: { 'claims.pageId': { $gt: after } } }] : []),
+          { $group: { _id: '$claims.pageId' } },
+          { $sort: { _id: 1 } },
+          { $limit: CLAIMED_PAGE_PAGE_MAX + 1 },
+        ],
+        { readPreference: 'primary' },
+      )
+      .toArray()) as { _id: Types.ObjectId }[];
+    const items = rows.slice(0, CLAIMED_PAGE_PAGE_MAX).map((row) => row._id);
+    return Object.freeze({ items: Object.freeze(items), next: rows.length > CLAIMED_PAGE_PAGE_MAX ? items[items.length - 1] : null });
+  });
+}
+
+/** How many actors hold a claim on the Page (a reservation alone is not a claim), from the primary. */
+export async function countUsersWithPageClaimPrimary(crowi: Crowi, pageId: Types.ObjectId): Promise<number> {
+  return guarded(MODULE, () => compileUserAuthorizationState(crowi).collection.countDocuments({ 'claims.pageId': pageId }, { readPreference: 'primary' }));
+}
+
 /**
  * Re-derive both relation views of one actor from its CURRENT authoritative snapshot. A crash between
  * an actor CAS and its relation write can leave the replay `stale` once the other set has advanced the

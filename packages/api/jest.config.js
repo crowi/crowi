@@ -41,6 +41,13 @@
 // using little.
 // ---------------------------------------------------------------------------
 
+const { ANALYSIS_TEST_FILES } = require('./src/test/analysis-test-files');
+
+// CI runs these in a job of their own, one fresh process each; see
+// `src/test/analysis-test-files.js`.
+const analysisIgnorePatterns =
+  process.env.CROWI_TEST_SKIP_ANALYSIS === '1' ? ANALYSIS_TEST_FILES.map((file) => `/${file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) : [];
+
 module.exports = {
   // All imported modules in your tests should be mocked automatically
   // automock: false,
@@ -170,7 +177,7 @@ module.exports = {
       // exception (it exercises the real boot path via the singleton), so
       // the lookbehind keeps it here. `*.unit.test.ts` files run in the
       // `unit` project below instead, which boots none of Crowi/Mongo/Hono.
-      testPathIgnorePatterns: ['(?<!crowi/index)\\.smoke\\.test\\.ts$', '\\.unit\\.test\\.ts$'],
+      testPathIgnorePatterns: ['(?<!crowi/index)\\.smoke\\.test\\.ts$', '\\.unit\\.test\\.ts$', ...analysisIgnorePatterns],
       moduleNameMapper: {
         '^src/(.*)': '<rootDir>/src/$1',
         '^client/(.*)': '<rootDir>/client/$1',

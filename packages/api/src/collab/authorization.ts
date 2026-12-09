@@ -4,6 +4,7 @@ import type Crowi from 'src/crowi';
 import { guarded } from 'src/models/authorization-model-support';
 import { readPageBodyKind } from './body-kind';
 import { getPageAuthorizationService, serializeAccessVectorV1 } from 'src/service/page-authorization';
+import { checkWsCredential } from 'src/util/ws-credential';
 
 /**
  * The authorization port the collab engine is handed: the full collab probe as a detached DTO, and the light primary
@@ -86,8 +87,9 @@ export async function readCollabAdmissionFacts(crowi: Crowi, pageId: string): Pr
 }
 
 export function createCollabAuthorizationAdapter(crowi: Crowi): CollabAuthorizationPort {
-  return Object.freeze({
+  return Object.freeze<CollabAuthorizationPort>({
     probe: (pageId: string, userId: string) => probeCollabAccess(crowi, pageId, userId),
     readCollabAdmissionFacts: (pageId: string) => readCollabAdmissionFacts(crowi, pageId),
+    checkCredential: (userId, cred, scope) => checkWsCredential(crowi, userId, cred, scope),
   });
 }

@@ -754,6 +754,41 @@ describe('AdminAccessPage', () => {
       expect(screen.queryByRole('list', { name: m['admin.access.audit_heading']() })).not.toBeInTheDocument();
     });
 
+    it('the audit list shows the new kind labels and the password-reset detail', async () => {
+      const row = (index: number, kind: string, detail: string | null = null) => ({
+        id: String(index).repeat(24),
+        at: '2026-10-01T00:00:00.000Z',
+        actorId: 'a'.repeat(24),
+        kind,
+        target: kind === 'page-creation.cancel' ? { pageId: 'c'.repeat(24) } : { userId: 'b'.repeat(24) },
+        operationId: String(index).repeat(24),
+        outcome: 'succeeded',
+        detail,
+      });
+      api.auditGet.mockImplementation(() =>
+        respond(200, {
+          items: [
+            row(1, 'user.password-reset'),
+            row(2, 'user.identity-unlink', 'password-reset'),
+            row(3, 'user.email-change'),
+            row(4, 'page-creation.cancel', 'another-detail'),
+          ],
+          next: null,
+          userNames: {},
+        }),
+      );
+      renderPage();
+
+      const [reset, unlink, email, cancel] = await screen.findAllByTestId('audit-event');
+      expect(reset).toHaveTextContent(m['admin.access.audit_kind_user_password_reset']());
+      expect(unlink).toHaveTextContent(m['admin.access.audit_kind_user_identity_unlink']());
+      expect(unlink).toHaveTextContent(m['admin.access.audit_detail_password_reset']());
+      expect(email).toHaveTextContent(m['admin.access.audit_kind_user_email_change']());
+      expect(cancel).toHaveTextContent(m['admin.access.audit_kind_page_creation_cancel']());
+      expect(reset).not.toHaveTextContent(m['admin.access.audit_detail_password_reset']());
+      expect(cancel).not.toHaveTextContent('another-detail');
+    });
+
     it('reports one all-clear line when no category has rows, and lists only the flagged ones otherwise', async () => {
       // The default listing flags manager-less and the unreadable ones: those two get sections, the rest one line.
       renderPage();

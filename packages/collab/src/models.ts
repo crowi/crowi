@@ -1,4 +1,4 @@
-import type { SerializedAccessVectorV1 } from '@crowi/api-contract';
+import type { SerializedAccessVectorV1, WsCredentialRef } from '@crowi/api-contract';
 import type { Types } from 'mongoose';
 
 /**
@@ -43,15 +43,19 @@ export type CollabProbeResult =
 /** What an admission needs to know about the primary Page: one light read, no policy evaluation. */
 export type CollabAdmissionFacts = Readonly<{ epoch: number; status: string | null; contentType: 'markdown' | 'artifact' }>;
 
+export type CollabCredentialState = 'live' | 'revoked';
+
 /**
  * The authorization questions collab asks. `probe` answers a full read / edit decision with the vector and facts it
  * rests on; a hidden or unversioned denial is `denied`, and a database failure or an unstable authorization state
  * throws. `readCollabAdmissionFacts` is the light primary read of one Page an editable delta is admitted on; `null`
- * means the Page is gone.
+ * means the Page is gone. `checkCredential` says whether the credential a connection was opened with is still valid for
+ * `scope`; a failed read throws, it is never `revoked`.
  */
 export interface CollabAuthorizationPort {
   probe(pageId: string, userId: string): Promise<CollabProbeResult>;
   readCollabAdmissionFacts(pageId: string): Promise<CollabAdmissionFacts | null>;
+  checkCredential(userId: string, cred: WsCredentialRef, scope: 'pages:read' | 'pages:write'): Promise<CollabCredentialState>;
 }
 
 // ---------------------------------------------------------------------------------------------

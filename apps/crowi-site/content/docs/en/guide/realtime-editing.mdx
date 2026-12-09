@@ -109,15 +109,11 @@ what creates a new revision.
 Every saved revision records two kinds of editor:
 
 - **who saved it**: the person who pressed Save.
-- **who was there**: everyone who had the same page open in the editor at
-  that moment.
+- **contributors**: everyone whose edits to the body the server accepted between the previous save and this one.
 
-"There" means the page was open in their browser — they do not have to have
-typed anything. It is how Crowi records who a page was written with.
+Someone who only had the editor open, or who took part read-only, is not recorded. It is how Crowi records who a page was written with. When Crowi runs on several servers with Redis, people who edited through another server are included.
 
-The record is best-effort. When Crowi runs on several servers, only the
-people visible to the server that handled the save are recorded; someone
-connected to another server may be missed.
+The record is best-effort. An edit made just before a save may be credited on the next save instead, and a server restart or a Redis outage can leave someone out.
 
 In the **revision history**, the two are combined like this:
 
@@ -125,9 +121,7 @@ In the **revision history**, the two are combined like this:
 Alice (with Bob, Carol)  · 5 minutes ago
 ```
 
-Read this as "Alice saved the revision, while Bob and Carol were in the
-editing session with her." With nobody else around (solo editing), only
-`Alice` is shown.
+Read this as "Alice saved the revision, and Bob and Carol also edited it." When nobody else edited, only `Alice` is shown.
 
 ## 20-editor cap per page
 
@@ -138,6 +132,7 @@ Each page allows up to **20 simultaneous editors** by default.
   has been reached.
 - Read-only mode still receives **realtime updates**, so the 21st
   user can watch the discussion in real time.
+- The cursor and selection of someone taking part read-only are not shown to others. They still appear among the avatars on the edit screen.
 - When someone within the cap leaves, reloading the page may admit
   the waiting user (there is no explicit queue — slots are first-come).
 
@@ -194,7 +189,7 @@ table similar to this:
 | Bob (with Alice) | Yesterday 14:30 | (empty) |
 
 The `(with …)` segment is the contributor list. It gives a glance at
-who else participated in each editing session, even if they did not
+who else edited the page for each revision, even if they did not
 trigger the save themselves.
 
 For diffs and rolling back, see [Revisions and rollback](./revisions).

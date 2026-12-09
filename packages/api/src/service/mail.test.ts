@@ -40,6 +40,27 @@ describe('renderTemplateString', () => {
   });
 });
 
+describe('MailService.isConfigured', () => {
+  const configured = (opts: { mail: MailSender | null; ready?: boolean; booting?: boolean }) => {
+    const crowi = makeCrowi({ from: 'f@example.com', mail: opts.mail });
+    crowi.pluginManager = opts.ready === undefined ? null : { isMailReady: () => opts.ready };
+    if (opts.booting) {
+      crowi.getPlugins = () => {
+        throw new Error('PluginManager has not been bootstrapped yet');
+      };
+    }
+    return new MailService(crowi).isConfigured();
+  };
+
+  it('is true only with an active sender and nothing mail needs unset, and never throws', () => {
+    expect(configured({ mail: fakeSender(), ready: true })).toBe(true);
+    expect(configured({ mail: null, ready: true })).toBe(false);
+    expect(configured({ mail: fakeSender(), ready: false })).toBe(false);
+    expect(configured({ mail: fakeSender() })).toBe(false);
+    expect(configured({ mail: fakeSender(), ready: true, booting: true })).toBe(false);
+  });
+});
+
 describe('MailService', () => {
   it('assembles an EmailMessage with the configured from and default subject', async () => {
     const sender = fakeSender();
@@ -156,6 +177,7 @@ describe('MailService HTML (MJML) templates', () => {
     ['passwordChanged', {}, 'Your password was changed'],
     ['adminApprovalPending', { createdUserName: 'New User', createdUserEmail: 'new@example.com', adminUsersUrl: 'https://w/admin/users' }, 'awaiting approval'],
     ['emailChange', { confirmUrl: 'https://w/confirm-email?token=abc' }, 'Confirm your new email'],
+    ['adminPasswordReset', { resetUrl: 'https://w/reset-password?token=abc' }, 'An administrator arranged a password reset'],
   ])('renders the %s template to html + text', async (template, extraVars, needle) => {
     const sender = fakeSender();
     const svc = new MailService(makeCrowi({ from: 'f@example.com', appTitle: 'W', mail: sender, rootDir: apiRoot }));

@@ -16,8 +16,8 @@ import { type ArtifactPreWriteAccepted, PageContentTypeConflictError } from 'src
 import { allocateContentSequence } from 'src/service/page-history/content-sequence';
 import { deletePageWithMode, PageCleanupIncompleteError, type PageDeletionInput } from 'src/service/page-history/deletion';
 import { assertOutboxAllowsContentSave, isWellFormedPendingEntry, PageHistoryOutboxMalformedError } from 'src/service/page-history/pending-entry-shape';
-import { escapeRegExp } from 'src/util/regex';
 import { PAGE_LIST_REVISION_SELECT } from 'src/util/page-list-projection';
+import { escapeRegExp } from 'src/util/regex';
 import { type PopulatedUser, toISOStringOrNull, toPageUser, toStringId } from 'src/util/ts-rest-helpers';
 import { type CreationReceipt, creationReceiptSchema, nullOrValue, type PageAccessTransition, pageAccessTransitionSchema } from './access-components';
 import { AuthorizationModelOperationalError, ensureCollectionAndIndexes, guarded } from './authorization-model-support';
@@ -44,7 +44,6 @@ import {
   isLegacyPageGrantedFor,
   isTransitionalPageStatus,
   PAGE_TRANSITIONAL_STATUSES,
-  pageCreatorId,
   readStartWithPageListMatch,
   STATUS_DELETED,
   STATUS_DEPRECATED,
@@ -107,6 +106,9 @@ export {
  * `isUserHomePath`.
  */
 export const USER_HOME_PAGE_PATH = /^\/user\/[^/]+\/?$/;
+
+/** Where a Page stored under `/trash/` returns to. */
+export const revertDeletedPageName = (path: string): string => path.replace('/trash', '');
 
 /** Builds the `Crowi:Page:NotFound` error that callers map onto a 404. */
 function pageNotFoundError(): Error {
@@ -390,7 +392,7 @@ export interface PageModel extends Model<PageDocument> {
    * the implementation below (right after `findPageByIdAndGrantedUser`)
    * for the eligibility rule and the TOCTOU-safe atomic write.
    */
-  findPageByIdForSharedLinkAccess(id, userData): Promise<{ page: PageDocument; granted: boolean }>;
+  findPageByIdForSharedLinkAccess(id, userData, accessKey: string): Promise<{ page: PageDocument; granted: boolean }>;
   findPage(path, userData, revisionId?, ignoreNotFound?, readOptions?: DirectPageReadOptions): Promise<PageDocument | null>;
   findPageByPath(path): Promise<PageDocument>;
   isExistByPath(path): any;
@@ -748,10 +750,6 @@ const CREATION_RECEIPT_INDEXES = [
     partialFilterExpression: { 'creationReceipt.state': 'prepared' },
   },
 ] as const satisfies readonly { key: Record<string, 1>; unique: boolean; partialFilterExpression: Record<string, unknown> }[];
-
-function isDraftHiddenFromViewer(page: PageDocument, viewer: { _id: Types.ObjectId | string } | null | undefined): boolean {
-  return isDraftStatusHiddenFrom(page.status, pageCreatorId(page), viewer?._id);
-}
 
 export default (crowi: Crowi) => {
   const debug = Debug('crowi:models:page');
@@ -1239,7 +1237,7 @@ export default (crowi: Crowi) => {
   };
 
   pageSchema.statics.getRevertDeletedPageName = function (path) {
-    return path.replace('/trash', '');
+    return revertDeletedPageName(path);
   };
 
   // The user home page is the only non-deletable / non-renamable name;
@@ -1331,13 +1329,9 @@ export default (crowi: Crowi) => {
   }
 
   pageSchema.statics.findPageByIdAndGrantedUser = async function (id, userData, readOptions = {}) {
+    // Without a viewer there is nothing to authorize against, so no Page is ever returned.
+    if (!userData) throw pageNotFoundError();
     const pageData = await Page.findPageById(id);
-
-    // Internal callers without a user: only the draft and mid-move collapses apply, never a grant.
-    if (!userData) {
-      if (isDraftHiddenFromViewer(pageData, userData) || isTransitionalPageStatus(pageData.status)) throw pageNotFoundError();
-      return pageData;
-    }
 
     throwUnlessAllowed(await authorizeFetchedPage(pageData, userData, readOptions));
     return pageData;
@@ -1362,16 +1356,12 @@ export default (crowi: Crowi) => {
    * record with no root left.
    */
   pageSchema.statics.findPageByIdForReentry = async function (id, userData) {
+    if (!userData) throw pageNotFoundError();
     const pageData = await Page.findOne({ _id: id });
     if (pageData === null) {
       return null;
     }
     const populated = await Page.populatePageData(pageData, null);
-
-    if (!userData) {
-      if (isDraftHiddenFromViewer(populated, userData)) throw pageNotFoundError();
-      return populated;
-    }
 
     throwUnlessAllowed(await authorizeFetchedPage(populated, userData, { reentry: true }));
     return populated;
@@ -1379,7 +1369,7 @@ export default (crowi: Crowi) => {
 
   /**
    * The shared-link entry (`POST /pages/link-access`, which `IdRedirector` alone uses): resolve the Page behind a
-   * share id and, when the caller holds the link to a Page they may claim, claim it. Every other by-id read keeps
+   * share id and, when the caller presents the Page's access key for a Page they may claim, claim it. Every other by-id read keeps
    * using `findPageByIdAndGrantedUser`.
    *
    * The claim itself — its eligibility, the Page-only add while the marker arm is off, and the claim operation
@@ -1388,15 +1378,16 @@ export default (crowi: Crowi) => {
    * found, a visible but unclaimable Page is not granted. `granted` is true only when this call added the caller to
    * the Page. Search indexing and events stay with the handler.
    */
-  pageSchema.statics.findPageByIdForSharedLinkAccess = async function (id, userData) {
-    if (!userData) {
-      const pageData = await Page.findPageById(id);
-      if (isDraftHiddenFromViewer(pageData, userData)) throw pageNotFoundError();
-      return { page: pageData, granted: false };
-    }
+  pageSchema.statics.findPageByIdForSharedLinkAccess = async function (id, userData, accessKey) {
+    if (!userData) throw pageNotFoundError();
     if (!Types.ObjectId.isValid(id)) throw pageNotFoundError();
     const { runClaimChangeOperation } = await import('src/service/page-access/mutation-operations');
-    const outcome = await runClaimChangeOperation(crowi, { pageId: new Types.ObjectId(String(id)), actorId: userData._id, action: 'add' });
+    const { linkClaimPorts } = await import('src/service/page-access/link-share');
+    const outcome = await runClaimChangeOperation(
+      crowi,
+      { pageId: new Types.ObjectId(String(id)), actorId: userData._id, action: 'add', accessKey },
+      { ports: linkClaimPorts() },
+    );
     if (outcome.kind === 'not-granted') throw new Error('Page is not granted for the user'); // PAGE_GRANT_ERROR
     if (outcome.kind !== 'applied') throw pageNotFoundError();
     return { page: outcome.page, granted: outcome.granted };
@@ -1404,6 +1395,8 @@ export default (crowi: Crowi) => {
 
   // find page and check if granted user
   pageSchema.statics.findPage = async function (path, userData, revisionId, ignoreNotFound, readOptions = {}) {
+    if (!userData) throw pageNotFoundError();
+
     // RFC-0021 Phase 2c-2: skip a Page mid-move. `$nin` also matches documents
     // with no `status` field at all, so legacy pages keep resolving.
     const pageData = await Page.findOne({ path, status: { $nin: PAGE_TRANSITIONAL_STATUSES } });
@@ -1418,8 +1411,7 @@ export default (crowi: Crowi) => {
 
     // A hidden or pending Page is not found even under `ignoreNotFound`: a create pre-check must never try
     // to create at the path of a Page the caller cannot see.
-    if (!userData) throw new Error('Page is not granted for the user'); // PAGE_GRANT_ERROR
-
+    //
     // R-A: a requested revision is decided together with the Page: the Page is authorized as version evidence,
     // and the revision is read under exactly that evidence — it must belong to this Page (DC-5: by the immutable
     // `page` id, never the reusable path) and be reachable in that snapshot. Anything else is not found.

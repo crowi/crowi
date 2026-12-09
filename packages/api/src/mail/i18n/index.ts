@@ -40,6 +40,8 @@ export interface MailCatalog {
   invite: MailMessageStrings;
   activation: MailMessageStrings;
   passwordReset: MailMessageStrings;
+  /** A password-reset link an administrator sent. */
+  adminPasswordReset: MailMessageStrings;
   /** Test mail from the admin mail settings page. */
   test: MailMessageStrings;
   /** Security notification: the account's password was changed. */

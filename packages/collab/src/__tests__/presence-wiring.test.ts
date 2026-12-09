@@ -2,7 +2,7 @@ import type { onDisconnectPayload } from '@hocuspocus/server';
 import type { PresenceHooks } from '../presence';
 import { markEditingOnConnected, wrapOnAuthenticateWithPresence, wrapOnDisconnectWithPresence } from '../presence-wiring';
 import type { CollabContext } from '../types';
-import { testVector } from './fixtures';
+import { testVector, testCredential } from './fixtures';
 
 /**
  * RFC-0005 — collab → presence wiring. A connection is marked editing once it is connected (its document loaded),
@@ -40,6 +40,7 @@ const contextOf = (connectionId: string): CollabContext => ({
   epoch: 0,
   av: testVector(PAGE, USER),
   connectionId,
+  credential: testCredential,
 });
 
 const disconnectPayload = (context: CollabContext | undefined) => ({ context, socketId: 'socket-1' }) as unknown as onDisconnectPayload<CollabContext>;

@@ -197,6 +197,19 @@ export function openClient(port: number, pageId: string, token: string, options:
   };
 }
 
+const varUint = (value: number): number[] => (value < 0x80 ? [value] : [(value % 0x80) | 0x80, ...varUint(Math.floor(value / 0x80))]);
+const varString = (value: string): number[] => {
+  const bytes = Buffer.from(value, 'utf8');
+  return [...varUint(bytes.length), ...bytes];
+};
+
+/** Send one hand-built frame on the client's socket, for message types the provider has no method for. */
+export function sendRawFrame(client: TestClient, pageId: string, type: number, payload: string): void {
+  const socket = client.socket.webSocket;
+  if (!socket) throw new Error('sendRawFrame: the socket is not open');
+  socket.send(new Uint8Array([...varString(pageId), ...varUint(type), ...varString(payload)]));
+}
+
 export async function until(predicate: () => boolean | Promise<boolean>, timeoutMs = 10000, label = 'condition'): Promise<void> {
   const start = Date.now();
   for (;;) {

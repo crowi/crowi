@@ -69,7 +69,7 @@ services:
 
 ## Failure modes
 
-- **Redis goes down after boot.** Clients keep reconnecting. Editing still flows between people on the same replica, but not across replicas, and the editor cap fails open. Fan-out resumes by itself once Redis is back.
+- **Redis goes down after boot.** Clients keep reconnecting. Editing still flows between people on the same replica, but not across replicas, and the editor cap fails open. Saving still works, but edits made during the outage may not be recorded among a revision's contributors. Fan-out resumes by itself once Redis is back.
 - **Redis is unreachable at boot.** The api retries for a few seconds and then starts in a degraded, Redis-less mode. In that case cross-replica fan-out does **not** resume when Redis recovers — **restart the api**.
 - **Clients are disconnected right after connecting** and the editor stays on "could not connect". `SECRET_TOKEN` usually differs between replicas, so a token minted on one fails verification on another — check the `SECRET_TOKEN` row in [Environment variables](../reference/env) and replace the replicas with the same value everywhere (drain-first, so old and new replicas are never live with different values at once).
 - **The proxy strips `Upgrade`.** Connections to `/collab` fail with 400 or 426 — check the proxy configuration in [Deployment topologies](./deployment).
@@ -86,6 +86,22 @@ A collaborative connection is not fixed to the permissions it had when it connec
 - When a check is slow, fails, or a permission change is still in progress, the last definite decision is kept. A brief database slowdown does not disconnect people who are editing. In exchange, revocation is delayed for as long as checks keep failing.
 - Notifications only make revocation faster. Edits accepted between the last successful check and the next one are kept.
 - The editor tells the user the connection was closed and reconnects with a fresh token on its own: editable if edit access remains, read-only if only read access does.
+
+### Revoked credentials
+
+Collaboration, presence ("viewing now") and notification connections are closed once the credential they were opened with stops being usable.
+
+| Credential | The connection closes when |
+| ---------- | -------------------------- |
+| Sign-in session | earlier sessions are invalidated, for example by a password change |
+| Personal access token | it is revoked or expires |
+| OAuth access token | it expires |
+
+- Collaboration and notification connections are closed by a check that runs every 15 seconds. A presence connection is closed once its 60-second cached decision expires, at the next heartbeat or by a check that runs every 15 seconds.
+- A connection closed for a reason in the table gets close code 4401. The web app fetches a new token and reconnects: it resumes if the credential still works (the tab that changed the password, for instance), and asks you to sign in again if it does not.
+- A connection token already issued from a revoked credential cannot open a connection.
+- While the credential check itself is failing, open connections are not closed.
+- Suspending the account closes these connections too. Suspension also takes away read access to pages, so the close code is not necessarily 4401: a presence connection closes with 4403 and does not reconnect.
 
 ### Notifications across replicas and Redis
 

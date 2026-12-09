@@ -12,7 +12,7 @@ import { isServerErrorStatus } from './is-network-error';
 interface User {
   id: string;
   username: string;
-  email: string;
+  email?: string;
   name: string;
   image?: string;
   status: number;

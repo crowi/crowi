@@ -57,10 +57,21 @@ Scripts live in root + per-package `package.json`. `pnpm <script>` filters with
   with dev data for the same disk path. tmpfs means it is fully disposable:
   a restart or `docker compose down` loses all data with no consequence
   (tests only ever write per-file scratch databases their own teardown
-  already drops). `packages/api/src/test/global-setup.js` probes 27018 first,
-  falls back to the dev `mongodb` (27017), and finally to an in-process
-  `mongodb-memory-server` when neither is reachable — a checkout that hasn't
-  pulled this compose change keeps working unchanged.
+  already drops). `packages/api/src/test/global-setup.js` probes 27018 first
+  (with a load-tolerant timeout and one retry), then falls back to the dev
+  `mongodb` (27017). When neither is reachable it throws, naming the probed
+  candidates and the ways out: start the test MongoDB on 27018, point
+  `TEST_MONGO_URI` / `MONGO_URI` at a reachable server, or set
+  `CROWI_TEST_ALLOW_MEMORY_MONGO=1` to opt in to a per-file
+  `mongodb-memory-server` (spawns a local `mongod` per test file, so it is
+  never adopted implicitly). `@crowi/collab` and `@crowi/plugin-search-mongo`
+  use the same rule.
+- **e2e runs one at a time per machine**: every worktree's e2e uses the same
+  ports (4290 / 4291) and database (`crowi_e2e`), and Playwright reuses a
+  server already listening there, so two runs at once test against each
+  other. `pnpm e2e` (and `e2e:model` / `:headed` / `:debug` / `:prod`) waits
+  for a machine-wide lock (`packages/e2e/scripts/with-e2e-lock.sh`); a lock
+  whose process is gone is removed automatically. CI skips the lock.
 - **Targeted run**: `pnpm --filter @crowi/api <script>` to run a script in
   one package only.
 - **Lint must be errors=0** (warnings tolerated). pre-push lefthook enforces.
@@ -203,7 +214,7 @@ In-flight work is whatever sits in `.feature-state/specs/`.
 - **New features target `dev-2.1`.** 2.1's headline feature is OAuth for external MCP connectors (RFC-0022). Feature worktrees branch from `dev-2.1` and are integrated back into `dev-2.1`, not into main.
 - **Fixes land on main first, then reach `dev-2.1` by merging main into it** (`git merge main` on `dev-2.1`). Never rebase `dev-2.1`, never cherry-pick a fix the other way, and never merge `dev-2.1` into main before 2.0 ships. A bug found while working on `dev-2.1` that also exists in 2.0 is fixed on main and merged forward.
 - **Changesets written on `dev-2.1` stay there** and are released as 2.1 once it merges into main after 2.0.
-- Pushing `dev-2.1` waits for an instruction, the same as main.
+- **`dev-2.1` has a draft PR into main (#953) and is pushed as it moves.** After each integration into `dev-2.1` and each merge of main into it, push it with `git push origin dev-2.1:refs/heads/dev-2.1` (never `--force`) so the PR and its CI stay current, and watch that CI the same way as main's. The PR stays a draft until 2.0 ships; marking it ready and merging it wait for an instruction.
 - **`dev-2.3` is the iOS app's line** (2.3; 2.2 is Discord sign-in and role sync, which has no line yet). It started from `feature-ios-app/impl`, and that worktree keeps working on its branch as a feature of `dev-2.3` (`crowiLine dev-2.3`), integrated into `dev-2.3`, never into main. It takes in other work by merging the line before it (`dev-2.1` today) into `dev-2.3`; the same no-rebase, no-cherry-pick and push-on-instruction rules apply.
 
 ### Answering "where does X stand?"
@@ -234,8 +245,7 @@ the reflog.)
 
 ### Parallel worktree workflow
 - Long features run in a `gw start <name>` worktree at `crowi-<name>/`.
-  Multiple worktrees can run concurrently (e.g. backlink, admin-security,
-  refactor-comment).
+- **At most two implementation worktrees run at once.** Crowi's test runs take a lot of CPU and memory; more than two at a time slows the machine down and makes tests fail from load. Parked worktrees (`crowiHold`) and ones waiting to be integrated do not count. Further specs wait in `.feature-state/kickoff-chain.json` and start as earlier ones are integrated (crowi-kickoff Step 3).
 - When a worktree is done, run `/integrate-worktree <name>` from the main
   worktree. The skill: merges into main → resolves conflicts → runs
   `pnpm test / type-check / lint` → closes the worktree (`gw end`) →

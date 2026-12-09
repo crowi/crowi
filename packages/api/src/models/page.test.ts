@@ -25,7 +25,16 @@ import { trashPageCommand } from 'src/service/page-history/commands/trash';
 import { changePageVisibility } from 'src/service/page-history/commands/visibility';
 import * as contentSequence from 'src/service/page-history/content-sequence';
 import { PageHistoryOutboxMalformedError } from 'src/service/page-history/pending-entry-shape';
-import { binding, captureNativeCalls, failNativeCalls, makeUser, newDriverFailure, pageUnder, publishPolicy } from 'src/test/authorization-fixtures';
+import {
+  binding,
+  captureNativeCalls,
+  failNativeCalls,
+  makeUser,
+  newDriverFailure,
+  pageUnder,
+  publishPolicy,
+  claimWithKey,
+} from 'src/test/authorization-fixtures';
 import { creationFor, enableArmsForTest, pushRevisionForTest, resetArmsForTest, updatePageForTest } from 'src/test/page-write-helpers';
 import { allocateContentSequence } from 'src/service/page-history/content-sequence';
 import { crowi, Fixture } from 'src/test/setup';
@@ -2142,7 +2151,7 @@ describe('Page', () => {
         },
       ]);
 
-      const result = await Page.findPageByIdForSharedLinkAccess(page._id, claimant);
+      const result = await claimWithKey(crowi, page._id, claimant);
       expect(result.granted).toBe(true);
       expect(result.page.isGrantedFor(claimant)).toBe(true);
       expect(await grantedUsersOf(page._id)).toContain(claimant._id.toString());
@@ -2159,10 +2168,10 @@ describe('Page', () => {
         },
       ]);
 
-      const first = await Page.findPageByIdForSharedLinkAccess(page._id, claimant);
+      const first = await claimWithKey(crowi, page._id, claimant);
       expect(first.granted).toBe(true);
 
-      const second = await Page.findPageByIdForSharedLinkAccess(page._id, claimant);
+      const second = await claimWithKey(crowi, page._id, claimant);
       expect(second.granted).toBe(false);
 
       const ids = await grantedUsersOf(page._id);
@@ -2185,10 +2194,10 @@ describe('Page', () => {
       ]);
 
       if (label === 'GRANT_PUBLIC') {
-        const result = await Page.findPageByIdForSharedLinkAccess(page._id, claimant);
+        const result = await claimWithKey(crowi, page._id, claimant);
         expect(result.granted).toBe(false);
       } else {
-        await expect(Page.findPageByIdForSharedLinkAccess(page._id, claimant)).rejects.toThrow('Page is not granted for the user');
+        await expect(claimWithKey(crowi, page._id, claimant)).rejects.toThrow('Page is not granted for the user');
       }
       expect(await grantedUsersOf(page._id)).not.toContain(claimant._id.toString());
     });
@@ -2204,7 +2213,7 @@ describe('Page', () => {
         },
       ]);
 
-      const result = await Page.findPageByIdForSharedLinkAccess(page._id, linkCreator);
+      const result = await claimWithKey(crowi, page._id, linkCreator);
       expect(result.granted).toBe(false);
     });
 
@@ -2220,7 +2229,7 @@ describe('Page', () => {
         },
       ]);
 
-      await expect(Page.findPageByIdForSharedLinkAccess(page._id, claimant)).rejects.toThrow('Page is not granted for the user');
+      await expect(claimWithKey(crowi, page._id, claimant)).rejects.toThrow('Page is not granted for the user');
       expect(await grantedUsersOf(page._id)).not.toContain(claimant._id.toString());
     });
 
@@ -2236,7 +2245,7 @@ describe('Page', () => {
         },
       ]);
 
-      const result = await Page.findPageByIdForSharedLinkAccess(stub._id, claimant);
+      const result = await claimWithKey(crowi, stub._id, claimant);
       expect(result.granted).toBe(false);
     });
 
@@ -2253,7 +2262,7 @@ describe('Page', () => {
 
       await Page.rename(page, '/link-access-model/rename-dest', linkCreator, {});
 
-      const result = await Page.findPageByIdForSharedLinkAccess(page._id, claimant);
+      const result = await claimWithKey(crowi, page._id, claimant);
       expect(result.granted).toBe(true);
     });
 
@@ -2272,7 +2281,7 @@ describe('Page', () => {
       const stored = await Page.findById(page._id).select('redirectTo').lean();
       expect(stored?.redirectTo).toBeUndefined();
 
-      const result = await Page.findPageByIdForSharedLinkAccess(page._id, claimant);
+      const result = await claimWithKey(crowi, page._id, claimant);
       expect(result.granted).toBe(true);
     });
 
@@ -2292,7 +2301,7 @@ describe('Page', () => {
       const spy = injectAfterEvidenceRead(2, () => changePageVisibility(crowi, { pageId: page._id, toGrant: Page.GRANT_OWNER, actor: linkCreator._id }));
 
       try {
-        await expect(Page.findPageByIdForSharedLinkAccess(page._id, claimant)).rejects.toThrow('Page is not granted for the user');
+        await expect(claimWithKey(crowi, page._id, claimant)).rejects.toThrow('Page is not granted for the user');
       } finally {
         spy.mockRestore();
       }
@@ -2318,7 +2327,7 @@ describe('Page', () => {
       const spy = injectAfterEvidenceRead(2, () => Page.updateOne({ _id: page._id }, { $set: { status: STATUS_DELETED } }));
 
       try {
-        await expect(Page.findPageByIdForSharedLinkAccess(page._id, claimant)).rejects.toThrow('Page is not granted for the user');
+        await expect(claimWithKey(crowi, page._id, claimant)).rejects.toThrow('Page is not granted for the user');
       } finally {
         spy.mockRestore();
       }
@@ -2340,7 +2349,7 @@ describe('Page', () => {
       ]);
 
       // The write commits normally (no interleaving this time) ...
-      const result = await Page.findPageByIdForSharedLinkAccess(page._id, claimant);
+      const result = await claimWithKey(crowi, page._id, claimant);
       expect(result.granted).toBe(true);
       expect(result.page.isGrantedFor(claimant)).toBe(true);
 
@@ -2430,7 +2439,7 @@ describe('Page', () => {
           await raw({ path: '/point-read/private', grant: 2 });
           await expect(Page.findPage('/point-read/private', reader)).rejects.toThrow(notGranted);
           await raw({ path: '/point-read/public' });
-          await expect(Page.findPage('/point-read/public', null)).rejects.toThrow(notGranted);
+          await expect(Page.findPage('/point-read/public', null)).rejects.toMatchObject(notFound);
           // A revision that belongs to another Page is not served through this one.
           const foreignRevision = await crowi
             .model('Revision')
@@ -2459,16 +2468,22 @@ describe('Page', () => {
         });
       });
 
-      describe('P-4: the internal no-user branches hide drafts (and, by id, mid-move Pages) without evaluating a grant', () => {
-        test('P-1〜P-5、ID不在、actor不在、any、ignoreNotFoundとhidden', async () => {
-          const restricted = await raw({ grant: 4 });
-          expect((await Page.findPageByIdAndGrantedUser(restricted, null))._id.equals(restricted)).toBe(true);
-          await expect(Page.findPageByIdAndGrantedUser(await raw({ status: 'renaming' }), null)).rejects.toMatchObject(notFound);
-          await expect(Page.findPageByIdAndGrantedUser(await raw({ status: 'draft' }), null)).rejects.toMatchObject(notFound);
-          expect(await Page.findPageByIdForReentry(await raw({ status: 'renaming' }), null)).not.toBeNull();
-          await expect(Page.findPageByIdForReentry(await raw({ status: 'draft' }), null)).rejects.toMatchObject(notFound);
-          expect((await Page.findPageByIdForSharedLinkAccess(restricted, null)).granted).toBe(false);
-          await expect(Page.findPageByIdForSharedLinkAccess(await raw({ status: 'draft' }), null)).rejects.toMatchObject(notFound);
+      describe('P-4: every page read without a viewer throws not found', () => {
+        test('by id and by path, whatever the Page is or whether it exists', async () => {
+          await raw({ path: '/point-read/no-viewer' });
+          const ids = [await raw({}), await raw({ grant: 4 }), new Types.ObjectId()];
+          for (const viewer of [null, undefined]) {
+            for (const id of ids) {
+              await expect(Page.findPageByIdAndGrantedUser(id, viewer)).rejects.toMatchObject(notFound);
+              await expect(Page.findPageByIdForReentry(id, viewer)).rejects.toMatchObject(notFound);
+              await expect(claimWithKey(crowi, id, viewer)).rejects.toMatchObject(notFound);
+            }
+          }
+          for (const path of ['/point-read/no-viewer', '/point-read/absent']) {
+            for (const ignoreNotFound of [false, true]) {
+              await expect(Page.findPage(path, null, null, ignoreNotFound)).rejects.toMatchObject(notFound);
+            }
+          }
         });
       });
 
@@ -2501,13 +2516,13 @@ describe('Page', () => {
         test('D-2 のpass-through、CAS成功snapshot、miss再読、競合grant・status変更', async () => {
           const grantedUsersOf = async (id) => ((await pages().findOne({ _id: id }))?.grantedUsers ?? []).map(String);
           const open = await raw({ grant: 1 });
-          const passThrough = await Page.findPageByIdForSharedLinkAccess(open, reader);
+          const passThrough = await claimWithKey(crowi, open, reader);
           expect(passThrough.granted).toBe(false);
           expect(await grantedUsersOf(open)).toEqual([]);
 
           const restricted = await raw({ grant: 2 });
           const writes = captureClaimWrites();
-          const claimed = await Page.findPageByIdForSharedLinkAccess(restricted, reader);
+          const claimed = await claimWithKey(crowi, restricted, reader);
           expect(claimed.granted).toBe(true);
           expect(claimed.page.grantedUsers.map(String)).toContain(String(reader._id));
           // One Page-only write (the marker arm is off): the whole next array, pinned to the source it was read from.
@@ -2526,9 +2541,9 @@ describe('Page', () => {
           expect(writes[0].update).toEqual({ $set: { grantedUsers: [reader._id] } });
 
           // Not eligible: another grant, a trashed Page, a hidden one.
-          await expect(Page.findPageByIdForSharedLinkAccess(await raw({ grant: 4 }), reader)).rejects.toThrow(notGranted);
-          await expect(Page.findPageByIdForSharedLinkAccess(await raw({ grant: 2, status: 'deleted' }), reader)).rejects.toThrow(notGranted);
-          await expect(Page.findPageByIdForSharedLinkAccess(await raw({ grant: 2, status: 'draft' }), reader)).rejects.toMatchObject(notFound);
+          await expect(claimWithKey(crowi, await raw({ grant: 4 }), reader)).rejects.toThrow(notGranted);
+          await expect(claimWithKey(crowi, await raw({ grant: 2, status: 'deleted' }), reader)).rejects.toThrow(notGranted);
+          await expect(claimWithKey(crowi, await raw({ grant: 2, status: 'draft' }), reader)).rejects.toMatchObject(notFound);
         });
       });
 
@@ -2548,7 +2563,7 @@ describe('Page', () => {
           // Another tab's claim lands first: the re-read shows the reader granted, so the answer is a pass-through.
           const raced = await raw({ grant: 2 });
           let spy = afterClaimRead(() => pages().updateOne({ _id: raced }, { $set: { grantedUsers: [reader._id] } }));
-          const passThrough = await Page.findPageByIdForSharedLinkAccess(raced, reader);
+          const passThrough = await claimWithKey(crowi, raced, reader);
           spy.mockRestore();
           expect(passThrough.granted).toBe(false);
           expect(passThrough.page.grantedUsers.map(String)).toContain(String(reader._id));
@@ -2556,13 +2571,13 @@ describe('Page', () => {
           // The Page turns owner-only first: the re-read is refused.
           const tightened = await raw({ grant: 2 });
           spy = afterClaimRead(() => pages().updateOne({ _id: tightened }, { $set: { grant: 4 } }));
-          await expect(Page.findPageByIdForSharedLinkAccess(tightened, reader)).rejects.toThrow(notGranted);
+          await expect(claimWithKey(crowi, tightened, reader)).rejects.toThrow(notGranted);
           spy.mockRestore();
 
           // The Page enters a move first: the re-read is not found.
           const hidden = await raw({ grant: 2 });
           spy = afterClaimRead(() => pages().updateOne({ _id: hidden }, { $set: { status: 'renaming' } }));
-          await expect(Page.findPageByIdForSharedLinkAccess(hidden, reader)).rejects.toMatchObject(notFound);
+          await expect(claimWithKey(crowi, hidden, reader)).rejects.toMatchObject(notFound);
           spy.mockRestore();
           expect((await pages().findOne({ _id: hidden }))?.grantedUsers).toEqual([]);
         });
@@ -2588,7 +2603,7 @@ describe('Page', () => {
         expect(page.creator).toBeNull();
 
         // The document a matched claim returns carries the evidence of the row it was written to.
-        const claimed = await Page.findPageByIdForSharedLinkAccess(await raw({ grant: 2 }), reader);
+        const claimed = await claimWithKey(crowi, await raw({ grant: 2 }), reader);
         expect(claimed.granted).toBe(true);
       });
     });
@@ -4009,7 +4024,7 @@ describe('Page content and claim commands (RFC-0026 mutation leaf)', () => {
       const restricted = await Page.createPage(nextPath('d4'), '# r', owner, { creation: creationFor(owner), grant: Page.GRANT_RESTRICTED });
       const generationBefore = (await pages().findOne({ _id: restricted._id }))?.accessGeneration ?? 0;
       let writes = captureClaimPageWrites();
-      const first = await Page.findPageByIdForSharedLinkAccess(restricted._id, claimant);
+      const first = await claimWithKey(crowi, restricted._id, claimant);
       expect(first.granted).toBe(true);
       expect(writes).toHaveLength(1);
       expect(writes[0].filter.grantedUsers).toEqual([owner._id]);
@@ -4022,7 +4037,7 @@ describe('Page content and claim commands (RFC-0026 mutation leaf)', () => {
       // A listed actor whose claim is missing: the same array again (matched, unmodified), then the claim.
       await pages().updateOne({ _id: restricted._id }, { $push: { grantedUsers: listed._id } } as never);
       writes = captureClaimPageWrites();
-      const completed = await Page.findPageByIdForSharedLinkAccess(restricted._id, listed);
+      const completed = await claimWithKey(crowi, restricted._id, listed);
       expect(completed.granted).toBe(false);
       expect(writes[0]?.result).toMatchObject({ matchedCount: 1, modifiedCount: 0 });
       expect(await claimsOf(listed._id)).toEqual([String(restricted._id)]);
@@ -4030,9 +4045,9 @@ describe('Page content and claim commands (RFC-0026 mutation leaf)', () => {
 
       // The creator and a public Page: allowed, nothing written.
       writes = captureClaimPageWrites();
-      expect((await Page.findPageByIdForSharedLinkAccess(restricted._id, owner)).granted).toBe(false);
+      expect((await claimWithKey(crowi, restricted._id, owner)).granted).toBe(false);
       const open = await Page.createPage(nextPath('d4-public'), '# p', owner, { creation: creationFor(owner) });
-      expect((await Page.findPageByIdForSharedLinkAccess(open._id, claimant)).granted).toBe(false);
+      expect((await claimWithKey(crowi, open._id, claimant)).granted).toBe(false);
       expect(writes).toEqual([]);
       jest.restoreAllMocks();
 
@@ -4048,7 +4063,7 @@ describe('Page content and claim commands (RFC-0026 mutation leaf)', () => {
         createdAt: new Date(),
       });
       writes = captureClaimPageWrites();
-      await expect(Page.findPageByIdForSharedLinkAccess(restricted._id, full)).rejects.toMatchObject({ name: 'Crowi:Page:NotFound' });
+      await expect(claimWithKey(crowi, restricted._id, full)).rejects.toMatchObject({ name: 'Crowi:Page:NotFound' });
       expect(writes).toEqual([]);
       expect(await listedOf(restricted._id)).not.toContain(String(full._id));
     });
@@ -4075,14 +4090,14 @@ describe('Page content and claim commands (RFC-0026 mutation leaf)', () => {
       setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
 
       const page = await governed();
-      const claimed = await Page.findPageByIdForSharedLinkAccess(page, claimant);
+      const claimed = await claimWithKey(crowi, page, claimant);
       expect(claimed.granted).toBe(true);
       expect(await claimsOf(claimant._id)).toEqual([String(page)]);
       expect(await authorizePageRead(crowi, claimed.page, claimant._id)).toBe('allow');
 
       // Listed without a claim: the unchanged array, then the claim, then read.
       const listedPage = await governed({ grantedUsers: [owner._id, listed._id] });
-      const completed = await Page.findPageByIdForSharedLinkAccess(listedPage, listed);
+      const completed = await claimWithKey(crowi, listedPage, listed);
       expect(completed.granted).toBe(false);
       expect(await claimsOf(listed._id)).toEqual([String(listedPage)]);
 
@@ -4103,7 +4118,7 @@ describe('Page content and claim commands (RFC-0026 mutation leaf)', () => {
       for (const [label, make, actor] of cases) {
         const target = await make();
         const writes = captureClaimPageWrites();
-        const outcome = await Page.findPageByIdForSharedLinkAccess(target, actor).then(
+        const outcome = await claimWithKey(crowi, target, actor).then(
           (value) => ({ granted: value.granted }),
           () => 'refused',
         );
@@ -4129,11 +4144,11 @@ describe('Page content and claim commands (RFC-0026 mutation leaf)', () => {
       };
       const findOneAndUpdate = jest.spyOn(Page, 'findOneAndUpdate');
       const writes = captureClaimPageWrites();
-      const first = await Page.findPageByIdForSharedLinkAccess(restricted._id, claimant);
+      const first = await claimWithKey(crowi, restricted._id, claimant);
       expect(first.granted).toBe(true);
       expect(first.page.isGrantedFor(claimant)).toBe(true);
       expect(writes).toHaveLength(1);
-      const again = await Page.findPageByIdForSharedLinkAccess(restricted._id, claimant);
+      const again = await claimWithKey(crowi, restricted._id, claimant);
       expect(again.granted).toBe(false);
       expect(findOneAndUpdate).not.toHaveBeenCalled();
       expect({
@@ -4152,7 +4167,7 @@ describe('Page content and claim commands (RFC-0026 mutation leaf)', () => {
         if ((loads += 1) === 2) await pages().updateOne({ _id: restricted._id }, { $set: { grant: Page.GRANT_OWNER } });
         return evidence;
       });
-      await expect(Page.findPageByIdForSharedLinkAccess(restricted._id, late)).rejects.toThrow('Page is not granted for the user');
+      await expect(claimWithKey(crowi, restricted._id, late)).rejects.toThrow('Page is not granted for the user');
       expect(await listedOf(restricted._id)).not.toContain(String(late._id));
     });
   });

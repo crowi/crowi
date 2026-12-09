@@ -181,7 +181,15 @@ export interface SearchDriver {
    * admin "Rebuild index" maintenance op. Drivers without a persistent
    * index (e.g. Mongo regex) can omit this.
    */
-  rebuild?(): Promise<void>;
+  rebuild?(options?: SearchRebuildOptions): Promise<void>;
+}
+
+export interface SearchRebuildOptions {
+  /**
+   * Whether the rebuilt documents carry the legacy ACL fields (`granted_users`), which only the legacy filter reads.
+   * Omitted means `true`.
+   */
+  legacyAcl?: boolean;
 }
 
 export interface SearchRegistry {

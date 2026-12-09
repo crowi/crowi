@@ -28,6 +28,7 @@ const collabClaims = {
   pageId: '76543210fedcba9876543210',
   readonly: false,
   epoch: 0,
+  cred: { kind: 'web' as const, authVersion: 0 },
   av: {
     version: 1 as const,
     authorityMode: 'legacy' as const,
@@ -64,8 +65,8 @@ describe('signing-secret-integration (feature-unified-signing-secret)', () => {
       const jwtUtil = createJwtUtil(makeConfigFreeCrowi());
       return {
         collab: createWsTokenUtil().signWsToken(collabClaims).token,
-        presence: createPresenceTokenUtil().signPresenceToken({ userId: 'user-1', pageId: 'page-1' }).token,
-        notifications: createNotificationsTokenUtil().signNotificationsToken({ selfUserId: 'user-1' }).token,
+        presence: createPresenceTokenUtil().signPresenceToken({ cred: { kind: 'web', authVersion: 0 }, userId: 'user-1', pageId: 'page-1' }).token,
+        notifications: createNotificationsTokenUtil().signNotificationsToken({ cred: { kind: 'web', authVersion: 0 }, selfUserId: 'user-1' }).token,
         mail: createMailTokenUtil().signMailToken({ purpose: 'reset', userId: 'user-1', email: 'user-1@example.com' }).token,
         session: jwtUtil.generateTokens(FAKE_USER).accessToken,
       };
@@ -187,10 +188,10 @@ describe('signing-secret-integration (feature-unified-signing-secret)', () => {
         const wsToken = createWsTokenUtil().signWsToken(collabClaims).token;
         expect(createWsTokenUtil().verifyWsToken(wsToken)).not.toBeNull();
 
-        const presenceToken = createPresenceTokenUtil().signPresenceToken({ userId: 'u', pageId: 'p' }).token;
+        const presenceToken = createPresenceTokenUtil().signPresenceToken({ cred: { kind: 'web', authVersion: 0 }, userId: 'u', pageId: 'p' }).token;
         expect(createPresenceTokenUtil().verifyPresenceToken(presenceToken)).not.toBeNull();
 
-        const notifToken = createNotificationsTokenUtil().signNotificationsToken({ selfUserId: 'u' }).token;
+        const notifToken = createNotificationsTokenUtil().signNotificationsToken({ cred: { kind: 'web', authVersion: 0 }, selfUserId: 'u' }).token;
         expect(createNotificationsTokenUtil().verifyNotificationsToken(notifToken)).not.toBeNull();
 
         const mailToken = createMailTokenUtil().signMailToken({ purpose: 'reset', userId: 'u', email: 'u@example.com' }).token;

@@ -45,7 +45,7 @@ export default function CatchAllPage() {
 
   // Single-segment 24-char hex ObjectId → resolve to the page's actual path.
   if (segments.length === 1 && isObjectId(segments[0])) {
-    return <IdRedirector pageId={segments[0]} />;
+    return <IdRedirector key={segments[0]} pageId={segments[0]} accessKey={searchParams.get('access')} />;
   }
 
   return (

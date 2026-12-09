@@ -10,7 +10,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // stays a pure component test with no QueryClientProvider needed.
 const { useAuthProviders } = vi.hoisted(() => ({ useAuthProviders: vi.fn() }));
 vi.mock('@/lib/use-auth-providers', () => ({ useAuthProviders }));
+// The invited row's resend button holds a mutation; mocked for the same reason.
+vi.mock('@/lib/use-admin-users', () => ({ useResendAdminInvite: () => ({ mutate: vi.fn(), isPending: false }) }));
 
+import { TooltipProvider } from '@/components/ui/tooltip';
 import { UsersTable } from './users-table';
 
 function makeUser(overrides: Partial<AdminUserListItem> = {}): AdminUserListItem {
@@ -153,6 +156,20 @@ describe('UsersTable — row menu on a linked user (AC-10)', () => {
     expect(screen.queryByRole('menuitem', { name: m['admin.users.action.unlink_identity']({ provider: 'Google' }) })).not.toBeInTheDocument();
   });
 
+  it("disables the operating admin's own password reset, so a sole admin cannot remove their own password", () => {
+    const onAction = vi.fn();
+    const user = makeUser({ _id: 'admin1', id: 'admin1' });
+    render(<UsersTable users={[user]} pager={PAGER} onPageChange={vi.fn()} onAction={onAction} currentUserId="admin1" />);
+    openRowMenu();
+
+    const item = screen.getByRole('menuitem', { name: m['admin.users.action.reset_password']() });
+    expect(item).toHaveAttribute('title', m['admin.users.action.self_disabled_hint']());
+    expect(item).toHaveAttribute('aria-disabled', 'true');
+
+    fireEvent.click(item);
+    expect(onAction).not.toHaveBeenCalled();
+  });
+
   it("disables the operating admin's own unlink item, so a passwordless admin cannot lock themselves out from the row menu", () => {
     const onAction = vi.fn();
     const user = makeUser({ _id: 'admin1', id: 'admin1', linkedProviders: ['google'] });
@@ -190,5 +207,30 @@ describe('UsersTable — user home state (S-2)', () => {
     render(<UsersTable users={[active({ state: 'pending', code: 'home-create-failed' })]} pager={PAGER} onPageChange={vi.fn()} />);
     expect(screen.getByText(m['admin.users.home.state_pending']())).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: m['admin.users.home.retry']() })).toBeNull();
+  });
+});
+
+describe('UsersTable — without a configured mail sender', () => {
+  it('disables the invite resend button of an invited row', () => {
+    const invited = makeUser({ status: UserStatusEnum.INVITED });
+    render(
+      <TooltipProvider>
+        <UsersTable users={[invited]} pager={PAGER} onPageChange={vi.fn()} onAction={vi.fn()} mailUnavailable />
+      </TooltipProvider>,
+    );
+
+    expect(screen.getByRole('button', { name: m['admin.users.action.resend_invite']() })).toBeDisabled();
+  });
+
+  it('disables the password reset item and ties it to the on-screen reason', () => {
+    const onAction = vi.fn();
+    render(<UsersTable users={[makeUser()]} pager={PAGER} onPageChange={vi.fn()} onAction={onAction} mailUnavailable mailNoticeId="mail-notice" />);
+    openRowMenu();
+
+    const item = screen.getByRole('menuitem', { name: m['admin.users.action.reset_password']() });
+    expect(item).toHaveAttribute('aria-disabled', 'true');
+    expect(item).toHaveAttribute('aria-describedby', 'mail-notice');
+    fireEvent.click(item);
+    expect(onAction).not.toHaveBeenCalled();
   });
 });

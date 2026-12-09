@@ -251,6 +251,12 @@ export const GetPageResponseSchema = z.object({
 });
 export type GetPageResponse = z.infer<typeof GetPageResponseSchema>;
 
+export const ClaimPageLinkAccessBodySchema = z.object({
+  page_id: z.string().regex(/^[0-9a-f]{24}$/i),
+  /** The Page's access key from the share URL (`/<page_id>?access=<key>`). */
+  access: z.string().regex(/^[A-Za-z0-9_-]{22}$/),
+});
+
 // feature-restricted-grant-share-banner Phase 1 — response for
 // `claimPageLinkAccessRoute` (`POST /pages/link-access`). Reuses
 // `PageWithRevisionSchema` (not the bare `PageResponseSchema` in
