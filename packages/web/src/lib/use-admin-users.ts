@@ -41,18 +41,39 @@ export class EmailConflictError extends Error {
   }
 }
 
-const readWireMessage = async (response: Response): Promise<string | undefined> => {
+const readWireError = async (response: Response): Promise<{ code?: string; message?: string }> => {
   try {
-    const body = (await response.json()) as { error?: { message?: unknown } } | null;
-    const msg = body?.error?.message;
-    return typeof msg === 'string' ? msg : undefined;
+    const body = (await response.json()) as { error?: { code?: unknown; message?: unknown } } | null;
+    const { code, message } = body?.error ?? {};
+    return { code: typeof code === 'string' ? code : undefined, message: typeof message === 'string' ? message : undefined };
   } catch {
-    return undefined;
+    return {};
   }
 };
 
+const ADMIN_MAIL_ERROR_MESSAGES = {
+  MAIL_NOT_CONFIGURED: () => m['admin.users.action.mail_not_configured'](),
+  CLIENT_URL_NOT_CONFIGURED: () => m['admin.users.action.client_url_not_configured'](),
+  MAIL_DELIVERY_FAILED: () => m['admin.users.action.reset_password_mail_failed'](),
+};
+
+/** A refusal or failure to do with mail, which the screens show in their own words rather than the wire message. */
+export class AdminMailError extends Error {
+  readonly code: keyof typeof ADMIN_MAIL_ERROR_MESSAGES;
+  constructor(code: AdminMailError['code']) {
+    super(ADMIN_MAIL_ERROR_MESSAGES[code]());
+    this.name = 'AdminMailError';
+    this.code = code;
+  }
+}
+
+const isAdminMailErrorCode = (code: string | undefined): code is AdminMailError['code'] => code !== undefined && Object.hasOwn(ADMIN_MAIL_ERROR_MESSAGES, code);
+
 const throwAdminUserError = async (response: Response, fallback: string): Promise<never> => {
-  const wire = await readWireMessage(response);
+  const { code, message: wire } = await readWireError(response);
+  if (isAdminMailErrorCode(code)) {
+    throw new AdminMailError(code);
+  }
   if (response.status === 401 || response.status === 403) {
     throw new Error(wire ?? m['errors.unauthorized']());
   }
@@ -63,7 +84,7 @@ const throwAdminUserError = async (response: Response, fallback: string): Promis
 };
 
 const throwAdminUserEditError = async (response: Response, fallback: string): Promise<never> => {
-  const wire = await readWireMessage(response);
+  const { message: wire } = await readWireError(response);
   if (response.status === 409) {
     throw new EmailConflictError(wire ?? m['admin.users.action.email_conflict']());
   }

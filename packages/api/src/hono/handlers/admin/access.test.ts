@@ -318,6 +318,20 @@ describe('Routes /api/admin/access (Hono)', () => {
     expect(JSON.stringify(page.body.userNames)).not.toContain('@');
   });
 
+  it('the audit listing returns the new kinds', async () => {
+    const { appendAdminActionAudit } = await import('src/service/admin-action-audit');
+    const kinds = ['user.password-reset', 'user.identity-unlink', 'user.email-change', 'page-creation.cancel'] as const;
+    for (const kind of kinds) {
+      const target = kind === 'page-creation.cancel' ? { pageId: newId() } : { userId: newId() };
+      await appendAdminActionAudit(crowi, { actorId: admin._id, kind, target });
+    }
+
+    const page = await call('GET', '/admin/access/audit');
+
+    expect(page.status).toBe(200);
+    expect((page.body.items as { kind: string }[]).map((item) => item.kind)).toEqual(expect.arrayContaining([...kinds]));
+  });
+
   it('AC-10: returns the plan an audited change executed as a proposal block, with no credential secret, and leaves a raw change without one', async () => {
     const { appendAuthorizationAuditEvent } = await import('src/models/authorization-audit-event');
     const roleId = await makeRole(crowi);
@@ -867,6 +881,20 @@ describe('Routes /api/admin/access/creations (RFC-0026 C-4a, AC-12)', () => {
     const refused = await call('DELETE', `/admin/access/creations/${published}`);
     expect(refused.status).toBe(409);
     expect(refused.body.error?.code).toBe('CREATION_NOT_CANCELLABLE');
+  });
+
+  it('an admin cancel appends a page-creation.cancel row once', async () => {
+    const pageId = await pending('/authz-creation/audited-cancel');
+    const rows = () =>
+      audits()
+        .find({ 'target.pageId': new Types.ObjectId(pageId) })
+        .toArray();
+
+    expect((await call('DELETE', `/admin/access/creations/${pageId}`)).status).toBe(200);
+    // Already cancelled: the replay is not this request's doing.
+    expect((await call('DELETE', `/admin/access/creations/${pageId}`)).status).toBe(200);
+
+    expect((await rows()).map((row) => row.kind)).toEqual(['page-creation.cancel']);
   });
 
   it('is refused to a non-admin', async () => {

@@ -1,6 +1,7 @@
 'use client';
 
-import { useEffect, useState, useTransition } from 'react';
+import { useEffect, useId, useState, useTransition } from 'react';
+import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { UserPlus } from 'lucide-react';
 import type { AdminUserListItem } from '@crowi/api-contract';
@@ -27,6 +28,7 @@ import {
   useToggleAdminRole,
   useToggleAdminStatus,
 } from '@/lib/use-admin-users';
+import { useMailSettings } from '@/lib/use-admin-mail-settings';
 import { notify } from '@/lib/notify';
 import { useAuth } from '@/lib/use-auth';
 import { m } from '@paraglide/messages.js';
@@ -103,6 +105,10 @@ export default function AdminUsersPage() {
   const resetPassword = useResetAdminUserPassword();
   const deleteUser = useDeleteAdminUser();
   const retryHome = useRetryUserHome();
+  // Always re-read on arrival: the mail setup may just have changed on another admin screen.
+  const mailSettings = useMailSettings({ refetchOnMount: 'always' });
+  const mailUnavailable = mailSettings.data?.ready === false;
+  const mailNoticeId = useId();
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- Syncs the input from the URL search term one-way.
@@ -215,11 +221,25 @@ export default function AdminUsersPage() {
           <h1 className="text-2xl font-semibold">{m['admin.users.heading']()}</h1>
           <p className="text-muted-foreground mt-1 text-sm">{m['admin.users.lead']()}</p>
         </div>
-        <Button type="button" onClick={() => setDialog({ kind: 'invite' })}>
+        <Button
+          type="button"
+          disabled={mailUnavailable}
+          aria-describedby={mailUnavailable ? mailNoticeId : undefined}
+          onClick={() => setDialog({ kind: 'invite' })}
+        >
           <UserPlus className="mr-1 h-4 w-4" />
           {m['admin.users.action.invite']()}
         </Button>
       </div>
+
+      {mailUnavailable && (
+        <p id={mailNoticeId} className="text-muted-foreground text-sm">
+          {m['admin.users.action.mail_unavailable_hint']()}{' '}
+          <Link href="/admin/mail" className="underline underline-offset-2 hover:no-underline">
+            {m['admin.users.action.mail_settings_link']()}
+          </Link>
+        </p>
+      )}
 
       <Card>
         <CardContent className="space-y-4 pt-6">
@@ -238,7 +258,15 @@ export default function AdminUsersPage() {
 
           {!isLoading && !error && data && (
             <div aria-busy={isFetching}>
-              <UsersTable users={data.users} pager={data.pager} onPageChange={handlePageChange} onAction={handleAction} currentUserId={currentUser?.id} />
+              <UsersTable
+                users={data.users}
+                pager={data.pager}
+                onPageChange={handlePageChange}
+                onAction={handleAction}
+                currentUserId={currentUser?.id}
+                mailUnavailable={mailUnavailable}
+                mailNoticeId={mailNoticeId}
+              />
             </div>
           )}
         </CardContent>
@@ -256,7 +284,7 @@ export default function AdminUsersPage() {
       />
 
       <ResetPasswordResultDialog
-        newPassword={resetPassword.data?.newPassword ?? null}
+        sentTo={resetPassword.data?.user.email ?? null}
         pending={resetPassword.isPending && dialog.kind === 'reset'}
         errorMessage={resetPassword.error instanceof Error ? resetPassword.error.message : null}
         onOpenChange={(open) => {

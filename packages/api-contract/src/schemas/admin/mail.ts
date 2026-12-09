@@ -15,6 +15,8 @@ export const GetMailSettingsResponseSchema = z.object({
   /** npm name of the plugin that registered the active driver, for
    * linking to its config page. Empty when no sender is active. */
   activePlugin: z.string(),
+  /** Whether mail can be sent: a sender is active and nothing it needs is unset. */
+  ready: z.boolean(),
 });
 export type GetMailSettingsResponse = z.infer<typeof GetMailSettingsResponseSchema>;
 

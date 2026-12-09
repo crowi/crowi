@@ -196,95 +196,23 @@ describe('User', () => {
     });
   });
 
-  // feature-federated-admin-identity-management — the admin unlink route
-  // (DELETE /admin/users/:id/identities/:provider) issues a password for a
-  // passwordless account so it keeps a way to sign in after the identity is
-  // removed. A separate isPasswordSet() read followed by a plain write would
-  // let two concurrent unlinks both observe "no password" and both write a
-  // DIFFERENT one, leaving one response holding a value that is not what
-  // actually got stored (the review-flagged concurrent-unlink race).
-  describe('issuePasswordIfUnset (feature-federated-admin-identity-management)', () => {
-    test('issues a password for a user with none, and is a no-op for a user who already has one', async () => {
-      const user = new User();
-      user.email = `issue-pw-${Date.now().toString(36)}@example.com`;
-      user.status = User.STATUS_ACTIVE;
-      await user.save();
-      expect(user.password).toBeUndefined();
-
-      const first = await User.issuePasswordIfUnset(user._id);
-      expect(first.passwordIssued).toBe(true);
-      expect(typeof first.newPassword).toBe('string');
-      const reloaded = await User.findById(user._id).select('+password');
-      expect(reloaded.isPasswordValid(first.newPassword)).toBe(true);
-
-      const second = await User.issuePasswordIfUnset(user._id);
-      expect(second.passwordIssued).toBe(false);
-      expect(second.newPassword).toBeUndefined();
-      const stillReloaded = await User.findById(user._id).select('+password');
-      // The second (no-op) call must not have overwritten the first password.
-      expect(stillReloaded.isPasswordValid(first.newPassword)).toBe(true);
-    });
-
-    test('exactly one of two concurrent calls issues the password that ends up stored', async () => {
-      const user = new User();
-      user.email = `issue-pw-race-${Date.now().toString(36)}@example.com`;
-      user.status = User.STATUS_ACTIVE;
-      await user.save();
-
-      const [a, b] = await Promise.all([User.issuePasswordIfUnset(user._id), User.issuePasswordIfUnset(user._id)]);
-
-      const issued = [a, b].filter((r) => r.passwordIssued);
-      const notIssued = [a, b].filter((r) => !r.passwordIssued);
-      expect(issued.length).toBe(1);
-      expect(notIssued.length).toBe(1);
-      expect(notIssued[0].newPassword).toBeUndefined();
-
-      const reloaded = await User.findById(user._id).select('+password');
-      expect(reloaded.isPasswordValid(issued[0].newPassword)).toBe(true);
-    });
-  });
-
   describe('Secure temp password generation (feature-secure-temp-password)', () => {
     const TEMP_PASSWORD_CHARSET = /^[A-Za-z0-9!=_-]+$/;
-
-    async function createActiveUserWithoutPassword(prefix: string) {
-      const user = new User();
-      user.email = `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}@example.com`;
-      user.status = User.STATUS_ACTIVE;
-      await user.save();
-      return user;
-    }
 
     type InvitationResult = { email: string; password: string | null; user: unknown };
 
     async function inviteOne(email: string): Promise<string | null> {
+      const sendSpy = jest.spyOn(User, 'sendInvitationMail').mockResolvedValue(undefined);
       const list = await new Promise<InvitationResult[]>((resolve, reject) => {
-        User.createUsersByInvitation([email], false, (err: Error | null, result: InvitationResult[]) => {
+        User.createUsersByInvitation([email], (err: Error | null, result: InvitationResult[]) => {
           if (err) return reject(err);
           resolve(result);
         });
       });
+      await crowi.drainSideEffects();
+      sendSpy.mockRestore();
       return list.find((item) => item.email === email)?.password ?? null;
     }
-
-    test('resetPasswordByRandomString: password is >= 12 chars, within the character set, and verifies', async () => {
-      const user = await createActiveUserWithoutPassword('temp-pw-reset');
-
-      const { newPassword } = await User.resetPasswordByRandomString(user._id);
-      expect(newPassword.length).toBeGreaterThanOrEqual(12);
-      expect(TEMP_PASSWORD_CHARSET.test(newPassword)).toBe(true);
-
-      const reloaded = await User.findById(user._id).select('+password');
-      expect(reloaded.isPasswordValid(newPassword)).toBe(true);
-    });
-
-    test('issuePasswordIfUnset: password is >= 12 chars and within the character set', async () => {
-      const user = await createActiveUserWithoutPassword('temp-pw-issue');
-
-      const { newPassword } = await User.issuePasswordIfUnset(user._id);
-      expect(newPassword.length).toBeGreaterThanOrEqual(12);
-      expect(TEMP_PASSWORD_CHARSET.test(newPassword)).toBe(true);
-    });
 
     test('createUsersByInvitation: invited password is >= 12 chars and within the character set', async () => {
       const email = `temp-pw-invite-${Date.now().toString(36)}@example.com`;
@@ -298,43 +226,38 @@ describe('User', () => {
     });
 
     test('consecutive generations do not repeat', async () => {
-      const user = await createActiveUserWithoutPassword('temp-pw-uniq');
+      const emails = ['temp-pw-uniq-a', 'temp-pw-uniq-b'].map((prefix) => `${prefix}-${Date.now().toString(36)}@example.com`);
 
-      const first = await User.resetPasswordByRandomString(user._id);
-      const second = await User.resetPasswordByRandomString(user._id);
-      expect(first.newPassword).not.toBe(second.newPassword);
+      const first = await inviteOne(emails[0]);
+      const second = await inviteOne(emails[1]);
+      expect(first).not.toBe(second);
+
+      await User.deleteMany({ email: { $in: emails } });
     });
 
-    test('generation never calls Math.random, across all 3 credential-issuing paths', async () => {
-      const resetUser = await createActiveUserWithoutPassword('temp-pw-mathrandom-reset');
-      const issueUser = await createActiveUserWithoutPassword('temp-pw-mathrandom-issue');
+    test('generation never calls Math.random', async () => {
       const inviteEmail = `temp-pw-mathrandom-invite-${Date.now().toString(36)}@example.com`;
 
       const randomSpy = jest.spyOn(Math, 'random');
       randomSpy.mockClear();
       try {
-        const { newPassword: resetPassword } = await User.resetPasswordByRandomString(resetUser._id);
-        const { newPassword: issuePassword } = await User.issuePasswordIfUnset(issueUser._id);
         const invitePassword = await inviteOne(inviteEmail);
 
         expect(randomSpy).not.toHaveBeenCalled();
-        for (const password of [resetPassword, issuePassword, invitePassword]) {
-          expect(TEMP_PASSWORD_CHARSET.test(password as string)).toBe(true);
-        }
+        expect(TEMP_PASSWORD_CHARSET.test(invitePassword as string)).toBe(true);
       } finally {
         randomSpy.mockRestore();
         await User.deleteOne({ email: inviteEmail });
       }
     });
 
-    test('all 3 credential-issuing paths call the same generator function, and no path draws from Math.random', () => {
+    test('the credential-issuing path uses the generator, and no path draws from Math.random', () => {
       const source = fs.readFileSync(path.resolve(__dirname, 'user.ts'), 'utf8');
 
-      // A count other than 4 means a credential-issuing path stopped sharing
-      // the generator, or a new one was added without wiring it through the
-      // same function.
+      // The definition and the invitation. Another count means a credential-issuing path stopped sharing the
+      // generator, or a new one was added without wiring it through the same function.
       const callSiteCount = (source.match(/generateRandomTempPassword\(/g) ?? []).length;
-      expect(callSiteCount).toBe(4);
+      expect(callSiteCount).toBe(2);
 
       expect(source).not.toMatch(/Math\.random\(/);
       expect(source).toMatch(/crypto\.randomInt\(/);
@@ -482,7 +405,7 @@ describe('User', () => {
       );
 
       const resultPromise = new Promise<{ email: string; password: string | null; user: unknown }[]>((resolve, reject) => {
-        User.createUsersByInvitation(emails, false, (err: Error | null, list: { email: string; password: string | null; user: unknown }[]) => {
+        User.createUsersByInvitation(emails, (err: Error | null, list: { email: string; password: string | null; user: unknown }[]) => {
           if (err) return reject(err);
           resolve(list);
         });

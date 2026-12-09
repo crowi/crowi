@@ -28,6 +28,16 @@ export const en: MailCatalog = {
     expiresNote: 'This password reset link expires in 1 hour.',
     ignoreNote: "If you didn't request a password reset, you can safely ignore this email — your password will stay the same.",
   },
+  adminPasswordReset: {
+    subject: '{{ appTitle }} password reset (from your administrator)',
+    preheader: 'Your administrator arranged a password reset.',
+    heading: 'Reset your password',
+    intro:
+      'An administrator arranged a password reset for your account. Use the button below to set a new password. Your previous password no longer works, and you have been signed out on all devices.',
+    cta: 'Reset password',
+    expiresNote: 'This link is valid for 1 hour and can be used once. If it expires, use "Forgot your password?" on the sign-in screen.',
+    ignoreNote: 'If you were not expecting this, contact your administrator.',
+  },
   test: {
     subject: '{{ appTitle }}: test email',
     preheader: 'Your mail settings are working.',

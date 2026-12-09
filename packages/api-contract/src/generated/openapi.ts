@@ -29682,6 +29682,7 @@ export interface paths {
                             from: string;
                             activeDriver: string;
                             activePlugin: string;
+                            ready: boolean;
                         };
                     };
                 };
@@ -30527,7 +30528,7 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Invite a batch of users by email; returns per-email status */
+        /** Invite a batch of users by email and mail each an invitation; returns per-email status */
         post: {
             parameters: {
                 query?: never;
@@ -30539,8 +30540,6 @@ export interface paths {
                 content: {
                     "application/json": {
                         emailList: string[];
-                        /** @default false */
-                        sendEmail?: boolean;
                     };
                 };
             };
@@ -30620,6 +30619,21 @@ export interface paths {
                                 /** @enum {string} */
                                 message: "Admin permission required";
                                 redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Mail is not configured; nobody was created */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "MAIL_NOT_CONFIGURED";
+                                message: string;
                             };
                         };
                     };
@@ -31467,7 +31481,10 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Reset a user's password to a random value (returns plaintext) */
+        /**
+         * Mail a user a password-reset link, sign them out and disable their password
+         * @description The link goes only to the user's own address. The user is signed out of every web session, their current password stops working and earlier reset links stop working.
+         */
         post: {
             parameters: {
                 query?: never;
@@ -31479,7 +31496,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description Updated user + new plaintext password */
+                /** @description The reset link was mailed */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -31500,7 +31517,6 @@ export interface paths {
                                 /** @enum {integer} */
                                 status?: 1 | 2 | 3 | 4 | 5;
                             };
-                            newPassword: string;
                         };
                     };
                 };
@@ -31574,6 +31590,39 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Refused: the target is the operating admin themself (CANNOT_RESET_SELF), mail is not configured (MAIL_NOT_CONFIGURED), CLIENT_URL is not set (CLIENT_URL_NOT_CONFIGURED), or the user is not active (CONFLICT) */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "CANNOT_RESET_SELF";
+                                message: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "MAIL_NOT_CONFIGURED";
+                                message: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "CLIENT_URL_NOT_CONFIGURED";
+                                message: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "CONFLICT";
+                                message: string;
+                            };
+                        };
+                    };
+                };
                 /** @description Internal server error */
                 500: {
                     headers: {
@@ -31586,6 +31635,21 @@ export interface paths {
                                 code: "INTERNAL_ERROR";
                                 /** @enum {string} */
                                 message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+                /** @description The mail with the reset link could not be sent */
+                502: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "MAIL_DELIVERY_FAILED";
+                                message: string;
                             };
                         };
                     };
@@ -31713,7 +31777,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description User is not in the INVITED status, so there is no pending invite to resend */
+                /** @description The user is not in the INVITED status (CONFLICT), or mail is not configured (MAIL_NOT_CONFIGURED) */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -31723,6 +31787,12 @@ export interface paths {
                             error: {
                                 /** @enum {string} */
                                 code: "CONFLICT";
+                                message: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "MAIL_NOT_CONFIGURED";
                                 message: string;
                             };
                         };
@@ -31942,7 +32012,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description Identity removed; passwordIssued/newPassword report whether a password was generated */
+                /** @description Identity removed; passwordSetup reports whether a password-reset link was mailed to a user who had no password */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -31963,8 +32033,8 @@ export interface paths {
                                 /** @enum {integer} */
                                 status?: 1 | 2 | 3 | 4 | 5;
                             };
-                            passwordIssued: boolean;
-                            newPassword?: string;
+                            /** @enum {string|null} */
+                            passwordSetup: "mailed" | "mail-failed" | null;
                         };
                     };
                 };
@@ -32038,7 +32108,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Refused: the target is the operating admin themself, or password auth is disabled instance-wide */
+                /** @description Refused: the target is the operating admin themself, password auth is disabled instance-wide, or the target has no password and mail is not configured or CLIENT_URL is not set */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -32048,6 +32118,18 @@ export interface paths {
                             error: {
                                 /** @enum {string} */
                                 code: "CANNOT_UNLINK_SELF" | "PASSWORD_AUTH_DISABLED";
+                                message: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "MAIL_NOT_CONFIGURED";
+                                message: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "CLIENT_URL_NOT_CONFIGURED";
                                 message: string;
                             };
                         };
@@ -36312,7 +36394,7 @@ export interface paths {
                                 at: string;
                                 actorId: string;
                                 /** @enum {string} */
-                                kind: "role.create" | "role.update" | "role.delete" | "membership.add" | "membership.remove" | "external-key.set" | "external-key.unset" | "root-policy.replace" | "recovery.repair" | "link-claim.add" | "link-claim.remove" | "link-share.regenerate";
+                                kind: "role.create" | "role.update" | "role.delete" | "membership.add" | "membership.remove" | "external-key.set" | "external-key.unset" | "root-policy.replace" | "recovery.repair" | "user.password-reset" | "user.identity-unlink" | "user.email-change" | "page-creation.cancel" | "link-claim.add" | "link-claim.remove" | "link-share.regenerate";
                                 target: {
                                     roleId?: string;
                                     userId?: string;
@@ -39589,8 +39671,6 @@ export interface components {
         };
         InviteUsersRequest: {
             emailList: string[];
-            /** @default false */
-            sendEmail: boolean;
         };
         InvitedUserResult: {
             email: string;
@@ -39640,7 +39720,6 @@ export interface components {
                 /** @enum {integer} */
                 status?: 1 | 2 | 3 | 4 | 5;
             };
-            newPassword: string;
         };
         UpdateAdminUserEmailRequest: {
             /** Format: email */
@@ -39680,6 +39759,7 @@ export interface components {
             from: string;
             activeDriver: string;
             activePlugin: string;
+            ready: boolean;
         };
         UpdateMailSettingsRequest: {
             from?: string;
@@ -40038,7 +40118,7 @@ export interface components {
             at: string;
             actorId: string;
             /** @enum {string} */
-            kind: "role.create" | "role.update" | "role.delete" | "membership.add" | "membership.remove" | "external-key.set" | "external-key.unset" | "root-policy.replace" | "recovery.repair" | "link-claim.add" | "link-claim.remove" | "link-share.regenerate";
+            kind: "role.create" | "role.update" | "role.delete" | "membership.add" | "membership.remove" | "external-key.set" | "external-key.unset" | "root-policy.replace" | "recovery.repair" | "user.password-reset" | "user.identity-unlink" | "user.email-change" | "page-creation.cancel" | "link-claim.add" | "link-claim.remove" | "link-share.regenerate";
             target: {
                 roleId?: string;
                 userId?: string;

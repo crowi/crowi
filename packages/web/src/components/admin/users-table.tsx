@@ -53,6 +53,10 @@ interface UsersTableProps {
   onAction?: (action: UserRowAction) => void;
   /** Disables self-destructive actions (demote / suspend) for this user id. */
   currentUserId?: string;
+  /** Disables the actions that mail the user (password reset, invite resend). */
+  mailUnavailable?: boolean;
+  /** Id of the on-screen text saying why they are disabled. */
+  mailNoticeId?: string;
 }
 
 function formatStatus(status: number | undefined): string {
@@ -130,7 +134,7 @@ export function UsersPager({ pager, onPageChange }: { pager: AdminPager; onPageC
  * shifts and the table layout stays stable. The button is disabled while in
  * flight to prevent a double-send.
  */
-function ResendInviteButton({ user }: { user: AdminUserListItem }) {
+function ResendInviteButton({ user, mailUnavailable, mailNoticeId }: { user: AdminUserListItem } & Pick<UsersTableProps, 'mailUnavailable' | 'mailNoticeId'>) {
   const resend = useResendAdminInvite();
 
   const onClick = () => {
@@ -151,7 +155,8 @@ function ResendInviteButton({ user }: { user: AdminUserListItem }) {
           variant="ghost"
           size="sm"
           className="h-8 w-8 p-0"
-          disabled={resend.isPending}
+          disabled={resend.isPending || mailUnavailable}
+          aria-describedby={mailUnavailable ? mailNoticeId : undefined}
           aria-label={m['admin.users.action.resend_invite']()}
           onClick={onClick}
         >
@@ -201,9 +206,11 @@ interface RowActionMenuProps {
   isSelf: boolean;
   providerLabels: Map<string, string>;
   onAction: (action: UserRowAction) => void;
+  mailUnavailable?: boolean;
+  mailNoticeId?: string;
 }
 
-function RowActionMenu({ user, isSelf, providerLabels, onAction }: RowActionMenuProps) {
+function RowActionMenu({ user, isSelf, providerLabels, onAction, mailUnavailable, mailNoticeId }: RowActionMenuProps) {
   const showActivate = user.status === UserStatusEnum.SUSPENDED || user.status === UserStatusEnum.REGISTERED;
   const showSuspend = user.status === UserStatusEnum.ACTIVE;
   // A federated identity locks the email to the IdP-verified address — the
@@ -251,7 +258,14 @@ function RowActionMenu({ user, isSelf, providerLabels, onAction }: RowActionMenu
         >
           {m['admin.users.action.update_email']()}
         </DropdownMenuItem>
-        <DropdownMenuItem onSelect={() => onAction({ kind: 'reset-password', user })}>{m['admin.users.action.reset_password']()}</DropdownMenuItem>
+        <DropdownMenuItem
+          disabled={isSelf || mailUnavailable}
+          title={isSelf ? m['admin.users.action.self_disabled_hint']() : undefined}
+          aria-describedby={mailUnavailable ? mailNoticeId : undefined}
+          onSelect={() => !isSelf && onAction({ kind: 'reset-password', user })}
+        >
+          {m['admin.users.action.reset_password']()}
+        </DropdownMenuItem>
         <DropdownMenuSeparator />
         {user.admin ? (
           <DropdownMenuItem
@@ -299,7 +313,7 @@ function RowActionMenu({ user, isSelf, providerLabels, onAction }: RowActionMenu
   );
 }
 
-export function UsersTable({ users, pager, onPageChange, onAction, currentUserId }: UsersTableProps) {
+export function UsersTable({ users, pager, onPageChange, onAction, currentUserId, mailUnavailable, mailNoticeId }: UsersTableProps) {
   const { data: providers } = useAuthProviders();
   const providerLabels = useMemo(() => new Map((providers ?? []).map((p) => [p.name, p.buttonLabel])), [providers]);
 
@@ -356,8 +370,17 @@ export function UsersTable({ users, pager, onPageChange, onAction, currentUserId
                   <td className="px-2 py-3 text-right">
                     <div className="inline-flex items-start justify-end gap-1">
                       {/* INVITED rows surface "Resend invite" directly (outside the menu) as a primary action. */}
-                      {user.status === UserStatusEnum.INVITED && <ResendInviteButton user={user} />}
-                      <RowActionMenu user={user} isSelf={user._id === currentUserId} providerLabels={providerLabels} onAction={onAction} />
+                      {user.status === UserStatusEnum.INVITED && (
+                        <ResendInviteButton user={user} mailUnavailable={mailUnavailable} mailNoticeId={mailNoticeId} />
+                      )}
+                      <RowActionMenu
+                        user={user}
+                        isSelf={user._id === currentUserId}
+                        providerLabels={providerLabels}
+                        onAction={onAction}
+                        mailUnavailable={mailUnavailable}
+                        mailNoticeId={mailNoticeId}
+                      />
                     </div>
                   </td>
                 )}
