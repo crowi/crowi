@@ -21,6 +21,8 @@ import { hasLinkedFederatedIdentity, removeIdentityAndJournal } from 'src/auth/a
 import type Crowi from 'src/crowi';
 import { isDisabledPasswordAuth } from 'src/models/config';
 import type { UserDocument, UserModel } from 'src/models/user';
+import { appendAdminActionAudit } from 'src/service/admin-action-audit';
+import { issueAdminPasswordResetLink } from 'src/service/password-reset-link';
 import { drainUserActivation } from 'src/services/auth-registration';
 import { createPager, MAX_PAGE_LIST } from 'src/util/admin-pager';
 import { isDuplicateKeyError } from 'src/util/map-duplicate-key-error';
@@ -79,6 +81,24 @@ const passwordAuthDisabledUnlinkBody = {
 const notLinkedBody = {
   error: { code: 'NOT_LINKED' as const, message: 'This user has no identity for that provider' as const },
 } as const;
+const mailNotConfiguredBody = {
+  error: { code: 'MAIL_NOT_CONFIGURED' as const, message: 'Mail is not configured. Set it up in the admin mail settings first.' as const },
+} as const;
+const clientUrlNotConfiguredBody = {
+  error: {
+    code: 'CLIENT_URL_NOT_CONFIGURED' as const,
+    message: 'CLIENT_URL is not set, so the mailed link could not be opened. Set it on the server first.' as const,
+  },
+} as const;
+const cannotResetSelfBody = {
+  error: { code: 'CANNOT_RESET_SELF' as const, message: 'Change your own password in your personal settings' as const },
+} as const;
+const mailDeliveryFailedBody = {
+  error: { code: 'MAIL_DELIVERY_FAILED' as const, message: 'The password reset mail could not be sent' as const },
+} as const;
+const notActiveResetConflictBody = {
+  error: { code: 'CONFLICT' as const, message: 'Only active users can be sent a password reset link' as const },
+} as const;
 
 type LegacyInvitedUserRow = {
   email: string;
@@ -86,9 +106,9 @@ type LegacyInvitedUserRow = {
   user: UserDocument | null;
 };
 
-const createUsersByInvitationAsync = (User: UserModel, emailList: string[], toSendEmail: boolean): Promise<LegacyInvitedUserRow[]> =>
+const createUsersByInvitationAsync = (User: UserModel, emailList: string[]): Promise<LegacyInvitedUserRow[]> =>
   new Promise((resolve, reject) => {
-    User.createUsersByInvitation(emailList, toSendEmail, (err: Error | null, list: LegacyInvitedUserRow[]) => {
+    User.createUsersByInvitation(emailList, (err: Error | null, list: LegacyInvitedUserRow[]) => {
       if (err) return reject(err);
       resolve(list);
     });
@@ -123,6 +143,22 @@ export const registerAdminUsersRoutes = <E extends OpenAPIHono<CrowiHonoBindings
 
   app.use('/admin/users/*', createJwtAdminRequired(crowi));
   app.use('/admin/users', createJwtAdminRequired(crowi));
+
+  /**
+   * Sign the user out, remove their password and mail them a reset link. `inactive` changed nothing;
+   * `mail-failed` leaves the user without a password or a link. The sender's error goes to the debug log only.
+   */
+  const sendAdminResetLink = async (userId: UserDocument['_id']) => {
+    const issued = await issueAdminPasswordResetLink(crowi, userId);
+    if (!issued) return { kind: 'inactive' as const };
+    try {
+      await crowi.getMailer().sendAdminPasswordResetLink(issued.user.email, issued.user.lang, issued.url);
+    } catch (err) {
+      debug('failed to send the admin password-reset mail: %O', err);
+      return { kind: 'mail-failed' as const };
+    }
+    return { kind: 'mailed' as const, user: issued.user };
+  };
 
   return app
     .openapi(adminUsersRoutes.listUsersRoute, async (c) => {
@@ -229,8 +265,9 @@ export const registerAdminUsersRoutes = <E extends OpenAPIHono<CrowiHonoBindings
           400,
         );
       }
+      if (!crowi.getMailer().isConfigured()) return c.json(mailNotConfiguredBody, 409);
       try {
-        const rows = await createUsersByInvitationAsync(User, emailList, body.sendEmail ?? false);
+        const rows = await createUsersByInvitationAsync(User, emailList);
         const results = await toInvitedUserResults(User, rows);
         return c.json({ results }, 200);
       } catch (err) {
@@ -316,8 +353,19 @@ export const registerAdminUsersRoutes = <E extends OpenAPIHono<CrowiHonoBindings
       try {
         const exists = (await User.findById(id)) as UserDocument | null;
         if (!exists) return c.json(userNotFoundBody, 404);
-        const { user, newPassword } = await User.resetPasswordByRandomString(exists._id);
-        return c.json({ user: toUserPublic(user), newPassword }, 200);
+        // The reset removes the password first: a sole admin whose mail never arrives could not sign in again.
+        if (String(c.get('user')._id) === String(exists._id)) return c.json(cannotResetSelfBody, 409);
+        if (!crowi.getMailer().isConfigured()) return c.json(mailNotConfiguredBody, 409);
+        if (!crowi.getBaseUrl()) return c.json(clientUrlNotConfiguredBody, 409);
+        if (exists.status !== User.STATUS_ACTIVE) return c.json(notActiveResetConflictBody, 409);
+
+        // Recorded before the user is touched: a reset that cannot be recorded does not happen.
+        await appendAdminActionAudit(crowi, { actorId: c.get('user')._id, kind: 'user.password-reset', target: { userId: exists._id } });
+
+        const outcome = await sendAdminResetLink(exists._id);
+        if (outcome.kind === 'inactive') return c.json(notActiveResetConflictBody, 409);
+        if (outcome.kind === 'mail-failed') return c.json(mailDeliveryFailedBody, 502);
+        return c.json({ user: toUserPublic(outcome.user) }, 200);
       } catch (err) {
         debug('resetPassword error: %s', (err as Error).message);
         return c.json(INTERNAL_ERROR_BODY, 500);
@@ -329,6 +377,7 @@ export const registerAdminUsersRoutes = <E extends OpenAPIHono<CrowiHonoBindings
       try {
         const user = (await User.findById(id)) as UserDocument | null;
         if (!user) return c.json(userNotFoundBody, 404);
+        if (!crowi.getMailer().isConfigured()) return c.json(mailNotConfiguredBody, 409);
         // A resend only makes sense for a user who has a pending invite —
         // i.e. one still in STATUS_INVITED (never accepted). Anyone who has
         // accepted (or was never invited) has no invite to re-send.
@@ -368,6 +417,11 @@ export const registerAdminUsersRoutes = <E extends OpenAPIHono<CrowiHonoBindings
 
         if (duplicate && !user.equals(duplicate)) return c.json(emailConflictBody, 409);
 
+        // Whoever can move the address can receive the reset link, so the change itself is recorded.
+        if (body.email !== user.email) {
+          await appendAdminActionAudit(crowi, { actorId: c.get('user')._id, kind: 'user.email-change', target: { userId: user._id } });
+        }
+
         const updated = (await user.updateEmail(body.email)) as UserDocument;
         return c.json({ user: toUserPublic(updated) }, 200);
       } catch (err) {
@@ -401,30 +455,31 @@ export const registerAdminUsersRoutes = <E extends OpenAPIHono<CrowiHonoBindings
         const identity = await crowi.model('UserIdentity').findOne({ userId: user._id, provider });
         if (!identity) return c.json(notLinkedBody, 404);
 
-        // Unlike the self-service guard (which refuses when there is no
-        // password), the admin path issues one — the point of an admin
-        // unlink is to recover a compromised provider account even when
-        // the target never set a password. An existing password is left
-        // untouched: unlinking is not itself a reason to invalidate a
-        // password the user already knows. `issuePasswordIfUnset` folds the
-        // "no password yet" check into the write itself (a `findOneAndUpdate`
-        // filter, not a separate read), so two concurrent unlinks of the
-        // same passwordless user can't both issue a different password and
-        // leave one response holding a value that was never actually stored.
-        const { user: responseUser, newPassword, passwordIssued } = await User.issuePasswordIfUnset(user._id);
+        // Unlike the self-service unlink (which refuses a user with no password), the admin path goes through
+        // and mails them a reset link: it exists to recover a compromised provider account. The password hash
+        // is not part of the default projection, hence `populateSecrets()`.
+        const needsReset = !(await user.populateSecrets()).isPasswordSet() && user.status === User.STATUS_ACTIVE;
+        if (needsReset && !crowi.getMailer().isConfigured()) return c.json(mailNotConfiguredBody, 409);
+        if (needsReset && !crowi.getBaseUrl()) return c.json(clientUrlNotConfiguredBody, 409);
+
+        await appendAdminActionAudit(crowi, {
+          actorId: operatingUser._id,
+          kind: 'user.identity-unlink',
+          target: { userId: user._id, provider },
+          ...(needsReset ? { detail: 'password-reset' } : {}),
+        });
 
         // Same removal steps as the self-service unlink (shared helper), so
         // the f4143f14 journal-row fix protects this path too.
         await removeIdentityAndJournal(crowi, user, provider);
 
-        return c.json(
-          {
-            user: toUserPublic(responseUser),
-            passwordIssued,
-            ...(newPassword !== undefined ? { newPassword } : {}),
-          },
-          200,
-        );
+        // After the removal: signing the user out also cuts a session opened through the removed identity,
+        // which could otherwise set a password without knowing an old one.
+        const outcome = needsReset ? await sendAdminResetLink(user._id) : null;
+        const passwordSetup = outcome === null || outcome.kind === 'inactive' ? null : outcome.kind;
+        const current = outcome?.kind === 'mailed' ? outcome.user : user;
+
+        return c.json({ user: toUserPublic(current), passwordSetup }, 200);
       } catch (err) {
         debug('unlinkUserIdentity error: %s', (err as Error).message);
         return c.json(INTERNAL_ERROR_BODY, 500);

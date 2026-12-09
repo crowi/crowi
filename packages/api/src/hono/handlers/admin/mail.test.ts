@@ -61,7 +61,17 @@ describe('Routes /api/admin/mail (Hono)', () => {
       expect(res.status).toBe(200);
       // The default-on @crowi/plugin-mail-smtp registers the 'smtp' driver,
       // selected by the default mail.driver. No crowi.config.json in tests.
-      expect(res.body).toEqual({ from: 'noreply@example.com', activeDriver: 'smtp', activePlugin: '@crowi/plugin-mail-smtp' });
+      // `ready` is false: the SMTP sender's required `host` is not set.
+      expect(res.body).toEqual({ from: 'noreply@example.com', activeDriver: 'smtp', activePlugin: '@crowi/plugin-mail-smtp', ready: false });
+    });
+
+    it('GET /admin/mail returns ready', async () => {
+      const isConfigured = jest.spyOn(crowi.getMailer(), 'isConfigured').mockReturnValue(true);
+
+      const res = await request(app).get('/api/admin/mail').set(authHeaders(adminToken));
+
+      expect(res.body.ready).toBe(true);
+      expect(isConfigured).toHaveBeenCalled();
     });
 
     it('returns an empty from when unset', async () => {

@@ -63,6 +63,7 @@ export const registerAdminMailRoutes = <E extends OpenAPIHono<CrowiHonoBindings>
           from: coerceString(ns[KEY_FROM]),
           activeDriver: active.driver,
           activePlugin: active.plugin,
+          ready: crowi.getMailer().isConfigured(),
         },
         200,
       );

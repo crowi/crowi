@@ -12,7 +12,6 @@ export class AdminUsersPage {
     const emailsField = this.page.getByRole('dialog').getByLabel(/^(Email addresses|メールアドレス)$/);
     await expect(emailsField).toBeVisible();
     await emailsField.fill(emails.join('\n'));
-    await this.page.locator('input[type="checkbox"]').check();
 
     await Promise.all([
       this.page.waitForResponse((response) => response.url().endsWith('/api/admin/users/invite') && response.request().method() === 'POST' && response.ok()),

@@ -180,9 +180,7 @@ export interface UserModel extends PaginateModel<UserDocument> {
   isRegisterableUsername(username, callback: (registerable: boolean) => void): void;
   isRegisterable(email, username, callback: (registerable: boolean, detail: { email?: boolean; username?: boolean }) => void): void;
   removeCompletelyById(id, callback: (err: Error | null, userData: 1 | null) => void): any;
-  resetPasswordByRandomString(id: Types.ObjectId): Promise<{ user: UserDocument; newPassword: string }>;
-  issuePasswordIfUnset(id: Types.ObjectId): Promise<{ user: UserDocument; newPassword: string | undefined; passwordIssued: boolean }>;
-  createUsersByInvitation(emailList, toSendEmail, callback): any;
+  createUsersByInvitation(emailList, callback): any;
   sendInvitationMail(user: UserDocument): Promise<void>;
   createUserByEmailAndPassword(name, username, email, password, lang, callback): any;
   createUserPictureFilePath(user: UserDocument, ext: string): string;
@@ -896,89 +894,6 @@ export default (crowi: Crowi) => {
       .catch((err) => callback(err as Error, null));
   };
 
-  userSchema.statics.resetPasswordByRandomString = async function (id) {
-    const userData = await User.findById(id);
-    if (!userData) {
-      throw new Error('User not found');
-    }
-
-    // An admin reset is most often performed *because* the account is
-    // believed compromised, so it has to revoke as much as a self-service
-    // reset does — otherwise the one action taken in response to a takeover
-    // is the one that leaves the attacker's session alive:
-    //
-    //  - `authVersion` strands every web-session token minted earlier.
-    //  - `passwordResetGeneration` kills any reset link still in flight,
-    //    which would otherwise let a stale mail link (possibly sitting in a
-    //    mailbox the attacker controls) undo the reset.
-    //
-    // Personal access tokens and OAuth grants deliberately survive here, the
-    // same way they do for the self-service paths; they are separate
-    // credentials revoked through their own records.
-    //
-    // A pending email-change confirmation link is covered too, via the same
-    // `authVersion` bump: `handlers/email-change.ts` binds that token to the
-    // version at issue time, so a change requested by a now-evicted session
-    // can no longer be confirmed afterwards. That mattered more than the rest
-    // — without it an attacker could take the recovery address immediately
-    // after this reset and undo the recovery itself.
-    //
-    // Hashing goes through the model's `setPassword` on the in-memory doc;
-    // only the resulting hash reaches the update, so the write and both
-    // counter bumps land in ONE atomic operation and no second write can
-    // roll a concurrently-bumped counter back.
-    const newPassword = generateRandomTempPassword();
-    userData.setPassword(newPassword);
-    const user = await User.findOneAndUpdate(
-      { _id: userData._id },
-      { $set: { password: userData.password }, $inc: { authVersion: 1, passwordResetGeneration: 1 } },
-      { returnDocument: 'after' },
-    );
-    if (!user) {
-      // Raced with a delete between the lookup above and this update.
-      throw new Error('User not found');
-    }
-
-    return { user, newPassword };
-  };
-
-  /**
-   * Issue a password for `id` ONLY if one is not already set, atomically.
-   *
-   * The admin federated-identity unlink route issues a password for a
-   * password-less, provider-only account so it keeps a way to sign in after
-   * the identity is removed (unlike the self-service unlink, which refuses
-   * outright when there is no password instead of issuing one). A separate
-   * `isPasswordSet()` read followed by a plain reset would let two
-   * concurrent unlinks of the same account both observe "no password", both
-   * write a DIFFERENT random password, and leave the loser's response
-   * carrying a plaintext password that no longer matches what got stored
-   * last. Folding "password not yet set" into the update's own filter — the
-   * same `findOneAndUpdate`-as-CAS shape `OAuthAuthorizationCode.consume`
-   * uses — makes the check-and-write one operation, so only one of the two
-   * racing calls can ever be the one that issues a password.
-   */
-  userSchema.statics.issuePasswordIfUnset = async function (id) {
-    const newPassword = generateRandomTempPassword();
-    const passwordHash = generatePasswordHash(newPassword);
-    const updated = await User.findOneAndUpdate(
-      { _id: id, $or: [{ password: { $exists: false } }, { password: null }, { password: '' }] },
-      { $set: { password: passwordHash }, $inc: { authVersion: 1, passwordResetGeneration: 1 } },
-      { returnDocument: 'after' },
-    );
-    if (updated) {
-      return { user: updated, newPassword, passwordIssued: true };
-    }
-
-    // Either a password was already set, or another call won the race just
-    // now — either way this call must not report a password it never wrote.
-    const current = await User.findById(id);
-    if (!current) {
-      throw new Error('User not found');
-    }
-    return { user: current, newPassword: undefined, passwordIssued: false };
-  };
-
   /**
    * Issue a fresh invite token and send the invitation email for `user`.
    *
@@ -1016,7 +931,7 @@ export default (crowi: Crowi) => {
     });
   };
 
-  userSchema.statics.createUsersByInvitation = function (emailList, toSendEmail, callback) {
+  userSchema.statics.createUsersByInvitation = function (emailList, callback) {
     const createdUserList: {
       email: string;
       password: string | null;
@@ -1073,31 +988,29 @@ export default (crowi: Crowi) => {
           });
       }),
     ).then(() => {
-      if (toSendEmail) {
-        // Fire-and-forget: `callback` below fires right after the sends are
-        // started, not after they finish — the invite API has never waited
-        // on SMTP. `trackSideEffect` lets the test harness's
-        // `drainSideEffects()` still settle it before teardown instead of
-        // leaking into the next test.
-        crowi.trackSideEffect(
-          Promise.all(
-            createdUserList.map((item) => {
-              // Skip rows that already existed or failed to save.
-              if (!item.user) {
-                return undefined;
-              }
+      // Fire-and-forget: `callback` below fires right after the sends are
+      // started, not after they finish — the invite API has never waited
+      // on SMTP. `trackSideEffect` lets the test harness's
+      // `drainSideEffects()` still settle it before teardown instead of
+      // leaking into the next test.
+      crowi.trackSideEffect(
+        Promise.all(
+          createdUserList.map((item) => {
+            // Skip rows that already existed or failed to save.
+            if (!item.user) {
+              return undefined;
+            }
 
-              // Token issuance + invite-link assembly + send is shared with
-              // the admin "resend invite" action via `sendInvitationMail`.
-              // A send failure must not abort the batch — log and continue
-              // so the remaining invitations still go out.
-              return User.sendInvitationMail(item.user)
-                .then(() => debug('completed to send invitation to', item.email))
-                .catch((err) => debug('failed to send invitation email: ', err));
-            }),
-          ).then(() => debug('Sending invitation email completed.')),
-        );
-      }
+            // Token issuance + invite-link assembly + send is shared with
+            // the admin "resend invite" action via `sendInvitationMail`.
+            // A send failure must not abort the batch — log and continue
+            // so the remaining invitations still go out.
+            return User.sendInvitationMail(item.user)
+              .then(() => debug('completed to send invitation to', item.email))
+              .catch((err) => debug('failed to send invitation email: ', err));
+          }),
+        ).then(() => debug('Sending invitation email completed.')),
+      );
 
       // Log only email/outcome, never the plaintext `password` field the
       // caller (admin invite UI) still gets back in `createdUserList` itself.

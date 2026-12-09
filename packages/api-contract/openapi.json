@@ -7169,10 +7169,6 @@
               "format": "email"
             },
             "minItems": 1
-          },
-          "sendEmail": {
-            "type": "boolean",
-            "default": false
           }
         },
         "required": [
@@ -7381,14 +7377,10 @@
               "email",
               "createdAt"
             ]
-          },
-          "newPassword": {
-            "type": "string"
           }
         },
         "required": [
-          "user",
-          "newPassword"
+          "user"
         ]
       },
       "UpdateAdminUserEmailRequest": {
@@ -7569,12 +7561,16 @@
           },
           "activePlugin": {
             "type": "string"
+          },
+          "ready": {
+            "type": "boolean"
           }
         },
         "required": [
           "from",
           "activeDriver",
-          "activePlugin"
+          "activePlugin",
+          "ready"
         ]
       },
       "UpdateMailSettingsRequest": {
@@ -9092,6 +9088,10 @@
               "external-key.unset",
               "root-policy.replace",
               "recovery.repair",
+              "user.password-reset",
+              "user.identity-unlink",
+              "user.email-change",
+              "page-creation.cancel",
               "link-claim.add",
               "link-claim.remove",
               "link-share.regenerate"
@@ -117324,12 +117324,16 @@
                     },
                     "activePlugin": {
                       "type": "string"
+                    },
+                    "ready": {
+                      "type": "boolean"
                     }
                   },
                   "required": [
                     "from",
                     "activeDriver",
-                    "activePlugin"
+                    "activePlugin",
+                    "ready"
                   ]
                 }
               }
@@ -119117,7 +119121,7 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Invite a batch of users by email; returns per-email status",
+        "summary": "Invite a batch of users by email and mail each an invitation; returns per-email status",
         "requestBody": {
           "content": {
             "application/json": {
@@ -119131,10 +119135,6 @@
                       "format": "email"
                     },
                     "minItems": 1
-                  },
-                  "sendEmail": {
-                    "type": "boolean",
-                    "default": false
                   }
                 },
                 "required": [
@@ -119344,6 +119344,39 @@
                           ]
                         },
                         "redirectTo": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Mail is not configured; nobody was created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "MAIL_NOT_CONFIGURED"
+                          ]
+                        },
+                        "message": {
                           "type": "string"
                         }
                       },
@@ -121188,7 +121221,8 @@
             "bearerAuth": []
           }
         ],
-        "summary": "Reset a user's password to a random value (returns plaintext)",
+        "summary": "Mail a user a password-reset link, sign them out and disable their password",
+        "description": "The link goes only to the user's own address. The user is signed out of every web session, their current password stops working and earlier reset links stop working.",
         "parameters": [
           {
             "schema": {
@@ -121201,7 +121235,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Updated user + new plaintext password",
+            "description": "The reset link was mailed",
             "content": {
               "application/json": {
                 "schema": {
@@ -121259,14 +121293,10 @@
                         "email",
                         "createdAt"
                       ]
-                    },
-                    "newPassword": {
-                      "type": "string"
                     }
                   },
                   "required": [
-                    "user",
-                    "newPassword"
+                    "user"
                   ]
                 }
               }
@@ -121440,6 +121470,121 @@
               }
             }
           },
+          "409": {
+            "description": "Refused: the target is the operating admin themself (CANNOT_RESET_SELF), mail is not configured (MAIL_NOT_CONFIGURED), CLIENT_URL is not set (CLIENT_URL_NOT_CONFIGURED), or the user is not active (CONFLICT)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "enum": [
+                                "CANNOT_RESET_SELF"
+                              ]
+                            },
+                            "message": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "error"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "enum": [
+                                "MAIL_NOT_CONFIGURED"
+                              ]
+                            },
+                            "message": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "error"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "enum": [
+                                "CLIENT_URL_NOT_CONFIGURED"
+                              ]
+                            },
+                            "message": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "error"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "enum": [
+                                "CONFLICT"
+                              ]
+                            },
+                            "message": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "error"
+                      ]
+                    }
+                  ]
+                }
+              }
+            }
+          },
           "500": {
             "description": "Internal server error",
             "content": {
@@ -121461,6 +121606,39 @@
                           "enum": [
                             "Internal server error"
                           ]
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The mail with the reset link could not be sent",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "MAIL_DELIVERY_FAILED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
                         }
                       },
                       "required": [
@@ -121738,33 +121916,63 @@
             }
           },
           "409": {
-            "description": "User is not in the INVITED status, so there is no pending invite to resend",
+            "description": "The user is not in the INVITED status (CONFLICT), or mail is not configured (MAIL_NOT_CONFIGURED)",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
+                  "anyOf": [
+                    {
                       "type": "object",
                       "properties": {
-                        "code": {
-                          "type": "string",
-                          "enum": [
-                            "CONFLICT"
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "enum": [
+                                "CONFLICT"
+                              ]
+                            },
+                            "message": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
                           ]
-                        },
-                        "message": {
-                          "type": "string"
                         }
                       },
                       "required": [
-                        "code",
-                        "message"
+                        "error"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "enum": [
+                                "MAIL_NOT_CONFIGURED"
+                              ]
+                            },
+                            "message": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "error"
                       ]
                     }
-                  },
-                  "required": [
-                    "error"
                   ]
                 }
               }
@@ -122218,7 +122426,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Identity removed; passwordIssued/newPassword report whether a password was generated",
+            "description": "Identity removed; passwordSetup reports whether a password-reset link was mailed to a user who had no password",
             "content": {
               "application/json": {
                 "schema": {
@@ -122277,16 +122485,21 @@
                         "createdAt"
                       ]
                     },
-                    "passwordIssued": {
-                      "type": "boolean"
-                    },
-                    "newPassword": {
-                      "type": "string"
+                    "passwordSetup": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "enum": [
+                        "mailed",
+                        "mail-failed",
+                        null
+                      ]
                     }
                   },
                   "required": [
                     "user",
-                    "passwordIssued"
+                    "passwordSetup"
                   ]
                 }
               }
@@ -122462,34 +122675,90 @@
             }
           },
           "409": {
-            "description": "Refused: the target is the operating admin themself, or password auth is disabled instance-wide",
+            "description": "Refused: the target is the operating admin themself, password auth is disabled instance-wide, or the target has no password and mail is not configured or CLIENT_URL is not set",
             "content": {
               "application/json": {
                 "schema": {
-                  "type": "object",
-                  "properties": {
-                    "error": {
+                  "anyOf": [
+                    {
                       "type": "object",
                       "properties": {
-                        "code": {
-                          "type": "string",
-                          "enum": [
-                            "CANNOT_UNLINK_SELF",
-                            "PASSWORD_AUTH_DISABLED"
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "enum": [
+                                "CANNOT_UNLINK_SELF",
+                                "PASSWORD_AUTH_DISABLED"
+                              ]
+                            },
+                            "message": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
                           ]
-                        },
-                        "message": {
-                          "type": "string"
                         }
                       },
                       "required": [
-                        "code",
-                        "message"
+                        "error"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "enum": [
+                                "MAIL_NOT_CONFIGURED"
+                              ]
+                            },
+                            "message": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "error"
+                      ]
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "enum": [
+                                "CLIENT_URL_NOT_CONFIGURED"
+                              ]
+                            },
+                            "message": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "error"
                       ]
                     }
-                  },
-                  "required": [
-                    "error"
                   ]
                 }
               }
@@ -133978,6 +134247,10 @@
                               "external-key.unset",
                               "root-policy.replace",
                               "recovery.repair",
+                              "user.password-reset",
+                              "user.identity-unlink",
+                              "user.email-change",
+                              "page-creation.cancel",
                               "link-claim.add",
                               "link-claim.remove",
                               "link-share.regenerate"
