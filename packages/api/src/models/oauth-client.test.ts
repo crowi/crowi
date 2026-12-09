@@ -168,4 +168,22 @@ describe('OAuthClient', () => {
     expect((await OAuthClient.approveCimdClient(CIMD, admin)).ok).toBe(true);
     expect(await stored()).toMatchObject({ approvedName: 'ChatGPT 2', approvedRedirectUris: ['https://chatgpt.com/cb2'] });
   });
+
+  it('lists well-formed client rows for the inventory', async () => {
+    const at = (minute: number) => new Date(Date.UTC(2026, 0, 1, 0, minute));
+    const row = (clientId: string, source: unknown, status: unknown, createdAt: Date) => ({ clientId, name: clientId, source, status, createdAt });
+    await OAuthClient.collection.insertMany([
+      row('https://old.example.com/c', 'cimd', 'active', at(1)),
+      row('https://new.example.com/c', 'cimd', 'pending', at(3)),
+      row('https://gone.example.com/c', 'cimd', 'revoked', at(2)),
+      row('seed-old', 'seeded', 'active', at(0)),
+      row('seed-new', 'seeded', 'active', at(4)),
+      row('https://archived.example.com/c', 'cimd', 'archived', at(5)),
+      row('no-source', undefined, 'active', at(6)),
+    ]);
+
+    const ids = async (limit: number) => (await OAuthClient.listForInventory(limit)).map((doc) => doc.clientId);
+    expect(await ids(10)).toEqual(['seed-new', 'seed-old', 'https://new.example.com/c', 'https://gone.example.com/c', 'https://old.example.com/c']);
+    expect(await ids(3)).toEqual(['seed-new', 'seed-old', 'https://new.example.com/c']);
+  });
 });

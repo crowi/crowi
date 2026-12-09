@@ -78,24 +78,29 @@ export async function touchExternalOAuthClient(crowi: Crowi, client: OAuthClient
   }
 }
 
+export type OAuthClientSummary = Pick<OAuthClientResolution, 'displayName' | 'metadataHost' | 'source' | 'status'>;
+
 /**
- * Display names for a set of client ids. Never throws: a failed lookup must not
- * stop a session list or revocation, and callers fall back to the raw id.
+ * What a session list shows about a set of client ids. An id without a usable
+ * record is absent. Never throws: a failed lookup must not stop a session list
+ * or revocation, and is `null` so it is not mistaken for missing records.
  */
-export async function resolveOAuthClientNames(crowi: Crowi, clientIds: readonly string[]): Promise<Map<string, string>> {
+export async function resolveOAuthClientSummaries(crowi: Crowi, clientIds: readonly string[]): Promise<Map<string, OAuthClientSummary> | null> {
   try {
     const docs = await crowi
       .model('OAuthClient')
       .find({ clientId: { $in: [...clientIds] } })
       .exec();
-    const names = new Map<string, string>();
+    const summaries = new Map<string, OAuthClientSummary>();
     for (const doc of docs) {
       const client = toOAuthClientResolution(doc);
-      if (client) names.set(client.clientId, client.displayName);
+      if (!client) continue;
+      const { clientId, displayName, metadataHost, source, status } = client;
+      summaries.set(clientId, { displayName, metadataHost, source, status });
     }
-    return names;
+    return summaries;
   } catch {
-    debug('client name lookup failed');
-    return new Map();
+    debug('client summary lookup failed');
+    return null;
   }
 }

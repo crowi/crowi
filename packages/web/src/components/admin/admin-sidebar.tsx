@@ -6,6 +6,7 @@ import { usePathname, useSearchParams } from 'next/navigation';
 import {
   BookText,
   Bell,
+  Bot,
   Cloud,
   Database,
   HardDrive,
@@ -122,6 +123,12 @@ const STATIC_GROUPS: AdminNavGroup[] = [
         label: () => m['admin.nav_auth'](),
         icon: KeyRound,
         description: () => m['admin.nav_auth_summary'](),
+      },
+      {
+        href: '/admin/ai-integrations',
+        label: () => m['admin.nav_ai_integrations'](),
+        icon: Bot,
+        description: () => m['admin.nav_ai_integrations_summary'](),
       },
       {
         href: '/admin/plugins',

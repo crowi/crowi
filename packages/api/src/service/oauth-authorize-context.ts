@@ -18,7 +18,7 @@ const WRITE = 'pages:write';
 const CHOICE_SCOPES: Record<ScopeChoice, readonly string[]> = { read: [READ], read_write: [READ, WRITE] };
 
 const splitScopes = (scope: string): string[] => scope.split(/\s+/).filter((s) => s.length > 0);
-const isSameSet = (a: readonly string[], b: readonly string[]): boolean => {
+export const isSameSet = (a: readonly string[], b: readonly string[]): boolean => {
   const set = new Set(a);
   return set.size === new Set(b).size && b.every((s) => set.has(s));
 };

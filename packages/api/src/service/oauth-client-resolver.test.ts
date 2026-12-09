@@ -1,13 +1,14 @@
 import { crowi } from 'src/test/setup';
 
 import type { ExternalOAuthPolicy } from './external-oauth-policy';
+import * as resolverModule from './oauth-client-resolver';
 import {
   admitOAuthClient,
   type OAuthClientPath,
   type OAuthClientResolution,
   type OAuthClientStatus,
   resolveOAuthClient,
-  resolveOAuthClientNames,
+  resolveOAuthClientSummaries,
 } from './oauth-client-resolver';
 
 const PATHS: readonly OAuthClientPath[] = ['authorize', 'exchange', 'refresh', 'mcp', 'device'];
@@ -132,22 +133,27 @@ describe('oauth client resolver', () => {
     await expect(resolveOAuthClient(crowi, CIMD)).rejects.toThrow('db down');
   });
 
-  it('resolveOAuthClientNames uses approved names and never throws', async () => {
+  it('resolveOAuthClientSummaries uses the shared record conversion and returns null on failure', async () => {
+    const trusted = 'https://a.example.com/trusted';
+    const ported = 'https://chatgpt.com:8443/oauth/client.json';
     await insert('crowi-cli', { source: 'seeded', firstParty: true });
-    await insert(CIMD, { approvedName: 'ChatGPT' });
-    await insert('https://a.example.com/trusted', { trusted: true, approvedName: 'Impostor' });
-    const ids = ['crowi-cli', CIMD, 'https://a.example.com/trusted', 'missing'];
+    await insert(CIMD, { approvedName: 'ChatGPT', status: 'revoked' });
+    await insert('legacy-row', { source: undefined });
+    await insert(trusted, { trusted: true, approvedName: 'Impostor' });
+    await insert(ported, { approvedName: 'Ported' });
+    const ids = ['crowi-cli', CIMD, 'legacy-row', trusted, ported, 'missing'];
 
-    expect(await resolveOAuthClientNames(crowi, ids)).toEqual(
+    expect(await resolveOAuthClientSummaries(crowi, ids)).toEqual(
       new Map([
-        ['crowi-cli', 'name of crowi-cli'],
-        [CIMD, 'ChatGPT'],
+        ['crowi-cli', { displayName: 'name of crowi-cli', metadataHost: null, source: 'seeded', status: 'active' }],
+        [CIMD, { displayName: 'ChatGPT', metadataHost: 'chatgpt.com', source: 'cimd', status: 'revoked' }],
       ]),
     );
 
     jest.spyOn(Client(), 'find').mockImplementation(() => {
       throw new Error('db down');
     });
-    expect(await resolveOAuthClientNames(crowi, ids)).toEqual(new Map());
+    expect(await resolveOAuthClientSummaries(crowi, ids)).toBeNull();
+    expect(resolverModule).not.toHaveProperty('resolveOAuthClientNames');
   });
 });

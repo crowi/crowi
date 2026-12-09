@@ -44,6 +44,20 @@ const pkce = () => {
   return { verifier, challenge };
 };
 
+const SESSION_KEYS = [
+  'authorizedAt',
+  'clientHost',
+  'clientId',
+  'clientName',
+  'clientStatus',
+  'expiresAt',
+  'external',
+  'id',
+  'lastRefreshedAt',
+  'resource',
+  'scopes',
+];
+
 /** A 2-party rendezvous: `arrive()` resolves for BOTH callers only once BOTH have called it. */
 const twoPartyBarrier = () => {
   let releaseFirst: (() => void) | undefined;
@@ -106,7 +120,7 @@ describe('Routes /api/me/oauth-sessions (Hono)', () => {
   /** A raw `OAuthRefreshToken` row for tests that seed rows outside the real grant flow (not this user's own chain). */
   const createRow = (
     tokenHash: string,
-    overrides: Partial<{ userId: UserDocument['_id']; clientId: string; expiresAt: Date; revokedAt: Date; familyId: string | null }> = {},
+    overrides: Partial<{ userId: UserDocument['_id']; clientId: string; expiresAt: Date; revokedAt: Date; familyId: string | null; resource: string }> = {},
   ) =>
     Refresh().create({
       tokenHash: Refresh().hashToken(tokenHash),
@@ -116,6 +130,7 @@ describe('Routes /api/me/oauth-sessions (Hono)', () => {
       expiresAt: overrides.expiresAt ?? new Date(Date.now() + 86_400_000),
       ...(overrides.revokedAt !== undefined ? { revokedAt: overrides.revokedAt } : {}),
       ...(overrides.familyId === null ? {} : { familyId: overrides.familyId ?? crypto.randomUUID() }),
+      ...(overrides.resource !== undefined ? { resource: overrides.resource } : {}),
     });
 
   const authorize = async (scope = 'pages:read pages:write') => {
@@ -208,6 +223,63 @@ describe('Routes /api/me/oauth-sessions (Hono)', () => {
       }
     });
 
+    it('returns the resource and client facts of each connection', async () => {
+      const resource = 'https://wiki.example.com/api/mcp';
+      await createRow('crowi_rt_bound', { resource });
+      await createRow('crowi_rt_unbound');
+
+      const res = await list();
+      expect(res.status).toBe(200);
+      const seededFacts = { clientId: 'crowi-cli', external: false, clientHost: null, clientStatus: 'active' };
+      expect(res.body.oauthSessions).toHaveLength(2);
+      expect(res.body.oauthSessions).toEqual(
+        expect.arrayContaining([expect.objectContaining({ ...seededFacts, resource }), expect.objectContaining({ ...seededFacts, resource: null })]),
+      );
+    });
+
+    it("keeps a revoked external client's connection listed and revocable", async () => {
+      const clientId = 'https://claude.ai/oauth/client.json';
+      await OAuthClient().create({ clientId, name: clientId, type: 'public', source: 'cimd', status: 'revoked', approvedName: 'Claude' });
+      try {
+        const external = await createRow('crowi_rt_revoked_client', { clientId });
+        await createRow('crowi_rt_missing_client', { clientId: 'not-a-registered-client' });
+
+        const res = await list();
+        expect(res.status).toBe(200);
+        expect(res.body.oauthSessions).toEqual(
+          expect.arrayContaining([
+            expect.objectContaining({ clientId, clientName: 'Claude', external: true, clientHost: 'claude.ai', clientStatus: 'revoked' }),
+            expect.objectContaining({
+              clientId: 'not-a-registered-client',
+              clientName: 'not-a-registered-client',
+              external: false,
+              clientHost: null,
+              clientStatus: 'unknown',
+            }),
+          ]),
+        );
+        for (const row of res.body.oauthSessions) expect(Object.keys(row).sort()).toEqual(SESSION_KEYS);
+
+        const spy = jest.spyOn(OAuthClient(), 'find').mockImplementation(() => {
+          throw new Error('injected client lookup failure');
+        });
+        try {
+          const degraded = await list();
+          expect(degraded.status).toBe(200);
+          for (const row of degraded.body.oauthSessions) expect(row).toMatchObject({ clientStatus: null, external: false, clientHost: null });
+        } finally {
+          spy.mockRestore();
+        }
+
+        const delRes = await del(external._id.toString());
+        expect(delRes.status).toBe(200);
+        expect(delRes.body).toMatchObject({ clientStatus: 'revoked', external: true });
+        expect(await crowi.model('OAuthTokenFamilyRevocation').isRevoked(external.familyId as string, user._id)).toBe(true);
+      } finally {
+        await OAuthClient().deleteMany({ clientId });
+      }
+    });
+
     it('falls back to the raw clientId when the client is unregistered (AC-2)', async () => {
       await createRow('crowi_rt_unregistered', { clientId: 'not-a-registered-client' });
 
@@ -244,12 +316,12 @@ describe('Routes /api/me/oauth-sessions (Hono)', () => {
       }
     });
 
-    it('the fetched row carries EXACTLY the 7 public metadata fields — no tokenHash / secrets (AC-3)', async () => {
+    it('the fetched row carries EXACTLY the 11 public metadata fields — no tokenHash / secrets (AC-3)', async () => {
       await getInitialPair();
       const res = await list();
       expect(res.status).toBe(200);
       const row = res.body.oauthSessions[0];
-      expect(Object.keys(row).sort()).toEqual(['authorizedAt', 'clientId', 'clientName', 'expiresAt', 'id', 'lastRefreshedAt', 'scopes'].sort());
+      expect(Object.keys(row).sort()).toEqual(SESSION_KEYS);
       expect(row).not.toHaveProperty('tokenHash');
       expect(row).not.toHaveProperty('token');
       expect(row).not.toHaveProperty('sessionId');
@@ -265,7 +337,7 @@ describe('Routes /api/me/oauth-sessions (Hono)', () => {
       const delRes = await del(id);
       expect(delRes.status).toBe(200);
       expect(delRes.body.id).toBe(id);
-      expect(Object.keys(delRes.body).sort()).toEqual(['authorizedAt', 'clientId', 'clientName', 'expiresAt', 'id', 'lastRefreshedAt', 'scopes'].sort());
+      expect(Object.keys(delRes.body).sort()).toEqual(SESSION_KEYS);
 
       const refreshAttempt = await tokenRequest({ grant_type: 'refresh_token', refresh_token: pair.refresh_token, client_id: 'crowi-cli' });
       expect(refreshAttempt.status).toBe(400);
