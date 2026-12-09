@@ -2,8 +2,10 @@ import type { onChangePayload } from '@hocuspocus/server';
 import Debug from 'debug';
 import type * as Y from 'yjs';
 import type { Compactor } from '../compaction';
+import type { ContributorsTracker } from '../contributors';
 import type { DocEpochStore } from '../doc-epoch';
 import type { CollabPersistencePort } from '../models';
+import type { CollabContext } from '../types';
 
 const debug = Debug('crowi:collab:change');
 
@@ -17,10 +19,12 @@ export interface OnChangeDeps {
   persistence: Pick<CollabPersistencePort, 'appendJournal' | 'countJournal'>;
   compactor: Pick<Compactor, 'compactDocument'>;
   docEpochs: Pick<DocEpochStore, 'documentEpoch'>;
+  contributorsTracker: Pick<ContributorsTracker, 'record'>;
 }
 
 /**
- * Build the Hocuspocus `onChange` hook: the journal append of every update applied to a document.
+ * Build the Hocuspocus `onChange` hook: the journal append of every update applied to a document, and the record of
+ * who made it.
  *
  * Whatever reached this point was already applied — a client delta through the admission in `beforeSync`, or an
  * update from Redis or the server itself — so it is journalled as it is, never refused here. The row is stamped with
@@ -30,6 +34,11 @@ export interface OnChangeDeps {
  * The count trigger hands the compactor the same document and epoch, so a compaction never re-reads which
  * generation is current. Both the append and the trigger are asynchronous as before; a journal row is not a
  * durability acknowledgement for the client.
+ *
+ * A contributor is the authenticated user of a connection whose update was applied (a readonly connection's never is).
+ * Updates from Redis or the server itself record nobody: the replica the editor is on records its own. The record is
+ * taken before the first await, but the hook itself is not awaited by the engine, so a save may still drain first and
+ * leave the editor to the next one.
  */
 export function createOnChange(deps: OnChangeDeps) {
   const counters = new Map<string, number>();
@@ -41,6 +50,9 @@ export function createOnChange(deps: OnChangeDeps) {
     if (epoch === undefined) {
       console.warn(`[crowi:collab] onChange: document ${String(documentName)} has no recorded epoch — update not journalled`);
       return;
+    }
+    if ((data.transactionOrigin as { source?: unknown } | null | undefined)?.source === 'connection') {
+      deps.contributorsTracker.record(documentName, epoch, (data.context as CollabContext).userId);
     }
 
     await deps.persistence.appendJournal({ pageId: documentName, payload: new Uint8Array(update), createdAt: new Date(), collabLifecycleVersion: epoch });

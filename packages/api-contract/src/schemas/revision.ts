@@ -9,10 +9,10 @@ import { PageContentTypeSchema, PagerSchema, PageUserSchema, RevisionSchema } fr
  *     the `crowi:save` stateless message). In the legacy / v1.x
  *     single-author flow this is the same as `author`; in the
  *     collaborative flow it can differ from any single contributor.
- *   - `contributors` is the set of awareness-confirmed peers who had
- *     a live cursor on the page between the previous Save and this
- *     one. The list excludes `savedBy` itself (the save initiator is
- *     already surfaced separately) and is `undefined` for pre-RFC-0003
+ *   - `contributors` is the set of users whose edits the collab server
+ *     accepted between the previous Save and this one (best-effort).
+ *     The list excludes `savedBy` itself (the save initiator is already
+ *     surfaced separately) and is `undefined` for pre-RFC-0003
  *     revisions to keep wire-format back-compat.
  *
  * Both fields are optional + nullable so v1.x revisions can be served

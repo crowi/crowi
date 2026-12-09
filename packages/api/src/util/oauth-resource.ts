@@ -6,6 +6,9 @@ export const DEV_CLIENT_BASE_URL = 'http://localhost:4302';
 /** Path of the built-in MCP endpoint under the issuer origin. */
 export const MCP_RESOURCE_PATH = '/api/mcp';
 
+/** RFC 9728 well-known path of the protected resource metadata, at the origin root. */
+export const PROTECTED_RESOURCE_METADATA_PATH = '/.well-known/oauth-protected-resource';
+
 /** The only inputs issuer / resource are ever derived from: never the request `Host`. */
 export type ResourceSource = Pick<Crowi, 'getBaseUrl' | 'node_env'>;
 
@@ -67,6 +70,12 @@ export function buildMcpBinding(source: ResourceSource): McpBinding | null {
 
 export function buildMcpResource(source: ResourceSource): string | null {
   return buildMcpBinding(source)?.resource ?? null;
+}
+
+/** Where a client finds the resource metadata of the MCP URL; null when the MCP resource cannot be built. */
+export function buildProtectedResourceMetadataUrl(source: ResourceSource): string | null {
+  const resource = buildMcpResource(source);
+  return resource === null ? null : new URL(resource).origin + PROTECTED_RESOURCE_METADATA_PATH;
 }
 
 /** Apply table R of the spec: classify a raw `resource` request value. */

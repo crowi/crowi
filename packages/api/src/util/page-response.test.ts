@@ -346,8 +346,10 @@ describe('computeRevisionRenderArtifactsAsync — renderPending marker scan on t
   // feature-html-sanitizer-web bumps it to 2.0.0 (major): producers stamp
   // `data.g = 1` on every generated `html` node, which an older stored AST
   // lacks, so it recomputes per read.
-  it('RENDERER_PIPELINE_VERSION is 2.0.0 (generated html provenance mark, major bump)', () => {
-    expect(RENDERER_PIPELINE_VERSION).toBe('2.0.0');
+  // 2.0.1 (patch): PlantUML SVG became an `<img>` data URL, so a stored AST
+  // still holding inline SVG must recompute per read.
+  it('RENDERER_PIPELINE_VERSION is 2.0.1 (PlantUML SVG embedded as an image, patch bump)', () => {
+    expect(RENDERER_PIPELINE_VERSION).toBe('2.0.1');
   });
 
   it('recomputes a 1.3.0-stored AST on read so generated html carries data.g = 1, leaving the stored AST object untouched', async () => {
@@ -696,6 +698,24 @@ describe('pageToResponse — D-2 projection always emits 3 required relation fie
     expect(response.likerCount).toBe(0);
     expect(response.seenUsersCount).toBe(0);
     expect(response.isLiked).toBe(false);
+  });
+});
+
+describe('pageToResponse — the legacy ACL stays on the server', () => {
+  it('page responses carry no grantedUsers', () => {
+    const page = {
+      _id: new Types.ObjectId(),
+      path: '/acl',
+      grant: 2,
+      grantedUsers: [new Types.ObjectId()],
+      createdAt: new Date(),
+      likerCount: 0,
+      seenUsersCount: 0,
+      isLiked: false,
+    } as unknown as EnrichedPage;
+
+    expect('grantedUsers' in pageToResponse(page)).toBe(false);
+    expect('grantedUsers' in pageToListRowResponse(page)).toBe(false);
   });
 });
 

@@ -2,169 +2,214 @@
 
 import { Suspense, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { isExplicitPermissionScope } from '@crowi/api-contract';
+import { type AuthorizeContextRequest, isExplicitPermissionScope } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
+import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { ErrorAlert } from '@/components/ui/error-alert';
 import { apiClient } from '@/lib/api-client';
-import { clientDisplayName } from '@/lib/oauth-clients';
-import { useOAuthClientInfo } from '@/lib/use-oauth-client-info';
+import { OAUTH_AUTHORIZE_INIT, useOAuthAuthorizeContext } from '@/lib/use-oauth-authorize-context';
 import { ConsentCard } from './consent-card';
+import { ExternalConsentCard } from './external-consent-card';
 
 /**
- * RFC-0010 Phase 3 — OAuth consent screen.
- * RFC-0016 §4.4/§14 — trusted first-party clients (`crowi-ios`) skip it.
+ * RFC-0010 Phase 3 — OAuth consent screen (RFC-0022 §10.4).
  *
- * Reads the authorization request from the query string, looks up the
- * client's non-secret metadata (`GET /oauth/client-info`), and:
+ * Sends the authorization request in the query string to the server once
+ * (`POST /oauth/authorize/context`) and renders only what the server answers.
+ * Approving and cancelling name that stored context, never the query values, and
+ * the page only ever navigates to a server-built URL.
  *
- *  - **trusted client**: skips `ConsentCard` entirely — for the whole
- *    lifetime of the screen, including on failure — and auto-submits the
- *    same `POST /oauth/authorize` a manual approval would (showing an
- *    interim "signing in…" state). The server still does every real
- *    validation (client / redirect_uri / scope / PKCE), this only removes
- *    the click. If the auto-submit itself fails, a dedicated retry alert is
- *    shown instead of falling back to `ConsentCard` (AC4: a trusted client
- *    must never render it).
- *  - **everything else** (incl. `crowi-cli`): unchanged — `ConsentCard`
- *    renders and waits for the user to click Authorize/Cancel.
- *
- * The server returns the fully-formed callback URL (`redirectUri`) which we
- * navigate to. Denial goes through the server too (`POST /oauth/authorize/deny`):
- * it validates the redirect_uri against the client's registration and builds
- * the `error=access_denied` URL, so the page only ever navigates to a
- * server-verified URL and never to the raw query-string `redirect_uri`.
+ *  - **trusted first-party client** (`crowi-ios`, RFC-0016 §4.4): never renders a
+ *    consent card, including on failure; it approves automatically, and a
+ *    failure offers a retry that creates a new context first.
+ *  - **external client**: `ExternalConsentCard`, always a human decision.
+ *  - **everything else** (`crowi-cli`): `ConsentCard`.
  *
  * Lives under `(auth)`, so an unauthenticated user is redirected to login
  * first and returns here via `continue`.
  */
-function ConsentScreen() {
+function useAuthorizationRequest(): AuthorizeContextRequest | null {
   const params = useSearchParams();
   const clientId = params.get('client_id') ?? '';
   const redirectUri = params.get('redirect_uri') ?? '';
-  const scope = params.get('scope') ?? '';
+  const scope = params.get('scope');
   const codeChallenge = params.get('code_challenge') ?? '';
   const codeChallengeMethod = params.get('code_challenge_method') ?? 'S256';
-  const state = params.get('state') ?? undefined;
+  const state = params.get('state');
   // RFC 8707 `resource` is passed through verbatim; the server validates it. More than one value is never a valid request.
   const resources = params.getAll('resource');
-  const resource = resources.length === 1 ? resources[0] : undefined;
 
-  const scopes = scope.split(/\s+/).filter((s) => s.length > 0);
-  const requestValid =
-    clientId !== '' && redirectUri !== '' && scopes.length > 0 && codeChallenge !== '' && codeChallengeMethod === 'S256' && resources.length <= 1;
+  // Only the shape is checked here; whether the values are acceptable is the server's answer.
+  if (clientId === '' || redirectUri === '' || codeChallenge === '' || codeChallengeMethod !== 'S256' || resources.length > 1) return null;
+  return {
+    client_id: clientId,
+    redirect_uri: redirectUri,
+    code_challenge: codeChallenge,
+    code_challenge_method: 'S256',
+    ...(scope !== null ? { scope } : {}),
+    ...(state !== null ? { state } : {}),
+    ...(resources.length === 1 ? { resource: resources[0] } : {}),
+  };
+}
 
-  const clientInfoQuery = useOAuthClientInfo(requestValid ? clientId : '');
+/** A refused approval or denial: whether the context is gone, and what to say. */
+async function describeFailure(response: { status: number; json: () => Promise<unknown> }): Promise<{ expired: boolean; message: string }> {
+  if (response.status !== 400) return { expired: false, message: m['oauth.consent.error_failed']() };
+  const body = (await response.json()) as { error?: string };
+  return body.error === 'invalid_request'
+    ? { expired: true, message: m['oauth.consent.context_expired']() }
+    : { expired: false, message: m['oauth.consent.error_invalid_request']() };
+}
+
+function Centered({ children }: { children: React.ReactNode }) {
+  return <div className="flex justify-center py-8">{children}</div>;
+}
+
+function ErrorScreen({ message, onRetry }: { message: string; onRetry?: () => void }) {
+  return (
+    <Centered>
+      <div className="w-full max-w-md">
+        <ErrorAlert message={message} onRetry={onRetry} />
+      </div>
+    </Centered>
+  );
+}
+
+/** A terminal answer. No buttons: the server verified no callback to return to. */
+function NoticeScreen({ title, description }: { title: string; description: string }) {
+  return (
+    <Centered>
+      <Card className="w-full max-w-md">
+        <CardHeader>
+          <CardTitle>{title}</CardTitle>
+          <CardDescription>{description}</CardDescription>
+        </CardHeader>
+      </Card>
+    </Centered>
+  );
+}
+
+function ConsentScreen() {
+  const request = useAuthorizationRequest();
+  const query = useOAuthAuthorizeContext(request);
+  const context = query.data?.kind === 'ok' ? query.data.context : null;
   // Explicit permission scopes always need a human click, even for trusted clients.
-  const isTrusted = clientInfoQuery.data?.trusted === true && !scopes.some(isExplicitPermissionScope);
+  const isTrusted = context !== null && !context.client.external && context.client.trusted && !context.scopes.some(isExplicitPermissionScope);
 
   const [isApproving, setIsApproving] = useState(false);
-  const [error, setError] = useState<string | null>(requestValid ? null : m['oauth.consent.error_invalid_request']());
+  const [isDenying, setIsDenying] = useState(false);
+  const [isExpired, setIsExpired] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  const handleApprove = async () => {
-    if (!requestValid) return;
+  const submit = async (send: () => Promise<Response>) => {
+    setError(null);
+    try {
+      const response = await send();
+      if (response.status === 200) {
+        const body = (await response.json()) as { redirectUri: string };
+        window.location.href = body.redirectUri;
+        return;
+      }
+      const failure = await describeFailure(response);
+      setIsExpired(failure.expired);
+      setError(failure.message);
+    } catch {
+      setError(m['oauth.consent.error_failed']());
+    }
+  };
+
+  const approve = async (handle: string, scope?: string) => {
     setIsApproving(true);
-    setError(null);
-    try {
-      const response = await apiClient.oauth.authorize.$post({
-        json: {
-          client_id: clientId,
-          redirect_uri: redirectUri,
-          scope,
-          code_challenge: codeChallenge,
-          code_challenge_method: 'S256',
-          ...(state != null ? { state } : {}),
-          ...(resource !== undefined ? { resource } : {}),
-        },
-      });
-      if (response.status === 200) {
-        const body = await response.json();
-        window.location.href = body.redirectUri;
-        return;
-      }
-      setError(m['oauth.consent.error_failed']());
-    } catch {
-      setError(m['oauth.consent.error_failed']());
-    } finally {
-      setIsApproving(false);
-    }
+    await submit(() => apiClient.oauth.authorize.$post({ json: { context: handle, ...(scope ? { scope } : {}) } }, OAUTH_AUTHORIZE_INIT));
+    setIsApproving(false);
   };
 
-  // Trusted first-party clients auto-submit the moment the client-info
-  // lookup confirms `trusted`. The once-only guard lives in a ref, not
-  // `useState`: React StrictMode (dev) double-invokes a mount effect body
-  // before the first invocation's `setState` call has flushed, so a
-  // `useState` guard would still read its pre-update (`false`) value on the
-  // second invocation and fire `handleApprove` a second time — a real
-  // double-submit of `POST /oauth/authorize`. A ref mutation is synchronous,
-  // so the second invocation observes it immediately and skips (same
-  // pattern as `useMarkSeenOnView` in `use-seen.ts`).
+  const deny = async (handle: string) => {
+    setIsDenying(true);
+    await submit(() => apiClient.oauth.authorize.deny.$post({ json: { context: handle } }, OAUTH_AUTHORIZE_INIT));
+    setIsDenying(false);
+  };
+
+  // A spent context cannot be sent again, so a retry creates a new one first.
+  const retryAutoApprove = async () => {
+    setError(null);
+    setIsExpired(false);
+    const { data } = await query.refetch();
+    if (data?.kind === 'ok') await approve(data.context.context);
+  };
+
+  // Trusted first-party clients approve as soon as the context confirms it.
+  // The once-only guard lives in a ref, not `useState`: React StrictMode (dev)
+  // double-invokes a mount effect before the first invocation's state update has
+  // flushed, which would submit twice.
   const autoApproveFiredRef = useRef(false);
+  const autoApproveContext = isTrusted ? context.context : null;
   useEffect(() => {
-    if (!requestValid || !isTrusted || autoApproveFiredRef.current) return;
+    if (autoApproveContext === null || autoApproveFiredRef.current) return;
     autoApproveFiredRef.current = true;
-    void handleApprove();
+    void approve(autoApproveContext);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [requestValid, isTrusted]);
+  }, [autoApproveContext]);
 
-  const handleDeny = async () => {
-    if (clientId === '' || redirectUri === '') {
-      setError(m['oauth.consent.error_invalid_request']());
-      return;
-    }
-    setError(null);
-    try {
-      const response = await apiClient.oauth.authorize.deny.$post({
-        json: { client_id: clientId, redirect_uri: redirectUri, ...(state != null ? { state } : {}) },
-      });
-      if (response.status === 200) {
-        const body = await response.json();
-        window.location.href = body.redirectUri;
-        return;
-      }
-      setError(response.status === 400 ? m['oauth.consent.error_invalid_request']() : m['oauth.consent.error_failed']());
-    } catch {
-      setError(m['oauth.consent.error_failed']());
-    }
-  };
+  if (request === null) return <ErrorScreen message={m['oauth.consent.error_invalid_request']()} />;
 
-  // While the client-info lookup is still pending we don't yet know
-  // whether to skip the card, so stay on the interim state rather than
-  // flashing `ConsentCard`; once `trusted` is confirmed (and no error has
-  // occurred) we remain on it until the redirect fires.
-  const showInterim = requestValid && error == null && (clientInfoQuery.isLoading || isTrusted);
+  const interim = (
+    <Centered>
+      <p className="py-8 text-center text-muted-foreground">{m['oauth.consent.auto_approving']()}</p>
+    </Centered>
+  );
+  const outcome = query.data;
+  if (outcome === undefined) return interim;
 
-  if (showInterim) {
-    return (
-      <div className="flex justify-center py-8">
-        <p className="py-8 text-center text-muted-foreground">{m['oauth.consent.auto_approving']()}</p>
-      </div>
-    );
+  switch (outcome.kind) {
+    case 'pending':
+      return <NoticeScreen title={m['oauth.consent.pending_title']()} description={m['oauth.consent.pending_description']()} />;
+    case 'unusable':
+      return <NoticeScreen title={m['oauth.consent.unusable_title']()} description={m['oauth.consent.unusable_description']()} />;
+    case 'unavailable':
+      return <NoticeScreen title={m['oauth.consent.unavailable_title']()} description={m['oauth.consent.unavailable_description']()} />;
+    case 'invalid':
+      return <ErrorScreen message={m['oauth.consent.error_invalid_request']()} />;
+    case 'failed':
+      return <ErrorScreen message={m['oauth.consent.error_failed']()} />;
   }
 
-  // A trusted client never renders `ConsentCard`, even if the auto-submit
-  // above failed (AC4) — show a dedicated retry alert instead of falling
-  // back to the manual-approval card.
-  if (requestValid && isTrusted && error != null) {
-    return (
-      <div className="flex justify-center py-8">
-        <div className="w-full max-w-md">
-          <ErrorAlert message={error} onRetry={() => void handleApprove()} />
-        </div>
-      </div>
-    );
+  const { client, scopes, scopeChoice } = outcome.context;
+  const handle = outcome.context.context;
+
+  // A trusted client never renders a consent card, even when the approval failed.
+  if (isTrusted) {
+    return error === null ? interim : <ErrorScreen message={error} onRetry={() => void retryAutoApprove()} />;
   }
 
   return (
-    <div className="flex justify-center py-8">
-      <ConsentCard
-        clientName={clientInfoQuery.data?.name ?? clientDisplayName(clientId)}
-        scopes={scopes}
-        error={error}
-        isApproving={isApproving}
-        onApprove={handleApprove}
-        onDeny={handleDeny}
-      />
-    </div>
+    <Centered>
+      {client.external && scopeChoice !== null ? (
+        <ExternalConsentCard
+          clientName={client.name}
+          metadataHost={client.metadataHost ?? ''}
+          redirectTarget={outcome.context.redirectTarget}
+          resource={outcome.context.resource}
+          account={outcome.context.account}
+          scopeChoice={scopeChoice}
+          error={error}
+          isSubmitting={isApproving || isDenying}
+          disabled={isExpired}
+          onApprove={(scope) => void approve(handle, scope)}
+          onDeny={() => void deny(handle)}
+        />
+      ) : (
+        <ConsentCard
+          clientName={client.name}
+          scopes={scopes}
+          error={error}
+          isApproving={isApproving}
+          disabled={isExpired || isDenying}
+          onApprove={() => void approve(handle)}
+          onDeny={() => void deny(handle)}
+        />
+      )}
+    </Centered>
   );
 }
 

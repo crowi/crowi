@@ -44,6 +44,7 @@ const stubPersistence = {} as CollabPersistencePort;
 const stubAuthorization: CollabAuthorizationPort = {
   probe: async () => ({ kind: 'denied' }),
   readCollabAdmissionFacts: async () => null,
+  checkCredential: async () => 'live',
 };
 
 describe('D-7: required dependency、inline fallback無し、publish失敗後の次save retry', () => {

@@ -78,10 +78,10 @@ export async function createPagesViaApi(context: BrowserContext, inputs: Array<{
 }
 
 /**
- * Invite a batch of users via `POST /api/admin/users/invite` with
- * `sendEmail: false`, so a test can cheaply seed dozens of `REGISTERED`
- * users (no Mailpit round trip) purely to trigger a real 2nd page in the
- * admin users list.
+ * Invite a batch of users via `POST /api/admin/users/invite`, so a test can
+ * cheaply seed dozens of users purely to trigger a real 2nd page in the admin
+ * users list. Needs the mail sender the onboarding setup configures; the
+ * invitations go to Mailpit and nobody waits for them.
  */
 export async function inviteUsersViaApi(context: BrowserContext, emails: string[]): Promise<void> {
   const accessToken = await accessTokenFromContext(context);
@@ -91,7 +91,7 @@ export async function inviteUsersViaApi(context: BrowserContext, emails: string[
       authorization: `Bearer ${accessToken}`,
       'content-type': 'application/json',
     },
-    body: JSON.stringify({ emailList: emails, sendEmail: false }),
+    body: JSON.stringify({ emailList: emails }),
   });
 
   if (!response.ok) {

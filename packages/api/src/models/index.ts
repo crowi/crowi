@@ -8,6 +8,7 @@ import Config from './config';
 import MigrationApplication from './migration-application';
 import Notification from './notification';
 import OAuthAuthorizationCode from './oauth-authorization-code';
+import OAuthAuthorizationContext from './oauth-authorization-context';
 import OAuthClient from './oauth-client';
 import OAuthDeviceCode from './oauth-device-code';
 import OAuthRefreshToken from './oauth-refresh-token';
@@ -64,6 +65,7 @@ export default {
   RoleExternalKey,
   OAuthClient,
   OAuthAuthorizationCode,
+  OAuthAuthorizationContext,
   OAuthDeviceCode,
   OAuthRefreshToken,
   OAuthTokenFamilyRevocation,

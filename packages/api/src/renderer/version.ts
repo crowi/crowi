@@ -94,5 +94,7 @@
  *     node renderers) carry `data.g = 1`, which the Web renderer uses to
  *     tell them from author HTML. Pre-2.0 ASTs lack the mark, so they are
  *     invalidated wholesale: MAJOR bump.
+ *   - 2.0.1  PlantUML SVG diagrams are embedded as `<img>` data URLs
+ *     instead of inline SVG. A stored AST recomputes per read.
  */
-export const RENDERER_PIPELINE_VERSION = '2.0.0';
+export const RENDERER_PIPELINE_VERSION = '2.0.1';

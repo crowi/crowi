@@ -5,7 +5,8 @@
  * deleted).
  *
  *   GET /attachments/by-key/:key(*)  — public-keyed delivery
- *                                       (profile pictures only)
+ *                                       (profile pictures only:
+ *                                       `user/<ObjectId>.<ext>`)
  *   GET /attachments/:id             — by-id delivery with page grant
  *                                       check + placeholder fallback.
  *                                       feature-image-derivative-optimization
@@ -43,11 +44,10 @@
  * (GET/HEAD on these three delivery routes only) regardless of which
  * handler file the matching route happens to live in.
  *
- * `/attachments/:id/original` additionally requires the `attachments:read`
- * scope (RFC-0010, feature-image-derivative-optimization Phase 2 §3) —
- * installed directly via `requireScope(...)`, NOT `applyScope(...)` (this
- * route is hand-coded, not a `createRoute(...)` contract). `/attachments/:id`
- * itself keeps its pre-existing scope gap (§3 — not this feature's to fix).
+ * The by-id delivery routes (`/attachments/:id`, `/original`, `/download`)
+ * additionally require the `attachments:read` scope (RFC-0010) — installed
+ * directly via `requireScope(...)`, NOT `applyScope(...)` (these routes are
+ * hand-coded, not `createRoute(...)` contracts).
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -67,8 +67,13 @@ import { requireScope } from '../middleware/require-scope';
 
 const debug = Debug('crowi:hono:handlers:attachment-stream');
 
-/** Profile-picture key prefix — the only one allowed by `by-key`. */
-const BY_KEY_ALLOWED_PREFIX = 'user/';
+/**
+ * The only key shape `by-key` serves, as built by `User.createUserPictureFilePath`.
+ * The route has no page grant or scope check, so the whole key is matched, not a
+ * prefix. The extension stays unrestricted (may be empty) because uploads store
+ * whatever the original filename carried.
+ */
+const BY_KEY_ALLOWED_KEY = /^user\/[0-9a-f]{24}\.[^/\\\0]*$/;
 
 const KEY_EXT_TO_MIME: Record<string, string> = {
   png: 'image/png',
@@ -374,15 +379,15 @@ export const registerAttachmentStreamRoutes = (app: OpenAPIHono<CrowiHonoBinding
   // (registered first, `hono/index.ts`) is the single auth pass every route
   // in this file gets; a second literal install would double it.
   //
-  // feature-image-derivative-optimization Phase 2 §3 — `/original` requires
-  // `attachments:read` explicitly; `/attachments/:id` itself keeps its
-  // pre-existing scope gap (not this feature's to fix, see spec §3).
+  // All three by-id delivery routes require `attachments:read`.
   // Installed directly via `requireScope(...)` (not `applyScope(...)`,
-  // which only binds to `createRoute(...)` contracts) — this is a
-  // hand-coded stream route. MUST run after `createAttachmentAuth` populates
+  // which only binds to `createRoute(...)` contracts) — these are
+  // hand-coded stream routes. MUST run after `createAttachmentAuth` populates
   // `authScopes`: the JSON attachment handler's broad `/attachments/*`
   // auth apply (`registerAttachmentRoutes`) always registers before this
   // handler (`hono/index.ts`), so that invariant holds.
+  // `app.on('GET', ...)`, not `app.use`: DELETE shares this path and keeps its own `attachments:write` guard. HEAD is dispatched as GET.
+  app.on('GET', '/attachments/:id{[0-9a-fA-F]{24}}', requireScope('attachments:read'));
   app.use('/attachments/:id{[0-9a-fA-F]{24}}/original', requireScope('attachments:read'));
   app.use('/attachments/:id{[0-9a-fA-F]{24}}/download', requireScope('attachments:read'));
 
@@ -482,7 +487,7 @@ export const registerAttachmentStreamRoutes = (app: OpenAPIHono<CrowiHonoBinding
       return c.json(errorBody('FILE_MISSING', 'Invalid storage key'), 400);
     }
 
-    if (!key.startsWith(BY_KEY_ALLOWED_PREFIX)) {
+    if (!BY_KEY_ALLOWED_KEY.test(key)) {
       return c.json(errorBody('FORBIDDEN_FOR_DELETE', 'Storage key not permitted by this endpoint'), 403);
     }
 

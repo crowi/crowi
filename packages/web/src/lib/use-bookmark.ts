@@ -3,7 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from './api-client';
 import { userPageKeys } from './page-query-keys';
-import type { Bookmark, GetBookmark } from '@crowi/api-contract';
+import type { BookmarkListRow, GetBookmark } from '@crowi/api-contract';
 
 /**
  * Query key factory for bookmark-related queries.
@@ -66,7 +66,7 @@ export function useToggleBookmark(pageId: string | undefined) {
   const isBookmarked = bookmark !== null && bookmark !== undefined;
 
   const mutation = useMutation({
-    mutationFn: async (): Promise<{ bookmark: Bookmark | null }> => {
+    mutationFn: async (): Promise<{ bookmark: BookmarkListRow | null }> => {
       if (!pageId) {
         throw new Error('pageId is required');
       }

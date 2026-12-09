@@ -127,6 +127,74 @@ describe('MCP credential boundary', () => {
       callMcp(token, { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name, arguments: args } });
     const spyDispatch = () => jest.spyOn(dispatchModule, 'makeDispatch');
 
+    const metadataUrl = () => `${new URL(audience()).origin}/.well-known/oauth-protected-resource`;
+    const challenge = () => `Bearer resource_metadata="${metadataUrl()}", scope="pages:read pages:write"`;
+    const invalidTokenChallenge = () => `${challenge()}, error="invalid_token", error_description="The access token is invalid"`;
+    const sendMcp = (headers: Record<string, string> = {}) =>
+      request(app)
+        .post('/api/mcp')
+        .set('Content-Type', 'application/json')
+        .set('Accept', 'application/json, text/event-stream')
+        .set(headers)
+        .send({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
+
+    it('a request without credentials gets a Bearer challenge naming the resource metadata', async () => {
+      const res = await sendMcp();
+      expect(res.status).toBe(401);
+      expect(res.headers['www-authenticate']).toBe(challenge());
+      expect(res.headers['www-authenticate']).not.toContain('error');
+      expect(res.body).toEqual({
+        jsonrpc: '2.0',
+        error: { code: -32001, message: 'MCP requires a valid Personal Access Token or OAuth access token.' },
+        id: null,
+      });
+    });
+
+    it('every rejected credential gets the same invalid_token challenge', async () => {
+      const revokedFamily = newFamily();
+      await crowi.model('OAuthTokenFamilyRevocation').markRevoked(revokedFamily, user._id, new Date());
+      const PersonalAccessToken = crowi.model('PersonalAccessToken');
+      const { token: revokedPat, tokenHash } = PersonalAccessToken.generateToken();
+      await PersonalAccessToken.create({ tokenHash, userId: user._id, name: 'mcp-cred-revoked', scopes: ['write'], revokedAt: new Date() });
+      const headers = [
+        'Bearer',
+        'Basic dXNlcjpwYXNz',
+        `Bearer ${raw({}, { expiresIn: -10 })}`,
+        `Bearer ${raw({}, { audience: 'https://evil.example.com/api/mcp' })}`,
+        `Bearer ${raw({ family_id: revokedFamily })}`,
+        `Bearer ${jwtUtil.generateTokens(user).accessToken}`,
+        `Bearer ${revokedPat}`,
+      ];
+      for (const authorization of headers) {
+        const res = await sendMcp({ Authorization: authorization });
+        expect([authorization, res.status]).toEqual([authorization, 401]);
+        expect(res.headers['www-authenticate']).toBe(invalidTokenChallenge());
+      }
+    });
+
+    it('accepted credentials and a suspended user get no challenge', async () => {
+      const { token: pat } = await mintPat(['pages:read']);
+      for (const credential of [pat, bound(['pages:read'])]) {
+        const res = await listTools(credential);
+        expect(res.status).toBe(200);
+        expect(res.headers['www-authenticate']).toBeUndefined();
+      }
+      const suspended = await createTestUser({ name: 'MCP Susp Chal', username: 'mcp-susp-chal', email: 'mcp-susp-chal@example.com' });
+      suspended.user.status = crowi.model('User').STATUS_SUSPENDED;
+      await suspended.user.save();
+      const PersonalAccessToken = crowi.model('PersonalAccessToken');
+      try {
+        const { token, tokenHash } = PersonalAccessToken.generateToken();
+        await PersonalAccessToken.create({ tokenHash, userId: suspended.user._id, name: 'mcp-cred-susp-chal', scopes: ['write'] });
+        const res = await listTools(token);
+        expect(res.status).toBe(403);
+        expect(res.headers['www-authenticate']).toBeUndefined();
+      } finally {
+        await PersonalAccessToken.deleteMany({ userId: suspended.user._id });
+        await crowi.model('User').deleteMany({ email: 'mcp-susp-chal@example.com' });
+      }
+    });
+
     it('AC-1/AC-12: accepts a bound token for tools/list, reads and writes as the owner, and REST still refuses it', async () => {
       const token = bound(['pages:read', 'pages:write']);
       const tools = await listTools(token);
@@ -173,6 +241,7 @@ describe('MCP credential boundary', () => {
         const res = await listTools(token);
         expect([name, res.status]).toEqual([name, 401]);
         expect(res.body.error.code).toBe(-32001);
+        expect(res.headers['www-authenticate']).toBe(invalidTokenChallenge());
       }
       const cookieOnly = await request(app)
         .post('/api/mcp')
@@ -181,6 +250,7 @@ describe('MCP credential boundary', () => {
         .set('Cookie', `crowi.accessToken=${jwtUtil.generateTokens(user).accessToken}`)
         .send({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
       expect(cookieOnly.status).toBe(401);
+      expect(cookieOnly.headers['www-authenticate']).toBe(challenge());
       expect(spy).not.toHaveBeenCalled();
     });
 
@@ -230,7 +300,9 @@ describe('MCP credential boundary', () => {
       const token = bound(['pages:read']);
       const { token: pat } = await mintPat(['pages:read']);
       jest.spyOn(oauthResource, 'buildMcpResource').mockReturnValue(null);
-      expect((await listTools(token)).status).toBe(401);
+      const rejected = await listTools(token);
+      expect(rejected.status).toBe(401);
+      expect(rejected.headers['www-authenticate']).toContain('error="invalid_token"');
       expect((await listTools(pat)).status).toBe(200);
     });
 
@@ -241,8 +313,11 @@ describe('MCP credential boundary', () => {
         await PersonalAccessToken.create({ tokenHash, userId: user._id, name: `mcp-cred-${Math.random().toString(36).slice(2)}`, scopes: ['write'], ...extra });
         return token;
       };
-      expect((await listTools(await mk({ expiresAt: new Date(Date.now() - 1000) }))).status).toBe(401);
-      expect((await listTools(await mk({ revokedAt: new Date() }))).status).toBe(401);
+      for (const extra of [{ expiresAt: new Date(Date.now() - 1000) }, { revokedAt: new Date() }]) {
+        const res = await listTools(await mk(extra));
+        expect(res.status).toBe(401);
+        expect(res.headers['www-authenticate']).toBe(invalidTokenChallenge());
+      }
       const suspended = await createTestUser({ name: 'MCP Susp PAT', username: 'mcp-susp-pat', email: 'mcp-susp-pat@example.com' });
       suspended.user.status = crowi.model('User').STATUS_SUSPENDED;
       await suspended.user.save();

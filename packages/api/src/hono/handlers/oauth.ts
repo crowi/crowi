@@ -1,20 +1,21 @@
 /**
  * RFC-0010 Phase 3+4 — OAuth 2.0 authorization-server endpoints.
  *
+ *   POST /oauth/authorize/context                  — JWT (web session only)
  *   POST /oauth/authorize                          — JWT (web session only)
  *   POST /oauth/authorize/deny                     — JWT (web session only)
  *   POST /oauth/token                              — public (RFC 6749 / 8628)
  *   POST /oauth/revoke                             — public (RFC 7009)
  *   GET  /.well-known/oauth-authorization-server   — public (RFC 8414)
+ *   GET  /.well-known/oauth-protected-resource[/<MCP path>] — public (RFC 9728)
  *   POST /oauth/device/authorize                   — public (RFC 8628 §3.1)
  *   GET  /oauth/device                             — public (consent lookup)
  *   POST /oauth/device/verify                      — JWT (web session only)
- *   GET  /oauth/client-info                        — public (RFC-0016 §4.4, client metadata lookup)
  *
- * `/oauth/authorize`, `/oauth/authorize/deny` and `/oauth/device/verify` ride per-path
+ * The `/oauth/authorize*` routes and `/oauth/device/verify` ride per-path
  * `createJwtAuth(crowi)` applies (no other handler owns `/oauth/*`, so the
  * applies are self-contained, mirroring `tokenAuth`'s `/auth/logout`
- * install). Both are **web-session only** (PHASE3-Q9 / PHASE4-Q5): minting
+ * install). All are **web-session only** (PHASE3-Q9 / PHASE4-Q5): minting
  * an authorization code or approving a device authorization from a PAT /
  * OAuth token would let a token spawn a fresh, possibly broader token — a
  * privilege escalation — so a non-`web` `authContext` is rejected with 403.
@@ -27,6 +28,12 @@
  * envelope), their contracts declare no request body and the handler
  * parses + validates manually.
  *
+ * Consent (RFC-0022 §10.4): `/oauth/authorize/context` validates the request
+ * once and stores it. `/oauth/authorize` and `/deny` receive only the handle,
+ * so what the user saw is what gets issued. A context is single-use and bound to
+ * its user, session generation and browser (`crowi.oauthAuthorizeBinding`
+ * cookie, which never authenticates); every such failure has one body.
+ *
  * Resource binding (RFC 8707, RFC-0022 §15.1): an authorize / token / refresh
  * request may name `resource` = this server's MCP URL. It is normalized and
  * checked against the issuer-derived MCP resource (`util/oauth-resource.ts`,
@@ -35,6 +42,20 @@
  * `family_id`). Without `resource` every grant behaves exactly as before.
  * Device grants are never resource-bound (`invalid_target` if one is named).
  *
+ * The issuer named by both metadata documents, the authorization response `iss`
+ * (RFC 9207) and the bound access token must be the identical string, or a
+ * client refuses the connection: all of them come from `buildIssuer`.
+ *
+ * Clients are read through `service/oauth-client-resolver.ts`, which applies the
+ * external-client admission rules per path. A refusal looks exactly like an
+ * unknown client (authorize / deny / device) or one fixed `invalid_grant`
+ * (token), so a response never says why; the one exception is a client awaiting
+ * approval, which the context route tells a signed-in user. External clients only ever obtain
+ * MCP-bound codes and tokens, narrowed to the policy's scope cap.
+ *
+ * `/oauth/authorize/context` is the only route that fetches an external client's
+ * metadata document (RFC-0022 §5); the others decide from the stored record.
+ *
  * Token storage: authorization codes and refresh tokens are stored as
  * SHA-256 hashes only; the plaintext is returned once and never persisted
  * (same model as PATs). Access tokens are stateless scope-bearing JWTs
@@ -42,11 +63,11 @@
  */
 
 import crypto from 'node:crypto';
-import type { ForbiddenError, NotFoundError, OAuthError, TokenResponse } from '@crowi/api-contract';
+import type { ForbiddenError, NotFoundError, OAuthError, ProtectedResourceMetadata, TokenResponse } from '@crowi/api-contract';
 import {
+  authorizeContextRoute,
   authorizeDenyRoute,
   authorizeRoute,
-  clientInfoRoute,
   DISCOVERY_SCOPES_SUPPORTED,
   deviceAuthorizeRoute,
   deviceInfoRoute,
@@ -54,6 +75,7 @@ import {
   discoveryRoute,
   GRANT_TYPES_SUPPORTED,
   isScope,
+  protectedResourceMetadataRoute,
   revokeRoute,
   scopeSatisfies,
   TokenRequestSchema,
@@ -62,13 +84,43 @@ import {
 import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 import type { Context } from 'hono';
+import { getCookie, setCookie } from 'hono/cookie';
 import type { Types } from 'mongoose';
 
 import type Crowi from 'src/crowi';
+import { AUTH_CONTEXT_TTL_MS, type OAuthAuthorizationContextDocument } from 'src/models/oauth-authorization-context';
+import type { UserDocument } from 'src/models/user';
+import { readExternalOAuthPolicy, readPermittedExternalScopes } from 'src/service/external-oauth-policy';
+import {
+  AUTH_CONTEXT_BINDING_COOKIE,
+  authorizeBindingCookieOptions,
+  isBindingValue,
+  planExternalScopeChoice,
+  readOrIssueBindingValue,
+  resolveSelectedScopes,
+  scopeChoiceOptions,
+  toRedirectTarget,
+} from 'src/service/oauth-authorize-context';
+import {
+  admitOAuthClient,
+  narrowToPermittedScopes,
+  type OAuthClientResolution,
+  resolveAdmittedOAuthClient,
+  resolveOAuthClient,
+  touchExternalOAuthClient,
+} from 'src/service/oauth-client-resolver';
 import { createJwtUtil } from 'src/util/jwt';
 import { buildAuthorizationResponseUri, isRedirectUriAllowed } from 'src/util/oauth-redirect-uri';
 import { isWithinReuseGrace } from 'src/util/oauth-refresh-grace';
-import { buildMcpBinding, DEV_CLIENT_BASE_URL, type McpBinding, resolveRequestedResource } from 'src/util/oauth-resource';
+import {
+  buildIssuer,
+  buildMcpBinding,
+  buildMcpResource,
+  DEV_CLIENT_BASE_URL,
+  type McpBinding,
+  PROTECTED_RESOURCE_METADATA_PATH,
+  resolveRequestedResource,
+} from 'src/util/oauth-resource';
 import { verifyPkceS256 } from 'src/util/pkce';
 import { normalizeUserCode } from 'src/util/user-code';
 
@@ -110,10 +162,10 @@ const DEVICE_NOT_FOUND_BODY: NotFoundError = {
   },
 };
 
-const CLIENT_NOT_FOUND_BODY: NotFoundError = {
+const METADATA_NOT_FOUND_BODY: NotFoundError = {
   error: {
     code: 'NOT_FOUND',
-    message: 'No client is registered with this client_id.',
+    message: 'No protected resource metadata is available.',
   },
 };
 
@@ -124,11 +176,20 @@ const oauthError = (error: OAuthError['error'], description?: string): OAuthErro
 
 const INVALID_REFRESH_BODY = oauthError('invalid_grant', 'Refresh token is invalid, expired, or revoked');
 const INVALID_GRANT_BODY = oauthError('invalid_grant', 'The authorization was revoked');
+const UNKNOWN_CLIENT_BODY = oauthError('invalid_client', 'Unknown client');
+const PENDING_CLIENT_BODY = oauthError('unauthorized_client', 'Client approval is pending');
+const AUTH_CONTEXT_INVALID_BODY = oauthError('invalid_request', 'The authorization request is no longer valid');
+const UNOFFERED_SCOPE_BODY = oauthError('invalid_scope', 'One or more requested scopes are not permitted for this client');
+const UNAVAILABLE_CLIENT_BODY = oauthError('temporarily_unavailable', 'Client metadata is temporarily unavailable');
+const INELIGIBLE_CLIENT_BODY = oauthError('invalid_grant', 'The client is not eligible');
 const INVALID_TARGET_BODY = oauthError('invalid_target', 'The requested resource is invalid or not supported');
 const RESOURCE_MISMATCH_BODY = oauthError('invalid_grant', 'The requested resource does not match the authorized resource');
 
 /** Constructor name only: a driver/model error message may carry values. */
 const errorClass = (err: unknown): string => (err instanceof Error ? err.name : typeof err);
+
+/** An external client holds a refresh token only when its metadata document allows the grant. */
+const allowsRefreshToken = (client: OAuthClientResolution): boolean => client.source === 'seeded' || client.grantTypes.includes('refresh_token');
 
 /**
  * Read a request body as a plain record from either JSON or
@@ -169,8 +230,8 @@ async function readRawResource(c: Context): Promise<unknown> {
 }
 
 export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
-  const OAuthClient = crowi.model('OAuthClient');
   const OAuthAuthorizationCode = crowi.model('OAuthAuthorizationCode');
+  const OAuthAuthorizationContext = crowi.model('OAuthAuthorizationContext');
   const OAuthRefreshToken = crowi.model('OAuthRefreshToken');
   const OAuthTokenFamilyRevocation = crowi.model('OAuthTokenFamilyRevocation');
   const OAuthDeviceCode = crowi.model('OAuthDeviceCode');
@@ -178,27 +239,24 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
   const User = crowi.model('User');
   const jwtUtil = createJwtUtil(crowi);
 
-  // `/oauth/authorize`, `/oauth/authorize/deny` and `/oauth/device/verify` all require an
+  // The `/oauth/authorize*` routes and `/oauth/device/verify` all require an
   // authenticated web session. The other routes are public, so we install
   // jwtAuth on each literal path only (same per-path install as `tokenAuth`'s
   // `/auth/logout`). `/oauth/device/authorize`, `/oauth/device` (lookup) and
   // `/oauth/token` (incl. the device grant) stay public.
+  app.use('/oauth/authorize/context', createJwtAuth(crowi));
   app.use('/oauth/authorize', createJwtAuth(crowi));
   app.use('/oauth/authorize/deny', createJwtAuth(crowi));
   app.use('/oauth/device/verify', createJwtAuth(crowi));
 
   /**
-   * Validate a client + space-delimited scope string (shared by the
-   * authorize-code and device-code authorization endpoints). Returns the
+   * Validate a space-delimited scope string against a resolved client (shared
+   * by the authorize-code and device-code authorization endpoints). Returns the
    * granted scope list, or an `oauthError` envelope describing the failure.
    * `redirect_uri` validation is authorize-specific and intentionally not
    * handled here (the device flow has no redirect_uri).
    */
-  const validateClientAndScopes = async (clientId: string, scopeStr: string): Promise<{ granted: string[] } | { error: OAuthError }> => {
-    const client = await OAuthClient.findByClientId(clientId);
-    if (!client) {
-      return { error: oauthError('invalid_client', 'Unknown client') };
-    }
+  const validateClientAndScopes = (client: OAuthClientResolution, scopeStr: string): { granted: string[] } | { error: OAuthError } => {
     const requested = scopeStr.split(/\s+/).filter((s) => s.length > 0);
     const allowed = new Set(client.allowedScopes);
     const granted = requested.filter((s) => isScope(s) && allowed.has(s));
@@ -209,9 +267,8 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
   };
 
   /**
-   * Public base URL of the trusted web client — the single origin every
-   * browser-facing OAuth URL (discovery `issuer`, authorize / device consent
-   * pages) and every advertised API endpoint is built from.
+   * Public base URL of the trusted web client — the origin of the device
+   * consent page (`verification_uri`) and the fallback of `oauthIssuer`.
    *
    * Sourced from `crowi.getBaseUrl()` (i.e. the `CLIENT_URL` env, the same
    * trusted origin used for CORS and absolute email links — RFC-0010). It is
@@ -223,9 +280,61 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
    */
   const clientBaseUrl = (): string => (crowi.getBaseUrl() || DEV_CLIENT_BASE_URL).replace(/\/$/, '');
 
-  return app
-    .openapi(authorizeRoute, async (c) => {
-      // Web-session only — a token must never mint a fresh token.
+  // The fallback only applies where MCP OAuth is unavailable (no usable
+  // `CLIENT_URL`), where the other grants still need an issuer.
+  const oauthIssuer = (): string => buildIssuer(crowi) ?? clientBaseUrl();
+
+  const protectedResourceMetadata = async (): Promise<ProtectedResourceMetadata | null> => {
+    const resource = buildMcpResource(crowi);
+    if (resource === null) return null;
+    return {
+      resource,
+      authorization_servers: [oauthIssuer()],
+      scopes_supported: [...(await readPermittedExternalScopes(crowi))],
+      bearer_methods_supported: ['header'],
+      resource_name: 'Crowi MCP',
+    };
+  };
+
+  /** Advertised only while an external client could actually be authorized. */
+  const clientIdMetadataDocumentSupported = async (): Promise<boolean> => {
+    try {
+      return buildMcpBinding(crowi) !== null && (await readExternalOAuthPolicy(crowi)).enabled;
+    } catch (err) {
+      debug('discovery policy read failed: %s', errorClass(err));
+      return false;
+    }
+  };
+
+  /**
+   * Whether a refused client is only waiting for an administrator's approval:
+   * recorded as pending, and admissible once approved. Read after the fetch, so
+   * a row this request just created counts.
+   */
+  const isAwaitingApproval = async (clientId: string): Promise<boolean> => {
+    const resolved = await resolveOAuthClient(crowi, clientId);
+    if (!resolved.ok || resolved.client.source !== 'cimd' || resolved.client.status !== 'pending') return false;
+    return admitOAuthClient({ ...resolved.client, status: 'active' }, await readExternalOAuthPolicy(crowi), 'authorize');
+  };
+
+  /** The context a handle names, if this user, session generation and browser created it and it is still unused. */
+  const findOwnContext = async (c: Context, user: UserDocument, handle: string): Promise<OAuthAuthorizationContextDocument | null> => {
+    const context = await OAuthAuthorizationContext.findUsable(OAuthAuthorizationContext.hashValue(handle));
+    const binding = getCookie(c, AUTH_CONTEXT_BINDING_COOKIE);
+    if (!context || !isBindingValue(binding)) return null;
+    if (!context.userId.equals(user._id) || context.authVersion !== (user.authVersion ?? 0)) return null;
+    return context.bindingHash === OAuthAuthorizationContext.hashValue(binding) ? context : null;
+  };
+
+  /** Today's admission of a spent context's client and redirect, which may have changed since it was created. */
+  const readmitContext = async (context: OAuthAuthorizationContextDocument) => {
+    const admission = await resolveAdmittedOAuthClient(crowi, context.clientId, 'authorize');
+    return admission.ok && isRedirectUriAllowed(admission.client, context.redirectUri) ? admission : null;
+  };
+
+  const routes = app
+    .openapi(authorizeContextRoute, async (c) => {
+      // Web-session only, decided before anything is fetched or recorded.
       if (c.get('authContext').kind !== 'web') {
         return c.json(FORBIDDEN_BODY, 403);
       }
@@ -233,12 +342,17 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
       const { client_id, redirect_uri, scope, code_challenge, code_challenge_method, state, resource } = c.req.valid('json');
 
       try {
-        const client = await OAuthClient.findByClientId(client_id);
-        if (!client) {
-          return c.json(oauthError('invalid_client', 'Unknown client'), 400);
+        const admission = await resolveAdmittedOAuthClient(crowi, client_id, 'authorize', {
+          kind: 'fetch',
+          actor: { kind: 'user', userId: user._id },
+        });
+        if (!admission.ok) {
+          if (admission.reason === 'unavailable') return c.json(UNAVAILABLE_CLIENT_BODY, 503);
+          return c.json((await isAwaitingApproval(client_id)) ? PENDING_CLIENT_BODY : UNKNOWN_CLIENT_BODY, 400);
         }
+        const { client } = admission;
 
-        // redirect_uri must be registered (loopback host match, any port);
+        // redirect_uri must be registered (see `util/oauth-redirect-uri.ts`);
         // validate before anything else so we never bounce a code to an
         // attacker-controlled URI.
         if (!isRedirectUriAllowed(client, redirect_uri)) {
@@ -251,13 +365,25 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
           return c.json(oauthError('invalid_request', 'PKCE S256 challenge is required'), 400);
         }
 
-        // Requested scopes must be catalog scopes AND within the client's
-        // allowed set (shared with the device-authorize endpoint).
-        const scopeCheck = await validateClientAndScopes(client_id, scope);
-        if ('error' in scopeCheck) {
-          return c.json(scopeCheck.error, 400);
+        // A seeded client must request only scopes within its allowed set
+        // (shared with the device-authorize endpoint); an external client's
+        // request is narrowed instead and the user then chooses within it.
+        let scopes: string[];
+        let scopePreselect: OAuthAuthorizationContextDocument['scopePreselect'] = null;
+        if (client.source === 'cimd') {
+          const plan = planExternalScopeChoice(scope, narrowToPermittedScopes(admission.permittedScopes ?? [], client.allowedScopes));
+          if (plan === null) {
+            return c.json(oauthError('invalid_scope', 'No scope is permitted for this client'), 400);
+          }
+          scopes = plan.scopes;
+          scopePreselect = plan.preselect;
+        } else {
+          const scopeCheck = validateClientAndScopes(client, scope ?? '');
+          if ('error' in scopeCheck) {
+            return c.json(scopeCheck.error, 400);
+          }
+          scopes = scopeCheck.granted;
         }
-        const { granted } = scopeCheck;
 
         // After client / redirect / PKCE / scope so an invalid request never
         // learns how its `resource` was judged.
@@ -265,23 +391,117 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
         if (requestedResource.kind === 'invalid') {
           return c.json(INVALID_TARGET_BODY, 400);
         }
+        let boundResource = requestedResource.kind === 'mcp' ? requestedResource.resource : null;
+        // An external client's code is always MCP-bound, so it can never become a REST token.
+        if (client.source === 'cimd') {
+          boundResource ??= buildMcpResource(crowi);
+          if (boundResource === null) {
+            return c.json(INVALID_TARGET_BODY, 400);
+          }
+        }
+
+        const { handle, handleHash } = OAuthAuthorizationContext.generateHandle();
+        const binding = readOrIssueBindingValue(getCookie(c, AUTH_CONTEXT_BINDING_COOKIE));
+        const expiresAt = new Date(Date.now() + AUTH_CONTEXT_TTL_MS);
+        await OAuthAuthorizationContext.create({
+          handleHash,
+          bindingHash: OAuthAuthorizationContext.hashValue(binding.value),
+          userId: user._id,
+          authVersion: user.authVersion ?? 0,
+          clientId: client_id,
+          redirectUri: redirect_uri,
+          resource: boundResource,
+          scopes,
+          scopePreselect,
+          codeChallenge: code_challenge,
+          state: state ?? null,
+          expiresAt,
+        });
+        if (binding.issued) {
+          setCookie(c, AUTH_CONTEXT_BINDING_COOKIE, binding.value, authorizeBindingCookieOptions(crowi.node_env));
+        }
+
+        const external = client.source === 'cimd';
+        return c.json(
+          {
+            context: handle,
+            expiresAt: expiresAt.toISOString(),
+            client: {
+              clientId: client_id,
+              name: client.displayName,
+              metadataHost: external ? client.metadataHost : null,
+              external,
+              trusted: client.trusted,
+            },
+            redirectTarget: toRedirectTarget(redirect_uri),
+            resource: boundResource,
+            account: { name: user.name, username: user.username },
+            scopes,
+            scopeChoice: scopePreselect === null ? null : { options: scopeChoiceOptions(scopes), preselect: scopePreselect },
+          },
+          200,
+        );
+      } catch (err) {
+        debug('authorize/context failed: %s clientId=%s', errorClass(err), client_id);
+        return c.json(INTERNAL_ERROR_BODY, 500);
+      }
+    })
+    .openapi(authorizeRoute, async (c) => {
+      // Web-session only — a token must never mint a fresh token.
+      if (c.get('authContext').kind !== 'web') {
+        return c.json(FORBIDDEN_BODY, 403);
+      }
+      const user = c.get('user');
+      const { context: handle, scope } = c.req.valid('json');
+
+      let clientId: string | undefined;
+      try {
+        const context = await findOwnContext(c, user, handle);
+        if (!context) {
+          return c.json(AUTH_CONTEXT_INVALID_BODY, 400);
+        }
+        clientId = context.clientId;
+        // Judged before the context is spent, so a bad choice can be corrected.
+        // Only an external client's context carries a preselected choice.
+        const selected = resolveSelectedScopes(context, { source: context.scopePreselect === null ? 'seeded' : 'cimd' }, scope);
+        if (selected === null) {
+          return c.json(UNOFFERED_SCOPE_BODY, 400);
+        }
+        // Spent before the client is re-checked: a refused context must not be retried.
+        if (!(await OAuthAuthorizationContext.consume(context._id))) {
+          return c.json(AUTH_CONTEXT_INVALID_BODY, 400);
+        }
+        const admission = await readmitContext(context);
+        if (!admission) {
+          return c.json(UNKNOWN_CLIENT_BODY, 400);
+        }
+        // The policy's cap may have been lowered since the context was created.
+        const scopes = narrowToPermittedScopes(selected, admission.permittedScopes);
+        if (admission.client.source === 'cimd' && scopes.length === 0) {
+          return c.json(UNOFFERED_SCOPE_BODY, 400);
+        }
 
         const { code, codeHash } = OAuthAuthorizationCode.generateCode();
         await OAuthAuthorizationCode.create({
           codeHash,
-          clientId: client_id,
+          clientId: context.clientId,
           userId: user._id,
-          scopes: granted,
-          codeChallenge: code_challenge,
+          scopes,
+          codeChallenge: context.codeChallenge,
           codeChallengeMethod: 'S256',
-          redirectUri: redirect_uri,
+          redirectUri: context.redirectUri,
           expiresAt: new Date(Date.now() + AUTH_CODE_TTL_MS),
-          ...(requestedResource.kind === 'mcp' ? { resource: requestedResource.resource } : {}),
+          ...(context.resource === null ? {} : { resource: context.resource }),
         });
 
-        return c.json({ redirectUri: buildAuthorizationResponseUri(redirect_uri, { code, state }) }, 200);
+        await touchExternalOAuthClient(crowi, admission.client, 'lastAuthorizedAt');
+
+        return c.json(
+          { redirectUri: buildAuthorizationResponseUri(context.redirectUri, { code, state: context.state ?? undefined, iss: oauthIssuer() }) },
+          200,
+        );
       } catch (err) {
-        debug('authorize failed:', err);
+        debug('authorize failed: %s clientId=%s', errorClass(err), clientId);
         return c.json(INTERNAL_ERROR_BODY, 500);
       }
     })
@@ -289,20 +509,34 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
       if (c.get('authContext').kind !== 'web') {
         return c.json(FORBIDDEN_BODY, 403);
       }
-      const { client_id, redirect_uri, state } = c.req.valid('json');
+      const { context: handle } = c.req.valid('json');
 
+      let clientId: string | undefined;
       try {
-        const client = await OAuthClient.findByClientId(client_id);
-        if (!client) {
-          return c.json(oauthError('invalid_client', 'Unknown client'), 400);
+        const context = await findOwnContext(c, c.get('user'), handle);
+        if (!context) {
+          return c.json(AUTH_CONTEXT_INVALID_BODY, 400);
         }
-        // Never bounce the browser to an unregistered URI (RFC 6749 §4.1.2.1).
-        if (!isRedirectUriAllowed(client, redirect_uri)) {
-          return c.json(oauthError('invalid_request', 'redirect_uri is not registered for this client'), 400);
+        clientId = context.clientId;
+        if (!(await OAuthAuthorizationContext.consume(context._id))) {
+          return c.json(AUTH_CONTEXT_INVALID_BODY, 400);
         }
-        return c.json({ redirectUri: buildAuthorizationResponseUri(redirect_uri, { error: 'access_denied', state }) }, 200);
+        // Never bounce the browser to a URI that is no longer registered (RFC 6749 §4.1.2.1).
+        if (!(await readmitContext(context))) {
+          return c.json(UNKNOWN_CLIENT_BODY, 400);
+        }
+        return c.json(
+          {
+            redirectUri: buildAuthorizationResponseUri(context.redirectUri, {
+              error: 'access_denied',
+              state: context.state ?? undefined,
+              iss: oauthIssuer(),
+            }),
+          },
+          200,
+        );
       } catch (err) {
-        debug('authorize/deny failed:', err);
+        debug('authorize/deny failed: %s clientId=%s', errorClass(err), clientId);
         return c.json(INTERNAL_ERROR_BODY, 500);
       }
     })
@@ -346,7 +580,17 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
             return c.json(oauthError('invalid_grant', 'PKCE verification failed'), 400);
           }
 
+          // The code is already consumed: a refusal from here on needs a new authorization.
+          const admission = await resolveAdmittedOAuthClient(crowi, record.clientId, 'exchange');
+          if (!admission.ok) {
+            return c.json(INELIGIBLE_CLIENT_BODY, 400);
+          }
+
           const bound = record.resource ?? null;
+          const scopes = narrowToPermittedScopes(record.scopes, admission.permittedScopes);
+          if (admission.client.source === 'cimd' && (bound === null || scopes.length === 0)) {
+            return c.json(INELIGIBLE_CLIENT_BODY, 400);
+          }
           if (requested.kind === 'mcp' && requested.resource !== bound) {
             return c.json(RESOURCE_MISMATCH_BODY, 400);
           }
@@ -360,8 +604,10 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
             return c.json(oauthError('invalid_grant', 'User is no longer active'), 400);
           }
 
-          const issued = await issueTokens({ user, clientId: record.clientId, scopes: record.scopes, familyId, binding });
+          const issueRefreshToken = allowsRefreshToken(admission.client);
+          const issued = await issueTokens({ user, clientId: record.clientId, scopes, familyId, binding, issueRefreshToken });
           if (!issued) return c.json(INVALID_GRANT_BODY, 400);
+          await touchExternalOAuthClient(crowi, admission.client, 'lastUsedAt');
           return c.json(issued, 200);
         }
 
@@ -409,8 +655,19 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
             return c.json(oauthError('invalid_grant', 'client_id mismatch'), 400);
           }
 
-          // Resource checks leave the presented row untouched.
+          // Client and resource checks leave the presented row untouched, so
+          // restoring the policy lets the same refresh token continue.
+          const admission = await resolveAdmittedOAuthClient(crowi, active.clientId, 'refresh');
+          if (!admission.ok) {
+            return c.json(INELIGIBLE_CLIENT_BODY, 400);
+          }
+          if (!allowsRefreshToken(admission.client)) {
+            return c.json(INELIGIBLE_CLIENT_BODY, 400);
+          }
           const bound = active.resource ?? null;
+          if (admission.client.source === 'cimd' && bound === null) {
+            return c.json(INELIGIBLE_CLIENT_BODY, 400);
+          }
           if (requested.kind === 'mcp' && requested.resource !== bound) {
             return c.json(RESOURCE_MISMATCH_BODY, 400);
           }
@@ -430,6 +687,11 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
               return c.json(oauthError('invalid_scope', 'Requested scope exceeds the granted scope'), 400);
             }
             nextScopes = requested;
+          }
+          // The successor stores the narrowed set, so raising the cap again never widens this chain.
+          nextScopes = narrowToPermittedScopes(nextScopes, admission.permittedScopes);
+          if (admission.client.source === 'cimd' && nextScopes.length === 0) {
+            return c.json(INELIGIBLE_CLIENT_BODY, 400);
           }
 
           const user = await User.findById(active.userId);
@@ -454,12 +716,15 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
             familyId: active.familyId,
             authorizedAt: active.authorizedAt ?? active.createdAt,
             binding,
+            issueRefreshToken: true,
           });
-          if (!issued) return c.json(INVALID_REFRESH_BODY, 400);
+          // `refresh_token` is always present here; the check narrows the type.
+          if (!issued || issued.refresh_token === undefined) return c.json(INVALID_REFRESH_BODY, 400);
           const successorHash = OAuthRefreshToken.hashToken(issued.refresh_token);
           active.revokedAt = new Date();
           active.rotatedTo = successorHash;
           await active.save();
+          await touchExternalOAuthClient(crowi, admission.client, 'lastUsedAt');
 
           return c.json(issued, 200);
         }
@@ -507,12 +772,23 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
             return c.json(oauthError('expired_token', 'Device code is invalid, expired, or already used'), 400);
           }
 
+          if (!(await resolveAdmittedOAuthClient(crowi, consumed.clientId, 'device')).ok) {
+            return c.json(INELIGIBLE_CLIENT_BODY, 400);
+          }
+
           const user = await User.findById(consumed.userId);
           if (!user || user.status !== User.STATUS_ACTIVE) {
             return c.json(oauthError('invalid_grant', 'User is no longer active'), 400);
           }
 
-          const issued = await issueTokens({ user, clientId: consumed.clientId, scopes: consumed.grantedScopes, familyId: crypto.randomUUID(), binding: null });
+          const issued = await issueTokens({
+            user,
+            clientId: consumed.clientId,
+            scopes: consumed.grantedScopes,
+            familyId: crypto.randomUUID(),
+            binding: null,
+            issueRefreshToken: true,
+          });
           if (!issued) return c.json(INVALID_GRANT_BODY, 400);
           return c.json(issued, 200);
         }
@@ -560,8 +836,9 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
       // pages on CLIENT_URL; token / revocation / device-authorize are the
       // /api API (reverse-proxied to the same origin in the default
       // deployment — RFC-0010, PHASE3-Q6).
-      const issuer = clientBaseUrl();
+      const issuer = oauthIssuer();
       const apiBase = `${issuer}/api`;
+      const metadataDocumentSupported = await clientIdMetadataDocumentSupported();
       return c.json(
         {
           issuer,
@@ -574,9 +851,15 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
           grant_types_supported: [...GRANT_TYPES_SUPPORTED],
           code_challenge_methods_supported: ['S256'],
           token_endpoint_auth_methods_supported: ['none'],
+          authorization_response_iss_parameter_supported: true,
+          ...(metadataDocumentSupported ? { client_id_metadata_document_supported: true } : {}),
         },
         200,
       );
+    })
+    .openapi(protectedResourceMetadataRoute, async (c) => {
+      const metadata = await protectedResourceMetadata();
+      return metadata ? c.json(metadata, 200) : c.json(METADATA_NOT_FOUND_BODY, 404);
     })
     .openapi(deviceAuthorizeRoute, async (c) => {
       // Public (RFC 8628 §3.1) — a headless client starts the device flow.
@@ -585,7 +868,11 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
         if (resource !== undefined) {
           return c.json(INVALID_TARGET_BODY, 400);
         }
-        const scopeCheck = await validateClientAndScopes(client_id, scope);
+        const admission = await resolveAdmittedOAuthClient(crowi, client_id, 'device');
+        if (!admission.ok) {
+          return c.json(UNKNOWN_CLIENT_BODY, 400);
+        }
+        const scopeCheck = validateClientAndScopes(admission.client, scope);
         if ('error' in scopeCheck) {
           return c.json(scopeCheck.error, 400);
         }
@@ -662,22 +949,25 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
         debug('device/verify failed:', err);
         return c.json(INTERNAL_ERROR_BODY, 500);
       }
-    })
-    .openapi(clientInfoRoute, async (c) => {
-      // Public, minimal lookup (RFC-0016 §4.4) — mirrors deviceInfoRoute's
-      // own non-secret shape. The web authorize page reads this before
-      // rendering: a trusted client skips ConsentCard entirely. Never
-      // returns redirectUris / allowedScopes.
-      const { client_id } = c.req.valid('query');
-      const client = await OAuthClient.findByClientId(client_id);
-      if (!client) {
-        return c.json(CLIENT_NOT_FOUND_BODY, 404);
-      }
-      return c.json({ clientId: client.clientId, name: client.name, firstParty: client.firstParty, trusted: client.trusted }, 200);
     });
 
+  // RFC 9728 path-suffixed location of the same document. A plain route because
+  // the suffix follows the MCP URL. Hono's `/*` also matches the bare and
+  // trailing-slash paths, so it is registered after the contract route.
+  app.get(`${PROTECTED_RESOURCE_METADATA_PATH}/*`, async (c) => {
+    const metadata = await protectedResourceMetadata();
+    const suffix = c.req.path.slice(PROTECTED_RESOURCE_METADATA_PATH.length);
+    if (!metadata || suffix !== new URL(metadata.resource).pathname) {
+      return c.json(METADATA_NOT_FOUND_BODY, 404);
+    }
+    return c.json(metadata, 200);
+  });
+
+  return routes;
+
   /**
-   * Mint a fresh access (JWT) + refresh (DB-backed) pair for a grant.
+   * Mint a fresh access (JWT) + refresh (DB-backed) pair for a grant; without
+   * `issueRefreshToken`, the access token alone and no row.
    *
    * `familyId` is the sign-in family: authorization-code / device-code grants
    * pass a new UUID, a refresh grant passes the predecessor's value.
@@ -697,8 +987,9 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
     familyId: string;
     authorizedAt?: Date;
     binding: McpBinding | null;
+    issueRefreshToken: boolean;
   }): Promise<TokenResponse | null> {
-    const { user, clientId, scopes, familyId, authorizedAt = new Date(), binding } = params;
+    const { user, clientId, scopes, familyId, authorizedAt = new Date(), binding, issueRefreshToken } = params;
     const accessToken = jwtUtil.signOauthAccessToken({
       user,
       scopes,
@@ -706,6 +997,15 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
       expiresInSec: ACCESS_TOKEN_TTL_SEC,
       ...(binding ? { binding: { issuer: binding.issuer, audience: binding.resource, familyId } } : {}),
     });
+    const response: TokenResponse = {
+      access_token: accessToken,
+      token_type: 'Bearer',
+      expires_in: ACCESS_TOKEN_TTL_SEC,
+      scope: scopes.join(' '),
+    };
+    if (!issueRefreshToken) {
+      return (await OAuthTokenFamilyRevocation.isRevoked(familyId, user._id)) ? null : response;
+    }
     const { token: refreshToken, tokenHash } = OAuthRefreshToken.generateToken();
     const row = await OAuthRefreshToken.create({
       tokenHash,
@@ -723,12 +1023,6 @@ export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
       await OAuthRefreshToken.updateOne({ _id: row._id, userId: user._id, revokedAt: null }, { $set: { revokedAt: new Date() } });
       return null;
     }
-    return {
-      access_token: accessToken,
-      token_type: 'Bearer' as const,
-      expires_in: ACCESS_TOKEN_TTL_SEC,
-      refresh_token: refreshToken,
-      scope: scopes.join(' '),
-    };
+    return { ...response, refresh_token: refreshToken };
   }
 };

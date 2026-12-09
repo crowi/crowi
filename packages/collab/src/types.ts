@@ -1,4 +1,4 @@
-import type { SerializedAccessVectorV1, WsTokenPayload } from '@crowi/api-contract';
+import type { SerializedAccessVectorV1, WsCredentialRef, WsTokenPayload } from '@crowi/api-contract';
 import type { CollabCommittedSnapshot } from './models';
 
 /**
@@ -12,6 +12,7 @@ import type { CollabCommittedSnapshot } from './models';
  *   - `epoch` — the Page's `collabLifecycleVersion` the connection authenticated against.
  *   - `av` — the whole serialized access vector the authentication rested on.
  *   - `connectionId` — a server-minted UUID, never taken from the token, awareness or any client JSON.
+ *   - `credential` — what the token was minted with; the connection closes once it is revoked.
  */
 export interface CollabContext {
   userId: string;
@@ -20,6 +21,7 @@ export interface CollabContext {
   epoch: number;
   av: SerializedAccessVectorV1;
   connectionId: string;
+  credential: WsCredentialRef;
 }
 
 /**

@@ -21,11 +21,10 @@ import request from 'supertest';
  *
  * `GET /user/:username/subpages` (feature-user-page-subpages-tab) is a
  * path-rooted, fully-recursive listing under `/user/:username/` — distinct
- * from the creator-rooted `pages` above. It also requires BOTH
- * `profile:read` and `pages:read` (the other three routes register only
- * `profile:read`) and is exercised against the real, parameter-expanded URL
- * so the AND-stacked `applyScope` calls actually match — see the
- * "scope boundary" describe block below.
+ * from the creator-rooted `pages` above. Every route that returns page rows
+ * requires BOTH `profile:read` and `pages:read`, and is exercised against the
+ * real, parameter-expanded URL so the AND-stacked `applyScope` calls actually
+ * match — see the "scope boundary" describe block and the profile one after it.
  */
 
 const seedActiveUser = async (info: { name: string; username: string; email: string; password: string }) => {
@@ -815,6 +814,23 @@ describe('Routes /api/user (Hono)', () => {
         expect(res.status).toBe(200);
       });
     });
+  });
+
+  it('user page, bookmarks and created pages need profile:read and pages:read', async () => {
+    const tokenWith = (...scopes: ('profile:read' | 'pages:read' | 'read')[]) =>
+      createJwtUtil(crowi).signOauthAccessToken({ user: targetUser, scopes, clientId: 'crowi-cli' });
+    const get = (path: string, token: string) => request(app).get(path).set('Authorization', `Bearer ${token}`);
+
+    for (const path of [`/api/user/${TARGET_USERNAME}`, `/api/user/${TARGET_USERNAME}/bookmarks`, `/api/user/${TARGET_USERNAME}/pages`]) {
+      for (const token of [tokenWith('profile:read'), tokenWith('pages:read')]) {
+        const refused = await get(path, token);
+        expect({ path, status: refused.status, code: refused.body.error?.code }).toEqual({ path, status: 403, code: 'INSUFFICIENT_SCOPE' });
+      }
+      for (const token of [tokenWith('profile:read', 'pages:read'), tokenWith('read')]) {
+        expect({ path, status: (await get(path, token)).status }).toEqual({ path, status: 200 });
+      }
+    }
+    expect((await get('/api/users', tokenWith('profile:read'))).status).toBe(200);
   });
 
   describe('read surfaces of a profile (RFC-0026 B-2 / L-2)', () => {

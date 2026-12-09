@@ -258,7 +258,7 @@ export type LinkShareLevel = 'read' | 'comment' | 'edit';
 export type LinkShareChange = 'enabled' | 'raised' | 'lowered' | 'disabled' | 'unchanged';
 
 /** The level a policy's link holder binding gives, or `null` when it has none. */
-export function linkShareOf(bindings: readonly CanonicalPageAccessBinding[]): LinkShareLevel | null {
+export function linkShareOf(bindings: readonly { principalType: string; level: string }[]): LinkShareLevel | null {
   const found = bindings.find((b) => b.principalType === 'linkClaimant');
   return found && found.level !== 'manage' ? (found.level as LinkShareLevel) : null;
 }

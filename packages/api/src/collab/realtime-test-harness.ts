@@ -16,8 +16,9 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import readline from 'node:readline';
+import type { WsCredentialRef } from '@crowi/api-contract';
 import type { CollabAuthorizationPort, CollabDecision, CollabPersistencePort, EditorCapCounter, InvalidateReason, RecheckTarget } from '@crowi/collab';
-import type { Extension } from '@hocuspocus/server';
+import type { Document, Extension } from '@hocuspocus/server';
 import Crowi from 'src/crowi';
 import { createWsTokenUtil } from 'src/util/ws-token';
 import { WebSocketServer, type WebSocket as WsWebSocket } from 'ws';
@@ -130,6 +131,10 @@ async function main(): Promise<void> {
       await pass('authorization.readCollabAdmissionFacts');
       return realAuthorization.readCollabAdmissionFacts(pageId);
     },
+    async checkCredential(userId, cred, scope) {
+      await pass('authorization.checkCredential');
+      return realAuthorization.checkCredential(userId, cred, scope);
+    },
   };
   const realPersistence = createCollabPersistenceAdapter(crowi);
   const persistence: CollabPersistencePort = wrapPort('persistence', realPersistence);
@@ -147,9 +152,18 @@ async function main(): Promise<void> {
     if (!extension) throw new Error('realtime-test-harness: the Redis extension was not built');
     extensions.push(extension);
   }
+  // Every document instance the engine loads, per page in load order. The registry answers by name, so after an
+  // invalidation detaches a document only these references still reach it.
+  const instances = new Map<string, Array<{ document: Document; unloadsSettled: number }>>();
   extensions.push({
-    async afterLoadDocument() {
+    async afterLoadDocument({ document, documentName }: { document: Document; documentName: string }) {
+      const list = instances.get(documentName) ?? [];
+      list.push({ document, unloadsSettled: 0 });
+      instances.set(documentName, list);
       await pass('engine.afterLoadDocument');
+    },
+    async beforeUnloadDocument() {
+      await pass('engine.beforeUnloadDocument');
     },
   } as Extension);
 
@@ -171,9 +185,23 @@ async function main(): Promise<void> {
     recheckTickMs: Number(process.env.CROWI_RT_TICK_MS ?? 0),
     recheckDeadlineMs: Number(process.env.CROWI_RT_DEADLINE_MS ?? 5000),
     invalidateGraceMs: Number(process.env.CROWI_RT_GRACE_MS ?? 100),
+    // The drain runs through a fault point so a test can hold it past the grace.
+    invalidateSchedule: (fn, ms) => {
+      setTimeout(() => void pass('engine.invalidateDrain').then(fn), ms);
+    },
     checkpointRetryBaseMs: Number(process.env.CROWI_RT_RETRY_MS ?? 5000),
   });
   const { hocuspocus } = engine;
+  // Count each instance's settled unloads: an unload that removes nothing leaves no other trace to wait on.
+  const unloadDocument = hocuspocus.unloadDocument.bind(hocuspocus);
+  hocuspocus.unloadDocument = async (document: Document) => {
+    try {
+      return await unloadDocument(document);
+    } finally {
+      const entry = instances.get(document.name)?.find((candidate) => candidate.document === document);
+      if (entry) entry.unloadsSettled += 1;
+    }
+  };
 
   const server = http.createServer();
   const wss = new WebSocketServer({ noServer: true });
@@ -200,7 +228,12 @@ async function main(): Promise<void> {
       const userId = String(args.userId);
       const probe = await realAuthorization.probe(pageId, userId);
       if (probe.kind !== 'versioned') throw new Error('not authorized');
-      return tokens.signWsToken({ userId, pageId, readonly: Boolean(args.readonly), epoch: probe.facts.epoch, av: probe.av }).token;
+      let cred = args.cred as WsCredentialRef | undefined;
+      if (!cred) {
+        const user = await crowi.model('User').findById(userId);
+        cred = { kind: 'web', authVersion: user?.authVersion ?? 0 };
+      }
+      return tokens.signWsToken({ userId, pageId, readonly: Boolean(args.readonly), epoch: probe.facts.epoch, av: probe.av, cred }).token;
     },
     decide(args) {
       const key = String(args.userId ?? '*');
@@ -240,6 +273,16 @@ async function main(): Promise<void> {
       const doc = hocuspocus.documents.get(String(args.pageId));
       if (!doc) return { loaded: false, connections: 0, text: null };
       return { loaded: true, connections: doc.getConnectionsCount(), text: doc.getText('content').toString() };
+    },
+    documentInstances(args) {
+      const pageId = String(args.pageId);
+      return (instances.get(pageId) ?? []).map(({ document, unloadsSettled }) => ({
+        registered: hocuspocus.documents.get(pageId) === document,
+        connections: document.getConnectionsCount(),
+        unloadsSettled,
+        destroyed: document.isDestroyed,
+        text: document.getText('content').toString(),
+      }));
     },
     capCalls() {
       return capCalls;

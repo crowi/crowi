@@ -3,7 +3,7 @@ import type { onAuthenticatePayload } from '@hocuspocus/server';
 import { Types } from 'mongoose';
 import { createOnAuthenticate, createOnTokenSync } from '../hooks/on-authenticate';
 import type { CollabWsTokenUtil } from '../types';
-import { createTestAuthorization, createTestRechecker, makeFixtures, testVector } from './fixtures';
+import { createTestAuthorization, createTestRechecker, makeFixtures, testVector, testCredential } from './fixtures';
 import { registerTestModels, type SmokeMongo, startInMemoryMongo, type TestModels } from './setup';
 
 /**
@@ -53,7 +53,15 @@ describe('D-1: 未期限切れstale token、read/edit loss、draft作者、artif
     const rechecker = createTestRechecker(authorization.port);
     const onAuthenticate = createOnAuthenticate({ wsTokenUtil, authorization: authorization.port, rechecker });
     const token = (overrides: Partial<WsTokenPayload> = {}) =>
-      mint({ userId, pageId, readonly: false, epoch: (pageOverrides.collabLifecycleVersion as number) ?? 0, av: testVector(pageId, userId), ...overrides });
+      mint({
+        userId,
+        pageId,
+        readonly: false,
+        epoch: (pageOverrides.collabLifecycleVersion as number) ?? 0,
+        av: testVector(pageId, userId),
+        cred: testCredential,
+        ...overrides,
+      });
     return { pageId, userId, authorization, rechecker, onAuthenticate, token };
   };
 
@@ -126,10 +134,49 @@ describe('D-1: 未期限切れstale token、read/edit loss、draft作者、artif
     expect(rechecker.accessFor(context).current()).toMatchObject({ open: true, readonly: false, epoch: 0 });
     await expect(
       onTokenSync({
-        token: mint({ userId: new Types.ObjectId().toHexString(), pageId, readonly: false, epoch: 0, av: testVector(pageId, userId) }),
+        token: mint({
+          userId: new Types.ObjectId().toHexString(),
+          pageId,
+          readonly: false,
+          epoch: 0,
+          av: testVector(pageId, userId),
+          cred: testCredential,
+        }),
         context: { ...context },
       }),
     ).rejects.toThrow('not authorized');
     expect(rechecker.accessFor(context).current().open).toBe(false);
+  });
+
+  test('refuses a revoked credential and closes on a token sync of another credential', async () => {
+    const { pageId, userId, onAuthenticate, token, authorization, rechecker } = await setup();
+    const asked: Array<[string, string]> = [];
+    for (const answer of ['revoked', 'throw'] as const) {
+      authorization.controls.credential = () => answer;
+      await expect(onAuthenticate(payload(pageId, token()))).rejects.toThrow('not authorized');
+    }
+    authorization.controls.credential = (actor, _cred, scope) => {
+      asked.push([actor, scope]);
+      return 'live';
+    };
+    await onAuthenticate(payload(pageId, token({ readonly: true })));
+    const context = await onAuthenticate(payload(pageId, token()));
+    expect(asked).toEqual([
+      [userId, 'pages:read'],
+      [userId, 'pages:write'],
+    ]);
+    expect(context.credential).toEqual(testCredential);
+
+    const closed: number[] = [];
+    const transport = { close: (code: number) => closed.push(code) };
+    const request = {};
+    rechecker.registerTransport(request, transport);
+    const onSocket = await onAuthenticate({ ...payload(pageId, token()), request } as never);
+    const onTokenSync = createOnTokenSync({ wsTokenUtil, authorization: authorization.port, rechecker });
+    await onTokenSync({ token: token(), context: { ...onSocket } });
+    expect(closed).toEqual([]);
+    await expect(onTokenSync({ token: token({ cred: { kind: 'web', authVersion: 1 } }), context: { ...onSocket } })).rejects.toThrow('not authorized');
+    expect(closed).toEqual([4401]);
+    expect(rechecker.accessFor(onSocket).current().open).toBe(false);
   });
 });

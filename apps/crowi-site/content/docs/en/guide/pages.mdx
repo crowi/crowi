@@ -349,11 +349,15 @@ Keep the following in mind when renaming:
   only job is to forward to the new URL. This is useful when you want to
   avoid breaking external links to the old path. However, no redirect page
   is created when the destination is a portal page (ending with `/`).
+- A page in the trash cannot be renamed. [Restore](./trash) it first.
 
 > **Tip**: When you want to move a whole parent path at once (for example
 > everything under `/old-team/` to `/new-team/`), you can rename the entire
 > subtree in one operation. Collision checks for each page run up front, and
-> if even one collides the whole operation is aborted.
+> if even one collides the whole operation is aborted. A user's home page path
+> (`/user/<username>`) cannot be a destination. The move can also be aborted
+> when part of the destination is under a different access policy; in that
+> case, move those pages separately.
 
 ## Deleting a page
 
@@ -377,22 +381,22 @@ three options.
 | Grant | Internal value | Description |
 | ----- | -------------- | ----------- |
 | Public | `1` | All signed-in users can view and edit. The default. |
-| Anyone with the link | `2` | Restricted to people with the link. A signed-in user who opens the page's ID URL (`/<page id>`) is automatically registered as an editor of that page the first time they open it. |
+| Anyone with the link | `2` | Restricted to people with the link. A signed-in user who opens the share URL (`/<page id>?access=<key>`) is registered as an editor of that page. |
 | Just me | `4` | Only the creator can access it. |
 
 Grants behave as follows.
 
 - For pages whose grant is not Public, a grant check runs for viewing,
   editing, commenting, and history access alike.
-- The first time a signed-in user opens the ID URL of an **Anyone with the
-  link** page, they automatically become an editor of that page. From then
-  on — including by opening the page's regular path directly — they can
-  view, edit, move, delete, and change its sharing settings, not just read
-  it. There is no way to individually revoke this membership; it is lost
-  for everyone who joined this way once any editor re-saves the page's
-  sharing settings. Opening an **Anyone with the link** page always shows a
-  banner near the top of the screen — "Share this link to invite an
-  editor" — with the share URL and a copy button.
+- A signed-in user who opens the share URL of an **Anyone with the link**
+  page becomes an editor of that page. From then on — including by opening
+  the page's regular path directly — they can view, edit, move, delete, and
+  change its sharing settings, not just read it. Changing the page's sharing
+  settings (visibility) removes everyone who joined through the link.
+- Joining needs the key carried by the share URL; the page's ID URL
+  (`/<page id>`) alone does not admit anyone. People who manage an
+  **Anyone with the link** page see a banner near the top of the screen with
+  the share URL and a copy button. Hand out that URL to invite someone.
 - If a user without access rights directly specifies the page ID of a
   **Just me** page, the page is treated as "not found" to hide its very
   existence (a design that does not leak whether the user has permission).
@@ -400,6 +404,22 @@ Grants behave as follows.
 
 The grant can be changed while editing a page. Switching from Public to a
 restricted grant registers the acting user as a granted user.
+
+### The share URL (wikis using page permissions)
+
+On a wiki that has [switched to page permissions](../operations/upgrade), a page
+whose permissions give something to anyone with the link has a share URL. Only
+people with manage permission on the page can see it, in the banner at the top
+of the page and in the permission panel. There they can also:
+
+- **Replace the URL**: URLs handed out so far no longer admit anyone new.
+  People who already joined stay.
+- **Remove a participant**: remove the people who joined one at a time. Someone
+  who still has the URL can join again, so replace the URL as well to stop that.
+
+When the link setting is removed, or a move or similar changes which permission
+settings the page follows, everyone who joined is removed and earlier URLs stop
+working.
 
 ### Visual grant signal
 

@@ -10,7 +10,7 @@ import { PageContentTypeConflictError } from 'src/models/page';
 import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
 import * as deletionModule from 'src/service/page-history/deletion';
 import { VALID_ARTIFACT_HTML, validArtifactHtml } from 'src/test/artifact-fixtures';
-import { deletePageRowAfterPrepareRevision, failNativeCalls, newDriverFailure, withPointerGateHeld } from 'src/test/authorization-fixtures';
+import { deletePageRowAfterPrepareRevision, failNativeCalls, newDriverFailure, withPointerGateHeld, accessKeyFor } from 'src/test/authorization-fixtures';
 import { type ConfigRow, restoreCrowiConfig, snapshotCrowiConfig } from 'src/test/config-snapshot';
 import { enableArmsForTest, pushRevisionForTest, resetArmsForTest, updatePageForTest } from 'src/test/page-write-helpers';
 import { app, crowi, Fixture, responseBarrier } from 'src/test/setup';
@@ -2679,6 +2679,71 @@ describe('Routes /api/pages/revert (Hono revertDeletedPage)', () => {
         expect(res.status).toBe(200);
         expect(res.body.page).toMatchObject({ path: '/', grant: 1, status: 'published' });
       });
+    });
+  });
+
+  describe('arm off: revert of a live page, rename of a trashed page, landings on a home path', () => {
+    const post = (url: string, body: object) => request(app).post(url).set(authHeaders(accessToken)).set('Idempotency-Key', idempotencyKey()).send(body);
+    const pathOf = async (id: string) => (await Page.findById(id))?.path;
+
+    it('answers 404 to a revert of a live page and to a rename of a trashed one, moving nothing', async () => {
+      const live = await createPageViaApi(accessToken, `${PATH_PREFIX}a/trash/b`, '# live');
+      const trashed = await createPageViaApi(accessToken, `${PATH_PREFIX}gone`, '# gone');
+      await Page.updateOne({ _id: trashed._id }, { $set: { path: `/trash${PATH_PREFIX}gone`, status: 'deleted' } });
+
+      expect((await post('/api/pages/revert', { page_id: live._id })).status).toBe(404);
+      for (const include_descendants of [false, true]) {
+        const res = await post('/api/pages/rename', { page_id: trashed._id, new_path: `${PATH_PREFIX}back`, include_descendants });
+        expect(res.status).toBe(404);
+      }
+      expect(await pathOf(live._id)).toBe(`${PATH_PREFIX}a/trash/b`);
+      expect(await pathOf(trashed._id)).toBe(`/trash${PATH_PREFIX}gone`);
+    });
+
+    it('puts nothing on a home path, and still moves a folder below one', async () => {
+      const home = '/user/armOffLanding';
+      const top = await createPageViaApi(accessToken, `${PATH_PREFIX}x`, '# x');
+      const deep = await createPageViaApi(accessToken, `${PATH_PREFIX}x/user/armOffLanding`, '# deep');
+
+      // This route moves a subtree to `/` onto `//…` paths, which the name rule refuses.
+      const toRoot = await post('/api/pages/rename', { page_id: top._id, new_path: '/', include_descendants: true });
+      expect(toRoot.status).toBe(400);
+      expect(toRoot.body.error.code).toBe('PAGE_RENAME_TREE_FAILED');
+      expect(toRoot.body.error.conflicts).toEqual(
+        expect.arrayContaining([expect.objectContaining({ reasons: expect.arrayContaining(['rename_tree.error.can_not_use_this_name']) })]),
+      );
+      expect(await pathOf(top._id)).toBe(`${PATH_PREFIX}x`);
+      expect(await pathOf(deep._id)).toBe(`${PATH_PREFIX}x/user/armOffLanding`);
+
+      // A folder move by path never carries the folder's own Page, so only what lies below it arrives.
+      const below = await post('/api/pages/rename-subtree', { old_path: `${PATH_PREFIX}x`, new_path: home });
+      expect(below.status).toBe(200);
+      expect(await pathOf(top._id)).toBe(`${PATH_PREFIX}x`);
+      expect(await pathOf(deep._id)).toBe(`${home}/user/armOffLanding`);
+      expect(await Page.findOne({ path: { $in: [home, `${home}/`] } })).toBeNull();
+      await cleanupPathPrefix(home);
+    });
+
+    it('refuses a descendant that would arrive on a home path', async () => {
+      const portal = await createPageViaApi(accessToken, `${PATH_PREFIX}y/`, '# portal');
+      const home = '/user/armOffHome';
+
+      // With a second trailing slash the folder's own portal is not recognised as the folder, so it is carried along.
+      const res = await post('/api/pages/rename-subtree', { old_path: `${PATH_PREFIX}y//`, new_path: home });
+      expect(res.status).toBe(400);
+      expect(res.body.error.code).toBe('PAGE_RENAME_TREE_FAILED');
+      expect(res.body.error.conflicts).toEqual([{ path: `${home}/`, reasons: ['PAGE_INVALID_NAME'] }]);
+      expect(await pathOf(portal._id)).toBe(`${PATH_PREFIX}y/`);
+    });
+
+    it('moves a folder that has no page of its own to below a home path', async () => {
+      const home = '/user/armOffBelow';
+      const leaf = await createPageViaApi(accessToken, `${PATH_PREFIX}z/leaf`, '# leaf');
+
+      const res = await post('/api/pages/rename-subtree', { old_path: `${PATH_PREFIX}z`, new_path: `${home}/z` });
+      expect(res.status).toBe(200);
+      expect(await pathOf(leaf._id)).toBe(`${home}/z/leaf`);
+      await cleanupPathPrefix(home);
     });
   });
 });
@@ -6343,7 +6408,11 @@ describe('Routes /api/pages/link-access (Hono claimPageLinkAccessRoute — grant
 
   afterEach(() => cleanupPathPrefix(PATH_PREFIX));
 
-  const claim = (token: string, pageId: string) => request(app).post('/api/pages/link-access').set(authHeaders(token)).send({ page_id: pageId });
+  const claim = async (token: string, pageId: string) =>
+    request(app)
+      .post('/api/pages/link-access')
+      .set(authHeaders(token))
+      .send({ page_id: pageId, access: await accessKeyFor(crowi, pageId) });
 
   const grantedUsersOf = async (pageId: string): Promise<string[]> => {
     const Page = crowi.model('Page');
@@ -7374,7 +7443,11 @@ describe('Routes /api/pages — mutation levels (RFC-0026 mutation leaf)', () =>
     request(app).put('/api/pages').set(authHeaders(token)).set(headers).send(payload);
   const putGrant = (token: string, pageId: string, grant: number) =>
     request(app).put('/api/pages/grant').set(authHeaders(token)).send({ page_id: pageId, grant });
-  const claim = (token: string, pageId: string) => request(app).post('/api/pages/link-access').set(authHeaders(token)).send({ page_id: pageId });
+  const claim = async (token: string, pageId: string) =>
+    request(app)
+      .post('/api/pages/link-access')
+      .set(authHeaders(token))
+      .send({ page_id: pageId, access: await accessKeyFor(crowi, pageId) });
   const rowOf = (id: string | Types.ObjectId) => pages().findOne({ _id: new Types.ObjectId(String(id)) });
   const revisionCount = (id: string | Types.ObjectId) => Revision.countDocuments({ page: new Types.ObjectId(String(id)) });
 
@@ -8749,7 +8822,10 @@ describe('frozenのvisibility/claim-addがoperation・予約・Page mutation前4
     await frozen(async () => {
       const grant = await request(app).put('/api/pages/grant').set(authHeaders(owner.accessToken)).send({ page_id: restricted._id, grant: 4 });
       expect({ status: grant.status, body: grant.body }).toEqual({ status: 409, body: FROZEN });
-      const claim = await request(app).post('/api/pages/link-access').set(authHeaders(claimant.accessToken)).send({ page_id: restricted._id });
+      const claim = await request(app)
+        .post('/api/pages/link-access')
+        .set(authHeaders(claimant.accessToken))
+        .send({ page_id: restricted._id, access: await accessKeyFor(crowi, restricted._id) });
       expect({ status: claim.status, body: claim.body }).toEqual({ status: 409, body: FROZEN });
 
       // Authentication and the hiding of a Page the caller cannot read come first.
@@ -8757,11 +8833,21 @@ describe('frozenのvisibility/claim-addがoperation・予約・Page mutation前4
       const hiddenGrant = await request(app).put('/api/pages/grant').set(authHeaders(stranger.accessToken)).send({ page_id: ownerOnly._id, grant: 1 });
       expect(hiddenGrant.status).not.toBe(409);
       expect(hiddenGrant.body.error?.code).not.toBe('AUTHORIZATION_FROZEN');
-      const hiddenClaim = await request(app).post('/api/pages/link-access').set(authHeaders(stranger.accessToken)).send({ page_id: ownerOnly._id });
+      const hiddenClaim = await request(app)
+        .post('/api/pages/link-access')
+        .set(authHeaders(stranger.accessToken))
+        .send({ page_id: ownerOnly._id, access: await accessKeyFor(crowi, ownerOnly._id) });
       expect(hiddenClaim.body.error?.code).not.toBe('AUTHORIZATION_FROZEN');
 
       // A read that needs no write is still answered: the owner's own claim and the plain page read.
-      expect((await request(app).post('/api/pages/link-access').set(authHeaders(owner.accessToken)).send({ page_id: restricted._id })).status).toBe(200);
+      expect(
+        (
+          await request(app)
+            .post('/api/pages/link-access')
+            .set(authHeaders(owner.accessToken))
+            .send({ page_id: restricted._id, access: await accessKeyFor(crowi, restricted._id) })
+        ).status,
+      ).toBe(200);
       expect((await request(app).get('/api/pages').query({ page_id: restricted._id }).set(authHeaders(owner.accessToken))).status).toBe(200);
     });
     expect(await operations()).toBe(operationsBefore);

@@ -747,3 +747,118 @@ describe('move preview (M) — portalizing an anchor keeps its region', () => {
     expect(await pointerOf(page._id)).toBe(String(own._id));
   });
 });
+
+describe('move preview (M) — landings, trashed pages and the order of a rename refusal', () => {
+  let alice: { _id: Types.ObjectId };
+  let mallory: { _id: Types.ObjectId };
+  let root: PolicySnapshotHead;
+
+  beforeAll(async () => {
+    alice = await makeUser(crowi);
+    mallory = await makeUser(crowi);
+    root = await rootHead();
+  });
+
+  afterEach(async () => {
+    await armOff();
+    await clearCollections('pages', 'authorizationoperations', 'pagehistoryoperations');
+    await resetNonRootPolicies();
+  });
+
+  const page = (path: string, status?: string) => readyPage(path, mallory, { head: root, ...(status ? { status } : {}) });
+
+  const move = (pageId: Types.ObjectId | null, oldPath: string | null, newPath: string, includeDescendants: boolean) => ({
+    command: includeDescendants ? ('subtree-rename' as const) : ('rename' as const),
+    actor: mallory,
+    pageId,
+    oldPath,
+    newPath,
+    includeDescendants,
+    createRedirect: false,
+    strategy: null,
+  });
+
+  const restore = (pageId: Types.ObjectId) => ({ ...move(pageId, null, '', false), command: 'restore' as const, newPath: null });
+
+  const badLandings = (...paths: string[]) => ({
+    ok: false,
+    refusal: {
+      status: 400,
+      body: {
+        error: {
+          code: 'PAGE_RENAME_TREE_FAILED',
+          message: 'Some pages cannot be moved to the destination path.',
+          conflicts: paths.map((path) => ({ path, reasons: ['PAGE_INVALID_NAME'] })),
+        },
+      },
+    },
+  });
+
+  const NOT_FOUND = { ok: false, refusal: { status: 404 } };
+
+  const pathsById = async (...ids: Types.ObjectId[]) => Promise.all(ids.map(async (id) => (await collectionOf('pages').findOne({ _id: id }))?.path));
+
+  it.each(['legacy', 'model'] as const)('refuses any landing on a user home path under %s authority, allows a folder below one', async (authority) => {
+    const tag = randomTag();
+    const home = `/user/u-${tag}`;
+    // The Page and its portal twin, which only older data holds together.
+    await page(`/x-${tag}`);
+    await page(`/x-${tag}/`);
+    const top = await page(`/y-${tag}`);
+    await page(`/y-${tag}/user/u-${tag}`);
+    await page(`/d-${tag}/note`);
+    await armOn(authority);
+
+    // A legacy folder move leaves the Page `/x` where it is and moves only its portal.
+    expect(await plan(move(null, `/x-${tag}`, home, true))).toEqual(badLandings(...(authority === 'model' ? [home, `${home}/`] : [`${home}/`])));
+    expect(await plan(move(top._id, null, '/', true))).toEqual(badLandings(home));
+
+    const below = move(null, `/d-${tag}`, `${home}/drafts-${tag}`, true);
+    expect(await runHierarchyCommand({ ...below, ...confirmationOf(await planFor(below)) })).toMatchObject({ kind: 'completed' });
+  });
+
+  it.each(['legacy', 'model'] as const)('restores only trashed pages under %s authority', async (authority) => {
+    const tag = randomTag();
+    const live = [await page(`/trashy-${tag}`), await page(`/a-${tag}/trash/b`), await page(`/trash/live-${tag}`), await page(`/c-${tag}`, 'deleted')];
+    const trashed = await page(`/trash/gone-${tag}`, 'deleted');
+    await armOn(authority);
+
+    for (const target of live) expect(await plan(restore(target._id))).toEqual(NOT_FOUND);
+    expect(await pathsById(...live.map((target) => target._id))).toEqual(live.map((target) => target.path));
+
+    const request = restore(trashed._id);
+    expect(await runHierarchyCommand({ ...request, ...confirmationOf(await planFor(request)) })).toMatchObject({ kind: 'completed' });
+    expect(await pathsById(trashed._id)).toEqual([`/gone-${tag}`]);
+  });
+
+  it.each(['legacy', 'model'] as const)('refuses to rename a trashed page under %s authority', async (authority) => {
+    const tag = randomTag();
+    const trashed = await page(`/trash/gone-${tag}`, 'deleted');
+    await armOn(authority);
+
+    expect(await plan(move(trashed._id, null, `/back-${tag}`, false))).toEqual(NOT_FOUND);
+    expect(await plan(move(trashed._id, null, `/back-${tag}`, true))).toEqual(NOT_FOUND);
+    expect(await pathsById(trashed._id)).toEqual([trashed.path]);
+  });
+
+  it('a single rename answers the same for occupied, twin and free paths in an area the caller cannot use', async () => {
+    const tag = randomTag();
+    const own = await page(`/own-${tag}`);
+    for (const [bindings, status] of [
+      [[], 404],
+      [[binding('user', mallory._id, 'read')], 403],
+    ] as const) {
+      const area = `/area-${status}-${tag}`;
+      const anchor = await page(area);
+      const head = await publishPolicy(crowi, [binding('user', alice._id, 'manage'), ...bindings], { kind: 'page', anchorPageId: anchor._id });
+      await collectionOf('pages').updateOne({ _id: anchor._id }, { $set: { effectiveAccessPolicyId: head._id } });
+      await readyPage(`${area}/occupied`, alice, { head });
+      await readyPage(`${area}/twin`, alice, { head });
+      await armOn('model');
+      for (const destination of [`${area}/occupied`, `${area}/twin/`, `${area}/free`]) {
+        expect(await plan(move(own._id, null, destination, false))).toEqual({ ok: false, refusal: { status } });
+      }
+      await armOff();
+    }
+  });
+});

@@ -25,9 +25,10 @@
  *     `forbid` except MCP — REST must never honour a token minted for another
  *     resource (RFC-0022 §6.4), while `/mcp` `require`s an `oauth_access`
  *     whose `iss` / `aud` / `family_id` match its canonical resource, whose
- *     client exists and whose refresh-token family is not revoked. The field
- *     is required so a new boundary cannot be added without stating its
- *     audience handling.
+ *     client is admitted (`service/oauth-client-resolver.ts`; an external
+ *     client's scopes are narrowed to the policy cap) and whose refresh-token
+ *     family is not revoked. The field is required so a new boundary cannot be
+ *     added without stating its audience handling.
  *
  * Every boundary shares the rest: 401 `AUTHENTICATION_REQUIRED` on missing /
  * invalid / expired token or unknown user (body shape matches
@@ -43,6 +44,7 @@ import { getCookie } from 'hono/cookie';
 import { createMiddleware } from 'hono/factory';
 import type Crowi from 'src/crowi';
 import type { UserDocument } from 'src/models/user';
+import { narrowToPermittedScopes, resolveAdmittedOAuthClient } from 'src/service/oauth-client-resolver';
 import { createJwtUtil, isCurrentAuthVersion } from 'src/util/jwt';
 import type { z } from 'zod';
 
@@ -68,14 +70,14 @@ export const AUTH_REQUIRED_BODY: AuthenticationRequiredError = {
  *    claim and is granted **all** scopes, so `requireScope` always passes
  *    and the existing UI behaviour is unchanged.
  *  - `oauth`: an OAuth access token (`type: 'oauth_access'`). Scopes are
- *    limited to the token's `scope` claim and `clientId` identifies the
- *    issuing client.
+ *    limited to the token's `scope` claim, `clientId` identifies the
+ *    issuing client and `expiresAt` (seconds) is the token's own `exp`.
  *  - `pat`: a Personal Access Token (`crowi_pat_…` opaque Bearer,
  *    RFC-0010 Phase 2). Scopes are the stored token's `scopes`; `tokenId`
  *    is the PAT document id. Handlers that must stay web-session-only
  *    (e.g. PAT management) branch on `kind !== 'web'`.
  */
-export type AuthContext = { kind: 'web'; via: 'header' | 'cookie' } | { kind: 'oauth'; clientId: string } | { kind: 'pat'; tokenId: string };
+export type AuthContext = { kind: 'web'; via: 'header' | 'cookie' } | { kind: 'oauth'; clientId: string; expiresAt: number } | { kind: 'pat'; tokenId: string };
 
 /**
  * The already-authenticated caller of an in-process MCP tool dispatch
@@ -126,7 +128,7 @@ export type CredentialResolution = { ok: true } | { ok: false; status: 401 } | {
 export const createAuthDeps = (crowi: Crowi) => ({
   User: crowi.model('User'),
   PersonalAccessToken: crowi.model('PersonalAccessToken'),
-  OAuthClient: crowi.model('OAuthClient'),
+  admitMcpClient: (clientId: string) => resolveAdmittedOAuthClient(crowi, clientId, 'mcp'),
   OAuthTokenFamilyRevocation: crowi.model('OAuthTokenFamilyRevocation'),
   jwtUtil: createJwtUtil(crowi),
 });
@@ -166,7 +168,7 @@ export type AuthDeps = ReturnType<typeof createAuthDeps>;
  * account's PAT never bumps `lastUsedAt`.
  */
 export async function resolveCredential(c: Context<{ Variables: HonoAuthVariables }>, deps: AuthDeps, policy: CredentialPolicy): Promise<CredentialResolution> {
-  const { User, PersonalAccessToken, OAuthClient, OAuthTokenFamilyRevocation, jwtUtil } = deps;
+  const { User, PersonalAccessToken, admitMcpClient, OAuthTokenFamilyRevocation, jwtUtil } = deps;
   const authHeader = c.req.header('authorization');
 
   let token: string | null = null;
@@ -254,6 +256,7 @@ export async function resolveCredential(c: Context<{ Variables: HonoAuthVariable
 
     const required = policy.audience.mode === 'require' ? policy.audience : null;
     let familyId: string | undefined;
+    let permittedScopes: readonly Scope[] | null = null;
     let payload: ReturnType<typeof jwtUtil.verifyToken<'access' | 'refresh' | 'oauth_access'>>;
     if (required) {
       if (!policy.headerTokenKinds.has('oauth_access')) {
@@ -272,9 +275,11 @@ export async function resolveCredential(c: Context<{ Variables: HonoAuthVariable
       if (typeof payload.family_id !== 'string' || payload.family_id === '') {
         return { ok: false, status: 401 };
       }
-      if (!(await OAuthClient.findByClientId(payload.client_id))) {
+      const admission = await admitMcpClient(payload.client_id);
+      if (!admission.ok) {
         return { ok: false, status: 401 };
       }
+      permittedScopes = admission.permittedScopes;
       familyId = payload.family_id;
     } else {
       payload = jwtUtil.verifyToken(token, candidateTypes);
@@ -286,6 +291,12 @@ export async function resolveCredential(c: Context<{ Variables: HonoAuthVariable
       if (payload.type === 'oauth_access' && payload.aud !== undefined) {
         return { ok: false, status: 401 };
       }
+    }
+    // Every issued token is signed with an `exp`; an OAuth token without one has no lifetime to hold a connection to.
+    const { exp } = payload as { exp?: unknown };
+    const expiresAt = typeof exp === 'number' && Number.isInteger(exp) ? exp : null;
+    if (payload.type === 'oauth_access' && expiresAt === null) {
+      return { ok: false, status: 401 };
     }
     resolved = {
       userId: payload.userId,
@@ -299,8 +310,8 @@ export async function resolveCredential(c: Context<{ Variables: HonoAuthVariable
         // OAuth tokens are limited to their parsed `scope` claim.
         c.set('user', user);
         if (payload.type === 'oauth_access') {
-          c.set('authScopes', parseScopeClaim(payload.scope));
-          c.set('authContext', { kind: 'oauth', clientId: payload.client_id });
+          c.set('authScopes', new Set(narrowToPermittedScopes(parseScopeClaim(payload.scope), permittedScopes)));
+          c.set('authContext', { kind: 'oauth', clientId: payload.client_id, expiresAt: expiresAt as number });
         } else {
           c.set('authScopes', ALL_SCOPES);
           c.set('authContext', { kind: 'web', via: fromCookie ? 'cookie' : 'header' });

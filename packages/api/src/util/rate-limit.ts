@@ -24,6 +24,8 @@ const debug = Debug('crowi:util:rate-limit');
  * allowed. A rate limiter that hard-fails closed would turn a Redis
  * blip into a full feature outage, which is worse than briefly losing
  * the limit. The same posture is used by `editor-cap-counter.ts`.
+ * A caller whose limit has to survive a Redis failure chooses
+ * `onRedisError: 'local'`, which counts that hit in this process.
  */
 
 /**
@@ -61,6 +63,11 @@ export interface RateLimitOptions {
    * therefore `redisClient`) is.
    */
   keyspace?: RedisKeyspace;
+  /**
+   * What a hit whose Redis round-trip throws does: `'allow'` (default) lets it through, `'local'` counts it in this
+   * process's own window, so the limit weakens to per-replica instead of disappearing.
+   */
+  onRedisError?: 'allow' | 'local';
 }
 
 export interface RateLimitResult {
@@ -131,7 +138,7 @@ class InMemoryWindowStore {
  * in-memory, so callers never branch.
  */
 export function createRateLimiter(options: RateLimitOptions): RateLimiter {
-  const { name, limit, windowMs, redisClient, keyspace } = options;
+  const { name, limit, windowMs, redisClient, keyspace, onRedisError = 'allow' } = options;
   if (redisClient && !keyspace) {
     // A programmer error (a Redis-backed call site that forgot to resolve
     // a keyspace), not a Redis-availability concern — throw immediately at
@@ -170,6 +177,10 @@ export function createRateLimiter(options: RateLimitOptions): RateLimiter {
           }
           return evaluate(count, now);
         } catch (err) {
+          if (onRedisError === 'local') {
+            debug('redis hit failed for %s — counting in process: %s', key, (err as Error).message);
+            return evaluate(memory.hit(`${name}:${userId}`, window, windowMs), now);
+          }
           // Fail open — a Redis blip must not take the feature down.
           debug('redis hit failed for %s — failing open: %s', key, (err as Error).message);
           return { allowed: true, count: 0, limit, retryAfterSeconds: toRetryAfterSeconds(msUntilReset(now, windowMs)) };

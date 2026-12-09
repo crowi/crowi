@@ -24,7 +24,7 @@
  * literal, so the rename is intentional and clients refreshing tokens
  * now branch on `response.status === 401` instead of the inner code.
  */
-import { tokenLoginRoute, tokenLogoutRoute, tokenMeRoute, tokenRefreshRoute, tokenRegisterRoute } from '@crowi/api-contract';
+import { scopeSatisfies, tokenLoginRoute, tokenLogoutRoute, tokenMeRoute, tokenRefreshRoute, tokenRegisterRoute } from '@crowi/api-contract';
 import type { ErrorCode } from '@crowi/api-contract';
 import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
@@ -262,10 +262,13 @@ export const registerTokenAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>
     .openapi(tokenMeRoute, async (c) => {
       const user = c.get('user');
       c.header('Cache-Control', 'private, no-store');
+      // No route scope: any valid token may ask who it is. Only the address needs `profile:read`.
+      const { email, ...identity } = toAuthUser(user);
       return c.json(
         {
           user: {
-            ...toAuthUser(user),
+            ...identity,
+            ...(scopeSatisfies('profile:read', c.get('authScopes')) ? { email } : {}),
             status: user.status,
             createdAt: user.createdAt.toISOString(),
           },

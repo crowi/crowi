@@ -100,6 +100,8 @@ export async function runOAuthClientSeed(crowi: Crowi): Promise<void> {
           allowedScopes: [...spec.allowedScopes],
           firstParty: true,
           trusted: spec.trusted,
+          source: 'seeded',
+          status: 'active',
           createdAt: new Date(),
         },
       },

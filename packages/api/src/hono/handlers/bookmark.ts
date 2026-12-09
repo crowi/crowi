@@ -9,8 +9,10 @@
  *   POST   /bookmarks       — add a bookmark
  *   DELETE /bookmarks       — remove a bookmark
  *
- * Wire-format parity with the ts-rest era is preserved. The handlers
- * keep the legacy quirks:
+ * The single-page lookup answers `{ bookmark: null }` for a Page the caller
+ * can no longer read, so a stored row does not confirm that the Page exists.
+ *
+ * The handlers keep the legacy quirks:
  *
  *  - `addBookmark` returns `{ bookmark: null }` instead of 404 when the
  *    page is missing or not granted — this matches the legacy
@@ -29,13 +31,13 @@ import type Crowi from 'src/crowi';
 import type { BookmarkDocument } from 'src/models/bookmark';
 import type { PageDocument } from 'src/models/page';
 import { populatePageRelationData } from 'src/util/page-response';
-import { isPopulatedUser, isValidObjectId, toISOStringOrNull, toPageUser, toStringId } from 'src/util/ts-rest-helpers';
+import { isPopulatedUser, isValidObjectId, loadGrantedPage, toISOStringOrNull, toPageUser, toStringId } from 'src/util/ts-rest-helpers';
 
 import type { CrowiHonoBindings } from '../app';
 import { createJwtAuth } from '../middleware/auth';
 import { applyScope } from '../middleware/require-scope';
 
-import { type BookmarkLike, bookmarkToResponse, bookmarksToResponseList } from './_helpers/bookmark-response';
+import { type BookmarkLike, bookmarkToListRowResponse, bookmarksToResponseList } from './_helpers/bookmark-response';
 import { INTERNAL_ERROR_BODY, INVALID_PAGE_ID_BODY } from './_helpers/errors';
 
 const debug = Debug('crowi:hono:handlers:bookmark');
@@ -75,10 +77,16 @@ export const registerBookmarkRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>
           return c.json({ bookmark: null }, 200);
         }
 
+        // Same answer as "no bookmark": telling them apart would reveal that the Page exists.
+        const loaded = await loadGrantedPage(Page, page_id, user);
+        if ('error' in loaded) {
+          return c.json({ bookmark: null }, 200);
+        }
+
         // D-2 — `Bookmark.findByPageIdAndUserId` never populates `page`, so
         // this route has its own response schema (`GetBookmarkResponseSchema`)
         // with `page` as a bare id string; it does not go through
-        // `bookmarkToResponse` (which requires an `EnrichedPage`).
+        // `bookmarkToListRowResponse` (which requires an `EnrichedPage`).
         const obj = bookmark.toObject();
         return c.json(
           {
@@ -168,11 +176,11 @@ export const registerBookmarkRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>
         const bookmarkObj = created.toObject() as BookmarkLike;
 
         // D-2 — singleton enrichment (fixed 3-query batch of size 1); the
-        // enriched Page is passed straight to `bookmarkToResponse`'s second
-        // argument rather than assigned onto `bookmarkObj.page` (which
+        // enriched Page is passed straight to `bookmarkToListRowResponse`'s
+        // second argument rather than assigned onto `bookmarkObj.page` (which
         // would only be lost again on the next `toObject()`).
         const [enrichedPage] = await populatePageRelationData(crowi, [pageData], user);
-        return c.json({ bookmark: bookmarkToResponse(bookmarkObj, enrichedPage) }, 200);
+        return c.json({ bookmark: bookmarkToListRowResponse(bookmarkObj, enrichedPage) }, 200);
       } catch (err) {
         debug('Error adding bookmark:', (err as Error).message);
         return c.json(INTERNAL_ERROR_BODY, 500);

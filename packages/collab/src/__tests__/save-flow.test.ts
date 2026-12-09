@@ -66,8 +66,8 @@ describe('createSaveFlow.executeSave', () => {
       const contributor = new Types.ObjectId().toHexString();
       const h = createSaveHarness(models);
       const { document, access } = await h.open(pageId, user._id.toHexString());
-      h.tracker.record(pageId, contributor);
-      h.tracker.record(pageId, user._id.toHexString());
+      h.tracker.record(pageId, 0, contributor);
+      h.tracker.record(pageId, 0, user._id.toHexString());
       document.getText(CONTENT_FIELD).insert(0, '# Hello');
       await models.PageYjsUpdate.collection.insertOne({
         pageId: new Types.ObjectId(pageId),

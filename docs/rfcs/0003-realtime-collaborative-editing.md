@@ -469,7 +469,7 @@ provides the durability that autosave is usually invented to give.
 3. prepareRevision begins a MongoDB transaction and:
    a. Reads the current Y.Doc state.
    b. Extracts current Markdown from Y.Text.
-   c. Reads accumulated contributors from awareness session log.
+   c. Reads the contributors recorded from accepted edits.
    d. Creates a new Revision with body, type, contributors, etc.
    e. Runs the renderer pipeline (mode='save'):
       - parse → transform → render
@@ -510,16 +510,18 @@ synchronous path is correct.
 
 ### Contributors tracking
 
-Hocuspocus maintains a per-page, in-memory log of "userIds that
-participated in awareness since the last save". On every awareness
-update where a user is present in the doc, their userId is added.
+The server keeps, per page and document epoch, a set of "userIds whose
+edits were accepted since the last save". The id is the one the
+connection authenticated as; awareness state is client-declared and is
+not a source. With Redis the set is shared by every replica, otherwise
+it lives in the process.
 
-On save, this log becomes `Revision.contributors`. After save, the
-log is cleared.
+On save, this set becomes `Revision.contributors` and is cleared.
 
-If Hocuspocus restarts mid-session, the log is lost — the next save
-will have an incomplete contributors list. This is acceptable: the
-list is best-effort, not correctness-critical.
+The list is best-effort, not correctness-critical: a restart or a Redis
+outage can leave it incomplete, and an edit made just before a save may
+land on the next one. It never fails or delays a save beyond a short
+bound.
 
 ### The "whose save is it" question
 
@@ -531,7 +533,7 @@ We address this by reframing:
 
 - `savedBy` is the user who **triggered the checkpoint**, not "the
   author of all changes since last revision".
-- `contributors` lists everyone who participated.
+- `contributors` lists everyone else whose edits were accepted.
 - The revision history UI shows this honestly:
   > Rev #45 — checkpoint by Alice (with Bob, Carol)
   > 2 hours ago
@@ -847,7 +849,7 @@ Out of scope (deferred):
    verified by Hocuspocus.
 6. **Save trigger** → Explicit save only, no autosave.
 7. **Save semantics** → Checkpoint model: `savedBy` is the triggering
-   user, `contributors` lists all participants. Save invokes
+   user, `contributors` lists the other editors. Save invokes
    `Revision.prepareRevision` (RFC-0002) synchronously in one
    transaction.
 8. **Conflict handling** → Real-time cursor visibility + same-paragraph
@@ -925,8 +927,8 @@ Out of scope (deferred):
    to `PageYjsUpdate`, compact to `Page.yjsState` periodically.
 6. **Save flow**: implement Hocuspocus custom "save" message handler
    that invokes `Revision.prepareRevision` (RFC-0002 contract).
-7. **Contributors tracking**: in-memory awareness log per pageId,
-   persisted to `Revision.contributors` on save.
+7. **Contributors tracking**: per-page set of users whose edits were
+   accepted, persisted to `Revision.contributors` on save.
 8. **20-user cap**: Redis counter, `onConnect` check.
 9. **External-edit reload flow**: `onLoadDocument` checks
    `yjsState === null` and signals connected clients to reload.

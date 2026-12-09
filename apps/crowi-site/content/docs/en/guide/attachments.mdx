@@ -102,7 +102,8 @@ inline, but its script never runs.
 
 Embedding an SVG through image syntax in the body or an `<img>` tag looks
 exactly as before; only opening an SVG directly behaves differently. Mermaid
-and PlantUML diagrams are drawn straight into the body and are unaffected.
+and PlantUML diagrams are unaffected: they are not attachments, but images
+embedded in the body.
 
 The response headers involved, and what to watch for when running behind a
 reverse proxy, are covered in [Deployment topologies](../operations/deployment).
@@ -136,10 +137,9 @@ detail modal, or open `/api/attachments/<id>/original` directly.
 > **Tip**: Attachment delivery enforces the page's view permission. Even
 > if someone knows an attachment's URL, the file is not delivered to a
 > user who cannot view the owning page (a 404 is returned to hide its
-> existence). `/original` enforces this same page-view check, plus one
-> more requirement the canonical URL does not have: it additionally
-> requires the `attachments:read` scope, so a token scoped without it can
-> still fetch the canonical delivery URL but not `/original`.
+> existence). A token also needs the `attachments:read` scope on the
+> canonical delivery URL (`/api/attachments/<id>`), `/original` and
+> `/download` alike. Web sessions are not affected.
 
 ### The "All attachments" page
 

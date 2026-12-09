@@ -35,7 +35,7 @@ export const TokenMeResponseSchema = z.object({
   user: z.object({
     id: z.string(),
     username: z.string(),
-    email: z.string().email(),
+    email: z.string().email().optional().describe('Omitted for a token that does not satisfy `profile:read`.'),
     name: z.string(),
     image: z.string().optional(),
     status: z.number(),

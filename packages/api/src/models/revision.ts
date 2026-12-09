@@ -110,10 +110,10 @@ export interface RevisionDocument extends Document {
    */
   savedBy?: Types.ObjectId | null;
   /**
-   * RFC-0003: all users seen via awareness on the page since the last
-   * save. Phase 5 will write this from the in-memory awareness log at
-   * save time. Empty array (or undefined) for v1.x revisions and for
-   * single-user saves.
+   * RFC-0003: the users other than the saver whose edits the collab
+   * server accepted since the previous save. Recorded best effort, so an
+   * edit made just before a save can land on the next one. Empty array
+   * (or undefined) for v1.x revisions and for single-user saves.
    */
   contributors?: Types.ObjectId[];
   /**

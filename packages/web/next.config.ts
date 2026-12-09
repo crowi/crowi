@@ -54,12 +54,10 @@ const UPLOAD_PROXY_CLIENT_MAX_BODY_BYTES = 50 * 1024 * 1024 + 64 * 1024;
 // once when the dev server starts (not frozen into a build artifact), so it
 // doesn't have this problem.
 //
-// PATTERN FOR FUTURE OAuth METADATA ROUTES (e.g. RFC 9728
-// `/.well-known/oauth-protected-resource`, not implemented yet — see the
-// `.well-known` rewrite below): do NOT add a new web rewrite for it. Route
-// `/.well-known/*` to the api at the front proxy (Caddyfile's `@api`
-// matcher) instead, the same fix applied here for
-// `oauth-authorization-server`, and rely on same-origin delivery in prod. A
+// PATTERN FOR OAuth METADATA ROUTES (RFC 8414 and RFC 9728, see the
+// `.well-known` rewrites below): in prod do NOT serve them through a web
+// rewrite. Route `/.well-known/*` to the api at the front proxy (Caddyfile's
+// `@api` matcher) instead and rely on same-origin delivery. A
 // web-side rewrite is only safe for phases where the destination is
 // re-evaluated at dev-server startup from the current env (dev); standalone
 // prod freezes it into a build artifact instead, so it is not one of them.
@@ -204,10 +202,13 @@ function nextConfig(phase: PHASE_TYPE): NextConfig {
       //   same "where's the api" runtime-config problem as the route-handler
       //   option, for no benefit over just not routing this path to web.
       if (phase === PHASE_DEVELOPMENT_SERVER) {
-        rewrites.push({
-          source: '/.well-known/oauth-authorization-server',
-          destination: `${API_URL}/.well-known/oauth-authorization-server`,
-        });
+        for (const source of [
+          '/.well-known/oauth-authorization-server',
+          '/.well-known/oauth-protected-resource',
+          '/.well-known/oauth-protected-resource/:path*',
+        ]) {
+          rewrites.push({ source, destination: `${API_URL}${source}` });
+        }
       }
 
       return rewrites;

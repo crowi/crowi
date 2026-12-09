@@ -77,7 +77,7 @@ test('admin users list pagination (numbered mode): clicking a page number fetche
   test.setTimeout(90_000);
 
   // Admin users list default limit is 50 (ListAdminUsersRequestSchema) —
-  // invite 55 users (no email send) so the 2nd page is real.
+  // invite 55 users so the 2nd page is real.
   const token = `e2epageradmin${Date.now()}`;
   await inviteUsersViaApi(
     adminPage.context(),

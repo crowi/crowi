@@ -3,6 +3,7 @@ import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { STATUS_PUBLISHED } from 'src/models/page';
 import { populateCanonicalRevisions } from 'src/service/page-access/revision-reachability';
+import { readRequestAuthority, type RequestAuthority } from 'src/service/page-authorization-evaluator';
 import { createLogger } from './logger';
 import { isPopulatedRevision, type PageLike } from './page-response';
 import { isPopulatedUser, toStringId } from './ts-rest-helpers';
@@ -91,7 +92,8 @@ function accessMeta(id: string, page: PageLike): Record<string, unknown> {
   return { effective_policy_id: policyId, access_generation: page.accessGeneration ?? 0, access_claim_key: `${id}:${policyId}` };
 }
 
-function toSearchableDoc(id: string, target: PageLike, likeCount: number): SearchableDoc {
+/** Only the legacy search filter reads `granted_users`, so under model authority the document does not carry it. */
+function toSearchableDoc(id: string, target: PageLike, likeCount: number, mode: RequestAuthority['mode']): SearchableDoc {
   if (!isPopulatedRevision(target.revision)) throw new Error('revision is not populated');
   const creator = isPopulatedUser(target.creator) ? target.creator : null;
   // RFC-0020 — an artifact page's body is HTML, not prose; indexing it would make an agent-authored document's raw
@@ -104,7 +106,7 @@ function toSearchableDoc(id: string, target: PageLike, likeCount: number): Searc
     meta: {
       username: creator?.username,
       grant: target.grant,
-      granted_users: (target.grantedUsers ?? []).map(toStringId),
+      ...(mode === 'model' ? {} : { granted_users: (target.grantedUsers ?? []).map(toStringId) }),
       comment_count: target.commentCount ?? 0,
       like_count: likeCount,
       created_at: target.createdAt,
@@ -147,7 +149,7 @@ export async function projectPageForSearch(crowi: Crowi, id: string): Promise<Se
     return { kind: 'failed', reason: 'SEARCH_INDEX_FETCH_FAILED' };
   }
   try {
-    return { kind: 'index', doc: toSearchableDoc(id, fresh, likeCount) };
+    return { kind: 'index', doc: toSearchableDoc(id, fresh, likeCount, readRequestAuthority(crowi).mode) };
   } catch {
     return { kind: 'failed', reason: MAP_FAILED };
   }

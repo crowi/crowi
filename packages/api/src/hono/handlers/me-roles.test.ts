@@ -62,13 +62,26 @@ describe('GET /me/roles (Hono)', () => {
     expect(bobs.roles.map((role: { id: string }) => role.id)).not.toContain(hexOf(everyone?._id as Types.ObjectId));
   });
 
-  it('needs a valid credential but no scope, while a general profile read still does', async () => {
+  it('needs pages:read; no scope and profile:read alone are refused', async () => {
     const erin = await makeActor('scope');
+    const readers = await makeRole(crowi, 'readers');
+    await joinRole(crowi, readers, erin._id);
     const doc = (await collectionOf('users').findOne({ _id: erin._id })) as never;
-    const noScope = createJwtUtil(crowi).signOauthAccessToken({ user: doc, scopes: [] as never, clientId: 'crowi-cli' });
-    expect((await myRoles(noScope)).status).toBe(200);
-    const profile = await hono.request('/me', { headers: authHeaders(noScope) });
-    expect(profile.status).toBe(403);
+    const tokenWith = (...scopes: string[]) => createJwtUtil(crowi).signOauthAccessToken({ user: doc, scopes: scopes as never, clientId: 'crowi-cli' });
+
+    for (const token of [tokenWith(), tokenWith('profile:read')]) {
+      const refused = await myRoles(token);
+      expect(refused.status).toBe(403);
+      expect((await refused.json()).error.code).toBe('INSUFFICIENT_SCOPE');
+    }
+
+    const res = await myRoles(tokenWith('pages:read'));
+    expect(res.status).toBe(200);
+    const everyone = await readEveryoneRole(crowi);
+    expect(await res.json()).toEqual({
+      roles: [{ id: hexOf(readers), name: await nameOf(readers) }],
+      implicitRoles: [{ id: hexOf(everyone?._id as Types.ObjectId), name: everyone?.displayName }],
+    });
   });
 
   it('stops listing a Role the caller left', async () => {

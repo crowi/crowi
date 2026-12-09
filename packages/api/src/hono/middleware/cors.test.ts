@@ -159,6 +159,37 @@ describe('Hono cors middleware', () => {
     });
   });
 
+  it('metadata answers any origin without credentials and MCP exposes WWW-Authenticate', async () => {
+    const honoApp = buildHonoApp(crowi);
+    const send = (path: string, init: { method: string; headers: Record<string, string> }) => honoApp.fetch(new Request(`${BASE_ORIGIN}${path}`, init));
+    const preflight = (path: string, origin: string, requestHeaders: string) =>
+      send(path, {
+        method: 'OPTIONS',
+        headers: { Origin: origin, 'Access-Control-Request-Method': 'GET', 'Access-Control-Request-Headers': requestHeaders },
+      });
+    const elsewhere = 'https://elsewhere.example';
+
+    for (const path of ['/.well-known/oauth-authorization-server', '/.well-known/oauth-protected-resource', '/.well-known/oauth-protected-resource/api/mcp']) {
+      const actual = await send(path, { method: 'GET', headers: { Origin: elsewhere } });
+      expect([path, actual.status]).toEqual([path, 200]);
+      const options = await preflight(path, elsewhere, 'MCP-Protocol-Version');
+      for (const res of [actual, options]) {
+        expect(res.headers.get('access-control-allow-origin')).toBe('*');
+        expect(res.headers.get('access-control-allow-credentials')).toBeNull();
+      }
+      expect(options.headers.get('access-control-allow-headers')).toContain('MCP-Protocol-Version');
+    }
+
+    expect((await preflight('/pages', elsewhere, 'Authorization')).headers.get('access-control-allow-origin')).toBeNull();
+
+    const mcp = await send('/mcp', { method: 'POST', headers: { Origin: BASE_ORIGIN } });
+    expect(mcp.status).toBe(401);
+    expect(mcp.headers.get('access-control-expose-headers')).toContain('WWW-Authenticate');
+    const mcpPreflight = await preflight('/mcp', BASE_ORIGIN, 'Authorization,MCP-Protocol-Version');
+    expect(mcpPreflight.headers.get('access-control-allow-origin')).toBe(BASE_ORIGIN);
+    expect(mcpPreflight.headers.get('access-control-allow-headers')).toContain('MCP-Protocol-Version');
+  });
+
   describe('actual (non-preflight) request', () => {
     it('attaches Access-Control-Allow-Origin to the response for an allow-listed origin', async () => {
       const honoApp = buildHonoApp(crowi);

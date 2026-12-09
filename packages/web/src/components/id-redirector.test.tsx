@@ -26,10 +26,13 @@ vi.mock('@/lib/api-client', () => ({
 
 import { IdRedirector } from './id-redirector';
 
-function renderWithClient(pageId: string) {
+const KEY = 'k'.repeat(22);
+
+function renderWithClient(pageId: string, accessKey: string | null = KEY) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const wrapper = ({ children }: PropsWithChildren) => createElement(QueryClientProvider, { client }, children);
-  return render(<IdRedirector pageId={pageId} />, { wrapper });
+  window.history.replaceState(null, '', accessKey ? `/${pageId}?access=${accessKey}&tab=1` : `/${pageId}`);
+  return render(<IdRedirector pageId={pageId} accessKey={accessKey} />, { wrapper });
 }
 
 beforeEach(() => {
@@ -120,5 +123,36 @@ describe('IdRedirector — resolves via useClaimPageLinkAccess', () => {
 
     // baseLocale (ja) message text — see messages/ja.json "page.id_redirector_failed".
     await waitFor(() => expect(screen.getByText(/ページの検索に失敗しました/)).toBeInTheDocument());
+  });
+
+  it('claims only with access and strips it after a non-401 answer', async () => {
+    readPage.mockResolvedValue({ status: 200, json: async () => ({ page: { _id: 'p1', path: '/plain/example', grant: 2 } }) });
+    const plain = renderWithClient('p1', null);
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/plain/example'));
+    expect(claimLinkAccess).not.toHaveBeenCalled();
+    plain.unmount();
+
+    claimLinkAccess.mockResolvedValue({ status: 403, json: async () => ({}) });
+    renderWithClient('p1');
+    await waitFor(() => expect(window.location.search).toBe('?tab=1'));
+    expect(claimLinkAccess).toHaveBeenCalledWith({ json: { page_id: 'p1', access: KEY } });
+  });
+
+  it('reads the page without claiming when access is not shaped like a key', async () => {
+    readPage.mockResolvedValue({ status: 200, json: async () => ({ page: { _id: 'p1', path: '/plain/example', grant: 2 } }) });
+
+    renderWithClient('p1', KEY.slice(0, 10));
+
+    await waitFor(() => expect(replace).toHaveBeenCalledWith('/plain/example'));
+    expect(claimLinkAccess).not.toHaveBeenCalled();
+  });
+
+  it('keeps access in the URL on 401 so the login round trip returns with it', async () => {
+    claimLinkAccess.mockResolvedValue({ status: 401, json: async () => ({}) });
+
+    renderWithClient('p1');
+
+    await waitFor(() => expect(screen.getByText(/ページの検索に失敗しました/)).toBeInTheDocument());
+    expect(window.location.search).toBe(`?access=${KEY}&tab=1`);
   });
 });

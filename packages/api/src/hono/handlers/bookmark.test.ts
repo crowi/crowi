@@ -3,6 +3,7 @@ import request from 'supertest';
 
 import { app, crowi } from 'src/test/setup';
 import { authHeaders, createTestUser, createPageViaApi } from 'src/test/test-helpers';
+import { createJwtUtil } from 'src/util/jwt';
 
 /**
  * RFC-0006 Phase 4 Batch 3 — integration tests for the migrated
@@ -102,6 +103,29 @@ describe('Routes /api/bookmarks (Hono)', () => {
       expect(res.body.bookmark.seenUsersCount).toBeUndefined();
       expect(res.body.bookmark.isLiked).toBeUndefined();
     });
+
+    it('answers null for a bookmarked page the caller can no longer read', async () => {
+      const page = await createPageViaApi(accessToken, `${PATH_PREFIX}lost-read`, '# shared');
+      expect((await request(app).post('/api/bookmarks').set(authHeaders(otherAccessToken)).send({ page_id: page._id })).body.bookmark).not.toBeNull();
+      expect((await request(app).put('/api/pages/grant').set(authHeaders(accessToken)).send({ page_id: page._id, grant: 4 })).status).toBe(200);
+
+      const res = await request(app).get('/api/bookmarks').set(authHeaders(otherAccessToken)).query({ page_id: page._id });
+
+      expect(res.status).toBe(200);
+      expect(res.body).toEqual({ bookmark: null });
+      expect(await crowi.model('Bookmark').countDocuments({ page: new Types.ObjectId(page._id) })).toBe(1);
+    });
+
+    it.each(['draft', 'deleted'])("still returns the bookmark of the caller's own %s page", async (status) => {
+      const page = await createPageViaApi(accessToken, `${PATH_PREFIX}own-${status}`, '# own');
+      await request(app).post('/api/bookmarks').set(authHeaders(accessToken)).send({ page_id: page._id });
+      await crowi.model('Page').updateOne({ _id: page._id }, { $set: { status } });
+
+      const res = await request(app).get('/api/bookmarks').set(authHeaders(accessToken)).query({ page_id: page._id });
+
+      expect(res.status).toBe(200);
+      expect(res.body.bookmark.page).toBe(page._id);
+    });
   });
 
   describe('POST /api/bookmarks', () => {
@@ -142,8 +166,47 @@ describe('Routes /api/bookmarks (Hono)', () => {
       expect(stored).not.toBeNull();
     });
 
+    it('does not return the page body to a bookmarks:write-only token', async () => {
+      const page = await createPageViaApi(accessToken, `${PATH_PREFIX}no-body`, '# body-marker-9f2c');
+      const writeOnly = createJwtUtil(crowi).signOauthAccessToken({ user: { _id: userId } as never, scopes: ['bookmarks:write'], clientId: 'crowi-cli' });
+
+      const res = await request(app).post('/api/bookmarks').set(authHeaders(writeOnly)).send({ page_id: page._id });
+
+      expect(res.status).toBe(200);
+      expect(res.body.bookmark.page.path).toBe(page.path);
+      expect(res.body.bookmark.page.revision).not.toHaveProperty('body');
+      expect(JSON.stringify(res.body)).not.toContain('body-marker-9f2c');
+    });
+
+    it('returns the page as the same list row GET /bookmarks/me serves', async () => {
+      const page = await createPageViaApi(accessToken, `${PATH_PREFIX}same-row`, '# row');
+
+      const added = await request(app).post('/api/bookmarks').set(authHeaders(accessToken)).send({ page_id: page._id });
+      const listed = await request(app).get('/api/bookmarks/me').set(authHeaders(accessToken));
+
+      const row = listed.body.bookmarks.find((b: { page: { _id: string } }) => b.page._id === page._id).page;
+      const addedPage = added.body.bookmark.page;
+      // The by-id load also resolves `latestRevision` (a bare id, an optional list-row field); the list query does not.
+      expect(
+        Object.keys(addedPage)
+          .filter((key) => key !== 'latestRevision')
+          .sort(),
+      ).toEqual(Object.keys(row).sort());
+      expect(addedPage.revision).not.toHaveProperty('meta');
+      expect(addedPage.revision).not.toHaveProperty('renderedAst');
+      const pick = ({ _id, path, contentType, likerCount, isLiked, seenUsersCount }: Record<string, unknown>) => ({
+        _id,
+        path,
+        contentType,
+        likerCount,
+        isLiked,
+        seenUsersCount,
+      });
+      expect(pick(addedPage)).toEqual(pick(row));
+    });
+
     // AC-4/D-2 — the enriched Page (likerCount/seenUsersCount/isLiked) must
-    // survive into the response through `bookmarkToResponse`'s second
+    // survive into the response through `bookmarkToListRowResponse`'s second
     // argument, not `bookmark.toObject().page` (which re-serializes the
     // populated Page sub-document by schema and drops the in-place
     // Object.assign-mutated enrichment fields).

@@ -153,7 +153,7 @@ describe('Routes /api/pages/:id/presence-token (Hono getPresenceToken)', () => {
     // A token minted for the collab channel must not verify as a
     // presence token — the issuers differ.
     const { createWsTokenUtil } = await import('src/util/ws-token');
-    const wsToken = createWsTokenUtil().signWsToken({ userId: 'u', pageId: 'p', readonly: false, epoch: 0 }).token;
+    const wsToken = createWsTokenUtil().signWsToken({ cred: { kind: 'web', authVersion: 0 }, userId: 'u', pageId: 'p', readonly: false, epoch: 0 }).token;
     const verified = createPresenceTokenUtil().verifyPresenceToken(wsToken);
     expect(verified).toBeNull();
   });

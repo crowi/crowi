@@ -783,7 +783,7 @@ describe('PluginManager.activate — credential-vault deny-list boot validation 
       {
         plugin: bad,
         error:
-          "Plugin '@crowi/plugin-vault-bad' declares modelAccess including 'PersonalAccessToken', but credential-bearing core models cannot be granted to plugins. Denied models: Config, OAuthAuthorizationCode, OAuthClient, OAuthDeviceCode, OAuthRefreshToken, OAuthTokenFamilyRevocation, PersonalAccessToken, Share, ShareAccess.",
+          "Plugin '@crowi/plugin-vault-bad' declares modelAccess including 'PersonalAccessToken', but credential-bearing core models cannot be granted to plugins. Denied models: Config, OAuthAuthorizationCode, OAuthAuthorizationContext, OAuthClient, OAuthDeviceCode, OAuthRefreshToken, OAuthTokenFamilyRevocation, PersonalAccessToken, Share, ShareAccess.",
       },
     ]);
   });
@@ -1400,5 +1400,22 @@ describe('PluginManager.getReadinessIssues — core declarations (feature-core-c
     expect(manager.getReadinessIssues()).toEqual([
       { source: 'plugin', id: 'plugin:@crowi/plugin-mail-resend', pluginName: '@crowi/plugin-mail-resend', fields: [{ name: 'apiKey', configured: false }] },
     ]);
+  });
+});
+
+describe('PluginManager.isMailReady', () => {
+  const smtp = stubPlugin({ name: '@crowi/plugin-mail-smtp', readiness: { registry: 'mail', driver: 'smtp', requiredConfigFields: ['host'] } });
+  const s3 = stubPlugin({ name: '@crowi/plugin-storage-aws-s3', readiness: { registry: 'storage', driver: 's3', requiredConfigFields: ['bucket'] } });
+
+  it.each([
+    ['everything mail needs is set, whatever else is missing', 'noreply@example.com', 'smtp.example.com', true],
+    ['mail:from is empty', '', 'smtp.example.com', false],
+    ["the selected sender's required field is empty", 'noreply@example.com', '', false],
+  ])('isMailReady follows the mail readiness issues: %s', (_case, from, host, expected) => {
+    const manager = new PluginManager(makeFakeCrowiWithNamespace({ 'mail:from': from, 'plugin:@crowi/plugin-mail-smtp:host': host }));
+    loadPluginsInto(manager, [smtp, s3]);
+    withSelectedDrivers(manager, { mail: 'smtp', storage: 's3' });
+
+    expect(manager.isMailReady()).toBe(expected);
   });
 });

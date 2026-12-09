@@ -13,6 +13,11 @@
  * boundary falls back to PAT only. RFC-0022 §6.2/§7. It never recognises the
  * private dispatch context, so a re-entrant dispatch is not authenticated.
  *
+ * Every 401 carries a Bearer `WWW-Authenticate` challenge (RFC 6750 / RFC 9728)
+ * so an MCP client can discover the authorization server. A rejected credential
+ * gets one fixed `invalid_token` text whatever the reason, so the response never
+ * tells which clients or token families exist. 403 and 500 carry no challenge.
+ *
  * A `resolveCredential` failure is mapped differently from every other
  * boundary: a `401` (credential unresolved) is wrapped in a JSON-RPC error
  * envelope, because the `@hono/mcp` transport hasn't taken over yet at this
@@ -23,11 +28,13 @@
  * caught here — it propagates to the app's `onError` (500), same posture as
  * `createJwtAuth`.
  */
+import type { Scope } from '@crowi/api-contract';
 import { createMiddleware } from 'hono/factory';
 
 import type Crowi from 'src/crowi';
 
-import { buildIssuer, buildMcpResource } from 'src/util/oauth-resource';
+import { readPermittedExternalScopes } from 'src/service/external-oauth-policy';
+import { buildIssuer, buildMcpResource, buildProtectedResourceMetadataUrl, type ResourceSource } from 'src/util/oauth-resource';
 
 import {
   AUDIENCE_POLICY_FORBID,
@@ -53,6 +60,17 @@ const jsonRpcError = (code: number, message: string) => ({ jsonrpc: '2.0' as con
 const MCP_HEADER_TOKEN_KINDS: ReadonlySet<HeaderTokenKind> = new Set(['pat']);
 const MCP_HEADER_TOKEN_KINDS_WITH_OAUTH: ReadonlySet<HeaderTokenKind> = new Set(['pat', 'oauth_access']);
 
+/** `invalidToken` is false only when the request presented no `Authorization` header at all. */
+export const buildMcpChallenge = (source: ResourceSource, { invalidToken, scopes }: { invalidToken: boolean; scopes: readonly Scope[] }): string => {
+  const metadataUrl = buildProtectedResourceMetadataUrl(source);
+  const params = [
+    ...(metadataUrl === null ? [] : [`resource_metadata="${metadataUrl}"`]),
+    `scope="${scopes.join(' ')}"`,
+    ...(invalidToken ? ['error="invalid_token"', 'error_description="The access token is invalid"'] : []),
+  ];
+  return `Bearer ${params.join(', ')}`;
+};
+
 export const createMcpAuth = (crowi: Crowi) => {
   const deps = createAuthDeps(crowi);
 
@@ -66,7 +84,11 @@ export const createMcpAuth = (crowi: Crowi) => {
     const result = await resolveCredential(c, deps, policy);
     if (!result.ok) {
       if (result.status === 401) {
-        return c.json(jsonRpcError(JSONRPC_AUTH_REQUIRED, 'MCP requires a valid Personal Access Token or OAuth access token.'), 401);
+        // Same presence test as `resolveCredential`; this boundary never reads the cookie.
+        const invalidToken = c.req.header('authorization') !== undefined;
+        return c.json(jsonRpcError(JSONRPC_AUTH_REQUIRED, 'MCP requires a valid Personal Access Token or OAuth access token.'), 401, {
+          'WWW-Authenticate': buildMcpChallenge(crowi, { invalidToken, scopes: await readPermittedExternalScopes(crowi) }),
+        });
       }
       // 403 (UserStatusError) — passed through unchanged, not wrapped in a
       // JSON-RPC envelope. Every non-MCP boundary does the same for a

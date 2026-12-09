@@ -127,7 +127,23 @@ async function snapshotControl(control: Locator): Promise<ControlSnapshot> {
 
 /** Centre and four inset corners of the control hit-test to the control itself (or its own children). */
 async function expectHitTestable(control: Locator): Promise<void> {
-  const hits = await control.evaluate((el) => {
+  expect(await hitTestPoints(control)).toEqual([true, true, true, true, true]);
+}
+
+/**
+ * The same check for a control inside a dialog that has just opened, polled.
+ * Radix sets `pointer-events: none` on body in an effect after the dialog
+ * mounts and only re-renders the dialog with its own `pointer-events: auto`
+ * one scheduler task later; in between, hits fall through the dialog to the
+ * overlay behind it. A control covered for real still fails once the poll
+ * times out.
+ */
+async function expectDialogControlHitTestable(control: Locator): Promise<void> {
+  await expect.poll(() => hitTestPoints(control)).toEqual([true, true, true, true, true]);
+}
+
+function hitTestPoints(control: Locator): Promise<boolean[]> {
+  return control.evaluate((el) => {
     const r = el.getBoundingClientRect();
     const points: Array<[number, number]> = [
       [r.left + r.width / 2, r.top + r.height / 2],
@@ -141,7 +157,6 @@ async function expectHitTestable(control: Locator): Promise<void> {
       return hit !== null && (hit === el || el.contains(hit));
     });
   });
-  expect(hits).toEqual([true, true, true, true, true]);
 }
 
 async function expectBodyInert(page: Page, boundary: Locator): Promise<void> {
@@ -413,7 +428,7 @@ test.describe('page body isolation (RFC-0026 §13)', () => {
     await expect(expanded.locator('button')).toHaveCount(0);
     const close = tableDialog.getByRole('button', { name: 'Close' });
     expect(await close.evaluate((el) => el.closest('[data-crowi-content-boundary]') === null)).toBe(true);
-    await expectHitTestable(close);
+    await expectDialogControlHitTestable(close);
     // The enlarged table scrolls inside its boundary to the last row.
     const scroller = expanded.locator('div.overflow-auto');
     expect(await scroller.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
@@ -430,7 +445,7 @@ test.describe('page body isolation (RFC-0026 §13)', () => {
     const enlarged = lightbox.locator('[data-crowi-content-boundary="expanded"] img');
     await expect(enlarged).toBeVisible();
     await expect(enlarged).toHaveAttribute('src', /^data:image\/svg\+xml;base64,/);
-    await expectHitTestable(lightbox.getByRole('button', { name: 'Close' }));
+    await expectDialogControlHitTestable(lightbox.getByRole('button', { name: 'Close' }));
     await adminPage.keyboard.press('Escape');
     await expect(lightbox).toBeHidden();
 

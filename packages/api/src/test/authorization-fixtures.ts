@@ -9,6 +9,7 @@ import { AuthorizationModelOperationalError } from 'src/models/authorization-mod
 import { canonicalizeBindings, type LowercaseObjectIdHex } from 'src/models/page-access-canonical';
 import type { PolicyScopeInput, PolicySnapshotHead } from 'src/models/page-access-policy';
 import { insertHeadedPolicy } from 'src/models/page-access-policy';
+import type { UserDocument } from 'src/models/user';
 import { acquirePointerOperationGate, releasePointerOperationGate } from 'src/models/pointer-operation-gate';
 import { createSnapshot, type UnvalidatedBinding, validatePageAccessBindings } from 'src/service/page-access/policy-bindings';
 import { Fixture } from './setup';
@@ -30,6 +31,7 @@ export const collectionOf = (
     | 'pageaccessgrants'
     | 'pageaccesssnapshotmanifests'
     | 'pagelinkclaims'
+    | 'pagelinkshares'
     | 'userauthorizationstates'
     | 'authorizationoperations'
     | 'authorizationauditevents'
@@ -243,6 +245,25 @@ export async function claimPageFor(crowi: Crowi, userId: Types.ObjectId, pageId:
     if (result.kind === 'accepted') return;
   }
   throw new Error('claimPageFor: could not win the actor CAS');
+}
+
+/** The access key a share URL of the Page carries now. */
+export async function accessKeyFor(crowi: Crowi, pageId: Types.ObjectId | string): Promise<string> {
+  const { ensurePageLinkShare } = await import('src/models/page-link-share');
+  const { accessKeyOf } = await import('src/service/page-access/link-share');
+  const id = new ObjectId(String(pageId));
+  const { nonce } = await ensurePageLinkShare(crowi, { pageId: id, actorId: id });
+  return accessKeyOf(hexOf(id), nonce);
+}
+
+/** `Page.findPageByIdForSharedLinkAccess` as the opener of the Page's share URL calls it. */
+export async function claimWithKey(crowi: Crowi, pageId: Types.ObjectId | string, user: UserDocument) {
+  return crowi.model('Page').findPageByIdForSharedLinkAccess(pageId as Types.ObjectId, user, await accessKeyFor(crowi, pageId));
+}
+
+/** The input of a link claim made with the Page's current key. */
+export async function linkClaim(crowi: Crowi, pageId: Types.ObjectId, actorId: Types.ObjectId) {
+  return { pageId, actorId, action: 'add' as const, accessKey: await accessKeyFor(crowi, pageId) };
 }
 
 /** A real Page row governed by `head`, with sensible published defaults that `fields` can override. */

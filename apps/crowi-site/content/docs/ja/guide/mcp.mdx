@@ -9,9 +9,14 @@ Crowi は **MCP (Model Context Protocol) サーバー** を内蔵しています
 
 接続先は wiki をブラウザで開いているのと同じアドレスの `/api/mcp` です (例: `https://wiki.example.com/api/mcp`)。
 
+つなぎ方は 2 つあります。
+
+- Claude Code や Codex CLI などは、**個人アクセストークン** でつなぎます (下の 1 と 2)。
+- ChatGPT と Claude.ai は、**OAuth** でつなぎます ([ChatGPT・Claude.ai から OAuth でつなぐ](#chatgptclaudeai-から-oauth-でつなぐ))。
+
 ## 1. トークンを発行する
 
-MCP は **個人アクセストークン** で認証します。[アカウントとセキュリティ](./account-security) の手順でトークンを 1 つ発行してください。
+個人アクセストークンでつなぐ場合は、[アカウントとセキュリティ](./account-security) の手順でトークンを 1 つ発行してください。
 
 MCP のほとんどのツールで使うスコープは 3 つです。`pages:read` が検索・閲覧・履歴・バックリンク・ページ一覧を、`pages:write` が作成・更新・リネーム・削除・復元を、`attachments:write` が添付ファイルの追加を許可します。Role を読むツールと権限の変更を提案するツールには、それぞれ別のスコープが要ります ([権限の変更を提案する](#権限の変更を提案する))。スコープの全一覧は [HTTP API](../reference/api) にあります。
 
@@ -37,6 +42,32 @@ claude mcp add --transport http crowi https://wiki.example.com/api/mcp \
 接続すると、AI は管理者が決めた「ページ整理方針」(ページをどこにどんな名前で作るか) を受け取ります。管理者は管理画面の「ページ整理方針」で編集でき、まだ編集していない wiki では既定の方針が渡されます。AI は `crowi_get_wiki_guidelines` ツールで、いつでも方針を読み直せます。方針は AI への助言で、サーバーがページ名や配置を検証したり拒否したりはしません。
 
 方針は接続したとき (`initialize`) に一度渡されます。管理者が方針を変えても、接続中のクライアントは再び `initialize` するまで古い方針を持ち続けます。ツールと CLI の `crowi guidelines` は、そのときの最新の方針を返します。
+
+## ChatGPT・Claude.ai から OAuth でつなぐ
+
+ChatGPT や Claude.ai の custom connector からは、トークンを発行せずに OAuth で接続できます。使えるのは、管理者がこの接続を有効にしている wiki だけです ([AI 連携](../operations/ai-integrations))。
+
+1. サービスの custom connector の追加の画面で、MCP の URL を入力します。管理者の AI 連携の画面に表示される URL (`https://wiki.example.com/api/mcp` の形) を、末尾に `/` を付けずにそのまま使います。wiki のアドレスに path が付く構成 (例: `https://example.com/wiki`) では、OAuth の接続は使えません。
+2. Crowi のサインインと同意の画面が開きます。初めて使うサービスでは「管理者の承認を待っています」と表示されることがあります。承認された後で、サービスの側からやり直してください。
+3. 同意の画面の内容を確かめ、権限を選んで許可します。
+
+同意の画面では次の点を確かめてください。
+
+- アプリの名前と host (ChatGPT は `chatgpt.com`、Claude.ai は `claude.ai`)
+- 接続先の「MCP の URL」
+- 「ログインしているアカウント」が自分の使いたいアカウントであること
+
+<Callout type="warn">
+  許可すると、wiki の内容が外部のサービスへ送られることがあります。読み書きを許可すると、そのアプリはあなたとして Crowi のページを作成・変更します。**自分でそのサービスから接続を始めたのでなければ、許可しないでください。**
+</Callout>
+
+「許可する権限」は「読むだけ」と「読み書き」から選びます (既定は読み書き)。管理者が上限を読むだけにしている場合は読むだけに固定され、すでにある接続の書き込みもできなくなります。上限が読み書きに戻っても、すでにある接続の権限は広がりません。書き込みが必要になったら、サービスの側から接続し直して読み書きを選んでください。権限が足りないツールはエラーを返すだけで、その場で権限を追加する案内は出ません。
+
+外部の接続で使えるのは、ページの読み取りと書き込みです。添付ファイルの追加と権限の変更の提案は、個人アクセストークンで接続して使います。
+
+接続を切るには、[アカウントとセキュリティ](./account-security) の「認証済みアプリ」でその接続を失効させます。次の request から止まります。
+
+Claude Code のように手元のコンピュータ (loopback) を redirect に使うクライアントは、この OAuth の接続を使えません。個人アクセストークンで接続してください。
 
 ## 使えるツール
 
@@ -141,7 +172,7 @@ AI は権限の変更を提案できますが、確定はできません。変�
 | `crowi_get_access_change_plan` | 変更案の状態を読む | 同上 |
 | `crowi_apply_access_change_plan` | 承認済みの変更案の実行を要求する | 同上 |
 
-新しい 3 つのスコープ (`page-access:propose` / `roles:read` / `roles:propose`) は、既存のトークンにも `read` / `write` にも含まれません。MCP は個人アクセストークンだけで接続するので、これまで MCP で使っていたスコープに、必要なスコープ (ページの変更案は `page-access:propose` と `pages:read`、Role と所属の変更案は `roles:propose` と `roles:read`) を加えて個人用 access token を発行し、MCP クライアントに設定している Authorization をその token に差し替えてください。これが再認可の手順です。
+新しい 3 つのスコープ (`page-access:propose` / `roles:read` / `roles:propose`) は、既存のトークンにも `read` / `write` にも含まれません。ChatGPT・Claude.ai などの外部の接続には、これらの権限の変更の提案のスコープが付きません。個人アクセストークンを使い、これまで MCP で使っていたスコープに、必要なスコープ (ページの変更案は `page-access:propose` と `pages:read`、Role と所属の変更案は `roles:propose` と `roles:read`) を加えて個人用 access token を発行し、MCP クライアントに設定している Authorization をその token に差し替えてください。これが再認可の手順です。
 
 `crowi_propose_access_change` の `idempotencyKey` は必須で、AI が呼ぶ前に 16〜128 文字の URL-safe な鍵を自分で作って控えます。応答を失ったときは、同じ鍵と同じ引数で呼び直すと、保存済みの元の変更案が返ります。`replay` が true の応答は、状態を問わずその鍵で保存した元の変更案なので、その変更案を追跡します。承認待ちなら人の承認を待ち、実行中・完了・失敗なら取得か `crowi_apply_access_change_plan` で結果を読みます。却下されていれば人が断ったので、同じ内容を出し直しません。新しい提案は別の鍵で行う別の操作です。
 
@@ -180,5 +211,6 @@ AI は権限の変更を提案できますが、確定はできません。変�
 
 - [アカウントとセキュリティ](./account-security) — トークンの管理と失効
 - [CLI (コマンドライン)](./cli) — 同じトークンでコマンドラインから使う
+- [AI 連携](../operations/ai-integrations) — 管理者向けの OAuth の接続の設定
 - [検索](./search) — wiki 側の検索の仕組み
 - [HTTP API](../reference/api) — スコープと MCP ツールの一覧

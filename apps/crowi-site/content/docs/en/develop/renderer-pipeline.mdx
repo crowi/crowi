@@ -43,7 +43,7 @@ When the web app shows a page, it passes HTML that the page's author wrote throu
 
 ## Sanitising SVG
 
-A renderer that produces or relays SVG uses `sanitizeSvg` (and `extractSvgDimensions` for reading its size) from the SDK — the same implementation the first-party PlantUML and Mermaid renderers use, stripping `script`, event handlers, `javascript:` URLs and the like. Do not write your own sanitiser; the SDK package is the only dependency you need to add.
+A renderer that produces or relays SVG uses `sanitizeSvg` (and `extractSvgDimensions` for reading its size) from the SDK — the same implementation the first-party PlantUML and Mermaid renderers use, stripping `script`, event handlers, `javascript:` URLs and the like. Do not write your own sanitiser; the SDK package is the only dependency you need to add. Do not inline even a sanitised SVG into the HTML: return it as an `<img>` with a `data:image/svg+xml;base64` source.
 
 ## How Mermaid is isolated
 

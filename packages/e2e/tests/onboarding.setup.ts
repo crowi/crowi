@@ -46,7 +46,7 @@ test('onboarding: install admin, configure mailpit SMTP, invite users, and accep
     await mail.configureFromAddress();
   });
 
-  await test.step('invite user-a and user-b with sendEmail enabled', async () => {
+  await test.step('invite user-a and user-b', async () => {
     const users = new AdminUsersPage(page);
     await users.inviteUsersByEmail([e2eUsers.userA.email, e2eUsers.userB.email]);
   });

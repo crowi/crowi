@@ -42,7 +42,8 @@ const channelForUser = (userId: string): string =>
 
 const describeMaybe = redisSmokeReachable.shared ? describe : describe.skip;
 
-const validTokenFor = (userId: string): string => createNotificationsTokenUtil().signNotificationsToken({ selfUserId: userId }).token;
+const validTokenFor = (userId: string): string =>
+  createNotificationsTokenUtil().signNotificationsToken({ cred: { kind: 'web', authVersion: 0 }, selfUserId: userId }).token;
 
 interface RealServer {
   httpServer: http.Server;
@@ -56,7 +57,7 @@ async function startRealServer(redisUrl: string): Promise<RealServer> {
   await redisClient.connect();
   const httpServer = http.createServer();
   const crowiLike = { redis: redisClient, getBaseUrl: () => SMOKE_CLIENT_URL, getEnv: () => ({}) as NodeJS.ProcessEnv } as unknown as Crowi;
-  const attachment = await attachNotificationsServer(httpServer, crowiLike);
+  const attachment = await attachNotificationsServer(httpServer, crowiLike, { checkCredential: async () => 'live' });
   await new Promise<void>((resolve) => httpServer.listen(0, '127.0.0.1', resolve));
   const port = (httpServer.address() as AddressInfo).port;
   return { httpServer, port, attachment, redisClient };

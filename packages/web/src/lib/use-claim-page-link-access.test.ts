@@ -15,6 +15,7 @@ import { useClaimPageLinkAccess } from './use-claim-page-link-access';
 // `@crowi/api-contract`'s schemas/page.ts.
 const RESTRICTED_PAGE = { _id: 'p1', path: '/shared/example', grant: 2, status: null };
 const PUBLIC_PAGE = { _id: 'p2', path: '/public/example', grant: 1, status: null };
+const KEY = 'k'.repeat(22);
 
 function makeClient() {
   return new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -34,6 +35,30 @@ afterEach(() => {
 });
 
 describe('useClaimPageLinkAccess', () => {
+  it('sends the key in the body and never without one', async () => {
+    claimLinkAccess.mockResolvedValue({ status: 401, json: async () => ({}) });
+    const client = makeClient();
+    const wrapper = wrapperFor(client);
+
+    const keyless = renderHook(() => useClaimPageLinkAccess('p1', null), { wrapper });
+    expect(keyless.result.current.isLoading).toBe(false);
+    expect(claimLinkAccess).not.toHaveBeenCalled();
+    keyless.unmount();
+
+    const keyed = renderHook(() => useClaimPageLinkAccess('p1', KEY), { wrapper });
+    await waitFor(() => expect(keyed.result.current.isError).toBe(true));
+    expect(claimLinkAccess).toHaveBeenCalledWith({ json: { page_id: 'p1', access: KEY } });
+    expect(keyed.result.current.answered).toBe(false);
+    expect(
+      JSON.stringify(
+        client
+          .getQueryCache()
+          .getAll()
+          .map((query) => query.queryKey),
+      ),
+    ).not.toContain(KEY);
+  });
+
   it('resolves a granted GRANT_RESTRICTED claim and invalidates the affected query families', async () => {
     claimLinkAccess.mockResolvedValue({
       status: 200,
@@ -42,11 +67,11 @@ describe('useClaimPageLinkAccess', () => {
 
     const client = makeClient();
     const invalidateSpy = vi.spyOn(client, 'invalidateQueries');
-    const { result } = renderHook(() => useClaimPageLinkAccess('p1'), { wrapper: wrapperFor(client) });
+    const { result } = renderHook(() => useClaimPageLinkAccess('p1', KEY), { wrapper: wrapperFor(client) });
 
     await waitFor(() => expect(result.current.page).toEqual(RESTRICTED_PAGE));
 
-    expect(claimLinkAccess).toHaveBeenCalledWith({ json: { page_id: 'p1' } });
+    expect(claimLinkAccess).toHaveBeenCalledWith({ json: { page_id: 'p1', access: KEY } });
     const keys = invalidateSpy.mock.calls.map((c) => c[0]?.queryKey);
     expect(keys).toContainEqual(['page', { path: '/shared/example' }]);
     expect(keys).toContainEqual(['pages', 'list']);
@@ -64,7 +89,7 @@ describe('useClaimPageLinkAccess', () => {
 
         const client = makeClient();
         const invalidateSpy = vi.spyOn(client, 'invalidateQueries');
-        const { result } = renderHook(() => useClaimPageLinkAccess('p1'), { wrapper: wrapperFor(client) });
+        const { result } = renderHook(() => useClaimPageLinkAccess('p1', KEY), { wrapper: wrapperFor(client) });
 
         await waitFor(() => expect(result.current.page).toEqual(RESTRICTED_PAGE));
         expect(result.current.notFound).toBe(false);
@@ -79,7 +104,7 @@ describe('useClaimPageLinkAccess', () => {
 
         const client = makeClient();
         const invalidateSpy = vi.spyOn(client, 'invalidateQueries');
-        const { result } = renderHook(() => useClaimPageLinkAccess('p1'), { wrapper: wrapperFor(client) });
+        const { result } = renderHook(() => useClaimPageLinkAccess('p1', KEY), { wrapper: wrapperFor(client) });
 
         await waitFor(() => expect(result.current.notFound).toBe(true));
         expect(result.current.page).toBeNull();
@@ -96,7 +121,7 @@ describe('useClaimPageLinkAccess', () => {
 
     const client = makeClient();
     const invalidateSpy = vi.spyOn(client, 'invalidateQueries');
-    const { result } = renderHook(() => useClaimPageLinkAccess('p2'), { wrapper: wrapperFor(client) });
+    const { result } = renderHook(() => useClaimPageLinkAccess('p2', KEY), { wrapper: wrapperFor(client) });
 
     await waitFor(() => expect(result.current.page).toEqual(PUBLIC_PAGE));
 
@@ -107,7 +132,7 @@ describe('useClaimPageLinkAccess', () => {
     claimLinkAccess.mockResolvedValue({ status: 404, json: async () => ({}) });
 
     const client = makeClient();
-    const { result } = renderHook(() => useClaimPageLinkAccess('missing'), { wrapper: wrapperFor(client) });
+    const { result } = renderHook(() => useClaimPageLinkAccess('missing', KEY), { wrapper: wrapperFor(client) });
 
     await waitFor(() => expect(result.current.notFound).toBe(true));
     expect(result.current.page).toBeNull();
@@ -118,7 +143,7 @@ describe('useClaimPageLinkAccess', () => {
     claimLinkAccess.mockResolvedValue({ status: 403, json: async () => ({}) });
 
     const client = makeClient();
-    const { result } = renderHook(() => useClaimPageLinkAccess('denied'), { wrapper: wrapperFor(client) });
+    const { result } = renderHook(() => useClaimPageLinkAccess('denied', KEY), { wrapper: wrapperFor(client) });
 
     await waitFor(() => expect(result.current.notGranted).toBe(true));
     expect(result.current.page).toBeNull();
@@ -132,7 +157,7 @@ describe('useClaimPageLinkAccess', () => {
     });
 
     const client = makeClient();
-    const { result } = renderHook(() => useClaimPageLinkAccess('rate-limited'), { wrapper: wrapperFor(client) });
+    const { result } = renderHook(() => useClaimPageLinkAccess('rate-limited', KEY), { wrapper: wrapperFor(client) });
 
     await waitFor(() => expect(result.current.isError).toBe(true));
     expect(result.current.notFound).toBe(false);
@@ -148,13 +173,13 @@ describe('useClaimPageLinkAccess', () => {
     const client = makeClient();
     const wrapper = wrapperFor(client);
 
-    const first = renderHook(() => useClaimPageLinkAccess('p1'), { wrapper });
+    const first = renderHook(() => useClaimPageLinkAccess('p1', KEY), { wrapper });
     await waitFor(() => expect(first.result.current.page).toEqual(RESTRICTED_PAGE));
     expect(claimLinkAccess).toHaveBeenCalledTimes(1);
 
     first.unmount();
 
-    const second = renderHook(() => useClaimPageLinkAccess('p1'), { wrapper });
+    const second = renderHook(() => useClaimPageLinkAccess('p1', KEY), { wrapper });
     await waitFor(() => expect(second.result.current.page).toEqual(RESTRICTED_PAGE));
     expect(claimLinkAccess).toHaveBeenCalledTimes(2);
   });
@@ -163,7 +188,7 @@ describe('useClaimPageLinkAccess', () => {
     claimLinkAccess.mockResolvedValue({ status: 403, json: async () => ({}) });
 
     const client = makeClient();
-    const { result } = renderHook(() => useClaimPageLinkAccess('denied'), { wrapper: wrapperFor(client) });
+    const { result } = renderHook(() => useClaimPageLinkAccess('denied', KEY), { wrapper: wrapperFor(client) });
 
     await waitFor(() => expect(result.current.notGranted).toBe(true));
     expect(claimLinkAccess).toHaveBeenCalledTimes(1);

@@ -33,34 +33,43 @@
 import type { CrowiPlugin } from '@crowi/plugin-api';
 import slackPlugin from '@crowi/plugin-slack';
 import { getRequestListener } from '@hono/node-server';
-import type { IncomingMessage, ServerResponse } from 'node:http';
+import { Server } from 'node:http';
 import request from 'supertest';
 
 import { crowi, Fixture } from 'src/test/setup';
-import { authHeaders, createTestUser } from 'src/test/test-helpers';
+import { authHeaders, closeServer, createTestUser, listenOnLoopback } from 'src/test/test-helpers';
 import { buildHonoApp } from 'src/hono';
 import { stripApiPrefix } from 'src/hono/path-rewrite';
 import type { UserDocument } from 'src/models/user';
 import { createJwtUtil } from 'src/util/jwt';
 
 /**
- * Build a Node `RequestListener` over a Hono app assembled from
- * `plugins` (instead of the real loaded set). Mirrors the harness's own
- * `/api` prefix strip so supertest can dial `/api/...`.
+ * Build a Hono app assembled from `plugins` (instead of the real loaded set) and serve it from a server already
+ * listening on 127.0.0.1 (see `listenOnLoopback`). Mirrors the harness's own `/api` prefix strip so supertest can dial
+ * `/api/...`. Servers are closed after each test.
  */
-const buildAppFromPlugins = (plugins: CrowiPlugin[]): ((req: IncomingMessage, res: ServerResponse) => void) => {
+const servers: Server[] = [];
+const buildAppFromPlugins = async (plugins: CrowiPlugin[]): Promise<Server> => {
   const manager = crowi.pluginManager;
   if (!manager) throw new Error('PluginManager not bootstrapped in harness');
   const spy = jest.spyOn(manager, 'getLoadedPlugins').mockReturnValue(plugins);
+  let listener: ReturnType<typeof getRequestListener>;
   try {
     const honoApp = buildHonoApp(crowi);
-    return getRequestListener((req: Request) => honoApp.fetch(stripApiPrefix(req)));
+    listener = getRequestListener((req: Request) => honoApp.fetch(stripApiPrefix(req)));
   } finally {
     // The plugins are already captured inside the built app's closures;
     // restoring the spy here keeps the shared `crowi` pristine.
     spy.mockRestore();
   }
+  const server = await listenOnLoopback(listener);
+  servers.push(server);
+  return server;
 };
+
+afterEach(async () => {
+  await Promise.all(servers.splice(0).map(closeServer));
+});
 
 describe('plugin HTTP routes (registerRoutes)', () => {
   let user: UserDocument;
@@ -89,6 +98,25 @@ describe('plugin HTTP routes (registerRoutes)', () => {
     });
   });
 
+  it('serves a test-built app from a server already listening on 127.0.0.1, so supertest never binds its own', async () => {
+    const plugin: CrowiPlugin = {
+      name: '@crowi/plugin-loopback',
+      version: '0.0.0',
+      registerRoutes: (scope) => {
+        scope.route('GET', '/ping', (c) => c.json({ pong: true }), { auth: 'public' });
+      },
+    };
+    const app = await buildAppFromPlugins([plugin]);
+    const listenSpy = jest.spyOn(Server.prototype, 'listen');
+    try {
+      const res = await request(app).get('/api/plugins/@crowi/plugin-loopback/ping');
+      expect(res.status).toBe(200);
+      expect(listenSpy).not.toHaveBeenCalled();
+    } finally {
+      listenSpy.mockRestore();
+    }
+  });
+
   it('mounts a public route at /api/plugins/<name>/<path> reachable unauthenticated', async () => {
     const plugin: CrowiPlugin = {
       name: '@crowi/plugin-smoke',
@@ -97,7 +125,7 @@ describe('plugin HTTP routes (registerRoutes)', () => {
         scope.route('GET', '/ping', (c) => c.json({ pong: true }), { auth: 'public' });
       },
     };
-    const app = buildAppFromPlugins([plugin]);
+    const app = await buildAppFromPlugins([plugin]);
 
     const res = await request(app).get('/api/plugins/@crowi/plugin-smoke/ping');
     expect(res.status).toBe(200);
@@ -112,7 +140,7 @@ describe('plugin HTTP routes (registerRoutes)', () => {
         scope.route('GET', '/who', (c) => c.json({ marker }), { auth: 'public' });
       },
     });
-    const app = buildAppFromPlugins([makePlugin('@crowi/plugin-a', 'A'), makePlugin('@crowi/plugin-b', 'B')]);
+    const app = await buildAppFromPlugins([makePlugin('@crowi/plugin-a', 'A'), makePlugin('@crowi/plugin-b', 'B')]);
 
     const resA = await request(app).get('/api/plugins/@crowi/plugin-a/who');
     const resB = await request(app).get('/api/plugins/@crowi/plugin-b/who');
@@ -130,7 +158,7 @@ describe('plugin HTTP routes (registerRoutes)', () => {
         scope.route('GET', '/secret', (c) => c.json({ userId: c.get('user')._id.toString() }));
       },
     };
-    const app = buildAppFromPlugins([plugin]);
+    const app = await buildAppFromPlugins([plugin]);
 
     const unauth = await request(app).get('/api/plugins/@crowi/plugin-authed/secret');
     expect(unauth.status).toBe(401);
@@ -160,7 +188,7 @@ describe('plugin HTTP routes (registerRoutes)', () => {
         );
       },
     };
-    const app = buildAppFromPlugins([plugin]);
+    const app = await buildAppFromPlugins([plugin]);
 
     const res = await request(app).post('/api/plugins/@crowi/plugin-rawbody/events').set('Content-Type', 'application/json').send(rawBody);
     expect(res.status).toBe(200);
@@ -176,7 +204,7 @@ describe('plugin HTTP routes (registerRoutes)', () => {
         scope.route('GET', '/danger', (c) => c.json({ userId: c.get('user')._id.toString() }), { auth: 'admin' });
       },
     };
-    const app = buildAppFromPlugins([plugin]);
+    const app = await buildAppFromPlugins([plugin]);
     const { accessToken: nonAdminToken } = await createTestUser({
       name: 'Plugin Route Non Admin',
       username: 'pluginRouteNonAdmin',
@@ -227,7 +255,7 @@ describe('plugin HTTP routes (registerRoutes)', () => {
       // `registerRoutes` throws synchronously during the mount loop — this
       // is the crux of AC-5 (pre-fix, this would propagate out of
       // `buildHonoApp` and take the whole boot down with it).
-      const app = buildAppFromPlugins([broken, healthy]);
+      const app = await buildAppFromPlugins([broken, healthy]);
 
       const healthyRes = await request(app).get('/api/plugins/@crowi/plugin-healthy-routes/ok');
       expect(healthyRes.status).toBe(200);
@@ -247,7 +275,7 @@ describe('plugin HTTP routes (registerRoutes)', () => {
 
   describe('AC-4: @crowi/plugin-slack POST /manifest is admin-gated', () => {
     it('returns 403 (ADMIN_REQUIRED) for a non-admin authenticated user', async () => {
-      const app = buildAppFromPlugins([slackPlugin]);
+      const app = await buildAppFromPlugins([slackPlugin]);
       const { accessToken: nonAdminToken } = await createTestUser({
         name: 'Slack Manifest Non Admin',
         username: 'slackManifestNonAdmin',
@@ -262,7 +290,7 @@ describe('plugin HTTP routes (registerRoutes)', () => {
     });
 
     it('returns 200 with the manifest JSON for an admin user', async () => {
-      const app = buildAppFromPlugins([slackPlugin]);
+      const app = await buildAppFromPlugins([slackPlugin]);
       const { accessToken: adminToken } = await createTestUser({
         name: 'Slack Manifest Admin',
         username: 'slackManifestAdmin',

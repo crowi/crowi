@@ -584,10 +584,11 @@ main に統合したものは、dev-2.1 に merge で流す (CLAUDE.md の Relea
    ```
 4. `git -C "$DEV" merge --no-edit main`
 5. 自分が取った lock を外す (`rm "$DLOCK"`)。4 が失敗したときも、merge を戻した後に外す。
+6. 4 が成功したら `git push origin dev-2.1:refs/heads/dev-2.1` を単独の Bash で実行する (`--force` は使わない)。dev-2.1 は main への draft PR を持っており、送り続けるのがユーザーの決定 (CLAUDE.md の「Release lines」節)。送ったら、その commit の CI を見張る。
 
 - 取り込みだけを行い、ゲート・QA・simplify は回さない (dev-2.1 側のゲートは次に dev-2.1 へ統合するときに回る)。
 - 衝突したら `git -C "$DEV" merge --abort` で取り込む前に戻し、lock を外し、衝突したファイルを報告する (衝突の解消は判断が要るので、ここでは行わない)。統合そのものは成功として扱う。
-- rebase しない・dev-2.1 を送らない・main に dev-2.1 を merge しない。
+- rebase しない・main に dev-2.1 を merge しない。
 
 ### Step 9: 直列チェーンの前進 (crowi-kickoff の複数 spec 指定時のみ)
 
@@ -667,7 +668,7 @@ print('PENDING' if p else 'DRAIN')"
 ## 範囲外
 
 - worktree の **作成** (`gw start`) はこの skill の対象外
-- main を origin に push する操作 (常にユーザー指示待ち)。dev-2.1 も同じ
+- main を origin に push する操作 (常にユーザー指示待ち)。dev-2.1 は例外で、統合して commit したら Step 6 の後に `git push origin dev-2.1:refs/heads/dev-2.1` で送る (draft PR を最新に保つため。Step 8.7 の 6 と同じ)
 - 複数 worktree の連続マージ (1 回の起動で 1 worktree)
 
 ## 補足: なぜ skill 化するか

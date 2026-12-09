@@ -166,6 +166,16 @@ settings that depend on it cannot be edited.
 > two login-method settings on this screen stay uneditable: they have not yet
 > been reworked around plugin-provided auth.
 
+## AI integrations
+
+The screen for connecting external MCP clients such as ChatGPT and Claude.ai over OAuth (**AI integrations** in the admin panel).
+
+- **Allow external MCP OAuth clients**: turns external connections on or off as a whole. It is off by default.
+- **Allowed metadata hosts**: the host names of the services allowed to connect, one per line.
+- **Maximum access for external connections**: read only, or read and write.
+
+Approving and revoking clients and listing connections are done on this screen too. See [AI integrations](./ai-integrations) for the details.
+
 ## Mail
 
 Mail delivery settings.
@@ -187,17 +197,19 @@ See [Mail delivery](./mail) for details.
 List, search, and manage users. Maps to the
 endpoints.
 
+Inviting, resetting a password and resending an invite need [mail to be configured](./mail); without it those buttons are disabled.
+
 | Operation | Description |
 | --------- | ----------- |
 | List / search | Filter by email or username, browse with pagination |
-| Invite | Enter multiple email addresses and invite users in bulk |
+| Invite | Enter multiple email addresses and invite users in bulk. Everyone invited is mailed an invitation |
 | Edit profile | Change a user's display name and email address |
 | Admin permission | Grant or revoke admin permission |
 | Status change | Activate (ACTIVE) or suspend (SUSPENDED) a user |
-| Reset password | Reissue a random password (the plaintext is returned once) |
+| Reset password | Mail an **active** user a password-reset link (valid for 1 hour, single use). Their current password stops working as soon as it is sent. Neither a password nor the link is shown to the administrator. Suspended, pending and invited users cannot be sent one, and neither can you yourself (change your own password in your personal settings). It is also refused while `CLIENT_URL` is not set on the server |
 | Resend invite | Resend the invitation email to an **INVITED** user (a fresh invite token is issued) |
 | Delete | Physically remove an **INVITED** user (users who have ever activated cannot be deleted) |
-| View / unlink a federated identity | A row shows that provider's brand mark when the account is linked to an external provider, and the row menu can unlink it. If the target has no password, unlinking issues one and shows it once. Only two cases are refused: **unlinking your own identity**, and **an instance with password sign-in disabled** |
+| View / unlink a federated identity | A row shows that provider's brand mark when the account is linked to an external provider, and the row menu can unlink it. If the target is an active user with no password, unlinking also mails them a password-reset link and signs them out (the unlink is refused unless both mail and `CLIENT_URL` are configured). Otherwise refused are **unlinking your own identity** and **an instance with password sign-in disabled** |
 
 ### Username format
 
@@ -215,30 +227,11 @@ the row, with a row menu next to it limited to "Change email" and "Delete"
 (since the account has not activated yet, edit / permission / status actions
 are hidden).
 
-Clicking "Resend invite" issues a new invite token and resends the invitation
-email. The invite token is valid for **7 days**. There is no need to explicitly
-invalidate the old token — the status check on acceptance prevents a double
-acceptance. Note that sending email requires mail (e.g. SMTP) to be configured,
-so **a resend is not possible when mail delivery is unconfigured** (a send
-failure surfaces an inline error).
+Clicking "Resend invite" issues a new invite token and resends the invitation email. The invite token is valid for **7 days**. There is no need to explicitly invalidate the old token — the status check on acceptance prevents a double acceptance. A send failure surfaces an inline error.
 
-> **Tip**: The plaintext password returned by a password reset is shown
-> only at that moment. After a reset, deliver it to the user promptly over
-> a secure channel and have them change it themselves after their first
-> login.
+> **Note**: An admin-initiated password reset **signs that account out of every existing login session and disables its current password** at the moment the link is sent, so when you suspect an account has been taken over the reset is itself what evicts the intruder. The user gets back in by setting a new password from the link in the mail. The reset also kills password-reset links already mailed to the user, and an email-address change they requested but have not confirmed yet (they can request it again after signing in). If the mail cannot be sent, reset again, or have the user use "Forgot your password?" on the sign-in screen. **Personal access tokens and OAuth-connected apps are revoked when the user uses the link to set the new password**. If you need them cut off before that, set the account's status to **SUSPENDED**: a suspended user's requests are refused whatever credential they present.
 
-> **Note**: An admin-initiated password reset **signs that account out of
-> every existing login session**, so when you suspect an account has been
-> taken over the reset is itself what evicts the intruder. It also kills
-> everything still in flight for the account: password-reset links already
-> mailed to the user, and an email-address change they requested but have
-> not confirmed yet (they can simply request it again after signing in with
-> the new password). **Personal access tokens and OAuth-connected apps are
-> not affected** — they are separate credentials, revoked by their owner
-> from their own settings screen (see
-> [User pages and profile](../guide/profile)). If you need those cut off
-> too, set the account's status to **SUSPENDED**: a suspended user's
-> requests are refused whatever credential they present.
+Password resets, external-account unlinks and email-address changes are recorded in the change history on the admin "Access" screen, with the administrator who did it, the target and the time. Cancelling a pending page creation is recorded in the same list.
 
 ### User approval
 
@@ -341,6 +334,8 @@ policy requires erasure, an administrator must explicitly erase either one
 record or records for one exact path. There is no unscoped "erase all"
 operation. The server log records the acting administrator and target
 identifier, but not the erased record contents.
+
+A deletion record shows the path even of a page the administrator cannot read. This is an exception that exists so that a page deleted by mistake can be found.
 
 Only administrators can read or erase these records, and they are never
 included in the regular page history. Deletions that happened before this

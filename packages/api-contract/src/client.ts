@@ -78,6 +78,7 @@ import type { z } from 'zod';
 import { accessTokenRoutes } from './contracts/access-token';
 import { activationRoutes } from './contracts/activation';
 import { adminAccessRoutes } from './contracts/admin/access';
+import { adminAiIntegrationsRoutes } from './contracts/admin/ai-integrations';
 import { adminAppRoutes } from './contracts/admin/app';
 import { adminArtifactRoutes } from './contracts/admin/artifact';
 import { adminAuthRoutes } from './contracts/admin/auth';
@@ -190,12 +191,13 @@ import type {
   OpenNotificationResponseSchema,
 } from './schemas/notification';
 import type {
+  AuthorizeContextResponseSchema,
   AuthorizeResponseSchema,
-  ClientInfoResponseSchema,
   DeviceAuthorizeResponseSchema,
   DeviceInfoResponseSchema,
   DeviceVerifyResponseSchema,
   DiscoveryResponseSchema,
+  ProtectedResourceMetadataSchema,
   RevokeResponseSchema,
   TokenResponseSchema,
 } from './schemas/oauth-endpoints';
@@ -231,14 +233,15 @@ type ListAccessTokensResponse = z.infer<typeof ListAccessTokensResponseSchema>;
 type CreateAccessTokenResponse = z.infer<typeof CreateAccessTokenResponseSchema>;
 type OAuthSession = z.infer<typeof OAuthSessionSchema>;
 type ListOAuthSessionsResponse = z.infer<typeof ListOAuthSessionsResponseSchema>;
+type AuthorizeContextResponse = z.infer<typeof AuthorizeContextResponseSchema>;
 type AuthorizeResponse = z.infer<typeof AuthorizeResponseSchema>;
 type TokenResponse = z.infer<typeof TokenResponseSchema>;
 type RevokeResponse = z.infer<typeof RevokeResponseSchema>;
 type DiscoveryResponse = z.infer<typeof DiscoveryResponseSchema>;
+type ProtectedResourceMetadata = z.infer<typeof ProtectedResourceMetadataSchema>;
 type DeviceAuthorizeResponse = z.infer<typeof DeviceAuthorizeResponseSchema>;
 type DeviceInfoResponse = z.infer<typeof DeviceInfoResponseSchema>;
 type DeviceVerifyResponse = z.infer<typeof DeviceVerifyResponseSchema>;
-type ClientInfoResponse = z.infer<typeof ClientInfoResponseSchema>;
 type RecentlyViewedPagesResponse = z.infer<typeof RecentlyViewedPagesResponseSchema>;
 type UserPageResponse = z.infer<typeof UserPageResponseSchema>;
 type UserBookmarksResponse = z.infer<typeof UserBookmarksResponseSchema>;
@@ -376,6 +379,16 @@ const stubAccessToken: AccessToken = {
 const stubCreateAccessToken: CreateAccessTokenResponse = { ...stubAccessToken, token: '' };
 
 // OAuth endpoint stubs (RFC-0010 Phase 3).
+const stubAuthorizeContext: AuthorizeContextResponse = {
+  context: '',
+  expiresAt: '',
+  client: { clientId: '', name: '', metadataHost: null, external: false, trusted: false },
+  redirectTarget: '',
+  resource: null,
+  account: { name: '', username: '' },
+  scopes: [],
+  scopeChoice: null,
+};
 const stubAuthorize: AuthorizeResponse = { redirectUri: '' };
 const stubToken: TokenResponse = {
   access_token: '',
@@ -395,6 +408,14 @@ const stubDiscovery: DiscoveryResponse = {
   grant_types_supported: [],
   code_challenge_methods_supported: [],
   token_endpoint_auth_methods_supported: [],
+  authorization_response_iss_parameter_supported: false,
+};
+const stubProtectedResourceMetadata: ProtectedResourceMetadata = {
+  resource: '',
+  authorization_servers: [],
+  scopes_supported: [],
+  bearer_methods_supported: [],
+  resource_name: '',
 };
 // OAuth device-grant stubs (RFC-0010 Phase 4 / RFC 8628).
 const stubDeviceAuthorize: DeviceAuthorizeResponse = {
@@ -407,8 +428,6 @@ const stubDeviceAuthorize: DeviceAuthorizeResponse = {
 };
 const stubDeviceInfo: DeviceInfoResponse = { client_id: '', scopes: [] };
 const stubDeviceVerify: DeviceVerifyResponse = { status: 'approved' };
-// OAuth client-info stub (RFC-0016 Phase 0).
-const stubClientInfo: ClientInfoResponse = { clientId: '', name: '', firstParty: false, trusted: false };
 
 const stubUserPublic = {
   _id: '',
@@ -453,7 +472,8 @@ const stubListUsers: ListUsersResponse = {
 const stubBookmarkResponse: BookmarkResponse = { bookmark: null };
 // feature-page-relations-collections D-2 — `getBookmarkRoute` has its own
 // response schema now (`bookmark.page` is a bare id string, never
-// populated); `addBookmarkRoute` keeps using `stubBookmarkResponse` above.
+// populated); `addBookmarkRoute` uses `stubBookmarkResponse` above, whose
+// `bookmark.page` is a body-less list row.
 const stubGetBookmarkResponse: GetBookmarkResponse = { bookmark: null };
 const stubListMyBookmarks: ListMyBookmarksResponse = { bookmarks: [], pager: stubPager, total: 0 };
 const stubRemoveBookmark: RemoveBookmarkResponse = { ok: true };
@@ -660,6 +680,7 @@ const stubMailSettings: GetMailSettingsResponse = {
   from: '',
   activeDriver: '',
   activePlugin: '',
+  ready: false,
 };
 const stubUpdateMailSettings: UpdateMailSettingsResponse = { ok: true };
 const stubSendTestMail: SendTestMailResponse = { ok: true, to: '' };
@@ -679,8 +700,8 @@ const stubListAdminUsers: ListAdminUsersResponse = { users: [], pager: stubAdmin
 const stubSearchAdminUsersByEmail: SearchAdminUsersByEmailResponse = { users: [] };
 const stubInviteUsers: InviteUsersResponse = { results: [] };
 const stubAdminUserMutation: AdminUserMutationResponse = { user: stubUserPublic };
-const stubResetPassword: ResetPasswordResponse = { user: stubUserPublic, newPassword: '' };
-const stubUnlinkUserIdentity: UnlinkUserIdentityResponse = { user: stubUserPublic, passwordIssued: false };
+const stubResetPassword: ResetPasswordResponse = { user: stubUserPublic };
+const stubUnlinkUserIdentity: UnlinkUserIdentityResponse = { user: stubUserPublic, passwordSetup: null };
 const stubDeleteAdminUser: DeleteAdminUserResponse = { deletedId: '' };
 const stubPendingUsersCount: PendingUsersCountResponse = { count: 0 };
 const stubListPlugins: ListPluginsResponse = { plugins: [] };
@@ -1083,7 +1104,11 @@ const pageAccessContractApp = new OpenAPIHono()
     ),
   )
   .openapi(pageAccessRoutes.replacePageAccessPolicyRoute, (c) => c.json(stubPageAccessResult, 200))
-  .openapi(pageAccessRoutes.removePageAccessPolicyRoute, (c) => c.json({ ...stubPageAccessResult, action: 'delete' as const }, 200));
+  .openapi(pageAccessRoutes.removePageAccessPolicyRoute, (c) => c.json({ ...stubPageAccessResult, action: 'delete' as const }, 200))
+  .openapi(pageAccessRoutes.getPageLinkShareRoute, (c) => c.json({ accessKey: '' }, 200))
+  .openapi(pageAccessRoutes.regeneratePageLinkShareRoute, (c) => c.json({ accessKey: '' }, 200))
+  .openapi(pageAccessRoutes.getPageLinkClaimantsRoute, (c) => c.json({ claimantCount: 0, claimants: [], claimantsTruncated: false }, 200))
+  .openapi(pageAccessRoutes.revokePageLinkClaimRoute, (c) => c.json({ revoked: false }, 200));
 
 /** The permission-change plan routes (`/access-change-plans`), on their own chain (TS2589 mitigation, see the file header). */
 const stubAccessChangePlan = {
@@ -1240,26 +1265,54 @@ const adminPageDeletionContractApp = new OpenAPIHono()
   .openapi(adminPageDeletionRoutes.getPageDeletionsByPathRoute, (c) => c.json({ records: [] }, 200))
   .openapi(adminPageDeletionRoutes.erasePageDeletionRoute, (c) => c.json({ deletedCount: 0 }, 200));
 
+/** `admin.ai-integrations` — 7 routes, on their own chain (TS2589 mitigation, see the file header). */
+const stubAiIntegrationSettings = { policy: { enabled: false, allowedHosts: [], scopeCap: 'read_write' as const }, endpoints: null };
+
+const adminAiIntegrationsContractApp = new OpenAPIHono()
+  .openapi(adminAiIntegrationsRoutes.getAiIntegrationSettingsRoute, (c) => c.json(stubAiIntegrationSettings, 200))
+  .openapi(adminAiIntegrationsRoutes.updateAiIntegrationPolicyRoute, (c) => c.json(stubAiIntegrationSettings, 200))
+  .openapi(adminAiIntegrationsRoutes.listAiIntegrationClientsRoute, (c) => c.json({ clients: [], truncated: false }, 200))
+  .openapi(adminAiIntegrationsRoutes.addAiIntegrationClientRoute, (c) => c.json({ outcome: 'added' as const, clientId: '' }, 200))
+  .openapi(adminAiIntegrationsRoutes.approveAiIntegrationClientRoute, (c) => c.json({ clientId: '', status: 'active' as const }, 200))
+  .openapi(adminAiIntegrationsRoutes.revokeAiIntegrationClientRoute, (c) => c.json({ clientId: '', status: 'revoked' as const }, 200))
+  .openapi(adminAiIntegrationsRoutes.listAiIntegrationConnectionsRoute, (c) => c.json({ connections: [], truncated: false }, 200));
+
 /**
  * OAuth 2.0 authorization-server endpoints (RFC-0010 Phase 3) plus the
- * self-service OAuth session list/revoke endpoints — 11 routes. Kept on
+ * self-service OAuth session list/revoke endpoints — 12 routes. Kept on
  * its own chain (rather than extended onto the near-full
  * `appAuthMeUserChain`) to stay well under TS's instantiation-depth
  * ceiling, per the TS2589 mitigation documented in this file's header.
  */
 const oauthContractApp = new OpenAPIHono()
+  .openapi(oauthRoutes.authorizeContextRoute, (c) => c.json(stubAuthorizeContext, 200))
   .openapi(oauthRoutes.authorizeRoute, (c) => c.json(stubAuthorize, 200))
   .openapi(oauthRoutes.authorizeDenyRoute, (c) => c.json(stubAuthorize, 200))
   .openapi(oauthRoutes.tokenRoute, (c) => c.json(stubToken, 200))
   .openapi(oauthRoutes.revokeRoute, (c) => c.json(stubRevoke, 200))
   .openapi(oauthRoutes.discoveryRoute, (c) => c.json(stubDiscovery, 200))
+  .openapi(oauthRoutes.protectedResourceMetadataRoute, (c) => c.json(stubProtectedResourceMetadata, 200))
   .openapi(oauthRoutes.deviceAuthorizeRoute, (c) => c.json(stubDeviceAuthorize, 200))
   .openapi(oauthRoutes.deviceInfoRoute, (c) => c.json(stubDeviceInfo, 200))
   .openapi(oauthRoutes.deviceVerifyRoute, (c) => c.json(stubDeviceVerify, 200))
-  .openapi(oauthRoutes.clientInfoRoute, (c) => c.json(stubClientInfo, 200))
   .openapi(oauthSessionRoutes.listOAuthSessionsRoute, (c) => c.json({ oauthSessions: [] } satisfies ListOAuthSessionsResponse, 200))
   .openapi(oauthSessionRoutes.deleteOAuthSessionRoute, (c) =>
-    c.json({ id: '', clientId: '', clientName: '', scopes: [], authorizedAt: '', lastRefreshedAt: '', expiresAt: '' } satisfies OAuthSession, 200),
+    c.json(
+      {
+        id: '',
+        clientId: '',
+        clientName: '',
+        scopes: [],
+        authorizedAt: '',
+        lastRefreshedAt: '',
+        expiresAt: '',
+        resource: null,
+        external: false,
+        clientHost: null,
+        clientStatus: null,
+      } satisfies OAuthSession,
+      200,
+    ),
   );
 
 /**
@@ -1311,6 +1364,7 @@ export type LateContractApp = typeof lateContractApp;
 export type AdminSettingsContractApp = typeof adminSettingsContractApp;
 export type AdminUsersPluginsContractApp = typeof adminUsersPluginsContractApp;
 export type AdminPageDeletionContractApp = typeof adminPageDeletionContractApp;
+export type AdminAiIntegrationsContractApp = typeof adminAiIntegrationsContractApp;
 export type PageAccessContractApp = typeof pageAccessContractApp;
 export type AccessChangePlanContractApp = typeof accessChangePlanContractApp;
 export type AccessChangeApprovalContractApp = typeof accessChangeApprovalContractApp;
@@ -1359,6 +1413,7 @@ export type CrowiApiClient = ReturnType<typeof hc<AppAuthMeUserChain>> &
   ReturnType<typeof hc<AdminSettingsContractApp>> &
   ReturnType<typeof hc<AdminUsersPluginsContractApp>> &
   ReturnType<typeof hc<AdminPageDeletionContractApp>> &
+  ReturnType<typeof hc<AdminAiIntegrationsContractApp>> &
   ReturnType<typeof hc<PageAccessContractApp>> &
   ReturnType<typeof hc<AccessChangePlanContractApp>> &
   ReturnType<typeof hc<AccessChangeApprovalContractApp>> &

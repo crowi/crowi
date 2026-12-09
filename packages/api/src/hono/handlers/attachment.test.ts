@@ -1071,20 +1071,51 @@ describe('Routes /api attachments (Hono)', () => {
         }
       });
 
-      it('/attachments/:id itself still has no scope check — a pages:read-only OAuth token can access it (pre-existing gap, unchanged by this feature — spec §3)', async () => {
-        const page = await createPageViaApi(accessToken, `${PATH_PREFIX}no-scope-gap`, '# gap');
+      it('requires attachments:read on GET /attachments/:id', async () => {
+        const page = await createPageViaApi(accessToken, `${PATH_PREFIX}scope-by-id`, '# scope');
         const upload = await request(app)
           .post(`/api/pages/${page._id}/attachments`)
           .set(authHeaders(accessToken))
           .attach('file', pngBuffer, { filename: 'pixel.png', contentType: 'image/png' });
         expect(upload.status).toBe(200);
         const id = upload.body.attachment._id;
+        const tokenWith = (scope: 'pages:read' | 'attachments:read') =>
+          createJwtUtil(crowi).signOauthAccessToken({ user: { _id: userId } as never, scopes: [scope], clientId: 'crowi-cli' });
 
-        const scoped = await createTestUser({ name: 'Attach No Scope Gap', username: 'attachNoScopeGap', email: 'attach-no-scope-gap@example.com' });
-        const oauthToken = createJwtUtil(crowi).signOauthAccessToken({ user: scoped.user, scopes: ['pages:read'], clientId: 'crowi-cli' });
-
-        const res = await request(app).get(`/api/attachments/${id}`).set(authHeaders(oauthToken));
+        for (const target of [id, '000000000000000000000000']) {
+          const refused = await request(app)
+            .get(`/api/attachments/${target}`)
+            .set(authHeaders(tokenWith('pages:read')));
+          expect(refused.status).toBe(403);
+          expect(refused.body.error.code).toBe('INSUFFICIENT_SCOPE');
+        }
+        const head = await request(app)
+          .head(`/api/attachments/${id}`)
+          .set(authHeaders(tokenWith('pages:read')));
+        expect(head.status).toBe(403);
+        const res = await request(app)
+          .get(`/api/attachments/${id}`)
+          .set(authHeaders(tokenWith('attachments:read')))
+          .buffer(true)
+          .parse(bufferParser);
         expect(res.status).toBe(200);
+        expect((res.body as Buffer).equals(pngBuffer)).toBe(true);
+      });
+
+      it('web session header and cookie still stream, DELETE with attachments:write still passes', async () => {
+        const page = await createPageViaApi(accessToken, `${PATH_PREFIX}scope-session`, '# session');
+        const upload = await request(app)
+          .post(`/api/pages/${page._id}/attachments`)
+          .set(authHeaders(accessToken))
+          .attach('file', pngBuffer, { filename: 'pixel.png', contentType: 'image/png' });
+        const id = upload.body.attachment._id;
+
+        for (const headers of [authHeaders(accessToken), cookieHeaders(accessToken)]) {
+          expect((await request(app).get(`/api/attachments/${id}`).set(headers)).status).toBe(200);
+          expect((await request(app).head(`/api/attachments/${id}`).set(headers)).status).toBe(200);
+        }
+        const writer = createJwtUtil(crowi).signOauthAccessToken({ user: { _id: userId } as never, scopes: ['attachments:write'], clientId: 'crowi-cli' });
+        expect((await request(app).delete(`/api/attachments/${id}`).set(authHeaders(writer))).status).toBe(200);
       });
     });
   });
@@ -1417,19 +1448,83 @@ describe('Routes /api attachments (Hono)', () => {
       tmpFiles.push(candidate);
     };
 
+    const getByKey = (key: string, token: string) =>
+      request(app)
+        .get(`/api/attachments/by-key/${encodeURIComponent(key)}`)
+        .set(authHeaders(token));
+
     it('returns 401 without auth', async () => {
       const res = await request(app).get('/api/attachments/by-key/user/anything.png');
       expect(res.status).toBe(401);
     });
 
-    it('returns 403 for keys outside the user/ prefix (e.g. attachment/...)', async () => {
+    it('returns 403 for a non-profile-picture key (e.g. attachment/...)', async () => {
       const res = await request(app).get('/api/attachments/by-key/attachment/abc/foo.png').set(authHeaders(accessToken));
       expect(res.status).toBe(403);
       expect(res.body.error.code).toBe('FORBIDDEN_FOR_DELETE');
     });
 
-    it('streams a profile picture for the user/ prefix', async () => {
-      const userKey = `user/${userId}-test-${Date.now()}.png`;
+    it('refuses a user/../attachment/... key', async () => {
+      const page = await createPageViaApi(accessToken, `${PATH_PREFIX}by-key-private`, '# secret', 4 /* GRANT_OWNER */);
+      const upload = await request(app)
+        .post(`/api/pages/${page._id}/attachments`)
+        .set(authHeaders(accessToken))
+        .attach('file', pngBuffer, { filename: 'secret.png', contentType: 'image/png' });
+      expect(upload.status).toBe(200);
+      const attachment = await crowi.model('Attachment').findById(upload.body.attachment._id);
+      if (!attachment) throw new Error('uploaded attachment not found');
+      const stored = path.resolve(process.cwd(), 'data/uploads', attachment.filePath);
+      tmpFiles.push(stored);
+      expect(fs.existsSync(stored)).toBe(true);
+
+      const res = await getByKey(`user/../${attachment.filePath}`, otherAccessToken);
+      expect(res.status).toBe(403);
+      expect(res.body.error.code).toBe('FORBIDDEN_FOR_DELETE');
+    });
+
+    it('streams profile pictures of every key shape the generator makes', async () => {
+      // A fresh id per shape: `.png` and `.PNG` collide on a case-insensitive filesystem.
+      for (const ext of ['png', 'PNG', '']) {
+        const key = crowi.model('User').createUserPictureFilePath({ _id: new Types.ObjectId() }, ext);
+        await seedKey(key, pngBuffer);
+
+        const res = await getByKey(key, otherAccessToken).buffer(true).parse(bufferParser);
+        expect(res.status).toBe(200);
+        expect((res.body as Buffer).equals(pngBuffer)).toBe(true);
+      }
+
+      const missing = await getByKey(`user/${new Types.ObjectId()}.png`, accessToken);
+      expect(missing.status).toBe(404);
+    });
+
+    it('refuses keys outside the profile picture shape with one response', async () => {
+      const id = new Types.ObjectId().toString();
+      // [requested key, where the storage driver would find a file for it]
+      const cases = [
+        [`user/${id}/x.png`, `user/${id}/x.png`],
+        ['user/abc.png', 'user/abc.png'],
+        [`user/${id}.png/../x-${id}`, `user/x-${id}`],
+        [`attachment/${id}/foo.png`, `attachment/${id}/foo.png`],
+      ];
+      const fetchAll = () =>
+        Promise.all(
+          cases.map(async ([key]) => {
+            const res = await getByKey(key, accessToken);
+            return { status: res.status, body: res.body };
+          }),
+        );
+
+      const withoutFiles = await fetchAll();
+      for (const [, location] of cases) await seedKey(location, pngBuffer);
+      const withFiles = await fetchAll();
+
+      expect(withoutFiles[0].status).toBe(403);
+      expect(withoutFiles[0].body.error.code).toBe('FORBIDDEN_FOR_DELETE');
+      for (const response of [...withoutFiles, ...withFiles]) expect(response).toEqual(withoutFiles[0]);
+    });
+
+    it('streams a profile picture for a user/<ObjectId>.<ext> key', async () => {
+      const userKey = `user/${new Types.ObjectId().toString()}.png`;
       await seedKey(userKey, pngBuffer);
 
       const res = await request(app)
@@ -1451,9 +1546,7 @@ describe('Routes /api attachments (Hono)', () => {
     });
 
     it('returns 404 when the key does not exist', async () => {
-      const res = await request(app)
-        .get(`/api/attachments/by-key/${encodeURIComponent('user/missing-' + Date.now() + '.png')}`)
-        .set(authHeaders(accessToken));
+      const res = await getByKey(`user/${new Types.ObjectId().toString()}.png`, accessToken);
       expect(res.status).toBe(404);
       expect(res.body.error.code).toBe('ATTACHMENT_NOT_FOUND');
     });
@@ -1895,7 +1988,7 @@ describe('Routes /api attachments (Hono)', () => {
     it('GET /api/attachments/by-key/:key succeeds with a headerless cookie', async () => {
       const driver = crowi.getPlugins().active.storage;
       if (!driver) throw new Error('storage driver missing in test env');
-      const key = `user/${userId}-cookie-by-key-${Date.now()}.png`;
+      const key = `user/${new Types.ObjectId().toString()}.png`;
       await driver.put(key, pngBuffer, { contentType: 'image/png' });
       try {
         const res = await request(app)
@@ -1913,7 +2006,7 @@ describe('Routes /api attachments (Hono)', () => {
     it('HEAD /api/attachments/by-key/:key succeeds with a headerless cookie', async () => {
       const driver = crowi.getPlugins().active.storage;
       if (!driver) throw new Error('storage driver missing in test env');
-      const key = `user/${userId}-cookie-by-key-head-${Date.now()}.png`;
+      const key = `user/${new Types.ObjectId().toString()}.png`;
       await driver.put(key, pngBuffer, { contentType: 'image/png' });
       try {
         const res = await request(app)

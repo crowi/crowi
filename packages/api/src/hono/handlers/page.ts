@@ -112,6 +112,7 @@ import {
   landsNonPublicOnTopPage,
   type MoveExecuteConfirmation,
   type MovePlanResult,
+  restoreDestinationOf,
   TOP_PAGE_GRANT_PUBLIC_ONLY_ERROR,
   toMovePreview,
 } from 'src/service/page-access/move-preview';
@@ -255,6 +256,11 @@ async function executeSubtreeRename(
     const [hasError, errorsByPath] = (await Page.checkPagesRenamable(Object.values(pathMap), user)) as [boolean, Record<string, string[]>];
     if (hasError) {
       return { ok: false, kind: 'validation', conflicts: toConflicts(errorsByPath) };
+    }
+    // A user home page is bound to its username: no member of a subtree may land there either.
+    const homeLandings = Object.values(pathMap).filter((path) => !Page.isRenamableName(path));
+    if (homeLandings.length > 0) {
+      return { ok: false, kind: 'validation', conflicts: homeLandings.map((path) => ({ path, reasons: ['PAGE_INVALID_NAME'] })) };
     }
   }
 
@@ -611,23 +617,18 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
 
   // Per-user rate limit for the claim endpoint — same limiter/middleware
   // shape as `autocomplete.ts` (30 req/min/user; `IdRedirector` fires this
-  // at most once per id-URL navigation, so real usage is far below budget
-  // while an ObjectId-enumeration sweep is throttled to a crawl).
+  // only when an invite URL is opened, so real usage is far below budget).
   //
-  // This throttle is anti-enumeration only, NOT an access gate: the gates
-  // (web-session middleware, `pages:write` scope, GRANT_RESTRICTED-published
-  // filter, atomic findOneAndUpdate) never touch Redis. `createRateLimiter`
-  // fails OPEN on a Redis outage (rate-limit.ts) — an accepted tradeoff here
-  // (reviewed 2026-07-12, CROWI-GRANT-REVIEW-003): a claim needs the exact
-  // 12-byte ObjectId, whose ~64 non-time bits make brute force infeasible
-  // even unthrottled, and GRANT_RESTRICTED semantics already treat "holds the
-  // id URL" as intended access. Do not re-flag as a bypass.
+  // The access gate is the Page's random access key, checked by the claim
+  // itself; this throttle only caps how many keys one user can try. It is
+  // counted in this process when Redis throws, so the cap never disappears.
   const linkAccessRateLimiter = createRateLimiter({
     name: 'page-link-access',
     limit: 30,
     windowMs: 60_000,
     redisClient: crowi.redis ?? null,
     keyspace: resolveRedisKeyspaceIfEnabled(crowi),
+    onRedisError: 'local',
   });
   const linkAccessRateLimitMiddleware = withRateLimit({
     limiter: linkAccessRateLimiter,
@@ -1491,16 +1492,12 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
       // --------------------------------------------------------------
       .openapi(claimPageLinkAccessRoute, async (c) => {
         const user = c.get('user');
-        const { page_id } = c.req.valid('json');
+        const { page_id, access } = c.req.valid('json');
 
         debug('claimPageLinkAccess called with:', { page_id, userId: user._id });
 
-        if (!isValidObjectId(page_id)) {
-          return c.json(INVALID_PAGE_ID_BODY, 400);
-        }
-
         try {
-          const { page, granted } = await Page.findPageByIdForSharedLinkAccess(page_id, user);
+          const { page, granted } = await Page.findPageByIdForSharedLinkAccess(page_id, user, access);
 
           // Only reindex when a write actually happened — public / creator
           // / already-granted pass-through calls make zero ACL changes, so
@@ -2031,7 +2028,9 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           // legacy restore's (the stub is gone, the page is still in the trash,
           // and asking again finds no occupant). A replay short-circuits above,
           // so it never re-runs against a page that already came back.
-          const restoreToPath = Page.getRevertDeletedPageName(pageData.path);
+          const restorable = restoreDestinationOf({ path: pageData.path, status: pageData.status ?? null });
+          if (!restorable.ok) return c.json(PAGE_NOT_FOUND_BODY, 404);
+          const restoreToPath = restorable.toPath;
           if (await Page.isNonExistentUserPage(restoreToPath)) {
             return c.json(pageBadRequestBody('PAGE_REVERT_FAILED', 'Cannot revert non existent user page.'), 400);
           }
@@ -2447,6 +2446,9 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           // before the single-page section (where the trash/restore handlers'
           // equivalent constant is declared) even exists.
           const renameInProgressBody = { error: { code: 'PAGE_TRANSITION_IN_PROGRESS' as const, message: 'This page is being moved by another operation.' } };
+
+          // A trashed page is restored first, never renamed out of the trash.
+          if (pageData.isDeleted()) return c.json(PAGE_NOT_FOUND_BODY, 404);
 
           // The user home page (`/user/<username>`) is bound to the username
           // and must not be renamed (mirrors `isDeletableName`). Checked on

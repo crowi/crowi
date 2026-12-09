@@ -66,4 +66,28 @@ export class AuthorizedHocuspocus extends Hocuspocus<CollabContext> {
     }
     return document;
   }
+
+  /**
+   * Only the document registered under its name may be unloaded. Upstream unloads by name: it removes
+   * `documents.get(document.name)`, whichever instance that is. An invalidation detaches a live document from the
+   * registry before its connections close, so a new document can be registered under the same name while the old one
+   * drains, and the old one's late unload would then remove the new one. Upstream asks this question when an unload
+   * starts and again right before it removes the registry entry, so answering it by identity covers an unload that was
+   * already waiting in its hooks when the page was invalidated.
+   */
+  public override shouldUnloadDocument(document: Document): boolean {
+    return this.documents.get(document.name) === document && super.shouldUnloadDocument(document);
+  }
+
+  /**
+   * An instance no longer registered under its name is skipped by the unload above, and upstream never destroys an
+   * unregistered one either; its awareness timer would keep it alive for good. Once it has no connections and no save
+   * running, nothing can reach it again, so destroy it here without touching the registry.
+   */
+  public override async unloadDocument(document: Document): Promise<void> {
+    await super.unloadDocument(document);
+    if (document.isDestroyed || this.documents.get(document.name) === document) return;
+    if (document.getConnectionsCount() > 0 || document.saveMutex.isLocked()) return;
+    document.destroy();
+  }
 }

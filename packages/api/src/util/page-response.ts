@@ -421,7 +421,6 @@ const pageCommonFields = (page: EnrichedPage) => {
       redirectTo: pageObj.redirectTo || null,
       status: (pageObj.status as 'wip' | 'published' | 'deleted' | 'deprecated' | 'draft') || undefined,
       grant: pageObj.grant,
-      grantedUsers: pageObj.grantedUsers?.map(toStringId) || [],
       creator: pageObj.creator && isPopulatedUser(pageObj.creator) ? toPageUser(pageObj.creator) : null,
       lastUpdateUser: pageObj.lastUpdateUser && isPopulatedUser(pageObj.lastUpdateUser) ? toPageUser(pageObj.lastUpdateUser) : null,
       commentCount: pageObj.commentCount || 0,

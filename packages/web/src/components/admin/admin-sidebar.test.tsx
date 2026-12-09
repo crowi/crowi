@@ -95,4 +95,14 @@ describe('AdminSidebar authorization entries', () => {
     expect(itemsUnder(m['admin.section_settings']())).toContain(m['admin.nav_wiki_guidelines']());
     expect(screen.getByRole('link', { name: m['admin.nav_wiki_guidelines']() })).toHaveAttribute('href', '/admin/wiki-guidelines');
   });
+
+  it('places AI integrations between authentication and plugins', () => {
+    useAdminPlugins.mockReturnValue({ data: { plugins: [] } });
+    render(<AdminSidebar />);
+
+    const items = itemsUnder(m['admin.section_settings']());
+    const auth = items.indexOf(m['admin.nav_auth']());
+    expect(items.slice(auth, auth + 3)).toEqual([m['admin.nav_auth'](), m['admin.nav_ai_integrations'](), m['admin.nav_plugins']()]);
+    expect(screen.getByRole('link', { name: m['admin.nav_ai_integrations']() })).toHaveAttribute('href', '/admin/ai-integrations');
+  });
 });

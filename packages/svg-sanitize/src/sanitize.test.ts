@@ -269,12 +269,12 @@ describe('sanitizeSvg — preserves legitimate content', () => {
     expect(out).toContain('xlink:href="#arrow"');
   });
 
-  it('preserves https href when policy.allowSafeHref is true (PlantUML policy)', () => {
+  it('preserves https href when policy.allowSafeHref is true', () => {
     const out = expectOk(`<svg ${SVG_NS_ATTRS}><a href="https://example.com">x</a></svg>`, ALLOW_SAFE_HREF);
     expect(out).toContain('href="https://example.com"');
   });
 
-  it('strips https href when policy.allowSafeHref is false (Mermaid strict policy)', () => {
+  it('strips https href when policy.allowSafeHref is false (strict policy)', () => {
     const out = expectOk(`<svg ${SVG_NS_ATTRS}><a href="https://example.com">x</a></svg>`, STRICT);
     expect(out).not.toContain('href="https://example.com"');
   });
@@ -316,16 +316,42 @@ describe('sanitizeSvg — benign diagram-shaped regression corpus', () => {
     expect(out).toMatch(/^<svg[^]*<\/svg>$/);
   });
 
-  it('plantuml-shaped SVG (safe https link) survives sanitization with its structure intact', () => {
-    const plantumlShaped = [
+  it('linked SVG (safe https link, allowSafeHref true) survives sanitization with its structure intact', () => {
+    const linkShaped = [
       `<svg ${SVG_NS_ATTRS} viewBox="0 0 100 50">`,
       '<g><rect x="0" y="0" width="80" height="30" fill="#FEFECE"/><text x="10" y="20">Alice</text></g>',
       '<a href="https://plantuml.com"><text x="10" y="40">link</text></a>',
       '</svg>',
     ].join('');
-    const out = expectOk(plantumlShaped, ALLOW_SAFE_HREF);
+    const out = expectOk(linkShaped, ALLOW_SAFE_HREF);
     expect(out).toContain('<rect');
     expect(out).toContain('Alice');
     expect(out).toContain('href="https://plantuml.com"');
+  });
+});
+
+describe('sanitizeSvg — non-element nodes inside the root', () => {
+  const MIXED = [
+    `<svg ${SVG_NS_ATTRS}>`,
+    '<!--><p><iframe srcdoc="x"></iframe></p>-->',
+    '<g><!---><b>x</b>--><!-- plain --><?xml-stylesheet href="evil.css"?></g>',
+    '<text><![CDATA[a<b]]></text>',
+    '<text><![CDATA[<!-->&amp;]]></text>',
+    '</svg>',
+  ].join('');
+
+  it('drops comments and turns CDATA into text inside the root', () => {
+    const out = expectOk(MIXED);
+    expect(out).not.toContain('<!--');
+    expect(out).not.toContain('<![CDATA[');
+    expect(out).not.toContain('<?');
+    expect(out).not.toContain('iframe');
+    expect(out).toContain('<text>a&lt;b</text>');
+    expect(out).toContain('<text>&lt;!--&gt;&amp;amp;</text>');
+  });
+
+  it('output is a fixed point of the sanitizer', () => {
+    const once = expectOk(MIXED);
+    expect(expectOk(once)).toBe(once);
   });
 });

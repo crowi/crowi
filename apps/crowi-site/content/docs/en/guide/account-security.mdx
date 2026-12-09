@@ -20,9 +20,9 @@ Changing your password **signs out every other login session on the account**. I
 
 If you forget your password, the login screen can email you a reset link. A reset link expires after **one hour** and works **only once**. It is also bound to the address it was sent to, so if your account's email address changes after the link was sent, the old link stops working — request a new one.
 
-Resetting your password through the emailed link signs out your other login sessions and also **revokes every authorized app and every personal access token**. If you suspect your account was taken over, a reset locks out connected apps as well. An access token already issued to an app still works until it expires (one hour by default).
+Resetting your password through the emailed link signs out your other login sessions and also **revokes every authorized app and every personal access token**. If you suspect your account was taken over, a reset locks out connected apps as well. For general API tokens, such as the CLI's, an access token already issued still works until it expires (one hour by default). External MCP connections shown under Authorized apps stop from the next request. An external connection that has no refresh token, and so is not listed, keeps working until its access token expires.
 
-When an administrator resets your password from the admin panel, every session is signed out and any outstanding reset link is invalidated, but authorized apps and personal access tokens are not revoked.
+When an administrator resets your password from the admin panel, a reset link is mailed to your address. At that point every session is signed out, your current password stops working and earlier reset links stop working. Set a new password from the link you receive. Authorized apps and personal access tokens are revoked when you do.
 
 ## Personal access tokens
 
@@ -42,9 +42,17 @@ A **personal access token (PAT)** lets an external tool use the Crowi API as you
 
 External apps you connected over OAuth — the CLI, the mobile app — are listed here and can be revoked. **Web login sessions do not appear in this list**; they are a separate kind of credential.
 
+[External MCP connections](./mcp) such as ChatGPT and Claude.ai are listed too. Their rows carry an "External app" mark and show the host and what the app is connected to.
+
 Each row shows the app name, its scopes, when it was authorized, when it last refreshed, and when it expires. **"Last refreshed" is when the app renewed its credentials, not when it last called the API.**
 
-Revoking a row stops every credential that came from the same sign-in from being renewed, including a new credential that a refresh already in progress is about to create. You do not need to revoke rows one by one. **An access token it already holds keeps working until it expires (one hour by default).** Changing your password does not stop an access token that was already issued; to lock the app out completely, wait for it to expire.
+Revoking a row stops every credential that came from the same sign-in from being renewed, including a new credential that a refresh already in progress is about to create. You do not need to revoke rows one by one. **For general API tokens, such as the CLI's, an access token it already holds keeps working until it expires (one hour by default).** Changing your password does not stop an access token that was already issued; to lock the app out completely, wait for it to expire.
+
+External MCP connections behave differently. Revoking one stops it from the next request, without waiting for the access token already issued to expire. A revoked connection cannot be restored; to keep using it, connect again from the service.
+
+When an administrator revokes the app, every user's connection stops from its next request and the app cannot be approved again. An administrator turning external connections off, or removing the host from the allowed list, also stops them, but they resume when that is undone.
+
+A connection of a client that gets no refresh token ends when its access token expires (one hour) and does not appear in this list.
 
 - Right after a refresh, the same app may briefly show two rows. Reloading the page collapses it back to one.
 - If the same app refreshed from two places at nearly the same time, rows from the same sign-in can remain until they expire. Revoking any one of them ends the whole sign-in.
@@ -72,7 +80,7 @@ If you leave the flow part-way it expires within a few minutes; start again from
 
 To unlink, you must be able to sign in with a password. Unlinking is refused when you have no password set, or when password sign-in is disabled for the whole instance. Only the presence of a password counts: having another provider linked does not qualify.
 
-If you cannot unlink because you have no password, ask an administrator. For an account with no password, an administrator can issue one and then unlink.
+If you cannot unlink because you have no password, ask an administrator. An administrator can also unlink an account that has no password; a link to set one is then mailed to your address.
 
 ## Related pages
 
