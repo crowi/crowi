@@ -1,5 +1,16 @@
 # @crowi/plugin-slack
 
+## 0.1.0-rc.10
+
+### Patch Changes
+
+- 11a182d: Links to pages that not every signed-in user can read, and links to pages that do not exist, now get the same "This page is restricted or does not exist." card in Slack.
+  
+  Links that write a space in the page path as `+`, as copied from the browser, now resolve to their page.
+- Updated dependencies [1a1213b]
+- Updated dependencies [8425d17]
+  - @crowi/plugin-api@1.0.0-rc.13
+
 ## 0.1.0-alpha.9
 
 ### Patch Changes
