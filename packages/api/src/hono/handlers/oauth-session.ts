@@ -16,7 +16,7 @@ import { Types } from 'mongoose';
 
 import type Crowi from 'src/crowi';
 import type { OAuthRefreshTokenDocument } from 'src/models/oauth-refresh-token';
-import { resolveOAuthClientNames } from 'src/service/oauth-client-resolver';
+import { type OAuthClientSummary, resolveOAuthClientSummaries } from 'src/service/oauth-client-resolver';
 
 import type { CrowiHonoBindings } from '../app';
 import { INTERNAL_ERROR_BODY } from './_helpers/errors';
@@ -45,6 +45,7 @@ type OAuthSessionFields = {
   authorizedAt: Date;
   lastRefreshedAt: Date;
   expiresAt: Date;
+  resource: string | null;
 };
 
 /** Project a tip document down to its response fields (chain-origin `authorizedAt` fallback applied here, once). */
@@ -55,18 +56,26 @@ const toSessionFields = (tip: OAuthRefreshTokenDocument): OAuthSessionFields => 
   authorizedAt: tip.authorizedAt ?? tip.createdAt,
   lastRefreshedAt: tip.createdAt,
   expiresAt: tip.expiresAt,
+  resource: tip.resource ?? null,
 });
 
-/** Serialise session fields to public metadata (never the tokenHash). */
-const toOAuthSessionResponse = (fields: OAuthSessionFields, clientName: string): OAuthSession => ({
-  id: fields.id.toString(),
-  clientId: fields.clientId,
-  clientName,
-  scopes: fields.scopes,
-  authorizedAt: fields.authorizedAt.toISOString(),
-  lastRefreshedAt: fields.lastRefreshedAt.toISOString(),
-  expiresAt: fields.expiresAt.toISOString(),
-});
+/** Serialise session fields to public metadata (never the tokenHash). `summaries` is null when the client lookup failed. */
+const toOAuthSessionResponse = (fields: OAuthSessionFields, summaries: Map<string, OAuthClientSummary> | null): OAuthSession => {
+  const client = summaries?.get(fields.clientId);
+  return {
+    id: fields.id.toString(),
+    clientId: fields.clientId,
+    clientName: client?.displayName ?? fields.clientId,
+    scopes: fields.scopes,
+    authorizedAt: fields.authorizedAt.toISOString(),
+    lastRefreshedAt: fields.lastRefreshedAt.toISOString(),
+    expiresAt: fields.expiresAt.toISOString(),
+    resource: fields.resource,
+    external: client?.source === 'cimd',
+    clientHost: client?.metadataHost ?? null,
+    clientStatus: summaries === null ? null : (client?.status ?? 'unknown'),
+  };
+};
 
 export const registerOAuthSessionRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
   const OAuthRefreshToken = crowi.model('OAuthRefreshToken');
@@ -91,8 +100,8 @@ export const registerOAuthSessionRoutes = <E extends OpenAPIHono<CrowiHonoBindin
           return c.json({ oauthSessions: [] }, 200);
         }
 
-        const clientNames = await resolveOAuthClientNames(crowi, [...new Set(tips.map((tip) => tip.clientId))]);
-        return c.json({ oauthSessions: tips.map((tip) => toOAuthSessionResponse(toSessionFields(tip), clientNames.get(tip.clientId) ?? tip.clientId)) }, 200);
+        const summaries = await resolveOAuthClientSummaries(crowi, [...new Set(tips.map((tip) => tip.clientId))]);
+        return c.json({ oauthSessions: tips.map((tip) => toOAuthSessionResponse(toSessionFields(tip), summaries)) }, 200);
       } catch {
         debug('listOAuthSessions: query failed');
         return c.json(INTERNAL_ERROR_BODY, 500);
@@ -146,8 +155,8 @@ export const registerOAuthSessionRoutes = <E extends OpenAPIHono<CrowiHonoBindin
           return c.json(NOT_FOUND_BODY, 404);
         }
 
-        const clientNames = await resolveOAuthClientNames(crowi, [snapshot.clientId]);
-        return c.json(toOAuthSessionResponse(snapshot, clientNames.get(snapshot.clientId) ?? snapshot.clientId), 200);
+        const summaries = await resolveOAuthClientSummaries(crowi, [snapshot.clientId]);
+        return c.json(toOAuthSessionResponse(snapshot, summaries), 200);
       } catch {
         debug('deleteOAuthSession: query failed');
         return c.json(INTERNAL_ERROR_BODY, 500);

@@ -30,6 +30,7 @@ import { registerActivationRoutes } from './handlers/activation';
 import { createAdminAuthorizationDispatcher } from '../service/page-access/admin-operations';
 import { registerAdminAccessRoutes } from './handlers/admin/access';
 import { registerAdminAppRoutes } from './handlers/admin/app';
+import { registerAdminAiIntegrationsRoutes } from './handlers/admin/ai-integrations';
 import { registerAdminArtifactRoutes } from './handlers/admin/artifact';
 import { registerAdminAuthRoutes } from './handlers/admin/auth';
 import { registerAdminMailRoutes } from './handlers/admin/mail';
@@ -338,7 +339,8 @@ export const buildHonoApp = (crowi: Crowi) => {
   const withAdminAuth = registerAdminAuthRoutes(withAdminApp, crowi);
   const withAdminSecurity = registerAdminSecurityRoutes(withAdminAuth, crowi);
   const withAdminWikiGuidelines = registerAdminWikiGuidelinesRoutes(withAdminSecurity, crowi);
-  const withAdminMail = registerAdminMailRoutes(withAdminWikiGuidelines, crowi);
+  const withAdminAiIntegrations = registerAdminAiIntegrationsRoutes(withAdminWikiGuidelines, crowi);
+  const withAdminMail = registerAdminMailRoutes(withAdminAiIntegrations, crowi);
   const withAdminStorage = registerAdminStorageRoutes(withAdminMail, crowi);
   const withAdminSearch = registerAdminSearchRoutes(withAdminStorage, crowi);
   const withAdminUsers = registerAdminUsersRoutes(withAdminSearch, crowi);

@@ -74,6 +74,8 @@ export interface OAuthClientDocument extends Document {
 
 export interface OAuthClientModel extends Model<OAuthClientDocument> {
   findByClientId(clientId: string): Promise<OAuthClientDocument | null>;
+  /** Rows with a known `source` and `status`, seeded first, then newest first. */
+  listForInventory(limit: number): Promise<OAuthClientDocument[]>;
   /** `pending` (with fetched metadata) -> `active`, snapshotting name and redirect set. */
   approveCimdClient(clientId: string, adminId: Types.ObjectId): Promise<OAuthClientLifecycleResult>;
   /** `pending` | `active` -> `revoked`. Nothing leaves `revoked`. */
@@ -172,6 +174,14 @@ export default (_crowi: Crowi) => {
 
   schema.statics.findByClientId = function (clientId: string): Promise<OAuthClientDocument | null> {
     return OAuthClient.findOne({ clientId }).exec();
+  };
+
+  schema.statics.listForInventory = function (limit: number): Promise<OAuthClientDocument[]> {
+    // `source: -1` is a descending string sort, which puts `seeded` before `cimd`.
+    return OAuthClient.find({ source: { $in: ['seeded', 'cimd'] }, status: { $in: ['pending', 'active', 'revoked'] } })
+      .sort({ source: -1, createdAt: -1 })
+      .limit(limit)
+      .exec();
   };
 
   /** Explains a transition that matched nothing. */
