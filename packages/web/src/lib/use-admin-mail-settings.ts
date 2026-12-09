@@ -17,7 +17,7 @@ export const adminMailSettingsKeys = {
  * (`{ bodyResult: { issues } }`) is still produced by the contract's
  * per-route hook override.
  */
-export function useMailSettings(options?: { enabled?: boolean }) {
+export function useMailSettings(options?: { enabled?: boolean; refetchOnMount?: 'always' }) {
   return useQuery({
     queryKey: adminMailSettingsKeys.settings,
     queryFn: async (): Promise<GetMailSettingsResponse | null> => {
@@ -26,6 +26,7 @@ export function useMailSettings(options?: { enabled?: boolean }) {
       return (await response.json()) as GetMailSettingsResponse;
     },
     enabled: options?.enabled !== false,
+    refetchOnMount: options?.refetchOnMount ?? true,
     staleTime: 5 * 60 * 1000,
     refetchOnWindowFocus: false,
   });

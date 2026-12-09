@@ -144,6 +144,19 @@ export class MailService {
     return driver;
   }
 
+  /**
+   * Whether a mail could be sent at all: a sender is active and nothing mail needs is unset. Never throws, so
+   * it answers `false` while the api is still booting.
+   */
+  isConfigured(): boolean {
+    try {
+      return Boolean(this.crowi.getPlugins().active.mail) && (this.crowi.pluginManager?.isMailReady() ?? false);
+    } catch (err) {
+      debug('mail readiness unavailable: %O', err);
+      return false;
+    }
+  }
+
   /** Resolve the configured `mail:from`. Throws {@link MailFromNotConfiguredError} when unset. */
   getFrom(): string {
     const config = this.crowi.getConfig();
@@ -258,6 +271,11 @@ export class MailService {
    */
   async sendPasswordChangedNotice(to: string, lang?: string): Promise<void> {
     await this.send({ to, htmlTemplate: 'passwordChanged', lang, vars: this.brandVars() });
+  }
+
+  /** The password-reset link an administrator sent to the account's owner. */
+  async sendAdminPasswordResetLink(to: string, lang: string | undefined, resetUrl: string): Promise<void> {
+    await this.send({ to, htmlTemplate: 'adminPasswordReset', lang, vars: { ...this.brandVars(), resetUrl } });
   }
 
   /** Brand vars (appTitle / appUrl / logoUrl) shared by every template. */

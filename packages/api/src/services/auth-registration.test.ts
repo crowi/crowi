@@ -1072,8 +1072,8 @@ describe('provisionPendingRegistration / drainUserActivation (RFC-0014 phase 2)'
       const targetUser = await User().findOne({ email: ids.email });
       if (!targetUser) throw new Error('registration did not create the user');
       // A JIT-registered account has no password — exactly the account an
-      // admin unlink has to be able to recover (AC-5's passwordIssued:true
-      // path), unlike the self-service guard which would refuse it.
+      // admin unlink has to be able to recover (it mails a reset link), unlike
+      // the self-service guard which would refuse it.
       expect((await targetUser.populateSecrets()).isPasswordSet()).toBe(false);
 
       const { accessToken: adminToken } = await createTestUser({
@@ -1083,11 +1083,13 @@ describe('provisionPendingRegistration / drainUserActivation (RFC-0014 phase 2)'
         admin: true,
       });
 
+      // No mail sender is configured in tests, and unlinking a passwordless user mails them a reset link.
+      const spies = [jest.spyOn(crowi.getMailer(), 'isConfigured').mockReturnValue(true), jest.spyOn(crowi.getMailer(), 'send').mockResolvedValue(undefined)];
       const res = await request(app).delete(`/api/admin/users/${targetUser._id}/identities/${ids.provider}`).set(authHeaders(adminToken));
+      for (const spy of spies) spy.mockRestore();
 
       expect(res.status).toBe(200);
-      expect(res.body.passwordIssued).toBe(true);
-      expect(typeof res.body.newPassword).toBe('string');
+      expect(res.body.passwordSetup).toBe('mailed');
       expect(await UserIdentity().countDocuments({ userId: targetUser._id, provider: ids.provider })).toBe(0);
 
       return { targetUser, ...ids };

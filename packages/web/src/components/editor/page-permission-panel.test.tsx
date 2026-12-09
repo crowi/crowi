@@ -405,6 +405,8 @@ describe('U-3/R-5: link-holder 有効化で * 行を追加、read/comment/edit �
       { principalType: 'role', principalId: EVERYONE, level: 'manage' },
       { principalType: 'linkClaimant', principalId: '*', level: 'edit' },
     ]);
+    // Save stays disabled until the refusal is handled; a click before that would be dropped.
+    await waitFor(() => expect(button(m['edit.page_access.save']())).toBeEnabled());
     fireEvent.click(screen.getByLabelText(m['edit.page_access.link_holder_toggle']()));
     expect(screen.queryByLabelText(m['edit.page_access.principal_link_holder']())).toBeNull();
     api.put.mockImplementationOnce(() => respond(200, SUCCESS));
@@ -927,7 +929,8 @@ describe('everyone has its own level field above the role and user rows; none me
       { principalType: 'role', principalId: id('3'), level: 'read' },
     ]);
     const error = m['edit.page_access.binding_error']({ code: 'inactive-principal' });
-    expect(within(rows()[1]).getByText(error)).toBeTruthy();
+    // The refusal is read and rendered after the request goes out, so wait for it rather than reading at once.
+    await waitFor(() => expect(within(rows()[1]).getByText(error)).toBeTruthy());
     expect(within(rows()[0]).queryByText(error)).toBeNull();
 
     // An edit after the refusal drops its errors: they are indexed by the bindings that were sent, not by the rows now.

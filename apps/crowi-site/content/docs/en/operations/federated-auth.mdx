@@ -70,9 +70,9 @@ Three things matter on the operations side.
 
 ### What an administrator sees
 
-The admin user list marks a linked account with an icon on its row, and the row menu lets an **administrator unlink** a provider. The condition **differs from a user unlinking their own**: a self-service unlink is refused without a password, whereas an admin unlink **issues one first** when the target has none, showing the generated password once. Recovering a compromised provider account is the point of an admin unlink. An existing password is left untouched — unlinking is not itself a reason to invalidate a password the user already knows.
+The admin user list marks a linked account with an icon on its row, and the row menu lets an **administrator unlink** a provider. The condition **differs from a user unlinking their own**: a self-service unlink is refused without a password, whereas an admin unlink goes through. Recovering a compromised provider account is the point of an admin unlink. If the target is an active user with no password, the unlink also mails them a password-reset link and signs the account out of every login session. Neither a password nor the link is shown to the administrator. The unlink is complete even if the mail cannot be sent; send the link again later with "Reset password". A user with no password who is not active (suspended, for example) is only unlinked. An existing password is left untouched and nothing is mailed — unlinking is not itself a reason to invalidate a password the user already knows.
 
-Only two cases are refused, both with `409`: **unlinking your own identity**, and **an instance with password sign-in disabled**.
+Three cases are refused, each with `409`: **unlinking your own identity**, **an instance with password sign-in disabled**, and **unlinking an active user with no password while [mail](./mail) is not configured**.
 
 **The email address on a linked account cannot be changed by an administrator either.** A different address is refused with `409 EMAIL_LOCKED_BY_FEDERATED_IDENTITY`. A linked account can sign in from outside crowi, so swapping the address would redirect the confirmation link — the account's recovery channel — away from its owner. The same lock applies in the user's own settings, for the same reason (see [User pages and profile](../guide/profile)).
 

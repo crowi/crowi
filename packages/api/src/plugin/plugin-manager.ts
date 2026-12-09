@@ -762,6 +762,15 @@ export class PluginManager {
     return issues;
   }
 
+  /**
+   * Whether `getReadinessIssues()` reports nothing about mail: neither the core mail settings nor a required
+   * setting of the selected mail sender is missing. Says nothing about whether a sender is registered.
+   */
+  isMailReady(): boolean {
+    const mailPlugins = new Set(this.loadedPlugins.filter((plugin) => plugin.readiness?.registry === 'mail').map((plugin) => plugin.name));
+    return !this.getReadinessIssues().some((issue) => (issue.source === 'core' ? issue.id === 'core:mail' : mailPlugins.has(issue.pluginName)));
+  }
+
   /** Defensive read of `crowi.getConfig().crowi` — see {@link readCrowiConfigNamespace}. */
   private getCrowiConfigNamespace(): Record<string, unknown> {
     return readCrowiConfigNamespace(this.crowi.getConfig());

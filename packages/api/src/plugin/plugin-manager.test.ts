@@ -1402,3 +1402,20 @@ describe('PluginManager.getReadinessIssues — core declarations (feature-core-c
     ]);
   });
 });
+
+describe('PluginManager.isMailReady', () => {
+  const smtp = stubPlugin({ name: '@crowi/plugin-mail-smtp', readiness: { registry: 'mail', driver: 'smtp', requiredConfigFields: ['host'] } });
+  const s3 = stubPlugin({ name: '@crowi/plugin-storage-aws-s3', readiness: { registry: 'storage', driver: 's3', requiredConfigFields: ['bucket'] } });
+
+  it.each([
+    ['everything mail needs is set, whatever else is missing', 'noreply@example.com', 'smtp.example.com', true],
+    ['mail:from is empty', '', 'smtp.example.com', false],
+    ["the selected sender's required field is empty", 'noreply@example.com', '', false],
+  ])('isMailReady follows the mail readiness issues: %s', (_case, from, host, expected) => {
+    const manager = new PluginManager(makeFakeCrowiWithNamespace({ 'mail:from': from, 'plugin:@crowi/plugin-mail-smtp:host': host }));
+    loadPluginsInto(manager, [smtp, s3]);
+    withSelectedDrivers(manager, { mail: 'smtp', storage: 's3' });
+
+    expect(manager.isMailReady()).toBe(expected);
+  });
+});

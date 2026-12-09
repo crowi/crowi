@@ -1,8 +1,8 @@
 'use client';
 
 import { useEffect, useId, useMemo, useState } from 'react';
-import { CheckCircle2, Copy, Loader2 } from 'lucide-react';
-import type { AdminUserListItem, InvitedUserResult, UserPublic } from '@crowi/api-contract';
+import { Loader2 } from 'lucide-react';
+import type { AdminUserListItem, InvitedUserResult, UnlinkUserIdentityResponse, UserPublic } from '@crowi/api-contract';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import {
@@ -41,7 +41,6 @@ export function InviteUsersDialog({ open, onOpenChange }: InviteUsersDialogProps
   const emailsFieldId = useId();
   const invite = useInviteAdminUsers();
   const [text, setText] = useState('');
-  const [sendEmail, setSendEmail] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [results, setResults] = useState<InvitedUserResult[] | null>(null);
 
@@ -49,7 +48,6 @@ export function InviteUsersDialog({ open, onOpenChange }: InviteUsersDialogProps
     if (open) {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- Resets the inputs when the dialog opens or the target user changes.
       setText('');
-      setSendEmail(false);
       setLocalError(null);
       setResults(null);
       invite.reset();
@@ -91,7 +89,7 @@ export function InviteUsersDialog({ open, onOpenChange }: InviteUsersDialogProps
     }
 
     try {
-      const response = await invite.mutateAsync({ emailList: lines, sendEmail });
+      const response = await invite.mutateAsync({ emailList: lines });
       setResults(response.results);
     } catch {
       // surfaced via invite.error below
@@ -147,10 +145,6 @@ export function InviteUsersDialog({ open, onOpenChange }: InviteUsersDialogProps
                 spellCheck={false}
               />
             </div>
-            <label className="flex items-center gap-2 text-sm">
-              <input type="checkbox" checked={sendEmail} onChange={(e) => setSendEmail(e.target.checked)} className="size-4 rounded border-input" />
-              {m['admin.users.action.invite_send_email_label']()}
-            </label>
 
             {localError && (
               <p className="text-xs text-destructive" role="alert">
@@ -366,22 +360,28 @@ export interface UnlinkIdentityTarget {
   providerLabel: string;
 }
 
+function unlinkResultText({ passwordSetup, user }: UnlinkUserIdentityResponse): string {
+  switch (passwordSetup) {
+    case 'mailed':
+      return m['admin.users.action.unlink_identity_reset_mailed']({ email: user.email });
+    case 'mail-failed':
+      return m['admin.users.action.unlink_identity_reset_mail_failed']();
+    case null:
+      return m['admin.users.action.unlink_identity_password_unchanged']();
+  }
+}
+
 interface UnlinkIdentityDialogProps {
   target: UnlinkIdentityTarget | null;
   onOpenChange: (open: boolean) => void;
 }
 
 /**
- * Confirm-then-result in one dialog (mirrors how `page.tsx` already
- * orchestrates `reset-password` + `ResetPasswordResultDialog`, just
- * self-contained instead of split across two components): the confirm step
- * asks once, and on success the SAME dialog switches to reporting whether a
- * password was issued — `passwordIssued: false` tells the admin the
- * existing password is untouched, `true` shows the new one exactly once
- * (spec: "パスワードは変更していません" / "このパスワードを本人に伝えてください").
+ * Confirm-then-result in one dialog: the confirm step asks once, and on success
+ * the SAME dialog switches to reporting what happened to the user's password
+ * (`passwordSetup`: nothing, a reset link mailed, or the mail failing).
  */
 export function UnlinkIdentityDialog({ target, onOpenChange }: UnlinkIdentityDialogProps) {
-  const newPasswordFieldId = useId();
   const unlink = useUnlinkAdminUserIdentity();
 
   // Keyed on primitives, not the `target` object itself: `page.tsx` passes a
@@ -389,8 +389,7 @@ export function UnlinkIdentityDialog({ target, onOpenChange }: UnlinkIdentityDia
   // exactly that (its `onSuccess` invalidates the list query the parent
   // reads). An identity-keyed effect would re-fire on that re-render while
   // the dialog is still open, reset()-ing the mutation and flipping the
-  // dialog back to the confirm step — destroying a `newPassword` the admin
-  // was never shown before it could be read (spec: "再表示できません").
+  // dialog back to the confirm step before the admin could read the result.
   useEffect(() => {
     if (target) unlink.reset();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -400,9 +399,8 @@ export function UnlinkIdentityDialog({ target, onOpenChange }: UnlinkIdentityDia
   const showResult = unlink.isSuccess;
 
   // Every close path (Cancel, Escape, backdrop click, and the result step's
-  // own "Close" button) routes through here so a one-time-display
-  // `newPassword` never lingers in the mutation's cache after the dialog
-  // that showed it is gone.
+  // own "Close" button) routes through here so one user's result never
+  // reappears when the dialog opens for another.
   const handleClose = () => {
     unlink.reset();
     onOpenChange(false);
@@ -415,18 +413,8 @@ export function UnlinkIdentityDialog({ target, onOpenChange }: UnlinkIdentityDia
           <>
             <AlertDialogHeader>
               <AlertDialogTitle>{m['admin.users.action.unlink_identity_result_title']()}</AlertDialogTitle>
-              <AlertDialogDescription>
-                {unlink.data.passwordIssued
-                  ? m['admin.users.action.unlink_identity_password_issued']()
-                  : m['admin.users.action.unlink_identity_password_unchanged']()}
-              </AlertDialogDescription>
+              <AlertDialogDescription>{unlinkResultText(unlink.data)}</AlertDialogDescription>
             </AlertDialogHeader>
-            {unlink.data.passwordIssued && unlink.data.newPassword && (
-              <div className="space-y-1.5">
-                <Label htmlFor={newPasswordFieldId}>{m['admin.users.action.reset_password_result_label']()}</Label>
-                <Input id={newPasswordFieldId} readOnly value={unlink.data.newPassword} className="font-mono" />
-              </div>
-            )}
             <AlertDialogFooter>
               <AlertDialogAction onClick={handleClose}>{m['admin.users.action.reset_password_close']()}</AlertDialogAction>
             </AlertDialogFooter>
@@ -477,32 +465,15 @@ export function UnlinkIdentityDialog({ target, onOpenChange }: UnlinkIdentityDia
 }
 
 interface ResetPasswordResultDialogProps {
-  newPassword: string | null;
+  /** Address the reset link was mailed to, once it was. */
+  sentTo: string | null;
   pending: boolean;
   errorMessage: string | null;
   onOpenChange: (open: boolean) => void;
 }
 
-export function ResetPasswordResultDialog({ newPassword, pending, errorMessage, onOpenChange }: ResetPasswordResultDialogProps) {
-  const resultFieldId = useId();
-  const open = pending || newPassword !== null || errorMessage !== null;
-  // Derive "copied" by remembering which password we last wrote to the
-  // clipboard. Using a useEffect-based reset would require chasing the
-  // password identity through deps; this reads cleaner and naturally re-arms
-  // on a new password.
-  const [copiedFor, setCopiedFor] = useState<string | null>(null);
-  const copied = copiedFor !== null && copiedFor === newPassword;
-
-  const handleCopy = async () => {
-    if (!newPassword) return;
-    try {
-      await navigator.clipboard.writeText(newPassword);
-      setCopiedFor(newPassword);
-    } catch {
-      // Clipboard unavailable (insecure context / denied); the input stays
-      // selectable so the operator can copy manually.
-    }
-  };
+export function ResetPasswordResultDialog({ sentTo, pending, errorMessage, onOpenChange }: ResetPasswordResultDialogProps) {
+  const open = pending || sentTo !== null || errorMessage !== null;
 
   return (
     <Dialog
@@ -513,42 +484,20 @@ export function ResetPasswordResultDialog({ newPassword, pending, errorMessage, 
     >
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{m['admin.users.action.reset_password_result_title']()}</DialogTitle>
-          <DialogDescription>{m['admin.users.action.reset_password_result_description']()}</DialogDescription>
+          <DialogTitle>{m['admin.users.action.reset_password']()}</DialogTitle>
+          {pending ? (
+            <DialogDescription className="flex items-center gap-2">
+              <Loader2 className="h-4 w-4 animate-spin" />
+              {m['admin.users.action.reset_password_pending']()}
+            </DialogDescription>
+          ) : errorMessage ? (
+            <DialogDescription className="text-destructive" role="alert">
+              {errorMessage}
+            </DialogDescription>
+          ) : (
+            <DialogDescription>{m['admin.users.action.reset_password_sent']({ email: sentTo ?? '' })}</DialogDescription>
+          )}
         </DialogHeader>
-
-        {pending ? (
-          <div className="flex items-center gap-2 text-sm text-muted-foreground">
-            <Loader2 className="h-4 w-4 animate-spin" />
-            {m['admin.users.action.reset_password_pending']()}
-          </div>
-        ) : errorMessage ? (
-          <p className="text-sm text-destructive" role="alert">
-            {errorMessage}
-          </p>
-        ) : (
-          <div className="space-y-3">
-            <div className="space-y-1.5">
-              <Label htmlFor={resultFieldId}>{m['admin.users.action.reset_password_result_label']()}</Label>
-              <div className="flex gap-2">
-                <Input id={resultFieldId} readOnly value={newPassword ?? ''} className="font-mono" />
-                <Button type="button" variant="outline" onClick={handleCopy}>
-                  {copied ? (
-                    <>
-                      <CheckCircle2 className="mr-1 h-4 w-4 text-emerald-600" />
-                      {m['admin.users.action.reset_password_copied']()}
-                    </>
-                  ) : (
-                    <>
-                      <Copy className="mr-1 h-4 w-4" />
-                      {m['admin.users.action.reset_password_copy']()}
-                    </>
-                  )}
-                </Button>
-              </div>
-            </div>
-          </div>
-        )}
 
         <DialogFooter>
           <Button type="button" onClick={() => onOpenChange(false)} disabled={pending}>

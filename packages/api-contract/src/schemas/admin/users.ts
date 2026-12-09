@@ -110,13 +110,10 @@ export type AdminUserIdParam = z.infer<typeof AdminUserIdParamSchema>;
  *
  * The legacy form accepted a single newline-separated `emailList` string; the
  * new contract takes a clean `string[]` so the client owns the splitting and
- * trimming. `sendEmail` toggles the post-invite mailer (template
- * `admin/userInvitation.txt`); defaults to false to keep the side-effect
- * opt-in.
+ * trimming. Every created user is mailed an invitation.
  */
 export const InviteUsersRequestSchema = z.object({
   emailList: z.array(z.string().email()).min(1),
-  sendEmail: z.boolean().optional().default(false),
 });
 export type InviteUsersRequest = z.infer<typeof InviteUsersRequestSchema>;
 
@@ -178,18 +175,64 @@ export const AdminUserMutationResponseSchema = z.object({
 export type AdminUserMutationResponse = z.infer<typeof AdminUserMutationResponseSchema>;
 
 /**
- * Response body for POST /admin/users/:id/reset-password.
- *
- * Mirrors the legacy `User.resetPasswordByRandomString` contract: returns the
- * generated plaintext password alongside the updated user. The plaintext
- * disclosure is preserved for parity with the legacy admin UI; switching to
- * an email-delivered reset is tracked in the task openQuestions.
+ * Response body for POST /admin/users/:id/reset-password. The user is mailed a
+ * reset link, signed out, and can no longer use their current password; neither
+ * a password nor the link is returned.
  */
 export const ResetPasswordResponseSchema = z.object({
   user: UserPublicSchema,
-  newPassword: z.string(),
 });
 export type ResetPasswordResponse = z.infer<typeof ResetPasswordResponseSchema>;
+
+/**
+ * 409 of an administrator operation that has to mail the user, on an instance
+ * where mail is not set up. Nothing was written.
+ */
+export const MailNotConfiguredErrorSchema = z.object({
+  error: z.object({
+    code: z.literal('MAIL_NOT_CONFIGURED'),
+    message: z.string(),
+  }),
+});
+export type MailNotConfiguredError = z.infer<typeof MailNotConfiguredErrorSchema>;
+
+/**
+ * 409 of an administrator operation that removes a password and mails a reset
+ * link, on a server without `CLIENT_URL`: the link would be relative and could
+ * not be opened. Nothing was written.
+ */
+export const ClientUrlNotConfiguredErrorSchema = z.object({
+  error: z.object({
+    code: z.literal('CLIENT_URL_NOT_CONFIGURED'),
+    message: z.string(),
+  }),
+});
+export type ClientUrlNotConfiguredError = z.infer<typeof ClientUrlNotConfiguredErrorSchema>;
+
+/**
+ * 409 of POST /admin/users/:id/reset-password aimed at the operating admin.
+ * Nothing was written.
+ */
+export const CannotResetSelfErrorSchema = z.object({
+  error: z.object({
+    code: z.literal('CANNOT_RESET_SELF'),
+    message: z.string(),
+  }),
+});
+export type CannotResetSelfError = z.infer<typeof CannotResetSelfErrorSchema>;
+
+/**
+ * 502 of POST /admin/users/:id/reset-password: the user was signed out, their
+ * password and the earlier reset links no longer work, but the mail with the new
+ * link was not sent.
+ */
+export const MailDeliveryFailedErrorSchema = z.object({
+  error: z.object({
+    code: z.literal('MAIL_DELIVERY_FAILED'),
+    message: z.string(),
+  }),
+});
+export type MailDeliveryFailedError = z.infer<typeof MailDeliveryFailedErrorSchema>;
 
 /**
  * Request body for PUT /admin/users/:id/email.
@@ -230,15 +273,13 @@ export type AdminUserIdentityParam = z.infer<typeof AdminUserIdentityParamSchema
 /**
  * Response body for DELETE /admin/users/:id/identities/:provider.
  *
- * `passwordIssued` tells the caller which of the two admin-unlink paths ran
- * (spec design decision: issue a password only when the target has none) so
- * the UI can show "share this new password" vs "the password was not
- * touched". `newPassword` is present only when `passwordIssued` is true.
+ * `passwordSetup` is non-null only for an active user who had no password: such a
+ * user is signed out and mailed a reset link (`mailed`), or the mail could not be
+ * sent (`mail-failed`). The identity is removed in every case.
  */
 export const UnlinkUserIdentityResponseSchema = z.object({
   user: UserPublicSchema,
-  passwordIssued: z.boolean(),
-  newPassword: z.string().optional(),
+  passwordSetup: z.enum(['mailed', 'mail-failed']).nullable(),
 });
 export type UnlinkUserIdentityResponse = z.infer<typeof UnlinkUserIdentityResponseSchema>;
 
@@ -260,8 +301,8 @@ export type UnlinkUserIdentityNotFoundError = z.infer<typeof UnlinkUserIdentityN
 /**
  * 409 for DELETE /admin/users/:id/identities/:provider: refused because the
  * target is the operating admin themself (`CANNOT_UNLINK_SELF`), or because
- * password auth is disabled instance-wide so issuing a password would not
- * help (`PASSWORD_AUTH_DISABLED`).
+ * password auth is disabled instance-wide so a password would not help
+ * (`PASSWORD_AUTH_DISABLED`).
  */
 export const UnlinkUserIdentityConflictErrorSchema = z.object({
   error: z.object({
