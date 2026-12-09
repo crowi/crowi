@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { test } from 'node:test';
 
 import { indexWorkspacePackages, RUNNER_DIRS, runnerSeeds } from './bundle-manifest.mjs';
-import { findUnmatchedBumps, isPreMode, productGroup, releasedOutsideProduct } from './check-changeset-product-bump.mjs';
+import { findUnmatchedBumps, isPreMode, preExitBumpsProduct, productGroup, releasedOutsideProduct } from './check-changeset-product-bump.mjs';
 
 const PRODUCT = ['@crowi/api', '@crowi/web', '@crowi/api-contract'];
 const GUARDED = new Set(['@crowi/plugin-slack', '@crowi/plugin-api', '@crowi/collab', '@crowi/cli']);
@@ -14,6 +14,13 @@ test('pre mode is on only while pre.json says "pre"', () => {
   assert.equal(isPreMode({ mode: 'pre', tag: 'rc' }), true);
   assert.equal(isPreMode({ mode: 'exit', tag: 'rc' }), false);
   assert.equal(isPreMode(null), false);
+});
+
+test('after `changeset pre exit`, a prerelease product counts as bumped', () => {
+  assert.equal(preExitBumpsProduct({ mode: 'exit', tag: 'rc' }, '2.0.0-rc.34'), true);
+  assert.equal(preExitBumpsProduct({ mode: 'exit', tag: 'rc' }, '2.0.0'), false);
+  assert.equal(preExitBumpsProduct({ mode: 'pre', tag: 'rc' }, '2.0.0-rc.34'), false);
+  assert.equal(preExitBumpsProduct(null, '2.0.0-rc.34'), false);
 });
 
 test('productGroup picks the fixed group holding @crowi/api', () => {

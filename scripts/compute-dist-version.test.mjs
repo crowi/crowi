@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
 
-import { counterFromTags, nextDistVersion, preflight } from './compute-dist-version.mjs';
+import { counterFromTags, isUnpublished, nextDistVersion, preflight } from './compute-dist-version.mjs';
 
 const SCRIPT = fileURLToPath(new URL('./compute-dist-version.mjs', import.meta.url));
 const run = (...args) => {
@@ -82,3 +82,41 @@ test('the CLI prints a free stable tag and refuses an existing one', () => {
   assert.equal(taken.stdout, '');
   assert.match(taken.stderr, /v2\.0\.0 already exists/);
 });
+
+const npmError = (stderr) => Object.assign(new Error('Command failed: npm view'), { stdout: '', stderr })
+
+test('isUnpublished: a published version answers false, an E404 answers true without retrying', async () => {
+  const noWait = async () => {}
+  assert.equal(await isUnpublished('@crowi/api@2.0.0', { view: () => '"2.0.0"', wait: noWait }), false)
+  let calls = 0
+  const missing = () => {
+    calls++
+    throw npmError('npm error code E404')
+  }
+  assert.equal(await isUnpublished('@crowi/api@2.0.1', { view: missing, wait: noWait }), true)
+  assert.equal(calls, 1)
+})
+
+test('isUnpublished retries a transient npm failure with backoff, then succeeds', async () => {
+  const waits = []
+  let calls = 0
+  const flaky = () => {
+    calls++
+    if (calls < 3) throw npmError('npm error code ETIMEDOUT')
+    throw npmError('npm error code E404')
+  }
+  const r = await isUnpublished('@crowi/api@2.0.1', { view: flaky, wait: async (ms) => waits.push(ms), backoffMs: 10 })
+  assert.equal(r, true)
+  assert.equal(calls, 3)
+  assert.deepEqual(waits, [10, 20])
+})
+
+test('isUnpublished gives up after the last attempt on a persistent non-404 failure', async () => {
+  let calls = 0
+  const down = () => {
+    calls++
+    throw npmError('npm error code E503')
+  }
+  await assert.rejects(isUnpublished('@crowi/api@2.0.1', { view: down, wait: async () => {}, attempts: 3 }), /failed after 3 attempts/)
+  assert.equal(calls, 3)
+})

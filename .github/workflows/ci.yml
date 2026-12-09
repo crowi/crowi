@@ -805,7 +805,8 @@ jobs:
       - *redis-tls-fixture-stop
 
   changeset-status:
-    # Warn-only check: surfaces missing changesets on PRs without blocking merges.
+    # Changeset checks on PRs: the status step only warns about missing
+    # changesets, while the product-bump step below blocks the merge.
     # Skipped on forked-PRs since they lack access to the base ref via merge-base.
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest

@@ -14,13 +14,16 @@
 // failure to the moment the changeset is written.
 //
 // In pre mode it does nothing: the prerelease distribution version is a
-// counter that advances on every publishing release, plugin-only or not.
+// counter that advances on every publishing release, plugin-only or not. Nor
+// does it right after `changeset pre exit` while the product group is still on
+// a prerelease version, since that release takes the product group stable.
 
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { bundleClosure, indexWorkspacePackages, RUNNER_DIRS, runnerSeeds } from './bundle-manifest.mjs';
 import { parsePackages } from './check-changeset-ignored-mix.mjs';
+import { parseVersion } from './release-tags.mjs';
 
 const CHANGESET_DIR = '.changeset';
 const PRODUCT_ANCHOR = '@crowi/api';
@@ -28,6 +31,16 @@ const PRODUCT_ANCHOR = '@crowi/api';
 /** True when `.changeset/pre.json` puts the repo in pre mode (`mode: "pre"`). */
 export function isPreMode(preJson) {
   return preJson != null && preJson.mode !== 'exit';
+}
+
+/**
+ * True right after `changeset pre exit` while the product group is still on a
+ * prerelease version: `changeset version` then takes the product group to its
+ * stable version whether or not a pending changeset names it, so the release
+ * gets a new distribution version anyway.
+ */
+export function preExitBumpsProduct(preJson, productVersion) {
+  return preJson?.mode === 'exit' && parseVersion(productVersion).isPrerelease;
 }
 
 /** The `fixed` group that holds @crowi/api, or just @crowi/api when there is none. */
@@ -80,6 +93,11 @@ function main() {
   const pre = existsSync(preFile) ? readJson(preFile) : null;
   if (isPreMode(pre)) {
     process.stdout.write(`✓ Pre mode (${pre.tag}): the distribution counter covers plugin-only releases; nothing to check.\n`);
+    return 0;
+  }
+  const productVersion = readJson(join('packages', 'api', 'package.json')).version;
+  if (preExitBumpsProduct(pre, productVersion)) {
+    process.stdout.write(`✓ Pre mode exit: ${PRODUCT_ANCHOR} ${productVersion} goes stable in this release; nothing to check.\n`);
     return 0;
   }
 

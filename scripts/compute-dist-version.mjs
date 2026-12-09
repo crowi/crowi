@@ -123,10 +123,32 @@ const readTagsFromGit = (pattern) =>
 const hasPendingChangesetFiles = () =>
   readdirSync(path.join(repoRoot, '.changeset')).some((n) => n.endsWith('.md') && n !== 'README.md')
 
+const npmView = (spec) =>
+  execFileSync('npm', ['view', spec, 'version', '--json'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+
+// Whether `spec` is missing from npm. Only a 404 counts as missing. Any other
+// failure (a timeout, a registry 5xx) is retried with a short backoff, since
+// this runs on every push after a stable release and one registry hiccup would
+// otherwise turn the release workflow red; it aborts once the retries run out
+// rather than guessing.
+export const isUnpublished = async (spec, { view = npmView, wait = sleep, attempts = 4, backoffMs = 2000 } = {}) => {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      view(spec)
+      return false
+    } catch (err) {
+      if (/E404/.test(`${err.stdout ?? ''}${err.stderr ?? ''}`)) return true
+      if (attempt >= attempts) throw new Error(`npm view ${spec} failed after ${attempts} attempts: ${err.message}`)
+      await wait(backoffMs * attempt)
+    }
+  }
+}
+
 // Public workspace packages whose local version is not on npm yet — what
-// `changeset publish` would publish. Only a 404 counts as unpublished; any
-// other npm failure aborts rather than guessing.
-const listUnpublishedOnNpm = () => {
+// `changeset publish` would publish.
+const listUnpublishedOnNpm = async () => {
   const out = []
   for (const root of ['packages', 'apps']) {
     const rootDir = path.join(repoRoot, root)
@@ -137,12 +159,7 @@ const listUnpublishedOnNpm = () => {
       const pkg = JSON.parse(readFileSync(pkgPath, 'utf8'))
       if (pkg.private === true || !pkg.name || !pkg.version) continue
       const spec = `${pkg.name}@${pkg.version}`
-      try {
-        execFileSync('npm', ['view', spec, 'version', '--json'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
-      } catch (err) {
-        if (/E404/.test(`${err.stdout ?? ''}${err.stderr ?? ''}`)) out.push(spec)
-        else throw new Error(`npm view ${spec} failed: ${err.message}`)
-      }
+      if (await isUnpublished(spec)) out.push(spec)
     }
   }
   return out
