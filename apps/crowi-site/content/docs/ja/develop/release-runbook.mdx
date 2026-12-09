@@ -110,12 +110,8 @@ OIDC publish の前提は次の組合せです（CI 設定済み・参考情報�
    （alpha pre mode 中は `-alpha.N` が出ます）。
 3. **GO = Version PR をマージ。** PR の差分（版・CHANGELOG）をレビューして
    マージするのがリリースの GO 判断です。
-4. **npm publish（自動）。** マージで `release.yml` が走り、`pnpm changeset publish`
-   が **OIDC trusted publishing**（`NPM_TOKEN` 不要・provenance 付き）で各パッケージを
-   publish します。
-5. **製品版タグ（自動）。** publish 成功時のみ、独立した製品版タグ
-   `v2.0.0-alpha.N`（= 既存 `v2.0.0-alpha.*` の最大 + 1）を作成・push し、
-   `dist-version` artifact を upload します。
+4. **npm publish（自動）。** マージで `release.yml` が走り、`pnpm changeset publish` が **OIDC trusted publishing**（`NPM_TOKEN` 不要・provenance 付き）で各パッケージを publish します。pre mode の外では、その前に 2 つの検査が走り、何も publish しないうちにリリースを止めます。npm に公開するパッケージか Docker image に入るパッケージを bump する changeset が `@crowi/api` も bump していること（`scripts/check-changeset-product-bump.mjs`）と、publish 待ちのパッケージがあるときに stable のタグ `v<@crowi/api の版>` がまだ無いこと（`scripts/compute-dist-version.mjs --preflight`）です。
+5. **製品版タグ（自動）。** publish 成功時のみ、製品版タグを作成・push し、`dist-version` artifact を upload します。pre mode 中のタグは `v2.0.0-rc.N`（= 既存 `v2.0.0-rc.*` の最大 + 1）、stable では `v2.0.1` のような `v<@crowi/api の版>` です。
 6. **製品版 GitHub Release（自動）。** `scripts/aggregate-release-notes.mjs` が
    今回 publish された全 `@crowi/*` の `CHANGELOG.md` から該当バージョン section
    を集約し、カテゴリ別（core / SDK / plugin / tooling）にまとめた集約 release notes
@@ -159,9 +155,9 @@ OIDC publish の前提は次の組合せです（CI 設定済み・参考情報�
 Docker image は npm 各パッケージの版とは **独立した「Crowi ディストリビューション版」**
 を持ちます。
 
-- **毎リリース必ず +1。** plugin だけの patch リリースでも新しい製品版・新しい image を
-  出します。「同じタグで中身だけ変わる」immutable tag 原則違反を避けるためです。
-- **採番は `v2.0.0-alpha.*` git タグの最大 + 1。** npm 側の bump 有無と独立に必ず進みます。
+- **publish したリリースには必ず新しい製品版が付きます。** plugin だけの patch リリースでも新しい製品版・新しい image を出します。「同じタグで中身だけ変わる」immutable tag 原則違反を避けるためです。
+- **pre mode 中の採番は `v2.0.0-<channel>.*` git タグの最大 + 1**（`v2.0.0-rc.0`、`v2.0.0-rc.1`、…）。npm 側の bump 有無と独立に必ず進みます。
+- **stable では製品版がプロダクトの版と一致します。** changesets の `fixed` group で揃えている `@crowi/api` / `@crowi/web` / `@crowi/api-contract` の版です（`v2.0.0`、`v2.0.1`、…）。changesets は plugin（や `@crowi/cli`）の bump を `@crowi/api` に伝えないので、npm に公開するパッケージや image に入るパッケージを変えるときは `@crowi/api` も bump します。そうしていない changeset は pre-commit と pre-push の hook、pull request の CI、release workflow が拒否し、今の版のタグが既にあるときは release workflow が publish を止めます。
 - **タグ規則**:
   - 不変: `crowi/crowi:2.0.0-alpha.N`（full）/ `:2.0.0-alpha.N-slim`（slim）
   - 移動: `:alpha` / `:alpha-slim`（その channel の最新を指す）
@@ -179,13 +175,11 @@ Docker image は npm 各パッケージの版とは **独立した「Crowi デ�
 
 特定 plugin だけを直したい（例: 依存のセキュリティ更新）場合:
 
-1. **その plugin にだけ changeset を書く**（`pnpm changeset add` で該当パッケージを選ぶ）。
+1. **その plugin の changeset を書く**（`pnpm changeset add` で該当パッケージを選ぶ）。stable 以降は同じ changeset で `@crowi/api` も `patch` で bump します。`@crowi/web` / `@crowi/api-contract` は `fixed` group で一緒に上がります。pre mode 中は plugin だけで足ります。
 2. 内部依存は `updateInternalDependencies: patch` で消費者へ伝播 bump されます
    （例: `@crowi/plugin-aws` の更新 → `@crowi/plugin-storage-aws-s3` /
    `@crowi/plugin-mail-aws-ses` も patch）。
-3. **製品版が +1 され、full / slim image も再ビルド** されます。full image は全 plugin を
-   バンドルするため、plugin-only の修正でも image を再ビルドしないと利用者に届きません。
-   製品版が必ず +1 する設計でこれが保証されます。
+3. **新しい製品版が付き、full / slim image も再ビルド** されます。full image は全 plugin をバンドルするため、plugin-only の修正でも image を再ビルドしないと利用者に届きません。pre mode 中は counter が自動で進み、stable では `@crowi/api` の patch bump が新しい版になります。
 
 <Callout type="info">
   運用方針: per-plugin の changeset は **貯めて GO 時にまとめて出す**。都度リリースせず、
@@ -220,15 +214,12 @@ pnpm changeset pre exit
 </Callout>
 
 <Callout type="info">
-  **製品版タグの形**: prerelease では `v2.0.0-alpha.N`、stable では 4 セグメントの
-  `v2.0.0.0`（末尾が dist counter）になります。channel に pre 表記が無くなると
-  製品版は `v<major.minor.patch>.<counter>` の形になるためで、想定どおりの挙動です。
+  **製品版タグの形**: prerelease では channel ごとの counter で `v2.0.0-rc.N`、stable ではプロダクトの版そのもので `v2.0.0`、`v2.0.1`、… になります。stable 以降、image に届けたい変更には `@crowi/api` の patch bump を付けます。
 </Callout>
 
 ## Docker 再ビルドの方針
 
-- **どのパッケージが上がっても、製品版が +1 され full / slim / web image が再ビルド+新タグ** されます。
-  「Crowi リリース 1 回 = monorepo のあるスナップショット = image 1 セット」が原則です。
+- **publish したリリースには新しい製品版が付き、full / slim / web image が再ビルド+新タグ** されます。「Crowi リリース 1 回 = monorepo のあるスナップショット = image 1 セット」が原則です。
 - **手動再ビルド** が必要な場合は `docker.yml` の `workflow_dispatch`（`version` input に
   製品版タグ名を指定）で、既存の製品版を再ビルドできます。ビルドのみの Dockerfile/CI 修正を
   **リリースタグを動かさずに** 反映したいときは `ref` input にビルド元ツリー（例: `main`）を
