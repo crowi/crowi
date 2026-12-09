@@ -1,6 +1,7 @@
 import { defineI18nUI } from 'fumadocs-ui/i18n';
 import type { BaseLayoutProps } from 'fumadocs-ui/layouts/shared';
 import { BookOpenIcon } from 'lucide-react';
+import { Logo } from '@/components/logo';
 import type { Dictionary } from './dictionaries';
 import { i18n, type Locale } from './i18n';
 
@@ -33,11 +34,7 @@ export function baseOptions(locale: Locale): BaseLayoutProps {
   return {
     i18n: true,
     nav: {
-      title: (
-        <span className="font-semibold tracking-tight">
-          <span className="text-fd-primary">Crowi</span>
-        </span>
-      ),
+      title: <Logo className="h-6" />,
       url: `/${locale}/`,
     },
     githubUrl: 'https://github.com/crowi/crowi',

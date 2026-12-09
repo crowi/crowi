@@ -1,3 +1,4 @@
+import { Logo } from '@/components/logo';
 import type { Dictionary } from '@/lib/dictionaries';
 import { type Locale, localeLabels, locales } from '@/lib/i18n';
 import lpLinks from '@/lib/lp-links.json';
@@ -16,7 +17,7 @@ export function LpFooter({ lang, footer }: { lang: Locale; footer: Dictionary['f
     <footer className="border-t border-[var(--cw-line)] pt-14 pb-10">
       <div className="lp-wrap flex flex-wrap justify-between gap-10">
         <div className="flex max-w-80 flex-col gap-3">
-          <p className="text-fd-primary text-lg font-semibold tracking-tight">Crowi</p>
+          <Logo className="h-7 self-start" />
           <p className="text-sm text-[var(--cw-muted)]">{footer.tagline}</p>
         </div>
         <div className="flex flex-wrap gap-x-14 gap-y-8 text-sm">

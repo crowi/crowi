@@ -117,6 +117,13 @@
   .lp-trust .lp-eyebrow {
     color: var(--cw-trust-accent);
   }
+  .cw-logo-dark,
+  .dark .cw-logo-light {
+    display: none;
+  }
+  .dark .cw-logo-dark {
+    display: block;
+  }
   .lp-h2 {
     font-size: clamp(1.875rem, 4vw, 2.75rem);
     line-height: 1.25;
