@@ -78,6 +78,7 @@ import type { z } from 'zod';
 import { accessTokenRoutes } from './contracts/access-token';
 import { activationRoutes } from './contracts/activation';
 import { adminAccessRoutes } from './contracts/admin/access';
+import { adminAiIntegrationsRoutes } from './contracts/admin/ai-integrations';
 import { adminAppRoutes } from './contracts/admin/app';
 import { adminArtifactRoutes } from './contracts/admin/artifact';
 import { adminAuthRoutes } from './contracts/admin/auth';
@@ -1263,6 +1264,18 @@ const adminPageDeletionContractApp = new OpenAPIHono()
   .openapi(adminPageDeletionRoutes.getPageDeletionsByPathRoute, (c) => c.json({ records: [] }, 200))
   .openapi(adminPageDeletionRoutes.erasePageDeletionRoute, (c) => c.json({ deletedCount: 0 }, 200));
 
+/** `admin.ai-integrations` — 7 routes, on their own chain (TS2589 mitigation, see the file header). */
+const stubAiIntegrationSettings = { policy: { enabled: false, allowedHosts: [], scopeCap: 'read_write' as const }, endpoints: null };
+
+const adminAiIntegrationsContractApp = new OpenAPIHono()
+  .openapi(adminAiIntegrationsRoutes.getAiIntegrationSettingsRoute, (c) => c.json(stubAiIntegrationSettings, 200))
+  .openapi(adminAiIntegrationsRoutes.updateAiIntegrationPolicyRoute, (c) => c.json(stubAiIntegrationSettings, 200))
+  .openapi(adminAiIntegrationsRoutes.listAiIntegrationClientsRoute, (c) => c.json({ clients: [], truncated: false }, 200))
+  .openapi(adminAiIntegrationsRoutes.addAiIntegrationClientRoute, (c) => c.json({ outcome: 'added' as const, clientId: '' }, 200))
+  .openapi(adminAiIntegrationsRoutes.approveAiIntegrationClientRoute, (c) => c.json({ clientId: '', status: 'active' as const }, 200))
+  .openapi(adminAiIntegrationsRoutes.revokeAiIntegrationClientRoute, (c) => c.json({ clientId: '', status: 'revoked' as const }, 200))
+  .openapi(adminAiIntegrationsRoutes.listAiIntegrationConnectionsRoute, (c) => c.json({ connections: [], truncated: false }, 200));
+
 /**
  * OAuth 2.0 authorization-server endpoints (RFC-0010 Phase 3) plus the
  * self-service OAuth session list/revoke endpoints — 12 routes. Kept on
@@ -1283,7 +1296,22 @@ const oauthContractApp = new OpenAPIHono()
   .openapi(oauthRoutes.deviceVerifyRoute, (c) => c.json(stubDeviceVerify, 200))
   .openapi(oauthSessionRoutes.listOAuthSessionsRoute, (c) => c.json({ oauthSessions: [] } satisfies ListOAuthSessionsResponse, 200))
   .openapi(oauthSessionRoutes.deleteOAuthSessionRoute, (c) =>
-    c.json({ id: '', clientId: '', clientName: '', scopes: [], authorizedAt: '', lastRefreshedAt: '', expiresAt: '' } satisfies OAuthSession, 200),
+    c.json(
+      {
+        id: '',
+        clientId: '',
+        clientName: '',
+        scopes: [],
+        authorizedAt: '',
+        lastRefreshedAt: '',
+        expiresAt: '',
+        resource: null,
+        external: false,
+        clientHost: null,
+        clientStatus: null,
+      } satisfies OAuthSession,
+      200,
+    ),
   );
 
 /**
@@ -1335,6 +1363,7 @@ export type LateContractApp = typeof lateContractApp;
 export type AdminSettingsContractApp = typeof adminSettingsContractApp;
 export type AdminUsersPluginsContractApp = typeof adminUsersPluginsContractApp;
 export type AdminPageDeletionContractApp = typeof adminPageDeletionContractApp;
+export type AdminAiIntegrationsContractApp = typeof adminAiIntegrationsContractApp;
 export type PageAccessContractApp = typeof pageAccessContractApp;
 export type AccessChangePlanContractApp = typeof accessChangePlanContractApp;
 export type AccessChangeApprovalContractApp = typeof accessChangeApprovalContractApp;
@@ -1383,6 +1412,7 @@ export type CrowiApiClient = ReturnType<typeof hc<AppAuthMeUserChain>> &
   ReturnType<typeof hc<AdminSettingsContractApp>> &
   ReturnType<typeof hc<AdminUsersPluginsContractApp>> &
   ReturnType<typeof hc<AdminPageDeletionContractApp>> &
+  ReturnType<typeof hc<AdminAiIntegrationsContractApp>> &
   ReturnType<typeof hc<PageAccessContractApp>> &
   ReturnType<typeof hc<AccessChangePlanContractApp>> &
   ReturnType<typeof hc<AccessChangeApprovalContractApp>> &
