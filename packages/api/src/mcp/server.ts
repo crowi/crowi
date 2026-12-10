@@ -76,6 +76,14 @@ Editing:
 - crowi_update_page changes the body only. It accepts no \`grant\`, and any
   argument it does not know is rejected rather than ignored.
 
+Embedded HTML:
+- To place a small HTML component inside a page's prose, upload the HTML with
+  crowi_begin_attachment_upload and \`artifact: true\`, PUT it, and write the
+  returned \`markdown\` into the page body as its own paragraph. The tool
+  description gives the HTML rules and the size limit; a rejected PUT answers
+  422 with the rule that failed.
+- When the whole page is HTML, create it with \`content_type: 'artifact'\` instead.
+
 Visibility (\`grant\` on create): 1 = public, 2 = restricted, 3 = specified users,
 4 = owner only. Omit to default to public. The grant is the new page's initial
 visibility, set when it is created. ${PLAN_TOOL_SENTENCE}`;

@@ -48,6 +48,7 @@ import { ApiToolError } from '../dispatch';
 import { errorResult, okResult, okResultWithBody } from '../result';
 import type { ToolDescriptor } from '../server';
 import { PLAN_TOOL_SENTENCE } from './access-plans';
+import { ARTIFACT_HTML_RULES_NOTE } from './artifact-note';
 import { GUIDELINES_DESCRIPTION_NOTE } from './guidelines';
 
 // --- local shapes for routes without an exported named request schema ---
@@ -125,8 +126,7 @@ const RevertToRevisionShape = {
  * / `crowi_update_page` accept. Omitted (not inferred from `body`) means the
  * server default: markdown on create, the page's current kind on update.
  */
-const ARTIFACT_DESCRIPTION_NOTE =
-  "When content_type is 'artifact', supply one self-contained HTML document: no external or relative script, image, or module references; embed supported binary assets as data: URIs in permitted positions, and remove unsupported @import rules rather than replacing only their URLs. External stylesheets are not allowed except Google Fonts stylesheets when the wiki administrator has enabled web fonts; otherwise, Google Fonts references are rejected with FONT_REFERENCE_FORBIDDEN. Relative stylesheet references are not allowed. HTML a/area href may link within this document (#section) or to wiki pages (/team/guide, ./guide, ../guide, guide), optionally with a page fragment (/guide#overview). Use #id, not # or #a?b, for a same-document fragment; fragment-only links retain their existing rules, including an allowed literal %. Relative page links resolve from the artifact page's directory. External URLs such as http(s):, mailto:, tel:, and protocol-relative //host/... cannot be links; remove the href and show the address as body text. Rewrite a full or protocol-relative URL for this wiki as a page path such as /team/guide, and use the ./ prefix for a colon only when it belongs to a real wiki page name, such as ./ADR:0001. Treat an href beginning with // as a protocol-relative URL, not as a page path with repeated slashes. Remove a placeholder or javascript: href from script-controlled elements rather than turning it into a page path. Links inside artifact HTML must use page paths such as /team/guide or ./guide; neither the full-origin ID form <wiki origin>/<page id> nor the root-level /<page id> form is allowed. Wiki page paths cannot contain a query (/guide?edit=1) or target reserved routes such as /admin, /logout, /-/, API, or delivery paths. Absolute reserved targets are rejected on save; relative targets are checked after resolution when clicked. In page names, every percent escape must be valid %HH; write a literal % as %25 (/discount/100%25off, not /discount/100%off). On rejection, use ruleId, target, diagnosticCode when present, and the message to fix and save the HTML.";
+const ARTIFACT_DESCRIPTION_NOTE = `When content_type is 'artifact', supply one self-contained HTML document: ${ARTIFACT_HTML_RULES_NOTE}`;
 const ContentTypeField = z
   .enum(['markdown', 'artifact'])
   .optional()

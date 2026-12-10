@@ -21,6 +21,7 @@
  *       `User.findById` throw surfaces as 500, not a masked 401.
  */
 
+import { createHash } from 'node:crypto';
 import { Types } from 'mongoose';
 import type { UserDocument } from 'src/models/user';
 import { VALID_ARTIFACT_HTML, validArtifactHtml } from 'src/test/artifact-fixtures';
@@ -30,6 +31,7 @@ import { app, crowi, Fixture } from 'src/test/setup';
 import { createJwtUtil } from 'src/util/jwt';
 import { DEFAULT_WIKI_GUIDELINES, WIKI_GUIDELINES_CONFIG_KEY } from 'src/util/wiki-guidelines';
 import { buildServerInstructions } from './server';
+import { ARTIFACT_HTML_RULES_NOTE } from './tools/artifact-note';
 import { GUIDELINES_DESCRIPTION_NOTE } from './tools/guidelines';
 import request from 'supertest';
 import type { DispatchInit } from './dispatch';
@@ -179,18 +181,14 @@ describe('MCP server (/api/mcp)', () => {
   });
 
   describe('crowi_begin_attachment_upload', () => {
-    const listedTool = async () => {
+    it('describes the begin → raw PUT → crowi_update_page flow, and how to upload an embeddable artifact', async () => {
       const res = await callMcp(fullPatToken, { jsonrpc: '2.0', id: 1, method: 'tools/list' });
       const tools = (parseRpc(res).result?.tools ?? []) as Array<{
         name: string;
         description: string;
         inputSchema: { properties: Record<string, unknown>; required?: string[] };
       }>;
-      return tools.find((t) => t.name === 'crowi_begin_attachment_upload');
-    };
-
-    it('describes the begin → raw PUT → crowi_update_page flow', async () => {
-      const tool = await listedTool();
+      const tool = tools.find((t) => t.name === 'crowi_begin_attachment_upload');
       expect(tool).toBeDefined();
       for (const phrase of [
         'nothing is saved until you HTTP PUT',
@@ -201,11 +199,27 @@ describe('MCP server (/api/mcp)', () => {
         'connection reset',
         'crowi_update_page',
         'attachments:write',
+        'artifact: true',
+        'a fragment or a complete document',
+        '256 KiB',
+        '422 ARTIFACT_WRITE_REJECTED',
+        'as its own paragraph',
+        ARTIFACT_HTML_RULES_NOTE,
       ]) {
         expect(tool?.description).toContain(phrase);
       }
-      expect(Object.keys(tool?.inputSchema.properties ?? {}).sort()).toEqual(['filename', 'mime_type', 'page_id', 'size_bytes']);
+      expect(Object.keys(tool?.inputSchema.properties ?? {}).sort()).toEqual(['artifact', 'filename', 'mime_type', 'page_id', 'size_bytes']);
       expect([...(tool?.inputSchema.required ?? [])].sort()).toEqual(['filename', 'page_id', 'size_bytes']);
+
+      const instructions = buildServerInstructions(null);
+      expect(instructions).toContain('crowi_begin_attachment_upload');
+      expect(instructions).toContain('`artifact: true`');
+      expect(instructions).toContain('its own paragraph');
+
+      // The artifact page note shares those rules and must read exactly as it did before they were shared.
+      const update = tools.find((t) => t.name === 'crowi_update_page')?.description ?? '';
+      const note = update.slice(update.indexOf("When content_type is 'artifact'"));
+      expect(createHash('sha256').update(note).digest('hex')).toBe('21e1f69180fc80a4f7fbcd975d11af63527cd95dd29dcee317e1d5d60aa3da62');
     });
 
     it('dispatches to the begin route and returns the upload URL as structuredContent', async () => {

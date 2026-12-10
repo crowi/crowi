@@ -23,6 +23,8 @@ export interface AttachmentUploadTokenClaims {
   mime: string;
   /** Declared byte size; the PUT's `Content-Length` must equal it. */
   size: number;
+  /** The upload was declared as an artifact, so the PUT must ingest it. */
+  artifact?: true;
 }
 
 export function createAttachmentUploadTokenUtil() {
