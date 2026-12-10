@@ -142,6 +142,18 @@ crowi recent --template '{{path}}\t{{updatedAt}}\t{{lastUpdateUser.username}}\t{
 
 A rejected artifact write exits `6` (see below) and prints the server's fixed message with the rule identifier / reason, a `[diagnostic: CODE]` for link and resource problems, and (when the rule names one) `target`, all on stderr even with `--json` or `--quiet`. `target` is an element or attribute name, not a unique position, and the output never contains the rejected value. If restoring an artifact revision is rejected, retrieve that revision's body (`crowi get <path> --revision <id>` or MCP `crowi_get_revision`), fix the reported HTML issues, retrieve the current revision ID (`revisionId` from `crowi get <path> --json`, or MCP `crowi_get_page`), and save the corrected body with `update` / `crowi_update_page` passing that current revision ID; the past revision's ID returns 409.
 
+### Embedding HTML in a page (`attach add --artifact`)
+
+`attach add --artifact` uploads an HTML file as an artifact that can be shown inside a page's Markdown. The file can be a fragment or a complete document, and is checked with the same rules as an artifact page (no external references, among others), with a limit of 256 KiB or the server's artifact size limit when that is smaller.
+
+```console
+$ crowi attach add /team/design button.html --artifact
+Uploaded button.html to /team/design.
+[button.html](/api/attachments/65f0c0ffee0000000000abcd#crowi-artifact)
+```
+
+Paste the printed line into the page body as its own paragraph (for example with `crowi edit` or `crowi update`). The link text becomes the title of the frame. A file that breaks a rule is rejected with exit code `6`, naming the rule id, the reason and the offending target.
+
 ## Output formats & scripting
 
 `search`, `ls` and `recent` accept `--format` and `--template` so their output can be

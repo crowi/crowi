@@ -68,12 +68,11 @@ import {
   type ArtifactInputSource,
   ArtifactInternalError,
   type ArtifactWriteFailure,
-  getArtifactRejectionMessage,
   ingestHtmlArtifact,
   sanitizeArtifactTarget,
-  selectArtifactDiagnosticCode,
 } from 'src/artifact/ingest';
 import { type ArtifactPolicySnapshot, isArtifactWriteEnabled, resolveArtifactPolicySnapshot } from 'src/artifact/policy';
+import { AI_D03_DELIVERY_NOT_CONFIGURED, artifactWriteRejectionBody } from 'src/artifact/write-rejection';
 import type Crowi from 'src/crowi';
 import { readAuthorizationOperationByIdentity } from 'src/models/authorization-operation';
 import {
@@ -284,7 +283,6 @@ async function executeSubtreeRename(
 
 const AI_D01_CONTENT_TYPE_INVALID: ArtifactWriteFailure = { ruleId: 'AI-D01', reason: 'CONTENT_TYPE_INVALID', httpStatus: 400 };
 const AI_D02_CONTENT_TYPE_CONFLICT: ArtifactWriteFailure = { ruleId: 'AI-D02', reason: 'CONTENT_TYPE_CONFLICT', httpStatus: 400 };
-const AI_D03_DELIVERY_NOT_CONFIGURED: ArtifactWriteFailure = { ruleId: 'AI-D03', reason: 'ARTIFACT_DELIVERY_NOT_CONFIGURED', httpStatus: 422 };
 
 function isArtifactWriteFailure(value: PageContentType | ArtifactWriteFailure): value is ArtifactWriteFailure {
   return typeof value !== 'string';
@@ -322,29 +320,6 @@ async function ingestArtifactBodyForWrite(
   const result = await ingestHtmlArtifact(input, options);
   if (!result.ok) return result.rejection;
   return Buffer.from(result.bytes).toString('utf8');
-}
-
-/**
- * `ArtifactWriteFailure` -> the wire `ArtifactWriteRejectionSchema`
- * envelope. `message` comes ONLY from the fixed tables — never a
- * parser/library message or author content — and `diagnosticCode` is kept
- * only when it is valid for the failure's reason.
- */
-function artifactWriteRejectionBody(failure: ArtifactWriteFailure): ArtifactWriteRejection {
-  const diagnosticCode = selectArtifactDiagnosticCode(failure.reason, failure.diagnosticCode);
-  return {
-    error: {
-      code: 'ARTIFACT_WRITE_REJECTED',
-      reason: failure.reason,
-      ruleId: failure.ruleId,
-      ...(diagnosticCode === undefined ? {} : { diagnosticCode }),
-      message: getArtifactRejectionMessage(failure.reason, diagnosticCode),
-      // Ingest already emits a bounded identifier; re-checking at this
-      // boundary keeps a future rule that forgets the bound from leaking
-      // author content into the response or the log.
-      target: sanitizeArtifactTarget(failure.target),
-    },
-  };
 }
 
 /**

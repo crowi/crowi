@@ -19,6 +19,7 @@ import { authorFigureClassTokens, classNameTokens, LI_CLASSNAME, mergeListClassN
 import { type RenderMdastResult, renderMdastToReactResult } from '@/components/editor/render-mdast';
 import { Button } from '@/components/ui/button';
 import { findPageContentElementById, PageContentBoundary } from '@/components/page-view/page-content-boundary';
+import { EmbeddedArtifactProvider, useEmbeddedArtifactParagraph } from '@/components/page-view/embedded-artifact-frame';
 import { extractAttachmentId, InlineAttachmentLink, InlineAttachmentProvider } from '@/components/page-view/inline-attachment-link';
 import { MarkdownTableFullscreen } from '@/components/page-view/markdown-table-fullscreen';
 import { MentionLink } from '@/components/page-view/mention-link';
@@ -256,6 +257,17 @@ function toInternalHref(href: string | undefined): string | null {
   } catch {
     return null;
   }
+}
+
+function Paragraph({ children, className, ...props }: ChildrenProps) {
+  const embedded = useEmbeddedArtifactParagraph(children);
+  return (
+    embedded ?? (
+      <p className={mergeListClassName('my-4 leading-[1.7] text-foreground/90', className)} {...props}>
+        {children}
+      </p>
+    )
+  );
 }
 
 const components = {
@@ -578,11 +590,7 @@ const components = {
     );
   },
   hr: ({ className, ...props }: { className?: unknown }) => <hr className={mergeListClassName('my-10 border-foreground/10', className)} {...props} />,
-  p: ({ children, className, ...props }: ChildrenProps) => (
-    <p className={mergeListClassName('my-4 leading-[1.7] text-foreground/90', className)} {...props}>
-      {children}
-    </p>
-  ),
+  p: Paragraph,
   strong: ({ children, className, ...props }: ChildrenProps) => (
     <strong className={mergeListClassName('font-semibold text-foreground', className)} {...props}>
       {children}
@@ -803,7 +811,9 @@ export function PageContent({ page, onEdit }: PageContentProps) {
             revision boundary: every open table Dialog (and any other local
             UI state under here) is discarded instead. */}
         <PageContentBoundary kind="document" className="crowi-prose min-w-0" key={revisionId} ref={boundaryRef} sanitizationStatus={sanitizationStatus}>
-          {renderedNode}
+          <EmbeddedArtifactProvider pageId={page._id} pagePath={page.path}>
+            {renderedNode}
+          </EmbeddedArtifactProvider>
         </PageContentBoundary>
       </InlineAttachmentProvider>
     </TargetHashContext.Provider>
