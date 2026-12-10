@@ -28,10 +28,6 @@ further: **building a runner project from scratch**.
   "How plugins are resolved" in [Configuration](./configuration).
 </Callout>
 
-<Callout type="error">
-  **This procedure does not work yet.** `@crowi/api` depends on `@crowi/collab`, which is not published to npm, so `npm install` fails. Until it is published, use the [official images](./install-docker).
-</Callout>
-
 ## The big picture
 
 `web` and `api` are separate containers, both listening on container port `3000`. The browser only ever

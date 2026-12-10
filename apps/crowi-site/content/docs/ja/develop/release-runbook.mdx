@@ -48,13 +48,14 @@ for d in packages/*/package.json apps/*/package.json; do
 done | sort
 ```
 
-2026-08 時点では 22 パッケージです:
+2026-12 時点では 23 パッケージです:
 
 ```
 @crowi/admin-cli
 @crowi/api
 @crowi/api-contract
 @crowi/cli
+@crowi/collab
 @crowi/plugin-api
 @crowi/plugin-aws
 @crowi/plugin-google
@@ -75,7 +76,7 @@ done | sort
 @crowi/runner
 ```
 
-**新しい公開パッケージを足したときは、そのパッケージだけ初回を手動で publish します。** npm の Trusted Publisher は **既に npm 上に存在するパッケージにしか設定できない** ため、まだ publish されていない名前には登録できません。順序は「ローカルから 1 回 `npm publish` する → npmjs.com でそのパッケージに Trusted Publisher を登録する → 以降は CI の OIDC publish に乗る」。登録前にリリースを回すと、そのパッケージの publish だけが認証できずに失敗します。
+**新しい公開パッケージを足したときは、そのパッケージだけ初回を手動で publish します。** npm の Trusted Publisher は **既に npm 上に存在するパッケージにしか設定できない** ため、まだ publish されていない名前には登録できません。順序は「パッケージのディレクトリで `pnpm pack` し、できた tarball をローカルから 1 回 `npm publish <tarball> --access public` する（`npm publish` を直接打つと、依存の `workspace:^` が置き換わらないまま公開されます） → npmjs.com でそのパッケージに Trusted Publisher を登録する → 以降は CI の OIDC publish に乗る」。登録前にリリースを回すと、そのパッケージの publish だけが認証できずに失敗します。
 
 ### 2. GitHub: Version PR を作る bot App
 
