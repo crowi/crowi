@@ -808,12 +808,12 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           let portalPathOccupied = false;
 
           // The listing and its count share one viewer; the portal / content lookups share a second, created
-          // only by the branches that show them.
+          // only by the branches that show them, on the listing viewer's snapshot rather than a second resolution.
           const listViewer = await readViewer(crowi, user._id, 'read', { lifecycle: includeDeletedPage ? 'any' : 'live' });
           // Memoized: the portal and content pages are projected with the very viewer object that selected them.
           let portalViewerOnce: Promise<PageViewer> | null = null;
           const portalViewer = () => {
-            portalViewerOnce ??= readViewer(crowi, user._id, 'read', { lifecycle: 'any' });
+            portalViewerOnce ??= readViewer(crowi, user._id, 'read', { lifecycle: 'any' }, listViewer);
             return portalViewerOnce;
           };
 

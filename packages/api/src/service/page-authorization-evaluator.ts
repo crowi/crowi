@@ -4,7 +4,7 @@ import type { PageAccessTransition, RawFieldEvidence } from 'src/models/access-c
 import { AuthorizationModelError, guarded, SnapshotIntegrityError } from 'src/models/authorization-model-support';
 import { type PageDocument, type PageHistoryTransition, readRawPageRowForAuthorization } from 'src/models/page';
 import { type CanonicalPageAccessBinding, objectIdHex as hex, principalKeyOf } from 'src/models/page-access-canonical';
-import { readCurrentPolicyGrants } from 'src/models/page-access-grant';
+import { readCurrentPolicyGrants, readCurrentPolicyGrantsForHeads } from 'src/models/page-access-grant';
 import { type PolicySnapshotHead, readCurrentPolicy, readPolicyHeadsByPrincipals } from 'src/models/page-access-policy';
 import { compareLevel, type PagePermissionLevel } from 'src/models/page-permission-level';
 import {
@@ -372,16 +372,38 @@ async function loadPolicyEntry(crowi: Crowi, policyId: Types.ObjectId, withGrant
   return resolveHead(crowi, head, withGrants);
 }
 
-async function resolveHead(crowi: Crowi, head: PolicySnapshotHead, withGrants: boolean): Promise<PolicyEntry> {
+/** What a head resolves to without reading its grants, or `null` when only its grants can decide. */
+function resolveHeadWithoutGrants(head: PolicySnapshotHead, withGrants: boolean): PolicyEntry | null {
   if (head.headRevision === null) return { kind: 'unresolved', code: 'null-head', head };
   if (!Number.isInteger(head.authorizationEpoch) || head.authorizationEpoch < 1) return { kind: 'unresolved', code: 'invalid-epoch', head };
   if (!withGrants) return { kind: 'ok', head, bindings: [] };
+  return null;
+}
+
+async function resolveHead(crowi: Crowi, head: PolicySnapshotHead, withGrants: boolean): Promise<PolicyEntry> {
+  const settled = resolveHeadWithoutGrants(head, withGrants);
+  if (settled) return settled;
   try {
     return { kind: 'ok', head, bindings: await readCurrentPolicyGrants(crowi, head) };
   } catch (err) {
     if (err instanceof SnapshotIntegrityError) return { kind: 'unresolved', code: err.code, head };
     throw err;
   }
+}
+
+/** `resolveHead` over many heads, reading the grants of every head that needs them in one batch instead of one read each. */
+async function resolveHeads(crowi: Crowi, heads: readonly PolicySnapshotHead[], withGrants: boolean): Promise<PolicyEntry[]> {
+  const entries = heads.map((head) => resolveHeadWithoutGrants(head, withGrants));
+  const pending = heads.filter((_, i) => entries[i] === null);
+  if (pending.length === 0) return entries as PolicyEntry[];
+  const outcomes = await readCurrentPolicyGrantsForHeads(crowi, pending);
+  let next = 0;
+  return entries.map((entry, i): PolicyEntry => {
+    if (entry) return entry;
+    const head = heads[i];
+    const outcome = outcomes[next++];
+    return outcome.kind === 'ok' ? { kind: 'ok', head, bindings: outcome.bindings } : { kind: 'unresolved', code: outcome.error.code, head };
+  });
 }
 
 type ScopePages = { pages: Map<string, PageEntry>; redirectTargets: Map<string, PageEntry> };
@@ -523,10 +545,11 @@ async function gather(input: GatherInput): Promise<HandleData | 'inactive'> {
     let after: Types.ObjectId | undefined;
     do {
       const page = await readPolicyHeadsByPrincipals(crowi, { principalKeys, after });
-      for (const head of page.items) {
-        policies.set(hex(head._id), await resolveHead(crowi, head, input.withGrants));
+      const resolved = await resolveHeads(crowi, page.items, input.withGrants);
+      page.items.forEach((head, i) => {
+        policies.set(hex(head._id), resolved[i]);
         direct.push(hex(head._id));
-      }
+      });
       after = page.next ?? undefined;
     } while (after);
     directPolicyHexes = direct;
