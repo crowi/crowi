@@ -22,6 +22,7 @@ import { readUserAuthorizationState, type UserAuthorizationSnapshot } from 'src/
 import type { AccessScope, Decision, PageDecisionOptions, ReadLifecycle } from './page-authorization';
 import { getCutoverSnapshot } from './page-access/cutover-state';
 import { evaluateBindingLevel } from './page-access/effective-binding-level';
+import { readVerifiedBindings, rememberVerifiedBindings } from './page-access/verified-bindings-cache';
 import type { PageOperationEligibility } from './page-caller-access';
 
 export { normalizeDecisionPageEvidence };
@@ -381,19 +382,29 @@ function resolveHeadWithoutGrants(head: PolicySnapshotHead, withGrants: boolean)
 }
 
 async function resolveHead(crowi: Crowi, head: PolicySnapshotHead, withGrants: boolean): Promise<PolicyEntry> {
-  const settled = resolveHeadWithoutGrants(head, withGrants);
-  if (settled) return settled;
+  const known = resolveHeadWithoutRead(crowi, head, withGrants);
+  if (known) return known;
   try {
-    return { kind: 'ok', head, bindings: await readCurrentPolicyGrants(crowi, head) };
+    const bindings = await readCurrentPolicyGrants(crowi, head);
+    rememberVerifiedBindings(crowi, head, bindings);
+    return { kind: 'ok', head, bindings };
   } catch (err) {
     if (err instanceof SnapshotIntegrityError) return { kind: 'unresolved', code: err.code, head };
     throw err;
   }
 }
 
+/** What a head resolves to without a database read, or `null` when its snapshot has to be read. */
+function resolveHeadWithoutRead(crowi: Crowi, head: PolicySnapshotHead, withGrants: boolean): PolicyEntry | null {
+  const settled = resolveHeadWithoutGrants(head, withGrants);
+  if (settled) return settled;
+  const bindings = readVerifiedBindings(crowi, head);
+  return bindings ? { kind: 'ok', head, bindings } : null;
+}
+
 /** `resolveHead` over many heads, reading the grants of every head that needs them in one batch instead of one read each. */
 async function resolveHeads(crowi: Crowi, heads: readonly PolicySnapshotHead[], withGrants: boolean): Promise<PolicyEntry[]> {
-  const entries = heads.map((head) => resolveHeadWithoutGrants(head, withGrants));
+  const entries = heads.map((head) => resolveHeadWithoutRead(crowi, head, withGrants));
   const pending = heads.filter((_, i) => entries[i] === null);
   if (pending.length === 0) return entries as PolicyEntry[];
   const outcomes = await readCurrentPolicyGrantsForHeads(crowi, pending);
@@ -402,7 +413,9 @@ async function resolveHeads(crowi: Crowi, heads: readonly PolicySnapshotHead[], 
     if (entry) return entry;
     const head = heads[i];
     const outcome = outcomes[next++];
-    return outcome.kind === 'ok' ? { kind: 'ok', head, bindings: outcome.bindings } : { kind: 'unresolved', code: outcome.error.code, head };
+    if (outcome.kind !== 'ok') return { kind: 'unresolved', code: outcome.error.code, head };
+    rememberVerifiedBindings(crowi, head, outcome.bindings);
+    return { kind: 'ok', head, bindings: outcome.bindings };
   });
 }
 

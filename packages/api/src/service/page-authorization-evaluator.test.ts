@@ -34,6 +34,7 @@ import {
 import { normalizeDecisionPageEvidence } from 'src/models/page-read-evidence';
 import { crowi } from 'src/test/setup';
 import { createSnapshot, validatePageAccessBindings } from './page-access/policy-bindings';
+import { clearVerifiedBindingsForTests } from './page-access/verified-bindings-cache';
 import { type Decision, getPageAuthorizationService } from './page-authorization';
 import {
   AuthorizationUnavailableError,
@@ -807,6 +808,8 @@ describe('model evaluator', () => {
       expect(decideByModel(page, await handleFor(actor, [page]), 'read')).toBe('allow');
       expect(grantReads).toBe(1);
       jest.restoreAllMocks();
+      // The swap below is injected into the grant read, which a verified snapshot would skip.
+      clearVerifiedBindingsForTests(crowi);
 
       // A policy head swap during the gather changes the tuple: the attempt restarts against the new head.
       grantReads = 0;
@@ -1257,6 +1260,75 @@ describe('query page access and handle revalidation', () => {
     it('refuses a page-scoped handle', async () => {
       const id = await pageUnder(await publishPolicy(crowi, [binding('role', await everyoneId(), 'read')]));
       await expect(revalidateModelQueryHandle(crowi, await handleFor(actor, [id]))).rejects.toThrow();
+    });
+  });
+
+  describe('verified bindings cache', () => {
+    const readablePolicy = async () => publishPolicy(crowi, [binding('role', await everyoneId(), 'read'), binding('user', manager._id, 'manage')]);
+
+    const unavailableCodes = async (): Promise<readonly string[]> => {
+      const thrown = await resolveModelAccessContext(crowi, actor._id, { kind: 'query' }).then(
+        () => null,
+        (err: unknown) => err,
+      );
+      expect(thrown).toBeInstanceOf(AuthorizationUnavailableError);
+      return (thrown as AuthorizationUnavailableError).codes;
+    };
+
+    it('decides on the new bindings in the first resolution after a policy publishes a new revision', async () => {
+      const head = await readablePolicy();
+      const page = await pageUnder(head);
+      const listed = async () => {
+        const viewer = await readViewer(crowi, actor._id);
+        return crowi.model('Page').countDocuments({ $and: [{ _id: page }, viewer.readFilter] });
+      };
+      expect(await listed()).toBe(1);
+
+      // The actor stays among the head's principals, so the policy is still reached and only its bindings changed.
+      const validation = await validatePageAccessBindings(crowi, [
+        binding('role', await everyoneId(), 'read'),
+        binding('user', manager._id, 'manage'),
+        binding('user', actor._id, 'none'),
+      ]);
+      if (validation.kind !== 'ok') throw new Error('bindings');
+      const snapshot = await createSnapshot(crowi, {
+        policyId: head._id,
+        policyRevision: hexOf(newId()) as LowercaseObjectIdHex,
+        ownerOperationId: newId(),
+        expectedHeadRevision: head.headRevision,
+        bindings: validation.bindings,
+        scope: { kind: 'page', anchorPageId: head.anchorPageId as Types.ObjectId, publisher: 'system' },
+        confirmation: { destructive: false },
+      });
+      if (snapshot.kind !== 'complete') throw new Error('snapshot');
+      expect(await swapHead(crowi, head._id, head.headRevision, snapshot.ref)).toBe('ok');
+
+      expect(await listed()).toBe(0);
+    });
+
+    it('never keeps a snapshot that fails verification: every resolution reads it again and refuses', async () => {
+      const head = await readablePolicy();
+      await collectionOf('pageaccessgrants').updateOne({ policyId: head._id, principalType: 'user' }, { $set: { level: 'read' } });
+
+      for (let attempt = 0; attempt < 2; attempt++) {
+        const capture = captureQueries();
+        try {
+          expect(await unavailableCodes()).toEqual(['digest-mismatch']);
+        } finally {
+          capture.restore();
+        }
+        const grantReads = capture.records.filter((r) => r.model === 'PageAccessGrant' && JSON.stringify(r.filter).includes(hexOf(head._id)));
+        expect(grantReads).toHaveLength(1);
+      }
+    });
+
+    it('does not answer from the cache for a head whose principals no longer match the verified snapshot', async () => {
+      const head = await readablePolicy();
+      await queryHandle(actor);
+
+      await collectionOf('pageaccesspolicies').updateOne({ _id: head._id }, { $set: { headPrincipals: [...head.headPrincipals].reverse() } });
+
+      expect(await unavailableCodes()).toEqual(['principal-mismatch']);
     });
   });
 });

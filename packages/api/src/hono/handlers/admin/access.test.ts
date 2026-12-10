@@ -7,6 +7,8 @@ import * as opsModule from 'src/service/page-access/authorization-operations';
 import { CreationNotPublishedError } from 'src/service/page-access/hierarchy-creation';
 import { setPageAccessTransition } from 'src/service/page-access/page-transition';
 import { createAuthorizationInvalidationRuntime } from 'src/service/page-access/realtime-invalidation';
+import { readVerifiedBindings } from 'src/service/page-access/verified-bindings-cache';
+import { resolveModelAccessContext } from 'src/service/page-authorization-evaluator';
 import {
   binding,
   captureNativeCalls,
@@ -377,6 +379,19 @@ describe('Routes /api/admin/access (Hono)', () => {
     expect(items.find((item) => item.operationId === planned)?.proposal).toEqual(proposal);
     expect(items.find((item) => item.operationId === raw)).not.toHaveProperty('proposal');
     expect(JSON.stringify(page.body)).not.toMatch(/crowi_pat_|cookie|verifier/i);
+  });
+
+  it('evaluator が検証して持っている revision でも、recovery の一覧は DB を読み直して壊れた snapshot を報告する', async () => {
+    const policy = await publishPolicy(crowi, [binding('user', admin._id, 'manage')]);
+    expect((await resolveModelAccessContext(crowi, admin._id, { kind: 'query' })).kind).toBe('ok');
+    expect(readVerifiedBindings(crowi, policy)).not.toBeNull();
+    await collectionOf('pageaccessgrants').deleteMany({ policyId: policy._id });
+
+    const listed = await recovery();
+    expect(listed.status).toBe(200);
+    expect((listed.body.healthIssues as { items: unknown[] }).items).toEqual([
+      expect.objectContaining({ policyId: hexOf(policy._id), headRevision: policy.headRevision, code: 'count-mismatch' }),
+    ]);
   });
 
   it('D-7 の全カテゴリ・grant / manifest healthIssues と headRevision、scope-mismatch で一覧全体が E-1 の409となり部分結果なし、orphan / unknown / source mismatch / non-page kind の回復待ち、GET write 0回', async () => {
