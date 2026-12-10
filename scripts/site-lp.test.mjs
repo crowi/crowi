@@ -1,11 +1,12 @@
 // Static checks of the crowi.wiki landing page: its two dictionaries, links and images. CI runs these with no install
 // step, so only the node standard library is used.
 import assert from 'node:assert/strict'
-import { readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import { dirname, join, relative, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { collectDocsFiles } from './check-docs-links.mjs'
+import { customers } from '../apps/crowi-site/src/lib/lp-customers.mjs'
 import { firstSentence, summarize, toCards } from '../apps/crowi-site/src/lib/release-notes.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -59,7 +60,7 @@ function checkRoadmap(roadmap) {
   assert.deepEqual(findBanned(JSON.stringify(roadmap), ROADMAP_INTERNAL), [], 'the roadmap names something internal')
 }
 
-const SECTION_IDS = ['top', 'usecases', 'ai', 'start', 'plugins', 'features', 'releases', 'roadmap', 'github']
+const SECTION_IDS = ['top', 'usecases', 'ai', 'start', 'plugins', 'features', 'releases', 'roadmap', 'customers', 'github']
 
 function walk(value, visit, key) {
   visit(value, key)
@@ -216,4 +217,70 @@ test('a summary is one sentence, without internal references, of a length a card
   assert.equal(firstSentence(`MCP clients can now attach files: crowi_begin_upload issues a URL${' that is long'.repeat(20)}.`), 'MCP clients can now attach files.')
   const long = firstSentence(`${'word '.repeat(80)}end.`)
   assert.ok(long.length <= 201 && long.endsWith('…'))
+})
+
+const CUSTOMERS_DIR = join(SITE, 'public', 'lp', 'customers')
+const CUSTOMER_LOGO_FILE = /^[a-z0-9-]+\.(svg|png|webp)$/
+const CUSTOMER_LOGO_LIMIT_KB = 100
+
+/** Every field of every entry of lp-customers.mjs is usable, and each logo it names is a file of a reasonable size. */
+function checkCustomers(entries, logoSize) {
+  for (const entry of entries) {
+    for (const locale of LOCALES) assert.ok(entry.name?.[locale]?.trim(), `a customer needs a ${locale} name`)
+    const label = entry.name.en
+    for (const file of [entry.logo, entry.logoDark].filter((file) => file !== undefined)) {
+      assert.match(file, CUSTOMER_LOGO_FILE, `${label}: a logo is a lowercase svg, png or webp file name`)
+      const size = logoSize(file)
+      assert.notEqual(size, null, `${label}: ${file} is not under public/lp/customers/`)
+      assert.ok(size <= CUSTOMER_LOGO_LIMIT_KB * 1024, `${label}: ${file} is larger than ${CUSTOMER_LOGO_LIMIT_KB} KB`)
+    }
+    if (entry.url !== undefined) assert.match(entry.url, /^https:\/\/[^\s]+$/, `${label}: the url is not https`)
+    for (const side of ['width', 'height']) assert.ok(Number.isInteger(entry[side]) && entry[side] > 0, `${label}: ${side} is not a pixel size`)
+  }
+  const logos = entries.map((entry) => entry.logo)
+  assert.equal(new Set(logos).size, logos.length, 'two customers share a logo')
+}
+
+const customerLogoSize = (file) => {
+  const path = join(CUSTOMERS_DIR, file)
+  return existsSync(path) ? statSync(path).size : null
+}
+
+test('every customer entry is complete and its logos, light and dark, exist', () => {
+  checkCustomers(customers, customerLogoSize)
+})
+
+test('a missing name, logo file, bad url or size fails the customer check', () => {
+  const entry = { name: { ja: 'サンプル', en: 'Sample' }, logo: 'sample.svg', url: 'https://example.com', width: 400, height: 80 }
+  const sizes = { 'sample.svg': 1024, 'sample-dark.svg': 1024 }
+  const size = (file) => sizes[file] ?? null
+  checkCustomers([entry, { ...entry, logo: 'sample-dark.svg' }], size)
+  assert.throws(() => checkCustomers([{ ...entry, name: { ja: 'サンプル' } }], size))
+  assert.throws(() => checkCustomers([{ ...entry, logo: 'missing.svg' }], size))
+  assert.throws(() => checkCustomers([{ ...entry, logoDark: 'missing.svg' }], size))
+  assert.throws(() => checkCustomers([{ ...entry, logo: 'Sample.SVG' }], size))
+  assert.throws(() => checkCustomers([{ ...entry, url: 'http://example.com' }], size))
+  assert.throws(() => checkCustomers([{ ...entry, height: 0 }], size))
+  assert.throws(() => checkCustomers([entry, entry], size))
+  assert.throws(() => checkCustomers([entry], () => (CUSTOMER_LOGO_LIMIT_KB + 1) * 1024))
+})
+
+test('the customers section is on the page with its anchor, in both languages', () => {
+  const page = readFileSync(join(SITE, 'src', 'app', '[lang]', '(home)', 'page.tsx'), 'utf8')
+  assert.match(page, /<Customers lang=\{lang\} customers=\{dict\.customers\} \/>/)
+  const component = readFileSync(join(SITE, 'src', 'components', 'lp', 'customers.tsx'), 'utf8')
+  assert.match(component, /<section id="customers"/)
+  for (const locale of LOCALES) {
+    for (const key of ['title', 'inviteLead', 'cta']) assert.ok(dictionaries[locale].customers[key].trim(), `${locale}: customers.${key}`)
+  }
+})
+
+test('the invitation links to the logo request form, and that form exists', () => {
+  const component = readFileSync(join(SITE, 'src', 'components', 'lp', 'customers.tsx'), 'utf8')
+  assert.match(component, /href=\{lpLinks\.external\.customerLogo\}/)
+  const url = new URL(lpLinks.external.customerLogo)
+  assert.equal(`${url.origin}${url.pathname}`, `${lpLinks.external.github}/issues/new`)
+  const template = url.searchParams.get('template')
+  assert.equal(template, 'customer-logo.yml')
+  assert.ok(existsSync(join(ROOT, '.github', 'ISSUE_TEMPLATE', template)), `.github/ISSUE_TEMPLATE/${template} is missing`)
 })

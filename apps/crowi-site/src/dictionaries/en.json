@@ -171,6 +171,11 @@
       { "version": "2.4", "status": "planned", "statusLabel": "Planned", "title": "Two-step verification and passkeys", "body": "Support for one-time codes from authenticator apps and sign-in with passkeys." }
     ]
   },
+  "customers": {
+    "title": "Organizations using Crowi",
+    "inviteLead": "If your organization uses Crowi, its logo can appear on this page. Requests are taken through a GitHub issue.",
+    "cta": "Add your organization's logo →"
+  },
   "openSource": {
     "title": "Crowi is open source.",
     "lead": "Under the MIT License, anyone can use it and anyone can improve it. Report bugs and suggest changes through GitHub issues, or join Discord to discuss ideas and ask questions.",

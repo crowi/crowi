@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
+import { Customers } from '@/components/lp/customers';
 import { Features } from '@/components/lp/features';
 import { Hero } from '@/components/lp/hero';
 import { LpFooter } from '@/components/lp/lp-footer';
@@ -43,6 +44,7 @@ export default async function MarketingHome({ params }: { params: Promise<{ lang
       <Features lang={lang} features={dict.features} />
       <Releases lang={lang} releases={dict.releases} cards={recentReleases} />
       <Roadmap roadmap={dict.roadmap} releaseVersion={dict.release.version} />
+      <Customers lang={lang} customers={dict.customers} />
       <OpenSource openSource={dict.openSource} />
       <LpFooter lang={lang} footer={dict.footer} />
     </div>

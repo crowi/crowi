@@ -171,6 +171,11 @@
       { "version": "2.4", "status": "planned", "statusLabel": "予定", "title": "2 段階認証とパスキー", "body": "認証アプリのワンタイムコードと、パスキーでのログインに対応します。" }
     ]
   },
+  "customers": {
+    "title": "Crowi を使っている組織",
+    "inviteLead": "Crowi をお使いの組織のロゴを、このページに掲載できます。申し込みは GitHub の issue で受け付けています。",
+    "cta": "あなたの組織のロゴを載せませんか →"
+  },
   "openSource": {
     "title": "Crowi は、オープンソースです。",
     "lead": "MIT ライセンスで、誰でも使えて、誰でも直せます。不具合の報告や提案は GitHub の issue へ、アイデアの相談や質問は Discord へどうぞ。",
