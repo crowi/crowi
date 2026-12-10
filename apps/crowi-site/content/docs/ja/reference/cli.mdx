@@ -44,14 +44,14 @@ description: crowi コマンドのサブコマンド・フラグ・終了コー�
 | `watch status <path-or-id>` | ウォッチしているかを表示する | — | `pages:read` |
 | `watch subscribe <path-or-id>` | ウォッチを開始する | — | `pages:write` |
 | `watch unsubscribe <path-or-id>` | ウォッチをやめる | — | `pages:write` |
-| `comment list <path-or-id>` | コメントを一覧する | — | `comments:read` |
-| `comment add <path-or-id>` | コメントを投稿する | `-m, --message <text>` / `-f, --file <path>` | `comments:write` |
-| `attach list <path-or-id>` | 添付ファイルを一覧する (行頭に添付 ID) | — | `attachments:read` |
-| `attach add <path-or-id> <file>` | 添付ファイルをアップロードする | — | `attachments:write` |
+| `comment list <path-or-id>` | コメントを一覧する | — | `pages:read` / `comments:read` |
+| `comment add <path-or-id>` | コメントを投稿する | `-m, --message <text>` / `-f, --file <path>` | `pages:read` / `comments:write` |
+| `attach list <path-or-id>` | 添付ファイルを一覧する (行頭に添付 ID) | — | `pages:read` / `attachments:read` |
+| `attach add <path-or-id> <file>` | 添付ファイルをアップロードする | — | `pages:read` / `attachments:write` |
 | `attach download <id>` | 添付ファイルを取り出す | `-o, --output <file>` | `attachments:read` |
 | `bookmark list` | ブックマークを一覧する | `--limit <n>` / `--offset <n>` | `bookmarks:read` |
-| `bookmark add <path-or-id>` | ブックマークに追加する | — | `bookmarks:write` |
-| `bookmark remove <path-or-id>` | ブックマークから外す | — | `bookmarks:write` |
+| `bookmark add <path-or-id>` | ブックマークに追加する | — | `pages:read` / `bookmarks:write` |
+| `bookmark remove <path-or-id>` | ブックマークから外す | — | `pages:read` / `bookmarks:write` |
 | `access show <path-or-id>` | ページの権限の要約 (アカウントのレベル・このトークンで使えるレベルと操作・管理できるか・policy の由来) を表示する | — | `pages:read` |
 | `access check <path-or-id>` | ユーザーのアクセスレベルを表示する (自分はこのトークンで使えるレベルと操作、他のユーザーはそのアカウントのレベル。他のユーザーは管理者のトークンが必要) | `--user <userId>` | `pages:read` (他のユーザーは `roles:read`) |
 | `access me` | 自分の Role・Wiki 全体の既定での権限・自分か自分の Role を policy に持つ読めるページを 1 ページずつ表示する | `--after <id>` / `--limit <n>` (1〜200) | `pages:read` |

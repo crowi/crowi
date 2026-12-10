@@ -1,119 +1,216 @@
 {
-  "tagline": "The Markdown Wiki",
-  "subtitle": "Empower the team with sharing your knowledge",
-  "statusStrip": {
-    "label": "Status",
-    "value": "Active development on main",
-    "version": "v2 · alpha track",
-    "codename": "Codename: Reignite"
+  "meta": {
+    "title": "チームのための Markdown Wiki",
+    "description": "いつもの AI がまとめた仕事を、チームで読み継げるページに。Crowi はセルフホストのオープンソース Wiki です。"
+  },
+  "nav": {
+    "features": "機能",
+    "ai": "AI 連携",
+    "roadmap": "ロードマップ",
+    "docs": "ドキュメント",
+    "start": "はじめる"
+  },
+  "release": {
+    "version": "2.0",
+    "announce": "Crowi 2.0 のリリース候補を公開中"
   },
   "hero": {
-    "badge": "Coming Soon",
-    "reigniteAlt": "Crowi Reignite",
-    "eyebrow": "Open source · since 2014",
-    "headlineLead": "The Markdown",
-    "headlineWiki": "Wiki",
-    "headlineDash": "—",
-    "headlineReignited": "Reignited",
-    "intro": "Crowi v2 開発再起動中。コードネーム ",
-    "introHighlight": "Reignite",
-    "introTail": "。",
-    "ctaArticle": "開発再起動の記事を読む",
-    "ctaGithub": "GitHub で見る"
+    "title": ["AI の仕事を、", "チームの知識に。"],
+    "lead": ["いつもの AI がまとめた仕事を、チームで読み継げるページに。", "セルフホストのオープンソース Wiki です。"],
+    "ctaStart": "セルフホストではじめる",
+    "ctaUseCases": "AI での使い方を見る",
+    "note": "MCP・CLI・ブラウザから、AI も人も同じ Wiki を使えます。",
+    "frameUrl": "wiki.example.com/projects/app-renewal/weekly/2026-w49",
+    "caption": "AI が日報と会議の記録からまとめ、担当者が次の作業を書き足したページ",
+    "screenshotAlt": "週のまとめのページを開いた Crowi の画面。左にページの階層、上部に閲覧中の人とコメント数、本文に決まったことと次にやることが表示されている"
   },
-  "ticker": [
-    "Reignited 2026",
-    "Markdown ファースト",
-    "型安全な API",
-    "Next.js 16 App Router",
-    "Node.js 24.x",
-    "プラグイン拡張",
-    "MIT License",
-    "v1 データ互換"
-  ],
-  "about": {
-    "chapter": "Ch. 01",
-    "kicker": "About",
-    "title": "Crowi について",
-    "description": "Crowi は Markdown ベースのオープンソース Wiki アプリケーションです。チームのナレッジ共有のために 2014 年から開発されてきました。",
-    "lede": "Markdown で書き、リンクで繋ぎ、検索で取り出す。チームの知識を蓄積するための、長く使える Wiki。"
+  "sharedPage": {
+    "heading": "同じページを、人も AI も読む。",
+    "readers": {
+      "you": { "name": "あなた", "via": "ブラウザ" },
+      "teammate": { "name": "チームメイト", "via": "ブラウザ" },
+      "yourAi": { "name": "あなたの AI", "via": "CLI・デスクトップアプリ" },
+      "teammateAi": { "name": "チームメイトの AI", "via": "CLI・デスクトップアプリ" }
+    },
+    "document": {
+      "label": "Crowi の共有ページ",
+      "title": "今週のプロジェクトまとめ (W49)",
+      "path": ["/projects/", "app-renewal/", "weekly/", "2026-w49"]
+    },
+    "caption": "閲覧権限があれば、あなたもチームメイトも、それぞれがつないだ AI も、同じページを読めます。",
+    "screenshotAlt": "共有ページの上部。閲覧中の 3 人のアイコン、ページ名、作成者、更新日時が表示されている"
   },
-  "reignite": {
-    "chapter": "Ch. 02",
-    "kicker": "What Reignite brings",
-    "title": "Crowi Reignite で起こること",
+  "proof": ["2014 年から続くオープンソース", "MongoDB + Node.js で動く", "S3 · GCS · ローカルに保存", "Elasticsearch · OpenSearch で全文検索"],
+  "useCases": {
+    "eyebrow": "USE CASES",
+    "title": ["AI に頼んだ仕事が、", "ページに残る。"],
+    "lead": "チャットでもターミナルでも、いつもの AI に頼むだけ。結果はチームが読める Wiki のページになり、翌週はチームの人も AI も、そのページから仕事を続けます。",
     "items": [
       {
-        "title": "フロントエンド完全リニューアル",
-        "description": "Express + Swig + jQuery の旧構成から、Next.js (App Router) + React + Tailwind の現代スタックへ。"
+        "title": "週報を、次の週の出発点に",
+        "prompt": "今週の日報から、決まったことと持ち越しをまとめて",
+        "resultPath": "/projects/app-renewal/weekly/2026-w49",
+        "resultNote": "出典の日報へのリンクつきで作成",
+        "outcome": "担当者が未確定のことを書き足し、翌週はこのページから始めます。"
       },
       {
-        "title": "API ファースト",
-        "description": "サーバとビューを分離し、型安全な API 契約でプログラマブルに Crowi を扱えるようになります。"
+        "title": "会話を、次の担当者に渡す",
+        "prompt": "このやり取りを、決定・未決・担当にまとめて記録して",
+        "resultPath": "/projects/app-renewal/decisions/login-release",
+        "resultNote": "アシスタントが写真ごと記録",
+        "outcome": "あとから加わった人も、ページを開けば経緯を追えます。"
       },
       {
-        "title": "既存データとの互換性",
-        "description": "v1 のデータをそのまま引き継げる移行パスを用意。これまで蓄積したナレッジは失われません。"
-      },
-      {
-        "title": "現代的な動作環境",
-        "description": "Node.js 24.x、MongoDB、Redis、Elasticsearch、プラグイン式のストレージ／検索／認証。"
+        "title": "古い手順を見つけて、直す",
+        "prompt": "/handbook の中で、重複と古い手順を洗い出して",
+        "resultPath": "/handbook/onboarding ほか 4 ページ",
+        "resultNote": "直す候補の一覧と、更新した差分",
+        "outcome": "担当者が直す範囲を選び、チームは差分で中身を確かめます。"
       }
     ]
   },
-  "status": {
-    "chapter": "Ch. 03",
-    "kicker": "Where we are",
-    "title": "現在の状況",
-    "description": "main ブランチで継続的に開発中です。コア機能・リアルタイム共同編集・編集 UX・管理画面まで新スタック (Hono + Next.js 16) に移行済み。残りは GitHub でのサインイン、Slack への通知転送、外部公開 Share、v2.0 安定版リリースに向けた最終調整です。",
-    "newLabel": "新機能 (v2 で追加)",
-    "newFeatures": [
-      "リアルタイム共同編集 + ライブプレゼンス",
-      "ダークモード (端末間同期)",
-      "プラグイン基盤 (storage / search / renderer / auth)",
-      "OAuth 2.0 + PAT — どこからでもプログラマブル",
-      "MCP サーバー (AI から wiki を読み書き)"
-    ],
-    "completedLabel": "移行済み",
-    "completed": [
-      "ページ CRUD / 履歴 / 差分",
-      "一覧 / portal (フォルダ表示)",
-      "コメント / メンション",
-      "いいね / ブックマーク / ウォッチ / 既読",
-      "ゴミ箱 / バックリンク",
-      "添付ファイル (グリッド + モーダル)",
-      "公開範囲 (Public / Restricted / Owner)",
-      "編集 UX (下書き / mention / wikilink / ペースト)",
-      "ユーザーページ / 管理画面 / 全文検索"
-    ],
-    "upcomingLabel": "進行中・予定",
-    "upcoming": [
-      "GitHub でのサインイン (Google は出荷済み)",
-      "Slack への通知転送 (URL の unfurl は出荷済み)",
-      "ページ共有 (Share、外部公開 link)",
-      "v2.0 安定版リリース"
-    ],
-    "ctaGithub": "コードを見る",
-    "ctaIssues": "Issues を見る"
+  "trust": {
+    "eyebrow": "TRUST",
+    "title": ["AI に任せても、", "何が変わったか分かる。"],
+    "lead": "AI が読み書きできるのは、トークンを発行した人の権限の範囲だけです。保存された変更はすべて履歴に残ります。",
+    "steps": ["読み取りだけのトークンで、まずつないでみる", "更新が必要になったら、書き込みを許したトークンを別に発行する", "差分で確かめ、必要なら前の版に戻す"],
+    "ctaMcp": "MCP の設定を見る",
+    "ctaCli": "CLI を見る",
+    "diff": {
+      "header": ["/handbook/onboarding · 版 12 → 13", "Muse (AI) · 5 分前"],
+      "lines": [
+        { "kind": "ctx", "text": "  ## 初日にやること" },
+        { "kind": "del", "text": "-  VPN の申請は総務にメールで送る" },
+        { "kind": "add", "text": "+  VPN の申請はフォームから送る (/handbook/forms)" },
+        { "kind": "ctx", "text": "  Slack の #general に自己紹介を書く" }
+      ],
+      "action": "この版に戻す"
+    },
+    "cli": {
+      "lines": [
+        { "kind": "prompt", "text": "$ crowi search \"リリース手順\"" },
+        { "kind": "out", "text": "/handbook/release — # リリース手順 1. 確認項目を作る 2. 移行の手順をリハーサルする 3. 公開する" },
+        { "kind": "prompt", "text": "$ crowi update /handbook/release --file handbook.md" },
+        { "kind": "out", "text": "Updated /handbook/release" }
+      ]
+    }
   },
-  "runtime": {
-    "label": "Stack",
+  "start": {
+    "eyebrow": "SELF-HOSTED",
+    "title": ["データは、", "自分たちのサーバーに。"],
+    "lead": "Docker Compose で起動できます。プラグインを 1 つも足さなくても、ファイルの保存・検索・メール・パスワードでのログインはそのまま使えます。",
+    "encryption": {
+      "title": "設定の暗号化",
+      "body": "暗号化キーを設定すると、秘密の設定値は AES-256-GCM で暗号化して保存します"
+    },
+    "card": {
+      "title": "3 ステップで起動",
+      "steps": [
+        { "comment": "1. 設定を用意する", "command": "curl -O {compose}" },
+        { "comment": "2. 起動する", "command": "docker compose up -d" },
+        { "comment": "3. ブラウザで開いて、最初の管理者を作る" }
+      ],
+      "docsLink": "compose.yaml の CLIENT_URL を Wiki を公開するアドレスに書き換え、.env と前段のプロキシの設定 (Caddyfile) を、起動の前にインストール手順に従って用意します"
+    }
+  },
+  "plugins": {
+    "eyebrow": "PLUGINS",
+    "title": ["自分たちの仕組みに、", "プラグインでつなぐ。"],
+    "lead": "保存先・全文検索・メール・ログイン・記法は、どれもプラグインで入れ替えられます。npm のパッケージとして追加し、設定ファイルで選びます。用意されていないものは、自分たちで書いて足せます。",
     "items": [
-      { "k": "Runtime", "v": "Node.js 24.x" },
-      { "k": "Web", "v": "Next.js 16" },
-      { "k": "API", "v": "Hono 4" },
-      { "k": "DB", "v": "MongoDB" },
-      { "k": "Search", "v": "Elasticsearch (opt.)" },
-      { "k": "License", "v": "MIT" }
+      { "name": "ストレージ", "value": "ローカル · Amazon S3 · Google Cloud Storage" },
+      { "name": "全文検索", "value": "MongoDB · Elasticsearch · OpenSearch" },
+      { "name": "メール", "value": "SMTP · Amazon SES · Resend" },
+      { "name": "ログイン", "value": "Google · OpenID Connect の ID 基盤" },
+      { "name": "Slack 連携", "value": "Slack (リンクのプレビュー)" },
+      { "name": "記法", "value": "KaTeX · Mermaid · PlantUML" }
+    ],
+    "compat": "プラグインの API は、2.x の間は互換性を保ちます。",
+    "compatLink": "プラグインの作り方を見る",
+    "sample": {
+      "title": "自社の ID 基盤でログインする",
+      "buttonLabel": "社内アカウント"
+    },
+    "config": {
+      "title": "crowi.config.json"
+    },
+    "note": "OpenID Connect に対応した ID 基盤なら、接続先とボタンの名前を書き、管理画面でクライアント ID とシークレットを入れると、ログインの画面に加わります。設定の項目は管理画面のフォームになり、秘密の値は暗号化の対象になります。Google のログインも、この仕組みで作ったプラグインです。"
+  },
+  "features": {
+    "eyebrow": "FEATURES",
+    "title": ["人が使う Wiki としても、", "ひととおり揃っています。"],
+    "lead": "ページはパスで階層になり、リンクとバックリンクでつながります。履歴はすべて残り、いつでも前の版に戻せます。",
+    "items": [
+      { "title": "リアルタイム共同編集", "body": "同じページを複数人で同時に編集できます。いま誰がページを開いているかが、ページの上に出ます。" },
+      { "title": "Markdown と拡張記法", "body": "表・数式 (KaTeX)・図 (Mermaid / PlantUML)・Wiki リンク。HTML で作った資料をそのままページにもできます。" },
+      { "title": "ページごとの権限", "body": "ロールで閲覧・コメント・編集・管理を分け、下の階層のページに引き継ぎます。権限が外れたときは、編集中の人の接続にもすぐ反映されます。" },
+      { "title": "全文検索", "body": "日本語に強い全文検索。Elasticsearch か OpenSearch を設定ファイルで選び、接続先は管理画面から設定します。" },
+      { "title": "履歴と差分", "body": "本文の版も、移動や権限の変更も履歴に残ります。差分を見比べて、前の版へ戻せます。" },
+      {
+        "title": "通知とコメント",
+        "body": "ウォッチしたページの更新、メンション、コメントを通知で受け取れます。Wiki の全員が読めるページのリンクを Slack に貼ると、内容のカードで表示されます。"
+      }
     ]
   },
+  "releases": {
+    "title": "最近のリリース",
+    "lead": "各リリースの内容は、GitHub のリリースノートにあります (英語)。",
+    "all": "すべてのリリース →",
+    "latest": "最新",
+    "more": "リリースノートを見る →",
+    "fallback": "不具合の修正と依存パッケージの更新です。"
+  },
+  "roadmap": {
+    "title": "ロードマップ",
+    "lead": "大きな機能は 2.1、2.2 とマイナーバージョンで追加します。小さな改善や修正は随時リリースします。",
+    "items": [
+      { "version": "2.0", "status": "released", "statusLabel": "RC 公開中", "title": "全面的な作り直し", "body": "新しい API とエディタ、共同編集、ページごとの権限、MCP と CLI。" },
+      { "version": "2.1", "status": "next", "statusLabel": "次のリリース", "title": "AI ツールを OAuth でつなぐ", "body": "トークンを貼らずに、ブラウザでの承認だけで MCP をつなげます。" },
+      { "version": "2.2", "status": "planned", "statusLabel": "予定", "title": "Discord ログインとロール同期", "body": "Discord でログインし、サーバーのロールを Wiki の権限に反映します。" },
+      { "version": "2.3", "status": "planned", "statusLabel": "予定", "title": "iOS アプリ", "body": "iPhone と iPad から、複数の Wiki を切り替えて読み書きできます。" },
+      { "version": "2.4", "status": "planned", "statusLabel": "予定", "title": "2 段階認証とパスキー", "body": "認証アプリのワンタイムコードと、パスキーでのログインに対応します。" }
+    ]
+  },
+  "openSource": {
+    "title": "Crowi は、オープンソースです。",
+    "lead": "MIT ライセンスで、誰でも使えて、誰でも直せます。不具合の報告や提案は GitHub の issue へ、アイデアの相談や質問は Discord へどうぞ。",
+    "ctaGithub": "GitHub で見る",
+    "ctaDocker": "Docker ではじめる",
+    "sponsors": "開発を支えてくださる方は、GitHub Sponsors から支援できます。支援は、保守・セキュリティの修正・ロードマップの開発に使います。",
+    "ctaDiscord": "Discord に参加する",
+    "ctaSponsors": "GitHub Sponsors で支援する"
+  },
   "footer": {
-    "copyright": "Crowi is open source software released under the MIT License.",
-    "tagline": "Empower the team with sharing your knowledge.",
-    "links": {
-      "github": "GitHub",
-      "issues": "Issues",
-      "article": "開発再起動記事"
-    }
+    "tagline": "AI の仕事を、チームの知識に。セルフホストのオープンソース Wiki。",
+    "groups": [
+      {
+        "title": "使う",
+        "links": [
+          { "label": "クイックスタート", "docs": "quickstart" },
+          { "label": "ユーザーガイド", "docs": "guide" },
+          { "label": "MCP / CLI", "anchor": "ai" }
+        ]
+      },
+      {
+        "title": "運用する",
+        "links": [
+          { "label": "インストール", "docs": "install" },
+          { "label": "アップグレード", "docs": "upgrade" },
+          { "label": "v1 からの移行", "docs": "fromV1" }
+        ]
+      },
+      {
+        "title": "プロジェクト",
+        "links": [
+          { "label": "ロードマップ", "anchor": "roadmap" },
+          { "label": "GitHub", "external": "github" },
+          { "label": "Discord", "external": "discord" },
+          { "label": "スポンサー", "external": "sponsors" },
+          { "label": "リリースノート", "external": "releases" }
+        ]
+      }
+    ],
+    "copyright": "© 2013–2026 Crowi · MIT License",
+    "languageLabel": "言語"
   }
 }

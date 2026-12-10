@@ -103,14 +103,12 @@ reference).
 - **pnpm/action-setup@v6** (≥ 6.0.6, to avoid the OIDC regression in pnpm v11.0.x)
 - **Node 24** (its bundled npm CLI ≥ 11.5.1 is required for OIDC publishing)
 
-## Normal release (alpha.N) flow
+## Normal release flow
 
 1. **Accumulate changesets.** Each time a feature merges to main, add one
    `.changeset/*.md` per unit of user value (`pnpm changeset add`). Internal
    refactors / docs / chores do not need a changeset.
-2. **A Version PR is opened automatically.** On `push: main`, `changesets/action`
-   consumes the accumulated changesets and opens / updates a **Version PR** that
-   bumps the versions (in alpha pre mode it produces `-alpha.N`).
+2. **A Version PR is opened automatically.** On `push: main`, `changesets/action` consumes the accumulated changesets and opens / updates a **Version PR** that bumps the versions.
 3. **GO = merge the Version PR.** Reviewing the PR diff (versions + CHANGELOG) and
    merging it is the GO decision for the release.
 4. **npm publish (automatic).** The merge runs `release.yml`, and `pnpm changeset publish` publishes each package via **OIDC trusted publishing** (no `NPM_TOKEN`, with provenance). Outside pre mode, two checks run first and stop the release before anything is published: pending changesets that bump a published package or a package bundled in the Docker image must also bump `@crowi/api` (`scripts/check-changeset-product-bump.mjs`), and the stable tag `v<@crowi/api version>` must not exist yet while packages are waiting to be published (`scripts/compute-dist-version.mjs --preflight`).
@@ -127,6 +125,7 @@ reference).
 7. **Docker images (automatic).** On completion of the Release run, `docker.yml`
    fires via `workflow_run` and builds+pushes full / slim multi-arch
    (amd64 + arm64).
+8. **After a stable release (manual).** When releasing a version without a prerelease suffix, update the pinned versions in the docs (Docker image tags in compose examples, the `package.json` example in [Self-hosting](../operations/self-hosting), and the tag-format descriptions) and `apps/crowi-site/public/compose.yaml` to the stable version just released. During the RC the compose examples use the moving `rc` tag, and the install pages and the landing page say it is a release candidate, so replace those too at the first stable release. `scripts/site-compose.test.mjs` checks that `public/compose.yaml` and the Japanese and English compose examples all match.
 
 <Callout type="warn">
   Release pushes its tags with the bot App's token, so they **do** trigger other workflows' `on: push: tags`. `docker.yml` nonetheless fires on **`workflow_run` (Release completion)**, not on the distribution-tag push: it decides "was this a publishing run?" by whether the Release run uploaded a `dist-version` artifact, and a tag trigger added next to it would build every release twice. A run that only opened a Version PR (no publish) does not build images.
@@ -149,18 +148,12 @@ each npm package's version.
 - **In pre mode it is numbered as max existing `v2.0.0-<channel>.*` git tag + 1** (`v2.0.0-rc.0`, `v2.0.0-rc.1`, …). It advances regardless of whether any npm package bumped.
 - **Once stable it equals the product version**: the version of `@crowi/api` / `@crowi/web` / `@crowi/api-contract`, which the changesets `fixed` group keeps in step (`v2.0.0`, `v2.0.1`, …). Changesets does not carry a plugin (or `@crowi/cli`) bump over to `@crowi/api`, so a change to any published package or any package bundled in the image must bump `@crowi/api` too. The pre-commit and pre-push hooks, CI on pull requests and the release workflow reject pending changesets that do not, and the release workflow refuses to publish when the tag for the current product version already exists.
 - **Tag rules**:
-  - Immutable: `crowi/crowi:2.0.0-alpha.N` (full) / `:2.0.0-alpha.N-slim` (slim)
-  - Moving: `:alpha` / `:alpha-slim` (point to the latest of that channel)
-  - **Web image**: `crowi/crowi-web:2.0.0-alpha.N` (immutable) + the moving `:alpha`
-    tag. This is the Next.js renderer image — a **single image** with no full/slim
-    split — built multi-arch from `packages/web/Dockerfile` by `docker.yml`'s
-    `build-web` job, in parallel with the api images.
-  - **unstable**: `:unstable` / `:unstable-slim` / `crowi-web:unstable` (moving) and `:unstable-<short sha>` (immutable). Separately from releases, `docker-unstable.yml` builds them for linux/amd64 only from every main commit that passed CI. They never touch the versioned tags, `alpha` or `latest`.
-  - **Prereleases do not take `latest`.** `latest` / `latest-slim` point to v2 only
-    from stable onward (see channel switching below).
-- **Self-describing.** The image embeds the version of each bundled `@crowi/*`
-  package in the OCI label `org.crowi.bundle`, so "which `@crowi/api` is in this
-  alpha.N?" is answerable with `docker buildx imagetools inspect`.
+  - Immutable: `crowi/crowi:2.0.0` (full) / `:2.0.0-slim` (slim).
+  - Moving: `:latest` / `:latest-slim` (point to the latest stable release).
+  - **Web image**: `crowi/crowi-web:2.0.0` (immutable) + moving `:latest`. This is a **single image** for the Next.js renderer, with no full/slim split. The `build-web` job in `docker.yml` builds and pushes it multi-arch from `packages/web/Dockerfile`, in parallel with the api images.
+  - **unstable**: `:unstable` / `:unstable-slim` / `crowi-web:unstable` (moving) and `:unstable-<short sha>` (immutable). Separately from releases, `docker-unstable.yml` builds them for linux/amd64 only from every main commit that passed CI. They never touch the versioned tags or `latest`.
+  - Prereleases move their channel tags and leave `latest` unchanged. During the RC these are `crowi/crowi:2.0.0-rc.N` (immutable) and `:rc` / `:rc-slim` (moving).
+- **Self-describing.** The OCI label `org.crowi.bundle` embeds the version of each bundled `@crowi/*` package. Use `docker buildx imagetools inspect` to see which `@crowi/api` version a release contains.
 
 ## Per-plugin patch release
 
@@ -178,7 +171,7 @@ To fix just one plugin (for example a dependency security update):
   batch at the next Version PR merge.
 </Callout>
 
-## Channel switching (entering / exiting pre-mode, manual)
+## Prerelease operation (entering / exiting pre mode, manual)
 
 Only the alpha → rc → stable transitions are manual, each done in one commit.
 

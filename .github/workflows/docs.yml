@@ -21,6 +21,12 @@ on:
       - 'scripts/check-docs-vocabulary.test.mjs'
       - 'scripts/docs-vocabulary-allow.json'
       - 'scripts/docs-glossary.json'
+      - 'apps/crowi-site/src/dictionaries/**'
+      - 'apps/crowi-site/src/lib/lp-links.json'
+      - 'apps/crowi-site/public/compose.yaml'
+      - 'apps/crowi-site/public/lp/**'
+      - 'scripts/site-compose.test.mjs'
+      - 'scripts/site-lp.test.mjs'
       - '.github/workflows/docs.yml'
   pull_request:
     branches: [main, dev, dev2-2]
@@ -53,4 +59,4 @@ jobs:
         run: node scripts/check-docs-vocabulary.mjs
 
       - name: Test the docs checkers
-        run: node --test scripts/check-docs-links.test.mjs scripts/check-docs-vocabulary.test.mjs
+        run: node --test scripts/check-docs-links.test.mjs scripts/check-docs-vocabulary.test.mjs scripts/site-compose.test.mjs scripts/site-lp.test.mjs
