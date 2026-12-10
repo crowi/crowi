@@ -58,7 +58,7 @@ runner プロジェクトを作って本番デプロイする運用者向けの�
     "start": "crowi-api"
   },
   "dependencies": {
-    "@crowi/api": "2.0.0-rc.34",
+    "@crowi/api": "2.0.0-rc.35",
     "@crowi/plugin-storage-aws-s3": "0.1.0-alpha.5",
     "@crowi/plugin-search-elasticsearch": "0.1.0-rc.9",
     "@crowi/plugin-renderer-plantuml": "0.1.0-rc.6",
@@ -68,7 +68,7 @@ runner プロジェクトを作って本番デプロイする運用者向けの�
 ```
 
 <Callout type="warn">
-  `@crowi/api` と各プラグインは別々の版番号を持ちます。Crowi 2.0 は今 RC の段階で、上の例は `2.0.0-rc.0` の公式イメージに同梱された組み合わせです。新しい版は `npm view <パッケージ名> dist-tags` の `rc` で確かめます (`rc` が無いパッケージは `latest`)。公式イメージに同梱された版を知りたいときは、イメージのラベル `org.crowi.bundle` を `docker buildx imagetools inspect` で読めます。
+  `@crowi/api` と各プラグインは別々の版番号を持ちます。Crowi 2.0 は今 RC の段階で、上の例は `2.0.0-rc.1` の公式イメージに同梱された組み合わせです。新しい版は `npm view <パッケージ名> dist-tags` の `rc` で確かめます (`rc` が無いパッケージは `latest`)。公式イメージに同梱された版を知りたいときは、イメージのラベル `org.crowi.bundle` を `docker buildx imagetools inspect` で読めます。
 </Callout>
 
 暗黙のデフォルトプラグイン（`@crowi/plugin-storage-local` /

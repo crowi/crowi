@@ -60,7 +60,7 @@ PlantUML/KaTeX renderers.
     "start": "crowi-api"
   },
   "dependencies": {
-    "@crowi/api": "2.0.0-rc.34",
+    "@crowi/api": "2.0.0-rc.35",
     "@crowi/plugin-storage-aws-s3": "0.1.0-alpha.5",
     "@crowi/plugin-search-elasticsearch": "0.1.0-rc.9",
     "@crowi/plugin-renderer-plantuml": "0.1.0-rc.6",
@@ -70,7 +70,7 @@ PlantUML/KaTeX renderers.
 ```
 
 <Callout type="warn">
-  `@crowi/api` and each plugin have independent version numbers. Crowi 2.0 is currently a release candidate, and the example above is the set bundled in the official `2.0.0-rc.0` image. To find newer versions, look at `rc` in `npm view <package-name> dist-tags` (use `latest` for a package with no `rc` tag). To see which versions an official image bundles, read its `org.crowi.bundle` label with `docker buildx imagetools inspect`.
+  `@crowi/api` and each plugin have independent version numbers. Crowi 2.0 is currently a release candidate, and the example above is the set bundled in the official `2.0.0-rc.1` image. To find newer versions, look at `rc` in `npm view <package-name> dist-tags` (use `latest` for a package with no `rc` tag). To see which versions an official image bundles, read its `org.crowi.bundle` label with `docker buildx imagetools inspect`.
 </Callout>
 
 The implicit default plugins (`@crowi/plugin-storage-local` /
