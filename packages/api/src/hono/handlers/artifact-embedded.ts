@@ -42,7 +42,7 @@ const ATTACHMENT_NOT_FOUND_BODY = { error: { code: 'ATTACHMENT_NOT_FOUND' as con
  * The attachment, only when it may be embedded in `pageId`: it belongs to that Page, passed artifact ingest at
  * upload, and is HTML within the size ceiling. The row decides — digest markers inside the file prove nothing.
  */
-export async function loadEmbeddableAttachment(Attachment: AttachmentModel, attachmentId: string, pageId: string): Promise<AttachmentDocument | null> {
+async function loadEmbeddableAttachment(Attachment: AttachmentModel, attachmentId: string, pageId: string): Promise<AttachmentDocument | null> {
   const attachment = await Attachment.findById(attachmentId);
   if (!attachment) return null;
   if (String(attachment.page) !== pageId) return null;

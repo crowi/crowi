@@ -11,7 +11,7 @@ export function isCompleteArtifactDocument(html: string): boolean {
 }
 
 // `color-scheme` goes through CSS because ingest refuses every `<meta>` other than charset and viewport.
-export const ARTIFACT_FRAGMENT_SKELETON_HEAD =
+const ARTIFACT_FRAGMENT_SKELETON_HEAD =
   '<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><style>:root{color-scheme:light dark}</style></head>';
 
 export function wrapArtifactFragment(fragment: string): string {

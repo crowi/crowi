@@ -73,7 +73,7 @@ function textContent(node: ReactNode): string {
 }
 
 /** Matches a paragraph whose only content (whitespace aside) is one embedded artifact link. */
-export function matchEmbeddedArtifactParagraph(children: ReactNode): { attachmentId: string; title: string } | null {
+function matchEmbeddedArtifactParagraph(children: ReactNode): { attachmentId: string; title: string } | null {
   const nodes = Children.toArray(children).filter((node) => !(typeof node === 'string' && node.trim() === ''));
   if (nodes.length !== 1) return null;
   const [link] = nodes;

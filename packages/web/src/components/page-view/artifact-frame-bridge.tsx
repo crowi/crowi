@@ -38,7 +38,7 @@ export function isFromArtifact(frame: HTMLIFrameElement | null, event: MessageEv
   return event.source === artifactWindow;
 }
 
-export function readReportedHeight(data: unknown): number | null {
+function readReportedHeight(data: unknown): number | null {
   if (typeof data !== 'object' || data === null) return null;
   const { type, height } = data as { type?: unknown; height?: unknown };
   if (type !== ARTIFACT_HEIGHT_MESSAGE_TYPE || typeof height !== 'number' || !Number.isFinite(height) || height <= 0) return null;
@@ -53,7 +53,7 @@ export function readReportedHeight(data: unknown): number | null {
  * arrival click or typing in a comment box leaves an activation behind, and
  * a frame that merely loaded has no focus.
  */
-export function isReaderActingInFrame(frame: HTMLIFrameElement | null): boolean {
+function isReaderActingInFrame(frame: HTMLIFrameElement | null): boolean {
   if (!frame) return false;
   if (typeof navigator === 'undefined' || navigator.userActivation?.isActive !== true) return false;
   return document.hasFocus() && document.activeElement === frame;
@@ -61,7 +61,7 @@ export function isReaderActingInFrame(frame: HTMLIFrameElement | null): boolean 
 
 type Disposition = ArtifactNavigateMessage['disposition'];
 
-export interface PendingNavigation {
+interface PendingNavigation {
   target: ArtifactNavigationTarget;
   disposition: Disposition;
 }
@@ -71,7 +71,7 @@ export interface PendingNavigation {
  * the same-origin, query-free shape is checked again right here because this
  * is the one place a URL leaves for the router or a new tab.
  */
-export function followArtifactLink(target: ArtifactNavigationTarget, disposition: Disposition, push: (href: string) => void): void {
+function followArtifactLink(target: ArtifactNavigationTarget, disposition: Disposition, push: (href: string) => void): void {
   const url = new URL(target.href, window.location.origin);
   if (url.origin !== window.location.origin || url.search !== '') return;
   try {
