@@ -805,7 +805,8 @@ jobs:
       - *redis-tls-fixture-stop
 
   changeset-status:
-    # Warn-only check: surfaces missing changesets on PRs without blocking merges.
+    # Changeset checks on PRs: the status step only warns about missing
+    # changesets, while the product-bump step below blocks the merge.
     # Skipped on forked-PRs since they lack access to the base ref via merge-base.
     if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
@@ -832,3 +833,10 @@ jobs:
       - name: Check changeset status
         run: pnpm changeset status --since=origin/${{ github.base_ref }}
         continue-on-error: true
+
+      # Blocking, unlike the status above: outside pre mode, a changeset that
+      # bumps a published package or one bundled in the Docker image must also
+      # bump @crowi/api, or the release refuses to publish (see
+      # compute-dist-version.mjs). A no-op in pre mode.
+      - name: Check changesets bump the product group
+        run: node scripts/check-changeset-product-bump.mjs

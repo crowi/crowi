@@ -1,5 +1,16 @@
 # @crowi/collab
 
+## 0.1.0-rc.9
+
+### Patch Changes
+
+- 183da12: Hardened realtime collaboration connections: what a read-only connection can send to editors is now restricted, only people who actually edited are recorded as collaborators, and revoking a credential now closes the collaboration, presence and notification connections opened with it.
+- 84d626d: Fixed realtime collaboration splitting a page into separate copies after it was renamed or its body was replaced outside the editor: the old document's late unload could remove the document that people who reopened the page were editing, so anyone joining afterwards no longer saw their edits live.
+- Updated dependencies [cea7bcf]
+- Updated dependencies [1a1213b]
+- Updated dependencies [ed12407]
+  - @crowi/api-contract@2.0.0-rc.34
+
 ## 0.1.0-alpha.8
 
 ### Patch Changes

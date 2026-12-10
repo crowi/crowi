@@ -78,6 +78,19 @@ jobs:
       - name: Check publishable package metadata
         run: pnpm check:packages
 
+      # Outside pre mode the distribution version is the product version
+      # (@crowi/api), so a release that publishes a package or changes the
+      # image without bumping it would reuse an existing tag. The first
+      # check stops such changesets before they become a Version PR; the
+      # preflight stops the publish itself when the stable tag `v<version>`
+      # already exists and packages are waiting to be published. Both are
+      # no-ops in pre mode.
+      - name: Check changesets bump the product group
+        run: node scripts/check-changeset-product-bump.mjs
+
+      - name: Check the distribution version is free
+        run: node scripts/compute-dist-version.mjs --preflight
+
       # Do NOT add `--tag` here while `.changeset/pre.json` has `mode: "pre"`:
       # `changeset publish` rejects any explicit tag in pre mode outright
       # ("Releasing under custom tag is not allowed in pre mode",
@@ -121,12 +134,11 @@ jobs:
       # Only after a real publish (changesets/action sets published=true when it
       # actually published packages; it is false for Version-PR-only runs).
       #
-      # The Crowi DISTRIBUTION version is independent of any single npm package
-      # (D3): the Docker full/slim image bundles every @crowi/*, so it must get a
-      # fresh version on EVERY release — even a plugin-only patch where api/web do
-      # not bump. compute-dist-version.mjs derives the base (major.minor + pre
-      # channel) from the just-published linked product version and bumps the
-      # counter past the max existing `v<base>.*` git tag (candidate (i)).
+      # The Crowi DISTRIBUTION version comes from the just-published product
+      # version (@crowi/api). In pre mode it is `v<release>-<channel>.<n>`, the
+      # counter past the max existing `v<base>.*` git tag, so even a plugin-only
+      # prerelease gets a fresh version. Once stable it is `v<version>` exactly;
+      # the checks before publish guarantee that tag is new.
       - name: Compute distribution version
         if: steps.changesets.outputs.published == 'true'
         id: dist

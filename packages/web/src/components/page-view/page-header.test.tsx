@@ -139,7 +139,7 @@ describe('GrantChip', () => {
   it('keeps the public visibility signal absent from the page header', () => {
     renderHeader(<PageHeader page={makePage({ grant: PageGrantEnum.PUBLIC })} />);
 
-    expect(screen.queryByText('公開')).toBeNull();
+    expect(screen.queryByText('全員')).toBeNull();
   });
 });
 
@@ -673,6 +673,65 @@ describe('PageHeader — mobile presence card DOM order', () => {
     // The full card exists only in the (inert) expanded placeholder — the
     // bar itself must not duplicate it.
     expect(within(bar).queryByTestId('mobile-presence-card-slot')).toBeNull();
+  });
+});
+
+describe('PageHeader — visibility chip sits next to the TOC button, not the title', () => {
+  const QUERY_OK = { isFetching: false, isError: false };
+  const tocButton = (root: HTMLElement) => within(root).getByRole('button', { name: m['page.toc_label']() });
+  const chipIn = (root: HTMLElement) => within(root).queryAllByRole('combobox');
+  const titleRowOf = () => screen.getByRole('heading', { level: 1 }).parentElement as HTMLElement;
+  const header = (props: { toc?: TocEntryResponse[] } = {}) => (
+    <PageHeader page={makePage({ grant: PageGrantEnum.RESTRICTED })} sticky showActions pageQueryStatus={QUERY_OK} {...props} />
+  );
+  const expectChipRightBeforeToc = (row: HTMLElement) => {
+    const [chip] = chipIn(row);
+    expect(chip.compareDocumentPosition(tocButton(row)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  };
+
+  it.each([
+    ['narrow', 'presence-toc-row-mobile', false],
+    ['wide', 'presence-toc-row-desktop', true],
+  ] as const)('%s expanded: the chip is on the TOC row, before the TOC button, and off the title row', (_label, rowId, wide) => {
+    if (wide) mockWideViewport();
+    renderHeader(header({ toc: makeToc() }));
+    const row = screen.getByTestId(rowId);
+    expect(chipIn(row)).toHaveLength(1);
+    expectChipRightBeforeToc(row);
+    expect(chipIn(titleRowOf())).toHaveLength(0);
+  });
+
+  it.each([
+    ['narrow', 'presence-toc-row-mobile', false],
+    ['wide', 'presence-toc-row-desktop', true],
+  ] as const)('%s expanded without a TOC: the row is still drawn for the chip alone', (_label, rowId, wide) => {
+    if (wide) mockWideViewport();
+    renderHeader(header());
+    const row = screen.getByTestId(rowId);
+    expect(chipIn(row)).toHaveLength(1);
+    expect(within(row).queryByRole('button', { name: m['page.toc_label']() })).toBeNull();
+    expect(chipIn(titleRowOf())).toHaveLength(0);
+  });
+
+  it('wide with the right rail: the TOC moves to the rail but the chip stays on the row', () => {
+    vi.spyOn(window, 'matchMedia').mockImplementation(matchMediaImpl((query) => query === WIDE_VIEWPORT_QUERY || query === '(min-width: 1280px)'));
+    renderHeader(header({ toc: makeToc() }));
+    const row = screen.getByTestId('presence-toc-row-desktop');
+    expect(chipIn(row)).toHaveLength(1);
+    expect(row.querySelector('[data-reading-toc-control]')?.className).toContain('min-[1280px]:hidden');
+  });
+
+  it.each([
+    ['with a TOC', makeToc()],
+    ['without a TOC', []],
+  ])('compact %s: the chip leaves the title row for the row holding the TOC button', (_label, toc) => {
+    mockCompact();
+    renderHeader(header({ toc }));
+    const bar = screen.getByTestId('page-header-compact');
+    const title = within(bar).getByRole('heading', { level: 1 });
+    expect(chipIn(title.parentElement as HTMLElement)).toHaveLength(0);
+    expect(chipIn(bar)).toHaveLength(1);
+    if (toc.length > 0) expectChipRightBeforeToc(tocButton(bar).closest('[data-reading-toc-control]')?.parentElement as HTMLElement);
   });
 });
 

@@ -61,10 +61,12 @@ function sh(cmd) {
 
 /** Latest `v*` git tag that is NOT the current dist version, or `null` for the first release. */
 function previousDistTag(currentTag) {
-  // --sort=-v:refname puts highest semver first; refnames matching `v*` only.
+  // --sort=-v:refname puts highest version first; refnames matching `v*` only.
+  // versionsort.suffix=- sorts a prerelease below its release (git's default
+  // puts `v2.0.0-rc.5` above `v2.0.0`, so `v2.0.1` would diff from the rc).
   // `tag` may not exist yet (we run BEFORE `git tag` for the current dist
   // version is pushed) — but if it does exist (re-run), exclude it explicitly.
-  const all = sh("git tag --list 'v*' --sort=-v:refname")
+  const all = sh("git -c versionsort.suffix=- tag --list 'v*' --sort=-v:refname")
     .trim()
     .split('\n')
     .filter(Boolean)

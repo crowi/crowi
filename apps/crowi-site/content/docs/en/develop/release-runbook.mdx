@@ -111,11 +111,17 @@ reference).
 2. **A Version PR is opened automatically.** On `push: main`, `changesets/action` consumes the accumulated changesets and opens / updates a **Version PR** that bumps the versions.
 3. **GO = merge the Version PR.** Reviewing the PR diff (versions + CHANGELOG) and
    merging it is the GO decision for the release.
-4. **npm publish (automatic).** The merge runs `release.yml`, and
-   `pnpm changeset publish` publishes each package via **OIDC trusted publishing**
-   (no `NPM_TOKEN`, with provenance).
-5. **Distribution tag (automatic).** Only on a successful publish, CI creates and pushes the independent distribution tag `v<api version>.<counter>` (for example `v2.0.0.0`; “api version” is `major.minor.patch` without the prerelease number, and the counter is one higher than the largest existing counter for that version) and uploads a `dist-version` artifact.
-6. **Aggregate GitHub Release (automatic).** `scripts/aggregate-release-notes.mjs` pulls the section that matches the just-published version out of every `@crowi/*` `CHANGELOG.md` that moved this release and groups them by category (core / SDK / plugins / tooling). The distribution tag gets a single `gh release create` with that aggregate body (prerelease vs. latest is decided by whether the version core contains a `-`). The per-package releases that `changesets/action` opens (`@crowi/api@<v>` etc.) stay around for bisecting individual packages; the umbrella distribution release is the operator-facing "what changed in this release?" view.
+4. **npm publish (automatic).** The merge runs `release.yml`, and `pnpm changeset publish` publishes each package via **OIDC trusted publishing** (no `NPM_TOKEN`, with provenance). Outside pre mode, two checks run first and stop the release before anything is published: pending changesets that bump a published package or a package bundled in the Docker image must also bump `@crowi/api` (`scripts/check-changeset-product-bump.mjs`), and the stable tag `v<@crowi/api version>` must not exist yet while packages are waiting to be published (`scripts/compute-dist-version.mjs --preflight`).
+5. **Distribution tag (automatic).** Only on a successful publish, CI creates and pushes the distribution tag and uploads a `dist-version` artifact. In pre mode the tag is `v2.0.0-rc.N` (= max existing `v2.0.0-rc.*` + 1); once stable it is `v<@crowi/api version>`, such as `v2.0.1`.
+6. **Aggregate GitHub Release (automatic).** `scripts/aggregate-release-notes.mjs`
+   pulls the section that matches the just-published version out of every
+   `@crowi/*` `CHANGELOG.md` that moved this release and groups them by category
+   (core / SDK / plugins / tooling). The distribution tag gets a single
+   `gh release create` with that aggregate body (prerelease vs. latest is
+   decided by whether the version core contains a `-`). The per-package
+   releases that `changesets/action` opens (`@crowi/api@<v>` etc.) stay around
+   for bisecting individual packages; the umbrella distribution release is the
+   operator-facing "what is in this alpha.N?" view.
 7. **Docker images (automatic).** On completion of the Release run, `docker.yml`
    fires via `workflow_run` and builds+pushes full / slim multi-arch
    (amd64 + arm64).
@@ -154,31 +160,26 @@ reference).
 The Docker image carries a **"Crowi distribution version" that is independent** of
 each npm package's version.
 
-- **It increments by +1 every release.** Even a plugin-only patch release cuts a
-  new distribution version and a new image, to avoid the immutable-tag violation
-  of "the same tag, different contents".
-- **The counter is one higher than the largest existing `v<api version>.*` git tag (or 0 if none exists).** It advances independently of npm package version bumps.
+- **Every publishing release gets a new distribution version.** Even a plugin-only patch release cuts a new distribution version and a new image, to avoid the immutable-tag violation of "the same tag, different contents".
+- **In pre mode it is numbered as max existing `v2.0.0-<channel>.*` git tag + 1** (`v2.0.0-rc.0`, `v2.0.0-rc.1`, …). It advances regardless of whether any npm package bumped.
+- **Once stable it equals the product version**: the version of `@crowi/api` / `@crowi/web` / `@crowi/api-contract`, which the changesets `fixed` group keeps in step (`v2.0.0`, `v2.0.1`, …). Changesets does not carry a plugin (or `@crowi/cli`) bump over to `@crowi/api`, so a change to any published package or any package bundled in the image must bump `@crowi/api` too. The pre-commit and pre-push hooks, CI on pull requests and the release workflow reject pending changesets that do not, and the release workflow refuses to publish when the tag for the current product version already exists.
 - **Tag rules**:
-  - Immutable: `crowi/crowi:2.0.0.0` (full) / `:2.0.0.0-slim` (slim).
+  - Immutable: `crowi/crowi:2.0.0` (full) / `:2.0.0-slim` (slim).
   - Moving: `:latest` / `:latest-slim` (point to the latest stable release).
-  - **Web image**: `crowi/crowi-web:2.0.0.0` (immutable) + moving `:latest`. This is a **single image** for the Next.js renderer, with no full/slim split. The `build-web` job in `docker.yml` builds and pushes it multi-arch from `packages/web/Dockerfile`, in parallel with the api images.
+  - **Web image**: `crowi/crowi-web:2.0.0` (immutable) + moving `:latest`. This is a **single image** for the Next.js renderer, with no full/slim split. The `build-web` job in `docker.yml` builds and pushes it multi-arch from `packages/web/Dockerfile`, in parallel with the api images.
   - **unstable**: `:unstable` / `:unstable-slim` / `crowi-web:unstable` (moving) and `:unstable-<short sha>` (immutable). Separately from releases, `docker-unstable.yml` builds them for linux/amd64 only from every main commit that passed CI. They never touch the versioned tags or `latest`.
-  - Prereleases move their channel tags and leave `latest` unchanged.
+  - Prereleases move their channel tags and leave `latest` unchanged. During the RC these are `crowi/crowi:2.0.0-rc.N` (immutable) and `:rc` / `:rc-slim` (moving).
 - **Self-describing.** The OCI label `org.crowi.bundle` embeds the version of each bundled `@crowi/*` package. Use `docker buildx imagetools inspect` to see which `@crowi/api` version a release contains.
 
 ## Per-plugin patch release
 
 To fix just one plugin (for example a dependency security update):
 
-1. **Write a changeset for that plugin only** (pick the package in
-   `pnpm changeset add`).
+1. **Write a changeset for that plugin** (pick the package in `pnpm changeset add`). Once stable, also bump `@crowi/api` by `patch` in the same changeset; the `fixed` group bumps `@crowi/web` / `@crowi/api-contract` with it. In pre mode the plugin alone is enough.
 2. Internal dependencies are bumped in consumers via
    `updateInternalDependencies: patch` (e.g. an `@crowi/plugin-aws` update →
    `@crowi/plugin-storage-aws-s3` / `@crowi/plugin-mail-aws-ses` get a patch too).
-3. **The distribution version increments by +1, and the full / slim images are
-   rebuilt.** Because the full image bundles every plugin, a plugin-only fix only
-   reaches users if the image is rebuilt — the always-+1 distribution version
-   guarantees that.
+3. **A new distribution version is cut, and the full / slim images are rebuilt.** Because the full image bundles every plugin, a plugin-only fix only reaches users if the image is rebuilt. In pre mode the counter advances on its own; once stable the `@crowi/api` patch bump provides the new version.
 
 <Callout type="info">
   Operating policy: **accumulate** per-plugin changesets and ship them **together at
@@ -216,14 +217,12 @@ as a PR exits pre mode and produces stable versions.
 </Callout>
 
 <Callout type="info">
-  `latest` / `latest-slim` point to the latest stable release. **Stable distribution tags** use four numbers: `v<major.minor.patch>.<counter>` (for example `v2.0.0.0`).
+  **Distribution tag shape**: prereleases use `v2.0.0-rc.N` (a counter per channel); stable uses the product version itself, `v2.0.0`, `v2.0.1`, … From then on every change that should reach the image carries an `@crowi/api` patch bump.
 </Callout>
 
 ## Docker rebuild policy
 
-- **Whatever package bumps, the distribution version increments by +1 and the full /
-  slim / web images are rebuilt + retagged.** The principle is "one Crowi release =
-  one monorepo snapshot = one image set".
+- **Every publishing release gets a new distribution version, and the full / slim / web images are rebuilt + retagged.** The principle is "one Crowi release = one monorepo snapshot = one image set".
 - For a **manual rebuild**, use `docker.yml`'s `workflow_dispatch` (pass the
   distribution tag name in the `version` input) to rebuild an existing distribution
   version. To apply a build-only Dockerfile/CI fix **without moving the release

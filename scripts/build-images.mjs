@@ -4,14 +4,13 @@
 //
 // Tagging scheme (A) — like node / postgres official images:
 //   - The DEFAULT variant (full) carries NO suffix; the slim variant gets `-slim`.
-//   - The image version is the INDEPENDENT Crowi DISTRIBUTION version (D3), NOT
-//     any single npm package version. The image bundles ALL @crowi/* packages,
-//     so it must get a fresh version on EVERY release — even a plugin-only patch
-//     where @crowi/api / web / api-contract do not bump. Reusing @crowi/api's
-//     version (the OLD model) would either reuse an immutable tag for changed
-//     content or force an empty api/web bump. The distribution version is
-//     computed by scripts/compute-dist-version.mjs (max existing
-//     `v<base>.*` git tag + 1).
+//   - The image version is the Crowi DISTRIBUTION version computed by
+//     scripts/compute-dist-version.mjs: a per-channel counter during a
+//     prerelease (max existing `v<base>.*` git tag + 1), and exactly the
+//     product version (@crowi/api) once stable. Because the image bundles ALL
+//     @crowi/* packages, a stable release that changes any bundled package
+//     must bump @crowi/api, which scripts/check-changeset-product-bump.mjs
+//     enforces.
 //   - Prerelease versions (e.g. 2.0.0-alpha.2) tag the exact version plus a
 //     moving CHANNEL tag (`alpha`); they do NOT move `latest` (a bare
 //     `docker pull crowi` must keep meaning "latest stable").

@@ -10,9 +10,9 @@
 //
 // Tagging scheme (A) — like the node / postgres official images:
 //   - The DEFAULT variant (full) carries NO suffix; the slim variant gets `-slim`.
-//   - The image version is the INDEPENDENT Crowi DISTRIBUTION version (D3), NOT
-//     any single npm package version. The distribution version bumps on EVERY
-//     release (even a plugin-only patch) — see compute-dist-version.mjs.
+//   - The image version is the Crowi DISTRIBUTION version: a per-channel
+//     counter during a prerelease (`2.0.0-rc.2`), and exactly the product
+//     version (@crowi/api) once stable (`2.0.1`) — see compute-dist-version.mjs.
 //   - Prerelease versions (e.g. 2.0.0-alpha.2) tag the exact version plus a
 //     moving CHANNEL tag (`alpha`); they do NOT move `latest` (a bare
 //     `docker pull crowi` must keep meaning "latest stable").
@@ -21,9 +21,9 @@
 // So for distribution version v2.0.0-alpha.2:
 //   full → crowi:2.0.0-alpha.2       , crowi:alpha
 //   slim → crowi:2.0.0-alpha.2-slim  , crowi:alpha-slim
-// For stable v2.0.0.0 (4-segment distribution counter on stable base):
-//   full → crowi:2.0.0.0             , crowi:latest
-//   slim → crowi:2.0.0.0-slim        , crowi:latest-slim
+// For stable v2.0.1:
+//   full → crowi:2.0.1               , crowi:latest
+//   slim → crowi:2.0.1-slim          , crowi:latest-slim
 
 // Strip a leading `v` from a tag/version string. The distribution version is
 // carried as a git tag `v<dist>`; image tags use the bare `<dist>`.
@@ -32,9 +32,8 @@ export const stripV = (version) => (version.startsWith('v') ? version.slice(1) :
 // Parse a full version (`2.0.0-alpha.2`, with or without a leading `v`) into its
 // release part and prerelease channel. `2.0.0-alpha.2` → { release: '2.0.0',
 // channel: 'alpha', isPrerelease: true }; `2.0.0` → { release: '2.0.0',
-// channel: null, isPrerelease: false }. The distribution version reuses the
-// same dash-separated prerelease shape, so a 4-segment stable distribution
-// version `2.0.0.0` parses as release `2.0.0.0`, no channel.
+// channel: null, isPrerelease: false }. A distribution version has the same
+// shape, so it parses the same way.
 export const parseVersion = (version) => {
   const bare = stripV(version)
   const dash = bare.indexOf('-')

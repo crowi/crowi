@@ -2,7 +2,7 @@
 
 import { PageGrantEnum } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
-import { Globe, Link2, Lock } from 'lucide-react';
+import { Link2, Lock, Users } from 'lucide-react';
 import type { Ref } from 'react';
 import { GrantChip } from '@/components/grant-chip';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
@@ -12,7 +12,7 @@ import { grantLabel } from '@/lib/grant-label';
  * Grant (visibility) selector for the page editor.
  *
  * Only the sub-picker-free grants are offered here:
- *   - PUBLIC     — visible to everyone
+ *   - PUBLIC     — everyone who can sign in to the wiki
  *   - RESTRICTED — anyone with the link
  *   - OWNER      — just the creator
  *
@@ -40,9 +40,9 @@ export interface GrantSelectProps {
 }
 
 const SELECTABLE_GRANTS = [
-  { grant: PageGrantEnum.PUBLIC, Icon: Globe, label: () => m['edit.grant_public']() },
-  { grant: PageGrantEnum.RESTRICTED, Icon: Link2, label: () => m['edit.grant_restricted']() },
-  { grant: PageGrantEnum.OWNER, Icon: Lock, label: () => m['edit.grant_owner']() },
+  { grant: PageGrantEnum.PUBLIC, Icon: Users, label: () => m['edit.grant_public'](), description: () => m['edit.grant_public_description']() },
+  { grant: PageGrantEnum.RESTRICTED, Icon: Link2, label: () => m['edit.grant_restricted'](), description: undefined },
+  { grant: PageGrantEnum.OWNER, Icon: Lock, label: () => m['edit.grant_owner'](), description: undefined },
 ] as const;
 
 const KNOWN_GRANTS: readonly number[] = [PageGrantEnum.PUBLIC, PageGrantEnum.RESTRICTED, PageGrantEnum.SPECIFIED, PageGrantEnum.OWNER];
@@ -88,8 +88,9 @@ export function GrantSelect({ value, onChange, disabled = false, appearance = 's
         )}
       </SelectTrigger>
       <SelectContent onCloseAutoFocus={onCloseAutoFocus}>
-        {SELECTABLE_GRANTS.map(({ grant, Icon, label }) => (
-          <SelectItem key={grant} value={String(grant)}>
+        {SELECTABLE_GRANTS.map(({ grant, Icon, label, description }) => (
+          // The description is indented past the icon so it lines up under the label.
+          <SelectItem key={grant} value={String(grant)} description={description && <span className="block pl-6">{description()}</span>}>
             <span className="flex items-center gap-2 whitespace-nowrap">
               <Icon className="h-4 w-4" aria-hidden="true" />
               {label()}

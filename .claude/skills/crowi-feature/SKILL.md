@@ -466,6 +466,7 @@ migration skill と同じパターン (migration 側も将来同様に Workflow 
 
 ## 重要な前提
 
+- **判断に詰まったら manager に相談する** (advisor は使わない。sotarok の決定)。kickoff した worktree のセッションは advisor 無しで起動する (`.gw/tmux-claude.sh` が `CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1` を付ける。中の subagent と Workflow のエージェントも同じ)。spec の読み方・設計の選択・ゲートの扱いで迷ったら、`~/.agents/skills/agmsg/scripts/send.sh crowi <自分の role> manager "..."` で manager に聞く。spec が足りないときは、manager が planner に直させる。
 - **パイプライン本体は `pipeline.workflow.js`** (この skill ディレクトリ)。制御フローはここに集約。
   各 phase のエージェント定義は `.claude/agents/feature-{planner,implementer,reviewer,committer}.md`。
 - **state ディレクトリは `.feature-state/` (root)** ※ `.claude/feature-state/` ではない

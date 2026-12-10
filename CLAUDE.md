@@ -285,6 +285,8 @@ starting becomes a spec in `.feature-state/specs/`; anything else is dropped.
 Facts that can be recomputed (dependency drift, worktree state) are read from
 the tool that computes them, not copied into a file that nothing re-checks.
 
+**Ideas and feature backlog live on the team wiki, not in the repo.** Product ideas, design discussions held with sotarok, and feature candidates not yet committed to a spec go on the team wiki (`crowi -p crowi-team-wiki`) under `/crowi/backlog/YYYY/MM/DD/<name>`. This is for ideas only; review findings stay fix-or-drop and never go there.
+
 #### Severity calibration: crowi is a small-scale internal tool
 
 The deployment crowi is designed for is a few to at most a few hundred people

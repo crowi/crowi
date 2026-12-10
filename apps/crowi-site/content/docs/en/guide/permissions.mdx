@@ -87,28 +87,28 @@ An upgraded wiki uses the older per-page visibility settings until an administra
 
 | Visibility | CLI `--grant` value | Description |
 | ---------- | ------------------- | ----------- |
-| Public | `1` | All signed-in users can view and edit. The default. |
+| Everyone | `1` | Everyone who can sign in to the wiki can view and edit. The default. |
 | Anyone with the link | `2` | Restricted to people with the link. A signed-in user who opens the share URL (`/<page id>?access=<key>`) becomes an editor of that page. |
 | Just me | `4` | Only the creator can access it. If someone else changes the page to this setting, that person can access it too. |
 
 These settings work as follows:
 
-- For pages that are not Public, visibility is checked when viewing, editing, commenting or opening history.
+- For pages not set to Everyone, visibility is checked when viewing, editing, commenting or opening history.
 - A signed-in user who opens the share URL of an **Anyone with the link** page becomes an editor of that page. From then on, including when opening the regular page path directly, they can view, edit, move, delete and change sharing settings. This is not read-only access. Changing the page’s sharing settings (visibility) removes everyone who joined through the link.
 - Joining needs the key carried by the share URL; the page’s ID URL (`/<page id>`) alone does not admit anyone. People who manage an **Anyone with the link** page see a banner near the top of the screen with the share URL and a copy button. Hand out that URL to invite someone.
 - Opening the ID URL of a **Just me** page without access shows a screen saying you do not have permission to view it.
-- Portal pages (paths ending in `/`) are Public when created. The top page (`/`) is always Public.
+- Portal pages (paths ending in `/`) are set to Everyone when created. The top page (`/`) is always set to Everyone.
 
-Visibility can be changed while editing a page. Switching from Public to a restricted setting adds the person making the change to the allowed users.
+Visibility can be changed while editing a page. Switching from Everyone to a restricted setting adds the person making the change to the allowed users.
 
 ### Visibility indicators
 
-Pages that are not Public have two visual indicators:
+Pages not set to Everyone have two visual indicators:
 
-- A thin **accent strip** appears just below the screen header: dark purple for **Anyone with the link**, dark grey for **Just me**. Public pages have no strip.
-- A small **visibility chip** next to the page title shows an icon and label: 🔗 “Link only” for **Anyone with the link**, 🔒 “Just me” for **Just me**. Its border and text use the same accent colour.
+- A thin **accent strip** appears just below the screen header: dark purple for **Anyone with the link**, dark grey for **Just me**. Pages set to Everyone have no strip.
+- A small **visibility chip** next to the table of contents button, on the row above the page title, shows an icon and label: 🔗 “Link only” for **Anyone with the link**, 🔒 “Just me” for **Just me**. Its border and text use the same accent colour.
 
-The strip and chip always use the same colour. Public pages have no indicator because access across the team is the usual state.
+The strip and chip always use the same colour. Pages set to Everyone have no indicator because access across the team is the usual state.
 
 ## Related pages
 

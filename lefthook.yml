@@ -27,6 +27,12 @@ pre-commit:
     - name: changeset-ignored-mix
       glob: ".changeset/*.md"
       run: node scripts/check-changeset-ignored-mix.mjs
+    # Outside pre mode a stable release is tagged with the product version, so
+    # a changeset that bumps a published package or one bundled in the Docker
+    # image must also bump @crowi/api, or the release refuses to publish it.
+    - name: changeset-product-bump
+      glob: ".changeset/*.{md,json}"
+      run: node scripts/check-changeset-product-bump.mjs
 
 pre-push:
   jobs:
@@ -47,6 +53,10 @@ pre-push:
     # that edit alone would never trip the staged-file check.
     - name: changeset-ignored-mix
       run: node scripts/check-changeset-ignored-mix.mjs
+    # Unscoped for the same reason: an edit to a runner project's dependencies
+    # changes what is bundled without touching any changeset.
+    - name: changeset-product-bump
+      run: node scripts/check-changeset-product-bump.mjs
     # Second net for .claude/scripts + .claude/skills/*/tests: ci.yml skips a
     # .claude/*.md-only push (see its paths-ignore comment), so claude-md-drift.
     # test.mjs would otherwise never run on such a push. This job is not

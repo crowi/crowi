@@ -342,12 +342,11 @@ export function PageHeader({
       <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between md:gap-4 min-h-9">
         <Breadcrumb path={page.path} />
 
-        {/* Action group. Mobile renders `chip → like → edit → dotmenu`
-            here (the title row is intentionally bare); md+ goes back to
-            the icon-button toolbar (chip + edit live next to the title
-            on md+, watch / bookmark / link surface as own buttons). */}
+        {/* Action group. Mobile renders `like → edit → dotmenu` here (the
+            title row is intentionally bare); md+ goes back to the
+            icon-button toolbar (edit lives next to the title on md+,
+            watch / bookmark / link surface as own buttons). */}
         <div className="flex items-center gap-2 md:gap-1 shrink-0 self-end md:self-auto">
-          {!isWide && expandedGrant}
           {!isDraft && isAuthenticated && <LikeButton pageId={page._id} isLiked={isLiked} />}
           {!isDraft && isAuthenticated && (
             <span className="hidden md:inline-flex">
@@ -399,21 +398,28 @@ export function PageHeader({
           the single pre-hydration commit where `isWide` is still the SSR
           default. Mobile's live presence lives in `MobilePresenceCard`
           after `MetaChipRow` below; this row keeps ONLY the unchanged
-          desktop avatar-strip + TOC pairing. */}
+          desktop avatar-strip + TOC pairing.
+
+          The visibility chip sits right before the TOC button on this row
+          (not beside the title, where it squeezed long titles), so the row
+          is drawn for the chip alone too: a page with fewer than two
+          headings, or a 1280px+ layout where the rail owns the TOC. */}
       {isWide
-        ? ((showPresence && isAuthenticated) || tocMenuExpanded) && (
+        ? ((showPresence && isAuthenticated) || expandedGrant || tocMenuExpanded) && (
             <div className="hidden md:flex items-center gap-2" data-testid="presence-toc-row-desktop">
               <div className="min-w-0 flex-1">
                 {showPresence && isAuthenticated && presence && <LivePresenceRow presence={presence} forceClose={compact} />}
               </div>
+              {expandedGrant}
               {tocMenuExpanded}
             </div>
           )
-        : /* Narrow viewports: no presence here at all. When the TOC menu
-             is needed at this width it gets a row of its own, in the same
-             "before the title" position. */
-          tocMenuExpanded && (
-            <div className="flex items-center justify-end md:hidden" data-testid="presence-toc-row-mobile">
+        : /* Narrow viewports: no presence here at all. The chip and the TOC
+             menu get a row of their own, in the same "before the title"
+             position. */
+          (expandedGrant || tocMenuExpanded) && (
+            <div className="flex items-center justify-end gap-2 md:hidden" data-testid="presence-toc-row-mobile">
+              {expandedGrant}
               {tocMenuExpanded}
             </div>
           )}
@@ -425,26 +431,15 @@ export function PageHeader({
               <KindTag icon={LayoutFreeform} label={m['page.artifact.kind_label']()} />
             </div>
           )}
-          {/* Mobile stacks the chip + edit button onto their own row below
-              the title and right-aligns them so the title gets the full
-              width to wrap into; from `md` up everything sits on one row. */}
           <div className="flex flex-col gap-2 md:flex-row md:items-center md:gap-3">
             <h1 className="text-3xl md:text-[2.5rem] font-bold tracking-tight leading-[1.15] text-foreground md:flex-1 md:min-w-0">{pageTitle}</h1>
-            {/* md+ only — mobile keeps the title row bare (chip + edit
-                live next to the breadcrumb on mobile). */}
-            <div className="hidden md:flex shrink-0 items-center justify-end gap-3 empty:hidden">
-              {isWide && expandedGrant}
-              {editButton}
-            </div>
+            {/* md+ only — mobile keeps the title row bare (edit lives next
+                to the breadcrumb on mobile). */}
+            <div className="hidden md:flex shrink-0 items-center justify-end gap-3 empty:hidden">{editButton}</div>
           </div>
         </div>
       ) : (
-        ((isWide && expandedGrant) || onEdit) && (
-          <div className="flex items-center justify-end gap-3">
-            {isWide && expandedGrant}
-            {editButton}
-          </div>
-        )
+        onEdit && <div className="flex items-center justify-end gap-3">{editButton}</div>
       )}
 
       {showMeta && <MetaChipRow page={page} forceClose={compact} />}
@@ -588,7 +583,6 @@ export function PageHeader({
                 </button>
               </div>
               <h1 className="text-base md:text-lg font-semibold tracking-tight text-foreground flex-1 min-w-0 truncate">{pageTitle}</h1>
-              {compactGrant}
               <div className="flex items-center gap-1 shrink-0">
                 {!isDraft && isAuthenticated && <LikeButton pageId={page._id} isLiked={isLiked} iconOnly />}
                 {editIconButton}
@@ -596,7 +590,7 @@ export function PageHeader({
                 {showActions && <PageActionsMenu page={page} compact isAuthenticated={isAuthenticated} />}
               </div>
             </div>
-            {((showPresence && isAuthenticated) || tocMenuCompact) && (
+            {((showPresence && isAuthenticated) || compactGrant || tocMenuCompact) && (
               <div className="flex items-center gap-2">
                 <div className="flex min-w-0 flex-1 items-center gap-2">
                   {/* One presence surface per viewport, same `isWide` gate
@@ -609,6 +603,7 @@ export function PageHeader({
                     presence &&
                     (isWide ? <LivePresenceRow presence={presence} size="compact" /> : <MobilePresenceCard presence={presence} variant="compact" />)}
                 </div>
+                {compactGrant}
                 {tocMenuCompact}
               </div>
             )}

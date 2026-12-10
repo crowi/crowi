@@ -65,12 +65,19 @@ if tmux has-session -t "=$repo" 2>/dev/null; then
   target_args=(-t "=$repo:")
 fi
 
+# Worktree sessions run without the advisor tool (sotarok's decision): an
+# implementation session that gets stuck asks the manager over agmsg instead.
+# The variable reaches the session and every subagent and Workflow agent in it,
+# so a settings.json that sets advisorModel again cannot bring it back.
+env_args=(-e CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1)
+
 # Hand tmux the argv directly instead of a command string: a string is run
 # through a shell, so a quote inside any value (a model name here) would end
 # the quoting and the rest would be read as shell syntax.
 if [ "${GW_TMUX_CLAUDE_DRYRUN:-0}" = "1" ]; then
   printf 'tmux new-window'
   [ "${#target_args[@]}" -gt 0 ] && printf ' -t %q' "${target_args[1]}"
+  printf ' %s %q' "${env_args[0]}" "${env_args[1]}"
   printf ' -c %q -n %q -- claude --remote-control %q --name %q' "$wt" "$winname" "$name" "$name"
   [ -n "${GW_CLAUDE_MODEL:-}" ] && printf ' --model %q' "$GW_CLAUDE_MODEL"
   [ "${#add_dir_args[@]}" -gt 0 ] && printf ' --add-dir %q' "$main/.feature-state"
@@ -78,4 +85,4 @@ if [ "${GW_TMUX_CLAUDE_DRYRUN:-0}" = "1" ]; then
   exit 0
 fi
 
-exec tmux new-window "${target_args[@]}" -c "$wt" -n "$winname" -- claude --remote-control "$name" --name "$name" "${model_args[@]}" "${add_dir_args[@]}"
+exec tmux new-window "${target_args[@]}" "${env_args[@]}" -c "$wt" -n "$winname" -- claude --remote-control "$name" --name "$name" "${model_args[@]}" "${add_dir_args[@]}"
