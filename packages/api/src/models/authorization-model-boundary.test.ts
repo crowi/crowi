@@ -329,6 +329,7 @@ describe('authorization model boundary', () => {
       'countGrantsForHead',
       'ensurePageAccessGrantIndexes',
       'readCurrentPolicyGrants',
+      'readCurrentPolicyGrantsForHeads',
       'readSnapshotGrants',
       'readVerifiedSnapshotGrants',
       'toStoredBinding',
@@ -339,6 +340,7 @@ describe('authorization model boundary', () => {
       'completeSnapshotManifest',
       'ensurePageAccessSnapshotManifestIndexes',
       'readSnapshotManifest',
+      'readSnapshotManifests',
       'scanSnapshotManifests',
     ]);
     expect(exportsOf(claimModule)).toEqual([

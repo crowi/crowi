@@ -177,6 +177,7 @@ describe('PageAccessSnapshotManifest', () => {
       'completeSnapshotManifest',
       'ensurePageAccessSnapshotManifestIndexes',
       'readSnapshotManifest',
+      'readSnapshotManifests',
       'scanSnapshotManifests',
     ]);
     expect((await manifests().findOne({ policyId: claim.policyId }))?.state).toBe('complete');
