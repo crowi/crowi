@@ -227,16 +227,36 @@ async function modelViewer(
       authority: 'model',
     };
   }
-  const readFilter = buildModelReadPredicate(resolved.handle, level, { lifecycle, ...opts });
+  return modelViewerOf(actorId, resolved.handle, level, lifecycle, opts);
+}
+
+function modelViewerOf(
+  actorId: Types.ObjectId,
+  handle: ModelAccessHandle,
+  level: PagePermissionLevel,
+  lifecycle: 'live' | 'any',
+  opts: { readEntry?: true },
+): PageSearchViewer {
+  const readFilter = buildModelReadPredicate(handle, level, { lifecycle, ...opts });
   assertAuthorizationFragmentWithinBudget(readFilter);
-  const sets = collectModelAuthorizationSets(resolved.handle, level);
+  const sets = collectModelAuthorizationSets(handle, level);
   const viewer: PageViewer = { id: actorId, readFilter, authority: 'model' };
-  viewerModelContexts.set(viewer, { handle: resolved.handle, lifecycle });
+  viewerModelContexts.set(viewer, { handle, lifecycle });
   return { viewer, authorization: { ...sets, modelState: 'ready' }, authority: 'model' };
 }
 
-/** The viewer a list or count query runs under. Legacy builds it from the legacy grant rule without touching the database. */
-export async function readViewer(crowi: Crowi, actorId: Types.ObjectId, level: PagePermissionLevel = 'read', opts?: ReadViewerOptions): Promise<PageViewer> {
+/**
+ * The viewer a list or count query runs under. Legacy builds it from the legacy grant rule without touching the database.
+ * `sameRequestAs` is a viewer the same request already resolved for the same actor: under model authority the new
+ * viewer is built on that viewer's snapshot instead of resolving the actor again.
+ */
+export async function readViewer(
+  crowi: Crowi,
+  actorId: Types.ObjectId,
+  level: PagePermissionLevel = 'read',
+  opts?: ReadViewerOptions,
+  sameRequestAs?: PageViewer,
+): Promise<PageViewer> {
   const lifecycle = opts?.lifecycle ?? 'live';
   const entry = readEntryFor(level);
   if (readRequestAuthority(crowi).mode === 'legacy') {
@@ -253,6 +273,8 @@ export async function readViewer(crowi: Crowi, actorId: Types.ObjectId, level: P
     }
     return viewer;
   }
+  const base = sameRequestAs?.authority === 'model' && sameRequestAs.id.equals(actorId) ? viewerModelContexts.get(sameRequestAs) : undefined;
+  if (base) return modelViewerOf(actorId, base.handle, level, lifecycle, entry).viewer;
   return (await modelViewer(crowi, actorId, level, lifecycle, entry)).viewer;
 }
 

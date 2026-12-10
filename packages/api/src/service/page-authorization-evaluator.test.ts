@@ -2,7 +2,6 @@ import mongoose, { type Types } from 'mongoose';
 import { AuthorizationModelOperationalError } from 'src/models/authorization-model-support';
 import type { LowercaseObjectIdHex } from 'src/models/page-access-canonical';
 import * as grantModule from 'src/models/page-access-grant';
-import { SnapshotIntegrityError } from 'src/models/page-access-grant';
 import * as policyModule from 'src/models/page-access-policy';
 import { readPolicyByScope, swapHead } from 'src/models/page-access-policy';
 import { deactivateRole, preflightRoleDeactivation, reserveRoleAdminWrite } from 'src/models/role';
@@ -967,11 +966,8 @@ describe('model evaluator', () => {
       const good = await pageUnder(healthyHead);
       const bad = await pageUnder(brokenHead);
 
-      const realGrants = grantModule.readCurrentPolicyGrants;
-      jest.spyOn(grantModule, 'readCurrentPolicyGrants').mockImplementation(async (c, h) => {
-        if (h._id.equals(brokenHead._id)) throw new SnapshotIntegrityError('digest-mismatch');
-        return realGrants(c, h);
-      });
+      // Same row count, a different level: the stored rows no longer match the manifest's digest.
+      await collectionOf('pageaccessgrants').updateOne({ policyId: brokenHead._id, principalType: 'user' }, { $set: { level: 'read' } });
       // Page scope: the Page under the unreadable snapshot is hidden and versionless; its neighbor is unaffected.
       const handle = await handleFor(actor, [good, bad]);
       expect(decideByModel(good, handle, 'read')).toBe('allow');
