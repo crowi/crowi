@@ -132,28 +132,12 @@ reference).
   Release pushes its tags with the bot App's token, so they **do** trigger other workflows' `on: push: tags`. `docker.yml` nonetheless fires on **`workflow_run` (Release completion)**, not on the distribution-tag push: it decides "was this a publishing run?" by whether the Release run uploaded a `dist-version` artifact, and a tag trigger added next to it would build every release twice. A run that only opened a Version PR (no publish) does not build images.
 </Callout>
 
-<Callout type="warn">
-  **While in alpha / rc, `@crowi/plugin-slack` needs its `latest` moved by hand after any release that publishes it.**
+<Callout type="info">
+  **While in pre mode, CI moves `latest`.**
 
-  In pre mode changesets picks the dist tag per package: a package whose every published
-  version is a prerelease carrying the pre tag (`alpha`) goes to `latest`; one with even a
-  single version outside that counts as having had a regular release and goes to the pre tag
-  instead. Twenty-one of the twenty-two are the former. `@crowi/plugin-slack` is not, because a
-  `0.1.0-dev` was published by hand before its alphas — so **its `latest` stays frozen at its
-  first published version**, and `npm i @crowi/plugin-slack` installs months-old code.
+  In pre mode changesets puts a package on `latest` only when every version it has published is a prerelease under the same pre tag; any other package goes only to the pre tag (`rc` and so on). Packages that moved from alpha to rc are the latter, and so is `@crowi/plugin-slack`, which has a hand-published `0.1.0-dev` from before its alphas; left alone, `npm i @crowi/<package>` would install an old version. The last step of the Release workflow therefore points `latest` at each package it just published. It uses the same OIDC token as the publish, so each package's trusted publisher on npm must have "Allow npm dist-tag" enabled. A package whose move is refused shows up as a workflow warning; only then run `npm dist-tag add <package>@<version> latest` by hand.
 
-  After a release that publishes it:
-
-  ```bash
-  npm dist-tag add @crowi/plugin-slack@<the version just released> latest
-  ```
-
-  **Adding `--tag` to the publish command is not a workaround** — in pre mode
-  `changeset publish` rejects an explicit tag and exits 1, so nothing publishes at all and the
-  distribution tag, GitHub Release and Docker steps never run. The `0.1.0-dev` cannot be
-  unpublished either (`@crowi/api` lists it in its published devDependencies, which npm counts
-  as a dependent), and `npm deprecate` does not change the check. **Leaving pre mode resolves
-  it.**
+  Adding `--tag` to the publish command is not a workaround: in pre mode `changeset publish` rejects an explicit tag and exits 1, so nothing publishes at all.
 </Callout>
 
 ## Distribution version model

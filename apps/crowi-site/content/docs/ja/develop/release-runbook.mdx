@@ -127,27 +127,12 @@ OIDC publish の前提は次の組合せです（CI 設定済み・参考情報�
   Release はタグを bot App のトークンで push するので、そのタグは**他の workflow の `on: push: tags` を起動します**。それでも `docker.yml` は製品版タグの push ではなく **`workflow_run`（Release の完了）** で発火します。Release run が upload した `dist-version` artifact の有無で「publish があった run か」を判定するためで、タグのトリガーを足すと 1 回のリリースで二重に build されます。publish が無かった（Version PR を作っただけの）run では image を build しません。
 </Callout>
 
-<Callout type="warn">
-  **alpha / rc の間、`@crowi/plugin-slack` だけは publish 後に `latest` を手で動かす必要があります。**
+<Callout type="info">
+  **pre mode の間、`latest` は CI が付け替えます。**
 
-  changesets は pre mode のとき、パッケージごとに dist tag を選びます。公開済みバージョンが
-  すべて pre tag（`alpha`）付きのプレリリースなら `latest` へ、1 つでもそれ以外があれば
-  「通常リリース済み」とみなして pre tag へ publish します。22 パッケージ中 21 個は前者ですが、
-  `@crowi/plugin-slack` には alpha より前に手動 publish された `0.1.0-dev` があるため後者に
-  分類され、**`latest` が初回公開版のまま止まります**。放置すると
-  `npm i @crowi/plugin-slack` が数か月前のコードを入れます。
+  changesets は pre mode のとき、公開済みの版がすべて同じ pre tag の prerelease のパッケージだけを `latest` に載せ、ほかは pre tag (`rc` など) にだけ載せます。alpha から rc に移ったパッケージと、alpha より前に `0.1.0-dev` を手で publish した `@crowi/plugin-slack` は後者で、そのままだと `npm i @crowi/<パッケージ>` が古い版を入れます。そこで Release の workflow の最後の手順が、publish したパッケージの `latest` を今回の版に付け替えます。publish と同じ OIDC を使うので、各パッケージの npm の trusted publisher の設定で「Allow npm dist-tag」を有効にしておきます。付け替えに失敗したパッケージは、workflow の警告に出るので、そのときだけ `npm dist-tag add <パッケージ>@<版> latest` を手で実行します。
 
-  このパッケージを含むリリースの後に:
-
-  ```bash
-  npm dist-tag add @crowi/plugin-slack@<今回のバージョン> latest
-  ```
-
-  **`publish` に `--tag` を足して回避することはできません** — pre mode では
-  `changeset publish` が明示 tag を拒否して exit 1 になり、publish 自体が走りません
-  （その先の製品版タグ・GitHub Release・Docker も全部止まります）。`0.1.0-dev` は
-  `@crowi/api` が公開 metadata に devDependency として持っているため unpublish もできず、
-  `npm deprecate` では判定が変わりません。**pre mode を抜ければ解消します。**
+  publish に `--tag` を足して回避することはできません。pre mode では `changeset publish` が明示の tag を拒否して exit 1 になり、publish 自体が走りません。
 </Callout>
 
 ## 製品版（distribution version）モデル

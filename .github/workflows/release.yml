@@ -101,11 +101,10 @@ jobs:
       # Which dist tag each package gets is therefore decided by changesets:
       # in pre mode a package goes to the pre tag unless every one of its
       # published versions is a prerelease carrying that same tag, in which
-      # case it goes to `latest`. Twenty of the twenty-one land on `latest`
-      # that way. `@crowi/plugin-slack` does not, because a hand-published
-      # `0.1.0-dev` predates its alphas, so its releases go to `alpha` and its
-      # `latest` has to be moved by hand after any release that publishes it
-      # (see operations/release-runbook.mdx). Leaving pre mode resolves it.
+      # case it goes to `latest`. Packages that moved from alpha to rc, and
+      # `@crowi/plugin-slack` (a hand-published `0.1.0-dev` predates its
+      # alphas), go only to the pre tag; the last step of this job points
+      # their `latest` at the new version. Leaving pre mode resolves it.
       #
       # changesets/action@v2 refuses to run unless the repo's @changesets/cli
       # is v3; the two move together.
@@ -197,3 +196,30 @@ jobs:
           name: dist-version
           path: dist-version.txt
           if-no-files-found: error
+
+      # In pre mode changesets puts a prerelease on its channel tag and leaves
+      # `latest` on an older version whenever the package already has versions
+      # under another channel (every package that went alpha -> rc), so
+      # `npm i @crowi/<pkg>` would install a stale release. Point `latest` at
+      # what was just published. This uses the same OIDC token as the publish;
+      # each package's trusted publisher on npm must allow `npm dist-tag`. It
+      # runs last and never fails the run, because Docker only builds after a
+      # successful Release: a package whose dist-tag move is refused is left
+      # with a warning to move by hand.
+      - name: Point latest at the published versions
+        if: steps.changesets.outputs.published == 'true'
+        continue-on-error: true
+        env:
+          PUBLISHED: ${{ steps.changesets.outputs.publishedPackages }}
+        run: |
+          npm --version
+          failed=0
+          for spec in $(echo "$PUBLISHED" | jq -r '.[] | "\(.name)@\(.version)"'); do
+            if npm dist-tag add "$spec" latest; then
+              echo "latest -> $spec"
+            else
+              echo "::warning::could not move latest to $spec; run npm dist-tag add $spec latest by hand"
+              failed=1
+            fi
+          done
+          exit $failed
