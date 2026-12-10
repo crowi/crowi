@@ -1,5 +1,13 @@
 # @crowi/web
 
+## 2.0.0-rc.35
+
+### Patch Changes
+
+- 1327030: The page visibility that lets everyone who can sign in to the wiki read a page is now called "Everyone" (「全員」) instead of "Public" (「公開」), with a people icon, and the visibility menu explains it as "Everyone who can sign in to this wiki" so it is not mistaken for publishing the page on the internet.
+- e264beb: The page visibility chip in the page header now sits next to the table of contents button instead of beside the page title, both in the full header and in the compact bar shown after scrolling, so long titles keep their width on phones. Pages without a table of contents still show the chip on that row.
+- @crowi/api-contract@2.0.0-rc.35
+
 ## 2.0.0-rc.34
 
 ### Patch Changes
