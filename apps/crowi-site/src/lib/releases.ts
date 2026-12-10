@@ -8,7 +8,9 @@ async function fetchReleaseCards(): Promise<ReleaseCard[]> {
   // The token only lifts GitHub's rate limit for anonymous requests; the releases are public either way.
   const token = process.env.GITHUB_TOKEN;
   try {
-    const response = await fetch(RELEASES_URL, {
+    // Next keeps fetch responses in .next/cache across builds, which would freeze the list at the first build that
+    // filled it. A URL that differs per build misses that cache; GitHub ignores the extra parameter.
+    const response = await fetch(`${RELEASES_URL}&build=${Date.now()}`, {
       headers: { Accept: 'application/vnd.github+json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
