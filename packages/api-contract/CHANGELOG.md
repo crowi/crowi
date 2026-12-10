@@ -1,5 +1,9 @@
 # @crowi/api-contract
 
+## 2.0.0-rc.35
+
+No changes in this release.
+
 ## 2.0.0-rc.34
 
 ### Patch Changes
