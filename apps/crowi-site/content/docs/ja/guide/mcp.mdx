@@ -127,6 +127,8 @@ curl --fail-with-body -X PUT --data-binary @photo.png '<upload_url>'
 - 大きさの上限と送れるファイルの種類は、ブラウザからの添付と同じです ([添付ファイル](./attachments))。
 - `upload_url` は 1 つのページ・1 つのファイル名とバイト数に結びつき、10 分で使えなくなります。使い捨てではないので、成功した後に同じ URL へ送り直すと同じ添付がもう 1 つ増えます。URL を手にした人は期限までその添付を何度でも作れるので、URL は人に渡さないでください。
 
+HTML をページの文章の中に埋め込むときは、手順 1 で `artifact: true` を指定します (ファイルの種類は `text/html`、大きさの上限は 256 KiB。管理者の設定した artifact の上限のほうが小さければ、そちらになります)。手順 2 の PUT で HTML が検証され、通らなければ 422 が返ります。応答の `ruleId`・`reason`・`target` を見て HTML を直してください。成功すると返る `markdown` を、手順 3 で本文の独立した段落として入れると、その位置で HTML が実行されます。表示のされ方は [artifact ページ](./artifacts) を参照してください。
+
 ### artifact ページを書く
 
 `crowi_create_page` / `crowi_update_page` は省略可能な `content_type` フィールド(`'markdown'` または `'artifact'`)を受け取ります。省略したときはサーバの既定に従い、`crowi_create_page` は markdown のページになり、`crowi_update_page` は現在の種別をそのまま保ちます。`content_type` を省略した update が artifact ページを markdown に戻すことはありません。`'artifact'` を指定するときは、`body` が**単一の自己完結 HTML document** である必要があります。つまり、外部の `<script>` / `<link>` / `<img>` / module を参照せず、リソースを指す相対パスも使わず、バイナリは `data:` URI で埋め込みます。他の wiki ページへのリンクだけは例外で、HTML の `a` / `area` の `href` にはページのパスを artifact 自身のページからの相対 (`/team/guide` / `./guide` / `../guide#section` / `guide`) で書けます。ページ名に含まれる `%` は `href` では `%25` と書きます (`100%25done` はページ `100%done` に解決され、`100%done` は拒否されます)。書き方と動作の詳細は [crowi CLI の artifact ガイド](./cli#artifact-から-wiki-ページへリンクする) にあります。種別は本文の中身から推測されないので、artifact のつもりのときは必ず明示してください。

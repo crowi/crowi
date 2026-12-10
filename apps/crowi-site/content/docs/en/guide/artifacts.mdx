@@ -32,6 +32,31 @@ Select “Maximize” above the frame to expand the artifact across the browser 
 - Maximizing or entering full screen does not reload the artifact, so its current state stays in place.
 - While maximized, the notice remains below the artifact and comes into view when you scroll down.
 
+## Embedding in the text of a page
+
+An artifact can also be one part of a Markdown page rather than the whole page. Upload an HTML file as an attachment of the page, write a link to it on a line of its own in the body, and a frame running the HTML appears at that position. Use it to place something like a chart or a calculator between paragraphs.
+
+1. Upload the HTML file as an embeddable attachment: `crowi attach add --artifact` in the [CLI](./cli), or `artifact: true` on `crowi_begin_attachment_upload` in [MCP](./mcp). Attaching from the browser does not make a file embeddable.
+2. Paste the returned `markdown` into the body as its own paragraph. It looks like this.
+
+```md
+[chart.html](/api/attachments/<attachment id>#crowi-artifact)
+```
+
+- It becomes a frame only when the link is the whole paragraph. A link in the middle of a sentence, or in an item of a tight list, stays an ordinary attachment link. The link text is the frame's title.
+- The attachment must be HTML uploaded as embeddable to that same page. An attachment of another page, or HTML attached the ordinary way, is not displayed.
+- The HTML is validated at upload by the same rules as an artifact page, and a file that fails is not stored. The size limit is 256 KiB (or the administrator's limit, if that is smaller). A fragment that does not start with `<!doctype html>` or `<html>` is wrapped into a document before it is stored.
+- To change the content, upload the corrected file as a new attachment and replace the link. The page itself is Markdown, so you can edit it in the Web editor.
+
+How it displays and what you can do with it:
+
+- A frame starts running when it comes near the screen. Up to eight start by themselves on one page; later ones start when you select “Show”.
+- “Open” fills the screen (in a browser without full-screen support, the frame grows taller instead). The HTML is not reloaded. “Restore” returns it.
+- “Reload” runs the HTML again from the beginning.
+- If the attachment has been deleted, or artifact delivery is not configured on the server, Crowi shows “This embed can't be displayed” with a link to the attachment.
+- As on an artifact page, the HTML runs in an isolated sandbox, what you type into it is not guaranteed to stay private, and links inside it behave the same way.
+- The editor preview shows the frame too. In the preview of a new page that has never been saved, it stays a link.
+
 ## Links inside an artifact
 
 Links inside an artifact can take you to other pages in the same wiki.
