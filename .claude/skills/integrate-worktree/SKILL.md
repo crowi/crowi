@@ -569,6 +569,8 @@ spec の不在に気づき、消失事故かどうかの確認に時間を使っ
 
 ### Step 8.7: main の変更を dev-2.1 に取り込む (`$LINE` が main のときのみ)
 
+**dev-2.1 は dev-2-1 の agent が受け持つ** (sotarok の決定)。この Step を manager が実行する代わりに、`~/.agents/skills/agmsg/scripts/send.sh crowi <自分の役> dev-2-1 "main に <sha> が入りました。dev-2.1 に取り込んで push してください"` で頼んでもよい (manager はそうする)。dev-2-1 自身がこの skill を使うときは、下の手順をそのまま行う。
+
 main に統合したものは、dev-2.1 に merge で流す (CLAUDE.md の Release lines 節)。`$LINE` が dev-2.1 のときは何もしない。Step 8 で main の lock を外した後に行う。
 
 手順は 1 つずつ別の Bash 呼び出しで行い、前の手順が成功したときだけ次へ進む:
