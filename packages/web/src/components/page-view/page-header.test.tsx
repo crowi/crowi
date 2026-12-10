@@ -139,7 +139,7 @@ describe('GrantChip', () => {
   it('keeps the public visibility signal absent from the page header', () => {
     renderHeader(<PageHeader page={makePage({ grant: PageGrantEnum.PUBLIC })} />);
 
-    expect(screen.queryByText('公開')).toBeNull();
+    expect(screen.queryByText('全員')).toBeNull();
   });
 });
 
