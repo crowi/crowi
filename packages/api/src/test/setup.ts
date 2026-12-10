@@ -24,6 +24,7 @@ import { faker } from '@faker-js/faker';
 import Crowi from 'src/crowi';
 import { buildHonoApp } from 'src/hono';
 import { dispatchToHonoApp } from 'src/hono/path-rewrite';
+import { clearVerifiedBindingsForTests } from 'src/service/page-access/verified-bindings-cache';
 
 import { bootCrowiWithRetry } from './db-connect-retry';
 import { seedLegacyActivationRow } from './legacy-activation-row';
@@ -300,6 +301,12 @@ beforeAll(async () => {
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   app = server;
 }, 90000);
+
+// A snapshot verified by an earlier test stays cached in the process, and the root policy survives between tests,
+// so a test that damages one would otherwise be answered from what was read before the damage.
+beforeEach(() => {
+  clearVerifiedBindingsForTests(crowi);
+});
 
 // Between tests, drain any in-flight fire-and-forget side effects (event
 // listeners + Mongoose post('save') hooks that start un-awaited DB/redis
