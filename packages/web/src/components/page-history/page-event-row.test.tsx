@@ -108,7 +108,7 @@ describe('PageEventRow detail', () => {
     renderEvent(eventRow({ kind: 'visibility_changed', payload: { fromGrant: 1, toGrant: 2 } }));
 
     const detail = within(screen.getByTestId('event-detail'));
-    const publicChip = detail.getByText('公開');
+    const publicChip = detail.getByText('全員');
     const restrictedChip = detail.getByText('リンクのみ');
 
     expect(publicChip).toHaveAttribute('data-page-grant', '1');

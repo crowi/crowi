@@ -32,7 +32,7 @@ A path ending with `/` (for example `/dev/`) is a special page called a
 
 - A portal page is displayed together with the list of pages under that
   path. Use it as a landing page at the top of a "directory".
-- A portal page's grant is always forced to **Public**. Because it exposes
+- A portal page's grant is always forced to **Everyone**. Because it exposes
   the list of child pages, it cannot be made restricted.
 
 When a portal path exists implicitly (it has child pages but **no
@@ -380,13 +380,13 @@ three options.
 
 | Grant | Internal value | Description |
 | ----- | -------------- | ----------- |
-| Public | `1` | All signed-in users can view and edit. The default. |
+| Everyone | `1` | Everyone who can sign in to the wiki can view and edit. The default. |
 | Anyone with the link | `2` | Restricted to people with the link. A signed-in user who opens the share URL (`/<page id>?access=<key>`) is registered as an editor of that page. |
 | Just me | `4` | Only the creator can access it. |
 
 Grants behave as follows.
 
-- For pages whose grant is not Public, a grant check runs for viewing,
+- For pages whose grant is not Everyone, a grant check runs for viewing,
   editing, commenting, and history access alike.
 - A signed-in user who opens the share URL of an **Anyone with the link**
   page becomes an editor of that page. From then on — including by opening
@@ -400,9 +400,9 @@ Grants behave as follows.
 - If a user without access rights directly specifies the page ID of a
   **Just me** page, the page is treated as "not found" to hide its very
   existence (a design that does not leak whether the user has permission).
-- A portal page (ending with `/`) is always Public.
+- A portal page (ending with `/`) is always Everyone.
 
-The grant can be changed while editing a page. Switching from Public to a
+The grant can be changed while editing a page. Switching from Everyone to a
 restricted grant registers the acting user as a granted user.
 
 ### The share URL (wikis using page permissions)
@@ -423,17 +423,17 @@ working.
 
 ### Visual grant signal
 
-Pages whose grant is not Public are tagged with two complementary
+Pages whose grant is not Everyone are tagged with two complementary
 visual cues, so the sharing posture is obvious at a glance:
 
 - A thin **accent strip** sits just below the screen header. **Anyone with
   the link** pages get a dark-purple tint; **Just me** pages get a dark
-  grey one. Public pages show no strip.
-- Next to the page title, a small **grant chip** displays the icon and
+  grey one. Pages set to Everyone show no strip.
+- Next to the table of contents button, on the row above the page title, a small **grant chip** displays the icon and
   label — 🔗 "Link only" for **Anyone with the link**, 🔒 "Just me" for
   **Just me**. The chip's border and text colour pick up the same accent.
 
-The strip and the chip always agree on tint. Public pages have no signal —
+The strip and the chip always agree on tint. Pages set to Everyone have no signal —
 being readable across the team is the default state.
 
 ## Related pages
