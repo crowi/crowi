@@ -5,6 +5,7 @@ import { app, crowi } from 'src/test/setup';
 import { authHeaders, createTestUser } from 'src/test/test-helpers';
 import { binding, captureQueries, collectionOf, insertBulkPolicies, resetNonRootPolicies } from 'src/test/authorization-fixtures';
 import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
+import { clearVerifiedBindingsForTests } from 'src/service/page-access/verified-bindings-cache';
 
 /**
  * Under model authority, a list-style read must not cost one snapshot read per policy the viewer reaches: every
@@ -69,7 +70,10 @@ describe('model authority read cost does not grow with the number of reachable p
   it('reads the snapshots of every reachable policy in a constant number of queries, and resolves the viewer once per request', async () => {
     const measure = async () => {
       const counts: Record<string, number> = {};
-      for (const [label, send] of requests) counts[label] = await snapshotReads(send);
+      for (const [label, send] of requests) {
+        clearVerifiedBindingsForTests(crowi);
+        counts[label] = await snapshotReads(send);
+      }
       return counts;
     };
     await insertBulkPolicies(3, [binding('role', everyone, 'read')]);
@@ -80,5 +84,13 @@ describe('model authority read cost does not grow with the number of reachable p
     expect(many).toEqual(few);
     // One resolution per request, each reading the manifests once and the grant rows once.
     expect(many).toEqual({ children: 2, 'list by path': 2, search: 2 });
+  });
+
+  it('reads no snapshot again once the process has verified it', async () => {
+    await insertBulkPolicies(3, [binding('role', everyone, 'read')]);
+    const [, children] = requests[0];
+
+    expect(await snapshotReads(children)).toBe(2);
+    expect(await snapshotReads(children)).toBe(0);
   });
 });
