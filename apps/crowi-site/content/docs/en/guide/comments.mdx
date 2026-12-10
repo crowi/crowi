@@ -12,9 +12,7 @@ or to hold reviews and discussions.
 There is a comment section below the page body. Enter text and submit, and
 the comment is added.
 
-- A comment can be posted by a user **with access rights** to the page. On a
-  page with a restricted grant, only users who pass the grant check can
-  comment.
+- Posting a comment requires **Comment** or higher on the page (see [Page permissions](./permissions)).
 - A comment is saved **tied to the latest revision** at the time of posting.
   Even if the page is updated later, the comment itself keeps pointing at the
   revision it referenced at that time.
@@ -35,7 +33,8 @@ earlier commenters and earlier editors ([Notifications](./notifications)).
 
 A comment you posted can be deleted.
 
-- Deleting a comment requires **access rights** to the target page.
+- Deleting your own comment requires **Comment** or higher on the target page.
+- In the Web interface you can delete only your own comments. A user with **Manage** on the page can delete another user's comment through the API.
 - When a comment is deleted, the corresponding activity is removed along with
   it.
 

@@ -1,6 +1,8 @@
 import { defineI18nUI } from 'fumadocs-ui/i18n';
 import type { BaseLayoutProps } from 'fumadocs-ui/layouts/shared';
 import { BookOpenIcon } from 'lucide-react';
+import { Logo } from '@/components/logo';
+import type { Dictionary } from './dictionaries';
 import { i18n, type Locale } from './i18n';
 
 /* I18n config for the Fumadocs `RootProvider` — locale display
@@ -32,11 +34,7 @@ export function baseOptions(locale: Locale): BaseLayoutProps {
   return {
     i18n: true,
     nav: {
-      title: (
-        <span className="font-semibold tracking-tight">
-          <span className="text-fd-primary">Crowi</span>
-        </span>
-      ),
+      title: <Logo className="h-6" />,
       url: `/${locale}/`,
     },
     githubUrl: 'https://github.com/crowi/crowi',
@@ -47,6 +45,21 @@ export function baseOptions(locale: Locale): BaseLayoutProps {
         url: `/${locale}/docs/`,
         icon: <BookOpenIcon />,
       },
+    ],
+  };
+}
+
+/* The LP header: section anchors and a start button. The docs layout keeps `baseOptions`. */
+export function homeOptions(locale: Locale, nav: Dictionary['nav']): BaseLayoutProps {
+  const section = (id: string) => ({ url: `/${locale}/#${id}`, active: 'none' as const });
+  return {
+    ...baseOptions(locale),
+    links: [
+      { type: 'main', text: nav.features, ...section('features') },
+      { type: 'main', text: nav.ai, ...section('ai') },
+      { type: 'main', text: nav.roadmap, ...section('roadmap') },
+      { type: 'main', text: nav.docs, url: `/${locale}/docs/` },
+      { type: 'button', text: nav.start, ...section('start') },
     ],
   };
 }

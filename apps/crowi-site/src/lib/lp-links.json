@@ -1,0 +1,21 @@
+{
+  "external": {
+    "github": "https://github.com/crowi/crowi",
+    "issues": "https://github.com/crowi/crowi/issues",
+    "releases": "https://github.com/crowi/crowi/releases",
+    "discord": "https://discord.gg/RyJ2zWPrPe",
+    "sponsors": "https://github.com/sponsors/sotarok",
+    "compose": "https://crowi.wiki/compose.yaml"
+  },
+  "docs": {
+    "quickstart": "guide/quickstart",
+    "guide": "guide/quickstart",
+    "mcp": "guide/mcp",
+    "cli": "guide/cli",
+    "permissions": "guide/permissions",
+    "install": "operations/install-docker",
+    "upgrade": "operations/upgrade",
+    "fromV1": "operations/upgrading-from-v1",
+    "pluginsDeveloping": "develop/plugins-developing"
+  }
+}

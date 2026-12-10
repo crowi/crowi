@@ -36,19 +36,10 @@ to carry over to v2.
 
 ## Current state of the migration path
 
-The data shape is compatible, but the **v1 → v2 migration path itself is
-still being worked on**.
+The data shape is compatible, so v2 can read a v1 MongoDB database. Use the migration framework (`crowi-admin migrate`) described below, together with the search-index and storage commands, to migrate.
 
-- Booting v2 directly against a v1 MongoDB is technically possible, but
-  there is no officially verified and documented migration procedure yet.
-- Some data needs conversion to match v2's new features (such as the
-  wikilink migration described below).
-- Migration procedures and tools will be developed incrementally toward
-  the stable release.
-
-For this reason, we strongly recommend that for now you **do not migrate
-production data**, and limit yourself to trying it out in a verification
-environment using a copy of your v1 data.
+- Some data needs conversion to match v2’s new features, such as the wikilink migration described below.
+- Always take a backup before migrating. Test the procedure in a verification environment using a copy of your v1 data: run `crowi-admin migrate plan` to review pending migrations and check the steps before applying them to production data.
 
 ## Re-entering credentials
 
@@ -493,6 +484,4 @@ Before actually trying a migration, complete the following.
   preflight-block boot guard), plus `rebuild search` / `rebuild storage copy`
   and `replace url` for bulk URL replacement after a domain change, are
   provided. Preview each one (`migrate plan` / `--dry-run`) before applying.
-- Migration procedures will be documented toward the stable release. See
-  the [release notes](https://github.com/crowi/crowi/releases) and Crowi's release announcements for the
-  latest status.
+- Details of each migration command and known caveats are also recorded in the [release notes](https://github.com/crowi/crowi/releases).
