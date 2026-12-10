@@ -1,5 +1,13 @@
 # @crowi/api
 
+## 2.0.0-rc.35
+
+### Patch Changes
+
+- 106909b: Page lists, the sidebar page tree, backlinks and search are fast again on wikis that use the page access model with many access policies: checking what a reader may see no longer reads each access policy one at a time, and a page list or a search checks the reader's access once per request instead of twice.
+- 6c7ef35: Page lists, the sidebar page tree, backlinks and search respond faster on wikis that use the page access model with many access policies: an access setting that has already been read and verified is reused instead of being read from the database on every request. Changes to a page's access still take effect on the next request.
+- @crowi/api-contract@2.0.0-rc.35
+
 ## 2.0.0-rc.34
 
 ### Patch Changes
