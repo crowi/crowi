@@ -156,7 +156,7 @@ services:
       memlock: { soft: -1, hard: -1 }
 
   api:
-    image: crowi/crowi:2.0.0.0   # full イメージ (全ドライバ同梱)
+    image: crowi/crowi:rc   # full イメージ (全ドライバ同梱)
     restart: unless-stopped
     depends_on: [mongodb, redis, elasticsearch]
     env_file: [.env]
@@ -170,7 +170,7 @@ services:
       - ./crowi.config.json:/app/crowi.config.json:ro
 
   web:
-    image: crowi/crowi-web:2.0.0.0
+    image: crowi/crowi-web:rc
     restart: unless-stopped
     depends_on: [api]
     environment:

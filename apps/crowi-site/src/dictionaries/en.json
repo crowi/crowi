@@ -12,7 +12,7 @@
   },
   "release": {
     "version": "2.0",
-    "announce": "Crowi 2.0 is here"
+    "announce": "The Crowi 2.0 release candidate is out"
   },
   "hero": {
     "title": ["Turn AI's work into", "your team's knowledge."],
@@ -164,7 +164,7 @@
     "title": "Roadmap",
     "lead": "Major features arrive in minor versions such as 2.1 and 2.2. Smaller improvements and fixes ship as they are ready.",
     "items": [
-      { "version": "2.0", "status": "released", "statusLabel": "Released", "title": "A complete rebuild", "body": "A new API and editor, collaborative editing, page-level permissions, MCP, and CLI." },
+      { "version": "2.0", "status": "released", "statusLabel": "Release candidate", "title": "A complete rebuild", "body": "A new API and editor, collaborative editing, page-level permissions, MCP, and CLI." },
       { "version": "2.1", "status": "next", "statusLabel": "Next release", "title": "Connect AI tools with OAuth", "body": "Connect through MCP by approving access in your browser, without pasting a token." },
       { "version": "2.2", "status": "planned", "statusLabel": "Planned", "title": "Discord sign-in and role sync", "body": "Sign in with Discord and have your server roles reflected in wiki permissions." },
       { "version": "2.3", "status": "planned", "statusLabel": "Planned", "title": "iOS app", "body": "Switch between multiple wikis to read and write from your iPhone or iPad." },

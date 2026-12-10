@@ -121,7 +121,7 @@ OIDC publish の前提は次の組合せです（CI 設定済み・参考情報�
    の operator-facing なまとめが立ちます。
 7. **Docker image（自動）。** Release run の完了で `docker.yml` が `workflow_run`
    で発火し、full / slim を multi-arch（amd64 + arm64）で build+push します。
-8. **stable を出したときの確認（手動）。** prerelease でない版を出したら、docs の版の固定（compose の Docker イメージのタグ、[セルフホスティング](../operations/self-hosting) の `package.json` の例、タグの形の説明）と `apps/crowi-site/public/compose.yaml` を、出した stable の版に上げます。`scripts/site-compose.test.mjs` が、`public/compose.yaml` と docs（ja / en）の compose の 3 か所が一致していることを見張ります。
+8. **stable を出したときの確認（手動）。** prerelease でない版を出したら、docs の版の固定（compose の Docker イメージのタグ、[セルフホスティング](../operations/self-hosting) の `package.json` の例、タグの形の説明）と `apps/crowi-site/public/compose.yaml` を、出した stable の版に上げます。RC の間は compose が移動タグ `rc` を指し、install の手順と LP に RC の表示があるので、最初の stable ではそれらも差し替えます。`scripts/site-compose.test.mjs` が、`public/compose.yaml` と docs（ja / en）の compose の 3 か所が一致していることを見張ります。
 
 <Callout type="warn">
   Release はタグを bot App のトークンで push するので、そのタグは**他の workflow の `on: push: tags` を起動します**。それでも `docker.yml` は製品版タグの push ではなく **`workflow_run`（Release の完了）** で発火します。Release run が upload した `dist-version` artifact の有無で「publish があった run か」を判定するためで、タグのトリガーを足すと 1 回のリリースで二重に build されます。publish が無かった（Version PR を作っただけの）run では image を build しません。

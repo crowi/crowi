@@ -28,6 +28,10 @@ further: **building a runner project from scratch**.
   "How plugins are resolved" in [Configuration](./configuration).
 </Callout>
 
+<Callout type="error">
+  **This procedure does not work yet.** `@crowi/api` depends on `@crowi/collab`, which is not published to npm, so `npm install` fails. Until it is published, use the [official images](./install-docker).
+</Callout>
+
 ## The big picture
 
 `web` and `api` are separate containers, both listening on container port `3000`. The browser only ever
@@ -56,17 +60,17 @@ PlantUML/KaTeX renderers.
     "start": "crowi-api"
   },
   "dependencies": {
-    "@crowi/api": "2.0.0",
-    "@crowi/plugin-storage-aws-s3": "0.1.0",
-    "@crowi/plugin-search-elasticsearch": "0.1.0",
-    "@crowi/plugin-renderer-plantuml": "0.1.0",
-    "@crowi/plugin-renderer-katex": "1.0.0"
+    "@crowi/api": "2.0.0-rc.34",
+    "@crowi/plugin-storage-aws-s3": "0.1.0-alpha.5",
+    "@crowi/plugin-search-elasticsearch": "0.1.0-rc.9",
+    "@crowi/plugin-renderer-plantuml": "0.1.0-rc.6",
+    "@crowi/plugin-renderer-katex": "1.0.0-alpha.5"
   }
 }
 ```
 
 <Callout type="warn">
-  `@crowi/api` and each plugin have independent version numbers. Check each with `npm view <package-name> version` and pin it explicitly. To see which versions an official image bundles, read its `org.crowi.bundle` label with `docker buildx imagetools inspect`.
+  `@crowi/api` and each plugin have independent version numbers. Crowi 2.0 is currently a release candidate, and the example above is the set bundled in the official `2.0.0-rc.0` image. To find newer versions, look at `rc` in `npm view <package-name> dist-tags` (use `latest` for a package with no `rc` tag). To see which versions an official image bundles, read its `org.crowi.bundle` label with `docker buildx imagetools inspect`.
 </Callout>
 
 The implicit default plugins (`@crowi/plugin-storage-local` /

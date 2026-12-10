@@ -8,6 +8,10 @@ import { Steps, Step } from 'fumadocs-ui/components/steps';
 
 This page runs Crowi from the published Docker images. Nothing is built locally: all you write is a compose file, an `.env`, and the configuration for the reverse proxy in front.
 
+<Callout type="warn">
+  Crowi 2.0 is currently a release candidate (RC). Back up your data before you update.
+</Callout>
+
 ## The official images
 
 | Image | Contents |
@@ -16,7 +20,7 @@ This page runs Crowi from the published Docker images. Nothing is built locally:
 | `crowi/crowi:<version>-slim` | The api with only three drivers — local storage, MongoDB search and SMTP. Runs on MongoDB alone |
 | `crowi/crowi-web` | The web app: a render-only Next.js server |
 
-Images have fixed version tags for each release and moving `latest` / `latest-slim` tags that point to the latest stable release. Version tags contain four numbers (`<api version>.<counter>`), for example `2.0.0.0`, or `2.0.0.0-slim` for slim. **Pin a version in production.** Use `latest` when trying Crowi out.
+Images have a fixed version tag for each release (for example `2.0.0-rc.0`, or `2.0.0-rc.0-slim` for the slim image) and moving `rc` / `rc-slim` tags that point to the latest release candidate. The compose file below uses `rc`. **In production, replace `rc` with a version tag to pin the version.** See [GitHub releases](https://github.com/crowi/crowi/releases) for the published versions.
 
 The `unstable` tag is for trying main ahead of a release. It is rebuilt for every main commit that passes the tests, and each commit also keeps its own `unstable-<first 7 characters of the commit>` tag. It is not a release, so it runs database migrations that no release has shipped yet: a database that has run `unstable` cannot go back to an older release. It is built for linux/amd64 only.
 
@@ -47,7 +51,7 @@ services:
     restart: unless-stopped
 
   api:
-    image: crowi/crowi:2.0.0.0
+    image: crowi/crowi:rc
     restart: unless-stopped
     depends_on: [mongodb, redis]
     env_file: [.env]
@@ -59,7 +63,7 @@ services:
       CLIENT_URL: https://wiki.example.com   # replace with this wiki's public URL (used for CORS and mail links)
 
   web:
-    image: crowi/crowi-web:2.0.0.0
+    image: crowi/crowi-web:rc
     restart: unless-stopped
     depends_on: [api]
     environment:

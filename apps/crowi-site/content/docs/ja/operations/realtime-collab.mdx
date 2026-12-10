@@ -24,7 +24,7 @@ import { Callout } from 'fumadocs-ui/components/callout';
 ```yaml
 services:
   api:
-    image: crowi/crowi:2.0.0.0
+    image: crowi/crowi:rc
     environment:
       MONGO_URI: mongodb://mongodb:27017/crowi
       SECRET_TOKEN: ${SECRET_TOKEN}
@@ -32,7 +32,7 @@ services:
       REDIS_URL: redis://redis:6379   # 単一レプリカでは任意
       CLIENT_URL: https://wiki.example.com   # Redis のキーの名前空間に使う
   web:
-    image: crowi/crowi-web:2.0.0.0
+    image: crowi/crowi-web:rc
   mongodb:
     image: mongo:8
 ```
@@ -55,7 +55,7 @@ services:
 ```yaml
 services:
   api:
-    image: crowi/crowi:2.0.0.0
+    image: crowi/crowi:rc
     deploy:
       replicas: 2
     environment:

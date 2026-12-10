@@ -8,6 +8,10 @@ import { Steps, Step } from 'fumadocs-ui/components/steps';
 
 公開されている Docker イメージだけで Crowi を立ち上げる手順です。イメージをビルドする必要はなく、用意するのは compose ファイルと `.env`、そして前段のリバースプロキシ設定だけです。
 
+<Callout type="warn">
+  Crowi 2.0 は今、リリース候補 (RC) の段階です。更新する前に、データのバックアップを取ってください。
+</Callout>
+
 ## 公式イメージ
 
 | イメージ | 中身 |
@@ -16,7 +20,7 @@ import { Steps, Step } from 'fumadocs-ui/components/steps';
 | `crowi/crowi:<version>-slim` | api。ローカルストレージ + MongoDB 検索 + SMTP の 3 ドライバだけ。MongoDB だけで動きます |
 | `crowi/crowi-web` | web。描画専任の Next.js サーバ |
 
-タグにはリリースごとに固定のバージョンタグと、最新の安定版を指して動く `latest` / `latest-slim` があります。バージョンタグは 4 つの数字 (`<api の版>.<通し番号>`) で、たとえば `2.0.0.0`、slim は `2.0.0.0-slim` です。**本番では必ずバージョンを固定してください。** `latest` は試すときに使うタグです。
+タグにはリリースごとに固定のバージョンタグ (たとえば `2.0.0-rc.0`、slim は `2.0.0-rc.0-slim`) と、最新の RC を指して動く `rc` / `rc-slim` があります。下の compose は `rc` を使います。**本番で使うなら、`rc` をバージョンタグに置き換えて版を固定してください。** 出ている版は [GitHub のリリース](https://github.com/crowi/crowi/releases) で確かめられます。
 
 リリース前の main を試すための `unstable` タグもあります。テストを通った main の commit ごとに作り直し、commit ごとの `unstable-<commit の先頭 7 文字>` も残ります。リリースではないので、まだリリースしていないデータベースの移行も実行されます。一度 `unstable` で動かしたデータベースは、それより古いリリースに戻せません。linux/amd64 だけで作っています。
 
@@ -47,7 +51,7 @@ services:
     restart: unless-stopped
 
   api:
-    image: crowi/crowi:2.0.0.0
+    image: crowi/crowi:rc
     restart: unless-stopped
     depends_on: [mongodb, redis]
     env_file: [.env]
@@ -59,7 +63,7 @@ services:
       CLIENT_URL: https://wiki.example.com   # replace with this wiki's public URL (used for CORS and mail links)
 
   web:
-    image: crowi/crowi-web:2.0.0.0
+    image: crowi/crowi-web:rc
     restart: unless-stopped
     depends_on: [api]
     environment:

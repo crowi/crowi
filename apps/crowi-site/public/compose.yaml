@@ -10,7 +10,7 @@ services:
     restart: unless-stopped
 
   api:
-    image: crowi/crowi:2.0.0.0
+    image: crowi/crowi:rc
     restart: unless-stopped
     depends_on: [mongodb, redis]
     env_file: [.env]
@@ -22,7 +22,7 @@ services:
       CLIENT_URL: https://wiki.example.com   # replace with this wiki's public URL (used for CORS and mail links)
 
   web:
-    image: crowi/crowi-web:2.0.0.0
+    image: crowi/crowi-web:rc
     restart: unless-stopped
     depends_on: [api]
     environment:
