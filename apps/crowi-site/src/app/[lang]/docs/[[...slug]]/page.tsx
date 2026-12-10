@@ -2,7 +2,8 @@ import type { ComponentProps } from 'react';
 import defaultMdxComponents from 'fumadocs-ui/mdx';
 import { DocsBody, DocsDescription, DocsPage, DocsTitle } from 'fumadocs-ui/page';
 import { notFound } from 'next/navigation';
-import { isLocale } from '@/lib/i18n';
+import { isLocale, locales } from '@/lib/i18n';
+import { socialMetadata } from '@/lib/social-metadata';
 import { source } from '@/lib/source';
 
 export default async function Page({ params }: { params: Promise<{ lang: string; slug?: string[] }> }) {
@@ -58,8 +59,16 @@ export async function generateMetadata({ params }: { params: Promise<{ lang: str
   if (!isLocale(lang)) return {};
   const page = source.getPage(slug, lang);
   if (!page) return {};
+  const paths = Object.fromEntries(
+    locales.flatMap((locale) => {
+      const localized = source.getPage(slug, locale);
+      return localized ? [[locale, localized.url]] : [];
+    }),
+  );
   return {
     title: page.data.title,
     description: page.data.description,
+    // The page title gets the site-wide "| Crowi" suffix; the card title carries it too.
+    ...socialMetadata({ lang, title: `${page.data.title} | Crowi`, description: page.data.description, paths, type: 'article' }),
   };
 }

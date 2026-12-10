@@ -14,15 +14,21 @@ import { SharedPageMap } from '@/components/lp/shared-page-map';
 import { Trust } from '@/components/lp/trust';
 import { UseCases } from '@/components/lp/use-cases';
 import { getDictionary } from '@/lib/dictionaries';
-import { isLocale } from '@/lib/i18n';
+import { isLocale, locales } from '@/lib/i18n';
 import { getRecentReleases } from '@/lib/releases';
+import { socialMetadata } from '@/lib/social-metadata';
 
 export async function generateMetadata({ params }: { params: Promise<{ lang: string }> }): Promise<Metadata> {
   const { lang } = await params;
   if (!isLocale(lang)) notFound();
   const { meta, release } = await getDictionary(lang);
   // `absolute`: the title already names Crowi, so the site-wide "| Crowi" suffix is not appended.
-  return { title: { absolute: `Crowi ${release.version} — ${meta.title}` }, description: meta.description };
+  const title = `Crowi ${release.version} — ${meta.title}`;
+  return {
+    title: { absolute: title },
+    description: meta.description,
+    ...socialMetadata({ lang, title, description: meta.description, paths: Object.fromEntries(locales.map((locale) => [locale, `/${locale}`])) }),
+  };
 }
 
 export default async function MarketingHome({ params }: { params: Promise<{ lang: string }> }) {
