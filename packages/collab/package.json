@@ -2,13 +2,21 @@
   "name": "@crowi/collab",
   "version": "0.1.0-rc.9",
   "description": "Hocuspocus hooks + save flow library for Crowi 2.0 realtime collaborative editing (RFC-0003). Embedded in the @crowi/api process via attachCollabServer — no longer ships a standalone CLI.",
-  "private": true,
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/crowi/crowi.git",
+    "directory": "packages/collab"
+  },
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "files": [
     "dist",
     "README.md"
   ],
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "dev": "tsup --watch --no-clean",
     "build": "tsup",

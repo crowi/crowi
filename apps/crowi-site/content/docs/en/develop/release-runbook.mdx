@@ -49,13 +49,14 @@ for d in packages/*/package.json apps/*/package.json; do
 done | sort
 ```
 
-As of 2026-08 that is 22 packages:
+As of 2026-12 that is 23 packages:
 
 ```
 @crowi/admin-cli
 @crowi/api
 @crowi/api-contract
 @crowi/cli
+@crowi/collab
 @crowi/plugin-api
 @crowi/plugin-aws
 @crowi/plugin-google
@@ -76,7 +77,7 @@ As of 2026-08 that is 22 packages:
 @crowi/runner
 ```
 
-**When you add a new published package, publish that one package by hand once.** npm only lets you configure a Trusted Publisher on a package that **already exists on the registry**, so a name that has never been published cannot be registered. The order is: run `npm publish` once locally → register the Trusted Publisher for it on npmjs.com → every release after that goes through CI's OIDC publish. Release before registering and that package's publish is the one step that fails to authenticate.
+**When you add a new published package, publish that one package by hand once.** npm only lets you configure a Trusted Publisher on a package that **already exists on the registry**, so a name that has never been published cannot be registered. The order is: run `pnpm pack` in the package directory and publish the tarball once locally with `npm publish <tarball> --access public` (a plain `npm publish` would ship the `workspace:^` dependencies unresolved) → register the Trusted Publisher for it on npmjs.com → every release after that goes through CI's OIDC publish. Release before registering and that package's publish is the one step that fails to authenticate.
 
 ### 2. GitHub: the bot App that opens the Version PR
 
@@ -138,7 +139,7 @@ reference).
   In pre mode changesets picks the dist tag per package: a package whose every published
   version is a prerelease carrying the pre tag (`alpha`) goes to `latest`; one with even a
   single version outside that counts as having had a regular release and goes to the pre tag
-  instead. Twenty-one of the twenty-two are the former. `@crowi/plugin-slack` is not, because a
+  instead. Twenty-two of the twenty-three are the former. `@crowi/plugin-slack` is not, because a
   `0.1.0-dev` was published by hand before its alphas — so **its `latest` stays frozen at its
   first published version**, and `npm i @crowi/plugin-slack` installs months-old code.
 
