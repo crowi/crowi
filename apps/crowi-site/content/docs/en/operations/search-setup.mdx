@@ -139,3 +139,10 @@ general, see [Admin panel](./admin).
 - **Stale or missing search results**: Incremental indexing on page
   updates is reflected, but taking in older data or mapping changes
   requires a full rebuild with `crowi-admin rebuild search`.
+- **Searches take a long time to return**: On a wiki with many long pages,
+  the index may be an older one that does not store text positions
+  (offsets) for page bodies. Without them, every search re-analyzes the
+  bodies to build the result excerpts. Rebuild with `crowi-admin rebuild
+  search` to make searches faster. The rebuilt index is larger than before
+  because it stores the offsets, and the old and new indices exist side by
+  side during the rebuild, so make sure there is enough free disk space.
