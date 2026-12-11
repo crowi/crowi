@@ -8,9 +8,11 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { ErrorAlert } from '@/components/ui/error-alert';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { AuthProviderToolsSection } from '@/components/admin/auth-provider-tools';
+import { AuthTestSignInPanel } from '@/components/admin/auth-test-sign-in-panel';
 import { ClearPluginRenderCacheButton } from '@/components/admin/plugin-clear-cache-button';
 import { PluginConfigForm } from '@/components/admin/plugin-config-form';
 import { PluginDepsBanner } from '@/components/admin/plugin-deps-banner';
+import { useAdminAuthProviders } from '@/lib/use-admin-auth-providers';
 import { useAdminPluginConfig, useAdminPluginConfigs, useAdminPlugins } from '@/lib/use-admin-plugins';
 import { m } from '@paraglide/messages.js';
 
@@ -63,8 +65,32 @@ function PluginEditContent() {
             </CardContent>
           </Card>
           <AuthProviderToolsSection pluginName={data.name} />
+          <AuthTestSignInPanels pluginName={data.name} />
         </>
       )}
     </div>
+  );
+}
+
+/** One test sign-in panel per provider of the plugin. The provider's callback comes back here with the result's code. */
+function AuthTestSignInPanels({ pluginName }: { pluginName: string }) {
+  const params = useSearchParams();
+  const { data } = useAdminAuthProviders();
+  return (
+    <>
+      {data?.items
+        .filter((provider) => provider.plugin === pluginName)
+        .map((provider) => {
+          const returned = params.get('provider') === provider.name;
+          return (
+            <AuthTestSignInPanel
+              key={provider.name}
+              provider={provider}
+              code={returned ? params.get('auth_test') : null}
+              error={returned ? params.get('auth_test_error') : null}
+            />
+          );
+        })}
+    </>
   );
 }
