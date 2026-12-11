@@ -98,7 +98,7 @@ export const createCors = (crowi: Crowi): MiddlewareHandler => {
   return cors({
     origin: (origin) => resolveOrigin(origin),
     credentials: true,
-    allowMethods: ['GET', 'POST', 'PUT', 'DELETE', 'OPTIONS'],
+    allowMethods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
     // `X-Crowi-Ast-Version` (RFC-0023 §9): today only the iOS native
     // app (not CORS-constrained) sends it, but allow-listing it now
     // keeps future browser-based debug/admin callers from silently
