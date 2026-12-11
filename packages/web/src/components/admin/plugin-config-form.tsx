@@ -97,10 +97,10 @@ export function PluginConfigForm({ config }: PluginConfigFormProps) {
     setSavedVerification(response.verificationResults ?? []);
     // Clear local "cleared / dirty" markers, and adopt the result as the
     // new dirty baseline — see `baseline`'s own doc for why this doesn't
-    // wait on `config` to refetch. Every field the request could have
-    // changed either round-trips through `state` unchanged (non-secret) or
-    // is normalized by `applySaved` (secret) to exactly what the request
-    // just sent, so the SAME object is correct as both.
+    // wait on `config` to refetch. The SAME object is correct as both:
+    // `applySaved` resets secrets to what the request just persisted, and
+    // every other field compares in `isDirty` as the value that was sent
+    // (string-array state stays raw text, but is normalized before comparing).
     const next = applySaved(state, config.fields);
     setState(next);
     setBaseline(next);
@@ -306,7 +306,7 @@ function FieldRow({ field, pluginName, state, setState, issue, disabled }: Field
   }
 
   if (field.kind === 'string-array') {
-    const arr = (state.values[field.name] as string[] | undefined) ?? [];
+    const text = (state.values[field.name] as string | undefined) ?? '';
     return (
       <div className="space-y-1.5">
         <Label htmlFor={`field-${field.name}`}>
@@ -315,19 +315,8 @@ function FieldRow({ field, pluginName, state, setState, issue, disabled }: Field
         </Label>
         <Textarea
           id={`field-${field.name}`}
-          value={arr.join('\n')}
-          onChange={(e) =>
-            setState((prev) =>
-              setValue(
-                prev,
-                field.name,
-                e.target.value
-                  .split('\n')
-                  .map((s) => s.trim())
-                  .filter((s) => s.length > 0),
-              ),
-            )
-          }
+          value={text}
+          onChange={(e) => setState((prev) => setValue(prev, field.name, e.target.value))}
           rows={4}
           disabled={disabled}
         />
@@ -605,6 +594,11 @@ function deriveInitialState(config: PluginConfigResponse): FieldState {
         clearRequested: false,
       };
       values[field.name] = secret;
+    } else if (field.kind === 'string-array') {
+      // The raw textarea text, not the array: normalizing on every keystroke
+      // would drop the empty line Enter just created.
+      const stored = (config.values[field.name] ?? field.defaultValue ?? defaultEmptyFor(field)) as string[];
+      values[field.name] = stored.join('\n');
     } else {
       values[field.name] = config.values[field.name] ?? field.defaultValue ?? defaultEmptyFor(field);
     }
@@ -627,6 +621,13 @@ function defaultEmptyFor(field: PluginField): unknown {
   }
 }
 
+function normalizeStringArrayText(text: string): string[] {
+  return text
+    .split('\n')
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+}
+
 function updateField(state: FieldState, name: string, fn: (cur: unknown) => unknown): FieldState {
   return { values: { ...state.values, [name]: fn(state.values[name]) } };
 }
@@ -646,6 +647,8 @@ function buildRequest(state: FieldState, fields: PluginField[]): UpdatePluginCon
         values[field.name] = meta.draft;
       }
       // otherwise leave it out of the body so the backend keeps the existing value
+    } else if (field.kind === 'string-array') {
+      values[field.name] = normalizeStringArrayText(state.values[field.name] as string);
     } else {
       values[field.name] = state.values[field.name];
     }
@@ -670,6 +673,10 @@ function isDirty(state: FieldState, initial: FieldState, fields: PluginField[]):
     if (field.kind === 'secret') {
       const cur = state.values[field.name] as SecretFieldState;
       if (cur.dirty || cur.clearRequested) return true;
+    } else if (field.kind === 'string-array') {
+      const cur = normalizeStringArrayText(state.values[field.name] as string);
+      const init = normalizeStringArrayText(initial.values[field.name] as string);
+      if (!shallowEqual(cur, init)) return true;
     } else {
       const cur = state.values[field.name];
       const init = initial.values[field.name];
