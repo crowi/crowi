@@ -7,6 +7,8 @@ Crowi takes authentication providers as plugins. Enabling `@crowi/plugin-google`
 
 Google is not special-cased. Everything protocol-shaped — OIDC discovery, state / PKCE / nonce, the token exchange, ID token verification — lives in Crowi itself, and the plugin supplies only three Google-specific things: where to discover, which scopes to ask for, and what to call the button. A plugin for any other OIDC provider works the same way.
 
+Letting the members of a Discord server sign in is covered in [Signing in with Discord](./discord).
+
 ## Required environment variables
 
 The redirect URI for external sign-in is built from a **configured public URL, never from the request's `Host` header**. So Crowi needs to know the public origin of the web app — from `AUTH_PUBLIC_WEB_URL`, or from `CLIENT_URL`, which it falls back to — plus `AUTH_PUBLIC_API_URL` when the API answers on a different origin. Their rows are in [Environment variables](../reference/env).
