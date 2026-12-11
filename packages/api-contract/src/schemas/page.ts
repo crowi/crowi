@@ -807,6 +807,24 @@ export const PageRevisionErrorSchema = z.object({
   }),
 });
 
+// The write overlaps edits someone has typed into the page and not saved: nothing was changed. Read the page and
+// retry.
+export const PageLiveEditConflictErrorSchema = z.object({
+  error: z.object({
+    code: z.literal('PAGE_LIVE_EDIT_CONFLICT'),
+    message: z.string(),
+  }),
+});
+
+// The write reached the document being edited, but no revision was saved. Sending the same request again saves it
+// without applying it twice.
+export const PageLiveWriteNotSavedErrorSchema = z.object({
+  error: z.object({
+    code: z.literal('PAGE_LIVE_WRITE_NOT_SAVED'),
+    message: z.string(),
+  }),
+});
+
 // RFC-0020 — the closed set of reasons `ingestHtmlArtifact` (packages/api's
 // artifact/ingest.ts) can reject a write with, plus the discriminator /
 // delivery-configuration reasons the write-path and delivery-policy leaves
@@ -948,6 +966,8 @@ export type PageContentTypeUnsupportedError = z.infer<typeof PageContentTypeUnsu
 export type PageWriteRefusalDetails = Readonly<z.infer<typeof PageWriteRefusalDetailsSchema>>;
 export type PageWriteNotGrantedError = z.infer<typeof PageWriteNotGrantedErrorSchema>;
 export type PageRevisionError = z.infer<typeof PageRevisionErrorSchema>;
+export type PageLiveEditConflictError = z.infer<typeof PageLiveEditConflictErrorSchema>;
+export type PageLiveWriteNotSavedError = z.infer<typeof PageLiveWriteNotSavedErrorSchema>;
 export type IdempotencyKeyRequiredError = z.infer<typeof IdempotencyKeyRequiredErrorSchema>;
 export type IdempotencyKeyConflictError = z.infer<typeof IdempotencyKeyConflictErrorSchema>;
 export type PageTransitionInProgressError = z.infer<typeof PageTransitionInProgressErrorSchema>;

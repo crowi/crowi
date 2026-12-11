@@ -24849,26 +24849,46 @@ paths:
                 required:
                   - error
         '409':
-          description: Stale revision_id (someone else updated the page)
+          description: >-
+            PAGE_REVISION_ERROR (stale revision_id: someone else updated the
+            page) / PAGE_LIVE_EDIT_CONFLICT (the change overlaps unsaved edits
+            of someone editing the page; nothing was changed)
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: object
+                anyOf:
+                  - type: object
                     properties:
-                      code:
-                        type: string
-                        enum:
-                          - PAGE_REVISION_ERROR
-                      message:
-                        type: string
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - PAGE_REVISION_ERROR
+                          message:
+                            type: string
+                        required:
+                          - code
+                          - message
                     required:
-                      - code
-                      - message
-                required:
-                  - error
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - PAGE_LIVE_EDIT_CONFLICT
+                          message:
+                            type: string
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
         '413':
           description: >-
             The HTML artifact exceeds the configured size/complexity limit
@@ -25023,6 +25043,29 @@ paths:
                         type: string
                         enum:
                           - Internal server error
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '503':
+          description: >-
+            PAGE_LIVE_WRITE_NOT_SAVED: applied to the document being edited, but
+            no revision was saved. Send the same request again.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - PAGE_LIVE_WRITE_NOT_SAVED
+                      message:
+                        type: string
                     required:
                       - code
                       - message

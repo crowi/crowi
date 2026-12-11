@@ -7419,7 +7419,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Stale revision_id (someone else updated the page) */
+                /** @description PAGE_REVISION_ERROR (stale revision_id: someone else updated the page) / PAGE_LIVE_EDIT_CONFLICT (the change overlaps unsaved edits of someone editing the page; nothing was changed) */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -7429,6 +7429,12 @@ export interface paths {
                             error: {
                                 /** @enum {string} */
                                 code: "PAGE_REVISION_ERROR";
+                                message: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "PAGE_LIVE_EDIT_CONFLICT";
                                 message: string;
                             };
                         };
@@ -7488,6 +7494,21 @@ export interface paths {
                                 code: "INTERNAL_ERROR";
                                 /** @enum {string} */
                                 message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+                /** @description PAGE_LIVE_WRITE_NOT_SAVED: applied to the document being edited, but no revision was saved. Send the same request again. */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "PAGE_LIVE_WRITE_NOT_SAVED";
+                                message: string;
                             };
                         };
                     };

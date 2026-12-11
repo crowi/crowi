@@ -116,8 +116,14 @@ import {
   toMovePreview,
 } from 'src/service/page-access/move-preview';
 import { runLegacyVisibilityOperation } from 'src/service/page-access/mutation-operations';
-import { findReachableRevision, populateCanonicalRevisions } from 'src/service/page-access/revision-reachability';
-import { readRequestAuthority } from 'src/service/page-authorization-evaluator';
+import { guarded } from 'src/models/authorization-model-support';
+import {
+  findReachableRevision,
+  populateCanonicalRevisions,
+  requireRevisionReaderSnapshot,
+  revisionReachabilityClause,
+} from 'src/service/page-access/revision-reachability';
+import { type PageVersionEvidence, readRequestAuthority } from 'src/service/page-authorization-evaluator';
 import {
   authorizePageRead,
   createCallerAccessNullReporter,
@@ -201,6 +207,65 @@ const PAGE_GRANT_RETRY_MESSAGE = 'The page visibility could not be changed right
 const pageRevisionConflictBody = () => ({
   error: { code: 'PAGE_REVISION_ERROR' as const, message: 'Revision error.' },
 });
+
+const pageLiveEditConflictBody = () => ({
+  error: {
+    code: 'PAGE_LIVE_EDIT_CONFLICT' as const,
+    message: 'The change overlaps edits that someone editing this page has not saved, so nothing was written. Read the page again and retry.',
+  },
+});
+
+const pageLiveWriteNotSavedBody = () => ({
+  error: {
+    code: 'PAGE_LIVE_WRITE_NOT_SAVED' as const,
+    message:
+      'The change was applied to the document being edited, but no revision was saved. Send the same request again; if it answers 409, read the page first.',
+  },
+});
+
+/** The base Revision's body and what its live write sent, under the base's reachability; null when it has none. */
+async function loadLiveWriteBase(crowi: Crowi, evidence: Readonly<PageVersionEvidence>) {
+  if (evidence.revision === null) return null;
+  requireRevisionReaderSnapshot(crowi);
+  const Revision = crowi.model('Revision');
+  const row = (await guarded('revision', () =>
+    Revision.collection.findOne(
+      { $and: [{ _id: evidence.revision, page: evidence.pageId }, revisionReachabilityClause(evidence)] },
+      { projection: { body: 1, liveWriteBase: 1, savedBy: 1, editVia: 1 }, readPreference: 'primary' },
+    ),
+  )) as { body?: unknown; liveWriteBase?: unknown; savedBy?: unknown; editVia?: unknown } | null;
+  if (!row || typeof row.body !== 'string' || typeof row.liveWriteBase !== 'string') return null;
+  return { body: row.body, liveWriteBase: row.liveWriteBase, savedBy: String(row.savedBy), editVia: row.editVia };
+}
+
+/**
+ * The body an ordinary write stores over a Revision made by a live write (RFC-0003 Supplement G3). That Revision also
+ * holds what others had typed, which its own writer may never have read: the writer's next body is merged against what
+ * it sent then. `null` when the write would wipe that input out. Anyone else read the saved body, so theirs is stored
+ * as sent. When the stored body differs from the one sent, what was sent comes back as `liveWriteBase`, so the write
+ * after this one is protected the same way.
+ */
+async function mergeOverLiveWrite(
+  crowi: Crowi,
+  evidence: Readonly<PageVersionEvidence>,
+  write: Readonly<{ body: string; userId: string; editVia: string }>,
+): Promise<Readonly<{ body: string; liveWriteBase?: string }> | null> {
+  const asSent = { body: write.body };
+  if (write.body === '') return asSent;
+  const saved = await loadLiveWriteBase(crowi, evidence);
+  if (!saved || saved.savedBy !== write.userId || saved.editVia !== write.editVia) return asSent;
+  // Loaded lazily: the package entry also loads the collab engine (see `collab/attach.ts`).
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { dropsAbsorbedInput, mergeThreeWay, normalizeBodyNewlines } = require('@crowi/collab') as typeof import('@crowi/collab');
+  const liveWriteBase = normalizeBodyNewlines(saved.liveWriteBase);
+  const body = normalizeBodyNewlines(saved.body);
+  const theirs = normalizeBodyNewlines(write.body);
+  const merged = await mergeThreeWay({ base: liveWriteBase, ours: body, theirs });
+  if (merged.kind === 'clean') return { body: merged.merged, liveWriteBase: merged.merged === theirs ? undefined : theirs };
+  if (merged.kind === 'too-complex') return null;
+  // The writer may have read the saved body and edited those lines: then its body stands, unless it wipes them out.
+  return dropsAbsorbedInput({ liveWriteBase, body, theirs }) ? null : asSent;
+}
 
 // §6 — shared 400 body for the `/x` ↔ `/x/` twin-creation guard, used by both
 // the create and rename paths so the message stays identical.
@@ -1242,15 +1307,25 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
             async (attempt) => {
               let acceptedBody = body;
               let artifactPreWrite: ArtifactPreWriteAccepted | undefined;
+              let liveWriteBase: string | undefined;
+              const editVia = c.get('authContext').kind;
               if (attempt.contentType === 'artifact') {
                 const preWrite = await runArtifactPreWrite(crowi, body, 'author', { pageId: page_id });
                 if (!preWrite.ok) return { kind: 'artifact-rejected' as const, preWrite };
                 acceptedBody = preWrite.body;
                 artifactPreWrite = preWrite;
+              } else {
+                const userId = user._id.toHexString();
+                const live = await crowi.collabAttachment?.writeLive({ pageId: page_id, userId, body, expectedRevisionId: revision_id ?? null, editVia });
+                if (live && live.kind !== 'not-live') return { kind: 'live' as const, result: live };
+                const merged = await mergeOverLiveWrite(crowi, attempt.evidence, { body, userId, editVia });
+                if (merged === null) return { kind: 'merge-conflict' as const };
+                ({ body: acceptedBody, liveWriteBase } = merged);
               }
               const updated = await Page.updatePage(attempt.contextFor(attempt.contentType), acceptedBody, user, {
-                editVia: c.get('authContext').kind,
+                editVia,
                 artifactPreWrite,
+                liveWriteBase,
               });
               return { kind: 'updated' as const, page: updated };
             },
@@ -1271,12 +1346,32 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
             case 'write-conflict':
               return c.json(pageBadRequestBody('PAGE_UPDATE_FAILED', PAGE_WRITE_RETRY_MESSAGE), 400);
           }
-          if (outcome.value.kind === 'artifact-rejected') {
-            const preWrite = outcome.value.preWrite;
+          const { value } = outcome;
+          if (value.kind === 'artifact-rejected') {
+            const { preWrite } = value;
             return preWrite.httpStatus === 500 ? c.json(INTERNAL_ERROR_BODY, 500) : c.json(preWrite.body, preWrite.httpStatus);
           }
+          if (value.kind === 'merge-conflict') return c.json(pageLiveEditConflictBody(), 409);
+          let written: PageDocument;
+          if (value.kind === 'live') {
+            const { result } = value;
+            switch (result.kind) {
+              case 'stale':
+              case 'save-conflict':
+                return c.json(pageRevisionConflictBody(), 409);
+              case 'conflict':
+                return c.json(pageLiveEditConflictBody(), 409);
+              case 'applied-unsaved':
+                return c.json(pageLiveWriteNotSavedBody(), 503);
+            }
+            const saved = result.page ?? ((await Page.findPageByIdForReentry(page_id, user)) as PageDocument | null);
+            if (!saved) return c.json(PAGE_NOT_FOUND_BODY, 404);
+            written = saved;
+          } else {
+            written = value.page;
+          }
           // W-1c: the committed snapshot of this attempt; only relation counts from other collections are added.
-          return c.json({ page: pageToResponse(await enrichOne(crowi, outcome.value.page, user)) }, 200);
+          return c.json({ page: pageToResponse(await enrichOne(crowi, written, user)) }, 200);
         } catch (err) {
           const classified = classifyArtifactModelError(err, 'updating page');
           if (classified) {
