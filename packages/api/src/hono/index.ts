@@ -33,6 +33,7 @@ import { registerAdminAppRoutes } from './handlers/admin/app';
 import { registerAdminAiIntegrationsRoutes } from './handlers/admin/ai-integrations';
 import { registerAdminArtifactRoutes } from './handlers/admin/artifact';
 import { registerAdminAuthRoutes } from './handlers/admin/auth';
+import { registerAdminAuthProvidersRoutes } from './handlers/admin/auth-providers';
 import { registerAdminMailRoutes } from './handlers/admin/mail';
 import { registerPageDeletionRoutes } from './handlers/admin/page-deletion';
 import { registerAdminPluginsRoutes } from './handlers/admin/plugins';
@@ -339,7 +340,8 @@ export const buildHonoApp = (crowi: Crowi) => {
   // so the broad apply pattern is safe.
   const withAdminApp = registerAdminAppRoutes(withPageDeletion, crowi);
   const withAdminAuth = registerAdminAuthRoutes(withAdminApp, crowi);
-  const withAdminSecurity = registerAdminSecurityRoutes(withAdminAuth, crowi);
+  const withAdminAuthProviders = registerAdminAuthProvidersRoutes(withAdminAuth, crowi);
+  const withAdminSecurity = registerAdminSecurityRoutes(withAdminAuthProviders, crowi);
   const withAdminWikiGuidelines = registerAdminWikiGuidelinesRoutes(withAdminSecurity, crowi);
   const withAdminAiIntegrations = registerAdminAiIntegrationsRoutes(withAdminWikiGuidelines, crowi);
   const withAdminMail = registerAdminMailRoutes(withAdminAiIntegrations, crowi);

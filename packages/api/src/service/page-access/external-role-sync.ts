@@ -35,7 +35,9 @@ const EXTERNAL_ROLE_SYNC_DEADLINE_MS = 10_000;
 export type ExternalRoleSyncScope =
   | { kind: 'sign-in'; stateValue: string }
   | { kind: 'registration'; registrationId: string }
-  | { kind: 'unlink'; identityId: string };
+  | { kind: 'unlink'; identityId: string }
+  /** The actor is the same administrator for every user of a run, so the user is part of the event. */
+  | { kind: 'sync-now'; runId: string; userId: string };
 
 export interface ExternalRoleSyncInput {
   /** The registration name of the driver that reported, never a value out of its report. */
