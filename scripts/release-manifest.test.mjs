@@ -278,6 +278,14 @@ describe('route P (M-P1 to M-P5)', () => {
     assert.match(manifest.notes.join(' '), /no stable version on npm/);
   });
 
+  test('the no-stable note names only prereleases going to latest, not the first stable release', () => {
+    const npm = Object.fromEntries(TRIO.map((n) => [n, published(['2.0.0-rc.36'], '2.0.0-rc.35')]));
+    const manifest = buildManifest(mainP({ npmOf: npmMap(npm), tags: [] }));
+    assert.deepEqual(verdict(mainP({ npmOf: npmMap(npm), tags: [] })), []);
+    assert.deepEqual(manifest.noStablePackages, []);
+    assert.deepEqual(manifest.notes, []);
+  });
+
   test('M-P3: the Docker tags of an RC are the version and rc, never latest', () => {
     const manifest = buildManifest(lineP());
     assert.deepEqual(manifest.dist.docker, [

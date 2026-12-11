@@ -260,7 +260,7 @@ export const buildManifest = (inputs) => {
         : tags.map((t) => parseVersion(t)).filter((p) => p && p.pre.length === 0).every((p) => compareVersions(parseVersion(distVersion), p) > 0),
       docker: DOCKER_IMAGES.flatMap(({ image, variant }) => tagsFor(distVersion, variant, [...tags, distVersion]).map((t) => `${image}:${t}`)),
     };
-    manifest.noStablePackages = manifest.packages.filter((p) => p.noStableOnNpm).map((p) => p.name);
+    manifest.noStablePackages = manifest.packages.filter((p) => p.noStableOnNpm && p.tag === 'latest' && hasPre(p.version)).map((p) => p.name);
     if (manifest.noStablePackages.length) {
       manifest.notes.push(`Packages with no stable version on npm (a latest dist-tag on a prerelease cannot be avoided for them): ${manifest.noStablePackages.join(', ')}`);
     }
