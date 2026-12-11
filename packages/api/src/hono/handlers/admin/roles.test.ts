@@ -7,6 +7,7 @@ import * as opsModule from 'src/service/page-access/authorization-operations';
 import { createAdminAuthorizationDispatcher } from 'src/service/page-access/admin-operations';
 import { binding, clearCollections, collectionOf, hexOf, insertRawPage, makeUser, newId, publishPolicy } from 'src/test/authorization-fixtures';
 import { expireLease } from 'src/test/authorization-operation-fixtures';
+import { insertRoleMapping, useAuthDrivers } from 'src/test/role-sync-fixtures';
 import { app, crowi } from 'src/test/setup';
 import { authHeaders, createTestUser } from 'src/test/test-helpers';
 import { createJwtUtil } from 'src/util/jwt';
@@ -77,7 +78,7 @@ describe('Routes /api/admin/roles (Hono)', () => {
     await ensureAccessPolicyBootstrap(crowi);
   });
 
-  it('refuses an Idempotency-Key in the permission-change plan namespace on every mutation and creates no operation', async () => {
+  it('refuses an Idempotency-Key in the plan or role-sync namespace on every mutation and creates no operation', async () => {
     const roleId = await createRole();
     const before = await operations().countDocuments({});
     const user = hexOf(newId());
@@ -87,9 +88,14 @@ describe('Routes /api/admin/roles (Hono)', () => {
       ['DELETE', `/admin/roles/${roleId}`, undefined],
       ['POST', `/admin/roles/${roleId}/members`, { userId: user }],
       ['DELETE', `/admin/roles/${roleId}/members/${user}`, {}],
+      ['PUT', `/admin/roles/${roleId}/external-key`, { provider: 'okta', externalId: 'g' }],
+      ['PATCH', `/admin/roles/${roleId}/external-key`, { provider: 'okta', externalId: 'g', label: null }],
+      ['DELETE', `/admin/roles/${roleId}/external-key`, { provider: 'okta', externalId: 'g' }],
     ] as const) {
-      const res = await call(method, path, { body, idempotencyKey: 'accessplan_0123456789abcdef01234567' });
-      expect([path, res.status, res.body.error?.code]).toEqual([path, 400, 'VALIDATION_ERROR']);
+      for (const idempotencyKey of ['accessplan_0123456789abcdef01234567', `extsync_${'0'.repeat(64)}`]) {
+        const res = await call(method, path, { body, idempotencyKey });
+        expect([path, res.status, res.body.error?.code]).toEqual([path, 400, 'VALIDATION_ERROR']);
+      }
     }
     expect(await operations().countDocuments({})).toBe(before);
     expect((await call('PUT', `/admin/roles/${roleId}`, { body: { order: 4 }, idempotencyKey: 'accessplanX0123456789abcdef01234567' })).status).toBe(200);
@@ -164,6 +170,7 @@ describe('Routes /api/admin/roles (Hono)', () => {
       ['POST', `/admin/roles/${other}/members`, { userId: hexOf(user._id) }],
       ['DELETE', `/admin/roles/${other}/members/${hexOf(user._id)}`, {}],
       ['PUT', `/admin/roles/${other}/external-key`, { provider: 'okta', externalId: 'g' }],
+      ['PATCH', `/admin/roles/${other}/external-key`, { provider: 'okta', externalId: 'g', label: 'Group' }],
       ['DELETE', `/admin/roles/${other}/external-key`, { provider: 'okta', externalId: 'g' }],
     ];
     const count = await operations().countDocuments({});
@@ -194,6 +201,7 @@ describe('Routes /api/admin/roles (Hono)', () => {
       ['get', `/api/admin/roles/${id}/external-keys`],
       ['get', '/api/admin/roles/external-key?provider=okta&externalId=g'],
       ['put', `/api/admin/roles/${id}/external-key`],
+      ['patch', `/api/admin/roles/${id}/external-key`],
       ['delete', `/api/admin/roles/${id}/external-key`],
     ];
     const verbs = request(app) as unknown as Record<string, (path: string) => request.Test>;
@@ -832,6 +840,143 @@ describe('Routes /api/admin/roles (Hono)', () => {
     const usage = await call('GET', `/admin/roles/${roleId}/usage`, { idempotencyKey: null });
     expect(usage).toEqual({ status: 409, body: { error: { code: 'ROLE_INACTIVE', message: expect.any(String) } } });
     expect((await call('GET', `/admin/roles/${hexOf(newId())}/usage`, { idempotencyKey: null })).status).toBe(404);
+  });
+
+  describe('Roles mapped to a role-syncing provider', () => {
+    const generationOf = async (userId: Types.ObjectId) => (await readUserAuthorizationState(crowi, userId)).generation;
+    const setKey = (roleId: string, body: Record<string, unknown>, idempotencyKey?: string) =>
+      call('PUT', `/admin/roles/${roleId}/external-key`, { body, idempotencyKey });
+    const addMember = (roleId: string, userId: Types.ObjectId) => call('POST', `/admin/roles/${roleId}/members`, { body: { userId: hexOf(userId) } });
+    const removeMember = (roleId: string, userId: Types.ObjectId) => call('DELETE', `/admin/roles/${roleId}/members/${hexOf(userId)}`, { body: {} });
+
+    it('refuses to add or remove a member of an owned or conflicted Role, leaving only the failed operation', async () => {
+      const roleId = await createRole();
+      const [member, outsider] = [await makeUser(crowi), await makeUser(crowi)];
+      expect((await addMember(roleId, member._id)).status).toBe(200);
+      await insertRoleMapping(new Types.ObjectId(roleId), 'fake');
+      useAuthDrivers(crowi, { syncing: ['fake', 'other'] });
+      const audited = await audits().countDocuments({});
+      const generations = [await generationOf(member._id), await generationOf(outsider._id)];
+
+      const expectRefused = async (res: Call, code: string, details: Record<string, unknown>, failureCode: string) => {
+        expect(res).toMatchObject({ status: 409, body: { error: { code, details } } });
+        const [operation] = await operations().find({ kind: 'membership-change' }).sort({ _id: -1 }).limit(1).toArray();
+        expect(operation).toMatchObject({ state: 'failed', result: { failure: { code: failureCode } } });
+      };
+      await expectRefused(await addMember(roleId, outsider._id), 'ROLE_OWNED', { provider: 'fake' }, 'role-owned');
+      await expectRefused(await removeMember(roleId, member._id), 'ROLE_OWNED', { provider: 'fake' }, 'role-owned');
+      // The sync mark is not something a request body can carry.
+      const marked = await call('POST', `/admin/roles/${roleId}/members`, { body: { userId: hexOf(outsider._id), externalSyncProvider: 'fake' } });
+      expect(marked.body.error?.code).toBe('ROLE_OWNED');
+
+      await insertRoleMapping(new Types.ObjectId(roleId), 'other');
+      const conflict = { providers: ['fake', 'other'] };
+      await expectRefused(await addMember(roleId, outsider._id), 'ROLE_OWNERSHIP_CONFLICT', conflict, 'role-ownership-conflict');
+      await expectRefused(await removeMember(roleId, member._id), 'ROLE_OWNERSHIP_CONFLICT', conflict, 'role-ownership-conflict');
+
+      expect(await audits().countDocuments({})).toBe(audited);
+      expect([await generationOf(member._id), await generationOf(outsider._id)]).toEqual(generations);
+
+      const unowned = await createRole();
+      expect((await addMember(unowned, outsider._id)).status).toBe(200);
+      expect((await removeMember(unowned, outsider._id)).status).toBe(200);
+    });
+
+    it('refuses to map an implicit-all Role to a role-syncing provider', async () => {
+      useAuthDrivers(crowi, { syncing: ['fake'], plain: ['plain'] });
+      const everyone = hexOf(((await roleModel.readEveryoneRole(crowi)) as { _id: Types.ObjectId })._id);
+      expect(await setKey(everyone, { provider: 'fake', externalId: 'g' })).toMatchObject({ status: 409, body: { error: { code: 'ROLE_IMPLICIT' } } });
+      expect(await collectionOf('roleexternalkeys').countDocuments({})).toBe(0);
+      expect((await setKey(await createRole(), { provider: 'plain', externalId: 'g' })).status).toBe(200);
+    });
+
+    it('lets one role-syncing provider own a Role', async () => {
+      useAuthDrivers(crowi, { syncing: ['fake', 'other'], plain: ['plain'] });
+      const roleId = await createRole();
+      const confirmation = { memberCount: 0, managesPolicy: false };
+      expect((await setKey(roleId, { provider: 'fake', externalId: 'a', confirmation })).status).toBe(200);
+      expect(await setKey(roleId, { provider: 'other', externalId: 'b', confirmation })).toMatchObject({
+        status: 409,
+        body: { error: { code: 'EXTERNAL_KEY_OWNER_CONFLICT', details: { provider: 'fake' } } },
+      });
+      expect((await setKey(roleId, { provider: 'fake', externalId: 'c' })).status).toBe(200);
+      expect((await setKey(roleId, { provider: 'plain', externalId: 'd' })).status).toBe(200);
+      expect(await collectionOf('roleexternalkeys').countDocuments({ provider: 'other' })).toBe(0);
+    });
+
+    it('asks for a confirmation of the member count and manage flag before the first mapping only', async () => {
+      useAuthDrivers(crowi, { syncing: ['fake'] });
+      const roleId = await createRole();
+      const member = await makeUser(crowi);
+      expect((await addMember(roleId, member._id)).status).toBe(200);
+      await publishPolicy(crowi, [binding('role', new Types.ObjectId(roleId), 'manage')]);
+      const pair = { provider: 'fake', externalId: 'a' };
+      const facts = { memberCount: 1, managesPolicy: true };
+
+      const unconfirmedKey = key();
+      expect(await setKey(roleId, pair, unconfirmedKey)).toMatchObject({
+        status: 409,
+        body: { error: { code: 'MAPPING_CONFIRMATION_REQUIRED', details: facts } },
+      });
+      for (const stale of [
+        { ...facts, memberCount: 0 },
+        { ...facts, managesPolicy: false },
+      ]) {
+        expect(await setKey(roleId, { ...pair, confirmation: stale })).toMatchObject({
+          status: 409,
+          body: { error: { code: 'MAPPING_CONFIRMATION_STALE', details: facts } },
+        });
+      }
+      expect((await setKey(roleId, { ...pair, confirmation: facts }, unconfirmedKey)).body.error?.code).toBe('IDEMPOTENCY_KEY_CONFLICT');
+      expect((await setKey(roleId, { ...pair, confirmation: { memberCount: -1, managesPolicy: true } })).status).toBe(400);
+      expect(await collectionOf('roleexternalkeys').countDocuments({})).toBe(0);
+
+      expect(await setKey(roleId, { ...pair, confirmation: facts })).toMatchObject({ status: 200, body: { externalKey: { present: true, label: null } } });
+      expect((await setKey(roleId, { provider: 'fake', externalId: 'b' })).status).toBe(200);
+    });
+
+    it('stores a trimmed label, changes it through PATCH and returns it in the list and the lookup', async () => {
+      const roleId = await createRole();
+      const pair = { provider: 'okta', externalId: 'g' };
+      const path = `/admin/roles/${roleId}/external-key`;
+      expect(await setKey(roleId, { ...pair, label: '  Editors  ' })).toMatchObject({ status: 200, body: { externalKey: { label: 'Editors' } } });
+      const listed = async () => ({
+        list: (await call('GET', `/admin/roles/${roleId}/external-keys`, { idempotencyKey: null })).body.items,
+        lookup: (await call('GET', '/admin/roles/external-key?provider=okta&externalId=g', { idempotencyKey: null })).body.item,
+      });
+      expect(await listed()).toMatchObject({ list: [{ label: 'Editors' }], lookup: { label: 'Editors' } });
+
+      const before = await operations().countDocuments({});
+      for (const label of ['', '   ', 'x'.repeat(65), 'a\nb', 'a\u0085b', 'a\u202eb', 'a\u2066b']) {
+        for (const res of [await call('PATCH', path, { body: { ...pair, label } }), await setKey(roleId, { ...pair, externalId: 'h', label })]) {
+          expect([label, res.status, res.body.error?.code]).toEqual([label, 400, 'VALIDATION_ERROR']);
+        }
+      }
+      expect((await call('PATCH', path, { body: pair })).status).toBe(400);
+      expect(await operations().countDocuments({})).toBe(before);
+
+      expect(await call('PATCH', path, { body: { ...pair, label: 'x'.repeat(64) } })).toMatchObject({
+        status: 200,
+        body: { externalKey: { ...pair, roleId, present: true, label: 'x'.repeat(64) } },
+      });
+      expect(await call('PATCH', path, { body: { ...pair, label: null } })).toMatchObject({ status: 200, body: { externalKey: { label: null } } });
+      expect(await listed()).toMatchObject({ list: [{ label: null }], lookup: { label: null } });
+    });
+
+    it('with no role-syncing driver, an existing mapping owns nothing and the responses only gain the set label', async () => {
+      const roleId = await createRole();
+      const user = await makeUser(crowi);
+      await insertRoleMapping(new Types.ObjectId(roleId), 'fake');
+      expect((await addMember(roleId, user._id)).status).toBe(200);
+      expect((await removeMember(roleId, user._id)).status).toBe(200);
+
+      const pair = { provider: 'fake', externalId: 'second' };
+      const set = await setKey(roleId, pair);
+      expect(set.status).toBe(200);
+      expect(set.body.externalKey).toEqual({ ...pair, roleId, present: true, label: null });
+      const unset = await call('DELETE', `/admin/roles/${roleId}/external-key`, { body: pair });
+      expect(unset.body.externalKey).toEqual({ ...pair, roleId, present: false });
+    });
   });
 });
 

@@ -13138,7 +13138,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -13159,6 +13159,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -13228,7 +13232,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -13249,6 +13253,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -13389,7 +13397,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -13410,6 +13418,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -13479,7 +13491,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -13500,6 +13512,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -13612,7 +13628,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -13633,6 +13649,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -13715,7 +13735,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -13736,6 +13756,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -13833,7 +13857,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -13854,6 +13878,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -13936,7 +13964,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -13957,6 +13985,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -14045,7 +14077,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -14066,6 +14098,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -14142,7 +14178,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -14163,6 +14199,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -14265,7 +14305,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -14286,6 +14326,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -14370,7 +14414,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -14391,6 +14435,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -14480,7 +14528,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -14501,6 +14549,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -14562,7 +14614,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -14583,6 +14635,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -14665,7 +14721,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -14686,6 +14742,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -14763,7 +14823,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -14784,6 +14844,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -14871,7 +14935,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -14892,6 +14956,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -14953,7 +15021,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -14974,6 +15042,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -14992,7 +15064,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -15013,6 +15085,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -15117,7 +15193,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -15138,6 +15214,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -15199,7 +15279,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -15220,6 +15300,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -15238,7 +15322,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -15259,6 +15343,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -15346,7 +15434,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -15367,6 +15455,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -15428,7 +15520,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -15449,6 +15541,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -15467,7 +15563,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -15488,6 +15584,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -15695,7 +15795,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -15716,6 +15816,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -34866,7 +34970,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -34887,6 +34991,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -35020,7 +35128,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -35041,6 +35149,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -35093,7 +35205,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -35114,6 +35226,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -35132,7 +35248,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -35153,6 +35269,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -35218,6 +35338,7 @@ export interface paths {
                                 provider: string;
                                 externalId: string;
                                 roleId: string;
+                                label: string | null;
                                 createdAt: string;
                             } | null;
                         };
@@ -35232,7 +35353,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -35253,6 +35374,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -35404,7 +35529,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -35425,6 +35550,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -35477,7 +35606,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -35498,6 +35627,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -35516,7 +35649,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -35537,6 +35670,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -35619,7 +35756,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -35640,6 +35777,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -35692,7 +35833,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -35713,6 +35854,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -35731,7 +35876,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -35752,6 +35897,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -35836,7 +35985,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -35857,6 +36006,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -35909,7 +36062,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -35930,6 +36083,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -35948,7 +36105,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -35969,6 +36126,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -36056,7 +36217,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -36077,6 +36238,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -36129,7 +36294,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -36150,6 +36315,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -36168,7 +36337,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -36189,6 +36358,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -36293,7 +36466,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -36314,6 +36487,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -36366,7 +36543,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -36387,6 +36564,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -36405,7 +36586,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -36426,6 +36607,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -36524,7 +36709,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -36545,6 +36730,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -36597,7 +36786,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -36618,6 +36807,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -36636,7 +36829,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -36657,6 +36850,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -36726,6 +36923,7 @@ export interface paths {
                                 provider: string;
                                 externalId: string;
                                 roleId: string;
+                                label: string | null;
                                 createdAt: string;
                             }[];
                             next: string | null;
@@ -36741,7 +36939,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -36762,6 +36960,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -36814,7 +37016,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -36835,6 +37037,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -36853,7 +37059,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -36874,6 +37080,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -36934,6 +37144,11 @@ export interface paths {
                     "application/json": {
                         provider: string;
                         externalId: string;
+                        label?: string;
+                        confirmation?: {
+                            memberCount: number;
+                            managesPolicy: boolean;
+                        };
                     };
                 };
             };
@@ -36953,6 +37168,7 @@ export interface paths {
                                 externalId: string;
                                 roleId: string;
                                 present: boolean;
+                                label?: string | null;
                             };
                         };
                     };
@@ -36981,7 +37197,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -37002,6 +37218,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -37054,7 +37274,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -37075,6 +37295,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -37093,7 +37317,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -37114,6 +37338,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -37178,6 +37406,7 @@ export interface paths {
                                 externalId: string;
                                 roleId: string;
                                 present: boolean;
+                                label?: string | null;
                             };
                         };
                     };
@@ -37206,7 +37435,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -37227,6 +37456,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -37279,7 +37512,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -37300,6 +37533,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -37318,7 +37555,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -37339,6 +37576,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -37368,7 +37609,244 @@ export interface paths {
         };
         options?: never;
         head?: never;
-        patch?: never;
+        /** Change or remove the label of a mapping of this Role */
+        patch: {
+            parameters: {
+                query?: never;
+                header: {
+                    "idempotency-key": string;
+                };
+                path: {
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        provider: string;
+                        externalId: string;
+                        label: string | null;
+                    };
+                };
+            };
+            responses: {
+                /** @description Label changed */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            operationId: string;
+                            /** @enum {string} */
+                            outcome: "applied";
+                            externalKey: {
+                                provider: string;
+                                externalId: string;
+                                roleId: string;
+                                present: boolean;
+                                label?: string | null;
+                            };
+                        };
+                    };
+                };
+                /** @description Applied and audited; the invalidation is not accepted yet (AUTHORIZATION_INVALIDATION_PENDING) */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            operationId: string;
+                            /** @enum {string} */
+                            outcome: "pending";
+                            /** @enum {string} */
+                            code: "AUTHORIZATION_INVALIDATION_PENDING";
+                        };
+                    };
+                };
+                /** @description VALIDATION_ERROR */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT";
+                                message: string;
+                                operationId?: string;
+                                retryAt?: string;
+                                details?: {
+                                    policies?: {
+                                        policyId: string;
+                                        anchorPageId: string | null;
+                                        level?: string;
+                                    }[];
+                                    members?: boolean;
+                                    digest?: string;
+                                    reason?: string;
+                                    integrityCode?: string;
+                                    roleId?: string;
+                                    userId?: string;
+                                    scope?: string;
+                                    bindingErrors?: {
+                                        index: number;
+                                        code: string;
+                                    }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
+                                    fieldErrors?: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors?: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Admin web session required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "ADMIN_REQUIRED";
+                                /** @enum {string} */
+                                message: "Admin permission required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description NOT_FOUND */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT";
+                                message: string;
+                                operationId?: string;
+                                retryAt?: string;
+                                details?: {
+                                    policies?: {
+                                        policyId: string;
+                                        anchorPageId: string | null;
+                                        level?: string;
+                                    }[];
+                                    members?: boolean;
+                                    digest?: string;
+                                    reason?: string;
+                                    integrityCode?: string;
+                                    roleId?: string;
+                                    userId?: string;
+                                    scope?: string;
+                                    bindingErrors?: {
+                                        index: number;
+                                        code: string;
+                                    }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
+                                    fieldErrors?: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors?: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Refused; a replayed refusal carries its code only */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT";
+                                message: string;
+                                operationId?: string;
+                                retryAt?: string;
+                                details?: {
+                                    policies?: {
+                                        policyId: string;
+                                        anchorPageId: string | null;
+                                        level?: string;
+                                    }[];
+                                    members?: boolean;
+                                    digest?: string;
+                                    reason?: string;
+                                    integrityCode?: string;
+                                    roleId?: string;
+                                    userId?: string;
+                                    scope?: string;
+                                    bindingErrors?: {
+                                        index: number;
+                                        code: string;
+                                    }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
+                                    fieldErrors?: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors?: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
         trace?: never;
     };
     "/admin/access/creations/{pageId}/resume": {
@@ -37719,7 +38197,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -37740,6 +38218,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -37758,7 +38240,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -37779,6 +38261,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -37872,7 +38358,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -37893,6 +38379,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -37945,7 +38435,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -37966,6 +38456,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -37984,7 +38478,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -38005,6 +38499,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -38115,7 +38613,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -38136,6 +38634,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -38544,7 +39046,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -38565,6 +39067,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -38779,7 +39285,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT";
                                 message: string;
                                 operationId?: string;
                                 retryAt?: string;
@@ -38800,6 +39306,10 @@ export interface paths {
                                         index: number;
                                         code: string;
                                     }[];
+                                    provider?: string;
+                                    providers?: string[];
+                                    memberCount?: number;
+                                    managesPolicy?: boolean;
                                     fieldErrors?: {
                                         [key: string]: string[];
                                     };
@@ -39682,7 +40192,7 @@ export interface components {
             };
         };
         /** @enum {string} */
-        ErrorCode: "AUTHENTICATION_REQUIRED" | "ADMIN_REQUIRED" | "THIRD_PARTY_AUTH_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "USER_NOT_ACTIVE" | "EMAIL_NOT_CONFIRMED" | "INTERNAL_ERROR" | "VALIDATION_ERROR" | "INVALID_REQUEST" | "NOT_FOUND" | "CONFLICT" | "SERVICE_UNAVAILABLE" | "APPLICATION_NOT_INSTALLED" | "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "PAGE_NOT_GRANTED" | "PAGE_SECTION_NOT_FOUND" | "PAGE_CONTENT_TYPE_UNSUPPORTED" | "PAGE_REVISION_ERROR" | "PAGE_TWIN_EXISTS" | "INVALID_GRANT" | "IDEMPOTENCY_KEY_REQUIRED" | "IDEMPOTENCY_KEY_CONFLICT" | "PAGE_TRANSITION_IN_PROGRESS" | "PAGE_TRANSITION_INCOMPLETE" | "COMMENT_NOT_FOUND" | "NOTIFICATION_NOT_FOUND" | "USER_NOT_FOUND" | "USER_EXISTS" | "USERNAME_TAKEN" | "EMAIL_TAKEN" | "EMAIL_NOT_ALLOWED" | "INVALID_ACTIVATION_TOKEN" | "INVALID_INVITE_TOKEN" | "INVITE_ALREADY_ACCEPTED" | "INVALID_RESET_TOKEN" | "INVALID_EMAIL_CHANGE_TOKEN" | "INVALID_CREDENTIALS" | "REFRESH_TOKEN_REQUIRED" | "REGISTRATION_CLOSED" | "FEDERATED_HANDOFF_INVALID" | "FEDERATED_HANDOFF_CONSUMED" | "FEDERATED_IDENTITY_IN_USE" | "FEDERATED_LINK_AUTH_STATE_CHANGED" | "FEDERATED_LINK_NOT_LINKED" | "LINK_COMPLETION_CONSUMED" | "ENCRYPTION_NOT_CONFIGURED" | "MAIL_FROM_NOT_CONFIGURED" | "MAIL_TEST_FAILED" | "PLUGIN_NOT_FOUND" | "PLUGIN_CONFIG_VALIDATION_FAILED" | "LINKED_IDENTITIES_EXIST" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "POLICY_MODEL_REQUIRED" | "POINTER_OPERATION_BUSY" | "PREVIEW_STALE" | "POLICY_CHOICE_REQUIRED" | "HIERARCHY_CONFIRMATION_REQUIRED" | "POLICY_IN_USE" | "OPERATION_IDENTITY_CONFLICT" | "CREATION_SCOPE_CHANGED" | "CREATION_CANCELLED" | "CREATION_NOT_CANCELLABLE" | "PATH_CONFLICT" | "HOME_PATH_OCCUPIED" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "TOP_PAGE_GRANT_PUBLIC_ONLY" | "AUTHORIZATION_FROZEN" | "ARTIFACT_SETTINGS_REJECTED" | "ARTIFACT_WRITE_REJECTED" | "ARTIFACT_URL_UNAVAILABLE";
+        ErrorCode: "AUTHENTICATION_REQUIRED" | "ADMIN_REQUIRED" | "THIRD_PARTY_AUTH_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "USER_NOT_ACTIVE" | "EMAIL_NOT_CONFIRMED" | "INTERNAL_ERROR" | "VALIDATION_ERROR" | "INVALID_REQUEST" | "NOT_FOUND" | "CONFLICT" | "SERVICE_UNAVAILABLE" | "APPLICATION_NOT_INSTALLED" | "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "PAGE_NOT_GRANTED" | "PAGE_SECTION_NOT_FOUND" | "PAGE_CONTENT_TYPE_UNSUPPORTED" | "PAGE_REVISION_ERROR" | "PAGE_TWIN_EXISTS" | "INVALID_GRANT" | "IDEMPOTENCY_KEY_REQUIRED" | "IDEMPOTENCY_KEY_CONFLICT" | "PAGE_TRANSITION_IN_PROGRESS" | "PAGE_TRANSITION_INCOMPLETE" | "COMMENT_NOT_FOUND" | "NOTIFICATION_NOT_FOUND" | "USER_NOT_FOUND" | "USER_EXISTS" | "USERNAME_TAKEN" | "EMAIL_TAKEN" | "EMAIL_NOT_ALLOWED" | "INVALID_ACTIVATION_TOKEN" | "INVALID_INVITE_TOKEN" | "INVITE_ALREADY_ACCEPTED" | "INVALID_RESET_TOKEN" | "INVALID_EMAIL_CHANGE_TOKEN" | "INVALID_CREDENTIALS" | "REFRESH_TOKEN_REQUIRED" | "REGISTRATION_CLOSED" | "FEDERATED_HANDOFF_INVALID" | "FEDERATED_HANDOFF_CONSUMED" | "FEDERATED_IDENTITY_IN_USE" | "FEDERATED_LINK_AUTH_STATE_CHANGED" | "FEDERATED_LINK_NOT_LINKED" | "LINK_COMPLETION_CONSUMED" | "ENCRYPTION_NOT_CONFIGURED" | "MAIL_FROM_NOT_CONFIGURED" | "MAIL_TEST_FAILED" | "PLUGIN_NOT_FOUND" | "PLUGIN_CONFIG_VALIDATION_FAILED" | "LINKED_IDENTITIES_EXIST" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "POLICY_MODEL_REQUIRED" | "POINTER_OPERATION_BUSY" | "PREVIEW_STALE" | "POLICY_CHOICE_REQUIRED" | "HIERARCHY_CONFIRMATION_REQUIRED" | "POLICY_IN_USE" | "OPERATION_IDENTITY_CONFLICT" | "CREATION_SCOPE_CHANGED" | "CREATION_CANCELLED" | "CREATION_NOT_CANCELLABLE" | "PATH_CONFLICT" | "HOME_PATH_OCCUPIED" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "TOP_PAGE_GRANT_PUBLIC_ONLY" | "AUTHORIZATION_FROZEN" | "ARTIFACT_SETTINGS_REJECTED" | "ARTIFACT_WRITE_REJECTED" | "ARTIFACT_URL_UNAVAILABLE";
         ApplicationNotInstalledError: {
             error: {
                 /** @enum {string} */
@@ -41701,12 +42211,13 @@ export interface components {
             provider: string;
             externalId: string;
             roleId: string;
+            label: string | null;
             createdAt: string;
         };
         AdminRoleError: {
             error: {
                 /** @enum {string} */
-                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT";
+                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT";
                 message: string;
                 operationId?: string;
                 retryAt?: string;
@@ -41727,6 +42238,10 @@ export interface components {
                         index: number;
                         code: string;
                     }[];
+                    provider?: string;
+                    providers?: string[];
+                    memberCount?: number;
+                    managesPolicy?: boolean;
                     fieldErrors?: {
                         [key: string]: string[];
                     };
@@ -41768,6 +42283,7 @@ export interface components {
                 externalId: string;
                 roleId: string;
                 present: boolean;
+                label?: string | null;
             };
         };
         AdminRoleDeleteResult: {
@@ -42493,7 +43009,7 @@ export interface components {
         PageAccessError: {
             error: {
                 /** @enum {string} */
-                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
+                code: "VALIDATION_ERROR" | "NOT_FOUND" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "IDEMPOTENCY_KEY_CONFLICT" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "CONFLICT" | "POLICY_MODEL_REQUIRED" | "ROOT_PAGE_FOLLOWS_DEFAULT";
                 message: string;
                 operationId?: string;
                 retryAt?: string;
@@ -42514,6 +43030,10 @@ export interface components {
                         index: number;
                         code: string;
                     }[];
+                    provider?: string;
+                    providers?: string[];
+                    memberCount?: number;
+                    managesPolicy?: boolean;
                     fieldErrors?: {
                         [key: string]: string[];
                     };

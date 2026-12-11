@@ -1,25 +1,33 @@
 import type { Document, Model, Types } from 'mongoose';
 import { model, Schema } from 'mongoose';
 import type Crowi from 'src/crowi';
-import { ensureCollectionAndIndexes, guarded, resolveLimit } from './authorization-model-support';
+import { AuthorizationModelValidationError, ensureCollectionAndIndexes, guarded, resolveLimit } from './authorization-model-support';
 
 const MODULE = 'role-external-key';
 
 const EXTERNAL_KEY_PAGE_LIMIT = 100;
 const EXTERNAL_KEY_PAGE_MAX = 200;
+const PROVIDER_MAPPING_BATCH = 500;
+const PROVIDER_MAPPING_MAX = 5000;
+const ROLE_ID_CHUNK = 256;
+
+export const EXTERNAL_KEY_LABEL_MAX = 64;
 
 /**
  * `(provider, externalId) → roleId`: the stable external identity of a Role, independent of its display
- * name, so a rename never breaks a mapping to an outside identity provider's group. Unlike the eight
- * authority models this one confers no access, so it is an ordinary registered model. A row is the
- * current mapping and nothing more: who wrote it, and whether a given administrative write took effect,
- * is recorded by the private pair owner in `role-external-key-write-state.ts`.
+ * name, so a rename never breaks a mapping to an outside identity provider's group. The rows of a
+ * role-syncing provider decide who owns a Role and who is a member of it, so plugins are never handed
+ * this model; core still reads it as an ordinary registered model. A row is the current mapping and
+ * nothing more: who wrote it, and whether a given administrative write took effect, is recorded by the
+ * private pair owner in `role-external-key-write-state.ts`.
  */
 export interface RoleExternalKeyDocument extends Document {
   _id: Types.ObjectId;
   provider: string;
   externalId: string;
   roleId: Types.ObjectId;
+  /** Display only; nothing matches on it. */
+  label?: string;
   createdAt: Date;
 }
 
@@ -32,6 +40,7 @@ const roleExternalKeySchema = new Schema<RoleExternalKeyDocument, RoleExternalKe
     provider: { type: String, required: true },
     externalId: { type: String, required: true },
     roleId: { type: Schema.Types.ObjectId, required: true },
+    label: { type: String, maxlength: EXTERNAL_KEY_LABEL_MAX },
     createdAt: { type: Date, default: Date.now },
   },
   { autoIndex: false, autoCreate: false },
@@ -56,6 +65,7 @@ export type RoleExternalKeyEntry = Readonly<{
   provider: string;
   externalId: string;
   roleId: Types.ObjectId;
+  label: string | null;
   createdAt: Date;
 }>;
 
@@ -64,11 +74,19 @@ interface RoleExternalKeyRow {
   provider: string;
   externalId: string;
   roleId: Types.ObjectId;
+  label?: string | null;
   createdAt?: Date;
 }
 
 const toEntry = (row: RoleExternalKeyRow): RoleExternalKeyEntry =>
-  Object.freeze({ id: row._id, provider: row.provider, externalId: row.externalId, roleId: row.roleId, createdAt: row.createdAt ?? new Date(0) });
+  Object.freeze({
+    id: row._id,
+    provider: row.provider,
+    externalId: row.externalId,
+    roleId: row.roleId,
+    label: row.label ?? null,
+    createdAt: row.createdAt ?? new Date(0),
+  });
 
 /** The mappings that point at `roleId`, from the primary in `_id` order with an exclusive cursor. Any Role status. */
 export async function readRoleExternalKeys(
@@ -103,6 +121,54 @@ export async function findRoleExternalKey(crowi: Crowi, pair: { provider: string
       .lean<RoleExternalKeyRow | null>()
       .exec();
     return row ? toEntry(row) : null;
+  });
+}
+
+/**
+ * Every mapping of one provider, from the primary in `externalId` order. It throws rather than return part
+ * of them: a short list would read as Roles that are no longer mapped.
+ */
+export async function readProviderMappings(crowi: Crowi, provider: string): Promise<readonly { roleId: Types.ObjectId; externalId: string }[]> {
+  return guarded(MODULE, async () => {
+    const mappings: { roleId: Types.ObjectId; externalId: string }[] = [];
+    let after: string | null = null;
+    for (;;) {
+      const rows: RoleExternalKeyRow[] = await crowi
+        .model('RoleExternalKey')
+        .find(after === null ? { provider } : { provider, externalId: { $gt: after } })
+        .sort({ externalId: 1 })
+        .limit(PROVIDER_MAPPING_BATCH)
+        .read('primary')
+        .lean<RoleExternalKeyRow[]>()
+        .exec();
+      mappings.push(...rows.map(({ roleId, externalId }) => ({ roleId, externalId })));
+      if (mappings.length > PROVIDER_MAPPING_MAX) throw new AuthorizationModelValidationError(MODULE, 'too many mappings for one provider');
+      if (rows.length < PROVIDER_MAPPING_BATCH) return mappings;
+      after = rows[rows.length - 1].externalId;
+    }
+  });
+}
+
+/** The providers that have a mapping to each of `roleIds`, from the primary, keyed by Role id hex. A Role without one has no entry. */
+export async function readRoleMappingProviders(crowi: Crowi, roleIds: readonly Types.ObjectId[]): Promise<Map<string, ReadonlySet<string>>> {
+  return guarded(MODULE, async () => {
+    const providers = new Map<string, Set<string>>();
+    for (let i = 0; i < roleIds.length; i += ROLE_ID_CHUNK) {
+      const groups = await crowi
+        .model('RoleExternalKey')
+        .aggregate<{ _id: { roleId: Types.ObjectId; provider: string } }>([
+          { $match: { roleId: { $in: roleIds.slice(i, i + ROLE_ID_CHUNK) } } },
+          { $group: { _id: { roleId: '$roleId', provider: '$provider' } } },
+        ])
+        .read('primary')
+        .exec();
+      for (const { _id } of groups) {
+        const key = _id.roleId.toHexString();
+        const set = providers.get(key) ?? new Set<string>();
+        providers.set(key, set.add(_id.provider));
+      }
+    }
+    return providers;
   });
 }
 

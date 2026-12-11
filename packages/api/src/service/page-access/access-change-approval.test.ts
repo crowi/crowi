@@ -22,6 +22,7 @@ import {
   withPointerGateHeld,
 } from 'src/test/authorization-fixtures';
 import { enableArmsForTest, resetArmsForTest } from 'src/test/page-write-helpers';
+import { insertRoleMapping, useAuthDrivers } from 'src/test/role-sync-fixtures';
 import {
   adminUser,
   approvalBody,
@@ -1016,6 +1017,23 @@ describe('access change approval (service)', () => {
       await ownedPage([binding('user', alice._id, 'manage'), binding('role', roleId, 'read')]);
       await expectRejected({ kind: 'role.delete', roleId: hexOf(roleId) }, 'role-in-use');
       expect(await collectionOf('roles').findOne({ _id: roleId })).toMatchObject({ status: 'active' });
+    });
+
+    it('role-owned: a Role a provider came to own after the proposal takes neither an add nor a removal', async () => {
+      const [joining, leaving] = [await makeUser(crowi), await makeUser(crowi)];
+      for (const [kind, user] of [
+        ['membership.add', joining],
+        ['membership.remove', leaving],
+      ] as const) {
+        const roleId = await makeRole(crowi);
+        if (kind === 'membership.remove') await joinRole(crowi, roleId, user._id);
+        await expectRejected({ kind, roleId: hexOf(roleId), userId: hexOf(user._id) }, 'role-owned', async () => {
+          await insertRoleMapping(roleId, 'fake');
+          useAuthDrivers(crowi, { syncing: ['fake'] });
+        });
+        jest.restoreAllMocks();
+        jest.spyOn(restoreModule, 'registerPolicyRestoreSourceCheck').mockImplementation(() => undefined);
+      }
     });
 
     it('role-limit-exceeded: a user who holds the most Roles a user may is not added to another', async () => {

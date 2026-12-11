@@ -125,6 +125,11 @@
           "AUTHORIZATION_OPERATION_IN_PROGRESS",
           "EXTERNAL_KEY_STALE",
           "EXTERNAL_KEY_TAKEN",
+          "ROLE_OWNED",
+          "ROLE_OWNERSHIP_CONFLICT",
+          "EXTERNAL_KEY_OWNER_CONFLICT",
+          "MAPPING_CONFIRMATION_REQUIRED",
+          "MAPPING_CONFIRMATION_STALE",
           "POLICY_MODEL_REQUIRED",
           "POINTER_OPERATION_BUSY",
           "PREVIEW_STALE",
@@ -8572,6 +8577,12 @@
             "type": "string",
             "pattern": "^[0-9a-f]{24}$"
           },
+          "label": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "createdAt": {
             "type": "string"
           }
@@ -8581,6 +8592,7 @@
           "provider",
           "externalId",
           "roleId",
+          "label",
           "createdAt"
         ]
       },
@@ -8615,6 +8627,11 @@
                   "IDEMPOTENCY_KEY_CONFLICT",
                   "EXTERNAL_KEY_STALE",
                   "EXTERNAL_KEY_TAKEN",
+                  "ROLE_OWNED",
+                  "ROLE_OWNERSHIP_CONFLICT",
+                  "EXTERNAL_KEY_OWNER_CONFLICT",
+                  "MAPPING_CONFIRMATION_REQUIRED",
+                  "MAPPING_CONFIRMATION_STALE",
                   "CONFLICT"
                 ]
               },
@@ -8692,6 +8709,21 @@
                         "code"
                       ]
                     }
+                  },
+                  "provider": {
+                    "type": "string"
+                  },
+                  "providers": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "memberCount": {
+                    "type": "integer"
+                  },
+                  "managesPolicy": {
+                    "type": "boolean"
                   },
                   "fieldErrors": {
                     "type": "object",
@@ -8849,6 +8881,12 @@
               },
               "present": {
                 "type": "boolean"
+              },
+              "label": {
+                "type": [
+                  "string",
+                  "null"
+                ]
               }
             },
             "required": [
@@ -12320,6 +12358,11 @@
                   "IDEMPOTENCY_KEY_CONFLICT",
                   "EXTERNAL_KEY_STALE",
                   "EXTERNAL_KEY_TAKEN",
+                  "ROLE_OWNED",
+                  "ROLE_OWNERSHIP_CONFLICT",
+                  "EXTERNAL_KEY_OWNER_CONFLICT",
+                  "MAPPING_CONFIRMATION_REQUIRED",
+                  "MAPPING_CONFIRMATION_STALE",
                   "CONFLICT",
                   "POLICY_MODEL_REQUIRED",
                   "ROOT_PAGE_FOLLOWS_DEFAULT"
@@ -12399,6 +12442,21 @@
                         "code"
                       ]
                     }
+                  },
+                  "provider": {
+                    "type": "string"
+                  },
+                  "providers": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "memberCount": {
+                    "type": "integer"
+                  },
+                  "managesPolicy": {
+                    "type": "boolean"
                   },
                   "fieldErrors": {
                     "type": "object",
@@ -52579,6 +52637,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT",
                             "POLICY_MODEL_REQUIRED",
                             "ROOT_PAGE_FOLLOWS_DEFAULT"
@@ -52658,6 +52721,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -52844,6 +52922,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT",
                             "POLICY_MODEL_REQUIRED",
                             "ROOT_PAGE_FOLLOWS_DEFAULT"
@@ -52923,6 +53006,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -53358,6 +53456,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT",
                             "POLICY_MODEL_REQUIRED",
                             "ROOT_PAGE_FOLLOWS_DEFAULT"
@@ -53437,6 +53540,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -53623,6 +53741,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT",
                             "POLICY_MODEL_REQUIRED",
                             "ROOT_PAGE_FOLLOWS_DEFAULT"
@@ -53702,6 +53825,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -54050,6 +54188,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT",
                             "POLICY_MODEL_REQUIRED",
                             "ROOT_PAGE_FOLLOWS_DEFAULT"
@@ -54129,6 +54272,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -54376,6 +54534,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT",
                             "POLICY_MODEL_REQUIRED",
                             "ROOT_PAGE_FOLLOWS_DEFAULT"
@@ -54455,6 +54618,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -54725,6 +54903,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT",
                             "POLICY_MODEL_REQUIRED",
                             "ROOT_PAGE_FOLLOWS_DEFAULT"
@@ -54804,6 +54987,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -55051,6 +55249,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT",
                             "POLICY_MODEL_REQUIRED",
                             "ROOT_PAGE_FOLLOWS_DEFAULT"
@@ -55130,6 +55333,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -55353,6 +55571,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT",
                             "POLICY_MODEL_REQUIRED",
                             "ROOT_PAGE_FOLLOWS_DEFAULT"
@@ -55432,6 +55655,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -55651,6 +55889,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT",
                             "POLICY_MODEL_REQUIRED",
                             "ROOT_PAGE_FOLLOWS_DEFAULT"
@@ -55730,6 +55973,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -55996,6 +56254,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT",
                             "POLICY_MODEL_REQUIRED",
                             "ROOT_PAGE_FOLLOWS_DEFAULT"
@@ -56075,6 +56338,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -56330,6 +56608,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT",
                             "POLICY_MODEL_REQUIRED",
                             "ROOT_PAGE_FOLLOWS_DEFAULT"
@@ -56409,6 +56692,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -56631,6 +56929,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT",
                             "POLICY_MODEL_REQUIRED",
                             "ROOT_PAGE_FOLLOWS_DEFAULT"
@@ -56710,6 +57013,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -56896,6 +57214,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT",
                             "POLICY_MODEL_REQUIRED",
                             "ROOT_PAGE_FOLLOWS_DEFAULT"
@@ -56975,6 +57298,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -57163,6 +57501,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT",
                             "POLICY_MODEL_REQUIRED",
                             "ROOT_PAGE_FOLLOWS_DEFAULT"
@@ -57242,6 +57585,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -57464,6 +57822,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT",
                             "POLICY_MODEL_REQUIRED",
                             "ROOT_PAGE_FOLLOWS_DEFAULT"
@@ -57543,6 +57906,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -57745,6 +58123,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT",
                             "POLICY_MODEL_REQUIRED",
                             "ROOT_PAGE_FOLLOWS_DEFAULT"
@@ -57824,6 +58207,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -58010,6 +58408,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT",
                             "POLICY_MODEL_REQUIRED",
                             "ROOT_PAGE_FOLLOWS_DEFAULT"
@@ -58089,6 +58492,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -58156,6 +58574,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT",
                             "POLICY_MODEL_REQUIRED",
                             "ROOT_PAGE_FOLLOWS_DEFAULT"
@@ -58235,6 +58658,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -58547,6 +58985,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT",
                             "POLICY_MODEL_REQUIRED",
                             "ROOT_PAGE_FOLLOWS_DEFAULT"
@@ -58626,6 +59069,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -58812,6 +59270,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT",
                             "POLICY_MODEL_REQUIRED",
                             "ROOT_PAGE_FOLLOWS_DEFAULT"
@@ -58891,6 +59354,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -58958,6 +59436,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT",
                             "POLICY_MODEL_REQUIRED",
                             "ROOT_PAGE_FOLLOWS_DEFAULT"
@@ -59037,6 +59520,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -59253,6 +59751,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT",
                             "POLICY_MODEL_REQUIRED",
                             "ROOT_PAGE_FOLLOWS_DEFAULT"
@@ -59332,6 +59835,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -59518,6 +60036,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT",
                             "POLICY_MODEL_REQUIRED",
                             "ROOT_PAGE_FOLLOWS_DEFAULT"
@@ -59597,6 +60120,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -59664,6 +60202,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT",
                             "POLICY_MODEL_REQUIRED",
                             "ROOT_PAGE_FOLLOWS_DEFAULT"
@@ -59743,6 +60286,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -60409,6 +60967,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT",
                             "POLICY_MODEL_REQUIRED",
                             "ROOT_PAGE_FOLLOWS_DEFAULT"
@@ -60488,6 +61051,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -128027,6 +128605,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT"
                           ]
                         },
@@ -128104,6 +128687,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -128454,6 +129052,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT"
                           ]
                         },
@@ -128531,6 +129134,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -128676,6 +129294,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT"
                           ]
                         },
@@ -128753,6 +129376,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -128820,6 +129458,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT"
                           ]
                         },
@@ -128897,6 +129540,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -129025,6 +129683,12 @@
                           "type": "string",
                           "pattern": "^[0-9a-f]{24}$"
                         },
+                        "label": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        },
                         "createdAt": {
                           "type": "string"
                         }
@@ -129034,6 +129698,7 @@
                         "provider",
                         "externalId",
                         "roleId",
+                        "label",
                         "createdAt"
                       ]
                     }
@@ -129080,6 +129745,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT"
                           ]
                         },
@@ -129157,6 +129827,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -129517,6 +130202,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT"
                           ]
                         },
@@ -129594,6 +130284,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -129739,6 +130444,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT"
                           ]
                         },
@@ -129816,6 +130526,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -129883,6 +130608,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT"
                           ]
                         },
@@ -129960,6 +130690,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -130168,6 +130913,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT"
                           ]
                         },
@@ -130245,6 +130995,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -130390,6 +131155,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT"
                           ]
                         },
@@ -130467,6 +131237,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -130534,6 +131319,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT"
                           ]
                         },
@@ -130611,6 +131401,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -130826,6 +131631,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT"
                           ]
                         },
@@ -130903,6 +131713,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -131048,6 +131873,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT"
                           ]
                         },
@@ -131125,6 +131955,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -131192,6 +132037,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT"
                           ]
                         },
@@ -131269,6 +132119,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -131495,6 +132360,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT"
                           ]
                         },
@@ -131572,6 +132442,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -131717,6 +132602,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT"
                           ]
                         },
@@ -131794,6 +132684,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -131861,6 +132766,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT"
                           ]
                         },
@@ -131938,6 +132848,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -132176,6 +133101,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT"
                           ]
                         },
@@ -132253,6 +133183,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -132398,6 +133343,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT"
                           ]
                         },
@@ -132475,6 +133425,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -132542,6 +133507,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT"
                           ]
                         },
@@ -132619,6 +133589,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -132929,6 +133914,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT"
                           ]
                         },
@@ -133006,6 +133996,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -133151,6 +134156,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT"
                           ]
                         },
@@ -133228,6 +134238,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -133295,6 +134320,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT"
                           ]
                         },
@@ -133372,6 +134402,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -133510,6 +134555,12 @@
                             "type": "string",
                             "pattern": "^[0-9a-f]{24}$"
                           },
+                          "label": {
+                            "type": [
+                              "string",
+                              "null"
+                            ]
+                          },
                           "createdAt": {
                             "type": "string"
                           }
@@ -133519,6 +134570,7 @@
                           "provider",
                           "externalId",
                           "roleId",
+                          "label",
                           "createdAt"
                         ]
                       }
@@ -133573,6 +134625,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT"
                           ]
                         },
@@ -133650,6 +134707,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -133795,6 +134867,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT"
                           ]
                         },
@@ -133872,6 +134949,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -133939,6 +135031,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT"
                           ]
                         },
@@ -134016,6 +135113,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -134130,6 +135242,25 @@
                   },
                   "externalId": {
                     "type": "string"
+                  },
+                  "label": {
+                    "type": "string"
+                  },
+                  "confirmation": {
+                    "type": "object",
+                    "properties": {
+                      "memberCount": {
+                        "type": "integer",
+                        "minimum": 0
+                      },
+                      "managesPolicy": {
+                        "type": "boolean"
+                      }
+                    },
+                    "required": [
+                      "memberCount",
+                      "managesPolicy"
+                    ]
                   }
                 },
                 "required": [
@@ -134173,6 +135304,12 @@
                         },
                         "present": {
                           "type": "boolean"
+                        },
+                        "label": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -134260,6 +135397,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT"
                           ]
                         },
@@ -134337,6 +135479,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -134482,6 +135639,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT"
                           ]
                         },
@@ -134559,6 +135721,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -134626,6 +135803,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT"
                           ]
                         },
@@ -134703,6 +135885,779 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
+                            },
+                            "fieldErrors": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "formErrors": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "INTERNAL_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string",
+                          "enum": [
+                            "Internal server error"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "admin.roles"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Change or remove the label of a mapping of this Role",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 256,
+              "pattern": "^[^\\x00-\\x1f\\x7f]+$"
+            },
+            "required": true,
+            "name": "idempotency-key",
+            "in": "header"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "provider": {
+                    "type": "string"
+                  },
+                  "externalId": {
+                    "type": "string"
+                  },
+                  "label": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "provider",
+                  "externalId",
+                  "label"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Label changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "operationId": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{24}$"
+                    },
+                    "outcome": {
+                      "type": "string",
+                      "enum": [
+                        "applied"
+                      ]
+                    },
+                    "externalKey": {
+                      "type": "object",
+                      "properties": {
+                        "provider": {
+                          "type": "string"
+                        },
+                        "externalId": {
+                          "type": "string"
+                        },
+                        "roleId": {
+                          "type": "string",
+                          "pattern": "^[0-9a-f]{24}$"
+                        },
+                        "present": {
+                          "type": "boolean"
+                        },
+                        "label": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "provider",
+                        "externalId",
+                        "roleId",
+                        "present"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "operationId",
+                    "outcome",
+                    "externalKey"
+                  ]
+                }
+              }
+            }
+          },
+          "202": {
+            "description": "Applied and audited; the invalidation is not accepted yet (AUTHORIZATION_INVALIDATION_PENDING)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "operationId": {
+                      "type": "string",
+                      "pattern": "^[0-9a-f]{24}$"
+                    },
+                    "outcome": {
+                      "type": "string",
+                      "enum": [
+                        "pending"
+                      ]
+                    },
+                    "code": {
+                      "type": "string",
+                      "enum": [
+                        "AUTHORIZATION_INVALIDATION_PENDING"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "operationId",
+                    "outcome",
+                    "code"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "VALIDATION_ERROR",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR",
+                            "NOT_FOUND",
+                            "ROLE_NAME_TAKEN",
+                            "ROLE_LIMIT_EXCEEDED",
+                            "ROLE_IDENTITY_STALE",
+                            "ROLE_PROTECTED",
+                            "ROLE_INACTIVE",
+                            "ROLE_IN_USE",
+                            "ROLE_IMPLICIT",
+                            "ACTOR_GENERATION_STALE",
+                            "NOT_A_MEMBER",
+                            "ALREADY_A_MEMBER",
+                            "DESTRUCTIVE_CONFIRMATION_REQUIRED",
+                            "POLICY_REVISION_STALE",
+                            "POLICY_SNAPSHOT_CONFLICT",
+                            "POLICY_SNAPSHOT_INVALID",
+                            "POLICY_UNUSABLE",
+                            "POLICY_SCOPE_MISMATCH",
+                            "AUTHORIZATION_OPERATION_IN_PROGRESS",
+                            "IDEMPOTENCY_KEY_CONFLICT",
+                            "EXTERNAL_KEY_STALE",
+                            "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
+                            "CONFLICT"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "operationId": {
+                          "type": "string"
+                        },
+                        "retryAt": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "properties": {
+                            "policies": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "policyId": {
+                                    "type": "string"
+                                  },
+                                  "anchorPageId": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "level": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "policyId",
+                                  "anchorPageId"
+                                ]
+                              }
+                            },
+                            "members": {
+                              "type": "boolean"
+                            },
+                            "digest": {
+                              "type": "string"
+                            },
+                            "reason": {
+                              "type": "string"
+                            },
+                            "integrityCode": {
+                              "type": "string"
+                            },
+                            "roleId": {
+                              "type": "string"
+                            },
+                            "userId": {
+                              "type": "string"
+                            },
+                            "scope": {
+                              "type": "string"
+                            },
+                            "bindingErrors": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "index": {
+                                    "type": "integer"
+                                  },
+                                  "code": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "index",
+                                  "code"
+                                ]
+                              }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
+                            },
+                            "fieldErrors": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "formErrors": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AUTHENTICATION_REQUIRED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string",
+                          "enum": [
+                            "Authentication is required"
+                          ]
+                        },
+                        "redirectTo": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin web session required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "ADMIN_REQUIRED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string",
+                          "enum": [
+                            "Admin permission required"
+                          ]
+                        },
+                        "redirectTo": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "NOT_FOUND",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR",
+                            "NOT_FOUND",
+                            "ROLE_NAME_TAKEN",
+                            "ROLE_LIMIT_EXCEEDED",
+                            "ROLE_IDENTITY_STALE",
+                            "ROLE_PROTECTED",
+                            "ROLE_INACTIVE",
+                            "ROLE_IN_USE",
+                            "ROLE_IMPLICIT",
+                            "ACTOR_GENERATION_STALE",
+                            "NOT_A_MEMBER",
+                            "ALREADY_A_MEMBER",
+                            "DESTRUCTIVE_CONFIRMATION_REQUIRED",
+                            "POLICY_REVISION_STALE",
+                            "POLICY_SNAPSHOT_CONFLICT",
+                            "POLICY_SNAPSHOT_INVALID",
+                            "POLICY_UNUSABLE",
+                            "POLICY_SCOPE_MISMATCH",
+                            "AUTHORIZATION_OPERATION_IN_PROGRESS",
+                            "IDEMPOTENCY_KEY_CONFLICT",
+                            "EXTERNAL_KEY_STALE",
+                            "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
+                            "CONFLICT"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "operationId": {
+                          "type": "string"
+                        },
+                        "retryAt": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "properties": {
+                            "policies": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "policyId": {
+                                    "type": "string"
+                                  },
+                                  "anchorPageId": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "level": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "policyId",
+                                  "anchorPageId"
+                                ]
+                              }
+                            },
+                            "members": {
+                              "type": "boolean"
+                            },
+                            "digest": {
+                              "type": "string"
+                            },
+                            "reason": {
+                              "type": "string"
+                            },
+                            "integrityCode": {
+                              "type": "string"
+                            },
+                            "roleId": {
+                              "type": "string"
+                            },
+                            "userId": {
+                              "type": "string"
+                            },
+                            "scope": {
+                              "type": "string"
+                            },
+                            "bindingErrors": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "index": {
+                                    "type": "integer"
+                                  },
+                                  "code": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "index",
+                                  "code"
+                                ]
+                              }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
+                            },
+                            "fieldErrors": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "formErrors": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Refused; a replayed refusal carries its code only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR",
+                            "NOT_FOUND",
+                            "ROLE_NAME_TAKEN",
+                            "ROLE_LIMIT_EXCEEDED",
+                            "ROLE_IDENTITY_STALE",
+                            "ROLE_PROTECTED",
+                            "ROLE_INACTIVE",
+                            "ROLE_IN_USE",
+                            "ROLE_IMPLICIT",
+                            "ACTOR_GENERATION_STALE",
+                            "NOT_A_MEMBER",
+                            "ALREADY_A_MEMBER",
+                            "DESTRUCTIVE_CONFIRMATION_REQUIRED",
+                            "POLICY_REVISION_STALE",
+                            "POLICY_SNAPSHOT_CONFLICT",
+                            "POLICY_SNAPSHOT_INVALID",
+                            "POLICY_UNUSABLE",
+                            "POLICY_SCOPE_MISMATCH",
+                            "AUTHORIZATION_OPERATION_IN_PROGRESS",
+                            "IDEMPOTENCY_KEY_CONFLICT",
+                            "EXTERNAL_KEY_STALE",
+                            "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
+                            "CONFLICT"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "operationId": {
+                          "type": "string"
+                        },
+                        "retryAt": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "properties": {
+                            "policies": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "policyId": {
+                                    "type": "string"
+                                  },
+                                  "anchorPageId": {
+                                    "type": [
+                                      "string",
+                                      "null"
+                                    ]
+                                  },
+                                  "level": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "policyId",
+                                  "anchorPageId"
+                                ]
+                              }
+                            },
+                            "members": {
+                              "type": "boolean"
+                            },
+                            "digest": {
+                              "type": "string"
+                            },
+                            "reason": {
+                              "type": "string"
+                            },
+                            "integrityCode": {
+                              "type": "string"
+                            },
+                            "roleId": {
+                              "type": "string"
+                            },
+                            "userId": {
+                              "type": "string"
+                            },
+                            "scope": {
+                              "type": "string"
+                            },
+                            "bindingErrors": {
+                              "type": "array",
+                              "items": {
+                                "type": "object",
+                                "properties": {
+                                  "index": {
+                                    "type": "integer"
+                                  },
+                                  "code": {
+                                    "type": "string"
+                                  }
+                                },
+                                "required": [
+                                  "index",
+                                  "code"
+                                ]
+                              }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -134858,6 +136813,12 @@
                         },
                         "present": {
                           "type": "boolean"
+                        },
+                        "label": {
+                          "type": [
+                            "string",
+                            "null"
+                          ]
                         }
                       },
                       "required": [
@@ -134945,6 +136906,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT"
                           ]
                         },
@@ -135022,6 +136988,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -135167,6 +137148,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT"
                           ]
                         },
@@ -135244,6 +137230,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -135311,6 +137312,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT"
                           ]
                         },
@@ -135388,6 +137394,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -136164,6 +138185,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT"
                           ]
                         },
@@ -136241,6 +138267,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -136308,6 +138349,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT"
                           ]
                         },
@@ -136385,6 +138431,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -136642,6 +138703,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT"
                           ]
                         },
@@ -136719,6 +138785,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -136864,6 +138945,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT"
                           ]
                         },
@@ -136941,6 +139027,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -137008,6 +139109,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT"
                           ]
                         },
@@ -137085,6 +139191,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -137413,6 +139534,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT"
                           ]
                         },
@@ -137490,6 +139616,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -139194,6 +141335,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT"
                           ]
                         },
@@ -139271,6 +141417,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",
@@ -140046,6 +142207,11 @@
                             "IDEMPOTENCY_KEY_CONFLICT",
                             "EXTERNAL_KEY_STALE",
                             "EXTERNAL_KEY_TAKEN",
+                            "ROLE_OWNED",
+                            "ROLE_OWNERSHIP_CONFLICT",
+                            "EXTERNAL_KEY_OWNER_CONFLICT",
+                            "MAPPING_CONFIRMATION_REQUIRED",
+                            "MAPPING_CONFIRMATION_STALE",
                             "CONFLICT"
                           ]
                         },
@@ -140123,6 +142289,21 @@
                                   "code"
                                 ]
                               }
+                            },
+                            "provider": {
+                              "type": "string"
+                            },
+                            "providers": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "memberCount": {
+                              "type": "integer"
+                            },
+                            "managesPolicy": {
+                              "type": "boolean"
                             },
                             "fieldErrors": {
                               "type": "object",

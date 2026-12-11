@@ -139,6 +139,11 @@ export const ERROR_MESSAGE_KEYS = {
   AUTHORIZATION_OPERATION_IN_PROGRESS: m['errors.authorization_operation_in_progress'],
   EXTERNAL_KEY_STALE: m['errors.external_key_stale'],
   EXTERNAL_KEY_TAKEN: m['errors.external_key_taken'],
+  ROLE_OWNED: m['errors.role_owned'],
+  ROLE_OWNERSHIP_CONFLICT: m['errors.role_ownership_conflict'],
+  EXTERNAL_KEY_OWNER_CONFLICT: m['errors.external_key_owner_conflict'],
+  MAPPING_CONFIRMATION_REQUIRED: m['errors.mapping_confirmation_required'],
+  MAPPING_CONFIRMATION_STALE: m['errors.mapping_confirmation_stale'],
   // page hierarchy operations and creation (RFC-0026)
   POLICY_MODEL_REQUIRED: m['errors.policy_model_required'],
   POINTER_OPERATION_BUSY: m['errors.pointer_operation_busy'],

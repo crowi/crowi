@@ -16,6 +16,8 @@ const MODULE = 'admin-role-reads';
 
 const USAGE_PAGE_LIMIT = 100;
 const USAGE_PAGE_MAX = 200;
+const MANAGE_SCAN_PAGE = 100;
+const MANAGE_SCAN_PAGES_MAX = 10;
 
 /**
  * What an administrator sees about where one Role is used: the current policy heads that name it, one page
@@ -129,6 +131,36 @@ export async function readAdminRoleUsage(
       ? (await findActiveEveryoneManageWitness(crowi, { excludeUserIds: [] })) !== null
       : await hasRoleMembersPrimary(crowi, input.roleId);
   return { kind: 'ok', items: Object.freeze(items), next: page.next, members };
+}
+
+/**
+ * Whether any current policy gives the Role `manage`. A head that cannot be verified, or more policies than
+ * the scan covers, counts as yes: the answer decides how much a confirmation warns about.
+ */
+async function roleManagesAnyPolicy(crowi: Crowi, roleId: Types.ObjectId): Promise<boolean> {
+  const principalId = objectIdHex(roleId);
+  const principalKeys = [principalKeyOf({ principalType: 'role', principalId })];
+  let after: Types.ObjectId | undefined;
+  try {
+    for (let scanned = 0; scanned < MANAGE_SCAN_PAGES_MAX; scanned++) {
+      const page = await readPolicyHeadsByPrincipals(crowi, { principalKeys, after, limit: MANAGE_SCAN_PAGE });
+      for (const head of page.items) {
+        const grants = await readCurrentPolicyGrants(crowi, head);
+        if (grants.some((g) => g.principalType === 'role' && g.principalId === principalId && g.level === 'manage')) return true;
+      }
+      if (!page.next) return false;
+      after = page.next;
+    }
+  } catch (err) {
+    if (!(err instanceof SnapshotIntegrityError)) throw err;
+  }
+  return true;
+}
+
+/** What an administrator is shown, and must echo, before a Role's first mapping to a role-syncing provider. */
+export async function readRoleMappingConfirmationFacts(crowi: Crowi, roleId: Types.ObjectId): Promise<{ memberCount: number; managesPolicy: boolean }> {
+  const [memberCount, managesPolicy] = await Promise.all([countRoleMemberships(crowi, roleId), roleManagesAnyPolicy(crowi, roleId)]);
+  return { memberCount, managesPolicy };
 }
 
 type ActiveRole = Awaited<ReturnType<typeof readActiveRoles>>['items'][number];

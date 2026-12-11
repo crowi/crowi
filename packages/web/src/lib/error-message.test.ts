@@ -52,4 +52,9 @@ describe('errorMessage', () => {
     }
     expect(Object.keys(ERROR_MESSAGE_KEYS).sort()).toEqual([...ERROR_CODES].sort());
   });
+
+  it.each(['en', 'ja'] as const)('has a message for every ErrorCode (%s)', (locale) => {
+    overwriteGetLocale(() => locale);
+    expect(ERROR_CODES.filter((code) => !errorMessage(code))).toEqual([]);
+  });
 });

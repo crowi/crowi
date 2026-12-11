@@ -1001,6 +1001,7 @@ const adminAuthorizationContractApp = new OpenAPIHono()
   .openapi(adminRolesRoutes.getRoleUsageRoute, (c) => c.json({ items: [], next: null, members: false }, 200))
   .openapi(adminRolesRoutes.listRoleExternalKeysRoute, (c) => c.json({ items: [], next: null }, 200))
   .openapi(adminRolesRoutes.setRoleExternalKeyRoute, (c) => c.json(stubAdminExternalKey, 200))
+  .openapi(adminRolesRoutes.updateRoleExternalKeyLabelRoute, (c) => c.json(stubAdminExternalKey, 200))
   .openapi(adminRolesRoutes.unsetRoleExternalKeyRoute, (c) => c.json(stubAdminExternalKey, 200))
   .openapi(adminAccessRoutes.getRootPolicyRoute, (c) =>
     c.json(
