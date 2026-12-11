@@ -13,9 +13,10 @@ import {
   DISCORD_API_BASE,
   DISCORD_REQUEST_TIMEOUT_MS,
   type DiscordFetch,
+  failureReasonOf,
+  gateOf,
   isDiscordGuildMember,
   isRecord,
-  lacksRequiredRole,
   parseJson,
   SNOWFLAKE_PATTERN,
   sanitizeName,
@@ -94,23 +95,9 @@ async function botGet(path: string, botToken: string, deps: DiscordDirectoryDeps
   return send(path, botToken, deps.fetch);
 }
 
-function failureReasonOf(status: number): ExternalDirectoryFailureReason {
-  if (status === 401 || status === 403) return 'auth-failed';
-  if (status === 404) return 'resource-missing';
-  if (status === 429) return 'rate-limited';
-  if (status >= 500) return 'unreachable';
-  return 'unknown';
-}
-
 function isUnknownMember(reply: DiscordReply): boolean {
   const value = parseJson(reply.body)?.value;
   return reply.status === 404 && isRecord(value) && value.code === DISCORD_UNKNOWN_MEMBER;
-}
-
-function gateOf(roles: readonly string[], pending: boolean, requiredRoleIds: readonly string[]): 'admitted' | 'required-role-missing' | 'pending' {
-  // A missing required role wins over pending: it is the one that empties the member's report.
-  if (lacksRequiredRole(roles, requiredRoleIds)) return 'required-role-missing';
-  return pending ? 'pending' : 'admitted';
 }
 
 function isDiscordRole(value: unknown): value is DiscordRole {

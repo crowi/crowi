@@ -1,6 +1,13 @@
-import { type CrowiPlugin, createOAuth2Driver, type PluginContext, type ReadonlyDeep } from '@crowi/plugin-api';
+import { type CrowiPlugin, createOAuth2Driver, type OAuthTokens, type PluginContext, type ReadonlyDeep } from '@crowi/plugin-api';
 import { z } from 'zod/v3';
-import { DISCORD_AUTHORIZE_URL, DISCORD_TOKEN_URL, fetchDiscordProfile, SNOWFLAKE_PATTERN } from './discord-api';
+import {
+  DISCORD_AUTHORIZE_URL,
+  DISCORD_TOKEN_URL,
+  type DiscordSignInInput,
+  fetchDiscordProfile,
+  inspectDiscordProfile,
+  SNOWFLAKE_PATTERN,
+} from './discord-api';
 import { createDiscordMemberDirectory, verifyDiscordConfig } from './member-directory';
 
 /**
@@ -51,6 +58,11 @@ function readClientConfig(ctx: PluginContext): { clientId: string; clientSecret:
   const config = readDiscordConfig(ctx);
   if (!config?.clientId || !config.clientSecret || !SNOWFLAKE_PATTERN.test(config.guildId)) return null;
   return { clientId: config.clientId, clientSecret: config.clientSecret };
+}
+
+function readSignInInput(ctx: PluginContext, tokens: OAuthTokens): DiscordSignInInput {
+  const config = readDiscordConfig(ctx);
+  return { accessToken: tokens.accessToken, guildId: config?.guildId ?? '', requiredRoleIds: config?.requiredRoleIds ?? [] };
 }
 
 export const plugin: CrowiPlugin = {
@@ -108,13 +120,8 @@ export const plugin: CrowiPlugin = {
         syncsExternalRoles: true,
         memberDirectory: createDiscordMemberDirectory(() => readDiscordConfig(ctx), { fetch: globalThis.fetch }),
         getClientConfig: () => readClientConfig(ctx),
-        fetchProfile: async (tokens) => {
-          const config = readDiscordConfig(ctx);
-          return fetchDiscordProfile(
-            { accessToken: tokens.accessToken, guildId: config?.guildId ?? '', requiredRoleIds: config?.requiredRoleIds ?? [] },
-            { fetch: globalThis.fetch },
-          );
-        },
+        fetchProfile: async (tokens) => fetchDiscordProfile(readSignInInput(ctx, tokens), { fetch: globalThis.fetch }),
+        inspectProfile: async (tokens) => inspectDiscordProfile(readSignInInput(ctx, tokens), { fetch: globalThis.fetch }),
       }),
     );
   },
