@@ -7,6 +7,7 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { ErrorAlert } from '@/components/ui/error-alert';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
+import { AuthProviderToolsSection } from '@/components/admin/auth-provider-tools';
 import { ClearPluginRenderCacheButton } from '@/components/admin/plugin-clear-cache-button';
 import { PluginConfigForm } from '@/components/admin/plugin-config-form';
 import { PluginDepsBanner } from '@/components/admin/plugin-deps-banner';
@@ -61,6 +62,7 @@ function PluginEditContent() {
               <PluginConfigForm key={data.name} config={data} />
             </CardContent>
           </Card>
+          <AuthProviderToolsSection pluginName={data.name} />
         </>
       )}
     </div>

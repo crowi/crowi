@@ -119,6 +119,7 @@ export const ERROR_MESSAGE_KEYS = {
   // (plugin-config-form.tsx's confirmation dialog) renders its own
   // count-bearing message instead of this parameterless one.
   LINKED_IDENTITIES_EXIST: m['errors.linked_identities_exist'],
+  EXTERNAL_DIRECTORY_UNAVAILABLE: m['errors.external_directory_unavailable'],
   // page authorization administration (RFC-0026)
   ROLE_NAME_TAKEN: m['errors.role_name_taken'],
   ROLE_LIMIT_EXCEEDED: m['errors.role_limit_exceeded'],

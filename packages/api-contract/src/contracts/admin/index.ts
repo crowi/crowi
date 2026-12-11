@@ -16,6 +16,7 @@ export * from './ai-integrations';
 export * from './app';
 export * from './artifact';
 export * from './auth';
+export * from './auth-providers';
 export * from './mail';
 export * from './page-deletion';
 export * from './plugins';

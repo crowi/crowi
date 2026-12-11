@@ -1,6 +1,6 @@
 import type { AuthProfile, AuthVerifyResult } from '@crowi/plugin-api';
 
-const DISCORD_API_BASE = 'https://discord.com/api/v10';
+export const DISCORD_API_BASE = 'https://discord.com/api/v10';
 export const DISCORD_AUTHORIZE_URL = 'https://discord.com/oauth2/authorize';
 export const DISCORD_TOKEN_URL = 'https://discord.com/api/oauth2/token';
 export const DISCORD_REQUEST_TIMEOUT_MS = 5_000;
@@ -95,7 +95,7 @@ function isDiscordUser(value: unknown): value is DiscordUser {
  * One bad role entry invalidates the whole member: a list with entries dropped
  * would be taken as a true report and remove the user from Roles.
  */
-function isDiscordGuildMember(value: unknown): value is DiscordGuildMember {
+export function isDiscordGuildMember(value: unknown): value is DiscordGuildMember {
   return (
     isRecord(value) &&
     Array.isArray(value.roles) &&
@@ -104,10 +104,19 @@ function isDiscordGuildMember(value: unknown): value is DiscordGuildMember {
   );
 }
 
-export function sanitizeDisplayName(raw: string): string {
+export function sanitizeName(raw: string, maxCodePoints: number): string {
   const cleaned = raw.replace(UNSAFE_NAME_CHARACTERS, '').trim();
   // `Array.from` splits by code point, so a surrogate pair is never cut in half.
-  return Array.from(cleaned).slice(0, DISPLAY_NAME_MAX_CODE_POINTS).join('').trim();
+  return Array.from(cleaned).slice(0, maxCodePoints).join('').trim();
+}
+
+export function sanitizeDisplayName(raw: string): string {
+  return sanitizeName(raw, DISPLAY_NAME_MAX_CODE_POINTS);
+}
+
+/** An empty requirement admits everyone. */
+export function lacksRequiredRole(roles: readonly string[], requiredRoleIds: readonly string[]): boolean {
+  return requiredRoleIds.length > 0 && !requiredRoleIds.some((roleId) => roles.includes(roleId));
 }
 
 function buildProfile(user: DiscordUser, member: DiscordGuildMember): AuthProfile {
@@ -145,9 +154,7 @@ export async function fetchDiscordProfile(
   if (!isDiscordGuildMember(member)) return reject('discord-malformed-response');
 
   if (member.pending === true) return reject('discord-member-pending');
-  if (requiredRoleIds.length > 0 && !requiredRoleIds.some((roleId) => member.roles.includes(roleId))) {
-    return reject('discord-required-role-missing');
-  }
+  if (lacksRequiredRole(member.roles, requiredRoleIds)) return reject('discord-required-role-missing');
 
   return { ok: true, profile: buildProfile(user, member) };
 }

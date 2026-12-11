@@ -80,8 +80,9 @@ A marker at the start of a config field's Zod `describe()` changes how the admin
 | --- | --- | --- |
 | `@sensitive` | `@sensitive <description>` | Encrypted on save and decrypted on read; rendered as a secret input in the admin UI |
 | `@action` | `@action "<label>" <METHOD> <path>` | Puts a button next to the field that calls one of this plugin's routes |
+| `@externalRoles` | `@externalRoles <driver name> <description>` | Lets the admin UI pick the role IDs of an auth provider by role name |
 
-`@sensitive` encryption depends on `CROWI_ENCRYPTION_KEY` ([Encrypting sensitive settings](../operations/encryption)). An `@action` target is a route registered through `registerRoutes`.
+`@sensitive` encryption depends on `CROWI_ENCRYPTION_KEY` ([Encrypting sensitive settings](../operations/encryption)). An `@action` target is a route registered through `registerRoutes`. `@externalRoles` works only on a string-array field (`z.array(z.string())`), and `<driver name>` must be an auth driver registered by the same plugin. The role list is read through that driver's `memberDirectory`.
 
 ## Related pages
 

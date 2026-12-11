@@ -1,4 +1,11 @@
-import type { AuthDriver, AuthRegistry, OAuth2AuthDriver, PluginConfigVerificationSnapshot, PluginContext } from '@crowi/plugin-api';
+import {
+  type AuthDriver,
+  type AuthRegistry,
+  getExternalRolesAnnotation,
+  type OAuth2AuthDriver,
+  type PluginConfigVerificationSnapshot,
+  type PluginContext,
+} from '@crowi/plugin-api';
 import { DiscordConfigSchema, plugin } from './index';
 
 const GUILD_ID = '123456789012345678';
@@ -95,6 +102,19 @@ describe('@crowi/plugin-discord', () => {
         syncsExternalRoles: true,
       });
       expect(driver.iconUrl).toBeUndefined();
+    });
+
+    it('offers a member directory that follows the saved bot token', () => {
+      let config: unknown = CONFIGURED;
+      const { driver } = register(() => config);
+
+      expect(driver.memberDirectory?.isConfigured()).toBe(false);
+      config = { ...CONFIGURED, botToken: 'bot' };
+      expect(driver.memberDirectory?.isConfigured()).toBe(true);
+    });
+
+    it('marks the required roles as role IDs of its own driver', () => {
+      expect(getExternalRolesAnnotation(DiscordConfigSchema.shape.requiredRoleIds)).toEqual({ provider: 'discord' });
     });
 
     it('is enabled only while the client ID, secret and server ID are all usable, read on every request', () => {
