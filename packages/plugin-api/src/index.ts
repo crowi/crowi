@@ -34,6 +34,11 @@ export type {
   CreateOidcDriverOptions,
   CredentialAuthDriver,
   CredentialField,
+  ExternalDirectoryFailureReason,
+  ExternalGroupRole,
+  ExternalMemberDirectory,
+  ExternalMemberLookup,
+  ExternalRoleListResult,
   OAuth2AuthDriver,
   OAuthClientConfig,
   OAuthTokens,
@@ -81,6 +86,13 @@ export type {
   UrlInlineExpansionRule,
 } from './renderer';
 export type { PluginRouteHandler, PluginRouteMethod, PluginRouteOptions, PluginRouterScope } from './routes';
-export { ACTION_FIELD_MARKER, getActionAnnotation, isSensitiveField, SENSITIVE_FIELD_MARKER } from './schema-markers';
+export {
+  ACTION_FIELD_MARKER,
+  EXTERNAL_ROLES_FIELD_MARKER,
+  getActionAnnotation,
+  getExternalRolesAnnotation,
+  isSensitiveField,
+  SENSITIVE_FIELD_MARKER,
+} from './schema-markers';
 export { extractSvgDimensions, sanitizeSvg } from './svg';
 export type { SanitizeSvgPolicy, SanitizeSvgResult } from './svg';
