@@ -18,7 +18,7 @@ export interface OnLoadDocumentDeps {
   docBaseRevisions?: DocBaseRevisionStore;
   /** The epoch anchor: recorded per document object (and by name) on every load. */
   docEpochRevisions: DocEpochStore;
-  /** A document being drained after an external edit keeps the invalidator's sentinel base. */
+  /** A document materialised during an external-edit drain keeps the sentinel base until the drain ends. */
   invalidatedPages?: InvalidatedPagesStore;
 }
 
@@ -53,8 +53,8 @@ class LoadSnapshotConflict extends Error {}
  *      instead: they descend from the discarded lineage. With no checkpoint and a non-empty body seed, rows older
  *      than the seeded revision descend from a superseded lineage and are swept; newer ones replay.
  *
- * The document's epoch is fixed on the document object itself, and the doc base is recorded unless an external-edit
- * drain holds the sentinel.
+ * The document's epoch is fixed on the document object itself, and the doc base is recorded — or, while an
+ * external-edit drain holds the sentinel, handed to the drain to record when it ends.
  */
 export function createOnLoadDocument(deps: OnLoadDocumentDeps) {
   const { persistence, docBaseRevisions, docEpochRevisions, invalidatedPages } = deps;
@@ -210,7 +210,8 @@ export function createOnLoadDocument(deps: OnLoadDocumentDeps) {
       if (!invalidatedPages?.isInvalidating(name)) {
         docBaseRevisions?.set(name, page.canonicalRevisionId);
       } else {
-        debug('page %s is mid-invalidation drain — leaving the sentinel doc base in place', name);
+        invalidatedPages.deferDocBase(name, page.canonicalRevisionId);
+        debug('page %s is mid-invalidation drain — the sentinel doc base stays until the drain ends', name);
       }
       if (built.forceReload) broadcastForceReload(instance as Hocuspocus | undefined, name, built.forceReload);
       await sweep(name, built.sweepIds, 'stale-epoch, superseded or corrupt');
