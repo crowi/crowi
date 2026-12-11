@@ -14,7 +14,7 @@ export const adminAuthProviderKeys = {
 };
 
 /** A sync run keeps starting users for 25 s and answers within about 40 s, past the client's default timeout. */
-export const SYNC_RUN_TIMEOUT_MS = 60_000;
+const SYNC_RUN_TIMEOUT_MS = 60_000;
 
 export type ExternalDirectoryReason = ExternalDirectoryUnavailableError['error']['details']['reason'];
 

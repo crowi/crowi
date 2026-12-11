@@ -3,28 +3,18 @@
  * calls into it. The plugin is not trusted to keep the declared shapes, so whatever it throws or returns is
  * turned into one of them here before anything acts on it.
  */
-import { ExternalDirectoryFailureReasonSchema } from '@crowi/api-contract';
+import { type AuthProvider, ExternalDirectoryFailureReasonSchema } from '@crowi/api-contract';
 import type { AuthDriver, ExternalDirectoryFailureReason, ExternalMemberDirectory, ExternalMemberLookup, ExternalRoleListResult } from '@crowi/plugin-api';
 import type Crowi from 'src/crowi';
 import { createLogger } from 'src/util/logger';
 import { EXTERNAL_ID_PATTERN, isRoleSyncingDriver, normalizeExternalRoles } from './external-roles';
 
-export const EXTERNAL_GROUP_ROLES_MAX = 250;
+const EXTERNAL_GROUP_ROLES_MAX = 250;
 
 /** Counted in code points. */
 const EXTERNAL_ROLE_NAME_MAX = 100;
 
 type FederatedAuthDriver = Extract<AuthDriver, { kind: 'oauth2' | 'oidc' }>;
-
-export interface AuthProviderInfo {
-  name: string;
-  plugin: string;
-  kind: FederatedAuthDriver['kind'];
-  buttonLabel: string;
-  configured: boolean;
-  syncsExternalRoles: boolean;
-  directory: 'absent' | 'unconfigured' | 'configured';
-}
 
 /** A directory together with the name it is registered under, which is what its failures are logged against. */
 export interface NamedMemberDirectory {
@@ -56,7 +46,7 @@ function hasClientConfig(driver: FederatedAuthDriver): boolean {
 }
 
 /** Every registered redirect sign-in provider, in name order. Reaches no external service. */
-export function listFederatedAuthProviders(crowi: Crowi): AuthProviderInfo[] {
+export function listFederatedAuthProviders(crowi: Crowi): AuthProvider[] {
   const { auth } = crowi.getPlugins();
   return auth
     .list()
@@ -65,7 +55,7 @@ export function listFederatedAuthProviders(crowi: Crowi): AuthProviderInfo[] {
       const driver = auth.get(driverName);
       if (!isFederatedDriver(driver)) return [];
       const syncsExternalRoles = isRoleSyncingDriver(driver);
-      let directory: AuthProviderInfo['directory'] = 'absent';
+      let directory: AuthProvider['directory'] = 'absent';
       if (syncsExternalRoles && driver.memberDirectory) {
         directory = isDirectoryConfigured(driver.memberDirectory) ? 'configured' : 'unconfigured';
       }

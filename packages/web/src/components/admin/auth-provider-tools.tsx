@@ -98,7 +98,7 @@ function syncErrorText(error: Error): string {
   return error.reason ? `${error.message} (${directoryReasonText(error.reason)})` : error.message;
 }
 
-export function SyncNowButton({ pending, onConfirm }: { pending: boolean; onConfirm: () => void }) {
+function SyncNowButton({ pending, onConfirm }: { pending: boolean; onConfirm: () => void }) {
   const [open, setOpen] = useState(false);
   return (
     <>
@@ -129,7 +129,7 @@ interface SyncRunResultPanelProps {
   onContinue: (after: string) => void;
 }
 
-export function SyncRunResultPanel({ result, pending, onContinue }: SyncRunResultPanelProps) {
+function SyncRunResultPanel({ result, pending, onContinue }: SyncRunResultPanelProps) {
   return (
     <div className={result ? 'mt-4 space-y-4 rounded-md border p-4 text-sm' : undefined}>
       {/* Mounted before there is a result: a live region inserted together with its text may never be announced. */}

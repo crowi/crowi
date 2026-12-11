@@ -24,7 +24,7 @@ import type { DiscordConfig } from './index';
 import { verifyDiscordClientCredentials } from './verify';
 
 /** The longest `retry_after` of a 429 worth waiting out; anything longer is reported as rate-limited. */
-export const DISCORD_RETRY_AFTER_MAX_MS = 2_000;
+const DISCORD_RETRY_AFTER_MAX_MS = 2_000;
 /** Discord's JSON error codes, which tell "not in the server" apart from "no such server". */
 export const DISCORD_UNKNOWN_MEMBER = 10007;
 export const DISCORD_UNKNOWN_GUILD = 10004;

@@ -48,7 +48,7 @@ type Departure = SyncRunResult['departed'][number]['reason'];
 type StopReason = NonNullable<SyncRunResult['stoppedBy']>;
 
 /** What a lookup says to sync, or `null` when it says nothing about the user's roles. */
-export function reportOfLookup(lookup: ExternalMemberLookup): { reported: readonly string[]; departed: Departure | null } | null {
+function reportOfLookup(lookup: ExternalMemberLookup): { reported: readonly string[]; departed: Departure | null } | null {
   if (lookup.kind === 'failed') return null;
   if (lookup.kind === 'not-a-member') return { reported: [], departed: 'left' };
   if (lookup.gate === 'required-role-missing') return { reported: [], departed: 'required-role-missing' };
