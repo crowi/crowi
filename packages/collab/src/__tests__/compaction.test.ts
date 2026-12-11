@@ -43,10 +43,19 @@ function manualSchedule() {
         },
       };
     },
-    async runAll() {
+    /**
+     * Fires the due callbacks and waits until the jobs they started have settled. A fired callback does not hand
+     * back its job's promise, and a job's Mongo round trips can take any time on a loaded machine, so this waits for
+     * the state every finished job leaves behind: it has re-armed a timer, or it is gone from `pendingJobs()`.
+     */
+    async runAll(compactor: Compactor) {
       const due = pending.splice(0).filter((entry) => !entry.cancelled);
       for (const entry of due) entry.fn();
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      const deadline = Date.now() + 10_000;
+      while (!pending.some((entry) => !entry.cancelled) && compactor.pendingJobs().length > 0) {
+        if (Date.now() > deadline) throw new Error('manualSchedule.runAll: the fired jobs neither re-armed nor finished within 10s');
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
     },
   };
 }
@@ -268,8 +277,9 @@ describe('createCompactor', () => {
       persistence.controls.beforeCheckpointCommit = async () => {
         if (left <= 0) return;
         left -= 1;
-        // A pointer-moving save checkpointed in between: the stored bytes changed under every attempt.
-        await models.Page.collection.updateOne({ _id: new Types.ObjectId(pageId) }, { $set: { yjsCheckpointAt: new Date(Date.now() + left) } });
+        // A pointer-moving save checkpointed in between: the stored bytes changed under every attempt. The stamp is a
+        // counter, not the clock: two attempts 1ms apart would otherwise write the same value and the CAS would match.
+        await models.Page.collection.updateOne({ _id: new Types.ObjectId(pageId) }, { $set: { yjsCheckpointAt: new Date(misses - left) } });
       };
       const schedule = manualSchedule();
       const compactor: Compactor = createCompactor({ persistence: persistence.port, schedule: schedule.schedule });
@@ -283,7 +293,7 @@ describe('createCompactor', () => {
       expect(compactor.pendingJobs()).toEqual([{ pageId, epoch: 0 }]);
       expect(schedule.pending.map((entry) => entry.ms)).toEqual([5000]);
       live.destroy();
-      await schedule.runAll();
+      await schedule.runAll(compactor);
       expect(compactor.pendingJobs()).toEqual([]);
       // The journal is gone (TTL), the document unloaded: the reload still has the edit.
       await models.PageYjsUpdate.collection.deleteMany({ pageId: new Types.ObjectId(pageId) });
@@ -296,8 +306,8 @@ describe('createCompactor', () => {
       await compactor.compactDocument(pageId, docOf('first '), 0);
       const second = docOf('second');
       expect(await compactor.compactDocument(pageId, second, 0)).toBeNull();
-      await schedule.runAll();
-      await schedule.runAll();
+      await schedule.runAll(compactor);
+      await schedule.runAll(compactor);
       const text = textOf(payloadToUint8Array((await pageRow(pageId))?.yjsState));
       expect(text).toContain('first');
       expect(text).toContain('second');
@@ -311,7 +321,7 @@ describe('createCompactor', () => {
       const delays: number[] = [];
       for (let i = 0; i < 6; i++) {
         delays.push(schedule.pending[schedule.pending.length - 1].ms);
-        await schedule.runAll();
+        await schedule.runAll(compactor);
       }
       expect(delays).toEqual([5000, 10000, 20000, 40000, 60000, 60000]);
     });
@@ -322,7 +332,7 @@ describe('createCompactor', () => {
       await compactor.compactDocument(pageId, docOf('old generation'), 0);
       expect(compactor.pendingJobs()).toHaveLength(1);
       await models.Page.collection.updateOne({ _id: new Types.ObjectId(pageId) }, { $set: { collabLifecycleVersion: 1 } });
-      await schedule.runAll();
+      await schedule.runAll(compactor);
       expect(compactor.pendingJobs()).toEqual([]);
       expect((await pageRow(pageId))?.yjsState ?? null).toBeNull();
     });

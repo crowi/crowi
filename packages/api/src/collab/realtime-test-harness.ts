@@ -185,9 +185,10 @@ async function main(): Promise<void> {
     recheckTickMs: Number(process.env.CROWI_RT_TICK_MS ?? 0),
     recheckDeadlineMs: Number(process.env.CROWI_RT_DEADLINE_MS ?? 5000),
     invalidateGraceMs: Number(process.env.CROWI_RT_GRACE_MS ?? 100),
-    // The drain runs through a fault point so a test can hold it past the grace.
+    // The drain runs through a fault point so a test can hold it past the grace. `CROWI_RT_DRAIN_DELAY_MS` starts it
+    // sooner than the grace, so a test can keep the drain window open by the hold alone, not by the clock.
     invalidateSchedule: (fn, ms) => {
-      setTimeout(() => void pass('engine.invalidateDrain').then(fn), ms);
+      setTimeout(() => void pass('engine.invalidateDrain').then(fn), Number(process.env.CROWI_RT_DRAIN_DELAY_MS ?? ms));
     },
     checkpointRetryBaseMs: Number(process.env.CROWI_RT_RETRY_MS ?? 5000),
   });

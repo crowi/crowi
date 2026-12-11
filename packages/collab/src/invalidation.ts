@@ -56,13 +56,23 @@ export interface InvalidatedPagesStore {
   isInvalidating(documentName: string): boolean;
   /** Explicitly clear the tombstone (drain finished). */
   clear(documentName: string): void;
+  /**
+   * Remember the revision a document materialised during the drain was seeded from: it keeps the sentinel base
+   * while the drain runs and receives this one when the drain ends. A new `mark` forgets it, since a later
+   * external write superseded that load.
+   */
+  deferDocBase(documentName: string, revisionId: string | null): void;
+  /** Take (and forget) the base deferred by `deferDocBase`. Unlike the tombstone it does not expire by the clock. */
+  takeDeferredDocBase(documentName: string): { revisionId: string | null } | undefined;
 }
 
 export function createInvalidatedPagesStore(): InvalidatedPagesStore {
   const expiries = new Map<string, number>();
+  const deferredBases = new Map<string, string | null>();
   return {
     mark(documentName, graceMs) {
       expiries.set(documentName, Date.now() + graceMs);
+      deferredBases.delete(documentName);
       debug('mark invalidating: %s (grace=%dms)', documentName, graceMs);
     },
     isInvalidating(documentName) {
@@ -78,6 +88,15 @@ export function createInvalidatedPagesStore(): InvalidatedPagesStore {
     clear(documentName) {
       expiries.delete(documentName);
     },
+    deferDocBase(documentName, revisionId) {
+      deferredBases.set(documentName, revisionId);
+    },
+    takeDeferredDocBase(documentName) {
+      if (!deferredBases.has(documentName)) return undefined;
+      const revisionId = deferredBases.get(documentName) ?? null;
+      deferredBases.delete(documentName);
+      return { revisionId };
+    },
   };
 }
 
@@ -86,8 +105,9 @@ export function createInvalidatedPagesStore(): InvalidatedPagesStore {
  * string can equal it, so the save flow's early divergence check
  * (`docBase !== liveRevisionStr`) and its compare-and-set pointer write both
  * reject an in-flight save on the stale doc — exactly the CONFLICT we want
- * (§G1 step 2c). The next `onLoadDocument` overwrites it with the real base
- * once the doc re-materialises from the new revision.
+ * (§G1 step 2c). A doc re-materialised from the new revision after the drain
+ * records its real base on load; one re-materialised during the drain gets it
+ * when the drain ends (`deferDocBase`).
  */
 export const INVALIDATED_DOC_BASE = '__crowi_invalidated__';
 
@@ -236,7 +256,8 @@ export function createPageInvalidator(opts: CreatePageInvalidatorOptions): PageI
             // completes (cleared in the drain's `finally` below, NOT here) so
             // a still-attached client's in-flight save keeps CONFLICTing
             // against the sentinel doc base, and so the re-materialising
-            // connection skips re-recording a real base (see `onLoadDocument`).
+            // connection defers recording its real base until the drain ends
+            // (see `onLoadDocument`).
             // The captured `doc` reference above keeps the broadcast working;
             // the detach only governs NEW connections. The stale doc's own
             // later unload must not remove a doc re-registered under the same
@@ -282,6 +303,11 @@ export function createPageInvalidator(opts: CreatePageInvalidatorOptions): PageI
               console.warn(`[crowi:collab] invalidatePages: closing stale connections failed for page ${pageId}:`, (err as Error).message);
             } finally {
               invalidatedPages.clear(pageId);
+              // Nothing else would record the base of a doc materialised during the drain: Hocuspocus hands every
+              // later connection that registered doc without loading it again, so each save would CONFLICT for as
+              // long as it stays loaded. A base recorded since (a load after the tombstone expired) wins.
+              const deferred = invalidatedPages.takeDeferredDocBase(pageId);
+              if (deferred && docBaseRevisions.get(pageId) === INVALIDATED_DOC_BASE) docBaseRevisions.set(pageId, deferred.revisionId);
             }
           }, graceMs);
         } catch (err) {

@@ -5,7 +5,8 @@
     "releases": "https://github.com/crowi/crowi/releases",
     "discord": "https://discord.gg/RyJ2zWPrPe",
     "sponsors": "https://github.com/sponsors/sotarok",
-    "compose": "https://crowi.wiki/compose.yaml"
+    "compose": "https://crowi.wiki/compose.yaml",
+    "customerLogo": "https://github.com/crowi/crowi/issues/new?template=customer-logo.yml"
   },
   "docs": {
     "quickstart": "guide/quickstart",
