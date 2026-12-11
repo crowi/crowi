@@ -13,7 +13,8 @@ import { makeApiResponse } from '@/lib/test-utils/mocks';
 // the one "real mutation" test below (AC-7) can delegate to it instead of
 // the isPending-simulating mock — its pending state then comes from an
 // actual `useMutation`, not a hand-rolled effect.
-const { useUpdateAdminPluginConfig, mutateAsync, realUseUpdateAdminPluginConfig, updateConfigPut } = vi.hoisted(() => ({
+const { useUpdateAdminPluginConfig, mutateAsync, realUseUpdateAdminPluginConfig, updateConfigPut, useExternalRoles } = vi.hoisted(() => ({
+  useExternalRoles: vi.fn(),
   useUpdateAdminPluginConfig: vi.fn(),
   mutateAsync: vi.fn(),
   realUseUpdateAdminPluginConfig: { current: null as unknown },
@@ -23,6 +24,10 @@ vi.mock('@/lib/use-admin-plugins', async () => {
   const actual = await vi.importActual<typeof import('@/lib/use-admin-plugins')>('@/lib/use-admin-plugins');
   realUseUpdateAdminPluginConfig.current = actual.useUpdateAdminPluginConfig;
   return { ...actual, useUpdateAdminPluginConfig };
+});
+vi.mock('@/lib/use-admin-auth-providers', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/use-admin-auth-providers')>('@/lib/use-admin-auth-providers');
+  return { ...actual, useExternalRoles };
 });
 // Only the wire layer underneath the real hook is mocked here (mirrors
 // `use-admin-plugins.test.tsx`'s own `vi.mock('./api-client', ...)`
@@ -340,5 +345,52 @@ describe('PluginConfigForm — one-per-line list input', () => {
 
     expect(textarea).toHaveValue(' A \n');
     expect(screen.getByRole('button', { name: '変更を保存' })).toBeDisabled();
+  });
+});
+
+describe('PluginConfigForm — external role ID fields (feature-discord-sync-now AC-21)', () => {
+  const config: PluginConfigResponse = {
+    name: '@crowi/plugin-synth-auth-test',
+    fields: [
+      { name: 'requiredRoleIds', kind: 'string-array', optional: false, externalRoles: { provider: 'synth' } },
+      { name: 'items', kind: 'string-array', optional: false },
+    ],
+    values: { requiredRoleIds: ['111'], items: [] },
+  };
+
+  it('renders only the annotated list as a role picker and saves the picked IDs as an array', async () => {
+    useExternalRoles.mockReturnValue({
+      data: {
+        status: 'ok',
+        roles: [
+          { id: '111', name: 'Admins' },
+          { id: '222', name: 'Members' },
+        ],
+      },
+      isError: false,
+    });
+    mutateAsync.mockResolvedValueOnce({ ok: true, hotReloaded: true, reconfigureFailed: false });
+
+    render(<PluginConfigForm config={config} />);
+    expect(useExternalRoles).toHaveBeenCalledWith('synth', { enabled: true });
+    expect(screen.getByRole('checkbox', { name: 'Admins' })).toBeChecked();
+    expect(screen.getByLabelText('items').tagName).toBe('TEXTAREA');
+    expect(screen.getAllByRole('textbox')).toHaveLength(1);
+    expect(screen.getByRole('button', { name: '変更を保存' })).toBeDisabled();
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Members' }));
+    fireEvent.click(screen.getByRole('button', { name: '変更を保存' }));
+
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalledWith({ values: { requiredRoleIds: ['111', '222'], items: [] } }));
+  });
+
+  it('keeps the line break typed into the textarea shown when the roles cannot be listed', () => {
+    useExternalRoles.mockReturnValue({ data: { status: 'unavailable', reason: 'not-configured' }, isError: false });
+
+    render(<PluginConfigForm config={config} />);
+    const textarea = screen.getByLabelText('requiredRoleIds');
+    fireEvent.change(textarea, { target: { value: 'A\n' } });
+
+    expect(textarea).toHaveValue('A\n');
   });
 });

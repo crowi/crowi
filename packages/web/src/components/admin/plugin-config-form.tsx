@@ -17,6 +17,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogClose, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { ExternalRoleIdsField } from '@/components/admin/external-role-ids-field';
 import { SecretField } from '@/components/admin/secret-field';
 import { LinkedIdentitiesExistError, PluginConfigValidationError, useUpdateAdminPluginConfig } from '@/lib/use-admin-plugins';
 import { acquireRefreshedToken, apiBaseUrl } from '@/lib/api-client';
@@ -307,19 +308,33 @@ function FieldRow({ field, pluginName, state, setState, issue, disabled }: Field
 
   if (field.kind === 'string-array') {
     const text = (state.values[field.name] as string | undefined) ?? '';
+    const id = `field-${field.name}`;
+    const onTextChange = (next: string) => setState((prev) => setValue(prev, field.name, next));
+    const label = (
+      <>
+        {labelDisplay}
+        {optional}
+      </>
+    );
+    const textarea = <Textarea id={id} value={text} onChange={(e) => onTextChange(e.target.value)} rows={4} disabled={disabled} />;
     return (
       <div className="space-y-1.5">
-        <Label htmlFor={`field-${field.name}`}>
-          {labelDisplay}
-          {optional}
-        </Label>
-        <Textarea
-          id={`field-${field.name}`}
-          value={text}
-          onChange={(e) => setState((prev) => setValue(prev, field.name, e.target.value))}
-          rows={4}
-          disabled={disabled}
-        />
+        {field.externalRoles ? (
+          <ExternalRoleIdsField
+            provider={field.externalRoles.provider}
+            text={text}
+            onTextChange={onTextChange}
+            fallback={textarea}
+            disabled={disabled}
+            id={id}
+            label={label}
+          />
+        ) : (
+          <>
+            <Label htmlFor={id}>{label}</Label>
+            {textarea}
+          </>
+        )}
         {description && <p className="text-muted-foreground text-xs">{description}</p>}
         {issue && (
           <p className="text-destructive text-xs" role="alert">
@@ -621,7 +636,7 @@ function defaultEmptyFor(field: PluginField): unknown {
   }
 }
 
-function normalizeStringArrayText(text: string): string[] {
+export function normalizeStringArrayText(text: string): string[] {
   return text
     .split('\n')
     .map((s) => s.trim())
