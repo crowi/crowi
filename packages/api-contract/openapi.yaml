@@ -89,6 +89,7 @@ components:
         - PLUGIN_NOT_FOUND
         - PLUGIN_CONFIG_VALIDATION_FAILED
         - LINKED_IDENTITIES_EXIST
+        - EXTERNAL_DIRECTORY_UNAVAILABLE
         - ROLE_NAME_TAKEN
         - ROLE_LIMIT_EXCEEDED
         - ROLE_IDENTITY_STALE
@@ -5450,6 +5451,13 @@ components:
             - label
             - method
             - path
+        externalRoles:
+          type: object
+          properties:
+            provider:
+              type: string
+          required:
+            - provider
         optional:
           type: boolean
       required:
@@ -5626,6 +5634,13 @@ components:
                   - label
                   - method
                   - path
+              externalRoles:
+                type: object
+                properties:
+                  provider:
+                    type: string
+                required:
+                  - provider
               optional:
                 type: boolean
             required:
@@ -81324,6 +81339,596 @@ paths:
                       - message
                 required:
                   - error
+  /admin/auth/providers:
+    get:
+      tags:
+        - admin.auth-providers
+      security:
+        - bearerAuth: []
+      summary: List the registered OAuth 2.0 / OIDC sign-in providers
+      responses:
+        '200':
+          description: Providers in name order
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        name:
+                          type: string
+                        plugin:
+                          type: string
+                        kind:
+                          type: string
+                          enum:
+                            - oauth2
+                            - oidc
+                        buttonLabel:
+                          type: string
+                        configured:
+                          type: boolean
+                        syncsExternalRoles:
+                          type: boolean
+                        directory:
+                          type: string
+                          enum:
+                            - absent
+                            - unconfigured
+                            - configured
+                      required:
+                        - name
+                        - plugin
+                        - kind
+                        - buttonLabel
+                        - configured
+                        - syncsExternalRoles
+                        - directory
+                required:
+                  - items
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - AUTHENTICATION_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Authentication is required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '403':
+          description: Admin web session required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - ADMIN_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Admin permission required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INTERNAL_ERROR
+                      message:
+                        type: string
+                        enum:
+                          - Internal server error
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+  /admin/auth/providers/{name}/external-roles:
+    get:
+      tags:
+        - admin.auth-providers
+      security:
+        - bearerAuth: []
+      summary: List the roles of the provider's group
+      parameters:
+        - schema:
+            type: string
+          required: true
+          name: name
+          in: path
+      responses:
+        '200':
+          description: The roles, or why they could not be read
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - type: object
+                    properties:
+                      status:
+                        type: string
+                        enum:
+                          - ok
+                      roles:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                            name:
+                              type: string
+                          required:
+                            - id
+                            - name
+                    required:
+                      - status
+                      - roles
+                  - type: object
+                    properties:
+                      status:
+                        type: string
+                        enum:
+                          - unavailable
+                      reason:
+                        type: string
+                        enum:
+                          - not-role-syncing
+                          - no-directory
+                          - not-configured
+                    required:
+                      - status
+                      - reason
+                  - type: object
+                    properties:
+                      status:
+                        type: string
+                        enum:
+                          - failed
+                      reason:
+                        type: string
+                        enum:
+                          - not-configured
+                          - unreachable
+                          - auth-failed
+                          - resource-missing
+                          - rate-limited
+                          - malformed
+                          - unknown
+                    required:
+                      - status
+                      - reason
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - AUTHENTICATION_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Authentication is required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '403':
+          description: Admin web session required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - ADMIN_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Admin permission required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '404':
+          description: NOT_FOUND (no such sign-in provider)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - NOT_FOUND
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INTERNAL_ERROR
+                      message:
+                        type: string
+                        enum:
+                          - Internal server error
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+  /admin/auth/providers/{name}/sync-runs:
+    post:
+      tags:
+        - admin.auth-providers
+      security:
+        - bearerAuth: []
+      summary: Apply the provider's current roles to every linked user
+      parameters:
+        - schema:
+            type: string
+          required: true
+          name: name
+          in: path
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                after:
+                  type: string
+                  pattern: ^[0-9a-fA-F]{24}$
+      responses:
+        '200':
+          description: What the run did, and where to continue it
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  runId:
+                    type: string
+                  counts:
+                    type: object
+                    properties:
+                      reconciled:
+                        type: integer
+                        minimum: 0
+                      changed:
+                        type: integer
+                        minimum: 0
+                      unchanged:
+                        type: integer
+                        minimum: 0
+                      failed:
+                        type: integer
+                        minimum: 0
+                      notReached:
+                        type: integer
+                        minimum: 0
+                    required:
+                      - reconciled
+                      - changed
+                      - unchanged
+                      - failed
+                      - notReached
+                  deltas:
+                    type: object
+                    properties:
+                      applied:
+                        type: integer
+                        minimum: 0
+                      pending:
+                        type: integer
+                        minimum: 0
+                      refused:
+                        type: integer
+                        minimum: 0
+                      notSettled:
+                        type: integer
+                        minimum: 0
+                      notStarted:
+                        type: integer
+                        minimum: 0
+                    required:
+                      - applied
+                      - pending
+                      - refused
+                      - notSettled
+                      - notStarted
+                  departed:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        userId:
+                          type: string
+                        username:
+                          type: string
+                        name:
+                          type: string
+                        status:
+                          type: integer
+                        reason:
+                          type: string
+                          enum:
+                            - left
+                            - required-role-missing
+                      required:
+                        - userId
+                        - username
+                        - name
+                        - status
+                        - reason
+                  departedTruncated:
+                    type: boolean
+                  next:
+                    type:
+                      - string
+                      - 'null'
+                  stoppedBy:
+                    type:
+                      - string
+                      - 'null'
+                    enum:
+                      - deadline
+                      - rate-limited
+                      - null
+                required:
+                  - runId
+                  - counts
+                  - deltas
+                  - departed
+                  - departedTruncated
+                  - next
+                  - stoppedBy
+        '400':
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - VALIDATION_ERROR
+                      message:
+                        type: string
+                      details:
+                        type: object
+                        properties:
+                          fieldErrors:
+                            type: object
+                            additionalProperties:
+                              type: array
+                              items:
+                                type: string
+                          formErrors:
+                            type: array
+                            items:
+                              type: string
+                        required:
+                          - fieldErrors
+                          - formErrors
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - AUTHENTICATION_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Authentication is required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '403':
+          description: Admin web session required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - ADMIN_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Admin permission required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '404':
+          description: NOT_FOUND (no such sign-in provider)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - NOT_FOUND
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '409':
+          description: EXTERNAL_DIRECTORY_UNAVAILABLE (nothing was changed)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - EXTERNAL_DIRECTORY_UNAVAILABLE
+                      message:
+                        type: string
+                      details:
+                        type: object
+                        properties:
+                          reason:
+                            type: string
+                            enum:
+                              - not-configured
+                              - unreachable
+                              - auth-failed
+                              - resource-missing
+                              - rate-limited
+                              - malformed
+                              - unknown
+                              - not-role-syncing
+                              - no-directory
+                        required:
+                          - reason
+                    required:
+                      - code
+                      - message
+                      - details
+                required:
+                  - error
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INTERNAL_ERROR
+                      message:
+                        type: string
+                        enum:
+                          - Internal server error
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
   /admin/security:
     get:
       tags:
@@ -86954,6 +87559,13 @@ paths:
                             - label
                             - method
                             - path
+                        externalRoles:
+                          type: object
+                          properties:
+                            provider:
+                              type: string
+                          required:
+                            - provider
                         optional:
                           type: boolean
                       required:

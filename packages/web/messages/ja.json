@@ -1025,6 +1025,7 @@
   "errors.invite_already_accepted": "この招待は既に承諾されています。",
   "errors.link_completion_consumed": "この連携確認はすでに使用されています。",
   "errors.linked_identities_exist": "このプロバイダと連携しているユーザーがいます。",
+  "errors.external_directory_unavailable": "プロバイダのメンバー情報を読めないため、何も変更していません。",
   "errors.mail_from_not_configured": "送信元アドレスが未設定です。メール設定から設定してください。",
   "errors.mail_test_failed": "テストメールの送信に失敗しました。",
   "errors.mapping_confirmation_required": "このロールを連携元に対応付けるには、内容の確認が必要です。",
