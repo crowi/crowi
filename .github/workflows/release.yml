@@ -205,16 +205,28 @@ jobs:
       # each package's trusted publisher on npm must allow `npm dist-tag`. It
       # runs last and never fails the run, because Docker only builds after a
       # successful Release: a package whose dist-tag move is refused is left
-      # with a warning to move by hand.
+      # with a warning to move by hand. The package list comes from the
+      # workspace, not from the action's `publishedPackages` output, which is
+      # empty with the changesets v3 CLI: every public package whose current
+      # version is on npm but is not `latest` gets moved.
       - name: Point latest at the published versions
         if: steps.changesets.outputs.published == 'true'
         continue-on-error: true
-        env:
-          PUBLISHED: ${{ steps.changesets.outputs.publishedPackages }}
         run: |
           npm --version
           failed=0
-          for spec in $(echo "$PUBLISHED" | jq -r '.[] | "\(.name)@\(.version)"'); do
+          for spec in $(node -e '
+            const fs = require("fs");
+            for (const dir of fs.readdirSync("packages")) {
+              const file = `packages/${dir}/package.json`;
+              if (!fs.existsSync(file)) continue;
+              const p = JSON.parse(fs.readFileSync(file, "utf8"));
+              if (!p.private) console.log(`${p.name}@${p.version}`);
+            }'); do
+            name="${spec%@*}"
+            version="${spec##*@}"
+            [ "$(npm view "$spec" version 2>/dev/null)" = "$version" ] || continue
+            [ "$(npm view "$name" dist-tags.latest 2>/dev/null)" = "$version" ] && continue
             if npm dist-tag add "$spec" latest; then
               echo "latest -> $spec"
             else
