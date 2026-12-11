@@ -17,6 +17,7 @@ export * from './app';
 export * from './artifact';
 export * from './auth';
 export * from './auth-providers';
+export * from './auth-test-sign-in';
 export * from './mail';
 export * from './page-deletion';
 export * from './plugins';

@@ -14514,6 +14514,18 @@ export interface paths {
                                 /** @enum {string} */
                                 status: "active";
                                 memberCount: number;
+                                ownership: {
+                                    /** @enum {string} */
+                                    kind: "unowned";
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "owned";
+                                    provider: string;
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "conflicted";
+                                    providers: string[];
+                                };
                             }[];
                             next: string | null;
                         };
@@ -14922,6 +14934,18 @@ export interface paths {
                                 /** @enum {string} */
                                 status: "active";
                                 memberCount: number;
+                                ownership: {
+                                    /** @enum {string} */
+                                    kind: "unowned";
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "owned";
+                                    provider: string;
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "conflicted";
+                                    providers: string[];
+                                };
                             };
                         };
                     };
@@ -30626,6 +30650,314 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/admin/auth/providers/{name}/test-sign-in": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start a test sign-in with the provider */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    name: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Authorization URL to navigate the browser to. Sets a 300s state cookie. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            authorizationUrl: string;
+                        };
+                    };
+                };
+                /** @description The state cookie would be too large */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: components["schemas"]["ErrorCode"];
+                                message: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Admin web session required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "ADMIN_REQUIRED";
+                                /** @enum {string} */
+                                message: "Admin permission required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description NOT_FOUND (unknown or unconfigured provider) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "NOT_FOUND";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/auth/providers/{name}/test-sign-in/{code}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read the result of a test sign-in */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    name: string;
+                    code: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The result. Readable for 10 minutes, only by the administrator who started the test. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            provider: string;
+                            exchange: {
+                                /** @enum {string} */
+                                status: "passed";
+                            } | {
+                                /** @enum {string} */
+                                status: "failed";
+                                /** @enum {string} */
+                                reason: "idp_error" | "exchange_failed" | "oidc_verification_failed" | "provider_unconfigured";
+                            };
+                            profile: {
+                                /** @enum {string} */
+                                status: "not-run";
+                            } | {
+                                /** @enum {string} */
+                                status: "accepted";
+                                providerUserId: string | null;
+                                /** @enum {string} */
+                                email: "verified" | "absent";
+                            } | {
+                                /** @enum {string} */
+                                status: "rejected";
+                            };
+                            group: {
+                                /** @enum {string} */
+                                status: "member";
+                                /** @enum {string} */
+                                gate: "admitted" | "required-role-missing" | "pending";
+                            } | {
+                                /** @enum {string} */
+                                status: "not-a-member";
+                            } | {
+                                /** @enum {string} */
+                                status: "failed";
+                                /** @enum {string} */
+                                reason: "not-configured" | "unreachable" | "auth-failed" | "resource-missing" | "rate-limited" | "malformed" | "unknown";
+                            } | null;
+                            requiredRoles: {
+                                allowed: boolean | null;
+                                items: {
+                                    externalId: string;
+                                    held: boolean | null;
+                                }[];
+                            } | null;
+                            mappings: {
+                                items: {
+                                    externalId: string;
+                                    label: string | null;
+                                    roleId: string;
+                                    held: boolean | null;
+                                }[];
+                                truncated: boolean;
+                            } | null;
+                            roles: {
+                                /** @enum {string} */
+                                status: "preview";
+                                items: {
+                                    roleId: string;
+                                    roleName: string;
+                                    /** @enum {string} */
+                                    change: "join" | "leave" | "keep" | "stay-out" | "refused-limit" | "conflicted";
+                                }[];
+                            } | {
+                                /** @enum {string} */
+                                status: "not-applied";
+                                /** @enum {string} */
+                                reason: "sign-in-refused" | "no-report" | "invalid-report" | "plan-failed";
+                            } | null;
+                        };
+                    };
+                };
+                /** @description VALIDATION_ERROR */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                code: components["schemas"]["ErrorCode"];
+                                message: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Admin web session required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "ADMIN_REQUIRED";
+                                /** @enum {string} */
+                                message: "Admin permission required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description NOT_FOUND (unknown, expired, or not this session’s result) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "NOT_FOUND";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/admin/security": {
         parameters: {
             query?: never;
@@ -35354,6 +35686,18 @@ export interface paths {
                                 /** @enum {string} */
                                 status: "active";
                                 memberCount: number;
+                                ownership: {
+                                    /** @enum {string} */
+                                    kind: "unowned";
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "owned";
+                                    provider: string;
+                                } | {
+                                    /** @enum {string} */
+                                    kind: "conflicted";
+                                    providers: string[];
+                                };
                             }[];
                             next: string | null;
                         };
@@ -42576,6 +42920,18 @@ export interface components {
             /** @enum {string} */
             status: "active";
             memberCount: number;
+            ownership: {
+                /** @enum {string} */
+                kind: "unowned";
+            } | {
+                /** @enum {string} */
+                kind: "owned";
+                provider: string;
+            } | {
+                /** @enum {string} */
+                kind: "conflicted";
+                providers: string[];
+            };
         };
         RoleMember: {
             userId: string;
@@ -43459,6 +43815,18 @@ export interface components {
                 /** @enum {string} */
                 status: "active";
                 memberCount: number;
+                ownership: {
+                    /** @enum {string} */
+                    kind: "unowned";
+                } | {
+                    /** @enum {string} */
+                    kind: "owned";
+                    provider: string;
+                } | {
+                    /** @enum {string} */
+                    kind: "conflicted";
+                    providers: string[];
+                };
             };
         };
         AccessUserRolesResponse: {
