@@ -6,6 +6,12 @@ name: Docker
 #   - crowi/crowi      (api / runner): full + slim variants
 #   - crowi/crowi-web  (Next.js renderer): single image, no variant split
 #
+# Each architecture is built natively on its own runner (amd64 on ubuntu-24.04,
+# arm64 on ubuntu-24.04-arm) and pushed by digest only; a merge job per image
+# then publishes the multi-arch manifest list under the release tags. Building
+# arm64 under QEMU on an amd64 runner took over an hour for the web image (a
+# full Next.js build under emulation), so it is not used.
+#
 # Trigger (the "umbrella tag" seam, feature-ci-release-automation §4 / D3):
 #   This workflow is started by `workflow_run` when Release COMPLETES, and reads
 #   the distribution version from the artifact Release uploaded. It does not
@@ -34,6 +40,10 @@ on:
         description: 'Post a Discord release announcement (automatic on a real release; set true to also announce a manual re-cut).'
         type: boolean
         default: false
+      push:
+        description: 'Push the images and publish the tags. Set false for a dry run: each architecture is built and smoke-tested, nothing is pushed, merged or announced.'
+        type: boolean
+        default: true
 
 concurrency: ${{ github.workflow }}-${{ github.ref }}
 
@@ -56,6 +66,9 @@ jobs:
       should-build: ${{ steps.resolve.outputs.should-build }}
       dist-version: ${{ steps.resolve.outputs.dist-version }}
       checkout-ref: ${{ steps.resolve.outputs.checkout-ref }}
+      # 'true' unless a manual dispatch set push=false. A workflow_run has no
+      # inputs at all, so this must not be read from the input directly.
+      push: ${{ github.event.inputs.push != 'false' }}
     steps:
       # workflow_run path: download the dist-version artifact from the
       # triggering Release run. continue-on-error so a publish-less run (no
@@ -111,18 +124,27 @@ jobs:
             fi
           fi
 
+  # One job per (variant, architecture), each on a runner of that architecture,
+  # so nothing runs under emulation. A real run pushes the image by digest only
+  # (no tag) and hands the digest to `merge`, which publishes the tags; a dry run
+  # (push=false) loads the image into the runner's daemon instead.
   build:
+    name: build (${{ matrix.variant }}, ${{ matrix.arch }})
     needs: resolve
     if: needs.resolve.outputs.should-build == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
     strategy:
       fail-fast: false
       matrix:
+        variant: [full, slim]
+        arch: [amd64, arm64]
         include:
-          - variant: full
-            build-args: ''
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
           - variant: slim
             build-args: |
               RUNNER_APP=@crowi/runner-app-slim
@@ -149,24 +171,6 @@ jobs:
         with:
           node-version: 24.x
 
-      # Tags come from the SINGLE SOURCE OF TRUTH (scripts/release-tags.mjs),
-      # shared with build-images.mjs + compute-dist-version.mjs, so the rule
-      # (full=no suffix / slim=-slim / moving channel tag / latest only on
-      # stable) cannot drift. metadata-action is used for LABELS only, never to
-      # re-encode the tag rule.
-      - name: Compute image tags
-        id: tags
-        env:
-          IMAGE: ${{ env.IMAGE }}
-          DIST_VERSION: ${{ needs.resolve.outputs.dist-version }}
-          VARIANT: ${{ matrix.variant }}
-        run: |
-          {
-            echo 'tags<<EOF'
-            node scripts/release-tags.mjs --image "$IMAGE" --dist-version "$DIST_VERSION" --variant "$VARIANT"
-            echo EOF
-          } >> "$GITHUB_OUTPUT"
-
       # Self-describing manifest (D3): the resolved version of every @crowi/*
       # bundled in THIS variant (full = all plugins; slim = MongoDB-only subset).
       - name: Compute bundle manifest
@@ -183,6 +187,8 @@ jobs:
       # Standard OCI labels. metadata-action handles only labels here (the tag
       # rule lives in scripts/release-tags.mjs). org.opencontainers.image.version
       # is overridden to the distribution version (not the git sha-based default).
+      # Labels live in each architecture's image config, so both arch jobs of a
+      # variant must derive them from the same inputs.
       - name: Derive OCI labels
         id: meta
         uses: docker/metadata-action@v6
@@ -197,9 +203,6 @@ jobs:
             org.crowi.variant=${{ matrix.variant }}
             org.crowi.bundle=${{ steps.bundle.outputs.manifest }}
 
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v4
-
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
         with:
@@ -211,30 +214,31 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Build and push (${{ matrix.variant }}, multi-arch)
+      # `tags` is the bare image name: a push by digest takes no tag, and a dry
+      # run loads the image as <image>:latest for the smoke test below.
+      - name: Build (${{ matrix.variant }}, linux/${{ matrix.arch }})
+        id: build
         uses: docker/build-push-action@v7
         with:
           context: .
           file: packages/api/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
+          platforms: linux/${{ matrix.arch }}
           build-args: ${{ matrix.build-args }}
-          tags: ${{ steps.tags.outputs.tags }}
+          tags: ${{ env.IMAGE }}
           labels: ${{ steps.meta.outputs.labels }}
-          # arm64 is built via QEMU emulation, so re-using the amd64 layers
-          # saves ~3 minutes per variant. Scope the cache per variant so
-          # full/slim don't poison each other.
-          cache-from: type=gha,scope=docker-${{ matrix.variant }}
-          cache-to: type=gha,mode=max,scope=docker-${{ matrix.variant }}
+          outputs: ${{ needs.resolve.outputs.push == 'true' && 'type=image,push-by-digest=true,name-canonical=true,push=true' || 'type=docker' }}
+          cache-from: type=gha,scope=docker-${{ matrix.variant }}-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=docker-${{ matrix.variant }}-${{ matrix.arch }}
 
       # feature-image-derivative-optimization Phase 3 — `sharp` (the display-
       # derivative generator's decode/resize/encode engine, packages/api/src/
       # util/image-display-derivative.ts) ships native, platform-specific
       # `@img/sharp-*` prebuilds. A host-only Jest run can't prove those
-      # prebuilds actually made it into THIS multi-arch image's `pnpm deploy`
-      # tree with the right glibc/arch pairing, nor that the non-root `node`
-      # user (Dockerfile `USER node`) can load them — so run `sharp` for real,
-      # on both pushed architectures, against the tag just pushed above.
+      # prebuilds actually made it into THIS image's `pnpm deploy` tree with the
+      # right glibc/arch pairing, nor that the non-root `node` user (Dockerfile
+      # `USER node`) can load them — so run `sharp` for real, natively on this
+      # job's architecture, against the image just built (the pushed digest, or
+      # the loaded image on a dry run).
       # `createRequire` scoped to the REAL (symlink-resolved) location of
       # @crowi/api's own entry file walks the SAME node_modules chain the
       # running server resolves `sharp` through, regardless of whether pnpm's
@@ -245,33 +249,53 @@ jobs:
       # /app/node_modules/@crowi/api path does NOT work here: that path is a
       # symlink into pnpm's `.pnpm` virtual store, and Node's `paths` lookup
       # does not follow it the way `createRequire` from the real file does.)
-      # QEMU (already set up above) transparently emulates the arm64 run on
-      # this amd64 runner.
-      - name: Smoke test sharp inside the pushed image (amd64 + arm64)
+      - name: Smoke test sharp inside the built image (linux/${{ matrix.arch }})
         env:
-          TAGS: ${{ steps.tags.outputs.tags }}
+          SMOKE_REF: ${{ needs.resolve.outputs.push == 'true' && format('{0}@{1}', env.IMAGE, steps.build.outputs.digest) || format('{0}:latest', env.IMAGE) }}
         run: |
           set -euo pipefail
-          SMOKE_TAG="$(printf '%s\n' "$TAGS" | head -n1)"
           SHARP_SMOKE_JS='const fs = require("fs"); const { createRequire } = require("module"); const apiEntry = fs.realpathSync("/app/node_modules/@crowi/api/dist/app.js"); const req = createRequire(apiEntry); const sharp = req("sharp"); sharp({ create: { width: 8, height: 8, channels: 3, background: { r: 10, g: 20, b: 30 } } }).resize(4, 4).png().toBuffer().then((buf) => { if (!buf || buf.length === 0) throw new Error("empty buffer"); console.log("sharp smoke OK:", buf.length, "bytes"); }).catch((err) => { console.error(err); process.exit(1); });'
-          for PLATFORM in linux/amd64 linux/arm64; do
-            echo "::group::sharp smoke ($PLATFORM, $SMOKE_TAG)"
-            docker run --rm --platform "$PLATFORM" "$SMOKE_TAG" node -e "$SHARP_SMOKE_JS"
-            echo "::endgroup::"
-          done
+          echo "::group::sharp smoke (linux/${{ matrix.arch }}, $SMOKE_REF)"
+          docker run --rm --platform "linux/${{ matrix.arch }}" "$SMOKE_REF" node -e "$SHARP_SMOKE_JS"
+          echo "::endgroup::"
+
+      - name: Export digest
+        if: needs.resolve.outputs.push == 'true'
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/digests"
+          touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
+
+      - name: Upload digest
+        if: needs.resolve.outputs.push == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: digests-${{ matrix.variant }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
 
   # crowi/crowi-web is a SEPARATE distribution artifact: the Next.js standalone
   # renderer (no plugins, no full/slim split). It shares the resolve job's
-  # dist-version + checkout-ref + should-build gate, and reuses the shared tag
-  # rule via release-tags.mjs with `--variant full` (no suffix + moving channel
-  # tag, latest only on stable) so it cannot drift from the api image scheme.
-  # Built from packages/web/Dockerfile, multi-arch, in parallel with `build`.
+  # dist-version + checkout-ref + should-build gate, and is built per
+  # architecture the same way as `build`, in parallel with it.
   build-web:
+    name: build (web, ${{ matrix.arch }})
     needs: resolve
     if: needs.resolve.outputs.should-build == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     permissions:
       contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
     steps:
       - name: Checkout released tree
         uses: actions/checkout@v7
@@ -282,23 +306,6 @@ jobs:
       - name: Capture revision
         id: rev
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
-        with:
-          node-version: 24.x
-
-      - name: Compute image tags
-        id: tags
-        env:
-          WEB_IMAGE: ${{ env.WEB_IMAGE }}
-          DIST_VERSION: ${{ needs.resolve.outputs.dist-version }}
-        run: |
-          {
-            echo 'tags<<EOF'
-            node scripts/release-tags.mjs --image "$WEB_IMAGE" --dist-version "$DIST_VERSION" --variant full
-            echo EOF
-          } >> "$GITHUB_OUTPUT"
 
       - name: Derive OCI labels
         id: meta
@@ -313,9 +320,6 @@ jobs:
             org.opencontainers.image.revision=${{ steps.rev.outputs.sha }}
             org.crowi.variant=web
 
-      - name: Set up QEMU
-        uses: docker/setup-qemu-action@v4
-
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v4
         with:
@@ -327,17 +331,133 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Build and push (web, multi-arch)
+      - name: Build (web, linux/${{ matrix.arch }})
+        id: build
         uses: docker/build-push-action@v7
         with:
           context: .
           file: packages/web/Dockerfile
-          platforms: linux/amd64,linux/arm64
-          push: true
-          tags: ${{ steps.tags.outputs.tags }}
+          platforms: linux/${{ matrix.arch }}
+          tags: ${{ env.WEB_IMAGE }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=docker-web
-          cache-to: type=gha,mode=max,scope=docker-web
+          outputs: ${{ needs.resolve.outputs.push == 'true' && 'type=image,push-by-digest=true,name-canonical=true,push=true' || 'type=docker' }}
+          cache-from: type=gha,scope=docker-web-${{ matrix.arch }}
+          cache-to: type=gha,mode=max,scope=docker-web-${{ matrix.arch }}
+
+      - name: Export digest
+        if: needs.resolve.outputs.push == 'true'
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/digests"
+          touch "$RUNNER_TEMP/digests/${DIGEST#sha256:}"
+
+      - name: Upload digest
+        if: needs.resolve.outputs.push == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: digests-web-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 1
+
+  # Publish each image's multi-arch manifest list under the release tags, built
+  # from the two per-architecture digests. The per-arch digests are image
+  # indexes carrying their provenance attestation, and `imagetools create`
+  # keeps those attestation manifests in the merged list. Tags come from the
+  # SINGLE SOURCE OF TRUTH (scripts/release-tags.mjs), shared with
+  # build-images.mjs + compute-dist-version.mjs, so the rule (full=no suffix /
+  # slim=-slim / moving channel tag / latest only on stable) cannot drift.
+  # crowi-web takes the unsuffixed (`--variant full`) tags.
+  merge:
+    name: merge (${{ matrix.variant }})
+    needs: [resolve, build, build-web]
+    if: needs.resolve.outputs.should-build == 'true' && needs.resolve.outputs.push == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: full
+            image: crowi/crowi
+            tag-variant: full
+          - variant: slim
+            image: crowi/crowi
+            tag-variant: slim
+          - variant: web
+            image: crowi/crowi-web
+            tag-variant: full
+    steps:
+      - name: Checkout released tree
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.resolve.outputs.checkout-ref }}
+          fetch-depth: 0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+
+      - name: Compute image tags
+        id: tags
+        env:
+          IMAGE: ${{ matrix.image }}
+          DIST_VERSION: ${{ needs.resolve.outputs.dist-version }}
+          VARIANT: ${{ matrix.tag-variant }}
+        run: |
+          {
+            echo 'tags<<EOF'
+            node scripts/release-tags.mjs --image "$IMAGE" --dist-version "$DIST_VERSION" --variant "$VARIANT"
+            echo EOF
+          } >> "$GITHUB_OUTPUT"
+
+      # Only this image's own digests: full and slim both push to crowi/crowi,
+      # so a broader pattern would mix full digests into the -slim list.
+      - name: Download digests
+        uses: actions/download-artifact@v8
+        with:
+          path: ${{ runner.temp }}/digests
+          pattern: digests-${{ matrix.variant }}-*
+          merge-multiple: true
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Create and push the manifest list (${{ matrix.variant }})
+        working-directory: ${{ runner.temp }}/digests
+        env:
+          IMAGE: ${{ matrix.image }}
+          TAGS: ${{ steps.tags.outputs.tags }}
+        run: |
+          set -euo pipefail
+          TAG_ARGS=()
+          while IFS= read -r TAG; do
+            [ -n "$TAG" ] && TAG_ARGS+=(-t "$TAG")
+          done <<< "$TAGS"
+          SOURCES=()
+          for DIGEST in *; do
+            SOURCES+=("$IMAGE@sha256:$DIGEST")
+          done
+          if [ "${#SOURCES[@]}" -ne 2 ]; then
+            echo "::error::expected 2 per-architecture digests for $IMAGE (${{ matrix.variant }}), found ${#SOURCES[@]}"
+            exit 1
+          fi
+          docker buildx imagetools create "${TAG_ARGS[@]}" "${SOURCES[@]}"
+
+      - name: Inspect the published manifest list
+        env:
+          TAGS: ${{ steps.tags.outputs.tags }}
+        run: docker buildx imagetools inspect "$(printf '%s\n' "$TAGS" | head -n1)"
 
   # Announce a finished release (GitHub Release + npm + all Docker images live)
   # to the Discord community in ONE message. Runs after every image job so the
@@ -346,8 +466,8 @@ jobs:
   # `announce` dispatch input. No-ops (cleanly) when DISCORD_WEBHOOK_URL is unset
   # so forks / unconfigured environments don't fail.
   announce:
-    needs: [resolve, build, build-web]
-    if: needs.resolve.outputs.should-build == 'true' && (github.event_name == 'workflow_run' || github.event.inputs.announce == 'true')
+    needs: [resolve, merge]
+    if: needs.resolve.outputs.should-build == 'true' && needs.resolve.outputs.push == 'true' && (github.event_name == 'workflow_run' || github.event.inputs.announce == 'true')
     runs-on: ubuntu-latest
     steps:
       - name: Announce release to Discord
