@@ -1,5 +1,5 @@
 import type { PluginConfigVerificationOptions, PluginConfigVerificationResult, VerificationFailureReason } from '@crowi/plugin-api';
-import { DISCORD_REQUEST_TIMEOUT_MS, DISCORD_TOKEN_URL, type DiscordFetch } from './discord-api';
+import { DISCORD_REQUEST_TIMEOUT_MS, DISCORD_TOKEN_URL, type DiscordFetch, isRecord, parseJson } from './discord-api';
 
 /** Left between our own timeout and the caller's, so our classification arrives before it gives up. */
 const CALLER_TIMEOUT_MARGIN_MS = 1_000;
@@ -9,11 +9,8 @@ function failed(reason: VerificationFailureReason): PluginConfigVerificationResu
 }
 
 function hasAccessToken(body: string): boolean {
-  try {
-    return typeof (JSON.parse(body) as { access_token?: unknown } | null)?.access_token === 'string';
-  } catch {
-    return false;
-  }
+  const value = parseJson(body)?.value;
+  return isRecord(value) && typeof value.access_token === 'string';
 }
 
 /**

@@ -1,6 +1,6 @@
 import type { AuthProfile, AuthVerifyResult } from '@crowi/plugin-api';
 
-export const DISCORD_API_BASE = 'https://discord.com/api/v10';
+const DISCORD_API_BASE = 'https://discord.com/api/v10';
 export const DISCORD_AUTHORIZE_URL = 'https://discord.com/oauth2/authorize';
 export const DISCORD_TOKEN_URL = 'https://discord.com/api/oauth2/token';
 export const DISCORD_REQUEST_TIMEOUT_MS = 5_000;
@@ -58,7 +58,7 @@ async function getBody(path: string, accessToken: string, fetchImpl: DiscordFetc
   }
 }
 
-function parseJson(body: string): { value: unknown } | null {
+export function parseJson(body: string): { value: unknown } | null {
   try {
     return { value: JSON.parse(body) };
   } catch {
@@ -66,7 +66,7 @@ function parseJson(body: string): { value: unknown } | null {
   }
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
+export function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 

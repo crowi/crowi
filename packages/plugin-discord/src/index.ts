@@ -3,9 +3,6 @@ import { z } from 'zod/v3';
 import { DISCORD_AUTHORIZE_URL, DISCORD_TOKEN_URL, fetchDiscordProfile, SNOWFLAKE_PATTERN } from './discord-api';
 import { verifyDiscordClientCredentials } from './verify';
 
-export { type DiscordFetch, type DiscordRejectReason, fetchDiscordProfile, SNOWFLAKE_PATTERN, sanitizeDisplayName } from './discord-api';
-export { verifyDiscordClientCredentials } from './verify';
-
 /**
  * The driver slug. Fixed: it is stored in every `UserIdentity.provider` and
  * names the provider whose roles are synced, so changing it would orphan both.
@@ -25,7 +22,7 @@ export const DiscordConfigSchema = z
     guildId: z
       .string()
       .trim()
-      .regex(/^(?:[0-9]{17,20})?$/)
+      .regex(new RegExp(`^(?:${SNOWFLAKE_PATTERN.source.slice(1, -1)})?$`))
       .describe('ID of the Discord server whose members may sign in')
       .default(''),
     botToken: z.string().trim().describe('@sensitive Optional bot token of the same application; not used for sign-in').default(''),
