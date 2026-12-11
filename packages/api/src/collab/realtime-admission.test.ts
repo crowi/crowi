@@ -98,10 +98,14 @@ describe('admission, journal and checkpoints with a real engine (D-3, D-6, D-7)'
     await on.call('decide', { clear: true, userId: user._id.toHexString() });
   };
 
+  // The invalidation drain window never closes by the clock here: it ends when a test releases the held drain. A test
+  // that restarts the engine spawns it with these options too, or every later test would run on the 100 ms default
+  // grace, and a reconnect that lands after it would no longer be inside the drain.
+  const harnessOptions = { retryMs: 200, graceMs: 600_000, drainDelayMs: 0 };
+
   beforeAll(async () => {
     user = await makeUser(crowi);
-    // The invalidation drain window never closes by the clock here: it ends when a test releases the held drain.
-    harness = await spawnRealtimeHarness({ label: 'admission', retryMs: 200, graceMs: 600_000, drainDelayMs: 0 });
+    harness = await spawnRealtimeHarness({ label: 'admission', ...harnessOptions });
   }, 90000);
 
   afterAll(async () => {
@@ -311,7 +315,7 @@ describe('admission, journal and checkpoints with a real engine (D-3, D-6, D-7)'
       await harness.call('fault', { point: 'persistence.beginCheckpoint', fail: 1000 });
       await journal().deleteMany({ pageId: new Types.ObjectId(pageId) });
       await harness.stop();
-      harness = await spawnRealtimeHarness({ label: 'admission-restarted', retryMs: 200 });
+      harness = await spawnRealtimeHarness({ label: 'admission-restarted', ...harnessOptions });
       const reader = await connect(harness, pageId, { readonly: true });
       await reader.synced();
       expect(reader.text.toString()).toContain('AB');
