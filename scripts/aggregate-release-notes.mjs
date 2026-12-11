@@ -15,20 +15,27 @@
 //   with the manual v2.0.0-alpha.1 release that preceded the automation.
 //
 // Detection of "which packages bumped this release":
-//   For each packages/<pkg>/CHANGELOG.md, walk `<previous-v-tag>..HEAD`. Any
-//   CHANGELOG file changed in that range bumped in this release. Packages
-//   whose CHANGELOG didn't move are silently skipped — the manual approach
-//   the script replaces did the same. First-ever release (no previous v-tag)
-//   falls back to "include every CHANGELOG that exists", matching the
-//   semantic of a clean-slate first publication.
+//   The previous distribution tag is chosen by `previousDistTag` (rule P): among
+//   the `v*` tags reachable from the ref, a stable release compares against the
+//   highest stable tag and anything else against the highest tag, so main's
+//   2.0.x never diffs against an RC of another line. For each
+//   packages/<pkg>/CHANGELOG.md and apps/<app>/CHANGELOG.md, every `## <version>`
+//   section the file at that tag did not have is listed (rule N); a stable
+//   release leaves out the prerelease sections (they were already shipped as
+//   RCs). First-ever release (no previous v-tag) falls back to the newest
+//   section of every CHANGELOG that exists.
+//
+//   --previous-of <tag> prints the previous tag (or an empty line) for <tag> and
+//   exits without writing notes; the Discord announcement skill uses it.
 //
 // Output: stdout. Caller pipes to a file and passes that file to
 //   `gh release create <dist-tag> --notes-file <file>`.
 
-import { execSync } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { compareVersions, gitEnv, parseVersion } from './release-line-info.mjs'
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -46,6 +53,9 @@ const CATEGORIES = [
   { key: 'other', title: 'Other', match: () => true }, // catch-all
 ]
 
+// Docker images are built from apps/crowi-runner, so its changes ship too.
+const CHANGELOG_GLOBS = ['packages/*/CHANGELOG.md', 'apps/*/CHANGELOG.md']
+
 function parseArgs(argv) {
   const out = {}
   for (let i = 0; i < argv.length; i++) {
@@ -55,68 +65,109 @@ function parseArgs(argv) {
   return out
 }
 
-function sh(cmd) {
-  return execSync(cmd, { cwd: REPO_ROOT, shell: '/bin/bash' }).toString()
+// git failing is an error, never "no tags": a silent fallback would diff
+// against the wrong release and publish wrong notes.
+function sh(args, { cwd = REPO_ROOT } = {}) {
+  return execFileSync('git', args, { cwd, env: gitEnv(), encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
 }
 
-/** Latest `v*` git tag that is NOT the current dist version, or `null` for the first release. */
-function previousDistTag(currentTag) {
-  // --sort=-v:refname puts highest version first; refnames matching `v*` only.
-  // versionsort.suffix=- sorts a prerelease below its release (git's default
-  // puts `v2.0.0-rc.5` above `v2.0.0`, so `v2.0.1` would diff from the rc).
-  // `tag` may not exist yet (we run BEFORE `git tag` for the current dist
-  // version is pushed) — but if it does exist (re-run), exclude it explicitly.
-  const all = sh("git -c versionsort.suffix=- tag --list 'v*' --sort=-v:refname")
-    .trim()
+/**
+ * P-2 / P-3: the previous distribution tag among the tags reachable from the ref.
+ * A stable release compares against the highest stable tag when there is one,
+ * everything else against the highest tag; tags that are not semver are ignored.
+ */
+export function pickPreviousDistTag({ currentTag, reachableTags }) {
+  const candidates = reachableTags.filter((t) => t !== currentTag && parseVersion(t) !== null)
+  if (candidates.length === 0) return null
+  const highest = (tags) => tags.reduce((best, t) => (best === null || compareVersions(t, best) > 0 ? t : best), null)
+  const isStable = (t) => parseVersion(t).pre.length === 0
+  if (parseVersion(currentTag)?.pre.length === 0) {
+    const stable = candidates.filter(isStable)
+    if (stable.length) return highest(stable)
+  }
+  return highest(candidates)
+}
+
+/** P-1: the `v*` tags merged into `ref` (default HEAD) minus the current tag, then P-2 / P-3. */
+export function previousDistTag(currentTag, { ref = 'HEAD', cwd = REPO_ROOT } = {}) {
+  const reachableTags = sh(['tag', '--merged', ref, '--list', 'v*'], { cwd }).split('\n').filter(Boolean)
+  return pickPreviousDistTag({ currentTag, reachableTags })
+}
+
+/** CHANGELOG.md files (absolute) that differ between `prev` and HEAD. */
+export function changedChangelogs(prev, { cwd = REPO_ROOT } = {}) {
+  const out = sh(['diff', '--name-only', prev, 'HEAD', '--', ...CHANGELOG_GLOBS], { cwd })
+  return out
     .split('\n')
+    .map((s) => s.trim())
     .filter(Boolean)
-  for (const t of all) if (t !== currentTag) return t
-  return null
+    .map((p) => path.resolve(cwd, p))
 }
 
-/** Paths under packages/ whose CHANGELOG.md changed in <range>. Returns absolute paths. */
-function changedChangelogs(range) {
-  const out = sh(`git log ${range} --name-only --pretty=format: -- 'packages/*/CHANGELOG.md'`)
-  return [...new Set(out.split('\n').map((s) => s.trim()).filter(Boolean))].map((p) =>
-    path.resolve(REPO_ROOT, p),
-  )
+/** Every CHANGELOG.md that exists under packages/ and apps/ — the first-release fallback. */
+export function allChangelogs({ cwd = REPO_ROOT } = {}) {
+  const out = []
+  for (const group of ['packages', 'apps']) {
+    const dir = path.join(cwd, group)
+    if (!fs.existsSync(dir)) continue
+    for (const d of fs.readdirSync(dir).sort()) {
+      const file = path.join(dir, d, 'CHANGELOG.md')
+      if (fs.existsSync(file)) out.push(file)
+    }
+  }
+  return out
 }
 
-/** Every packages/<pkg>/CHANGELOG.md that exists — used as the first-release fallback. */
-function allChangelogs() {
-  const dirs = fs
-    .readdirSync(path.join(REPO_ROOT, 'packages'))
-    .map((d) => path.join(REPO_ROOT, 'packages', d, 'CHANGELOG.md'))
-    .filter((p) => fs.existsSync(p))
-  return dirs
+/**
+ * The `## <version>` sections of a CHANGELOG text, in file order, as
+ * `{ version, body }` (body: everything up to the next `## ` heading, trailing
+ * blank lines trimmed).
+ */
+export function parseSections(text) {
+  const lines = text.split('\n')
+  const sections = []
+  let i = 0
+  while (i < lines.length) {
+    if (!/^## \S/.test(lines[i])) {
+      i++
+      continue
+    }
+    const version = lines[i].replace(/^##\s+/, '').trim()
+    i++
+    const body = []
+    while (i < lines.length && !/^## \S/.test(lines[i])) {
+      body.push(lines[i])
+      i++
+    }
+    while (body.length > 0 && body[body.length - 1].trim() === '') body.pop()
+    sections.push({ version, body: body.join('\n') })
+  }
+  return sections
 }
 
 /**
  * Read a CHANGELOG.md and return the FIRST `## <version>` section: the version
- * string and its body (everything up to but not including the next `## ` or
- * EOF). Returns `null` when the file has no version section yet — this is
- * what changesets-generated CHANGELOGs look like after `pnpm changeset init`
- * but before any release.
+ * string and its body. Returns `null` when the file has no version section yet —
+ * this is what changesets-generated CHANGELOGs look like after
+ * `pnpm changeset init` but before any release.
  */
-function readLatestChangelogSection(file) {
-  const text = fs.readFileSync(file, 'utf8')
-  const lines = text.split('\n')
-  let i = 0
-  // Skip the file header (`# @crowi/foo`) and any blank lines until the first
-  // `## <version>`.
-  while (i < lines.length && !/^## \S/.test(lines[i])) i++
-  if (i === lines.length) return null
-  const versionLine = lines[i] // `## 2.0.0-alpha.1`
-  const version = versionLine.replace(/^##\s+/, '').trim()
-  i++
-  const body = []
-  while (i < lines.length && !/^## \S/.test(lines[i])) {
-    body.push(lines[i])
-    i++
+export function readLatestChangelogSection(file) {
+  return parseSections(fs.readFileSync(file, 'utf8'))[0] ?? null
+}
+
+/** N-1 / N-2: the sections of `file` the previous tag's copy did not have, minus prerelease sections for a stable release. */
+export function newSections(file, { prev, currentTag, cwd = REPO_ROOT }) {
+  const current = parseSections(fs.readFileSync(file, 'utf8'))
+  const rel = path.relative(cwd, file)
+  let before = ''
+  try {
+    before = sh(['show', `${prev}:${rel}`], { cwd })
+  } catch {
+    // the file did not exist at the previous tag
   }
-  // Trim trailing blank lines so sections concat cleanly.
-  while (body.length > 0 && body[body.length - 1].trim() === '') body.pop()
-  return { version, body: body.join('\n') }
+  const had = new Set(parseSections(before).map((s) => s.version))
+  const stable = parseVersion(currentTag)?.pre.length === 0
+  return current.filter((s) => !had.has(s.version) && !(stable && (parseVersion(s.version)?.pre.length ?? 0) > 0))
 }
 
 /** Read `name` from the sibling package.json of a CHANGELOG. */
@@ -133,25 +184,29 @@ function classify(name) {
 
 function main() {
   const args = parseArgs(process.argv.slice(2))
+  const cwd = args.root ? path.resolve(args.root) : REPO_ROOT // --root: a checkout other than this one (tests)
+  if (args['previous-of']) {
+    const tag = args['previous-of']
+    process.stdout.write(`${previousDistTag(tag, { ref: tag, cwd }) ?? ''}\n`)
+    return
+  }
   const distTag = args['dist-version']
   if (!distTag) {
     console.error('aggregate-release-notes: --dist-version <vX.Y.Z-channel.N> is required')
     process.exit(1)
   }
 
-  const prev = previousDistTag(distTag)
-  const range = prev ? `${prev}..HEAD` : 'HEAD'
-  const candidates = prev ? changedChangelogs(range) : allChangelogs()
+  const prev = previousDistTag(distTag, { cwd })
+  const candidates = prev ? changedChangelogs(prev, { cwd }) : allChangelogs({ cwd })
 
   // Group changed packages by category, preserving sort within a category.
   const byCategory = new Map(CATEGORIES.map((c) => [c.key, []]))
   for (const file of candidates) {
     const name = packageNameFor(file)
     if (!name) continue
-    const section = readLatestChangelogSection(file)
-    if (!section) continue
+    const sections = prev ? newSections(file, { prev, currentTag: distTag, cwd }) : [readLatestChangelogSection(file)].filter(Boolean)
     const cat = classify(name)
-    byCategory.get(cat).push({ name, ...section })
+    for (const section of sections) byCategory.get(cat).push({ name, ...section })
   }
   for (const [, list] of byCategory) list.sort((a, b) => a.name.localeCompare(b.name))
 
@@ -193,4 +248,4 @@ function main() {
   process.stdout.write(out.join('\n'))
 }
 
-main()
+if (process.argv[1] && import.meta.url === new URL(`file://${path.resolve(process.argv[1])}`).href) main()
