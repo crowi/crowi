@@ -121,6 +121,9 @@ importers:
       '@crowi/plugin-api':
         specifier: workspace:^
         version: link:../../packages/plugin-api
+      '@crowi/plugin-discord':
+        specifier: workspace:^
+        version: link:../../packages/plugin-discord
       '@crowi/plugin-google':
         specifier: workspace:^
         version: link:../../packages/plugin-google
@@ -439,6 +442,9 @@ importers:
       '@aws-sdk/s3-request-presigner':
         specifier: ^3.1060.0
         version: 3.1060.0
+      '@crowi/plugin-discord':
+        specifier: workspace:*
+        version: link:../plugin-discord
       '@crowi/plugin-slack':
         specifier: workspace:*
         version: link:../plugin-slack
@@ -795,6 +801,37 @@ importers:
       '@crowi/tsconfig':
         specifier: workspace:*
         version: link:../tsconfig
+      tsup:
+        specifier: 'catalog:'
+        version: 8.5.0(jiti@2.7.0)(postcss@8.5.31)(tsx@4.22.3)(typescript@6.0.3)(yaml@2.9.0)
+      typescript:
+        specifier: 'catalog:'
+        version: 6.0.3
+      zod:
+        specifier: 'catalog:'
+        version: 4.6.7
+
+  packages/plugin-discord:
+    dependencies:
+      '@crowi/plugin-api':
+        specifier: workspace:^
+        version: link:../plugin-api
+    devDependencies:
+      '@crowi/tsconfig':
+        specifier: workspace:*
+        version: link:../tsconfig
+      '@types/jest':
+        specifier: 'catalog:'
+        version: 30.0.0
+      '@types/node':
+        specifier: 'catalog:'
+        version: 24.12.4
+      jest:
+        specifier: 'catalog:'
+        version: 30.5.0(@types/node@24.12.4)(babel-plugin-macros@3.1.0)(ts-node@10.9.2(@types/node@24.12.4)(typescript@6.0.3))
+      ts-jest:
+        specifier: 'catalog:'
+        version: 29.4.12(@babel/core@7.29.7)(@jest/transform@30.5.0)(@jest/types@30.5.0)(babel-jest@30.5.0(@babel/core@7.29.7))(esbuild@0.25.5)(jest-util@30.5.0)(jest@30.5.0(@types/node@24.12.4)(babel-plugin-macros@3.1.0)(ts-node@10.9.2(@types/node@24.12.4)(typescript@6.0.3)))(typescript@6.0.3)
       tsup:
         specifier: 'catalog:'
         version: 8.5.0(jiti@2.7.0)(postcss@8.5.31)(tsx@4.22.3)(typescript@6.0.3)(yaml@2.9.0)

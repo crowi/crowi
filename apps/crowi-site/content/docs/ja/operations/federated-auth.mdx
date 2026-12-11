@@ -7,6 +7,8 @@ Crowi は認証プロバイダをプラグインとして追加できます。`@
 
 Google は特別扱いされていません。プロトコル部分 (OIDC discovery、state / PKCE / nonce、トークン交換、ID トークン検証) はすべて Crowi 本体が持っていて、プラグインが持つのは「どこを discovery するか」「どのスコープを要求するか」「ボタンを何と呼ぶか」の 3 つだけです。同じ仕組みで他の OIDC プロバイダのプラグインも書けます。
 
+Discord のサーバーのメンバーとしてサインインさせる設定は [Discord でのサインイン](./discord) にあります。
+
 ## 前提となる環境変数
 
 外部サインインのリダイレクト URI は、**リクエストの `Host` ヘッダからではなく設定された公開 URL から組み立てられます**。したがって web の公開 origin を Crowi に教える必要があり、`AUTH_PUBLIC_WEB_URL` か、その既定値として使われる `CLIENT_URL` のどちらかを設定します。API が別 origin で応答する場合は `AUTH_PUBLIC_API_URL` も設定します。各変数の行は [環境変数](../reference/env) にあります。

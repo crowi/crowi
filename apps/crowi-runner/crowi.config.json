@@ -6,7 +6,8 @@
     "@crowi/plugin-renderer-katex",
     "@crowi/plugin-renderer-mermaid",
     "@crowi/plugin-slack",
-    "@crowi/plugin-google"
+    "@crowi/plugin-google",
+    "@crowi/plugin-discord"
   ],
   "storage": {
     "driver": "s3"

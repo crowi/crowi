@@ -1,0 +1,92 @@
+---
+title: Signing in with Discord
+description: Let members of a Discord server sign in to Crowi
+---
+
+Enabling `@crowi/plugin-discord` puts a "Discord" button on the sign-in screen and lets people sign in to Crowi with their Discord account. Only members of the one Discord server you configure can sign in.
+
+## Prerequisites
+
+The redirect URI for external sign-in is built from a configured public URL, so set the [required environment variables](./federated-auth#required-environment-variables) first.
+
+Setting up [Encrypting sensitive settings](./encryption) (`CROWI_ENCRYPTION_KEY`) is also strongly recommended so the client secret and bot token are stored encrypted. It works without one, but they are then stored in the database as plaintext.
+
+## Setup
+
+### 1. Enable the plugin
+
+Add `@crowi/plugin-discord` to your runner project's `package.json` dependencies, list it in the `plugins` array of `crowi.config.json`, and restart Crowi.
+
+```json
+{
+  "plugins": ["@crowi/plugin-discord"]
+}
+```
+
+### 2. Create an application in Discord
+
+Create an application in the [Discord Developer Portal](https://discord.com/developers/applications), then do three things on its "OAuth2" screen:
+
+1. Copy the Client ID.
+2. Issue a Client Secret and copy it.
+3. Add this URI under **Redirects** and save.
+
+```
+<AUTH_PUBLIC_API_URL>/api/auth/providers/discord/callback
+```
+
+With `AUTH_PUBLIC_API_URL="https://wiki.example.com"`, for instance, that is `https://wiki.example.com/api/auth/providers/discord/callback`.
+
+For sign-in alone, there is no need to invite the application to your server as a bot.
+
+### 3. Find the server ID and role IDs
+
+1. In Discord, turn on **Developer Mode** under "User Settings → Advanced".
+2. Right-click the server whose members may sign in and choose "Copy Server ID".
+3. To limit sign-in by role, open "Server Settings → Roles", right-click a role and choose "Copy Role ID".
+
+Both kinds of ID are numbers of 17 to 20 digits.
+
+### 4. Enter the settings in the admin screen
+
+Open **Plugins → Discord** in the admin screen, fill in these fields, and save. No restart is needed.
+
+| Field | What to enter |
+| --- | --- |
+| Client ID | The Client ID from step 2 |
+| Client secret | The Client Secret issued in step 2 |
+| Server ID | ID of the server whose members may sign in |
+| Required role IDs | Optional, one per line. When set, only members holding at least one of these roles can sign in |
+| Bot token | Optional. Not used for sign-in |
+
+The button appears on the sign-in screen once the Client ID, Client secret and Server ID are all filled in. A server ID or role ID that is not a number of 17 to 20 digits cannot be saved.
+
+## The check on save
+
+Saving checks whether Discord accepts the Client ID and Client secret, and shows the result: success, authentication failed, Discord unreachable, or unknown. The settings are saved even when the check fails.
+
+Those two values are all it checks. It does not check the redirect URI, the server ID or the role IDs, so sign in once after saving to confirm them.
+
+## What happens at sign-in
+
+Discord's authorization screen asks the person to let Crowi read their basic account information, their email address and their server membership details.
+
+- **Only members of the configured server** can sign in.
+- Someone who has not yet completed the server's membership screening (agreeing to its rules, for example) cannot sign in.
+- When **Required role IDs** is set, only members holding at least one of those roles can sign in or sign up.
+- The email address is used **only when Discord reports it as verified**. A Discord account with no verified email address cannot sign up, but can still sign in to an account it is already linked to.
+- **An address matching an existing local account is not linked automatically.** Sign in with the password first, then [link the account](./federated-auth#linking-and-unlinking-accounts) from the settings screen.
+- Whether new sign-ups are accepted follows the registration mode in the [Admin panel](./admin).
+- A newly registered account takes its name from the Discord display name, or the username if there is none. Control characters and the like are removed and the name is cut to 32 characters. The Discord avatar image is not set as the Crowi avatar.
+- The Discord access token is not stored.
+
+## Troubleshooting
+
+**No button on the sign-in screen**
+Check that the Client ID, Client secret and Server ID have all been saved, and that the server ID is a number of 17 to 20 digits. The button also stays hidden when the public URL environment variables are not set.
+
+**Discord shows `Invalid OAuth2 redirect_uri`**
+Check that the URI registered under Redirects in the Developer Portal matches the one built from `AUTH_PUBLIC_API_URL` exactly. Behind a reverse proxy, `AUTH_PUBLIC_API_URL` must be set to the origin outside the proxy.
+
+**Sign-in fails with an error**
+Not being a member of the server, still being in membership screening, lacking a required role and an outage on Discord's side all show the same error. First confirm that the person is a member of the server and has completed screening, and holds one of the required roles if you set any. If the server ID is wrong, everyone gets this error.
