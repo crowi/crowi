@@ -119,7 +119,8 @@ function nextConfig(phase: PHASE_TYPE): NextConfig {
 
     // Optimistic routing matches the server's raw `%5F…` folder names against the URL's `_…`, so a Link into any `/_*` route is
     // prefetched in an endless loop (seen in Next 16.3.8 and 16.4.2). Remove once Next matches the escaped names.
-    experimental: { optimisticRouting: false, proxyClientMaxBodySize: UPLOAD_PROXY_CLIENT_MAX_BODY_BYTES },
+    // `agentUpgrade` is a second writer of AGENTS.md, on by default and not gated on an agent being detected.
+    experimental: { agentUpgrade: false, optimisticRouting: false, proxyClientMaxBodySize: UPLOAD_PROXY_CLIENT_MAX_BODY_BYTES },
 
     // Proxy `/api/*` to the Crowi API server (`CROWI_API_URL`). In dev the
     // API runs on a different port (4301) than the web app (4302), so relative
