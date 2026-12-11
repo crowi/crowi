@@ -907,8 +907,8 @@ const streamDoc = (id: string, overrides: Partial<PageStreamDoc> = {}): PageStre
   ...overrides,
 });
 
-const rebuildWith = async (docs: PageStreamDoc[], log = makeLog(), options?: { legacyAcl?: boolean }) => {
-  const { driver } = makeDriver({
+const rebuildWith = async (docs: PageStreamDoc[], log = makeLog(), options?: { legacyAcl?: boolean }, config?: ElasticsearchDriverConfig) => {
+  const deps: Parameters<typeof makeDriver>[0] = {
     log,
     iteratePages: async (handler) => {
       for (const doc of docs) await handler(doc);
@@ -916,7 +916,8 @@ const rebuildWith = async (docs: PageStreamDoc[], log = makeLog(), options?: { l
     countAllPages: async () => docs.length,
     getBookmarkCountsBulk: async () => new Map(),
     getLikeCountsBulk: async (pageIds) => new Map(pageIds.map((id) => [id, 0])),
-  });
+  };
+  const { driver } = makeDriver(deps, config);
   const client = installFakes(driver.client);
   client.indices.existsAlias.mockResolvedValue(ok(false));
   await driver.rebuild?.(options);
@@ -925,6 +926,35 @@ const rebuildWith = async (docs: PageStreamDoc[], log = makeLog(), options?: { l
   for (let i = 0; i < ops.length; i += 2) sources.set((ops[i] as { index: { _id: string } }).index._id, ops[i + 1] as Record<string, unknown>);
   return { driver, client, sources };
 };
+
+describe('highlight offsets in the rebuild mapping', () => {
+  type FieldMapping = { index_options?: string; fields?: Record<string, FieldMapping> };
+
+  const createdFields = async (analyzer: ElasticsearchDriverConfig['analyzer']) => {
+    const { client } = await rebuildWith([streamDoc('aaaaaaaaaaaaaaaaaaaaaaaa')], makeLog(), undefined, { ...CONFIG, analyzer });
+    return createdMappingOf(client.indices.create.mock.calls[0][0]).mappings.properties as Record<'path' | 'body', FieldMapping>;
+  };
+
+  it.each(['kuromoji', 'sudachi'] as const)('%s stores offsets on body and body.ja only', async (analyzer) => {
+    const { body, path } = await createdFields(analyzer);
+
+    expect(body.index_options).toBe('offsets');
+    expect(body.fields?.ja?.index_options).toBe('offsets');
+    expect(body.fields?.en).toBeDefined();
+    expect(body.fields?.en?.index_options).toBeUndefined();
+    expect(path.index_options).toBeUndefined();
+    expect(path.fields?.ja).toBeDefined();
+    expect(path.fields?.ja?.index_options).toBeUndefined();
+  });
+
+  it('default stores offsets on body but not on body.en', async () => {
+    const { body } = await createdFields('default');
+
+    expect(body.index_options).toBe('offsets');
+    expect(body.fields?.en).toBeDefined();
+    expect(body.fields?.en?.index_options).toBeUndefined();
+  });
+});
 
 describe('legacy ACL fields in the rebuild', () => {
   it('rebuild without legacyAcl omits granted_users', async () => {

@@ -13,7 +13,8 @@
         "fields": {
           "ja": {
             "type": "text",
-            "analyzer": "kuromoji"
+            "analyzer": "kuromoji",
+            "index_options": "offsets"
           }
         }
       }

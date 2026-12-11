@@ -30,7 +30,8 @@
         "fields": {
           "ja": {
             "type": "text",
-            "analyzer": "sudachi_analyzer"
+            "analyzer": "sudachi_analyzer",
+            "index_options": "offsets"
           }
         }
       }
