@@ -15,7 +15,7 @@ spec_contract: 2
 status: draft | approved
 implementation_ready: false | true
 grounded_at: <git commit SHA>
-release_line: main | dev-2.1   # 省略時は main
+release_line: main | dev-2.1 | dev-2.2 | dev-2.3   # 省略時は main
 ---
 ```
 
@@ -24,7 +24,7 @@ release_line: main | dev-2.1   # 省略時は main
   `status: approved` / `implementation_ready: true` へ変更して validator を実行する。
   green ならその marker を確定し、red なら必ず `draft` / `false` へ戻す。
 - `grounded_at` はコード調査の基準にした `git rev-parse HEAD`。参照 path がこの commit 以後に変わった場合、spec は stale。
-- `release_line` は worktree を切る元と統合先のリリースライン (CLAUDE.md の「Release lines: main is 2.0, `dev-2.1` is 2.1」節)。2.0 が凍結されている間、新しい feature の spec は `dev-2.1` を書く。fix・UI の改善・セキュリティの修正は省略 (main) にする。値の読み取りと検証は `.claude/scripts/release-line.sh spec <spec>` が行い、`main`・`dev-2.1` 以外は拒まれる。`dev-2.1` の spec は dev-2.1 の checkout を調べて書き、`grounded_at` も dev-2.1 の commit にする (crowi-kickoff は dev-2.1 の checkout で validator を回す)。
+- `release_line` は worktree を切る元と統合先のリリースライン (CLAUDE.md の「Release lines: main is 2.0, `dev-2.1` is 2.1」節)。2.0 が凍結されている間、新しい feature の spec は `dev-2.1` を書く。Discord のサインインと role の同期は `dev-2.2`、iOS アプリは `dev-2.3` を書く。fix・UI の改善・セキュリティの修正は省略 (main) にする。値の読み取りと検証は `.claude/scripts/release-line.sh spec <spec>` が行い、その `KNOWN_LINES` にないラインは拒まれる。main 以外のラインの spec はそのラインの checkout を調べて書き、`grounded_at` もそのラインの commit にする (crowi-kickoff はそのラインの checkout で validator を回す)。
 - **生成物は staleness 判定から除外される**(`pnpm-lock.yaml` / `**/openapi.{json,yaml}` / `**/generated/**`)。この判定は「spec が根拠にしたコードが動いた」を検出するためのもので、再生成された lockfile や OpenAPI は誰かが build を回しただけであり、設計の前提は何も無効になっていないため。除外はパスで機械的に決まるので、spec 側の宣言は要らず既存 spec にも遡及する。ただし**そもそも生成物を参照先に書かない**のが望ましい(AC が生成物の同期を要求したいなら、参照先はゲート対象のソースにして `Level` を `gate` にする)。
 
 ### freshness の symbol 粒度(retroactive)
