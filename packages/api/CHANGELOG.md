@@ -1,5 +1,16 @@
 # @crowi/api
 
+## 2.0.0-rc.36
+
+### Patch Changes
+
+- 667cd7c: Security: values inserted into notification emails, such as a newly registered user's name in the mail sent to administrators, are now escaped, so they always show as plain text and can no longer add links, images or buttons to the email.
+- 8be982b: Publish `@crowi/collab` to npm. `@crowi/api` depends on it, so installing `@crowi/api` from npm failed with `E404`. The official Docker images were not affected.
+- Updated dependencies [f73a4ab]
+- Updated dependencies [8be982b]
+  - @crowi/collab@0.1.0-rc.10
+  - @crowi/api-contract@2.0.0-rc.36
+
 ## 2.0.0-rc.35
 
 ### Patch Changes
