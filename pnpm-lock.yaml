@@ -660,6 +660,9 @@ importers:
       debug:
         specifier: ^4.4.3
         version: 4.4.3(supports-color@10.2.2)
+      diff:
+        specifier: ^9.0.0
+        version: 9.0.0
       lib0:
         specifier: ^0.2.47
         version: 0.2.117

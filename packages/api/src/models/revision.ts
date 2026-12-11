@@ -132,6 +132,12 @@ export interface RevisionDocument extends Document {
    */
   editVia?: 'web' | 'oauth' | 'pat';
   /**
+   * RFC-0003 Supplement G3 — the body the writer sent, kept only when the saved body differs from it because it also
+   * holds what others had typed into a live document. The same writer's next write is merged against this, so that
+   * input it never read is not taken for a deletion. Internal: no response, list or search document carries it.
+   */
+  liveWriteBase?: string;
+  /**
    * RFC-0021 §5.4 (`feature-page-history-phase1-model`, Phase 1) — the
    * page-local ordering value this Revision was assigned by a
    * history-producing Page CAS. Purely additive: body, `renderedAst`,
@@ -194,6 +200,7 @@ export interface PrepareRevisionOptions {
   type?: RevisionType;
   parentRevisionId?: Types.ObjectId | null;
   editVia?: 'web' | 'oauth' | 'pat';
+  liveWriteBase?: string;
   /**
    * RFC-0020 §1 — declared body kind for the new Revision. Omitted means
    * "keep the current Revision's kind" (or `'markdown'` for a pointerless
@@ -237,6 +244,7 @@ export default (crowi: Crowi) => {
     // RFC-0010: edit channel — 'web' | 'oauth' | 'pat'. Absent on
     // pre-RFC-0010 / collaborative-save revisions (treated as 'web').
     editVia: { type: String },
+    liveWriteBase: { type: String },
     createdAt: { type: Date, default: Date.now },
     // Older revisions without `meta` fall back to on-the-fly metadata
     // generation in pageToResponse / resolveRevisionMeta.
@@ -560,6 +568,9 @@ export default (crowi: Crowi) => {
     }
     if (opts.editVia !== undefined) {
       newRevision.editVia = opts.editVia;
+    }
+    if (opts.liveWriteBase !== undefined) {
+      newRevision.liveWriteBase = opts.liveWriteBase;
     }
 
     return newRevision;

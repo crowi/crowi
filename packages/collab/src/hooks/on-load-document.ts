@@ -6,7 +6,7 @@ import type { DocEpochStore } from '../doc-epoch';
 import type { InvalidatedPagesStore } from '../invalidation';
 import type { CollabJournalRow, CollabPageSnapshot, CollabPersistencePort } from '../models';
 import { DELETED_STATUS } from '../page-status';
-import { CONTENT_FIELD } from '../yjs-doc';
+import { CONTENT_FIELD, normalizeBodyNewlines } from '../yjs-doc';
 
 const debug = Debug('crowi:collab:load');
 
@@ -118,7 +118,7 @@ export function createOnLoadDocument(deps: OnLoadDocumentDeps) {
       }
       if (revision) seededRevisionCreatedAt = revision.createdAt;
       if (revision && revision.body.length > 0) {
-        const body = revision.body.replace(/\r\n?/g, '\n');
+        const body = normalizeBodyNewlines(revision.body);
         // An abandoned lineage may already have put a (decoded-empty) state into the scratch doc; the body seeds a
         // fresh doc instead so nothing of the abandoned lineage survives.
         seedText = new Y.Doc();

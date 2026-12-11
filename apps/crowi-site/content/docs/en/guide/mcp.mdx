@@ -77,6 +77,11 @@ A long markdown page does not have to be read whole. `crowi_get_toc` returns onl
 
 `crowi_update_page` takes the revision the client read along with the update. If someone else saved the page in the meantime the call fails as a conflict, and the AI re-reads the page and tries again.
 
+Writing to a page someone is editing in the browser does not reload their screen. The AI's change appears in their editor, and what they have typed but not saved stays. A successful write saves the whole text being edited as one revision, so the body in the result may include their unsaved input. The AI can base its next edit on the returned body or continue from the body it sent; neither removes that input.
+
+- If the AI's change overlaps their unsaved edits on the same line (or the line next to it), nothing is written and the call fails with 409 `PAGE_LIVE_EDIT_CONFLICT`. Read the page again and retry.
+- If the change reached the editor but the revision could not be saved, the call fails with 503 `PAGE_LIVE_WRITE_NOT_SAVED`. Call again with the same arguments; the change is not applied twice.
+
 ### Checking what you can do on a page
 
 The results of the tools that read pages state what **the token the client connects with** may do on each page.

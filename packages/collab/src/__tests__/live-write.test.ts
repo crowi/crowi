@@ -1,0 +1,371 @@
+import { Types } from 'mongoose';
+import * as Y from 'yjs';
+import { INVALIDATED_DOC_BASE } from '../invalidation';
+import { applyLiveMerge, createLiveWriter, type LiveDocument, type LiveWriteInput } from '../live-write';
+import { prepareTheirs } from '../live-merge';
+import type { CollabSaveErrorCode } from '../models';
+import { CONTENT_FIELD } from '../yjs-doc';
+import { createSaveHarness, makeFixtures } from './fixtures';
+import { registerTestModels, type SmokeMongo, startInMemoryMongo, type TestModels } from './setup';
+
+/** A full-body write from outside the editor reaches the live document as a minimal change and is saved once. */
+
+const BODY = 'alpha\n\nbravo\n\ncharlie\n';
+const TYPED = 'human typed this note\n';
+const BODY_TYPED = `alpha\n\nbravo\n${TYPED}\ncharlie\n`;
+
+let memMongo: SmokeMongo;
+let models: TestModels;
+
+beforeAll(async () => {
+  memMongo = await startInMemoryMongo();
+  models = registerTestModels().models;
+});
+afterAll(async () => {
+  await memMongo.stop();
+});
+
+const revisionRow = (id: string) => models.Revision.collection.findOne({ _id: new Types.ObjectId(id) });
+
+/** A published page with one revision, its live document (as the engine loads it) and a live writer over it. */
+async function setup(body = BODY) {
+  const fixtures = makeFixtures(models);
+  const { pageId } = await fixtures.seedPage();
+  const revisionId = await fixtures.seedRevision(pageId, body);
+  const human = (await fixtures.seedUser())._id.toHexString();
+  const ai = (await fixtures.seedUser())._id.toHexString();
+  const h = createSaveHarness(models);
+  const document = (await h.open(pageId, human)).document as LiveDocument & Y.Doc;
+  const documents = new Map<string, LiveDocument>([[pageId, document]]);
+  const writer = createLiveWriter({
+    getDocument: (id) => documents.get(id),
+    persistence: h.persistence.port,
+    authorization: h.authorization.port,
+    saveFlow: h.flow,
+    docBaseRevisions: h.docBases,
+    docEpochRevisions: h.docEpochs,
+    invalidatedPages: h.invalidatedPages,
+  });
+  const text = () => document.getText(CONTENT_FIELD).toString();
+  /** Unsaved typing by the human: replace the first `find` with `replacement`, recorded as a contribution. */
+  const type = (find: string, replacement: string) => {
+    const at = text().indexOf(find);
+    document.transact(() => {
+      document.getText(CONTENT_FIELD).delete(at, find.length);
+      document.getText(CONTENT_FIELD).insert(at, replacement);
+    });
+    h.tracker.record(pageId, 0, human);
+  };
+  const write = (newBody: string, overrides: Partial<LiveWriteInput> = {}) =>
+    writer.writeLive({ pageId, userId: ai, body: newBody, expectedRevisionId: null, editVia: 'oauth', ...overrides });
+  const beginSave = jest.spyOn(h.persistence.port, 'beginSave');
+  return { pageId, revisionId, human, ai, h, document, documents, text, type, write, beginSave };
+}
+
+type Setup = Awaited<ReturnType<typeof setup>>;
+
+async function saved(s: Setup, result: Awaited<ReturnType<Setup['write']>>) {
+  if (result.kind !== 'saved') throw new Error(`expected saved, got ${JSON.stringify(result)}`);
+  const row = await revisionRow(result.revisionId);
+  if (!row) throw new Error('revision missing');
+  expect(row.body).toBe(s.text());
+  return { revisionId: result.revisionId, row };
+}
+
+/** Hold the first call of an async method until `release()`. */
+function hold<T extends object, K extends keyof T>(target: T, key: K) {
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let entered!: () => void;
+  const started = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const original = target[key] as unknown as (...args: unknown[]) => Promise<unknown>;
+  let held = false;
+  target[key] = (async (...args: unknown[]) => {
+    if (!held) {
+      held = true;
+      entered();
+      await gate;
+    }
+    return original(...args);
+  }) as unknown as T[K];
+  return { release, started };
+}
+
+describe('AC-5: a non-overlapping write reaches the live document and is saved once', () => {
+  test('the revision holds both the unsaved typing and the change', async () => {
+    const s = await setup();
+    s.type('bravo\n', `bravo\n${TYPED}`);
+    let updates = 0;
+    s.document.on('update', () => {
+      updates += 1;
+    });
+
+    const result = await s.write(BODY.replace('alpha', 'ALPHA').replace('charlie', 'CHARLIE'), { expectedRevisionId: s.revisionId });
+
+    expect(s.text()).toBe(`ALPHA\n\nbravo\n${TYPED}\nCHARLIE\n`);
+    expect(updates).toBe(1);
+    const { revisionId, row } = await saved(s, result);
+    expect(String(row.savedBy)).toBe(s.ai);
+    expect(row.contributors.map(String)).toEqual([s.human]);
+    expect(row.editVia).toBe('oauth');
+    expect(s.h.docBases.get(s.pageId)).toBe(revisionId);
+    expect(s.h.events.map((event) => event.revisionId)).toEqual([revisionId]);
+  });
+
+  test('a draft page stays a draft', async () => {
+    const s = await setup();
+    await models.Page.collection.updateOne({ _id: new Types.ObjectId(s.pageId) }, { $set: { status: 'draft' } });
+    const saveSnapshot = jest.spyOn(s.h.flow, 'saveSnapshot');
+    await saved(s, await s.write(BODY.replace('alpha', 'ALPHA')));
+    expect(saveSnapshot).toHaveBeenCalledWith(expect.objectContaining({ publishDraft: false }));
+  });
+});
+
+describe('AC-6: overlap leaves the document alone', () => {
+  const untouched = async (s: Setup, run: () => Promise<unknown>) => {
+    const before = { text: s.text(), vector: Y.encodeStateVector(s.document) };
+    const result = await run();
+    expect(s.text()).toBe(before.text);
+    expect(Y.encodeStateVector(s.document)).toEqual(before.vector);
+    expect(s.beginSave).not.toHaveBeenCalled();
+    return result;
+  };
+
+  test('a change on the line being typed is a conflict', async () => {
+    const s = await setup();
+    s.type('bravo', 'bravo typing');
+    expect(await untouched(s, () => s.write(BODY.replace('bravo', 'BRAVO')))).toEqual({ kind: 'conflict' });
+  });
+
+  const rewrite = Array.from({ length: 2500 }, (_, i) => `new line ${i}`).join('\n');
+
+  test('a change too complex to merge is a conflict while there is unsaved typing', async () => {
+    const s = await setup();
+    s.type('bravo', 'bravo typing');
+    expect(await untouched(s, () => s.write(rewrite))).toEqual({ kind: 'conflict' });
+  });
+
+  test('a change too complex to merge goes the ordinary way when there is nothing unsaved', async () => {
+    const s = await setup();
+    expect(await untouched(s, () => s.write(rewrite))).toEqual({ kind: 'not-live', reason: 'too-complex' });
+  });
+});
+
+describe('AC-7: conditions of the live path', () => {
+  const page = (s: Setup, $set: Record<string, unknown>) => models.Page.collection.updateOne({ _id: new Types.ObjectId(s.pageId) }, { $set });
+
+  test.each<[string, string, (s: Setup) => unknown]>([
+    ['no live document', 'no-document', (s) => s.documents.clear()],
+    ['a document still loading', 'no-document', (s) => (s.document.isLoading = true)],
+    ['a destroyed document', 'no-document', (s) => (s.document.isDestroyed = true)],
+    ['a doc base behind the page', 'base-mismatch', (s) => s.h.docBases.set(s.pageId, new Types.ObjectId().toHexString())],
+    ['the invalidation sentinel', 'base-mismatch', (s) => s.h.docBases.set(s.pageId, INVALIDATED_DOC_BASE)],
+    ['an invalidation drain', 'invalidating', (s) => s.h.invalidatedPages.mark(s.pageId, 60_000)],
+    ['a document of an older epoch', 'epoch-mismatch', (s) => page(s, { collabLifecycleVersion: 1 })],
+    ['an artifact page', 'page-not-eligible', (s) => page(s, { contentType: 'artifact' })],
+    ['a held page', 'page-not-eligible', (s) => page(s, { redirectTo: '/elsewhere' })],
+    ['a deleted page', 'page-not-eligible', (s) => page(s, { status: 'deleted' })],
+  ])('%s is not live', async (_name, reason, arrange) => {
+    const s = await setup();
+    await arrange(s);
+    expect(await s.write(BODY.replace('alpha', 'ALPHA'))).toEqual({ kind: 'not-live', reason });
+    expect(s.text()).toBe(BODY);
+    expect(s.beginSave).not.toHaveBeenCalled();
+  });
+
+  test('an empty body is not live, and a revision that is no longer current is stale', async () => {
+    const s = await setup();
+    expect(await s.write('')).toEqual({ kind: 'not-live', reason: 'empty-body' });
+    expect(await s.write('x', { expectedRevisionId: new Types.ObjectId().toHexString() })).toEqual({ kind: 'stale' });
+    expect(s.text()).toBe(BODY);
+    expect(s.beginSave).not.toHaveBeenCalled();
+  });
+
+  test("a snapshot conflict is recognised by its code, whatever class the host's adapter throws", async () => {
+    const s = await setup();
+    s.h.persistence.port.readCanonicalRevision = async () => {
+      throw Object.assign(new Error('moved'), { code: 'collab-snapshot-conflict' });
+    };
+    expect(await s.write('x')).toEqual({ kind: 'not-live', reason: 'snapshot-moved' });
+    expect(s.text()).toBe(BODY);
+  });
+});
+
+describe('AC-8: the merge reads and edits the document in one synchronous span', () => {
+  test('applyLiveMerge does not return a promise', async () => {
+    const s = await setup();
+    const prepared = await prepareTheirs({ base: BODY, theirs: BODY.replace('alpha', 'ALPHA') });
+    if (prepared.kind !== 'prepared') throw new Error('expected a prepared change');
+    const result = applyLiveMerge({ document: s.document, prepared, docBase: s.revisionId, epoch: 0, actor: { userId: s.ai, pageId: s.pageId } });
+    expect(result).not.toBeInstanceOf(Promise);
+    expect(result).toMatchObject({ kind: 'applied', snapshot: { body: BODY.replace('alpha', 'ALPHA'), docBase: s.revisionId, epoch: 0 } });
+  });
+
+  test('typing during the preflight is merged; typing during the save stays live but out of the revision', async () => {
+    const s = await setup();
+    const preflight = hold(s.h.authorization.port, 'probe');
+    const saving = hold(s.h.persistence.port, 'prepareRevision');
+
+    const writing = s.write(BODY.replace('charlie', 'CHARLIE'));
+    await preflight.started;
+    s.type('alpha', 'alpha typed before');
+    preflight.release();
+    await saving.started;
+    s.type('bravo', 'bravo typed after');
+    saving.release();
+    const result = await writing;
+
+    if (result.kind !== 'saved') throw new Error(`expected saved, got ${result.kind}`);
+    expect((await revisionRow(result.revisionId))?.body).toBe('alpha typed before\n\nbravo\n\nCHARLIE\n');
+    expect(s.text()).toBe('alpha typed before\n\nbravo typed after\n\nCHARLIE\n');
+  });
+});
+
+describe('AC-9: failures after the document was edited', () => {
+  const change = BODY.replace('alpha', 'ALPHA');
+
+  test.each<CollabSaveErrorCode>(['DB_ERROR', 'RENDERER_FAILED'])('%s leaves the change applied, and sending it again saves it once', async (code) => {
+    const s = await setup();
+    jest.spyOn(s.h.persistence.port, 'prepareRevision').mockResolvedValueOnce({ kind: 'error', code });
+
+    expect(await s.write(change, { expectedRevisionId: s.revisionId })).toEqual({ kind: 'applied-unsaved', code });
+    expect(s.text()).toBe(change);
+
+    let updates = 0;
+    s.document.on('update', () => {
+      updates += 1;
+    });
+    await saved(s, await s.write(change, { expectedRevisionId: s.revisionId }));
+    expect(updates).toBe(0);
+    expect(s.text()).toBe(change);
+  });
+
+  test.each<CollabSaveErrorCode>(['CONFLICT', 'PAGE_NOT_FOUND', 'READONLY', 'USER_NOT_FOUND'])('%s is a save conflict', async (code) => {
+    const s = await setup();
+    s.beginSave.mockResolvedValueOnce({ kind: 'error', code });
+    expect(await s.write(change)).toEqual({ kind: 'save-conflict', code });
+    expect(s.text()).toBe(change);
+  });
+
+  test("after a person's save wins the race, writing the change again on the new revision does not apply it twice", async () => {
+    const s = await setup();
+    const { document, access } = await s.h.open(s.pageId, s.human);
+    // The human's connection is on the same live document the write goes to.
+    s.documents.set(s.pageId, document);
+    const begin = hold(s.h.persistence.port, 'beginSave');
+    const writing = s.write(change, { expectedRevisionId: s.revisionId });
+    await begin.started;
+    const byHuman = await s.h.flow.executeSave({ pageId: s.pageId, userId: s.human, access, document });
+    begin.release();
+    expect(await writing).toEqual({ kind: 'save-conflict', code: 'CONFLICT' });
+
+    const reread = (await revisionRow(byHuman.revisionId))?.body as string;
+    const again = await s.write(reread.replace('alpha', 'ALPHA'), { expectedRevisionId: byHuman.revisionId });
+
+    expect(again.kind).toBe('saved');
+    expect(document.getText(CONTENT_FIELD).toString()).toBe(change);
+  });
+});
+
+describe('AC-10: the permission is checked right before the document is edited', () => {
+  test('a writer who may not edit never reaches the document', async () => {
+    const s = await setup();
+    s.h.authorization.controls.decide = () => ({ read: 'allow', edit: 'deny-forbidden' });
+    expect(await s.write(BODY.replace('alpha', 'ALPHA'))).toEqual({ kind: 'not-live', reason: 'not-authorized' });
+    expect(s.text()).toBe(BODY);
+  });
+
+  test('a permission lost between the check and the save is a save conflict', async () => {
+    const s = await setup();
+    s.h.persistence.controls.saveDecision = () => 'deny-forbidden';
+    expect(await s.write(BODY.replace('alpha', 'ALPHA'))).toEqual({ kind: 'save-conflict', code: 'READONLY' });
+  });
+});
+
+describe("AC-21: the writer's own next write is merged against what it sent", () => {
+  const SENT = BODY.replace('alpha', 'ALPHA');
+
+  /** A live write on top of unsaved typing: the saved revision holds a line its writer never sent. */
+  async function afterLiveWrite() {
+    const s = await setup();
+    s.type('bravo\n', `bravo\n${TYPED}`);
+    const first = await saved(s, await s.write(SENT, { expectedRevisionId: s.revisionId }));
+    expect(first.row.body).toBe(BODY_TYPED.replace('alpha', 'ALPHA'));
+    expect(first.row.liveWriteBase).toBe(SENT);
+    const next = (body: string, overrides: Partial<LiveWriteInput> = {}) => s.write(body, { expectedRevisionId: first.revisionId, ...overrides });
+    return { s, next, savedBody: first.row.body as string };
+  }
+
+  const count = (text: string, part: string) => text.split(part).length - 1;
+
+  test('(a) continuing from the body it sent keeps the typing', async () => {
+    const { s, next } = await afterLiveWrite();
+    const { row } = await saved(s, await next(SENT.replace('charlie', 'CHARLIE')));
+    expect(row.body).toBe(`ALPHA\n\nbravo\n${TYPED}\nCHARLIE\n`);
+  });
+
+  test('(b) continuing from the saved body does not double the typing', async () => {
+    const { s, next, savedBody } = await afterLiveWrite();
+    await saved(s, await next(savedBody.replace('charlie', 'CHARLIE')));
+    expect(count(s.text(), TYPED)).toBe(1);
+    expect(s.text()).toContain('CHARLIE');
+  });
+
+  test('(c) correcting the typed line from the saved body is applied', async () => {
+    const { s, next, savedBody } = await afterLiveWrite();
+    await saved(s, await next(savedBody.replace('typed this note', 'typed this short note')));
+    expect(s.text()).toBe(`ALPHA\n\nbravo\nhuman typed this short note\n\ncharlie\n`);
+  });
+
+  test.each([
+    ['(c2) a continuation changing the line next to the typing', SENT.replace('bravo', 'BRAVO')],
+    ['(c2) a large rewrite without the typing', Array.from({ length: 2500 }, (_, i) => `new line ${i}`).join('\n')],
+  ])('%s is a conflict and the typing stays', async (_name, body) => {
+    const { s, next, savedBody } = await afterLiveWrite();
+    expect(await next(body)).toEqual({ kind: 'conflict' });
+    expect(s.text()).toBe(savedBody);
+  });
+
+  test('(c2) a continuation changing the lines on both sides of two typed paragraphs is a conflict and the typing stays', async () => {
+    const s = await setup();
+    s.type('bravo\n', 'bravo\nhuman paragraph one\n\nhuman paragraph two\n');
+    const first = await saved(s, await s.write(SENT, { expectedRevisionId: s.revisionId }));
+    const savedBody = s.text();
+
+    const continuation = SENT.replace('bravo', 'BRAVO').replace('charlie', 'CHARLIE');
+    expect(await s.write(continuation, { expectedRevisionId: first.revisionId })).toEqual({ kind: 'conflict' });
+    expect(s.text()).toBe(savedBody);
+  });
+
+  test.each<[string, (s: Setup) => Partial<LiveWriteInput>]>([
+    ['another user', (s) => ({ userId: s.human })],
+    ['the same user through another credential', () => ({ editVia: 'pat' })],
+  ])('(d) %s read the saved body, so deleting or correcting the typing is applied', async (_name, who) => {
+    const removing = await afterLiveWrite();
+    await saved(removing.s, await removing.next(removing.savedBody.replace(TYPED, ''), who(removing.s)));
+    expect(removing.s.text()).not.toContain(TYPED);
+
+    const correcting = await afterLiveWrite();
+    await saved(correcting.s, await correcting.next(correcting.savedBody.replace('typed this note', 'wrote this'), who(correcting.s)));
+    expect(correcting.s.text()).toContain('human wrote this\n');
+  });
+
+  test('(e) without unsaved typing no liveWriteBase is kept', async () => {
+    const s = await setup();
+    const { row } = await saved(s, await s.write(SENT));
+    expect(row.liveWriteBase).toBeUndefined();
+  });
+
+  test('a save carrying a liveWriteBase is never coalesced into another save', async () => {
+    const s = await setup();
+    s.type('bravo\n', `bravo\n${TYPED}`);
+    jest.spyOn(s.h.persistence.port, 'commitPointer').mockResolvedValue({ kind: 'lost' });
+    const coalesce = jest.spyOn(s.h.persistence.port, 'tryCoalesce');
+    expect(await s.write(SENT)).toEqual({ kind: 'save-conflict', code: 'CONFLICT' });
+    expect(coalesce).not.toHaveBeenCalled();
+  });
+});

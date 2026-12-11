@@ -77,6 +77,8 @@ import {
   PageContentTypeUnsupportedErrorSchema,
   PageNotFoundErrorSchema,
   PageNotGrantedErrorSchema,
+  PageLiveEditConflictErrorSchema,
+  PageLiveWriteNotSavedErrorSchema,
   PageRevisionErrorSchema,
   PageSectionNotFoundErrorSchema,
   PageSchema,
@@ -539,8 +541,9 @@ export const updatePageRoute = createRoute({
       content: { 'application/json': { schema: PageNotFoundErrorSchema } },
     },
     409: {
-      description: 'Stale revision_id (someone else updated the page)',
-      content: { 'application/json': { schema: PageRevisionErrorSchema } },
+      description:
+        'PAGE_REVISION_ERROR (stale revision_id: someone else updated the page) / PAGE_LIVE_EDIT_CONFLICT (the change overlaps unsaved edits of someone editing the page; nothing was changed)',
+      content: { 'application/json': { schema: z.union([PageRevisionErrorSchema, PageLiveEditConflictErrorSchema]) } },
     },
     413: {
       description: 'The HTML artifact exceeds the configured size/complexity limit (RFC-0020)',
@@ -553,6 +556,10 @@ export const updatePageRoute = createRoute({
     500: {
       description: 'Internal server error',
       content: { 'application/json': { schema: InternalServerErrorSchema } },
+    },
+    503: {
+      description: 'PAGE_LIVE_WRITE_NOT_SAVED: applied to the document being edited, but no revision was saved. Send the same request again.',
+      content: { 'application/json': { schema: PageLiveWriteNotSavedErrorSchema } },
     },
   },
 });

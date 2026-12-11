@@ -157,7 +157,7 @@
   "PUT /admin/users/{id}/status/suspended": "9ddfb639b2d0345740bace3072be26d0a8549e43875b297c55f8dd871364bf91",
   "PUT /me": "1a710a38a2de2c38c06fd8b783980567049fe2a3c15f4bbf2bc1383340330345",
   "PUT /me/password": "e775c26d1990d04fe32b14b887da4e7713b53e95e2e2a58e2860f1efae7ce5f9",
-  "PUT /pages": "686bda1db9898a61c6b5d9406d37cef59955480ac14fa55aa8956d0c2489c443",
+  "PUT /pages": "1fcd717024e708e30d9411b644f46467de158b177fec1f260e4d5786a44a8751",
   "PUT /pages/grant": "f0c7f4e1bf150dd8c4d0bf7509929aefa8b3da2dff368a04a1791d1b24fe0c4f",
   "PUT /pages/watch": "c9d9b495762136b14b61146ffb3dadf6bf05209133eea8b2c47743af53eaf908"
 }

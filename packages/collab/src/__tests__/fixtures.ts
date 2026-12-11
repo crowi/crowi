@@ -18,6 +18,7 @@ import type {
   CollabCommitOutcome,
   CollabCommittedSnapshot,
   CollabDecision,
+  CollabEditVia,
   CollabJournalRow,
   CollabPageSnapshot,
   CollabPersistencePort,
@@ -349,7 +350,13 @@ export function createTestPersistence(models: TestModels): { port: CollabPersist
       if (!canonical) return null;
       const revision = await Revision.collection.findOne({ _id: canonical });
       if (!revision || typeof revision.body !== 'string') return null;
-      return { body: revision.body, createdAt: (revision.createdAt as Date | undefined) ?? new Date(0) };
+      return {
+        body: revision.body,
+        createdAt: (revision.createdAt as Date | undefined) ?? new Date(0),
+        ...(typeof revision.liveWriteBase === 'string' ? { liveWriteBase: revision.liveWriteBase } : {}),
+        ...(revision.savedBy ? { savedBy: String(revision.savedBy) } : {}),
+        ...(revision.editVia ? { editVia: revision.editVia as CollabEditVia } : {}),
+      };
     },
     async readJournal(pageId) {
       const rows = await PageYjsUpdate.collection
@@ -455,6 +462,8 @@ export function createTestPersistence(models: TestModels): { port: CollabPersist
         contentType: 'markdown',
         createdAt: new Date(),
         ...(input.message ? { message: input.message } : {}),
+        ...(input.editVia !== undefined ? { editVia: input.editVia } : {}),
+        ...(input.liveWriteBase !== undefined ? { liveWriteBase: input.liveWriteBase } : {}),
       };
       void row;
       const handle = Object.freeze({}) as PreparedCollabRevision;

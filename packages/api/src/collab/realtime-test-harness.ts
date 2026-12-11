@@ -17,7 +17,15 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import readline from 'node:readline';
 import type { WsCredentialRef } from '@crowi/api-contract';
-import type { CollabAuthorizationPort, CollabDecision, CollabPersistencePort, EditorCapCounter, InvalidateReason, RecheckTarget } from '@crowi/collab';
+import type {
+  CollabAuthorizationPort,
+  CollabDecision,
+  CollabPersistencePort,
+  EditorCapCounter,
+  InvalidateReason,
+  LiveWriteInput,
+  RecheckTarget,
+} from '@crowi/collab';
 import type { Document, Extension } from '@hocuspocus/server';
 import Crowi from 'src/crowi';
 import { createWsTokenUtil } from 'src/util/ws-token';
@@ -284,6 +292,12 @@ async function main(): Promise<void> {
         destroyed: document.isDestroyed,
         text: document.getText('content').toString(),
       }));
+    },
+    async writeLive(args) {
+      const result = await engine.writeLive(args as unknown as LiveWriteInput);
+      if (result.kind !== 'saved') return result;
+      const { committed: _committed, ...saved } = result;
+      return saved;
     },
     capCalls() {
       return capCalls;
