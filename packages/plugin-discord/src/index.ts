@@ -1,7 +1,7 @@
-import { type CrowiPlugin, createOAuth2Driver, type PluginContext } from '@crowi/plugin-api';
+import { type CrowiPlugin, createOAuth2Driver, type PluginContext, type ReadonlyDeep } from '@crowi/plugin-api';
 import { z } from 'zod/v3';
 import { DISCORD_AUTHORIZE_URL, DISCORD_TOKEN_URL, fetchDiscordProfile, SNOWFLAKE_PATTERN } from './discord-api';
-import { verifyDiscordClientCredentials } from './verify';
+import { createDiscordMemberDirectory, verifyDiscordConfig } from './member-directory';
 
 /**
  * The driver slug. Fixed: it is stored in every `UserIdentity.provider` and
@@ -31,7 +31,7 @@ export const DiscordConfigSchema = z
     requiredRoleIds: z
       .array(z.string().trim().regex(SNOWFLAKE_PATTERN))
       .max(MAX_REQUIRED_ROLE_IDS)
-      .describe('When set, only members holding at least one of these role IDs may sign in')
+      .describe('@externalRoles discord When set, only members holding at least one of these role IDs may sign in')
       .default([]),
   })
   .strict();
@@ -71,7 +71,7 @@ export const plugin: CrowiPlugin = {
       botToken: { label: 'Bot トークン', description: '任意。同じ application の bot トークン。サインインには使いません。' },
       requiredRoleIds: {
         label: '必須ロール ID',
-        description: '1 行に 1 つ。指定すると、いずれかのロールを持つメンバーだけがサインインできます。',
+        description: '指定すると、いずれかのロールを持つメンバーだけがサインインできます。',
       },
     },
     en: {
@@ -81,19 +81,19 @@ export const plugin: CrowiPlugin = {
       botToken: { label: 'Bot token', description: 'Optional. The bot token of the same application. Not used for sign-in.' },
       requiredRoleIds: {
         label: 'Required role IDs',
-        description: 'One per line. When set, only members holding at least one of these roles can sign in.',
+        description: 'When set, only members holding at least one of these roles can sign in.',
       },
     },
   },
 
   verifyConfig: async (snapshot, options) => {
-    let credentials: { clientId: string; clientSecret: string };
+    let config: ReadonlyDeep<DiscordConfig>;
     try {
-      credentials = snapshot.config<DiscordConfig>();
+      config = snapshot.config<DiscordConfig>();
     } catch {
       return { status: 'failed', reason: 'unknown' };
     }
-    return verifyDiscordClientCredentials(credentials, options, { fetch: globalThis.fetch });
+    return verifyDiscordConfig(config, options, { fetch: globalThis.fetch });
   },
 
   registerAuth: (registry, ctx) => {
@@ -106,6 +106,7 @@ export const plugin: CrowiPlugin = {
         scopes: [...DISCORD_SCOPES],
         pkce: true,
         syncsExternalRoles: true,
+        memberDirectory: createDiscordMemberDirectory(() => readDiscordConfig(ctx), { fetch: globalThis.fetch }),
         getClientConfig: () => readClientConfig(ctx),
         fetchProfile: async (tokens) => {
           const config = readDiscordConfig(ctx);
