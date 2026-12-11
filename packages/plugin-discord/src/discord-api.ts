@@ -1,4 +1,4 @@
-import type { AuthProfile, AuthVerifyResult } from '@crowi/plugin-api';
+import type { AuthProfile, AuthProfileInspection, AuthVerifyResult, ExternalDirectoryFailureReason } from '@crowi/plugin-api';
 
 export const DISCORD_API_BASE = 'https://discord.com/api/v10';
 export const DISCORD_AUTHORIZE_URL = 'https://discord.com/oauth2/authorize';
@@ -40,22 +40,33 @@ function reject(reason: DiscordRejectReason): AuthVerifyResult {
   return { ok: false, reason };
 }
 
+/** `status` is absent when no response could be received. */
+type UserTokenReply = { ok: true; body: string } | { ok: false; status?: number };
+
 /**
- * `null` when no 2xx body could be received. The status and body of a refusal
- * are deliberately never read: every one of them rejects the sign-in the same
- * way.
+ * The body of a refusal is never read, and its status never changes the
+ * sign-in decision: every refusal rejects the same way. The status only
+ * explains the failure to an administrator.
  */
-async function getBody(path: string, accessToken: string, fetchImpl: DiscordFetch): Promise<string | null> {
+async function getBody(path: string, accessToken: string, fetchImpl: DiscordFetch): Promise<UserTokenReply> {
   try {
     const response = await fetchImpl(`${DISCORD_API_BASE}${path}`, {
       headers: { authorization: `Bearer ${accessToken}`, accept: 'application/json' },
       signal: AbortSignal.timeout(DISCORD_REQUEST_TIMEOUT_MS),
     });
-    if (!response.ok) return null;
-    return await response.text();
+    if (!response.ok) return { ok: false, status: response.status };
+    return { ok: true, body: await response.text() };
   } catch {
-    return null;
+    return { ok: false };
   }
+}
+
+export function failureReasonOf(status: number): ExternalDirectoryFailureReason {
+  if (status === 401 || status === 403) return 'auth-failed';
+  if (status === 404) return 'resource-missing';
+  if (status === 429) return 'rate-limited';
+  if (status >= 500) return 'unreachable';
+  return 'unknown';
 }
 
 export function parseJson(body: string): { value: unknown } | null {
@@ -115,8 +126,14 @@ export function sanitizeDisplayName(raw: string): string {
 }
 
 /** An empty requirement admits everyone. */
-export function lacksRequiredRole(roles: readonly string[], requiredRoleIds: readonly string[]): boolean {
+function lacksRequiredRole(roles: readonly string[], requiredRoleIds: readonly string[]): boolean {
   return requiredRoleIds.length > 0 && !requiredRoleIds.some((roleId) => roles.includes(roleId));
+}
+
+export function gateOf(roles: readonly string[], pending: boolean, requiredRoleIds: readonly string[]): 'admitted' | 'required-role-missing' | 'pending' {
+  // A missing required role wins over pending: finishing the screening would not let the member in.
+  if (lacksRequiredRole(roles, requiredRoleIds)) return 'required-role-missing';
+  return pending ? 'pending' : 'admitted';
 }
 
 function buildProfile(user: DiscordUser, member: DiscordGuildMember): AuthProfile {
@@ -130,31 +147,52 @@ function buildProfile(user: DiscordUser, member: DiscordGuildMember): AuthProfil
   return profile;
 }
 
+export interface DiscordSignInInput {
+  accessToken: string;
+  guildId: string;
+  requiredRoleIds: readonly string[];
+}
+
 /**
- * Turn a user's access token into a sign-in decision for one guild. Never
- * throws, and never reports an empty role list for a member it could not read:
- * `externalRoles: []` would remove every synced membership.
+ * Turn a user's access token into a sign-in decision for one guild, with the
+ * membership it was based on. Never throws, and never reports an empty role
+ * list for a member it could not read: `externalRoles: []` would remove every
+ * synced membership.
  */
-export async function fetchDiscordProfile(
-  input: { accessToken: string; guildId: string; requiredRoleIds: readonly string[] },
-  deps: { fetch: DiscordFetch },
-): Promise<AuthVerifyResult> {
+export async function inspectDiscordProfile(input: DiscordSignInInput, deps: { fetch: DiscordFetch }): Promise<AuthProfileInspection> {
   const { accessToken, guildId, requiredRoleIds } = input;
-  if (!SNOWFLAKE_PATTERN.test(guildId)) return reject('discord-guild-not-configured');
+  const required = requiredRoleIds.length > 0 ? { requiredExternalRoles: [...requiredRoleIds] } : {};
+  const refuse = (reason: DiscordRejectReason, group?: AuthProfileInspection['group']): AuthProfileInspection => ({
+    result: reject(reason),
+    ...(group ? { group } : {}),
+    ...required,
+  });
 
-  const userBody = await getBody('/users/@me', accessToken, deps.fetch);
-  const userJson = userBody === null ? null : parseJson(userBody);
-  if (!userJson) return reject('discord-user-request-failed');
+  if (!SNOWFLAKE_PATTERN.test(guildId)) return refuse('discord-guild-not-configured');
+
+  const userReply = await getBody('/users/@me', accessToken, deps.fetch);
+  const userJson = userReply.ok ? parseJson(userReply.body) : null;
+  if (!userJson) return refuse('discord-user-request-failed');
   const user = userJson.value;
-  if (!isDiscordUser(user)) return reject('discord-malformed-response');
+  if (!isDiscordUser(user)) return refuse('discord-malformed-response');
 
-  const memberBody = await getBody(`/users/@me/guilds/${guildId}/member`, accessToken, deps.fetch);
-  if (memberBody === null) return reject('discord-member-request-failed');
-  const member = parseJson(memberBody)?.value;
-  if (!isDiscordGuildMember(member)) return reject('discord-malformed-response');
+  const memberReply = await getBody(`/users/@me/guilds/${guildId}/member`, accessToken, deps.fetch);
+  if (!memberReply.ok) {
+    const reason = memberReply.status === undefined ? 'unreachable' : failureReasonOf(memberReply.status);
+    return refuse('discord-member-request-failed', { kind: 'failed', reason });
+  }
+  const member = parseJson(memberReply.body)?.value;
+  if (!isDiscordGuildMember(member)) return refuse('discord-malformed-response', { kind: 'failed', reason: 'malformed' });
 
-  if (member.pending === true) return reject('discord-member-pending');
-  if (lacksRequiredRole(member.roles, requiredRoleIds)) return reject('discord-required-role-missing');
+  const gate = gateOf(member.roles, member.pending === true, requiredRoleIds);
+  const group = { kind: 'member' as const, externalRoles: member.roles, gate };
+  if (gate === 'required-role-missing') return refuse('discord-required-role-missing', group);
+  if (gate === 'pending') return refuse('discord-member-pending', group);
 
-  return { ok: true, profile: buildProfile(user, member) };
+  return { result: { ok: true, profile: buildProfile(user, member) }, group, ...required };
+}
+
+/** The sign-in decision of `inspectDiscordProfile` alone. */
+export async function fetchDiscordProfile(input: DiscordSignInInput, deps: { fetch: DiscordFetch }): Promise<AuthVerifyResult> {
+  return (await inspectDiscordProfile(input, deps)).result;
 }

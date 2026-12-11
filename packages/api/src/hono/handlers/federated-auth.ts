@@ -35,7 +35,16 @@ import {
   startProviderLinkRoute,
   unlinkAuthProviderRoute,
 } from '@crowi/api-contract';
-import type { AuthDriver, AuthProfile, AuthVerifyResult, OAuth2AuthDriver, OAuthClientConfig, OAuthTokens, OidcAuthDriver } from '@crowi/plugin-api';
+import type {
+  AuthDriver,
+  AuthProfile,
+  AuthProfileInspection,
+  AuthVerifyResult,
+  OAuth2AuthDriver,
+  OAuthClientConfig,
+  OAuthTokens,
+  OidcAuthDriver,
+} from '@crowi/plugin-api';
 import type { OpenAPIHono, RouteHandler } from '@hono/zod-openapi';
 import Debug from 'debug';
 import type { Context } from 'hono';
@@ -49,6 +58,7 @@ import {
 import { classifyExternalRoles } from 'src/auth/external-roles';
 import { createUnavailableFederatedProfileTerminal, type FederatedProfileTerminal } from 'src/auth/federated-profile-terminal';
 import type Crowi from 'src/crowi';
+import { type AuthTestResultStore, createAuthTestResultStoreGetter } from 'src/service/auth-test-sign-in-store';
 import { createFederatedHandoffStore, type FederatedHandoffStore } from 'src/service/federated-handoff';
 import { createLinkCompletionStore, type LinkCompletionStore, msFromRedisTimeReply } from 'src/service/link-completion';
 import { syncExternalRoles, warnInvalidExternalRoleReport } from 'src/service/page-access/external-role-sync';
@@ -69,11 +79,13 @@ import {
   FederatedLinkCookieHeaderTooLargeError,
   type FederatedLinkState,
   FederatedLinkStateCookieTooLargeError,
+  type FederatedTestState,
   generateLinkStateValue,
   generateSignInStateValue,
   LINK_STATE_VALUE_PATTERN,
   LINK_STATE_VALUE_PREFIX,
   linkCookieNameFor,
+  TEST_STATE_VALUE_PREFIX,
   timingSafeEqualStrings,
   verifySenderProof,
 } from 'src/util/federated-auth-state';
@@ -85,6 +97,7 @@ import type { CrowiHonoBindings } from '../app';
 import { createJwtAuth } from '../middleware/auth';
 import { AUTH_REQUIRED_BODY, INTERNAL_ERROR_BODY, invalidRequestBody } from './_helpers/errors';
 import { toAuthUser } from './_helpers/user-shape';
+import { completeTestSignInCallback } from './federated-auth-test-sign-in';
 
 const debug = Debug('crowi:hono:handlers:federatedAuth');
 
@@ -92,7 +105,15 @@ type FederatedRouteDriver = OAuth2AuthDriver | OidcAuthDriver;
 
 const isFederatedDriver = (driver: AuthDriver): driver is FederatedRouteDriver => driver.kind === 'oauth2' || driver.kind === 'oidc';
 
-const PROVIDER_NOT_FOUND_BODY = { error: { code: 'NOT_FOUND' as const, message: 'Unknown or unconfigured provider' } };
+/** The OAuth2/OIDC driver registered under `name`, or `null` when there is none or it has no client configuration. */
+export function getEnabledFederatedDriver(crowi: Crowi, name: string): FederatedRouteDriver | null {
+  const driver = crowi.getPlugins().auth.get(name);
+  if (!driver || !isFederatedDriver(driver)) return null;
+  if (driver.getClientConfig() == null) return null;
+  return driver;
+}
+
+export const PROVIDER_NOT_FOUND_BODY = { error: { code: 'NOT_FOUND' as const, message: 'Unknown or unconfigured provider' } };
 const HANDOFF_INVALID_BODY = {
   error: { code: 'FEDERATED_HANDOFF_INVALID' as const, message: 'Handoff code is invalid, expired, or the sender proof did not verify' },
 };
@@ -282,12 +303,12 @@ async function buildIdpAuthorizationUrl(input: {
 
 /**
  * Shared nonce/PKCE/callback-URL assembly + authorization-URL build for
- * BOTH `/start` and `POST link-start` — the two call sites differ only in
- * which `state` generator produced `state`. Returns `null` on the same
+ * `/start`, `POST link-start` and the administrator's test sign-in — the call
+ * sites differ only in which `state` generator produced `state`. Returns `null` on the same
  * driver discovery/config failure `buildIdpAuthorizationUrl` itself maps to
  * `null` — callers translate that to the existing 404 `PROVIDER_NOT_FOUND_BODY`.
  */
-async function prepareIdpAuthorization(input: {
+export async function prepareIdpAuthorization(input: {
   driver: FederatedRouteDriver;
   provider: string;
   apiUrl: string;
@@ -316,15 +337,18 @@ async function prepareIdpAuthorization(input: {
  */
 type FederatedProfileExchangeFailure = 'invalid_state' | 'oidc_verification_failed' | 'exchange_failed' | 'profile_rejected';
 
-type ExchangeProviderProfileOutcome = { ok: true; profile: AuthProfile } | { ok: false; reason: FederatedProfileExchangeFailure };
+/** `inspection` is present when the driver offers `inspectProfile` and it answered; only a test sign-in reads it. */
+export type ExchangeProviderProfileOutcome = ({ ok: true; profile: AuthProfile } | { ok: false; reason: FederatedProfileExchangeFailure }) & {
+  inspection?: AuthProfileInspection;
+};
 
-async function exchangeProviderProfile(input: {
+export async function exchangeProviderProfile(input: {
   driver: FederatedRouteDriver;
   provider: string;
   callbackUrl: string;
   requestUrl: string;
   code: string;
-  state: FederatedAuthState | FederatedLinkState;
+  state: FederatedAuthState | FederatedLinkState | FederatedTestState;
 }): Promise<ExchangeProviderProfileOutcome> {
   const { driver, provider, callbackUrl, requestUrl, code, state } = input;
 
@@ -398,26 +422,33 @@ async function exchangeProviderProfile(input: {
     return { ok: false, reason: 'exchange_failed' };
   }
 
-  // `fetchProfile` is plugin-authored code — a REJECTED Promise (not
-  // just an `{ ok: false }` result) must not escape to Hono's global
-  // 500 handler either.
+  // `inspectProfile` / `fetchProfile` are plugin-authored code — a REJECTED
+  // Promise (not just an `{ ok: false }` result) must not escape to Hono's
+  // global 500 handler either.
   let result: AuthVerifyResult;
+  let inspection: AuthProfileInspection | undefined;
   try {
-    result = await driver.fetchProfile(tokens);
+    if (driver.inspectProfile) {
+      inspection = await driver.inspectProfile(tokens);
+      result = inspection.result;
+    } else {
+      result = await driver.fetchProfile(tokens);
+    }
   } catch (err) {
     // Stable operation/provider/error-NAME only — see above.
-    debug('oauth2 fetchProfile threw for provider=%s: %s', provider, (err as Error).name);
+    debug('oauth2 profile fetch threw for provider=%s: %s', provider, (err as Error).name);
     return { ok: false, reason: 'profile_rejected' };
   }
+  const inspected = inspection ? { inspection } : {};
   if (!result.ok) {
     // `result.reason` is a free-form string a plugin author supplies
     // (`AuthVerifyResult`'s contract, `@crowi/plugin-api`) — it can embed
     // the profile data (email, providerUserId) that made the driver reject
     // it, so it must never reach the log; a fixed, stable string instead.
-    debug('oauth2 fetchProfile rejected provider=%s', provider);
-    return { ok: false, reason: 'profile_rejected' };
+    debug('oauth2 profile rejected provider=%s', provider);
+    return { ok: false, reason: 'profile_rejected', ...inspected };
   }
-  return { ok: true, profile: result.profile };
+  return { ok: true, profile: result.profile, ...inspected };
 }
 
 /**
@@ -475,6 +506,11 @@ export interface RegisterFederatedAuthRoutesOptions {
   linkCompletionRuntimeFactory?: LinkCompletionRuntimeFactory;
   /** Test seam — defaults to `createFederatedAuthStateUtil(crowi)`. */
   stateUtil?: FederatedAuthStateUtil;
+  /**
+   * Where test sign-in results go. Production callers MUST pass the SAME getter also given to
+   * `registerAdminAuthTestSignInRoutes`, which reads them (in-memory backend correctness).
+   */
+  getAuthTestResultStore?: () => Promise<AuthTestResultStore>;
 }
 
 /**
@@ -495,6 +531,8 @@ export interface FederatedAuthRouteDeps {
   getEnabledDriver: (name: string) => FederatedRouteDriver | null;
   /** Memoized accessor; every link handler calls this instead of constructing its own runtime. */
   getLinkCompletionRuntime: () => Promise<LinkCompletionRuntime>;
+  /** Memoized accessor of the test sign-in result store. */
+  getAuthTestResultStore: () => Promise<AuthTestResultStore>;
 }
 
 /**
@@ -660,7 +698,8 @@ async function completeLinkCallback(
  * `GET /auth/providers/{name}/callback` — the IdP redirect target. Branches
  * on the query `state`'s namespace BEFORE touching the fixed sign-in cookie
  * at all: a
- * `crowilnk_`-prefixed state routes to `completeLinkCallback` above; every
+ * `crowilnk_`-prefixed state routes to `completeLinkCallback` above, a
+ * `crowitst_`-prefixed one to `completeTestSignInCallback`; every
  * other value follows the unchanged sign-in path (state cookie, OAuth2/OIDC
  * exchange via the shared `exchangeProviderProfile`, `FederatedProfileTerminal`,
  * sender-constrained handoff code).
@@ -677,6 +716,9 @@ export function completeFederatedCallback(deps: FederatedAuthRouteDeps): RouteHa
     // never reads/deletes the unrelated fixed sign-in cookie below (AC-5).
     if (returnedState?.startsWith(LINK_STATE_VALUE_PREFIX)) {
       return completeLinkCallback(c, deps, { name, returnedState, code, error });
+    }
+    if (returnedState?.startsWith(TEST_STATE_VALUE_PREFIX)) {
+      return completeTestSignInCallback(c, deps, { name, returnedState, code, error });
     }
 
     // Read + immediately clear the state cookie, BEFORE any other check —
@@ -969,12 +1011,7 @@ export const registerFederatedAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindi
   const User = crowi.model('User');
   const jwtUtil = createJwtUtil(crowi);
 
-  const getEnabledDriver = (name: string): FederatedRouteDriver | null => {
-    const driver = crowi.getPlugins().auth.get(name);
-    if (!driver || !isFederatedDriver(driver)) return null;
-    if (driver.getClientConfig() == null) return null;
-    return driver;
-  };
+  const getEnabledDriver = (name: string) => getEnabledFederatedDriver(crowi, name);
 
   // lazy,
   // closure-memoized to at most ONE construction for the lifetime of this
@@ -991,7 +1028,16 @@ export const registerFederatedAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindi
     return linkCompletionRuntimePromise;
   };
 
-  const deps: FederatedAuthRouteDeps = { crowi, stateUtil, handoffStore, terminal, linkingTerminal, getEnabledDriver, getLinkCompletionRuntime };
+  const deps: FederatedAuthRouteDeps = {
+    crowi,
+    stateUtil,
+    handoffStore,
+    terminal,
+    linkingTerminal,
+    getEnabledDriver,
+    getLinkCompletionRuntime,
+    getAuthTestResultStore: options.getAuthTestResultStore ?? createAuthTestResultStoreGetter(crowi),
+  };
 
   const jwtAuth = createJwtAuth(crowi);
   app.use('/auth/providers/identities', jwtAuth);

@@ -24,6 +24,7 @@
     "admin",
     "federated-auth",
     "discord",
+    "external-role-sync",
     "ai-integrations",
     "slack",
     "---Maintain---",

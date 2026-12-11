@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 
 import { validateEnv } from 'src/util/env-schema';
 import {
+  buildAuthTestResultUrl,
   buildHandoffCanonicalMessage,
   buildLinkCompletionUrl,
   buildLinkFailureUrl,
@@ -16,6 +17,7 @@ import {
   FederatedLinkStateCookieTooLargeError,
   generateLinkStateValue,
   generateSignInStateValue,
+  generateTestStateValue,
   LINK_COOKIE_HEADER_RACE_RESERVE_BYTES,
   LINK_STATE_COOKIE_PATH,
   LINK_STATE_COOKIE_PREFIX,
@@ -25,6 +27,9 @@ import {
   MAX_LINK_COOKIE_HEADER_BYTES,
   MAX_LINK_FLOW_COOKIE_COUNT,
   MAX_LINK_STATE_COOKIE_VALUE_BYTES,
+  TEST_STATE_VALUE_PATTERN,
+  TEST_STATE_VALUE_PREFIX,
+  testCookieNameFor,
   verifySenderProof,
 } from 'src/util/federated-auth-state';
 
@@ -391,6 +396,76 @@ describe('util/federated-auth-state', () => {
       });
       const devUtil = createFederatedAuthStateUtil(makeFakeCrowi('secret-1', 'development'));
       expect(devUtil.linkCookieOptions.secure).toBe(false);
+    });
+  });
+
+  describe('test sign-in state', () => {
+    const payload = () => ({
+      flow: 'test' as const,
+      state: generateTestStateValue(),
+      provider: 'discord',
+      userId: 'user-1',
+      authVersion: 2,
+      codeVerifier: 'a-verifier',
+    });
+
+    afterEach(() => jest.restoreAllMocks());
+
+    test('has its own namespace and cookie name', () => {
+      const state = generateTestStateValue();
+      expect(state).toMatch(TEST_STATE_VALUE_PATTERN);
+      expect(state).toHaveLength(43);
+      expect(testCookieNameFor(state)).toBe(`crowi.oauthTestState.${state}`);
+      expect(testCookieNameFor(`${TEST_STATE_VALUE_PREFIX}short`)).toBeNull();
+      expect(testCookieNameFor(generateLinkStateValue())).toBeNull();
+    });
+
+    test('round-trips, and verifies as nothing after tampering, expiry or a state/provider mismatch', () => {
+      const util = createFederatedAuthStateUtil(makeFakeCrowi('secret-test'));
+      const value = payload();
+      const cookie = util.issueTest(value);
+      const expected = { state: value.state, provider: 'discord' };
+
+      expect(util.verifyTest(cookie, expected)).toMatchObject(value);
+      expect(util.verifyTest(undefined, expected)).toBeNull();
+      expect(util.verifyTest(`${cookie.slice(0, -2)}xx`, expected)).toBeNull();
+      expect(util.verifyTest(cookie, { ...expected, provider: 'other' })).toBeNull();
+      expect(util.verifyTest(cookie, { ...expected, state: generateTestStateValue() })).toBeNull();
+      jest.spyOn(Date, 'now').mockReturnValue(Date.now() + 300_001);
+      expect(util.verifyTest(cookie, expected)).toBeNull();
+    });
+
+    test('is not accepted by the sign-in or link verification, nor theirs by it', () => {
+      const util = createFederatedAuthStateUtil(makeFakeCrowi('secret-test'));
+      const value = payload();
+      const test = util.issueTest(value);
+      const expected = { state: value.state, provider: 'discord' };
+      const signIn = util.issue({ state: value.state, provider: 'discord', continuePath: '/', handoffJkt: 'jkt' });
+      const link = util.issueLink({ ...value, flow: 'link' }, Date.now());
+
+      expect(util.verify(test, 'discord')).toBeNull();
+      expect(util.verifyLink(test, expected, Date.now())).toBeNull();
+      expect(util.verifyTest(signIn, expected)).toBeNull();
+      expect(util.verifyTest(link, expected)).toBeNull();
+    });
+
+    test('a sign-in state is never generated inside the link or test namespace', () => {
+      const reserved = [LINK_STATE_VALUE_PREFIX, TEST_STATE_VALUE_PREFIX].map((prefix) => Buffer.from(`${prefix}${'A'.repeat(34)}`, 'base64url'));
+      const ordinary = Buffer.alloc(32, 1);
+      const random = jest.spyOn(crypto, 'randomBytes');
+      for (const bytes of [...reserved, ordinary]) random.mockImplementationOnce(() => bytes);
+
+      expect(generateSignInStateValue()).toBe(ordinary.toString('base64url'));
+      expect(random).toHaveBeenCalledTimes(3);
+    });
+
+    test('lands on the plugin settings page with the code or the failure only', () => {
+      expect(buildAuthTestResultUrl('https://web.example.com', { plugin: '@crowi/plugin-discord', provider: 'discord', code: 'abc' })).toBe(
+        'https://web.example.com/admin/plugins/edit?name=%40crowi%2Fplugin-discord&provider=discord&auth_test=abc',
+      );
+      expect(buildAuthTestResultUrl('https://web.example.com', { plugin: 'p', provider: 'discord', error: 'session_changed' })).toBe(
+        'https://web.example.com/admin/plugins/edit?name=p&provider=discord&auth_test_error=session_changed',
+      );
     });
   });
 

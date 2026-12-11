@@ -11,6 +11,7 @@ import { countRoleMemberships, readRoleMemberships } from 'src/models/role-membe
 import { findActiveEveryoneManageWitness, hasRoleMembersPrimary } from 'src/models/user-authorization-state';
 import type { AuthorizationPageSnapshot } from 'src/service/page-authorization';
 import { authorizePagesRead } from 'src/service/page-authorization-read';
+import { type RoleOwnership, readRoleOwnership, readRoleOwnerships } from './role-ownership';
 
 const MODULE = 'admin-role-reads';
 
@@ -165,7 +166,7 @@ export async function readRoleMappingConfirmationFacts(crowi: Crowi, roleId: Typ
 
 type ActiveRole = Awaited<ReturnType<typeof readActiveRoles>>['items'][number];
 
-const roleToWire = async (crowi: Crowi, role: ActiveRole) => ({
+const roleToWire = async (crowi: Crowi, role: ActiveRole, ownership: RoleOwnership) => ({
   id: objectIdHex(role._id),
   displayName: role.displayName,
   normalizedName: role.normalizedName,
@@ -176,12 +177,17 @@ const roleToWire = async (crowi: Crowi, role: ActiveRole) => ({
   protected: role.protected,
   status: 'active' as const,
   memberCount: await countRoleMemberships(crowi, role._id),
+  ownership: ownership.kind === 'conflicted' ? { kind: ownership.kind, providers: [...ownership.providers] } : ownership,
 });
 
-/** One page of active Roles in their wire shape, each with its display-only member count. */
+/** One page of active Roles in their wire shape, each with its display-only member count and its ownership. */
 export async function readAdminRoleList(crowi: Crowi, input: { after?: Types.ObjectId; limit: number }) {
   const page = await readActiveRoles(crowi, { after: input.after, limit: input.limit });
-  const items = await Promise.all(page.items.map((role) => roleToWire(crowi, role)));
+  const ownerships = await readRoleOwnerships(
+    crowi,
+    page.items.map((role) => role._id),
+  );
+  const items = await Promise.all(page.items.map((role) => roleToWire(crowi, role, ownerships.get(objectIdHex(role._id)) as RoleOwnership)));
   return { items, next: page.next ? objectIdHex(page.next) : null };
 }
 
@@ -191,7 +197,7 @@ export async function readAdminRole(
   roleId: Types.ObjectId,
 ): Promise<{ kind: 'ok'; role: Awaited<ReturnType<typeof roleToWire>> } | { kind: 'missing' } | { kind: 'inactive' }> {
   const [role] = (await readActiveRoles(crowi, { ids: [roleId] })).items;
-  if (role) return { kind: 'ok', role: await roleToWire(crowi, role) };
+  if (role) return { kind: 'ok', role: await roleToWire(crowi, role, await readRoleOwnership(crowi, role._id)) };
   return (await readRoleDeactivationState(crowi, roleId)).kind === 'missing' ? { kind: 'missing' } : { kind: 'inactive' };
 }
 

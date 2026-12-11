@@ -136,7 +136,7 @@ describe('Routes /api/access-roles (Hono)', () => {
       const roleId = await makeRole(crowi, 'detail');
       const res = await get(`/access-roles/${hexOf(roleId)}`);
       expect(res.status).toBe(200);
-      expect(res.body).toEqual({ role: expect.objectContaining({ id: hexOf(roleId), status: 'active', memberCount: 0 }) });
+      expect(res.body).toEqual({ role: expect.objectContaining({ id: hexOf(roleId), status: 'active', memberCount: 0, ownership: { kind: 'unowned' } }) });
       expect(JSON.stringify(res.body)).not.toMatch(/external/i);
 
       expect([(await get(`/access-roles/${hexOf(newId())}`)).status, (await get(`/access-roles/${hexOf(newId())}/usage`)).status]).toEqual([404, 404]);

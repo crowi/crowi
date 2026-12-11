@@ -5796,6 +5796,40 @@ components:
             - active
         memberCount:
           type: integer
+        ownership:
+          oneOf:
+            - type: object
+              properties:
+                kind:
+                  type: string
+                  enum:
+                    - unowned
+              required:
+                - kind
+            - type: object
+              properties:
+                kind:
+                  type: string
+                  enum:
+                    - owned
+                provider:
+                  type: string
+              required:
+                - kind
+                - provider
+            - type: object
+              properties:
+                kind:
+                  type: string
+                  enum:
+                    - conflicted
+                providers:
+                  type: array
+                  items:
+                    type: string
+              required:
+                - kind
+                - providers
       required:
         - id
         - displayName
@@ -5807,6 +5841,7 @@ components:
         - protected
         - status
         - memberCount
+        - ownership
     RoleMember:
       type: object
       properties:
@@ -8767,6 +8802,40 @@ components:
                 - active
             memberCount:
               type: integer
+            ownership:
+              oneOf:
+                - type: object
+                  properties:
+                    kind:
+                      type: string
+                      enum:
+                        - unowned
+                  required:
+                    - kind
+                - type: object
+                  properties:
+                    kind:
+                      type: string
+                      enum:
+                        - owned
+                    provider:
+                      type: string
+                  required:
+                    - kind
+                    - provider
+                - type: object
+                  properties:
+                    kind:
+                      type: string
+                      enum:
+                        - conflicted
+                    providers:
+                      type: array
+                      items:
+                        type: string
+                  required:
+                    - kind
+                    - providers
           required:
             - id
             - displayName
@@ -8778,6 +8847,7 @@ components:
             - protected
             - status
             - memberCount
+            - ownership
       required:
         - role
     AccessUserRolesResponse:
@@ -38725,6 +38795,40 @@ paths:
                             - active
                         memberCount:
                           type: integer
+                        ownership:
+                          oneOf:
+                            - type: object
+                              properties:
+                                kind:
+                                  type: string
+                                  enum:
+                                    - unowned
+                              required:
+                                - kind
+                            - type: object
+                              properties:
+                                kind:
+                                  type: string
+                                  enum:
+                                    - owned
+                                provider:
+                                  type: string
+                              required:
+                                - kind
+                                - provider
+                            - type: object
+                              properties:
+                                kind:
+                                  type: string
+                                  enum:
+                                    - conflicted
+                                providers:
+                                  type: array
+                                  items:
+                                    type: string
+                              required:
+                                - kind
+                                - providers
                       required:
                         - id
                         - displayName
@@ -38736,6 +38840,7 @@ paths:
                         - protected
                         - status
                         - memberCount
+                        - ownership
                   next:
                     type:
                       - string
@@ -39550,6 +39655,40 @@ paths:
                           - active
                       memberCount:
                         type: integer
+                      ownership:
+                        oneOf:
+                          - type: object
+                            properties:
+                              kind:
+                                type: string
+                                enum:
+                                  - unowned
+                            required:
+                              - kind
+                          - type: object
+                            properties:
+                              kind:
+                                type: string
+                                enum:
+                                  - owned
+                              provider:
+                                type: string
+                            required:
+                              - kind
+                              - provider
+                          - type: object
+                            properties:
+                              kind:
+                                type: string
+                                enum:
+                                  - conflicted
+                              providers:
+                                type: array
+                                items:
+                                  type: string
+                            required:
+                              - kind
+                              - providers
                     required:
                       - id
                       - displayName
@@ -39561,6 +39700,7 @@ paths:
                       - protected
                       - status
                       - memberCount
+                      - ownership
                 required:
                   - role
         '400':
@@ -81929,6 +82069,516 @@ paths:
                       - message
                 required:
                   - error
+  /admin/auth/providers/{name}/test-sign-in:
+    post:
+      tags:
+        - admin.auth-providers
+      security:
+        - bearerAuth: []
+      summary: Start a test sign-in with the provider
+      parameters:
+        - schema:
+            type: string
+          required: true
+          name: name
+          in: path
+      responses:
+        '200':
+          description: >-
+            Authorization URL to navigate the browser to. Sets a 300s state
+            cookie.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  authorizationUrl:
+                    type: string
+                required:
+                  - authorizationUrl
+        '400':
+          description: The state cookie would be too large
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        $ref: '#/components/schemas/ErrorCode'
+                      message:
+                        type: string
+                      details: {}
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - AUTHENTICATION_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Authentication is required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '403':
+          description: Admin web session required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - ADMIN_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Admin permission required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '404':
+          description: NOT_FOUND (unknown or unconfigured provider)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - NOT_FOUND
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INTERNAL_ERROR
+                      message:
+                        type: string
+                        enum:
+                          - Internal server error
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+  /admin/auth/providers/{name}/test-sign-in/{code}:
+    get:
+      tags:
+        - admin.auth-providers
+      security:
+        - bearerAuth: []
+      summary: Read the result of a test sign-in
+      parameters:
+        - schema:
+            type: string
+          required: true
+          name: name
+          in: path
+        - schema:
+            type: string
+            pattern: ^[A-Za-z0-9_-]{43}$
+          required: true
+          name: code
+          in: path
+      responses:
+        '200':
+          description: >-
+            The result. Readable for 10 minutes, only by the administrator who
+            started the test.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  provider:
+                    type: string
+                  exchange:
+                    oneOf:
+                      - type: object
+                        properties:
+                          status:
+                            type: string
+                            enum:
+                              - passed
+                        required:
+                          - status
+                      - type: object
+                        properties:
+                          status:
+                            type: string
+                            enum:
+                              - failed
+                          reason:
+                            type: string
+                            enum:
+                              - idp_error
+                              - exchange_failed
+                              - oidc_verification_failed
+                              - provider_unconfigured
+                        required:
+                          - status
+                          - reason
+                  profile:
+                    oneOf:
+                      - type: object
+                        properties:
+                          status:
+                            type: string
+                            enum:
+                              - not-run
+                        required:
+                          - status
+                      - type: object
+                        properties:
+                          status:
+                            type: string
+                            enum:
+                              - accepted
+                          providerUserId:
+                            type:
+                              - string
+                              - 'null'
+                          email:
+                            type: string
+                            enum:
+                              - verified
+                              - absent
+                        required:
+                          - status
+                          - providerUserId
+                          - email
+                      - type: object
+                        properties:
+                          status:
+                            type: string
+                            enum:
+                              - rejected
+                        required:
+                          - status
+                  group:
+                    oneOf:
+                      - type: object
+                        properties:
+                          status:
+                            type: string
+                            enum:
+                              - member
+                          gate:
+                            type: string
+                            enum:
+                              - admitted
+                              - required-role-missing
+                              - pending
+                        required:
+                          - status
+                          - gate
+                      - type: object
+                        properties:
+                          status:
+                            type: string
+                            enum:
+                              - not-a-member
+                        required:
+                          - status
+                      - type: object
+                        properties:
+                          status:
+                            type: string
+                            enum:
+                              - failed
+                          reason:
+                            type: string
+                            enum:
+                              - not-configured
+                              - unreachable
+                              - auth-failed
+                              - resource-missing
+                              - rate-limited
+                              - malformed
+                              - unknown
+                        required:
+                          - status
+                          - reason
+                      - type: 'null'
+                  requiredRoles:
+                    type:
+                      - object
+                      - 'null'
+                    properties:
+                      allowed:
+                        type:
+                          - boolean
+                          - 'null'
+                      items:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            externalId:
+                              type: string
+                            held:
+                              type:
+                                - boolean
+                                - 'null'
+                          required:
+                            - externalId
+                            - held
+                    required:
+                      - allowed
+                      - items
+                  mappings:
+                    type:
+                      - object
+                      - 'null'
+                    properties:
+                      items:
+                        type: array
+                        items:
+                          type: object
+                          properties:
+                            externalId:
+                              type: string
+                            label:
+                              type:
+                                - string
+                                - 'null'
+                            roleId:
+                              type: string
+                            held:
+                              type:
+                                - boolean
+                                - 'null'
+                          required:
+                            - externalId
+                            - label
+                            - roleId
+                            - held
+                      truncated:
+                        type: boolean
+                    required:
+                      - items
+                      - truncated
+                  roles:
+                    oneOf:
+                      - type: object
+                        properties:
+                          status:
+                            type: string
+                            enum:
+                              - preview
+                          items:
+                            type: array
+                            items:
+                              type: object
+                              properties:
+                                roleId:
+                                  type: string
+                                roleName:
+                                  type: string
+                                change:
+                                  type: string
+                                  enum:
+                                    - join
+                                    - leave
+                                    - keep
+                                    - stay-out
+                                    - refused-limit
+                                    - conflicted
+                              required:
+                                - roleId
+                                - roleName
+                                - change
+                        required:
+                          - status
+                          - items
+                      - type: object
+                        properties:
+                          status:
+                            type: string
+                            enum:
+                              - not-applied
+                          reason:
+                            type: string
+                            enum:
+                              - sign-in-refused
+                              - no-report
+                              - invalid-report
+                              - plan-failed
+                        required:
+                          - status
+                          - reason
+                      - type: 'null'
+                required:
+                  - provider
+                  - exchange
+                  - profile
+                  - group
+                  - requiredRoles
+                  - mappings
+                  - roles
+        '400':
+          description: VALIDATION_ERROR
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        $ref: '#/components/schemas/ErrorCode'
+                      message:
+                        type: string
+                      details: {}
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - AUTHENTICATION_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Authentication is required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '403':
+          description: Admin web session required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - ADMIN_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Admin permission required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '404':
+          description: NOT_FOUND (unknown, expired, or not this session’s result)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - NOT_FOUND
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INTERNAL_ERROR
+                      message:
+                        type: string
+                        enum:
+                          - Internal server error
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
   /admin/security:
     get:
       tags:
@@ -88678,6 +89328,40 @@ paths:
                             - active
                         memberCount:
                           type: integer
+                        ownership:
+                          oneOf:
+                            - type: object
+                              properties:
+                                kind:
+                                  type: string
+                                  enum:
+                                    - unowned
+                              required:
+                                - kind
+                            - type: object
+                              properties:
+                                kind:
+                                  type: string
+                                  enum:
+                                    - owned
+                                provider:
+                                  type: string
+                              required:
+                                - kind
+                                - provider
+                            - type: object
+                              properties:
+                                kind:
+                                  type: string
+                                  enum:
+                                    - conflicted
+                                providers:
+                                  type: array
+                                  items:
+                                    type: string
+                              required:
+                                - kind
+                                - providers
                       required:
                         - id
                         - displayName
@@ -88689,6 +89373,7 @@ paths:
                         - protected
                         - status
                         - memberCount
+                        - ownership
                   next:
                     type:
                       - string

@@ -29,7 +29,7 @@
   "GET /admin/plugins": "a96ba3714a4191821f55cf0ab43c3b75e846078744636235f2f9df7bf7b8de8e",
   "GET /admin/plugins/config": "749cdd08531931e27ed9c747b35fca5bfe8e6434becf0a226ff3477f04030134",
   "GET /admin/plugins/readiness": "ec9b6dfd0453b0c5c7a862fb4de85a731b3a5d975d36067130718469e063c088",
-  "GET /admin/roles": "3525c5ca8eb50a078b75f3780e54e9e7bed8339e19aed8e9bac58c72659133fe",
+  "GET /admin/roles": "d9356456d9c3331cd61a43bf31330eb31193426cdcc15487a11bde84bbf3e3f6",
   "GET /admin/roles/external-key": "7711fc8b534d460c1073336ae4698f73090fb5e6c7343dc2310eabe9442c3b56",
   "GET /admin/roles/{id}/external-keys": "7dcd11c5ca803d86cd85b6e43440f20e42550b347cac7dded8edb0563c51d228",
   "GET /admin/roles/{id}/members": "43b623d4f105b3df7744364a3d5c607d19deb7e75acf3606fb4988c013df0127",

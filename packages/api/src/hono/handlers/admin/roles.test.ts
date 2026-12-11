@@ -258,6 +258,7 @@ describe('Routes /api/admin/roles (Hono)', () => {
       'membership',
       'normalizedName',
       'order',
+      'ownership',
       'protected',
       'status',
     ]);

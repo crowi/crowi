@@ -83,6 +83,7 @@ import { adminAppRoutes } from './contracts/admin/app';
 import { adminArtifactRoutes } from './contracts/admin/artifact';
 import { adminAuthRoutes } from './contracts/admin/auth';
 import { adminAuthProvidersRoutes } from './contracts/admin/auth-providers';
+import { adminAuthTestSignInRoutes } from './contracts/admin/auth-test-sign-in';
 import { adminMailRoutes } from './contracts/admin/mail';
 import { adminPageDeletionRoutes } from './contracts/admin/page-deletion';
 import { adminPluginsRoutes } from './contracts/admin/plugins';
@@ -971,7 +972,7 @@ const adminUsersPluginsContractApp = new OpenAPIHono()
   .openapi(adminPluginsRoutes.clearRenderCacheAllRoute, (c) => c.json(stubClearRenderCache, 200))
   .openapi(adminPluginsRoutes.clearRenderCachePluginRoute, (c) => c.json(stubClearRenderCache, 200));
 
-/** `admin.auth-providers` — 3 routes, on their own chain (TS2589 mitigation, see the file header). */
+/** `admin.auth-providers` — 5 routes, on their own chain (TS2589 mitigation, see the file header). */
 const adminAuthProvidersContractApp = new OpenAPIHono()
   .openapi(adminAuthProvidersRoutes.listAuthProvidersRoute, (c) => c.json({ items: [] }, 200))
   .openapi(adminAuthProvidersRoutes.listExternalRolesRoute, (c) => c.json({ status: 'ok' as const, roles: [] }, 200))
@@ -985,6 +986,21 @@ const adminAuthProvidersContractApp = new OpenAPIHono()
         departedTruncated: false,
         next: null,
         stoppedBy: null,
+      },
+      200,
+    ),
+  )
+  .openapi(adminAuthTestSignInRoutes.startAuthTestSignInRoute, (c) => c.json({ authorizationUrl: '' }, 200))
+  .openapi(adminAuthTestSignInRoutes.getAuthTestSignInResultRoute, (c) =>
+    c.json(
+      {
+        provider: '',
+        exchange: { status: 'passed' as const },
+        profile: { status: 'not-run' as const },
+        group: null,
+        requiredRoles: null,
+        mappings: null,
+        roles: null,
       },
       200,
     ),
@@ -1259,6 +1275,7 @@ const stubAccessRole = {
   protected: false,
   status: 'active' as const,
   memberCount: 0,
+  ownership: { kind: 'unowned' as const },
 };
 const accessRolesContractApp = new OpenAPIHono()
   .openapi(accessRoleRoutes.listAccessRolesRoute, (c) => c.json({ items: [stubAccessRole], next: null }, 200))

@@ -1,4 +1,4 @@
-import type { PrincipalNames } from '@crowi/api-contract';
+import type { PrincipalNames, Role } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import { type ResolvedUser, resolveNamed, userText } from '@/components/user-picker';
 
@@ -40,6 +40,18 @@ export const principalTypeLabel = (principalType: string): string => {
       return m['edit.page_access.principal_link_holder']();
     default:
       return principalType;
+  }
+};
+
+/** A Role in an administrator's Role chooser: one whose members a sign-in provider manages says so. */
+export const adminRoleOptionName = (role: Pick<Role, 'displayName' | 'ownership'>): string => {
+  switch (role.ownership.kind) {
+    case 'owned':
+      return m['admin.access.role_owned_suffix']({ name: role.displayName, provider: role.ownership.provider });
+    case 'conflicted':
+      return m['admin.access.role_conflicted_suffix']({ name: role.displayName });
+    default:
+      return role.displayName;
   }
 };
 

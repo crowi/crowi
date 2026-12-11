@@ -5,7 +5,7 @@
  * leaves undone, the next sign-in computes again from the stored state. Nothing here throws, and no result
  * decides whether a sign-in or an unlink succeeds.
  */
-import type { Types } from 'mongoose';
+import { Types } from 'mongoose';
 import { normalizeExternalRoles } from 'src/auth/external-roles';
 import type Crowi from 'src/crowi';
 import { canonicalJson, sha256Hex } from 'src/models/authorization-model-support';
@@ -122,13 +122,11 @@ export async function syncExternalRoles(crowi: Crowi, input: ExternalRoleSyncInp
       return { kind: 'skipped', reason: 'invalid-report' };
     }
 
-    const { owned, desired } = await readOwnedRoles(crowi, input, new Set(report.roles));
+    const plan = await planExternalRoleSync(crowi, { provider, userId, reported: report.roles });
+    for (const roleId of plan.conflicted) warn('role-conflicted', { provider, userId: objectIdHex(userId), roleId });
     const counts: Counts = { applied: 0, pending: 0, refused: 0, notSettled: 0, notStarted: 0 };
-    if (owned.length === 0) return { kind: 'done', ...counts };
-
-    const held = new Set((await readUserAuthorizationState(crowi, userId)).roleIds.map(objectIdHex));
-    const removals = owned.filter((roleId) => held.has(objectIdHex(roleId)) && !desired.has(objectIdHex(roleId)));
-    const additions = owned.filter((roleId) => !held.has(objectIdHex(roleId)) && desired.has(objectIdHex(roleId)));
+    const removals = plan.removals.map((roleId) => new Types.ObjectId(roleId));
+    const additions = plan.additions.map((roleId) => new Types.ObjectId(roleId));
     if (removals.length === 0 && additions.length === 0) return { kind: 'done', ...counts };
 
     const dispatcher = options.dispatcher ?? createAdminAuthorizationDispatcher(crowi);
@@ -146,7 +144,7 @@ export async function syncExternalRoles(crowi: Crowi, input: ExternalRoleSyncInp
 
     // Additions that fit go before the removals: a user whose manage permission moves from one Role to another
     // then already holds the new one, so the removal does not look like losing the last manager.
-    const room = Math.max(0, MAX_ROLES_PER_USER - held.size);
+    const room = Math.max(0, MAX_ROLES_PER_USER - plan.held.length);
     for (const roleId of additions.slice(0, room)) await step(roleId, 'add');
     for (const roleId of removals) await step(roleId, 'remove');
 
@@ -170,29 +168,68 @@ export async function syncExternalRoles(crowi: Crowi, input: ExternalRoleSyncInp
   }
 }
 
-/** The Roles `provider` alone owns, in id order, and the ids of those the report puts the user in. Reads only. */
-async function readOwnedRoles(
+/** What a sync of one report would do to one user. Every list holds Role id hex in ascending order. */
+export interface ExternalRoleSyncPlan {
+  /** The Roles the provider alone owns, with the external ids mapped to each. */
+  owned: { roleId: string; externalIds: string[] }[];
+  /** The Roles the provider maps that another provider maps too. A sync leaves them alone. */
+  conflicted: string[];
+  /** The part of `owned` that the report puts the user in. */
+  desired: string[];
+  /** Every Role the user holds now, owned or not. */
+  held: string[];
+  additions: string[];
+  removals: string[];
+  /** The part of `additions` that does not fit under the per-user Role limit, even after the removals. */
+  limited: string[];
+}
+
+/** The computation of a sync without its effects: it writes nothing and logs nothing. A failed read throws. */
+export async function planExternalRoleSync(
   crowi: Crowi,
-  input: Pick<ExternalRoleSyncInput, 'provider' | 'userId'>,
-  reported: ReadonlySet<string>,
-): Promise<{ owned: Types.ObjectId[]; desired: ReadonlySet<string> }> {
+  input: { provider: string; userId: Types.ObjectId; reported: readonly string[] },
+): Promise<ExternalRoleSyncPlan> {
   const { provider, userId } = input;
+  if (!isRoleSyncingProvider(crowi, provider)) return { owned: [], conflicted: [], desired: [], held: [], additions: [], removals: [], limited: [] };
+
   const mappings = await readProviderMappings(crowi, provider);
-  const mapped = new Map(mappings.map(({ roleId }) => [objectIdHex(roleId), roleId]));
-  const roles = (await readAllActiveRoles(crowi, [...mapped.values()])).filter((role) => role.membership === 'explicit');
+  const mapped = new Map<string, { roleId: Types.ObjectId; externalIds: string[] }>();
+  for (const { roleId, externalId } of mappings) {
+    const key = objectIdHex(roleId);
+    const entry = mapped.get(key);
+    if (entry) entry.externalIds.push(externalId);
+    else mapped.set(key, { roleId, externalIds: [externalId] });
+  }
+  const roles = (
+    await readAllActiveRoles(
+      crowi,
+      [...mapped.values()].map(({ roleId }) => roleId),
+    )
+  ).filter((role) => role.membership === 'explicit');
   const ownerships = await readRoleOwnerships(
     crowi,
     roles.map((role) => role._id),
   );
-  const owned: Types.ObjectId[] = [];
+  const owned: ExternalRoleSyncPlan['owned'] = [];
+  const conflicted: string[] = [];
   for (const { _id } of roles) {
-    const ownership = ownerships.get(objectIdHex(_id));
-    if (ownership?.kind === 'conflicted') warn('role-conflicted', { provider, userId: objectIdHex(userId), roleId: objectIdHex(_id) });
-    else if (ownership?.kind === 'owned' && ownership.provider === provider) owned.push(_id);
+    const roleId = objectIdHex(_id);
+    const ownership = ownerships.get(roleId);
+    if (ownership?.kind === 'conflicted') conflicted.push(roleId);
+    else if (ownership?.kind === 'owned' && ownership.provider === provider) owned.push({ roleId, externalIds: mapped.get(roleId)?.externalIds ?? [] });
   }
-  owned.sort((a, b) => comparePrincipalKeys(objectIdHex(a), objectIdHex(b)));
-  const desired = new Set(mappings.filter(({ externalId }) => reported.has(externalId)).map(({ roleId }) => objectIdHex(roleId)));
-  return { owned, desired };
+  owned.sort((a, b) => comparePrincipalKeys(a.roleId, b.roleId));
+  conflicted.sort(comparePrincipalKeys);
+
+  const held = (await readUserAuthorizationState(crowi, userId)).roleIds.map(objectIdHex).sort(comparePrincipalKeys);
+  const holds = new Set(held);
+  const reported = new Set(input.reported);
+  const desired = owned.filter(({ externalIds }) => externalIds.some((id) => reported.has(id))).map(({ roleId }) => roleId);
+  const wanted = new Set(desired);
+  const removals = owned.map(({ roleId }) => roleId).filter((roleId) => holds.has(roleId) && !wanted.has(roleId));
+  const additions = desired.filter((roleId) => !holds.has(roleId));
+  const limited = additions.slice(Math.max(0, MAX_ROLES_PER_USER - held.length + removals.length));
+  return { owned, conflicted, desired, held, additions, removals, limited };
 }
 
 const refusalCodeOf = (failure: string, action: MembershipAction): SyncLogCode => {

@@ -47,8 +47,19 @@ export const AdminRoleResultSchema = z.object({
 });
 export type AdminRoleResult = z.infer<typeof AdminRoleResultSchema>;
 
-/** A Role in the admin list: its display fields and a display-only member count (no policy usage). */
-export const RoleSchema = AdminRoleResultSchema.extend({ memberCount: z.number().int() });
+/**
+ * Whether a role-syncing sign-in provider manages the Role's members. An `owned` or `conflicted` Role's
+ * members cannot be changed by hand; `conflicted` is a Role that two providers both map.
+ */
+export const RoleOwnershipSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('unowned') }),
+  z.object({ kind: z.literal('owned'), provider: z.string() }),
+  z.object({ kind: z.literal('conflicted'), providers: z.array(z.string()) }),
+]);
+export type RoleOwnership = z.infer<typeof RoleOwnershipSchema>;
+
+/** A Role in the admin list: its display fields, a display-only member count (no policy usage) and who manages its members. */
+export const RoleSchema = AdminRoleResultSchema.extend({ memberCount: z.number().int(), ownership: RoleOwnershipSchema });
 export type Role = z.infer<typeof RoleSchema>;
 
 export const ListRolesResponseSchema = z.object({ items: z.array(RoleSchema), next: z.string().nullable() });
