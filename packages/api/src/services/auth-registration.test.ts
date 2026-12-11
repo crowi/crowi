@@ -86,6 +86,45 @@ describe('provisionPendingRegistration / drainUserActivation (RFC-0014 phase 2)'
     return user;
   };
 
+  describe('the external role report in the registration snapshot', () => {
+    const provider = 'roles-snapshot';
+    const issue = (providerUserId: string, externalRoles: string[] | undefined, name = 'First Name') =>
+      createAuthRegistrationTerminal(crowi).resolve({
+        provider,
+        profile: { providerUserId, email: `${providerUserId}@example.com`, name, externalRoles },
+        providerLabel: 'Roles',
+        handoffJkt: TEST_HANDOFF_JKT,
+      });
+    /** The stored document itself: hydration must not be what decides whether the field exists. */
+    const storedProfile = async (providerUserId: string) => (await PendingAuthRegistration().collection.findOne({ provider, providerUserId }))?.profile;
+
+    it.each([
+      ['a fresh row', {}],
+      ['a preserved row', { state: 'PROVISIONING', userId: newId(), expiresAt: null }],
+      ['a revived row', { state: 'CANCELLED', userId: newId() }],
+    ])('stores, replaces and clears the report on %s, never inventing an empty one', async (label, rowState) => {
+      const sub = `snapshot-${label.replace(/ /g, '-')}`;
+      const reissue = async (externalRoles: string[] | undefined) => {
+        await PendingAuthRegistration().collection.updateOne({ provider, providerUserId: sub }, { $set: rowState });
+        await issue(sub, externalRoles, 'Later Name');
+      };
+
+      await issue(sub, undefined);
+      expect(await storedProfile(sub)).not.toHaveProperty('externalRoles');
+      expect((await PendingAuthRegistration().findOne({ provider, providerUserId: sub }))?.profile.externalRoles).toBeUndefined();
+
+      await reissue(['role-1', 'role-2']);
+      expect((await storedProfile(sub))?.externalRoles).toEqual(['role-1', 'role-2']);
+      await reissue([]);
+      expect((await storedProfile(sub))?.externalRoles).toEqual([]);
+      await reissue(undefined);
+      expect(await storedProfile(sub)).not.toHaveProperty('externalRoles');
+
+      // Only a fresh row takes the new snapshot; a reissue keeps everything but the report.
+      expect(await storedProfile(sub)).toMatchObject({ email: `${sub}@example.com`, name: label === 'a fresh row' ? 'Later Name' : 'First Name' });
+    });
+  });
+
   describe('registration-mode gating at the terminal (AC-1)', () => {
     it('Closed mode redirects with registration_closed and mints no grant', async () => {
       const original = (await Config().loadAllConfig()) as { crowi: Record<string, unknown> };

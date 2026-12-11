@@ -471,7 +471,7 @@ export const registerAdminUsersRoutes = <E extends OpenAPIHono<CrowiHonoBindings
 
         // Same removal steps as the self-service unlink (shared helper), so
         // the f4143f14 journal-row fix protects this path too.
-        await removeIdentityAndJournal(crowi, user, provider);
+        await removeIdentityAndJournal(crowi, user, provider, { actorId: operatingUser._id });
 
         // After the removal: signing the user out also cuts a session opened through the removed identity,
         // which could otherwise set a password without knowing an old one.

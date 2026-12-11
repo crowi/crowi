@@ -46,10 +46,12 @@ import {
   resolveAuthProviderLinkReplay,
   unlinkFederatedIdentity,
 } from 'src/auth/auth-provider-linking';
+import { classifyExternalRoles } from 'src/auth/external-roles';
 import { createUnavailableFederatedProfileTerminal, type FederatedProfileTerminal } from 'src/auth/federated-profile-terminal';
 import type Crowi from 'src/crowi';
 import { createFederatedHandoffStore, type FederatedHandoffStore } from 'src/service/federated-handoff';
 import { createLinkCompletionStore, type LinkCompletionStore, msFromRedisTimeReply } from 'src/service/link-completion';
+import { syncExternalRoles, warnInvalidExternalRoleReport } from 'src/service/page-access/external-role-sync';
 import { isMultiInstanceDeclared } from 'src/util/env-schema';
 import {
   buildHandoffCanonicalMessage,
@@ -722,7 +724,11 @@ export function completeFederatedCallback(deps: FederatedAuthRouteDeps): RouteHa
     if (!exchangeResult.ok) {
       return c.redirect(buildLoginErrorUrl(urls.webUrl, exchangeResult.reason), 302);
     }
-    const profile = exchangeResult.profile;
+    // Normalised once, here: the registration snapshot and the sync below both read this value.
+    const report = classifyExternalRoles(driver, exchangeResult.profile.externalRoles);
+    if (report.kind === 'invalid') warnInvalidExternalRoleReport(name);
+    const externalRoles = report.kind === 'report' ? report.roles : undefined;
+    const profile: AuthProfile = { ...exchangeResult.profile, externalRoles };
 
     const terminalResult = await terminal.resolve({ provider: name, profile, providerLabel: driver.buttonLabel, handoffJkt: state.handoffJkt });
     if (terminalResult.kind === 'redirect_error') {
@@ -740,6 +746,15 @@ export function completeFederatedCallback(deps: FederatedAuthRouteDeps): RouteHa
     if (activeUser.status !== User.STATUS_ACTIVE) {
       return c.redirect(buildLoginErrorUrl(urls.webUrl, 'account_inactive'), 302);
     }
+
+    // Before the handoff, so a Role the user lost is gone before the new session makes its first request.
+    await syncExternalRoles(crowi, {
+      provider: name,
+      userId: activeUser._id,
+      actorId: activeUser._id,
+      reported: externalRoles,
+      scope: { kind: 'sign-in', stateValue: state.state },
+    });
 
     const handoffCode = await handoffStore.issue({
       userId: activeUser._id.toString(),
