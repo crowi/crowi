@@ -86,7 +86,9 @@ Scripts live in root + per-package `package.json`. `pnpm <script>` filters with
   `dev` script still starts with `env -u …` to unset the variables the detector
   reads — do not drop that prefix, the files come straight back.
   `packages/e2e`'s `start:web` carries the same prefix, now redundant since it
-  starts the web app, which the config option already covers.
+  starts the web app, which the config option already covers. A second writer,
+  `experimental.agentUpgrade` (upgrade reminders in `AGENTS.md`), runs whether or
+  not an agent is detected, so both `next.config.ts` files set it to `false`.
 - **Why `packages/e2e`'s `start:web` sets `WATCHPACK_POLLING=true`**: macOS
   shares one small FSEvents stream pool (~320) across the whole machine, and
   when it is exhausted libuv reports `EMFILE: too many open files, watch` to
