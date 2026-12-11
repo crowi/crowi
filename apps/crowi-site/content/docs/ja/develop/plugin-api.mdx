@@ -80,8 +80,9 @@ description: CrowiPlugin / PluginContext / 拡張ポイント / スキーママ�
 | --- | --- | --- |
 | `@sensitive` | `@sensitive <説明>` | 保存時に自動暗号化し、読み取り時に復号する。管理 UI ではシークレット用の入力欄になる |
 | `@action` | `@action "<ラベル>" <METHOD> <path>` | フィールドの隣にボタンを出し、押すとそのプラグインのルートを呼ぶ |
+| `@externalRoles` | `@externalRoles <driver 名> <説明>` | 認証プロバイダのロール ID を入れる欄を、管理 UI でロール名から選べるようにする |
 
-`@sensitive` の暗号化は `CROWI_ENCRYPTION_KEY` を前提にします ([機密設定の暗号化](../operations/encryption))。`@action` の宛先は `registerRoutes` で登録したルートです。
+`@sensitive` の暗号化は `CROWI_ENCRYPTION_KEY` を前提にします ([機密設定の暗号化](../operations/encryption))。`@action` の宛先は `registerRoutes` で登録したルートです。`@externalRoles` は文字列の配列 (`z.array(z.string())`) の欄でだけ有効で、`<driver 名>` には同じプラグインが登録した認証 driver を指定します。ロールの一覧はその driver の `memberDirectory` から読みます。
 
 ## 関連ページ
 

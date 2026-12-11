@@ -63,9 +63,11 @@ The button appears on the sign-in screen once the Client ID, Client secret and S
 
 ## The check on save
 
-Saving checks whether Discord accepts the Client ID and Client secret, and shows the result: success, authentication failed, Discord unreachable, or unknown. The settings are saved even when the check fails.
+Saving checks whether Discord accepts the Client ID and Client secret, and shows the result: success, authentication failed, resource not found, Discord unreachable, or unknown. The settings are saved even when the check fails.
 
-Those two values are all it checks. It does not check the redirect URI, the server ID or the role IDs, so sign in once after saving to confirm them.
+When a bot token is set, it then also checks that the bot can read the server's roles and that every role in Required role IDs exists in the server. To pass this check, the bot has to be invited to that server.
+
+Without a bot token, the server ID and role IDs are not checked. The redirect URI is not checked either way, so sign in once after saving to confirm your settings.
 
 ## What happens at sign-in
 
