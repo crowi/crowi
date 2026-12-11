@@ -1,8 +1,17 @@
 process.env.WS_TOKEN_SECRET = process.env.WS_TOKEN_SECRET ?? 'test-ws-token-secret-base64-32bytes-=';
 
 import { faker } from '@faker-js/faker';
-import { createAuthProviderLinkingTerminal, resolveAuthProviderLinkReplay, unlinkFederatedIdentity } from 'src/auth/auth-provider-linking';
+import {
+  createAuthProviderLinkingTerminal,
+  removeIdentityAndJournal,
+  resolveAuthProviderLinkReplay,
+  unlinkFederatedIdentity,
+} from 'src/auth/auth-provider-linking';
 import type { UserDocument } from 'src/models/user';
+import { readUserAuthorizationState } from 'src/models/user-authorization-state';
+import * as externalRoleSync from 'src/service/page-access/external-role-sync';
+import { failQueriesOf, joinRole, makeRole } from 'src/test/authorization-fixtures';
+import { insertRoleMapping, useAuthDrivers } from 'src/test/role-sync-fixtures';
 import { crowi, Fixture, randomUsername } from 'src/test/setup';
 
 /**
@@ -259,6 +268,69 @@ describe('auth provider linking (3-stage link flow)', () => {
       // concurrent unlink).
       expect(await unlinkFederatedIdentity(crowi, user, 'unlink-only')).toEqual({ kind: 'unlinked' });
       expect(await UserIdentity().countDocuments({ userId: user._id })).toBe(0);
+    });
+  });
+
+  describe('unlink and external role sync', () => {
+    const provider = 'unlink-roles';
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    const linkedMember = async () => {
+      const user = await seedUser();
+      await user.setPassword('Password!1');
+      await user.save();
+      await UserIdentity().create({ userId: user._id, provider, providerUserId: `sub-${user._id}` });
+      const roleId = await makeRole(crowi);
+      await insertRoleMapping(roleId, provider);
+      await joinRole(crowi, roleId, user._id);
+      return user;
+    };
+    const roleCount = async (user: UserDocument) => (await readUserAuthorizationState(crowi, user._id)).roleIds.length;
+
+    it('takes the user out of the owned Roles once the identity is removed, as the user', async () => {
+      useAuthDrivers(crowi, { syncing: [provider] });
+      const user = await linkedMember();
+      const identity = await UserIdentity().findOne({ userId: user._id, provider });
+      const syncSpy = jest.spyOn(externalRoleSync, 'syncExternalRoles');
+
+      expect(await unlinkFederatedIdentity(crowi, user, provider)).toEqual({ kind: 'unlinked' });
+
+      expect(syncSpy).toHaveBeenCalledWith(crowi, {
+        provider,
+        userId: user._id,
+        actorId: user._id,
+        reported: [],
+        scope: { kind: 'unlink', identityId: String(identity?._id) },
+      });
+      expect(await roleCount(user)).toBe(0);
+
+      syncSpy.mockClear();
+      expect(await removeIdentityAndJournal(crowi, user, provider)).toEqual({ removed: false });
+      expect(syncSpy).not.toHaveBeenCalled();
+    });
+
+    it('changes no membership for a provider that does not sync roles', async () => {
+      useAuthDrivers(crowi, { plain: [provider] });
+      const user = await linkedMember();
+
+      expect(await unlinkFederatedIdentity(crowi, user, provider)).toEqual({ kind: 'unlinked' });
+      expect(await roleCount(user)).toBe(1);
+    });
+
+    it('stands when the sync fails', async () => {
+      useAuthDrivers(crowi, { syncing: [provider] });
+      const user = await linkedMember();
+      const failure = failQueriesOf('RoleExternalKey');
+      try {
+        expect(await unlinkFederatedIdentity(crowi, user, provider)).toEqual({ kind: 'unlinked' });
+      } finally {
+        failure.restore();
+      }
+      expect(await UserIdentity().countDocuments({ userId: user._id })).toBe(0);
+      expect(await roleCount(user)).toBe(1);
     });
   });
 

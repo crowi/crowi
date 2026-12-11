@@ -13,14 +13,17 @@ import type { OpenAPIHono } from '@hono/zod-openapi';
 import type { Context } from 'hono';
 import type { Types } from 'mongoose';
 
+import { EXTERNAL_ID_PATTERN } from 'src/auth/external-roles';
 import type Crowi from 'src/crowi';
 import { objectIdHex } from 'src/models/page-access-canonical';
 import { readRoleDeactivationState } from 'src/models/role';
-import { findRoleExternalKey, type RoleExternalKeyEntry, readRoleExternalKeys } from 'src/models/role-external-key';
-import type { ExternalKeyAction } from 'src/models/role-external-key-write-state';
+import { EXTERNAL_KEY_LABEL_MAX, findRoleExternalKey, type RoleExternalKeyEntry, readRoleExternalKeys } from 'src/models/role-external-key';
+import type { ExternalKeyPair } from 'src/models/role-external-key-write-state';
 import {
   createAdminAuthorizationDispatcher,
   EXTERNAL_KEY_PROVIDER,
+  type RoleMappingConfirmation,
+  type RoleWriteRequest,
   runMembershipChange,
   runRoleDelete,
   runRoleWrite,
@@ -49,7 +52,7 @@ import {
 
 const logger = () => createLogger('crowi:hono:handlers:admin:roles');
 
-const EXTERNAL_ID = /^[\x21-\x7e]+$/;
+const LABEL_FORBIDDEN = /[\p{Cc}\u202a-\u202e\u2066-\u2069]/u;
 const trimAsciiSpaces = (value: string): string => value.replace(/^ +| +$/g, '');
 
 /**
@@ -62,10 +65,18 @@ function readExternalKeyPair(raw: { provider?: unknown; externalId?: unknown }):
   const provider = typeof raw.provider === 'string' ? trimAsciiSpaces(raw.provider) : null;
   const externalId = typeof raw.externalId === 'string' ? trimAsciiSpaces(raw.externalId) : null;
   if (provider === null || provider.length < 1 || provider.length > 64 || !EXTERNAL_KEY_PROVIDER.test(provider)) invalid.push('provider');
-  if (externalId === null || externalId.length < 1 || externalId.length > 256 || !EXTERNAL_ID.test(externalId)) invalid.push('externalId');
+  if (externalId === null || !EXTERNAL_ID_PATTERN.test(externalId)) invalid.push('externalId');
   if (invalid.length > 0 || provider === null || externalId === null) return { invalid };
   return { pair: { provider, externalId } };
 }
+
+/** A mapping's display label with leading and trailing ASCII spaces trimmed, or `null` when it is not one. */
+function readExternalKeyLabel(raw: string): string | null {
+  const label = trimAsciiSpaces(raw);
+  return label.length >= 1 && label.length <= EXTERNAL_KEY_LABEL_MAX && !LABEL_FORBIDDEN.test(label) ? label : null;
+}
+
+type ExternalKeyBody = { provider?: unknown; externalId?: unknown };
 
 const optionalRoleValues = (body: { description?: string; color?: string | null; order?: number }) => ({
   ...(body.description !== undefined ? { description: body.description } : {}),
@@ -78,6 +89,7 @@ const externalKeyToWire = (entry: RoleExternalKeyEntry) => ({
   provider: entry.provider,
   externalId: entry.externalId,
   roleId: objectIdHex(entry.roleId),
+  label: entry.label,
   createdAt: entry.createdAt.toISOString(),
 });
 
@@ -93,18 +105,38 @@ export const registerAdminRolesRoutes = <E extends OpenAPIHono<CrowiHonoBindings
 
   const guard = createAdminGuard(logger, 'admin roles request failed');
 
-  const writeExternalKey = async (
-    c: Context<CrowiHonoBindings>,
-    action: ExternalKeyAction,
-    rawRoleId: string,
-    body: { provider?: unknown; externalId?: unknown },
-  ): Promise<never> => {
+  type ExternalKeyChange =
+    | { action: 'external-key.set'; label?: string; confirmation?: RoleMappingConfirmation }
+    | { action: 'external-key.unset' }
+    | { action: 'external-key.label'; label: string | null };
+
+  const writeExternalKey = async (c: Context<CrowiHonoBindings>, rawRoleId: string, body: ExternalKeyBody, change: ExternalKeyChange): Promise<never> => {
     const key = readIdempotencyKey(c);
     const roleId = readObjectId(rawRoleId);
     const parsed = readExternalKeyPair(body);
-    const invalid = [...invalidFieldNames({ 'idempotency-key': key, id: roleId }), ...('invalid' in parsed ? parsed.invalid : [])];
+    const rawLabel = change.action === 'external-key.unset' ? undefined : change.label;
+    const label = typeof rawLabel === 'string' ? readExternalKeyLabel(rawLabel) : rawLabel;
+    const invalid = [
+      ...invalidFieldNames({ 'idempotency-key': key, id: roleId }),
+      ...('invalid' in parsed ? parsed.invalid : []),
+      ...(typeof rawLabel === 'string' && label === null ? ['label'] : []),
+    ];
     if (invalid.length > 0 || !key || !roleId || 'invalid' in parsed) return validationError(c, invalid);
-    return respondToOperation(c, await runRoleWrite(crowi, contextOf(c, key), { action, roleId, pair: parsed.pair }));
+    const target: { roleId: Types.ObjectId; pair: ExternalKeyPair } = { roleId, pair: parsed.pair };
+    let request: RoleWriteRequest;
+    if (change.action === 'external-key.set') {
+      request = {
+        ...target,
+        action: change.action,
+        ...(typeof label === 'string' ? { label } : {}),
+        ...(change.confirmation ? { confirmation: change.confirmation } : {}),
+      };
+    } else if (change.action === 'external-key.label') {
+      request = { ...target, action: change.action, label: label ?? null };
+    } else {
+      request = { ...target, action: change.action };
+    }
+    return respondToOperation(c, await runRoleWrite(crowi, contextOf(c, key), request));
   };
 
   return app
@@ -239,9 +271,18 @@ export const registerAdminRolesRoutes = <E extends OpenAPIHono<CrowiHonoBindings
       }),
     )
     .openapi(adminRolesRoutes.setRoleExternalKeyRoute, async (c) =>
-      guard(c, () => writeExternalKey(c, 'external-key.set', c.req.valid('param').id, c.req.valid('json'))),
+      guard(c, () => {
+        const { label, confirmation, ...pair } = c.req.valid('json');
+        return writeExternalKey(c, c.req.valid('param').id, pair, { action: 'external-key.set', label, confirmation });
+      }),
+    )
+    .openapi(adminRolesRoutes.updateRoleExternalKeyLabelRoute, async (c) =>
+      guard(c, () => {
+        const { label, ...pair } = c.req.valid('json');
+        return writeExternalKey(c, c.req.valid('param').id, pair, { action: 'external-key.label', label });
+      }),
     )
     .openapi(adminRolesRoutes.unsetRoleExternalKeyRoute, async (c) =>
-      guard(c, () => writeExternalKey(c, 'external-key.unset', c.req.valid('param').id, c.req.valid('json'))),
+      guard(c, () => writeExternalKey(c, c.req.valid('param').id, c.req.valid('json'), { action: 'external-key.unset' })),
     );
 };

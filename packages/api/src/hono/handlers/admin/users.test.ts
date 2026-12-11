@@ -1,5 +1,6 @@
 import type { UserDocument } from 'src/models/user';
 import * as adminActionAudit from 'src/service/admin-action-audit';
+import * as externalRoleSync from 'src/service/page-access/external-role-sync';
 import { collectionOf } from 'src/test/authorization-fixtures';
 import { type ConfigRow, restoreCrowiConfig, snapshotCrowiConfig } from 'src/test/config-snapshot';
 import { app, crowi, Fixture } from 'src/test/setup';
@@ -885,6 +886,22 @@ describe('Routes /api/admin/users (Hono)', () => {
         const rows = await auditRowsAbout(target._id);
         expect(rows).toHaveLength(1);
         expect(rows[0]).toMatchObject({ kind: 'user.identity-unlink', detail: null, target: { provider: 'google' } });
+      });
+
+      it('syncs the removed provider with an empty report, as the operating admin', async () => {
+        await target.setPassword('OriginalPassw0rd!');
+        await target.save();
+        await crowi.model('UserIdentity').create({ userId: target._id, provider: 'google', providerUserId: 'sub-role-sync' });
+        const syncSpy = jest.spyOn(externalRoleSync, 'syncExternalRoles');
+        try {
+          expect((await unlinkGoogle()).status).toBe(200);
+          expect(syncSpy).toHaveBeenCalledTimes(1);
+          const input = syncSpy.mock.calls[0][1];
+          expect(input).toMatchObject({ provider: 'google', reported: [], scope: { kind: 'unlink' } });
+          expect([String(input.userId), String(input.actorId)]).toEqual([String(target._id), adminId]);
+        } finally {
+          syncSpy.mockRestore();
+        }
       });
 
       it('unlink mails a reset link instead of a password and appends a user.identity-unlink row', async () => {

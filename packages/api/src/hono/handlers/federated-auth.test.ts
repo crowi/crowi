@@ -4,7 +4,10 @@ import { createUnavailableFederatedProfileTerminal, type FederatedProfileTermina
 import { createHonoApp } from 'src/hono/app';
 import { buildProviderRedirect, completeFederatedCallback, registerFederatedAuthRoutes } from 'src/hono/handlers/federated-auth';
 import type { UserDocument } from 'src/models/user';
+import type { FederatedHandoffStore } from 'src/service/federated-handoff';
 import { createLinkCompletionStore } from 'src/service/link-completion';
+import * as externalRoleSync from 'src/service/page-access/external-role-sync';
+import { failQueriesOf } from 'src/test/authorization-fixtures';
 import { app, crowi, Fixture, randomUsername } from 'src/test/setup';
 import {
   buildHandoffCanonicalMessage,
@@ -16,6 +19,7 @@ import {
   MAX_LINK_STATE_COOKIE_VALUE_BYTES,
 } from 'src/util/federated-auth-state';
 import { createJwtUtil } from 'src/util/jwt';
+import * as loggerModule from 'src/util/logger';
 import { verifyPkceS256 } from 'src/util/pkce';
 import request from 'supertest';
 
@@ -605,6 +609,160 @@ describe('federated auth (RFC-0014 phase 1)', () => {
     });
   });
 
+  describe('external role report', () => {
+    test("a role-syncing OIDC driver's mapClaims externalRoles reaches the terminal profile", async () => {
+      crowi
+        .getPlugins()
+        .auth.register(
+          'fed-oidc-roles',
+          makeOidcDriver({ syncsExternalRoles: true, mapClaims: () => ({ externalRoles: ['role-1', 'role-2'] }) }),
+          'test-plugin',
+        );
+      oidcMock.authorizationCodeGrant.mockResolvedValueOnce({ claims: () => ({ sub: 'roles-user' }) });
+      const resolve = jest.fn<ReturnType<FederatedProfileTerminal['resolve']>, Parameters<FederatedProfileTerminal['resolve']>>(async () => ({
+        kind: 'redirect_error',
+        code: 'registration_unavailable',
+      }));
+      const localApp = buildLocalApp({ resolve });
+
+      const keyPair = await createSenderKeyPair();
+      const startQuery = await buildStartQuery('fed-oidc-roles', '/dashboard', keyPair);
+      const startRes = await localApp.request(`/auth/providers/fed-oidc-roles/start?${startQuery}`);
+      const cookie = extractStateCookie({ headers: Object.fromEntries(startRes.headers.entries()) });
+      const state = new URL(startRes.headers.get('location') as string).searchParams.get('state') as string;
+
+      await localApp.request(`/auth/providers/fed-oidc-roles/callback?code=abc&state=${state}`, { headers: { cookie } });
+
+      expect(resolve).toHaveBeenCalledTimes(1);
+      expect(resolve.mock.calls[0][0].profile.externalRoles).toEqual(['role-1', 'role-2']);
+    });
+
+    describe('sync at the sign-in callback', () => {
+      let reported: unknown;
+      const events: string[] = [];
+      const handoffStore = {
+        issue: async () => {
+          events.push('handoff');
+          return 'handoff-code';
+        },
+      } as unknown as FederatedHandoffStore;
+
+      beforeAll(() => {
+        crowi.getPlugins().auth.register(
+          'fed-roles',
+          makeOAuth2Driver({
+            syncsExternalRoles: true,
+            fetchProfile: async () => ({ ok: true, profile: { providerUserId: 'roles-sub', email: 'fed-roles@example.com', externalRoles: reported } }),
+          }),
+          'test-plugin',
+        );
+      });
+
+      beforeEach(() => {
+        reported = ['role-1', 'role-1', 'role-2'];
+        events.length = 0;
+      });
+
+      afterEach(() => {
+        jest.restoreAllMocks();
+      });
+
+      async function signInThrough(provider: string, resolve: FederatedProfileTerminal['resolve']) {
+        const localApp = registerFederatedAuthRoutes(createHonoApp(), crowi, { terminal: { resolve }, handoffStore });
+        const startQuery = await buildStartQuery(provider, '/dashboard', await createSenderKeyPair());
+        const startRes = await localApp.request(`/auth/providers/${provider}/start?${startQuery}`);
+        const cookie = extractStateCookie({ headers: Object.fromEntries(startRes.headers.entries()) });
+        const state = new URL(startRes.headers.get('location') as string).searchParams.get('state') as string;
+        const restoreFetch = mockFetch(jest.fn(async () => new Response(JSON.stringify({ access_token: 'tok' }), { status: 200 })) as unknown as typeof fetch);
+        try {
+          const res = await localApp.request(`/auth/providers/${provider}/callback?code=abc&state=${state}`, { headers: { cookie } });
+          return { state, location: res.headers.get('location') as string };
+        } finally {
+          restoreFetch();
+        }
+      }
+
+      const spySync = () =>
+        jest.spyOn(externalRoleSync, 'syncExternalRoles').mockImplementation(async () => {
+          events.push('sync');
+          return { kind: 'skipped', reason: 'no-report' };
+        });
+
+      test('syncs an active user from the normalised report before issuing the handoff', async () => {
+        const user = await seedActiveUser('fed-roles-active@example.com', 'fed-roles-active');
+        const syncSpy = spySync();
+
+        const { state } = await signInThrough('fed-roles', async () => ({ kind: 'resolved', user }));
+
+        expect(events).toEqual(['sync', 'handoff']);
+        expect(syncSpy).toHaveBeenCalledWith(crowi, {
+          provider: 'fed-roles',
+          userId: user._id,
+          actorId: user._id,
+          reported: ['role-1', 'role-2'],
+          scope: { kind: 'sign-in', stateValue: state },
+        });
+      });
+
+      test('does not sync an inactive user, a registration or a refused sign-in', async () => {
+        const user = await seedActiveUser('fed-roles-inactive@example.com', 'fed-roles-inactive');
+        user.status = crowi.model('User').STATUS_SUSPENDED;
+        const syncSpy = spySync();
+
+        await signInThrough('fed-roles', async () => ({ kind: 'resolved', user }));
+        await signInThrough('fed-roles', async () => ({ kind: 'registration', token: 'grant' }));
+        await signInThrough('fed-roles', async () => ({ kind: 'redirect_error', code: 'registration_closed' }));
+
+        expect(syncSpy).not.toHaveBeenCalled();
+      });
+
+      test('drops an out-of-bounds report with one warning and signs the user in', async () => {
+        const user = await seedActiveUser('fed-roles-invalid@example.com', 'fed-roles-invalid');
+        reported = ['has space'];
+        const warn = jest.fn();
+        jest.spyOn(loggerModule, 'createLogger').mockReturnValue({ warn, info: jest.fn(), error: jest.fn(), debug: jest.fn() });
+        const resolve = jest.fn(async () => ({ kind: 'resolved' as const, user }));
+
+        const { location } = await signInThrough('fed-roles', resolve);
+
+        expect(location).toContain('/login/complete');
+        expect(resolve).toHaveBeenCalledWith(expect.objectContaining({ profile: expect.objectContaining({ externalRoles: undefined }) }));
+        expect(warn.mock.calls.filter(([, data]) => data?.code === 'report-out-of-bounds')).toHaveLength(1);
+      });
+
+      test('ignores the report of a driver that does not declare role sync', async () => {
+        crowi.getPlugins().auth.register(
+          'fed-roles-undeclared',
+          makeOAuth2Driver({
+            fetchProfile: async () => ({ ok: true, profile: { providerUserId: 'undeclared-sub', email: 'undeclared@example.com', externalRoles: ['role-1'] } }),
+          }),
+          'test-plugin',
+        );
+        const user = await seedActiveUser('fed-roles-undeclared@example.com', 'fed-roles-undeclared');
+        const syncSpy = spySync();
+        const resolve = jest.fn(async () => ({ kind: 'resolved' as const, user }));
+
+        await signInThrough('fed-roles-undeclared', resolve);
+
+        expect(resolve).toHaveBeenCalledWith(expect.objectContaining({ profile: expect.objectContaining({ externalRoles: undefined }) }));
+        expect(syncSpy).toHaveBeenCalledWith(crowi, expect.objectContaining({ reported: undefined }));
+      });
+
+      test('issues the handoff even when the sync fails', async () => {
+        const user = await seedActiveUser('fed-roles-failing@example.com', 'fed-roles-failing');
+        const syncSpy = jest.spyOn(externalRoleSync, 'syncExternalRoles');
+        const failure = failQueriesOf('RoleExternalKey');
+        try {
+          const { location } = await signInThrough('fed-roles', async () => ({ kind: 'resolved', user }));
+          expect(location).toContain('/login/complete');
+        } finally {
+          failure.restore();
+        }
+        await expect(syncSpy.mock.results[0].value).resolves.toEqual({ kind: 'skipped', reason: 'failed' });
+      });
+    });
+  });
+
   describe('resolved terminal -> handoff -> POST /api/auth/handoff (AC-5, AC-6, AC-7)', () => {
     test('a terminal resolving an active user completes handoff with the same token shape as /auth/login', async () => {
       const user = await seedActiveUser('fed-handoff-resolved@example.com', 'fed-handoff-resolved');
@@ -1166,6 +1324,34 @@ describe('federated auth (RFC-0014 phase 1)', () => {
         expect(await crowi.model('UserIdentity').countDocuments({})).toBe(identityCountBefore);
         const after = await crowi.model('User').findById(user._id).select('authVersion updatedAt');
         expect(after?.updatedAt?.getTime()).toBe(before?.updatedAt?.getTime());
+      });
+
+      it('neither link-start nor the link callback syncs roles, whatever the profile reports', async () => {
+        crowi.getPlugins().auth.register(
+          'fed-link-roles',
+          makeOAuth2Driver({
+            syncsExternalRoles: true,
+            fetchProfile: async () => ({ ok: true, profile: { providerUserId: 'link-roles-sub', externalRoles: ['role-1'] } }),
+          }),
+          'test-plugin',
+        );
+        const { token } = await seedWebUser('fed-link-roles@example.com', 'fed-link-roles');
+        const syncSpy = jest.spyOn(externalRoleSync, 'syncExternalRoles');
+
+        const startRes = await request(app).post('/api/auth/providers/fed-link-roles/link-start').set('authorization', `Bearer ${token}`);
+        const state = new URL(startRes.body.authorizationUrl).searchParams.get('state') as string;
+        const restoreFetch = mockTokenFetch();
+        try {
+          const callbackRes = await request(app)
+            .get(`/api/auth/providers/fed-link-roles/callback?code=idp-code&state=${state}`)
+            .set('Cookie', extractLinkCookiePair(startRes))
+            .redirects(0);
+          expect(callbackRes.headers.location).toContain('link_completion=');
+          expect(syncSpy).not.toHaveBeenCalled();
+        } finally {
+          restoreFetch();
+          syncSpy.mockRestore();
+        }
       });
 
       it('a copied authorization URL opened without the link cookie (a different browser) fails without creating a completion or identity (AC-4)', async () => {

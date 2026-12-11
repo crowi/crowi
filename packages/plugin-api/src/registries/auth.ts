@@ -25,6 +25,21 @@ export interface AuthProfile {
    * plugin's pageMetadata-style namespace on User.
    */
   extra?: Record<string, unknown>;
+  /**
+   * The provider's own role ids the user currently holds, reported so core
+   * can mirror them onto the Roles an administrator mapped them to. Only read
+   * from a driver that declares `syncsExternalRoles`.
+   *
+   * `undefined` and `[]` mean different things: `undefined` is "no report"
+   * and changes nothing, `[]` is "the user holds no role" and removes every
+   * membership the provider owns. Leave it `undefined` whenever the roles
+   * could not be read.
+   *
+   * At most 250 entries, each 1-256 printable ASCII characters without
+   * spaces. A report with any entry outside those bounds is discarded as a
+   * whole.
+   */
+  externalRoles?: readonly string[];
 }
 
 /**
@@ -99,6 +114,12 @@ export interface OAuth2AuthDriver {
    */
   getClientConfig(): OAuthClientConfig | null;
   /**
+   * Declare when `fetchProfile` reports `AuthProfile.externalRoles`. The
+   * driver must then be registered under a name of 1-50 lowercase letters,
+   * digits and hyphens that does not start with a hyphen.
+   */
+  syncsExternalRoles?: true;
+  /**
    * Exchange completed; fetch the provider profile and map it. Returns
    * `AuthVerifyResult` so the driver can REJECT after a successful
    * exchange (e.g. an org-membership gate) — a successful exchange does
@@ -120,6 +141,8 @@ export interface OidcAuthDriver {
   pkce: true;
   /** Same lazy contract as `OAuth2AuthDriver.getClientConfig()`. */
   getClientConfig(): OAuthClientConfig | null;
+  /** Declare when `mapClaims` reports `AuthProfile.externalRoles`. Same naming rule as `OAuth2AuthDriver.syncsExternalRoles`. */
+  syncsExternalRoles?: true;
   /**
    * Resolve (and cache) the `openid-client` `Configuration` for this
    * driver's current credentials. Returns `null` without performing any
@@ -197,6 +220,7 @@ export interface CreateOAuth2DriverOptions {
   /** Defaults to `[]` when omitted. */
   scopes?: string[];
   pkce?: boolean;
+  syncsExternalRoles?: true;
   getClientConfig(): OAuthClientConfig | null;
   fetchProfile(tokens: OAuthTokens): Promise<AuthVerifyResult>;
 }
@@ -221,6 +245,7 @@ export function createOAuth2Driver(options: CreateOAuth2DriverOptions): OAuth2Au
     tokenUrl: options.tokenUrl,
     scopes,
     pkce: options.pkce,
+    ...(options.syncsExternalRoles ? { syncsExternalRoles: options.syncsExternalRoles } : {}),
     getClientConfig: options.getClientConfig,
     fetchProfile: options.fetchProfile,
   };
@@ -234,6 +259,7 @@ export interface CreateOidcDriverOptions {
   discoveryUrl: string;
   /** Defaults to `['openid', 'email', 'profile']` when omitted. */
   scopes?: string[];
+  syncsExternalRoles?: true;
   getClientConfig(): OAuthClientConfig | null;
   authorize?(claims: Record<string, unknown>): Promise<{ ok: true } | { ok: false; reason: string }>;
   mapClaims?(claims: Record<string, unknown>): Partial<AuthProfile>;
@@ -259,6 +285,7 @@ export function createOidcDriver(options: CreateOidcDriverOptions): OidcAuthDriv
     discoveryUrl: options.discoveryUrl,
     scopes,
     pkce: true,
+    ...(options.syncsExternalRoles ? { syncsExternalRoles: options.syncsExternalRoles } : {}),
     getClientConfig: options.getClientConfig,
     getConfiguration: () => resolveOidcConfiguration(options.discoveryUrl, options.getClientConfig),
     authorize: options.authorize,

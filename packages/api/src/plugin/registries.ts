@@ -16,6 +16,7 @@ import type {
 } from '@crowi/plugin-api';
 import type { OpenAPIHono } from '@hono/zod-openapi';
 
+import { isRoleSyncingDriver, ROLE_SYNC_PROVIDER_NAME } from 'src/auth/external-roles';
 import type Crowi from 'src/crowi';
 import type { CrowiHonoBindings } from 'src/hono/app';
 import { createJwtAdminRequired } from 'src/hono/middleware/admin';
@@ -79,7 +80,16 @@ export const makeSearchScope = (registry: DriverRegistry<SearchDriver>, plugin: 
 });
 
 export const makeAuthScope = (registry: DriverRegistry<AuthDriver>, plugin: string): AuthRegistry => ({
-  register: (driverName, driver) => registry.register(driverName, driver, plugin),
+  register: (driverName, driver) => {
+    // A role-syncing driver's name is written into the audit `detail` of every membership change it
+    // causes, so it has to fit that format; refusing it here fails the plugin at activation.
+    if (isRoleSyncingDriver(driver) && !ROLE_SYNC_PROVIDER_NAME.test(driverName)) {
+      throw new Error(
+        `Plugin '${plugin}' tried to register auth driver '${driverName}' with syncsExternalRoles, but such a name must match ${ROLE_SYNC_PROVIDER_NAME}.`,
+      );
+    }
+    registry.register(driverName, driver, plugin);
+  },
 });
 
 export const makeNotifierScope = (registry: DriverRegistry<NotifierDriver>, plugin: string): NotifierRegistry => ({

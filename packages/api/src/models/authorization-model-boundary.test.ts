@@ -448,11 +448,14 @@ describe('authorization model boundary', () => {
     ]);
     // The mapping module keeps its registered Model and gains only sanctioned reads and the delete cleanup.
     expect(exportsOf(externalKeyModule)).toEqual([
+      'EXTERNAL_KEY_LABEL_MAX',
       'RoleExternalKey',
       'cleanupRoleExternalKeys',
       'ensureRoleExternalKeyIndexes',
       'findRoleExternalKey',
+      'readProviderMappings',
       'readRoleExternalKeys',
+      'readRoleMappingProviders',
     ]);
 
     // The source gate polices the two new names exactly like the eight: one owner compile, no lookup, no handle import.
