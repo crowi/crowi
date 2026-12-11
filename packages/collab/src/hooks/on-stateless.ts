@@ -10,7 +10,7 @@ import type { CollabContext } from '../types';
 const debug = Debug('crowi:collab:stateless');
 
 export interface OnStatelessDeps {
-  saveFlow: SaveFlow;
+  saveFlow: Pick<SaveFlow, 'executeSave'>;
   rechecker: Pick<CollabAuthorizationRechecker, 'bindConnection'>;
 }
 
