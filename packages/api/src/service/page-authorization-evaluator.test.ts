@@ -125,22 +125,35 @@ describe('model evaluator', () => {
     options: { levels: readonly ('read' | 'comment' | 'edit' | 'manage')[]; lifecycles: readonly ('live' | 'any')[] },
   ) => {
     const Page = crowi.model('Page');
+    const service = getPageAuthorizationService(crowi);
+    // A point read is authorizePageRead's resolve-then-decide. The resolved context depends only on the actor and
+    // the Page, so it is resolved once per Page and decided for every level and lifecycle: the resolution is the
+    // costly step, and repeating it per combination multiplied it by up to eight.
+    const points = [];
+    for (const id of ids) {
+      const row = await rawRow(id);
+      points.push({ id, row, resolved: await service.resolveAccessContext(actor._id, { kind: 'page', pageIds: [id] }) });
+    }
     for (const lifecycle of options.lifecycles) {
       for (const level of options.levels) {
         const viewer = await readViewer(crowi, actor._id, level, { lifecycle });
         const listed = new Set((await Page.find(viewer.readFilter).select('_id').lean()).map((r: { _id: Types.ObjectId }) => hexOf(r._id)));
         expect(await Page.countDocuments(viewer.readFilter)).toBe(listed.size);
         const allowed = new Set<string>();
-        for (const id of ids) {
-          const row = await rawRow(id);
+        for (const { id, row, resolved } of points) {
           if (row?.redirectTo) continue; // a stub is a point-only concept: the pair rule is covered separately
-          if ((await point(id, actor, level, { lifecycle })) === 'allow') allowed.add(hexOf(id));
+          if (resolved.kind !== 'ok') continue;
+          // The read-level entry flag authorizePageRead adds for `read` (page-authorization-read.ts readEntryFor).
+          const decision = await service.decide(row as never, resolved.context, level, {
+            lifecycle,
+            ...(level === 'read' ? { readEntry: true as const } : {}),
+          });
+          if (decision === 'allow') allowed.add(hexOf(id));
         }
         expect({ lifecycle, level, only: [...listed].filter((id) => !allowed.has(id)) }).toEqual({ lifecycle, level, only: [] });
         expect({ lifecycle, level, missing: [...allowed].filter((id) => !listed.has(id)) }).toEqual({ lifecycle, level, missing: [] });
         // The unknown `archived` status, a foreign draft and a renaming Page are hidden in every combination.
-        for (const id of ids) {
-          const row = await rawRow(id);
+        for (const { id, row } of points) {
           if (
             row?.status === 'archived' ||
             row?.status === 'renaming' ||

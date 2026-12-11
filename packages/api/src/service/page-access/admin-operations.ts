@@ -29,7 +29,6 @@ import {
 import { cleanupRoleExternalKeys } from 'src/models/role-external-key';
 import {
   applyRoleExternalKeyWrite,
-  EXTERNAL_KEY_ACTIONS,
   type ExternalKeyAction,
   type ExternalKeyPair,
   type ExternalKeyWriteResult,
@@ -147,7 +146,8 @@ const CONFIRMATION_DIGEST = /^[0-9a-f]{64}$/;
 export const EXTERNAL_KEY_PROVIDER = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const EXTERNAL_SYNC_DETAIL_PREFIX = 'external-sync-';
 
-const isExternalKeyAction = (action: unknown): action is ExternalKeyAction => (EXTERNAL_KEY_ACTIONS as readonly unknown[]).includes(action);
+const isExternalKeyAction = (action: unknown): action is ExternalKeyAction =>
+  action === 'external-key.set' || action === 'external-key.unset' || action === 'external-key.label';
 
 const isCanonicalIso = (value: unknown): value is string =>
   typeof value === 'string' && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString() === value;
