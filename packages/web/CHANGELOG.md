@@ -1,5 +1,11 @@
 # @crowi/web
 
+## 2.0.0-rc.36
+
+### Patch Changes
+
+- @crowi/api-contract@2.0.0-rc.36
+
 ## 2.0.0-rc.35
 
 ### Patch Changes
