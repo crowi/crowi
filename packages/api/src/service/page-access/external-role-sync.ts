@@ -10,7 +10,7 @@ import { normalizeExternalRoles } from 'src/auth/external-roles';
 import type Crowi from 'src/crowi';
 import { canonicalJson, sha256Hex } from 'src/models/authorization-model-support';
 import { readAuthorizationOperationByIdentity } from 'src/models/authorization-operation';
-import { objectIdHex } from 'src/models/page-access-canonical';
+import { comparePrincipalKeys, objectIdHex } from 'src/models/page-access-canonical';
 import { readAllActiveRoles } from 'src/models/role';
 import { readProviderMappings } from 'src/models/role-external-key';
 import { MAX_ROLES_PER_USER, readUserAuthorizationState } from 'src/models/user-authorization-state';
@@ -29,7 +29,7 @@ import { isRoleSyncingProvider, readRoleOwnerships } from './role-ownership';
 export const EXTERNAL_SYNC_KEY_PREFIX = 'extsync_';
 
 /** A sign-in waits for its sync, so a run starts no further change past this. */
-export const EXTERNAL_ROLE_SYNC_DEADLINE_MS = 10_000;
+const EXTERNAL_ROLE_SYNC_DEADLINE_MS = 10_000;
 
 /** The one-off event a sync runs for. */
 export type ExternalRoleSyncScope =
@@ -101,12 +101,7 @@ export function warnInvalidExternalRoleReport(provider: string, userId?: Types.O
  * A key replays its stored result, so it is built from nothing but the event, the Role and the action. It is
  * hashed so that the OAuth state value is never stored on the operation row.
  */
-export function externalSyncIdempotencyKey(input: {
-  provider: string;
-  scope: ExternalRoleSyncScope;
-  roleId: Types.ObjectId;
-  action: MembershipAction;
-}): string {
+function externalSyncIdempotencyKey(input: { provider: string; scope: ExternalRoleSyncScope; roleId: Types.ObjectId; action: MembershipAction }): string {
   const { provider, scope, roleId, action } = input;
   return `${EXTERNAL_SYNC_KEY_PREFIX}${sha256Hex(canonicalJson({ v: 1, provider, scope, roleId: objectIdHex(roleId), action }))}`;
 }
@@ -193,7 +188,7 @@ async function readOwnedRoles(
     if (ownership?.kind === 'conflicted') warn('role-conflicted', { provider, userId: objectIdHex(userId), roleId: objectIdHex(_id) });
     else if (ownership?.kind === 'owned' && ownership.provider === provider) owned.push(_id);
   }
-  owned.sort((a, b) => objectIdHex(a).localeCompare(objectIdHex(b)));
+  owned.sort((a, b) => comparePrincipalKeys(objectIdHex(a), objectIdHex(b)));
   const desired = new Set(mappings.filter(({ externalId }) => reported.has(externalId)).map(({ roleId }) => objectIdHex(roleId)));
   return { owned, desired };
 }

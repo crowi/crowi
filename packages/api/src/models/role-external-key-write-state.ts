@@ -18,7 +18,8 @@ const MODULE = 'role-external-key-write-state';
  * then unknown, and it is never issued again or guessed at.
  */
 
-export type ExternalKeyAction = 'external-key.set' | 'external-key.unset' | 'external-key.label';
+export const EXTERNAL_KEY_ACTIONS = ['external-key.set', 'external-key.unset', 'external-key.label'] as const;
+export type ExternalKeyAction = (typeof EXTERNAL_KEY_ACTIONS)[number];
 
 type WritePhase = 'reserved' | 'issuing' | 'applied' | 'not-applied';
 
@@ -43,7 +44,7 @@ const writeStateSchema = new Schema<WriteStateFields>(
     provider: { type: String, required: true },
     externalId: { type: String, required: true },
     roleId: { type: Schema.Types.ObjectId, required: true },
-    action: { type: String, enum: ['external-key.set', 'external-key.unset', 'external-key.label'], required: true },
+    action: { type: String, enum: EXTERNAL_KEY_ACTIONS, required: true },
     operationId: { type: Schema.Types.ObjectId, required: true },
     phase: { type: String, enum: ['reserved', 'issuing', 'applied', 'not-applied'], required: true },
     expectedRowId: { type: Schema.Types.ObjectId, default: null },

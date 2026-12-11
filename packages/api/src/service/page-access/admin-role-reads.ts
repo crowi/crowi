@@ -2,7 +2,7 @@ import type { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { guarded, resolveLimit, SnapshotIntegrityError } from 'src/models/authorization-model-support';
 import { type LowercaseObjectIdHex, objectIdHex, principalKeyOf } from 'src/models/page-access-canonical';
-import { readCurrentPolicyGrants } from 'src/models/page-access-grant';
+import { readCurrentPolicyGrants, readCurrentPolicyGrantsForHeads } from 'src/models/page-access-grant';
 import { readPolicyHeadsByPrincipals } from 'src/models/page-access-policy';
 import { PAGE_TRANSITIONAL_STATUSES } from 'src/models/page';
 import type { PagePermissionLevel } from 'src/models/page-permission-level';
@@ -144,9 +144,9 @@ async function roleManagesAnyPolicy(crowi: Crowi, roleId: Types.ObjectId): Promi
   try {
     for (let scanned = 0; scanned < MANAGE_SCAN_PAGES_MAX; scanned++) {
       const page = await readPolicyHeadsByPrincipals(crowi, { principalKeys, after, limit: MANAGE_SCAN_PAGE });
-      for (const head of page.items) {
-        const grants = await readCurrentPolicyGrants(crowi, head);
-        if (grants.some((g) => g.principalType === 'role' && g.principalId === principalId && g.level === 'manage')) return true;
+      for (const outcome of await readCurrentPolicyGrantsForHeads(crowi, page.items)) {
+        if (outcome.kind === 'invalid') return true;
+        if (outcome.bindings.some((g) => g.principalType === 'role' && g.principalId === principalId && g.level === 'manage')) return true;
       }
       if (!page.next) return false;
       after = page.next;
