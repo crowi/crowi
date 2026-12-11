@@ -11,6 +11,8 @@ usage() {
 # 変わっていないこと) だけをスキップし、構造検証はすべて行う。resume した実装
 # パイプラインが provenance を再検証する用途 — 先行 phase が参照 path を計画どおり
 # 変更した後では、full の staleness 検査は必ず偽陽性になるため。
+# 同じ理由で、status: new の path が既に存在していても、grounded_at の時点で
+# 存在しなかった (= 先行 phase が作った) ものは受け入れる。
 STRUCTURE_ONLY=0
 if [[ "${1:-}" == "--structure-only" ]]; then
   STRUCTURE_ONLY=1
@@ -510,7 +512,15 @@ while IFS=$'\034' read -r path status symbols reuse; do
       )
     fi
   elif [[ "$status" == "new" ]]; then
-    if [[ -e "$path" ]]; then
+    # A resumed pipeline (--structure-only) re-validates after earlier phases
+    # of the same spec have already created their `new` files. Such a path is
+    # accepted only when it did not exist at grounded_at, so a spec that marks
+    # a pre-existing file as new is still rejected on resume as on kickoff.
+    if [[ -e "$path" ]] && ! {
+      [[ "$STRUCTURE_ONLY" -eq 1 ]] &&
+        git rev-parse --verify -q "${GROUNDED_AT}^{commit}" >/dev/null 2>&1 &&
+        ! git cat-file -e "${GROUNDED_AT}:${path}" 2>/dev/null
+    }; then
       add_error "implementation map marks an existing path as new: $path"
     fi
     # Change status: new is always a strict record (design decision 2) — a
