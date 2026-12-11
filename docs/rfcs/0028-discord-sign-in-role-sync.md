@@ -413,7 +413,7 @@ The change adds ownership checks to the membership write path and a new optional
 
 ### §13.5 Release line
 
-The implementation's target line is not decided here (§16 OQ-9). Nothing in the design depends on code that exists only on a non-main line; RBAC and the auth-plugin runtime are both already on main, and 2.0 is feature-frozen, so the work does not land on main before 2.0 ships.
+The implementation lands on its own line, `dev-2.2`, cut from `dev-2.1` (§16 OQ-9). Nothing in the design depends on code that exists only on a non-main line; RBAC and the auth-plugin runtime are both already on main, and 2.0 is feature-frozen, so the work does not land on main before 2.0 ships.
 
 ## §14 Alternatives considered
 
@@ -513,7 +513,7 @@ Options were Role-level ownership or a per-membership origin marker. **Confirmed
 
 ### OQ-9: Release line for the implementation specs
 
-**Open.** The implementation can land on the existing `dev-2.1` line, or on a new `dev-2.2` line that is added to `.claude/scripts/release-line.sh` (`KNOWN_LINES`) and to the release-line list in `.claude/skills/_shared/spec-contract.md`, cut from `dev-2.1` after it integrates. The choice changes repository tooling and belongs to the maintainer. This RFC does not depend on it.
+**Confirmed (2026-12-11).** The implementation lands on a new `dev-2.2` line, cut from `dev-2.1` and registered in `.claude/scripts/release-line.sh` (`KNOWN_LINES`) and in the release-line list of `.claude/skills/_shared/spec-contract.md`. The phase specs use `release_line: dev-2.2`.
 
 ### OQ-10: Role names in the admin UI
 
