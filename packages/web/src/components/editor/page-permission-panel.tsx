@@ -38,7 +38,7 @@ import { Button } from '@/components/ui/button';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { type ResolvedUser, UserPicker, useKnownUsers } from '@/components/user-picker';
 import { type BindingRow, withEveryoneFirst } from '@/lib/page-access-bindings';
-import { levelLabel, levelsFor, principalLabel } from '@/lib/page-access-labels';
+import { adminRoleOptionName, levelLabel, levelsFor, principalLabel } from '@/lib/page-access-labels';
 import type { HeldPageAccessOperation, PageAccessOutcome, PageAccessRequest } from '@/lib/page-access-operation-store';
 import { pageDisplayName, pageDisplayParent, pagePathToHref } from '@/lib/page-path';
 import { ADMIN_ROLE_LIST_LIMIT, useAdminRoles } from '@/lib/use-admin-access';
@@ -869,7 +869,7 @@ function useBindableRoles(enabled: boolean): BindableRoles {
   const source = admin ? all : mine;
   // A user's own Roles never include everyone: membership of it is implicit, so it is never listed as theirs.
   const roles = admin
-    ? (all.data?.items ?? []).filter((role) => role.membership !== 'implicit-all').map((role) => ({ id: role.id, name: role.displayName }))
+    ? (all.data?.items ?? []).filter((role) => role.membership !== 'implicit-all').map((role) => ({ id: role.id, name: adminRoleOptionName(role) }))
     : (mine.data ?? []);
   return { roles, isPending: source.isPending, isError: source.isError, anyRole: admin };
 }

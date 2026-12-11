@@ -1,8 +1,16 @@
 import { m } from '@paraglide/messages.js';
 import { describe, expect, it } from 'vitest';
-import { levelLabel, levelsFor, NO_PRINCIPAL_NAMES, principalLabel, principalTypeLabel } from './page-access-labels';
+import { adminRoleOptionName, levelLabel, levelsFor, NO_PRINCIPAL_NAMES, principalLabel, principalTypeLabel } from './page-access-labels';
 
 describe('page access labels', () => {
+  it('names a Role in the administrator chooser with who manages its members', () => {
+    const named = (ownership: Parameters<typeof adminRoleOptionName>[0]['ownership']) => adminRoleOptionName({ displayName: 'Writers', ownership });
+
+    expect(named({ kind: 'unowned' })).toBe('Writers');
+    expect(named({ kind: 'owned', provider: 'discord' })).toBe(m['admin.access.role_owned_suffix']({ name: 'Writers', provider: 'discord' }));
+    expect(named({ kind: 'conflicted', providers: ['discord', 'other'] })).toBe(m['admin.access.role_conflicted_suffix']({ name: 'Writers' }));
+  });
+
   it('names every level and principal kind in words, and shows an unknown value as sent', () => {
     expect(['none', 'read', 'comment', 'edit', 'manage'].map(levelLabel)).toEqual([
       m['edit.page_access.level_none'](),

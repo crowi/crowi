@@ -43,7 +43,13 @@ import AdminAccessPage from './page';
 const respond = (status: number, body: unknown) => Promise.resolve({ status, json: async () => body });
 const EVERYONE = 'eeeeeeeeeeeeeeeeeeeeeeee';
 const EDITORS = 'dddddddddddddddddddddddd';
-const role = (id: string, displayName: string, membership: 'explicit' | 'implicit-all' = 'explicit') => ({
+const role = (
+  id: string,
+  displayName: string,
+  membership: 'explicit' | 'implicit-all' = 'explicit',
+  ownership: Record<string, unknown> = { kind: 'unowned' },
+) => ({
+  ownership,
   id,
   displayName,
   normalizedName: displayName.toLowerCase(),
@@ -787,6 +793,64 @@ describe('AdminAccessPage', () => {
       expect(cancel).toHaveTextContent(m['admin.access.audit_kind_page_creation_cancel']());
       expect(reset).not.toHaveTextContent(m['admin.access.audit_detail_password_reset']());
       expect(cancel).not.toHaveTextContent('another-detail');
+    });
+
+    it('the root default offers an owned Role with its provider and a conflicted one as such', async () => {
+      api.rolesGet.mockImplementation(() =>
+        respond(200, {
+          items: [
+            role(EVERYONE, 'everyone', 'implicit-all'),
+            role(EDITORS, 'Editors', 'explicit', { kind: 'owned', provider: 'discord' }),
+            role('c'.repeat(24), 'Writers', 'explicit', { kind: 'conflicted', providers: ['discord', 'other'] }),
+          ],
+          next: null,
+        }),
+      );
+      renderPage();
+      await rootRows();
+      fireEvent.click(screen.getByRole('button', { name: m['admin.access.add_binding']() }));
+      await waitFor(() => expect(whoTrigger(0)).toBeEnabled());
+      act(() => whoTrigger(0).click());
+
+      expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual([
+        m['admin.access.role_owned_suffix']({ name: 'Editors', provider: 'discord' }),
+        m['admin.access.role_conflicted_suffix']({ name: 'Writers' }),
+      ]);
+    });
+
+    it('the audit list marks a change made by a role sync and a label change, and leaves other details alone', async () => {
+      const row = (index: number, kind: string, detail: string) => ({
+        id: String(index).repeat(24),
+        at: '2026-10-01T00:00:00.000Z',
+        actorId: 'a'.repeat(24),
+        kind,
+        target: { roleId: EDITORS },
+        operationId: String(index).repeat(24),
+        outcome: 'succeeded',
+        detail,
+      });
+      api.auditGet.mockImplementation(() =>
+        respond(200, {
+          items: [
+            row(1, 'membership.add', 'external-sync-discord'),
+            row(2, 'external-key.set', 'label'),
+            row(3, 'user.identity-unlink', 'password-reset'),
+            row(4, 'membership.remove', 'external-sync-Not A Provider'),
+          ],
+          next: null,
+          userNames: {},
+        }),
+      );
+      renderPage();
+
+      const [synced, relabelled, reset, other] = await screen.findAllByTestId('audit-event');
+      const syncText = m['admin.access.audit_detail_external_sync']({ provider: 'discord' });
+      expect(synced).toHaveTextContent(syncText);
+      expect(relabelled).toHaveTextContent(m['admin.access.audit_detail_label']());
+      expect(reset).toHaveTextContent(m['admin.access.audit_detail_password_reset']());
+      for (const unmarked of [relabelled, reset, other]) expect(unmarked).not.toHaveTextContent(syncText);
+      for (const unmarked of [synced, reset, other]) expect(unmarked).not.toHaveTextContent(m['admin.access.audit_detail_label']());
+      expect(other).not.toHaveTextContent('external-sync');
     });
 
     it('reports one all-clear line when no category has rows, and lists only the flagged ones otherwise', async () => {
