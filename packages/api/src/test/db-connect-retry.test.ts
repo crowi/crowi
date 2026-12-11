@@ -263,6 +263,59 @@ describe('bootCrowiWithRetry', () => {
     expect(assigned?.id).toBe(MAX_CONNECT_ATTEMPTS);
   });
 
+  it('retries a transient network failure thrown by beforeInit (the per-file seed write) and then boots', async () => {
+    const disconnectSpy = jest.spyOn(mongoose, 'disconnect').mockResolvedValue(undefined);
+    const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    // The shape the driver throws when the socket is reset under an operation: not wrapped by setupDatabase().
+    const reset = Object.assign(new Error('read ECONNRESET'), {
+      name: 'MongoNetworkError',
+      cause: Object.assign(new Error('read ECONNRESET'), { code: 'ECONNRESET' }),
+    });
+
+    const init = jest.fn(async () => {});
+    const build = jest.fn(() => ({ init }));
+    let seeds = 0;
+    const beforeInit = jest.fn(async () => {
+      seeds += 1;
+      if (seeds === 1) throw reset;
+    });
+
+    const result = await bootCrowiWithRetry(build, 'src/test/db-connect-retry.test.ts', undefined, beforeInit);
+
+    expect(result).toBeDefined();
+    expect(beforeInit).toHaveBeenCalledTimes(2);
+    expect(build).toHaveBeenCalledTimes(2);
+    expect(init).toHaveBeenCalledTimes(1);
+    expect(disconnectSpy).toHaveBeenCalledTimes(1);
+    expect(warnSpy).toHaveBeenCalledTimes(1);
+  });
+
+  it('hands the caller an instance before beforeInit runs, so a beforeInit failure never leaves the binding undefined', async () => {
+    jest.spyOn(mongoose, 'disconnect').mockResolvedValue(undefined);
+    jest.spyOn(console, 'warn').mockImplementation(() => {});
+    const unrelated = new Error('seed rejected');
+    const init = jest.fn(async () => {});
+    const build = jest.fn(() => ({ init }));
+
+    let assigned: { init(): Promise<void> } | undefined;
+    await expect(
+      bootCrowiWithRetry(
+        build,
+        'src/test/db-connect-retry.test.ts',
+        (instance) => {
+          assigned = instance;
+        },
+        async () => {
+          throw unrelated;
+        },
+      ),
+    ).rejects.toBe(unrelated);
+
+    expect(assigned).toBeDefined();
+    expect(build).toHaveBeenCalledTimes(1);
+    expect(init).not.toHaveBeenCalled();
+  });
+
   it('does not retry a failure that never reached the setupDatabase() wrapper at all — condition (a) false — fails on the first attempt without disconnecting or building again', async () => {
     const disconnectSpy = jest.spyOn(mongoose, 'disconnect').mockResolvedValue(undefined);
     const warnSpy = jest.spyOn(console, 'warn').mockImplementation(() => {});
