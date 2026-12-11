@@ -409,9 +409,15 @@ jobs:
           DIST_VERSION: ${{ needs.resolve.outputs.dist-version }}
           VARIANT: ${{ matrix.tag-variant }}
         run: |
+          # The tag rule is main's, not the rebuilt tree's: an older tree's copy
+          # may predate the rule that keeps `latest` and the channel tag from
+          # moving back when an old version is rebuilt (workflow_dispatch). The
+          # checkout above has every tag, which the "newest of its kind" check reads.
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          git show origin/main:scripts/release-tags.mjs > "$RUNNER_TEMP/release-tags.mjs"
           {
             echo 'tags<<EOF'
-            node scripts/release-tags.mjs --image "$IMAGE" --dist-version "$DIST_VERSION" --variant "$VARIANT"
+            node "$RUNNER_TEMP/release-tags.mjs" --image "$IMAGE" --dist-version "$DIST_VERSION" --variant "$VARIANT" --existing-tags-from-git
             echo EOF
           } >> "$GITHUB_OUTPUT"
 
