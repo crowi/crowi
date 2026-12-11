@@ -561,6 +561,16 @@ describe('attachPresenceServer (feature-presence-consistency-fixes)', () => {
       const serviceA = await createPresenceService(sharedRedis, keyspace);
       const serviceB = await createPresenceService(sharedRedis, keyspace);
 
+      // The client's `open` fires as soon as the upgrade is accepted, before
+      // the server's async authenticate + `join` — so the test waits for each
+      // replica's own `join` / `leave` to settle instead of for the socket.
+      const joinB = jest.spyOn(serviceB, 'join');
+      const leaveA = jest.spyOn(serviceA, 'leave');
+      const settled = async (spy: jest.SpyInstance): Promise<void> => {
+        await waitUntil(() => spy.mock.results.length > 0);
+        await spy.mock.results[0].value;
+      };
+
       _setPresenceServiceForTesting(serviceA);
       const replicaA = await startTestServer();
       _setPresenceServiceForTesting(serviceB);
@@ -577,7 +587,7 @@ describe('attachPresenceServer (feature-presence-consistency-fixes)', () => {
         // Tab 2 (the SAME user, another tab) connects to replica B.
         const tabB = connectWs(`ws://127.0.0.1:${replicaB.port}/presence/${encodeURIComponent(pageId)}?token=${encodeURIComponent(token)}`);
         await waitForOpen(tabB.ws);
-        await waitUntil(async () => (await serviceA.listViewers(pageId)).length === 1);
+        await settled(joinB);
 
         // Sanity: the two tabs dedupe to a single viewer entry (both
         // replicas read the same shared Redis viewer hash).
@@ -590,8 +600,7 @@ describe('attachPresenceServer (feature-presence-consistency-fixes)', () => {
         // user out from under the still-open tab on replica B.
         tabA.ws.close();
         await waitUntil(() => tabA.closeCode !== null);
-        // Give the server-side close handler a moment to run (async leave()).
-        await new Promise((resolve) => setTimeout(resolve, 50));
+        await settled(leaveA);
         expect((await serviceA.listViewers(pageId)).map((v) => v.userId)).toEqual([userId]);
         expect((await serviceB.listViewers(pageId)).map((v) => v.userId)).toEqual([userId]);
 
