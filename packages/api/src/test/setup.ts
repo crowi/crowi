@@ -178,10 +178,6 @@ beforeAll(async () => {
   // runner before `setupFilesAfterEnv` modules load, so it's always
   // available here.
   const testFilePath = expect.getState().testPath ?? 'unknown-test-file';
-  // A per-file scratch database is empty, and a server booting on an empty database starts under the model
-  // authority. The suites are written against the legacy authority and switch to the model one per test, so the
-  // database is made to look like an upgraded wiki first.
-  await seedLegacyActivationRow(MONGO_URI);
   crowi = await bootCrowiWithRetry(
     () =>
       // Spread process.env FIRST and then layer the test-harness values on
@@ -230,6 +226,12 @@ beforeAll(async () => {
     (instance) => {
       crowi = instance;
     },
+    // A per-file scratch database is empty, and a server booting on an empty database starts under the model
+    // authority. The suites are written against the legacy authority and switch to the model one per test, so the
+    // database is made to look like an upgraded wiki first. This is the file's first connection to Mongo, so it runs
+    // inside the retry and after `crowi` is bound: a transient reset is retried like the connect, and a failure that
+    // is not leaves `afterEach` an instance instead of `undefined`.
+    () => seedLegacyActivationRow(MONGO_URI),
   );
 
   const honoApp = buildHonoApp(crowi);
