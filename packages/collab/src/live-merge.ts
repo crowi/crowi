@@ -12,17 +12,17 @@ import { diffChars, diffLines } from 'diff';
 /** Longest `base` / `ours` / `theirs` merged, in UTF-16 units. */
 export const LIVE_WRITE_MAX_CHARS = 500_000;
 /** `diffLines` edit distance past which a merge is not attempted. */
-export const LIVE_WRITE_MAX_LINE_EDITS = 2_000;
+const LIVE_WRITE_MAX_LINE_EDITS = 2_000;
 /** Longest side of one hunk still refined to a character diff; a longer one is replaced whole. */
 export const LIVE_WRITE_MAX_CHAR_DIFF_SPAN = 4_000;
 /** Total length handed to `diffChars` by one write; hunks past it are replaced whole. */
-export const LIVE_WRITE_MAX_CHAR_DIFF_TOTAL = 40_000;
+const LIVE_WRITE_MAX_CHAR_DIFF_TOTAL = 40_000;
 /** `diffChars` edit distance past which a hunk is replaced whole. */
-export const LIVE_WRITE_MAX_CHAR_EDITS = 1_000;
+const LIVE_WRITE_MAX_CHAR_EDITS = 1_000;
 /** Longest differing middle (both sides together) diffed inside the synchronous section, which blocks the event loop. */
 export const LIVE_WRITE_MAX_SYNC_DIFF_CHARS = 50_000;
 /** Upper bound on the time one `diffLines` call may block. */
-export const LIVE_WRITE_LINE_DIFF_TIMEOUT_MS = 250;
+const LIVE_WRITE_LINE_DIFF_TIMEOUT_MS = 250;
 
 /** One edit of the live text, in the UTF-16 coordinates of the text before any edit is applied. */
 export type LiveTextOp = Readonly<{ index: number; deleteLength: number; insert: string }>;

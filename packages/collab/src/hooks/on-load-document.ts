@@ -4,7 +4,7 @@ import * as Y from 'yjs';
 import type { DocBaseRevisionStore } from '../doc-base-revision';
 import type { DocEpochStore } from '../doc-epoch';
 import type { InvalidatedPagesStore } from '../invalidation';
-import type { CollabJournalRow, CollabPageSnapshot, CollabPersistencePort } from '../models';
+import { type CollabJournalRow, type CollabPageSnapshot, type CollabPersistencePort, isSnapshotConflict } from '../models';
 import { DELETED_STATUS } from '../page-status';
 import { CONTENT_FIELD, normalizeBodyNewlines } from '../yjs-doc';
 
@@ -30,9 +30,6 @@ export interface OnLoadDocumentDeps {
  *   - `'yjs-state-corruption'` — `Y.applyUpdate(yjsState)` threw; same body-seed fallback, different cause.
  */
 export type ForceReloadReason = 'page-body-replaced' | 'yjs-state-corruption';
-
-const isSnapshotConflict = (err: unknown): boolean =>
-  typeof err === 'object' && err !== null && (err as { code?: unknown }).code === 'collab-snapshot-conflict';
 
 class LoadSnapshotConflict extends Error {}
 

@@ -173,6 +173,10 @@ export class CollabSnapshotConflictError extends Error {
   }
 }
 
+/** Matches by `code` rather than `instanceof`: the error is thrown by the api's persistence, not this package. */
+export const isSnapshotConflict = (err: unknown): boolean =>
+  typeof err === 'object' && err !== null && (err as { code?: unknown }).code === 'collab-snapshot-conflict';
+
 /**
  * RFC-0021 §D-7 — the api-side content-sequence allocator, injected as a verbatim function: `@crowi/collab` never
  * depends on `@crowi/api`. Its result is never inspected and never fails a save.

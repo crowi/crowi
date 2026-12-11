@@ -1,6 +1,13 @@
 import Debug from 'debug';
 import * as Y from 'yjs';
-import type { CollabCheckpointBegin, CollabJournalRow, CollabPageSnapshot, CollabPersistencePort, CollabSaveAttempt } from './models';
+import {
+  type CollabCheckpointBegin,
+  type CollabJournalRow,
+  type CollabPageSnapshot,
+  type CollabPersistencePort,
+  type CollabSaveAttempt,
+  isSnapshotConflict,
+} from './models';
 import { persistYjsState } from './persist-yjs-state';
 import { CONTENT_FIELD } from './yjs-doc';
 
@@ -69,9 +76,6 @@ interface Job {
   delay: number;
   timer: { cancel(): void } | null;
 }
-
-const isSnapshotConflict = (err: unknown): boolean =>
-  typeof err === 'object' && err !== null && (err as { code?: unknown }).code === 'collab-snapshot-conflict';
 
 const rowEpoch = (row: CollabJournalRow): number => row.collabLifecycleVersion ?? 0;
 

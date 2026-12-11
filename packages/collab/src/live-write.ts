@@ -4,14 +4,15 @@ import type { DocBaseRevisionStore } from './doc-base-revision';
 import type { DocEpochStore } from './doc-epoch';
 import type { InvalidatedPagesStore } from './invalidation';
 import { dropsAbsorbedInput, mergeWithOurs, type PreparedTheirs, prepareTheirs } from './live-merge';
-import type {
-  CollabAuthorizationPort,
-  CollabCommittedSnapshot,
-  CollabEditVia,
-  CollabPageSnapshot,
-  CollabPersistencePort,
-  CollabSaveErrorCode,
-  CollabSaveSnapshot,
+import {
+  type CollabAuthorizationPort,
+  type CollabCommittedSnapshot,
+  type CollabEditVia,
+  type CollabPageSnapshot,
+  type CollabPersistencePort,
+  type CollabSaveErrorCode,
+  type CollabSaveSnapshot,
+  isSnapshotConflict,
 } from './models';
 import { DELETED_STATUS } from './page-status';
 import { CollabSaveError, type SaveFlow } from './save-flow';
@@ -78,7 +79,7 @@ export interface CreateLiveWriterOptions {
   invalidatedPages: Pick<InvalidatedPagesStore, 'isInvalidating'>;
 }
 
-export type ApplyLiveMergeResult =
+type ApplyLiveMergeResult =
   | Readonly<{ kind: 'applied'; snapshot: CollabSaveSnapshot }>
   | Readonly<{ kind: 'conflict' }>
   | Readonly<{ kind: 'too-complex'; oursEqualsBase: boolean }>;
@@ -149,7 +150,7 @@ export function createLiveWriter(opts: CreateLiveWriterOptions): LiveWriter {
       return revision ? { kind: 'ok' as const, revision } : notLive('page-not-eligible');
     } catch (err) {
       // Matched on the code: the host's adapter throws its own class.
-      if ((err as { code?: unknown } | null)?.code === 'collab-snapshot-conflict') return notLive('snapshot-moved');
+      if (isSnapshotConflict(err)) return notLive('snapshot-moved');
       throw err;
     }
   }

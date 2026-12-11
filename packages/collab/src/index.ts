@@ -36,19 +36,9 @@ export {
   type CollabSaveErrorCode,
   type ExecuteSaveInput,
   type ExecuteSaveResult,
-  type SaveSnapshotInput,
-  type SaveSnapshotResult,
 } from './save-flow';
-export {
-  createLiveWriter,
-  type LiveWriter,
-  type CreateLiveWriterOptions,
-  type LiveDocument,
-  type LiveWriteInput,
-  type LiveWriteResult,
-  type LiveWriteNotLiveReason,
-} from './live-write';
-export { mergeThreeWay, dropsAbsorbedInput, type LiveMergeResult, type LiveTextOp } from './live-merge';
+export { createLiveWriter, type LiveWriteInput } from './live-write';
+export { mergeThreeWay, dropsAbsorbedInput } from './live-merge';
 export { createCompactor, type Compactor, type CreateCompactorDeps, type CompactPageResult, type SaveCheckpointOutcome } from './compaction';
 export { createContributorsTracker, type ContributorsTracker } from './contributors';
 export { createDocBaseRevisionStore, type DocBaseRevisionStore } from './doc-base-revision';
@@ -89,7 +79,6 @@ export type {
   CollabSaveSnapshot,
   CollabSaveBegin,
   CollabPrepareResult,
-  CollabEditVia,
   PreparedCollabRevision,
   CollabCommittedSnapshot,
   CollabCommitOutcome,
