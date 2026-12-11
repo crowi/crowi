@@ -36,7 +36,8 @@
   "dependencies": {
     "@crowi/plugin-api": "workspace:^",
     "jsdom": "^29.1.1",
-    "mermaid": "^12.3.0"
+    "mermaid": "^12.3.0",
+    "sharp": "^0.35.3"
   },
   "devDependencies": {
     "@crowi/plugin-api": "workspace:*",

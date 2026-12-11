@@ -39339,7 +39339,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description All UNREAD notifications transitioned to UNOPENED */
+                /** @description All UNREAD and UNOPENED notifications transitioned to OPENED */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -43378,7 +43378,7 @@ export interface components {
             operationId: string;
         };
         /** @enum {string} */
-        Capability: "oauth" | "oauth:auth-code" | "oauth:device" | "oauth:pkce" | "pat" | "pages" | "comments" | "bookmarks" | "attachments" | "notifications" | "search" | "collab" | "collab:redis" | "link-card";
+        Capability: "oauth" | "oauth:auth-code" | "oauth:device" | "oauth:pkce" | "pat" | "pages" | "comments" | "bookmarks" | "attachments" | "notifications" | "page-access:propose" | "search" | "collab" | "collab:redis" | "link-card";
         PageHistoryResponse: {
             entries: components["schemas"]["PageHistoryEntry"][];
             nextCursor: string | null;

@@ -178,6 +178,12 @@ describe('GET /api/app/info (Hono)', () => {
       expect(res.body.artifactDelivery).toEqual({ enabled: true, origin: 'https://wiki.example.com' });
     });
 
+    it('advertises page-access:propose', async () => {
+      const res = await request(app).get('/api/app/info');
+      expect(res.status).toBe(200);
+      expect(res.body.capabilities).toContain('page-access:propose');
+    });
+
     it('does not change the capabilities value set', async () => {
       const res = await request(app).get('/api/app/info');
       expect(res.status).toBe(200);

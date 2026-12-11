@@ -29,7 +29,7 @@ on:
       - 'scripts/site-lp.test.mjs'
       - '.github/workflows/docs.yml'
   pull_request:
-    branches: [main, dev, dev2-2]
+    branches: [main, dev, dev2-2, 'dev-2.*']
     paths: *docs-paths
 
 jobs:
