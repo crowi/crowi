@@ -34,12 +34,30 @@
 #                         that no origin ref contains, and main commits not
 #                         yet merged into <line>. Exit 3 when the branch is
 #                         absent.
+#   rc-line               the one line that publishes release candidates
+#                         (`RC_LINE`), or an empty line while main itself is
+#                         still in pre mode before its first stable release
+#   base <line>           the first version of <line> (`dev-2.1` -> `2.1.0`).
+#                         Exit 2 for main, an unknown line or a line whose
+#                         name is not `dev-<major>.<minor>`
+#   of-version <version|tag>
+#                         the branch that publishes <version>: main for a
+#                         stable version and for the 2.0.0 prereleases, else
+#                         the `dev-<major>.<minor>` line (exit 2 when that
+#                         line is not known)
 #
 # Exit: 0 ok, 2 usage or unknown line, 3 the line's branch or checkout is
 # absent.
 set -u
 
 KNOWN_LINES="main dev-2.1 dev-2.2 dev-2.3"
+
+# The line that publishes release candidates. Empty means main is still in
+# pre mode before its first stable release. Once non-empty it is never emptied
+# again; the next minor's stable release moves it to the following line (that
+# line must be in KNOWN_LINES first). Release and CI read this value from
+# origin/main, so a stale copy on a line never decides what is published.
+RC_LINE=""
 
 usage() {
   awk '/^# Usage:/ { on = 1 } /^# Exit:/ { on = 0 } on { sub(/^# ?/, ""); print }' "${BASH_SOURCE[0]}" >&2
@@ -169,6 +187,47 @@ case "$cmd" in
     unpushed="$(g rev-list --count "refs/heads/$1" --not --remotes=origin 2>/dev/null || echo '?')"
     behind="$(g rev-list --count "refs/heads/$1..refs/heads/main" 2>/dev/null || echo '?')"
     echo "unpushed=$unpushed behind_main=$behind"
+    ;;
+  rc-line)
+    [ "$#" -eq 0 ] || usage
+    if [ -n "$RC_LINE" ]; then
+      require_known "$RC_LINE"
+      if [ "$RC_LINE" = "main" ]; then
+        echo "release-line.sh: RC_LINE must not be main" >&2
+        exit 2
+      fi
+    fi
+    echo "$RC_LINE"
+    ;;
+  base)
+    [ "$#" -eq 1 ] || usage
+    require_known "$1"
+    if ! printf '%s' "$1" | grep -Eq '^dev-[0-9]+\.[0-9]+$'; then
+      echo "release-line.sh: '$1' has no base version (not dev-<major>.<minor>)" >&2
+      exit 2
+    fi
+    echo "${1#dev-}.0"
+    ;;
+  of-version)
+    [ "$#" -eq 1 ] || usage
+    version="${1#v}"
+    if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+      echo "release-line.sh: not a version: '$1'" >&2
+      exit 2
+    fi
+    case "$version" in
+      *-*)
+        core="${version%%-*}"
+        if [ "$core" = "2.0.0" ]; then
+          echo main
+        else
+          line="dev-${core%.*}"
+          require_known "$line"
+          echo "$line"
+        fi
+        ;;
+      *) echo main ;;
+    esac
     ;;
   *)
     usage

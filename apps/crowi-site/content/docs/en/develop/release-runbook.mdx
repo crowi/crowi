@@ -111,7 +111,7 @@ reference).
    refactors / docs / chores do not need a changeset.
 2. **A Version PR is opened automatically.** On `push: main`, `changesets/action` consumes the accumulated changesets and opens / updates a **Version PR** that bumps the versions.
 3. **GO = merge the Version PR.** Reviewing the PR diff (versions + CHANGELOG) and
-   merging it is the GO decision for the release.
+   merging it is the GO decision for the release. Before merging, read the "Release manifest" in the job summary of `release.yml`: it lists the versions, npm dist-tags, git tags, GitHub Release flags and Docker tags this release is about to put out, and the run fails without releasing anything when any of them disagrees with the rules (see "The next minor's RC and stable release").
 4. **npm publish (automatic).** The merge runs `release.yml`, and `pnpm changeset publish` publishes each package via **OIDC trusted publishing** (no `NPM_TOKEN`, with provenance). Outside pre mode, two checks run first and stop the release before anything is published: pending changesets that bump a published package or a package bundled in the Docker image must also bump `@crowi/api` (`scripts/check-changeset-product-bump.mjs`), and the stable tag `v<@crowi/api version>` must not exist yet while packages are waiting to be published (`scripts/compute-dist-version.mjs --preflight`).
 5. **Distribution tag (automatic).** Only on a successful publish, CI creates and pushes the distribution tag and uploads a `dist-version` artifact. In pre mode the tag is `v2.0.0-rc.N` (= max existing `v2.0.0-rc.*` + 1); once stable it is `v<@crowi/api version>`, such as `v2.0.1`.
 6. **Aggregate GitHub Release (automatic).** `scripts/aggregate-release-notes.mjs`
@@ -153,7 +153,8 @@ each npm package's version.
   - Moving: `:latest` / `:latest-slim` (point to the latest stable release).
   - **Web image**: `crowi/crowi-web:2.0.0` (immutable) + moving `:latest`. This is a **single image** for the Next.js renderer, with no full/slim split. The `build-web` job in `docker.yml` builds and pushes it multi-arch from `packages/web/Dockerfile`, in parallel with the api images.
   - **unstable**: `:unstable` / `:unstable-slim` / `crowi-web:unstable` (moving) and `:unstable-<short sha>` (immutable). Separately from releases, `docker-unstable.yml` builds them for linux/amd64 only from every main commit that passed CI. They never touch the versioned tags or `latest`.
-  - Prereleases move their channel tags and leave `latest` unchanged. During the RC these are `crowi/crowi:2.0.0-rc.N` (immutable) and `:rc` / `:rc-slim` (moving).
+  - Prereleases move their channel tags and leave `latest` unchanged. During the RC these are `crowi/crowi:2.0.0-rc.N` (immutable) and `:rc` / `:rc-slim` (moving). After 2.0.0, `:rc` points at the next minor's release candidate.
+  - A moving tag is only given to the newest version of its kind (`latest` when the version is the highest existing stable distribution tag, `:rc` when it is the highest RC). Rebuilding an older version never moves `latest` or `:rc` backwards. There is no minor tag such as `2.0`.
 - **Self-describing.** The OCI label `org.crowi.bundle` embeds the version of each bundled `@crowi/*` package. Use `docker buildx imagetools inspect` to see which `@crowi/api` version a release contains.
 
 ## Per-plugin patch release
@@ -195,6 +196,14 @@ pnpm changeset pre exit
 
 as a PR exits pre mode and produces stable versions.
 
+To release 2.0.0, do the following once, on main:
+
+1. Run `node scripts/release-rehearsal.mjs --line dev-2.1` (the rehearsal; it publishes nothing).
+2. On main, run `pnpm changeset pre exit` and, **in the same commit**, set `RC_LINE` in `.claude/scripts/release-line.sh` to `dev-2.1` and add `dev-2.1` to `on.push.branches` of `release.yml`.
+3. After the push, the release gate accepts leaving pre mode and the manifest checks the move from `2.0.0-rc.N` to `2.0.0` before the Version PR opens. In the job summary, check that the fixed trio is `2.0.0` and that every prerelease package becomes stable.
+4. Merging the Version PR (GO) publishes to npm `latest`, the distribution version `v2.0.0`, a GitHub Release marked Latest, and Docker `2.0.0` and `latest`.
+5. Once the Docker images are out, make one commit that replaces every `:rc` image reference on the site (`apps/crowi-site/public/compose.yaml`, and `install-docker`, `aws-lightsail` and `realtime-collab` in ja and en) with `latest`. Do not push it before the images exist: the site is published on every push to main, and it would send quick-start users to an old image before `latest` points at 2.0.0. The 2.0.0 release is not finished until `node scripts/check-site-image-tags.mjs` passes.
+
 <Callout type="warn">
   **`latest` points to v2 only at stable** (prereleases do not take `latest`).
   Flipping the bare npm `crowi` package and Docker `latest` / `latest-slim` to v2
@@ -204,6 +213,83 @@ as a PR exits pre mode and produces stable versions.
 <Callout type="info">
   **Distribution tag shape**: prereleases use `v2.0.0-rc.N` (a counter per channel); stable uses the product version itself, `v2.0.0`, `v2.0.1`, … From then on every change that should reach the image carries an `@crowi/api` patch bump.
 </Callout>
+
+## The next minor's RC and stable release
+
+After 2.0.0, main becomes the 2.0.x line (only fixes, released as patch versions to `latest`), and the next minor's features are built on an RC line (`dev-2.1`, then `dev-2.2`) and released as `X.Y.0-rc.N`. Only the latest minor is supported: once 2.1.0 is out, no 2.0.x is released, and there is no maintenance branch for an old minor.
+
+### The RC line and `RC_LINE`
+
+There is always exactly one RC line, named by `RC_LINE` in main's `.claude/scripts/release-line.sh` (empty before 2.0.0). Release and CI always read main's latest value, never the copy on a line's branch. The push trigger of `release.yml` is exactly `main` and `RC_LINE`, and a commit that changes `RC_LINE` changes the trigger in the same commit (`scripts/check-release-line-state.mjs` reports a mismatch). A push to a line that is not the RC line (`dev-2.2`, `dev-2.3`) makes the release do nothing.
+
+### Activating an RC line (once per line)
+
+In the line's checkout:
+
+1. `git merge origin/main`. main's stable versions come in and `pre.json` goes away. On a conflict run `node scripts/release-line-merge.mjs` (only for the activation, take the deletion of `pre.json` by hand).
+2. Run `pnpm changeset pre enter rc` and commit.
+3. Check that `node scripts/check-release-line-state.mjs --branch dev-2.1 --rc-line-from origin/main` passes, then push.
+
+From then on, pushing changesets to the line opens a Version PR from `changeset-release/dev-2.1` into `dev-2.1`, and CI runs on it. Merging it (GO) publishes `2.1.0-rc.N` to npm under the dist-tag `rc`, creates the git tag `v2.1.0-rc.<n>`, a GitHub Release (a prerelease, not Latest), the Docker images `crowi/crowi:2.1.0-rc.<n>` and `-slim`, `crowi/crowi-web:2.1.0-rc.<n>`, and the moving tags `:rc` / `:rc-slim`. The npm `latest` and the Docker `latest` do not move. For the first Version PR to become `2.1.0-rc.0`, the line needs one changeset that bumps the fixed trio as `minor` (only a `patch` would plan `2.0.1-rc.0`, which the release rejects).
+
+Never write `major` for the fixed trio on the line: it would plan `3.0.0-rc.0`, and the guard stops it.
+
+### Taking main into the line
+
+Bring main's fixes into the line with `git merge origin/main` (never rebase). When release state conflicts (`pre.json`, consumed changesets, each package's `version`, `CHANGELOG.md`), `node scripts/release-line-merge.mjs` resolves them with fixed rules. What it cannot resolve is listed and never guessed. Commit only after `node scripts/check-release-line-state.mjs --branch dev-2.1 --rc-line-from origin/main` passes. The 2.0.x sections taken in from main appear in the next RC's release notes.
+
+### The release manifest
+
+Before it opens a Version PR and before it publishes, the release computes everything it is about to put out and checks it against the rules. In the job summary table, read the following:
+
+| Situation | What to check |
+| --- | --- |
+| A Version PR on the RC line | the fixed trio is `2.1.0-rc.<n>` (`rc.0` first), every published version is an `-rc.` version, and none is already on npm or tagged |
+| A publish on the RC line | versions, dist-tag `rc`, distribution version `v2.1.0-rc.<n>`, GitHub Release is a prerelease, no Docker `latest` |
+| main's 2.0.x | only patch bumps, dist-tag `latest`, distribution version `v<@crowi/api version>` higher than every existing stable one |
+| The commit that leaves pre mode on main | every prerelease package becomes the stable version of its own core, npm has no newer RC, and the line is merged |
+
+The dist-tag changesets decides is compared with a value the manifest computes independently; if they differ (changesets changed from what the check assumes), the run stops. A package published to npm for the first time on the line has no stable version, so its `latest` pointing at an RC cannot be avoided; the manifest names it, and the next minor's stable release moves `latest` to a stable version.
+
+### The rehearsal
+
+Run it before 2.0.0 and before every next minor's stable release:
+
+```bash
+node scripts/release-rehearsal.mjs --line dev-2.1
+```
+
+In a throwaway clone (no remote; npm is only read) it plays what would be released next from the current state and prints the manifest and the check result of each scene as a table: `stable` (2.0.0), `patch`, `rc` and `minor` (2.1.0) before 2.0.0, and `patch`, `rc` and `minor` after it.
+
+### The next minor's stable release (2.1.0 as the example)
+
+1. Check that the successor line (`dev-2.2`) is in `KNOWN_LINES` and that the rehearsal passes.
+2. If a Version PR is open on `dev-2.1`, merge it to release the last RC or close it. Merge main into `dev-2.1` one last time, push, and wait for CI.
+3. On main, check that `git merge-base --is-ancestor origin/main origin/dev-2.1` is true (if it is false, main moved: go back to step 2), then `git merge --no-ff origin/dev-2.1`.
+4. Then run `pnpm changeset pre exit`, set `RC_LINE` to `dev-2.2`, replace `dev-2.1` with `dev-2.2` in the trigger of `release.yml`, and push everything as one commit.
+5. The manifest checks the move from `2.1.0-rc.N` to `2.1.0` and the Version PR opens. Merging it (GO) publishes to `latest` (distribution version `v2.1.0`, a GitHub Release marked Latest, Docker `2.1.0` and `latest`).
+6. 2.0.x ends here. Activate the RC line on `dev-2.2`.
+
+### What to do when something goes wrong
+
+What left the machine depends on how far the release got. Every step that undoes something is outward-facing, so the maintainer decides before running it.
+
+| How far it got | What went out | How to recover |
+| --- | --- | --- |
+| The gate or the manifest failed | nothing | fix the state named by the failed rule id (`pre.json`, versions, changeset bumps) and push again |
+| The Version PR has the wrong versions | the Version PR only | do not merge it; fix the changeset and push to have it rebuilt, or close it |
+| The Version PR was merged but the manifest failed | the merge commit only (nothing on npm) | add a commit that fixes the state and push again; run `node scripts/release-manifest.mjs --kind main --branch main --rc-line <value> --rc-line-from origin/main` by hand to check |
+| npm publish stopped half-way | the npm versions, dist-tags, git tags and GitHub Releases of the packages that succeeded; the distribution tag, the aggregate Release and Docker are not out | re-run the workflow (it skips versions already out, publishes the rest and runs the later steps); check with `git ls-remote --tags origin` that the git tag `<name>@<version>` of each package that went out is on origin, and create it through the API when it is not |
+| A dist-tag is wrong (`latest` points at an RC) | the npm dist-tag | `npm dist-tag add <name>@<right version> latest` (and `rc`); someone with the permission does it when you lack it. The version itself stays |
+| npm all succeeded but the run failed creating a GitHub Release | the npm versions and dist-tags, the packages' git tags | re-running does nothing more (the publish plan is empty); continue by hand: create the distribution git tag, build the notes with `node scripts/aggregate-release-notes.mjs --dist-version <version>` and `gh release create` (`--prerelease --latest=false` for a prerelease), run `docker.yml` with `workflow_dispatch`, and create the missing package git tags and GitHub Releases |
+| A version that must not be out went out (a major RC, a stable from the line) | the npm version | a version number can never be reused: `npm deprecate <name>@<version> "<reason>"`, move the dist-tag back, and skip that number for the next version |
+| A git tag is wrong | the git tag | delete it with `git push origin :refs/tags/<tag>` if no outside user has seen it; otherwise leave it and state the error in the GitHub Release body |
+| A GitHub Release flag is wrong | the GitHub Release | `gh release edit <tag> --prerelease --latest=false` (or `--latest`) |
+| A moving Docker tag points at the wrong image | `latest`, `rc` | run `docker.yml` with `workflow_dispatch` for the newest distribution version of that kind (rebuilding a version that is not the newest does not move the moving tags). Pull main before rebuilding from your machine |
+
+### Known issues
+
+If the Docker images are not out after a Release (the `docker.yml` run was cancelled while it waited), that release is not finished: run `docker.yml` with `workflow_dispatch` (`version=v<distribution version>`). Rebuilding an old version does not move the moving tags away from the newest version. Run the Release workflow by hand (`workflow_dispatch`) on main or the RC line only: on a branch that still carries an older `release.yml`, it would run without the gate and the manifest and could publish.
 
 ## Docker rebuild policy
 

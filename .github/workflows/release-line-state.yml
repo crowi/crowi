@@ -1,0 +1,42 @@
+name: Release line state
+
+# Runs the release-state guard (scripts/check-release-line-state.mjs) on every
+# push and pull request to main and to the dev-N.M lines, so a merge that mixes
+# up pre mode, the fixed trio's version or the release trigger is found when the
+# PR opens and not when a release runs. ci.yml cannot do this: its paths-ignore
+# skips pushes that touch only .changeset/** and markdown, which is exactly what
+# activating an RC line (pre.json) and merging a Version PR change.
+#
+# The guard uses only node's standard modules, so nothing is installed. RC_LINE
+# is read from main, never from the branch under test.
+on:
+  push:
+    branches: [main, 'dev-[0-9]*']
+  pull_request:
+    branches: [main, 'dev-[0-9]*']
+
+permissions:
+  contents: read
+
+jobs:
+  release-line-state:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+
+      - name: Fetch main
+        run: git fetch --depth=1 --no-tags origin +refs/heads/main:refs/remotes/origin/main
+
+      - name: Check the release state of the branch
+        env:
+          BRANCH: ${{ github.event_name == 'pull_request' && github.base_ref || github.ref_name }}
+        run: node scripts/check-release-line-state.mjs --branch "$BRANCH" --rc-line-from origin/main

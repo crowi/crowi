@@ -86,7 +86,7 @@ importers:
         specifier: ^2.4.14
         version: 2.4.14
       '@changesets/cli':
-        specifier: ^3.0.3
+        specifier: 3.0.3
         version: 3.0.3
       '@eslint/js':
         specifier: 'catalog:'
