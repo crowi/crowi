@@ -28,6 +28,7 @@ export type {
   AuthDriver,
   AuthDriverKind,
   AuthProfile,
+  AuthProfileInspection,
   AuthRegistry,
   AuthVerifyResult,
   CreateOAuth2DriverOptions,

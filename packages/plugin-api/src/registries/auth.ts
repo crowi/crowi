@@ -115,6 +115,19 @@ export type ExternalMemberLookup =
   | { kind: 'not-a-member' }
   | { kind: 'failed'; reason: ExternalDirectoryFailureReason };
 
+/**
+ * `fetchProfile`'s decision together with what it was based on, so that an
+ * administrator's test sign-in can say why an account is or is not admitted.
+ */
+export interface AuthProfileInspection {
+  /** Exactly what `fetchProfile` would return. Core decides the sign-in from this alone. */
+  result: AuthVerifyResult;
+  /** The user's membership of the group, read with the user's own token. Omit when the provider reads none. */
+  group?: ExternalMemberLookup;
+  /** The role ids the plugin's sign-in gate requires (a member needs at least one). Omit when there are none. */
+  requiredExternalRoles?: readonly string[];
+}
+
 /** One role of the group, as offered to an administrator to pick by name. */
 export interface ExternalGroupRole {
   id: string;
@@ -172,6 +185,11 @@ export interface OAuth2AuthDriver {
    * not by itself guarantee a successful sign-in.
    */
   fetchProfile(tokens: OAuthTokens): Promise<AuthVerifyResult>;
+  /**
+   * Optional. When declared, core calls this once instead of `fetchProfile`
+   * for every flow and treats `result` as `fetchProfile`'s return value.
+   */
+  inspectProfile?(tokens: OAuthTokens): Promise<AuthProfileInspection>;
 }
 
 /** OIDC = OAuth 2.0 + standardised discovery + id_token claims. */
@@ -272,6 +290,7 @@ export interface CreateOAuth2DriverOptions {
   memberDirectory?: ExternalMemberDirectory;
   getClientConfig(): OAuthClientConfig | null;
   fetchProfile(tokens: OAuthTokens): Promise<AuthVerifyResult>;
+  inspectProfile?(tokens: OAuthTokens): Promise<AuthProfileInspection>;
 }
 
 /**
@@ -298,6 +317,7 @@ export function createOAuth2Driver(options: CreateOAuth2DriverOptions): OAuth2Au
     ...(options.memberDirectory ? { memberDirectory: options.memberDirectory } : {}),
     getClientConfig: options.getClientConfig,
     fetchProfile: options.fetchProfile,
+    ...(options.inspectProfile ? { inspectProfile: options.inspectProfile } : {}),
   };
 }
 
