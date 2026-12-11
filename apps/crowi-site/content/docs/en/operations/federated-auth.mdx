@@ -78,6 +78,10 @@ Three cases are refused, each with `409`: **unlinking your own identity**, **an 
 
 **The email address on a linked account cannot be changed by an administrator either.** A different address is refused with `409 EMAIL_LOCKED_BY_FEDERATED_IDENTITY`. A linked account can sign in from outside crowi, so swapping the address would redirect the confirmation link — the account's recovery channel — away from its owner. The same lock applies in the user's own settings, for the same reason (see [User pages and profile](../guide/profile)).
 
+## Test sign-in
+
+"Test sign-in" on a plugin's settings screen (**Plugins → the plugin**) lets an administrator sign in with their own account to check the setup. It uses the same authorization request as a real sign-in, so a mistake in the redirect URI, the client credentials or the scopes shows up before anyone actually signs in. It resolves no user, issues no session and creates no account, and only the administrator who started it can read the result, for 10 minutes. It can be started only when the provider is configured, and works with every `oauth2` and `oidc` provider. For how to read the result, see [External role sync](./external-role-sync#test-sign-in).
+
 ## Troubleshooting
 
 **No button on the sign-in screen**

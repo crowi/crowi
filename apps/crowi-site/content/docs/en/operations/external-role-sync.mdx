@@ -1,0 +1,120 @@
+---
+title: External role sync
+description: Operating the mapping of sign-in provider roles to Crowi Roles
+---
+
+A sign-in provider that syncs roles (Discord, for example) reports the person's external role IDs at every sign-in. Crowi updates the membership of each Role an administrator has **mapped** to match that report. This page covers operating those mappings. For creating the Discord application and configuring the plugin, see [Sign in with Discord](./discord).
+
+## Mapping and ownership rules
+
+A mapping is a pair of a Role and "provider name + external role ID". Add one in the **Roles** admin screen, in the "External role mapping" section of the Role.
+
+- **A mapped Role is managed by its provider.** The screen shows a mark with the provider name, and adding or removing members by hand is disabled. Changes through the API and the execution of an access-change plan are refused too. Membership is decided only by sign-ins with that provider and by "Sync now".
+- **A Role has at most one managing provider.** A mapping for a Role that another provider already manages is refused. If you later enable a second role-syncing provider and both have mappings on one Role, the Role is marked "conflicted": neither sync runs and every membership change is refused until you remove all the mappings of one provider.
+- **`everyone` (the implicit Role every user belongs to) cannot be mapped.**
+- **Hand-picked and synced members cannot share a Role.** Create one Role for synced members and another for hand-picked ones, and bind both in the policies where they should apply.
+- **A mapping for a provider that does not sync roles is "inactive".** It is marked in the screen and produces neither ownership nor sync. You can still delete it. If a provider's plugin is removed, its Roles become ordinary Roles again.
+- A **label** is a note for administrators on a mapping (up to 64 characters). It is shown next to the external role ID, and editing or clearing it does not affect ownership.
+
+### Confirmation of the first mapping
+
+Adding the first mapping to a Role shows a confirmation. Check the following before you continue.
+
+- The current number of members of the Role
+- Whether the Role is used in a binding that carries MANAGE in any policy
+- That existing members are reconciled at their next sign-in (or "Sync now"), and people who do not hold the mapped role are removed
+- That a member who does not sign in with the provider (has no linked account) keeps their membership until you remove the mapping
+- That for a Role carrying MANAGE, the administrators of the external server decide who holds that permission
+
+If the member count or the MANAGE state changes while the confirmation is open, the confirmation is shown again with the new values.
+
+### When you remove a mapping
+
+Removing the last mapping of a Role releases it. The current members stay and become ordinary members you can manage by hand. If you remove a person who still holds the role externally, re-adding the mapping brings them back at their next sign-in.
+
+### Locking out a single member
+
+Removing one person from an owned Role does not last while they still hold the external role: their next sign-in adds them back. The durable ways are:
+
+- Take the role away in the external service (Discord). It takes effect at their next Discord sign-in or "Sync now".
+- Deactivate the user in Crowi. It takes effect immediately and ends their sessions.
+
+## Required roles (`requiredRoleIds`)
+
+The Discord plugin's **Required role IDs** are a separate condition for allowing sign-in and sign-up. They do not drive the sync, and people who hold none are refused. They are set independently of the mapped roles, and the same ID can be used for both.
+
+## Test sign-in
+
+"Test sign-in" on the plugin's settings screen (**Plugins → the plugin**) lets an administrator sign in with their own account to check the setup. It uses the same authorization request as a real sign-in (so the redirect URI and scopes are exercised), but resolves no user, issues no session, creates no account and runs no sync. Only the administrator who started it can read the result, for 10 minutes. You can start it only when the provider is configured, and it works with every `oauth2` and `oidc` provider.
+
+The result has these rows.
+
+| Row | How to read it |
+| --- | --- |
+| Exchange | Whether the authorization code exchange worked. If not, suspect the redirect URI, the client credentials or the provider configuration |
+| Profile | Whether the plugin accepted or rejected the sign-in. The reason string of a rejection is never shown |
+| Group membership | On Discord, whether the account is a member of the configured server and not in membership screening |
+| Required roles | Whether the account holds each configured required role ID. Holding any one allows it |
+| Mappings | Whether the account holds the external role ID of each configured mapping |
+| For your Crowi account | The account's role report applied to **the administrator who started the test** and their current Roles: join, leave, keep, stay out, cannot join because of the Role limit, and conflicted |
+
+"Not held" is not necessarily an error without a bot token, because Crowi cannot tell a mistyped ID from a role you simply do not have. With a bot token, an ID that does not exist on the server is shown as an error with the server's role names. The result never contains a token, the provider's raw response, a display name or an email address.
+
+If a test ends with `invalid_state`, start it again. With `session_changed`, the starting administrator's permissions or session changed in the middle, so start again.
+
+## Sync now
+
+With a **bot token** set on the Discord plugin, "Sync now" on its settings screen re-reads the Discord roles of everyone who has linked an account and applies them to Role membership in one request. A role taken away, or a person who left the server, is applied without waiting for their next sign-in.
+
+- The result shows counts of people reconciled, changed, unchanged, failed and not reached in time. People who left the server or lost a required role are listed.
+- Sync only removes Role membership. **It does not deactivate anyone or end sessions**, so a person it removes can still read Pages open to everyone until you deactivate them.
+- One request starts new people for up to 25 seconds and takes about 40 seconds at most. If some people were not reached, "Continue sync" does the rest.
+- Behind a reverse proxy, set the read timeout to the api to **60 seconds or more**. With a shorter one the result screen shows an error even though the sync is running.
+- If it turns out the bot lookup needs the **Server Members Intent**, enable it in Discord's developer portal and save the plugin settings again. The check on save reports it.
+
+## The staleness window
+
+Role membership stays **as it was at the last trigger**. The triggers are a sign-in with that provider, completing a registration, unlinking an account and "Sync now".
+
+- A session slides for as long as it is used and has no expiry, so a person who keeps using Crowi is never asked to sign in again.
+- A person who leaves the Discord server, loses a role or is banned **keeps their Roles until the next trigger**.
+- **Signing in by any other method (a password, for example) does not sync.**
+
+So how soon an external change reaches Crowi differs per person. Use the remedies below when you need it at once.
+
+## Administrator remedies
+
+- **Sync now** — with a bot token, removes the Roles of everyone who left or lost a role in one go. It does not end sessions.
+- **Deactivate the user** — from the user actions in the admin panel. It takes effect immediately and ends their sessions. This is the way to reliably lock out someone removed externally.
+- **Remove the mapping** — releases the Role so you can remove members by hand. A person who still holds the role externally comes back at their next sign-in if the mapping is restored, so to keep them out use deactivation or take the role away externally.
+
+## Unlinking and refused removals
+
+Unlinking a Discord account (by the person or an administrator) runs a sync with an empty report, which removes them from the Roles that provider manages. A removal from **the only Role that carries MANAGE for a policy** is refused so the policy keeps a manager, and the person stays in that Role. The unlink itself succeeds and is not undone. The refusal appears only as a warning in the log, so give the policy another manager or deactivate the user.
+
+## Warning log codes
+
+A sync that cannot apply part of its work never refuses the sign-in. It leaves a warning with one of the codes below in the structured log, in the `crowi:service:external-role-sync` namespace. A record carries only `code`, `provider`, `userId`, `roleId`, `action`, `reason` and `operationId`: never a token, the reported role list or an external ID.
+
+| code | Meaning |
+| --- | --- |
+| `operation-pending` | Membership changed, but the remaining work (such as disconnecting collaborative editors) is unfinished |
+| `removal-refused-last-manager` | A removal was refused because it would remove the only MANAGE of a policy |
+| `addition-refused-role-limit` | An addition was refused because the user is at the Role limit (64) |
+| `delta-refused-stale` | Another change landed at the same time, so this one was skipped. The next sign-in recomputes it |
+| `role-conflicted` | The Role is conflicted (managed by several providers), so nothing changed |
+| `delta-refused` | Refused for another reason. `reason` holds the failure code |
+| `operation-not-settled` | The outcome is unknown. The sync does not judge whether membership changed |
+| `report-out-of-bounds` | The provider's role report was outside the size or format bounds, so nothing changed |
+| `sync-failed` | The sync stopped on an exception. The sign-in itself went through |
+| `deadline-reached` | It ran out of time and did not start the rest. The next sign-in converges them |
+
+Operations left by `operation-pending` and `operation-not-settled` are completed by running the sweep for unfinished operations on the **Access** screen of the admin panel. The sync never retries an operation: the next sign-in recomputes the difference from the stored state.
+
+## Changing the server ID
+
+Mapped external role IDs belong to one Discord server. **After you change the server ID, existing mappings are inert for the new server, and each member's next sign-in removes them from every owned Role.** Treat the change as a maintenance operation: remove the old mappings and map the new IDs before or right after it.
+
+## Deploying
+
+This adds an ownership check to the membership write path. Deploy it as you deploy other authorization changes: **stop all api replicas, deploy, start them again.** While replicas on the old and new builds run together, an old replica allows hand edits of an owned Role. The next Discord sign-in reconciles membership, and running every replica on one build closes the window.
