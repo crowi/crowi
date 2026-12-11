@@ -170,6 +170,11 @@ function classifyConnectFailure(err: unknown): ConnectFailureClassification {
   return { retryable: errnoOrClass !== null, errnoOrClass };
 }
 
+function classifyBeforeInitFailure(err: unknown): ConnectFailureClassification {
+  const errnoOrClass = findRetryEvidence(collectErrorChain(err));
+  return { retryable: errnoOrClass !== null, errnoOrClass };
+}
+
 /**
  * `true` iff `err` is a `setupDatabase()` connect failure AND its cause
  * chain carries transient-network evidence (see the module doc comment's
@@ -255,12 +260,19 @@ function recordRetry(event: RetryEvent): void {
  * module-level `crowi` binding pointing at a real instance on every code
  * path, so `afterAll` never dereferences `undefined` when every attempt
  * fails (see the in-loop comment below for the full rationale).
+ *
+ * `beforeInit`, when passed, runs after `onInstanceCreated` and before
+ * `init()` on every attempt. It is for the file's own writes that must
+ * land before Crowi connects (the activation-row seed). Its failure is
+ * retried on network evidence alone, without condition (a): nothing of
+ * `init()` has run yet, so no model is registered either way.
  */
 export async function bootCrowiWithRetry<T extends { init(): Promise<void> }>(
   buildCrowi: () => T,
   testFilePath: string,
   /** Called with each attempt's fresh instance, before `init()` runs. See the function doc comment above. */
   onInstanceCreated?: (instance: T) => void,
+  beforeInit?: () => Promise<void>,
 ): Promise<T> {
   let lastErr: unknown;
   for (let attempt = 1; attempt <= MAX_CONNECT_ATTEMPTS; attempt++) {
@@ -276,12 +288,15 @@ export async function bootCrowiWithRetry<T extends { init(): Promise<void> }>(
     // function's return value never observes an instance on the failure
     // path, and `afterAll` would dereference `undefined`.
     onInstanceCreated?.(instance);
+    let beforeInitDone = false;
     try {
+      await beforeInit?.();
+      beforeInitDone = true;
       await instance.init();
       return instance;
     } catch (err) {
       lastErr = err;
-      const classification = classifyConnectFailure(err);
+      const classification = beforeInitDone ? classifyConnectFailure(err) : classifyBeforeInitFailure(err);
       const isLastAttempt = attempt >= MAX_CONNECT_ATTEMPTS;
       if (isLastAttempt || !classification.retryable) {
         throw err;
