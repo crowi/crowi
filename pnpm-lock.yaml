@@ -121,6 +121,9 @@ importers:
       '@crowi/plugin-api':
         specifier: workspace:^
         version: link:../../packages/plugin-api
+      '@crowi/plugin-discord':
+        specifier: workspace:^
+        version: link:../../packages/plugin-discord
       '@crowi/plugin-google':
         specifier: workspace:^
         version: link:../../packages/plugin-google
@@ -439,6 +442,9 @@ importers:
       '@aws-sdk/s3-request-presigner':
         specifier: ^3.1060.0
         version: 3.1060.0
+      '@crowi/plugin-discord':
+        specifier: workspace:*
+        version: link:../plugin-discord
       '@crowi/plugin-slack':
         specifier: workspace:*
         version: link:../plugin-slack
