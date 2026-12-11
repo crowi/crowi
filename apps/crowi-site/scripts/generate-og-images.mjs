@@ -21,7 +21,7 @@ const SUBLINE = {
 const COLORS = {
   fg: '#111a1b',
   muted: '#46595b',
-  ember: '#b8443a',
+  teal: '#43676b',
   from: '#e6eeed',
   to: '#ffffff',
 }
@@ -58,7 +58,6 @@ function card({ title, subline, version }) {
     h(
       'div',
       { style: { display: 'flex', flexDirection: 'column' } },
-      h('div', { style: { width: 96, height: 8, borderRadius: 4, backgroundColor: COLORS.ember, marginBottom: 36 } }),
       ...title.map((line) =>
         h('div', { key: line, style: { fontSize: 76, fontWeight: 700, lineHeight: 1.25, letterSpacing: '-0.01em' } }, line),
       ),
@@ -67,7 +66,7 @@ function card({ title, subline, version }) {
       'div',
       { style: { display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 30, color: COLORS.muted } },
       h('div', { style: { display: 'flex' } }, `Crowi ${version} · ${subline}`),
-      h('div', { style: { display: 'flex', fontWeight: 700, color: COLORS.ember } }, 'crowi.wiki'),
+      h('div', { style: { display: 'flex', fontWeight: 700, color: COLORS.teal } }, 'crowi.wiki'),
     ),
   )
 }
