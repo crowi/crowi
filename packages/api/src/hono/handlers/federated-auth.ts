@@ -371,6 +371,7 @@ async function exchangeProviderProfile(input: {
           name: mapped.name ?? (typeof claims.name === 'string' ? claims.name : undefined),
           imageUrl: mapped.imageUrl ?? (typeof claims.picture === 'string' ? claims.picture : undefined),
           extra: mapped.extra,
+          externalRoles: mapped.externalRoles,
         },
       };
     } catch (err) {

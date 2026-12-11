@@ -605,6 +605,35 @@ describe('federated auth (RFC-0014 phase 1)', () => {
     });
   });
 
+  describe('external role report', () => {
+    test("a role-syncing OIDC driver's mapClaims externalRoles reaches the terminal profile", async () => {
+      crowi
+        .getPlugins()
+        .auth.register(
+          'fed-oidc-roles',
+          makeOidcDriver({ syncsExternalRoles: true, mapClaims: () => ({ externalRoles: ['role-1', 'role-2'] }) }),
+          'test-plugin',
+        );
+      oidcMock.authorizationCodeGrant.mockResolvedValueOnce({ claims: () => ({ sub: 'roles-user' }) });
+      const resolve = jest.fn<ReturnType<FederatedProfileTerminal['resolve']>, Parameters<FederatedProfileTerminal['resolve']>>(async () => ({
+        kind: 'redirect_error',
+        code: 'registration_unavailable',
+      }));
+      const localApp = buildLocalApp({ resolve });
+
+      const keyPair = await createSenderKeyPair();
+      const startQuery = await buildStartQuery('fed-oidc-roles', '/dashboard', keyPair);
+      const startRes = await localApp.request(`/auth/providers/fed-oidc-roles/start?${startQuery}`);
+      const cookie = extractStateCookie({ headers: Object.fromEntries(startRes.headers.entries()) });
+      const state = new URL(startRes.headers.get('location') as string).searchParams.get('state') as string;
+
+      await localApp.request(`/auth/providers/fed-oidc-roles/callback?code=abc&state=${state}`, { headers: { cookie } });
+
+      expect(resolve).toHaveBeenCalledTimes(1);
+      expect(resolve.mock.calls[0][0].profile.externalRoles).toEqual(['role-1', 'role-2']);
+    });
+  });
+
   describe('resolved terminal -> handoff -> POST /api/auth/handoff (AC-5, AC-6, AC-7)', () => {
     test('a terminal resolving an active user completes handoff with the same token shape as /auth/login', async () => {
       const user = await seedActiveUser('fed-handoff-resolved@example.com', 'fed-handoff-resolved');
