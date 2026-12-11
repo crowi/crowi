@@ -21,6 +21,15 @@ Bash({ command: 'pgrep -f "^bash .*manager-watch.sh" >/dev/null && echo already-
        description: 'manager watch (agmsg inbox + orchestrate lanes)', run_in_background: true })
 ```
 
+   **手順 1 の `actas-claim.sh` が `delivery=native` を出したときは、`manager-watch.sh` ではなく orchestrate の event だけを見る watcher を起動する。** agmsg の新着は agmsgd が直接届けるので、`manager-watch.sh` の中の agmsg の受信と二重になる。pgrep のパターンは相対パスで始めて、ほかのプロジェクトの同名の watcher (`~/.claude/skills/_shared/orchestrate-watch.sh`) に一致させない。
+
+```
+Bash({ command: 'pgrep -f "^bash .claude/scripts/orchestrate-watch.sh --until-event" >/dev/null && echo already-running || exec bash .claude/scripts/orchestrate-watch.sh --until-event',
+       description: 'orchestrate watch (worktree signals only; agmsg via agmsgd)', run_in_background: true })
+```
+
+   `actas-claim.sh` が `status=held` を返したら、manager の役は前の manager のセッションが持ったままで、`manager-watch.sh` も `WATCHER_EXITED: agmsg alive=no` ですぐ終わる。前のセッションで `/agmsg drop manager` してもらってから actas し直す (`status=not_registered` に変わったら `join.sh crowi manager claude-code "$(pwd)"` の後に claim する)。
+
    新しい event か agmsg の新着が来ると、その内容を出して終了する。**終了通知を受けたら、対応する前に必ず同じコマンドで起動し直す**(起動し直しを忘れると以後どの signal も届かない — 実際に 1 度、statusless のまま数時間気づかなかった)。event 対応表は crowi-orchestrate の「運用モード: watch」節が正本。
 3. **inbox を確認する**: `~/.agents/skills/agmsg/scripts/inbox.sh crowi manager` を実行し、planner からの spec 引き渡し・reviewer の verdict・impl からの完了報告を把握して要点をユーザーに1行ずつ報告する。
 4. **稼働状態を把握する**(state ファイルを実際に読む):
