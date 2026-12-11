@@ -128,9 +128,12 @@ export async function findRoleExternalKey(crowi: Crowi, pair: { provider: string
  * Every mapping of one provider, from the primary in `externalId` order. It throws rather than return part
  * of them: a short list would read as Roles that are no longer mapped.
  */
-export async function readProviderMappings(crowi: Crowi, provider: string): Promise<readonly { roleId: Types.ObjectId; externalId: string }[]> {
+export async function readProviderMappings(
+  crowi: Crowi,
+  provider: string,
+): Promise<readonly { roleId: Types.ObjectId; externalId: string; label: string | null }[]> {
   return guarded(MODULE, async () => {
-    const mappings: { roleId: Types.ObjectId; externalId: string }[] = [];
+    const mappings: { roleId: Types.ObjectId; externalId: string; label: string | null }[] = [];
     let after: string | null = null;
     for (;;) {
       const rows: RoleExternalKeyRow[] = await crowi
@@ -141,7 +144,7 @@ export async function readProviderMappings(crowi: Crowi, provider: string): Prom
         .read('primary')
         .lean<RoleExternalKeyRow[]>()
         .exec();
-      mappings.push(...rows.map(({ roleId, externalId }) => ({ roleId, externalId })));
+      mappings.push(...rows.map(({ roleId, externalId, label }) => ({ roleId, externalId, label: label ?? null })));
       if (mappings.length > PROVIDER_MAPPING_MAX) throw new AuthorizationModelValidationError(MODULE, 'too many mappings for one provider');
       if (rows.length < PROVIDER_MAPPING_BATCH) return mappings;
       after = rows[rows.length - 1].externalId;
