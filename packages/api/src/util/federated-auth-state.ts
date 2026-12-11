@@ -106,6 +106,15 @@ export const LINK_COOKIE_HEADER_RACE_RESERVE_BYTES = MAX_LINK_COOKIE_PAIR_BYTES;
 /** Node's default `http.maxHeaderSize` (16 KiB) — see design decision 7. Not itself configurable here; this is the ceiling admission must stay under. */
 const NODE_DEFAULT_MAX_HEADER_SIZE_BYTES = 16 * 1024;
 
+/** The test sign-in's reserved `state` namespace, which routes the callback the same way {@link LINK_STATE_VALUE_PREFIX} does. */
+export const TEST_STATE_VALUE_PREFIX = 'crowitst_';
+
+/** `crowitst_` + 34 base64url chars = 43. */
+export const TEST_STATE_VALUE_PATTERN = /^crowitst_[A-Za-z0-9_-]{34}$/;
+
+/** The full cookie name is `${TEST_STATE_COOKIE_PREFIX}${state}`; the cookie options are the link cookie's. */
+export const TEST_STATE_COOKIE_PREFIX = 'crowi.oauthTestState.';
+
 /**
  * Decoded state-cookie payload. `expiresAt` is an absolute epoch-ms
  * timestamp (not a TTL) so `verify()` can reject an expired cookie without
@@ -148,6 +157,21 @@ export interface FederatedLinkState {
   provider: string;
   userId: string;
   /** `User.authVersion` at link-start time — re-checked once more, fresh, right before the confirmation POST inserts an identity (design decision 13). */
+  authVersion: number;
+  expiresAt: number;
+  codeVerifier?: string;
+  oidcNonce?: string;
+}
+
+/**
+ * The cookie payload of an administrator's test sign-in. `userId` / `authVersion` come from the web session
+ * that started it, so only that browser can complete the test and only that session can read its result.
+ */
+export interface FederatedTestState {
+  flow: 'test';
+  state: string;
+  provider: string;
+  userId: string;
   authVersion: number;
   expiresAt: number;
   codeVerifier?: string;
@@ -249,6 +273,13 @@ export interface FederatedAuthStateUtil {
    * failure, same posture as `verify()`.
    */
   verifyLink(cookieValue: string | undefined, expected: { state: string; provider: string }, now: number): FederatedLinkState | null;
+  /**
+   * Serialize a fresh `FederatedTestState` (stamping `expiresAt` = now + 300s). Throws
+   * {@link FederatedLinkStateCookieTooLargeError} under the same byte limit as a link cookie.
+   */
+  issueTest(payload: Omit<FederatedTestState, 'expiresAt'>): string;
+  /** `null` for a missing, tampered, expired or non-test cookie value, and for a state/provider mismatch. */
+  verifyTest(cookieValue: string | undefined, expected: { state: string; provider: string }): FederatedTestState | null;
   /**
    * decide which
    * (if any) existing link-flow cookies a `link-start` response must expire
@@ -382,6 +413,23 @@ export function createFederatedAuthStateUtil(crowi: Pick<Crowi, 'node_env'>): Fe
       if (parsed.state !== expected.state) return null;
       return parsed;
     },
+    issueTest(payload) {
+      const full: FederatedTestState = { ...payload, expiresAt: Date.now() + STATE_TTL_MS };
+      const cookieValue = signCookieValue(key, full);
+      if (Buffer.byteLength(cookieValue, 'utf8') > MAX_LINK_STATE_COOKIE_VALUE_BYTES) {
+        throw new FederatedLinkStateCookieTooLargeError();
+      }
+      return cookieValue;
+    },
+    verifyTest(cookieValue, expected) {
+      if (!cookieValue) return null;
+      const parsed = verifySignedCookieValue(key, cookieValue);
+      if (!isFederatedTestStateShape(parsed)) return null;
+      if (parsed.expiresAt <= Date.now()) return null;
+      if (parsed.provider !== expected.provider) return null;
+      if (parsed.state !== expected.state) return null;
+      return parsed;
+    },
     planLinkCookiePrune(cookieHeader, freshCookieName, freshCookieValue, now) {
       const tokens = parseRawCookieTokens(cookieHeader);
       const ordinaryTokens: string[] = [];
@@ -478,18 +526,33 @@ function isFederatedLinkStateShape(value: unknown): value is FederatedLinkState 
   );
 }
 
+function isFederatedTestStateShape(value: unknown): value is FederatedTestState {
+  if (typeof value !== 'object' || value === null) return false;
+  const v = value as Record<string, unknown>;
+  return (
+    v.flow === 'test' &&
+    typeof v.state === 'string' &&
+    typeof v.provider === 'string' &&
+    typeof v.userId === 'string' &&
+    typeof v.authVersion === 'number' &&
+    typeof v.expiresAt === 'number' &&
+    (v.codeVerifier === undefined || typeof v.codeVerifier === 'string') &&
+    (v.oidcNonce === undefined || typeof v.oidcNonce === 'string')
+  );
+}
+
 /**
  * Ordinary sign-in
  * `state` generator, unchanged in shape (32 random bytes -> 43-char
  * base64url — same wire length/alphabet as before) but now rejection-samples
- * around the reserved link namespace so a sign-in state can never
- * collide with `LINK_STATE_VALUE_PATTERN` by chance.
+ * around the reserved link and test namespaces so a sign-in state can never
+ * be routed to either of those branches by chance.
  */
 export function generateSignInStateValue(): string {
   let value: string;
   do {
     value = crypto.randomBytes(32).toString('base64url');
-  } while (value.startsWith(LINK_STATE_VALUE_PREFIX));
+  } while (value.startsWith(LINK_STATE_VALUE_PREFIX) || value.startsWith(TEST_STATE_VALUE_PREFIX));
   return value;
 }
 
@@ -502,6 +565,17 @@ export function generateLinkStateValue(): string {
 export function linkCookieNameFor(state: string): string | null {
   if (!LINK_STATE_VALUE_PATTERN.test(state)) return null;
   return `${LINK_STATE_COOKIE_PREFIX}${state}`;
+}
+
+/** test `state` generator, the same shape as a link state. */
+export function generateTestStateValue(): string {
+  return `${TEST_STATE_VALUE_PREFIX}${crypto.randomBytes(LINK_STATE_RANDOM_BYTES).toString('base64url')}`;
+}
+
+/** The test cookie NAME for a given `state`, or `null` when `state` does not match {@link TEST_STATE_VALUE_PATTERN}. */
+export function testCookieNameFor(state: string): string | null {
+  if (!TEST_STATE_VALUE_PATTERN.test(state)) return null;
+  return `${TEST_STATE_COOKIE_PREFIX}${state}`;
 }
 
 /**
@@ -624,6 +698,22 @@ export function buildLinkFailureUrl(webUrl: string, provider: string): string {
   const url = new URL('/me', webUrl);
   url.searchParams.set('provider', provider);
   url.searchParams.set('link', 'link_failed');
+  return url.toString();
+}
+
+/**
+ * Where a test sign-in callback lands: the plugin's settings page. The URL carries only the code the result
+ * is read with, or why there is none — never any part of the result.
+ */
+export function buildAuthTestResultUrl(
+  webUrl: string,
+  input: { plugin: string; provider: string } & ({ code: string } | { error: 'invalid_state' | 'session_changed' }),
+): string {
+  const url = new URL('/admin/plugins/edit', webUrl);
+  url.searchParams.set('name', input.plugin);
+  url.searchParams.set('provider', input.provider);
+  if ('code' in input) url.searchParams.set('auth_test', input.code);
+  else url.searchParams.set('auth_test_error', input.error);
   return url.toString();
 }
 

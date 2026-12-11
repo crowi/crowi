@@ -955,6 +955,8 @@ describe('federated auth (RFC-0014 phase 1)', () => {
           verify: () => null,
           issueLink: () => '',
           verifyLink: () => null,
+          issueTest: () => '',
+          verifyTest: () => null,
           planLinkCookiePrune: () => ({ expireCookieNames: [], projectedCookieHeaderBytes: 0 }),
         },
         handoffStore: { issue: async () => '', find: async () => null, consumeVerified: async () => ({ ok: false as const, reason: 'not_found' as const }) },
@@ -969,6 +971,7 @@ describe('federated auth (RFC-0014 phase 1)', () => {
           },
           now: async () => Date.now(),
         }),
+        getAuthTestResultStore: async () => ({ put: async () => '', find: async () => null }),
       };
 
       const startHandler = buildProviderRedirect(noopDeps);

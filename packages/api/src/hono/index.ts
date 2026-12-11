@@ -21,6 +21,7 @@ import { attachMcp } from '../mcp/attach';
 import { createDispatchAuthMiddleware } from '../mcp/dispatch';
 import { createPluginContext } from '../plugin/plugin-context';
 import { makePluginRouterScope } from '../plugin/registries';
+import { createAuthTestResultStoreGetter } from '../service/auth-test-sign-in-store';
 import { createFederatedHandoffStore } from '../service/federated-handoff';
 import { createAuthRegistrationTerminal } from '../services/auth-registration';
 import { resolveRedisKeyspaceIfEnabled } from '../util/redis-keyspace';
@@ -34,6 +35,7 @@ import { registerAdminAiIntegrationsRoutes } from './handlers/admin/ai-integrati
 import { registerAdminArtifactRoutes } from './handlers/admin/artifact';
 import { registerAdminAuthRoutes } from './handlers/admin/auth';
 import { registerAdminAuthProvidersRoutes } from './handlers/admin/auth-providers';
+import { registerAdminAuthTestSignInRoutes } from './handlers/admin/auth-test-sign-in';
 import { registerAdminMailRoutes } from './handlers/admin/mail';
 import { registerPageDeletionRoutes } from './handlers/admin/page-deletion';
 import { registerAdminPluginsRoutes } from './handlers/admin/plugins';
@@ -215,6 +217,9 @@ export const buildHonoApp = (crowi: Crowi) => {
   // instance has no such constraint (Redis itself is the shared state),
   // but constructing once here keeps both backends' wiring identical.
   const federatedHandoffStore = createFederatedHandoffStore({ redisClient: crowi.redis, keyspace: resolveRedisKeyspaceIfEnabled(crowi) });
+  // One getter for the callback that writes a test sign-in result and the admin route that reads it, for
+  // the same reason as the handoff store above.
+  const getAuthTestResultStore = createAuthTestResultStoreGetter(crowi);
   // RFC-0014 phase 1 — federated (OAuth2/OIDC) sign-in flow skeleton.
   // Registered right after tokenAuth to mirror the contract client chain
   // (`packages/api-contract/src/client.ts`). Phase 2's registration
@@ -224,6 +229,7 @@ export const buildHonoApp = (crowi: Crowi) => {
   const withFederatedAuth = registerFederatedAuthRoutes(withTokenAuth, crowi, {
     terminal: createAuthRegistrationTerminal(crowi),
     handoffStore: federatedHandoffStore,
+    getAuthTestResultStore,
   });
   // RFC-0014 phase 2 — federated registration screen + JIT provisioning.
   // Public (the grant token is the credential) — mounted right after the
@@ -341,7 +347,8 @@ export const buildHonoApp = (crowi: Crowi) => {
   const withAdminApp = registerAdminAppRoutes(withPageDeletion, crowi);
   const withAdminAuth = registerAdminAuthRoutes(withAdminApp, crowi);
   const withAdminAuthProviders = registerAdminAuthProvidersRoutes(withAdminAuth, crowi);
-  const withAdminSecurity = registerAdminSecurityRoutes(withAdminAuthProviders, crowi);
+  const withAdminAuthTestSignIn = registerAdminAuthTestSignInRoutes(withAdminAuthProviders, crowi, { getAuthTestResultStore });
+  const withAdminSecurity = registerAdminSecurityRoutes(withAdminAuthTestSignIn, crowi);
   const withAdminWikiGuidelines = registerAdminWikiGuidelinesRoutes(withAdminSecurity, crowi);
   const withAdminAiIntegrations = registerAdminAiIntegrationsRoutes(withAdminWikiGuidelines, crowi);
   const withAdminMail = registerAdminMailRoutes(withAdminAiIntegrations, crowi);
