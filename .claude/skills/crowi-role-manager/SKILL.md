@@ -21,6 +21,15 @@ Bash({ command: 'pgrep -f "^bash .*manager-watch.sh" >/dev/null && echo already-
        description: 'manager watch (agmsg inbox + orchestrate lanes)', run_in_background: true })
 ```
 
+   **手順 1 の `actas-claim.sh` が `delivery=native` を出したときは、`manager-watch.sh` ではなく orchestrate の event だけを見る watcher を起動する。** agmsg の新着は agmsgd が直接届けるので、`manager-watch.sh` の中の agmsg の受信と二重になる。pgrep のパターンは相対パスで始めて、ほかのプロジェクトの同名の watcher (`~/.claude/skills/_shared/orchestrate-watch.sh`) に一致させない。
+
+```
+Bash({ command: 'pgrep -f "^bash .claude/scripts/orchestrate-watch.sh --until-event" >/dev/null && echo already-running || exec bash .claude/scripts/orchestrate-watch.sh --until-event',
+       description: 'orchestrate watch (worktree signals only; agmsg via agmsgd)', run_in_background: true })
+```
+
+   `actas-claim.sh` が `status=held` を返したら、manager の役は前の manager のセッションが持ったままで、`manager-watch.sh` も `WATCHER_EXITED: agmsg alive=no` ですぐ終わる。前のセッションで `/agmsg drop manager` してもらってから actas し直す (`status=not_registered` に変わったら `join.sh crowi manager claude-code "$(pwd)"` の後に claim する)。
+
    新しい event か agmsg の新着が来ると、その内容を出して終了する。**終了通知を受けたら、対応する前に必ず同じコマンドで起動し直す**(起動し直しを忘れると以後どの signal も届かない — 実際に 1 度、statusless のまま数時間気づかなかった)。event 対応表は crowi-orchestrate の「運用モード: watch」節が正本。
 3. **inbox を確認する**: `~/.agents/skills/agmsg/scripts/inbox.sh crowi manager` を実行し、planner からの spec 引き渡し・reviewer の verdict・impl からの完了報告を把握して要点をユーザーに1行ずつ報告する。
 4. **稼働状態を把握する**(state ファイルを実際に読む):
@@ -41,6 +50,7 @@ Bash({ command: 'pgrep -f "^bash .*manager-watch.sh" >/dev/null && echo already-
   - **リリース指揮**: `/crowi-release`(pre-flight 材料出し)。merge / GO はユーザーの明示承認後。
   - **planner から上がった設計判断は planner に差し戻す**: 選択肢を並べただけの形でユーザーに中継しない。判断に要る材料を挙げて差し戻し、実コードに当てた評価と推奨 1 案が付いて戻ったものだけをユーザーに上げる。manager がユーザーに直接聞いてよいのは製品仕様・優先順位・運用ポリシーで、実装アーキテクチャの選択ではない。
   - **dev-2.1 は dev-2-1 の agent に任せる** (sotarok の決定)。dev-2.1 への統合・main の取り込み・push・#953 の見張りは dev-2-1 の仕事で、manager は自分でやらず agmsg (役 `dev-2-1`) で依頼する。main に何かを入れたら、dev-2-1 に「main を取り込んで」と知らせるだけにする。dev-2.1 の worktree の READY_TO_INTEGRATE を見つけたら dev-2-1 に回す。manager が持つのは、main と合わせた実装の worktree の数 (2 本まで) の調整だけ。
+  - **dev-2.2 は dev-2-2 の agent に任せる** (sotarok の決定)。dev-2.2 への統合・dev-2.1 の取り込み・push・dev-2.2 の spec の kickoff は dev-2-2 の仕事。dev-2.2 の worktree (`crowiLine=dev-2.2`) の READY_TO_INTEGRATE を見つけたら、統合せずに agmsg (役 `dev-2-2`) で回す。orchestrate の event は manager の watcher だけが見る (seen ファイルを共有しているので、dev-2-1・dev-2-2 は張らない)。
   - **実装のセッションからの相談を受ける** (sotarok の決定)。kickoff した worktree のセッションには advisor が無く、判断に詰まったら manager に agmsg で相談してくる。manager が実コードと spec に当てて答える。spec の不足なら planner に直させ、直った spec を伝える。advisor を使うのは、spec を書く・設計する・manager として判断するセッションだけ。
   - **dogfooder から届く AI エージェントの機能のフィードバックは、AI プラグインの RFC の材料として planner に回す** (sotarok の決定)。almoha wiki のチームのドッグフーディングから来るもので、返事や着手を求めていなくても捨てない。planner に転送し、AI プラグインの RFC (Draft) に足してもらう。ユーザーには要点を短く伝えるだけにする。
   - **`[agent-updates-check]` で始まる dotfiles-manager からのメッセージは中継しない**: agmsg / plugin / 外部 skill の更新判断は dotfiles-manager の担当。受信を起動し直すだけにして本文に何も書かない。例外は、稼働中の worktree セッションの受信が止まりうる更新の適用直前のように crowi の作業に直接効くときだけで、その場合も 1 行に留める。

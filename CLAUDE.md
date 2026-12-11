@@ -86,7 +86,9 @@ Scripts live in root + per-package `package.json`. `pnpm <script>` filters with
   `dev` script still starts with `env -u …` to unset the variables the detector
   reads — do not drop that prefix, the files come straight back.
   `packages/e2e`'s `start:web` carries the same prefix, now redundant since it
-  starts the web app, which the config option already covers.
+  starts the web app, which the config option already covers. A second writer,
+  `experimental.agentUpgrade` (upgrade reminders in `AGENTS.md`), runs whether or
+  not an agent is detected, so both `next.config.ts` files set it to `false`.
 - **Why `packages/e2e`'s `start:web` sets `WATCHPACK_POLLING=true`**: macOS
   shares one small FSEvents stream pool (~320) across the whole machine, and
   when it is exhausted libuv reports `EMFILE: too many open files, watch` to
@@ -215,9 +217,12 @@ In-flight work is whatever sits in `.feature-state/specs/`.
 - **Fixes land on main first, then reach `dev-2.1` by merging main into it** (`git merge main` on `dev-2.1`). Never rebase `dev-2.1`, never cherry-pick a fix the other way, and never merge `dev-2.1` into main before 2.0 ships. A bug found while working on `dev-2.1` that also exists in 2.0 is fixed on main and merged forward.
 - **Changesets written on `dev-2.1` stay there** and are released as 2.1 once it merges into main after 2.0.
 - **The `dev-2-1` agent owns `dev-2.1`** (sotarok's decision). Integrating worktrees into `dev-2.1`, merging main into it, pushing it and watching #953 are its work; the manager sends it anything about `dev-2.1` over agmsg (role `dev-2-1`) instead of doing it, and only coordinates kickoffs against the two-worktree limit.
+- **The `dev-2-2` agent owns `dev-2.2`** (sotarok's decision), the same way: integrating into `dev-2.2`, merging the line before it into it, pushing it and kicking off its specs (the RFC-0028 Discord sign-in specs) are its work; the manager forwards anything about `dev-2.2` over agmsg (role `dev-2-2`) and keeps only the two-worktree limit across all lines.
 - **`dev-2.1` has a draft PR into main (#953) and is pushed as it moves.** After each integration into `dev-2.1` and each merge of main into it, push it with `git push origin dev-2.1:refs/heads/dev-2.1` (never `--force`) so the PR and its CI stay current, and watch that CI the same way as main's. The PR stays a draft until 2.0 ships; marking it ready and merging it wait for an instruction.
 - **`dev-2.2` is Discord sign-in and role sync** (RFC-0028). It was cut from `dev-2.1`, and the Discord feature worktrees branch from it and are integrated into it, never into main. It takes in other work by merging `dev-2.1` into `dev-2.2`; the same no-rebase, no-cherry-pick and push-on-instruction rules apply.
 - **`dev-2.3` is the iOS app's line** (2.3). It started from `feature-ios-app/impl`, and that worktree keeps working on its branch as a feature of `dev-2.3` (`crowiLine dev-2.3`), integrated into `dev-2.3`, never into main. It takes in other work by merging the line before it (`dev-2.1` today) into `dev-2.3`; the same no-rebase, no-cherry-pick and push-on-instruction rules apply.
+- **After 2.0.0 ships** (sotarok's decision): main leaves pre mode, publishes 2.0.0 as `latest`, and becomes the 2.0.x line, taking only fixes released as patch versions (2.0.1, …) to `latest`. `dev-2.1` releases `2.1.0-rc.N` from its own Version PR under a prerelease dist-tag and Docker tag, never touching `latest`. Fixes still land on main and are merged forward into `dev-2.1`. 2.1.0 ships by merging `dev-2.1` into main and releasing from main; main then becomes the 2.1.x line and the next line (`dev-2.2`) takes over as the RC line.
+- **Only the latest minor is supported.** Once 2.1.0 ships, no further 2.0.x is released; 2.0 users are told to move to 2.1. There is no long-lived maintenance branch for an old minor. The tooling for releasing from a line is spec `feature-release-from-line`.
 
 ### Answering "where does X stand?"
 Before answering whether something was merged, pushed, released, recorded on the wiki, or which specs are ready, run `bash .claude/scripts/status.sh` and answer from its tables (main's unpushed commits, each worktree's ahead/behind, task status and whether it is in main, every spec's status, the latest tag and its wiki record). Do not answer from memory of the conversation: those facts change under other sessions.
