@@ -22,13 +22,13 @@
 #                                         # start its workers. Pass it whenever
 #                                         # codex must run the suite itself.
 #                [--tier astra|sol|terra|luna]           # semantic model tier:
-#                                         # astra=frontier (gpt-6-astra, high) —
+#                                         # astra=frontier (gpt-6.3-astra, high) —
 #                                         #   the most expensive model; never a
 #                                         #   default. Only after a sol run failed
 #                                         #   to resolve the problem (crowi-design
 #                                         #   SKILL "escalation")
-#                                         # sol=hardest (gpt-6.1-sol, effort high)
-#                                         # terra=general (gpt-6.1-sol, medium)
+#                                         # sol=hardest (gpt-6.2-sol, effort high)
+#                                         # terra=general (gpt-6.2-sol, medium)
 #                                         # luna=simple (gpt-6-luna, low).
 #                                         # Model ids live only here; callers pass
 #                                         # the tier. Omit → codex config default.
@@ -89,17 +89,18 @@ done
 # Explicit --model / --effort still win over the tier defaults (escape hatch),
 # and passing no --tier keeps the legacy behavior (codex config default).
 # The tier names are difficulty labels, not model names: codex renames and
-# re-ranks its models between generations (there is no gpt-6-terra, and the
-# gpt-6.1 workhorse is named sol). Map a new generation by what each model is
+# re-ranks its models between generations (gpt-6.1-terra is a visual /
+# computer-use model, not a general one, and the gpt-6.2 workhorse is named
+# sol). Map a new generation by what each model is
 # for and what it costs, as `description` in ~/.codex/models_cache.json states
 # it — not by matching names, and not by `priority`, which orders the picker
-# (the gpt-6.1 workhorse is 1, the frontier gpt-6-astra is 2). Matching names
+# (the frontier gpt-6.3-astra is 1, the gpt-6.2 workhorse is 2). Matching names
 # makes terra fail with a 400 or sol silently drop a rank.
 if [ -n "$TIER" ]; then
   case "$TIER" in
-    astra) TIER_MODEL="gpt-6-astra"; TIER_EFFORT="high" ;;
-    sol)   TIER_MODEL="gpt-6.1-sol"; TIER_EFFORT="high" ;;
-    terra) TIER_MODEL="gpt-6.1-sol"; TIER_EFFORT="medium" ;;
+    astra) TIER_MODEL="gpt-6.3-astra"; TIER_EFFORT="high" ;;
+    sol)   TIER_MODEL="gpt-6.2-sol"; TIER_EFFORT="high" ;;
+    terra) TIER_MODEL="gpt-6.2-sol"; TIER_EFFORT="medium" ;;
     luna)  TIER_MODEL="gpt-6-luna";  TIER_EFFORT="low" ;;
     *) echo "[$LABEL] invalid --tier: $TIER (want astra|sol|terra|luna)" >&2; exit 3 ;;
   esac
