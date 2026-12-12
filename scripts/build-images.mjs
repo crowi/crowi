@@ -67,11 +67,18 @@ const computeDistVersion = () => {
 const distVersion = stripV(getOpt('--dist-version', null) ?? computeDistVersion())
 const { isPrerelease, channel } = parseVersion(distVersion)
 
+// Moving tags (`latest`, the channel) go only to the newest version of their
+// kind among the existing distribution tags, so rebuilding and pushing an old
+// version from here never moves them backwards. The rule is this checkout's
+// release-tags.mjs: pull main before rebuilding an old version, because the old
+// tree's copy may predate the rule.
+const existingTags = execFileSync('git', ['tag', '--list', 'v*'], { cwd: repoRoot, encoding: 'utf8' }).split('\n').filter(Boolean)
+
 const VARIANTS = {
-  full: { buildArgs: [], tags: tagsFor(distVersion, 'full') },
+  full: { buildArgs: [], tags: tagsFor(distVersion, 'full', existingTags) },
   slim: {
     buildArgs: ['--build-arg', 'RUNNER_APP=@crowi/runner-app-slim', '--build-arg', 'RUNNER_APP_DIR=apps/crowi-runner-slim'],
-    tags: tagsFor(distVersion, 'slim'),
+    tags: tagsFor(distVersion, 'slim', existingTags),
   },
 }
 const selected = variant === 'both' ? ['full', 'slim'] : [variant]

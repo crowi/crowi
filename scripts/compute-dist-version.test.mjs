@@ -120,3 +120,9 @@ test('isUnpublished gives up after the last attempt on a persistent non-404 fail
   await assert.rejects(isUnpublished('@crowi/api@2.0.1', { view: down, wait: async () => {}, attempts: 3 }), /failed after 3 attempts/)
   assert.equal(calls, 3)
 })
+
+test('the 2.1.0-rc counter is independent of the 2.0 tags', () => {
+  const tags = 'v2.0.0-rc.0,v2.0.0-rc.2,v2.0.1'
+  assert.equal(run('--base', '2.1.0-rc.0', '--tags', tags).stdout.trim(), 'v2.1.0-rc.0');
+  assert.equal(run('--base', '2.1.0-rc.0', '--tags', `${tags},v2.1.0-rc.0,v2.1.0-rc.1`).stdout.trim(), 'v2.1.0-rc.2');
+});

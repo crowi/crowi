@@ -110,6 +110,7 @@ OIDC publish の前提は次の組合せです（CI 設定済み・参考情報�
    貯まった changeset を消費し、版を bump した **Version PR** を作成 / 更新します。
 3. **GO = Version PR をマージ。** PR の差分（版・CHANGELOG）をレビューして
    マージするのがリリースの GO 判断です。
+   マージする前に、`release.yml` の job summary にある「Release manifest」を読みます。これから出す版・npm の dist-tag・git tag・GitHub Release の印・Docker の tag が一覧になっていて、規則と 1 つでも食い違えば何も出さずに run が失敗します（「次の minor の RC と stable」の節）。
 4. **npm publish（自動）。** マージで `release.yml` が走り、`pnpm changeset publish` が **OIDC trusted publishing**（`NPM_TOKEN` 不要・provenance 付き）で各パッケージを publish します。pre mode の外では、その前に 2 つの検査が走り、何も publish しないうちにリリースを止めます。npm に公開するパッケージか Docker image に入るパッケージを bump する changeset が `@crowi/api` も bump していること（`scripts/check-changeset-product-bump.mjs`）と、publish 待ちのパッケージがあるときに stable のタグ `v<@crowi/api の版>` がまだ無いこと（`scripts/compute-dist-version.mjs --preflight`）です。
 5. **製品版タグ（自動）。** publish 成功時のみ、製品版タグを作成・push し、`dist-version` artifact を upload します。pre mode 中のタグは `v2.0.0-rc.N`（= 既存 `v2.0.0-rc.*` の最大 + 1）、stable では `v2.0.1` のような `v<@crowi/api の版>` です。
 6. **製品版 GitHub Release（自動）。** `scripts/aggregate-release-notes.mjs` が
@@ -151,7 +152,8 @@ Docker image は npm 各パッケージの版とは **独立した「Crowi デ�
     レンダラ専用 image で full/slim の区別はなく **単一 image**。`packages/web/Dockerfile`
     から `docker.yml` の `build-web` job が api image と並行に multi-arch でビルド・push します。
   - **unstable**: `:unstable` / `:unstable-slim` / `crowi-web:unstable`（移動）と `:unstable-<短い sha>`（不変）。リリースとは別に、CI を通った main の commit ごとに `docker-unstable.yml` が linux/amd64 だけでビルドします。バージョン付きのタグ・`latest` には触れません。
-  - プレリリースは `latest` を動かさず、その段階のチャネルタグを動かします。RC の間は `crowi/crowi:2.0.0-rc.N`（不変）と `:rc` / `:rc-slim`（移動）です。
+  - プレリリースは `latest` を動かさず、その段階のチャネルタグを動かします。RC の間は `crowi/crowi:2.0.0-rc.N`（不変）と `:rc` / `:rc-slim`（移動）です。2.0.0 の後の `:rc` は次の minor の RC を指します。
+  - 移動タグは、その種類で最新の版にだけ付きます（`latest` は既存の stable の製品版タグの中で最も高いとき、`:rc` は RC の中で最も高いとき）。古い版を建て直しても `latest` と `:rc` は巻き戻りません。`2.0` のような minor のタグはありません。
 - **自己記述。** image には OCI ラベル `org.crowi.bundle` でバンドルした各 `@crowi/*` の版が
   埋め込まれます（「このリリースに入っている `@crowi/api` は?」を
   `docker buildx imagetools inspect` で即答できます）。
@@ -190,7 +192,13 @@ pnpm changeset pre enter rc
 pnpm changeset pre exit
 ```
 
-を PR にしてマージすると pre mode を抜け、stable の版が出ます。
+を PR にしてマージすると pre mode を抜け、stable の版が出ます。2.0.0 を出すときは、次の手順で行います（main で 1 回だけ）。
+
+1. `node scripts/release-rehearsal.mjs --line dev-2.1` を通します（予行。何も出ません）。
+2. main で `pnpm changeset pre exit` を実行し、**同じ commit で** `.claude/scripts/release-line.sh` の `RC_LINE` を `dev-2.1` にし、`release.yml` の `on.push.branches` に `dev-2.1` を足します。
+3. push すると、release の gate が pre mode の終了を通し、manifest が `2.0.0-rc.N` から `2.0.0` への変更を確かめて Version PR を作ります。job summary で固定 3 パッケージが `2.0.0` で、prerelease のパッケージがすべて stable になることを確かめます。
+4. Version PR をマージ（GO）すると、npm は `latest`、製品版は `v2.0.0`、GitHub Release は Latest、Docker は `2.0.0` と `latest` で出ます。
+5. Docker の image が出たのを確かめてから、site の `:rc` の参照（`apps/crowi-site/public/compose.yaml` と、`install-docker`・`aws-lightsail`・`realtime-collab` の ja / en）をすべて `latest` に替える commit を作ります。image より先にこの commit を push してはいけません（site は main の push で公開され、`latest` が 2.0.0 を指す前に quick-start の利用者を古い image に向けてしまいます）。`node scripts/check-site-image-tags.mjs` が通るまで、2.0.0 のリリースは終わっていません。
 
 <Callout type="warn">
   **`latest` が v2 を指すのは stable で初めて** です（prerelease は `latest` を奪わない方針）。
@@ -201,6 +209,83 @@ pnpm changeset pre exit
 <Callout type="info">
   **製品版タグの形**: prerelease では channel ごとの counter で `v2.0.0-rc.N`、stable ではプロダクトの版そのもので `v2.0.0`、`v2.0.1`、… になります。stable 以降、image に届けたい変更には `@crowi/api` の patch bump を付けます。
 </Callout>
+
+## 次の minor の RC と stable
+
+2.0.0 の後は、main が 2.0.x の線（修正だけを patch で `latest` に出す）になり、次の minor の機能は RC の線（`dev-2.1`、その次は `dev-2.2`）で作って `X.Y.0-rc.N` として出します。支えるのは最新の minor だけで、2.1.0 を出したら 2.0.x は出しません。古い minor の保守ブランチは持ちません。
+
+### RC の線と `RC_LINE`
+
+RC を出す線は常に 1 本で、main の `.claude/scripts/release-line.sh` の `RC_LINE` が決めます（2.0.0 の前は空）。release と CI は、線のブランチの写しではなく、常に main の最新の値を読みます。`release.yml` の push の trigger は `main` と `RC_LINE` の 2 つだけで、`RC_LINE` を変える commit は同じ commit で trigger も書き換えます（ずれていると `scripts/check-release-line-state.mjs` が違反にします）。RC の線でない線（`dev-2.2`、`dev-2.3`）への push では release は何もしません。
+
+### RC の線を有効にする（線ごとに 1 回）
+
+線の checkout で次を行います。
+
+1. `git merge origin/main`。main の stable の版が入り、`pre.json` が消えます。衝突したら `node scripts/release-line-merge.mjs`（有効化のときだけ `pre.json` の削除を手で採ります）。
+2. `pnpm changeset pre enter rc` を実行して commit します。
+3. `node scripts/check-release-line-state.mjs --branch dev-2.1 --rc-line-from origin/main` が通ることを確かめて push します。
+
+以後、線に changeset が貯まって push すると、`changeset-release/dev-2.1` から `dev-2.1` への Version PR が開き、CI が走ります。マージ（GO）で npm に `2.1.0-rc.N` が dist-tag `rc` で出て、git tag `v2.1.0-rc.<n>`、GitHub Release（prerelease で、Latest にならない）、Docker の `crowi/crowi:2.1.0-rc.<n>` と `-slim`、`crowi/crowi-web:2.1.0-rc.<n>`、移動タグ `:rc` / `:rc-slim` が出ます。npm の `latest` と Docker の `latest` は動きません。最初の Version PR が `2.1.0-rc.0` になるには、固定 3 パッケージを `minor` で上げる changeset が線に 1 つ必要です（`patch` だけだと `2.0.1-rc.0` になり、release が止めます）。
+
+線では固定 3 パッケージに `major` を書きません。書くと `3.0.0-rc.0` になるため、ガードが止めます。
+
+### 線に main を取り込む
+
+main の修正は線に `git merge origin/main` で入れます（rebase しない）。リリースの状態（`pre.json`、消費済みの changeset、各 package の `version`、`CHANGELOG.md`）が衝突したら `node scripts/release-line-merge.mjs` が決まった規則で解きます。解けなかったものは一覧で報告され、推測では解きません。`node scripts/check-release-line-state.mjs --branch dev-2.1 --rc-line-from origin/main` が通ってから commit します。線に取り込まれた main の 2.0.x の節は、次の RC のリリースノートに載ります。
+
+### release の照合（manifest）
+
+release は、Version PR を作る前と publish の前に、これから付けるものをすべて計算して規則と突き合わせます。job summary の表で読むのは次の点です。
+
+| 場面 | 確かめること |
+| --- | --- |
+| RC の線の Version PR | 固定 3 パッケージが `2.1.0-rc.<n>`（最初は `rc.0`）、すべての公開する版が `-rc.` で、npm と git tag に既にある版でない |
+| RC の線の publish | 版・dist-tag が `rc`、製品版が `v2.1.0-rc.<n>`、GitHub Release が prerelease、Docker に `latest` が無い |
+| main の 2.0.x | patch だけで、dist-tag が `latest`、製品版が `v<@crowi/api の版>` で既存の stable より高い |
+| main が pre mode を抜ける commit | prerelease の package がすべて自分の core の stable になり、npm に新しい RC が無く、線が取り込み済み |
+
+changesets が決める dist-tag は、manifest が独立に計算した値と照合されます。食い違えば（changesets の挙動が前提から変わった）止まります。RC の線で初めて npm に出す package は、stable の版が無いので `latest` が RC を指すことを避けられません。manifest にその package 名が出ます（次の minor の stable で `latest` が stable に移ります）。
+
+### 予行
+
+2.0.0 の前と次の minor の stable の前に、本番の前に必ず予行を通します。
+
+```bash
+node scripts/release-rehearsal.mjs --line dev-2.1
+```
+
+使い捨ての clone（remote なし。npm は読むだけ）の中で、今のリリースの状態から次に出すものを通しで流し、各場面の manifest と照合の結果を表にします。2.0.0 の前は `stable`（2.0.0）、`patch`、`rc`、`minor`（2.1.0）の 4 場面、2.0.0 の後は `patch`、`rc`、`minor` の 3 場面です。
+
+### 次の minor の stable（2.1.0 を例に）
+
+1. 後継の線（`dev-2.2`）が `KNOWN_LINES` にあることを確かめ、予行を通します。
+2. `dev-2.1` の Version PR が開いていればマージして最後の RC を出すか閉じます。`dev-2.1` に main を最後に取り込み、push して CI が通るのを待ちます。
+3. main で `git merge-base --is-ancestor origin/main origin/dev-2.1` が真であることを確かめ（偽なら main が動いたので 2 に戻ります）、`git merge --no-ff origin/dev-2.1` します。
+4. 続けて `pnpm changeset pre exit` を実行し、`RC_LINE` を `dev-2.2` に、`release.yml` の trigger の `dev-2.1` を `dev-2.2` に替えて、すべてを 1 つの commit にして push します。
+5. manifest が `2.1.0-rc.N` から `2.1.0` への変更を確かめて Version PR を作ります。マージ（GO）で `latest` に出ます（製品版 `v2.1.0`、GitHub Release は Latest、Docker は `2.1.0` と `latest`）。
+6. 2.0.x はここで終わります。`dev-2.2` で RC の線を有効にします。
+
+### 失敗したときの戻し方
+
+外に出たものは場面で違います。戻す操作はすべて外向きなので、実行の前にメンテナが判断します。
+
+| どこまで進んだか | 外に出たもの | 戻し方 |
+| --- | --- | --- |
+| gate か manifest が落ちた | 何も出ていない | 違反の規則 id に従って状態（`pre.json`、版、changeset の bump）を直し、push し直す |
+| Version PR の版が想定と違う | Version PR だけ | マージしない。changeset を直して push すると作り直される。不要なら閉じる |
+| Version PR をマージしたが manifest が落ちた | マージの commit だけ（npm には何も出ていない） | 状態を直す commit を足して push し直す。手元で `node scripts/release-manifest.mjs --kind main --branch main --rc-line <値> --rc-line-from origin/main` を通す |
+| npm の publish が途中で落ちた | 成功した package の npm の版・dist-tag・git tag・GitHub Release。製品版の tag・集約の Release・Docker は出ていない | workflow を再実行する（出た版を除いて残りが出て、後続も走る）。出た package の git tag `<name>@<version>` が origin にあるかを `git ls-remote --tags origin` で確かめ、無ければ API で作る |
+| dist-tag が想定と違う（`latest` が RC を指した） | npm の dist-tag | `npm dist-tag add <name>@<正しい版> latest`（と `rc`）で付け直す。権限が無ければ権限のある人が行う。版そのものは残る |
+| npm は全部通ったが GitHub Release の作成で run が落ちた | npm の版と dist-tag、package の git tag | 再実行しても publish が空で後続は走らない。手で続ける: 製品版の git tag を作る、`node scripts/aggregate-release-notes.mjs --dist-version <版>` でノートを作って `gh release create`（prerelease は `--prerelease --latest=false`）、`docker.yml` を `workflow_dispatch` で実行、欠けた package の git tag と GitHub Release を作る |
+| 出してはいけない版が出た（major の RC、線からの stable など） | npm の版 | 同じ番号は二度と使えない。`npm deprecate <name>@<版> "<理由>"` を付け、dist-tag を正しい版に戻す。次の版はその番号を飛ばして進める |
+| git tag が誤り | git tag | 外の利用者が見る前なら `git push origin :refs/tags/<tag>` で消す。見られた後は消さず、GitHub Release の本文に誤りを書く |
+| GitHub Release の印が誤り | GitHub Release | `gh release edit <tag> --prerelease --latest=false`（または `--latest`） |
+| Docker の移動タグが誤った image を指した | `latest`・`rc` | `docker.yml` を `workflow_dispatch` で、その種類で最新の製品版について実行する。最新でない版の建て直しは移動タグを動かさない。手元から建て直す前には main を pull する |
+
+### 既知の問題
+
+Release の後に Docker の image が出ていなければ（`docker.yml` の run が待機中に取り消された）、そのリリースは終わっていません。`docker.yml` を `workflow_dispatch`（`version=v<製品版>`）で実行します。古い版を建て直しても、移動タグは最新の版から動きません。Release の手動実行（`workflow_dispatch`）は main と RC の線だけで行います。古い `release.yml` を持つブランチで手で走らせると、gate も manifest も無い手順で publish が走りえます。
 
 ## Docker 再ビルドの方針
 
@@ -216,19 +301,22 @@ pnpm changeset pre exit
 **Crowi 本体のリリースと完全に独立** しています。`docker-elasticsearch.yml` を
 **`workflow_dispatch`**（本命）または `es-v*` タグ push（補助）で回します。
 
-- **inputs**: `es_version` / `sudachi_plugin_version` / `dict_version` / `variant`
-  （`both` / `kuromoji` / `sudachi`）。
+- **inputs**: `es_version`（kuromoji）/ `sudachi_es_version` / `sudachi_plugin_version` /
+  `dict_version` / `dict_sha256` / `variant`（`both` / `kuromoji` / `sudachi`）。
 - **variant とタグ**:
   - `:<es>`（kuromoji・既定。軽量）
   - `:<es>-sudachi`（kuromoji + `analysis-sudachi` + SudachiDict core）
   - 移動タグ `:9`（kuromoji）/ `:9-sudachi`
-- multi-arch（amd64 + arm64）で build+push します。
+- 各 variant を先に amd64 で起動して日本語の文を各 tokenizer で解析できるかを確かめ、通ったものだけを multi-arch（amd64 + arm64）で build+push します。確認が落ちたら何も push せず、tag も動きません。
 
 <Callout type="warn">
   **version pinning が必須。** `analysis-sudachi` は ES の **patch version と完全一致** が
   要ります。`analysis-sudachi` v3.6.0 が対応する ES 9.x は
-  `9.0.8` / `9.1.10` / `9.2.8` / `9.3.4` / **`9.4.1`** です。SudachiDict は **core**
-  を既定（リリース日 `20260428`）にしています。
+  `9.0.8` / `9.1.10` / `9.2.8` / `9.3.4` / **`9.4.1`** です。そのため sudachi 版は
+  kuromoji 版より古い ES に留まることがあります（`sudachi_es_version` は `es_version`
+  と別に指定します）。SudachiDict は **core** を既定（リリース日 `20260428`）にしています。
+  新しい辞書がそのまま読めるとは限りません（v3.6.0 は `20261015` を `invalid dictionary`
+  で拒否します。出す前の確認で落ちます）。
 </Callout>
 
 <Callout type="warn">
@@ -238,9 +326,9 @@ pnpm changeset pre exit
   ローカルビルド用の便宜値で、片方だけ直すと drift します）。
 </Callout>
 
-- **SudachiDict の取得** は HTTP（S3 website endpoint。HTTPS 非対応）です。再配布 image を
-  堅くするには、既定の辞書版の既知の sha256 を `DICT_SHA256` build-arg に渡すと
-  ダウンロードの integrity を検証できます（既定は空 = 検証なし）。
+- **SudachiDict は GitHub の release から HTTPS で取得** し、`dict_sha256`（release に
+  載っている digest）と照合します。checksum は必須で、`dict_version` を上げるときは一緒に
+  上げます。合わなければ build が止まります。
 - **ライセンス / 商標**: ES は ELv2 で self-host 用カスタム image の再配布が可能です
   （マネージドサービスとして第三者提供しない・ライセンスキーを回避しない・Elastic の表記を
   削除しない）。商標は nominative use（Elastic 公認に見せない）。upstream の LICENSE / NOTICE と
