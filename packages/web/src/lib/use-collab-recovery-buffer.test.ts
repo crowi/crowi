@@ -633,7 +633,9 @@ describe('answering a restore prompt drops only the offered copy', () => {
   });
 
   it('after a save clears the buffer, neither the timer nor a pagehide brings the saved text back', () => {
-    const { result, unmount } = renderHook(() => useCollabRecoveryBuffer({ pageId: 'p1', enabled: true, getText: () => 'saved text', snapshotIntervalMs: 1000 }));
+    const { result, unmount } = renderHook(() =>
+      useCollabRecoveryBuffer({ pageId: 'p1', enabled: true, getText: () => 'saved text', snapshotIntervalMs: 1000 }),
+    );
     act(() => {
       vi.advanceTimersByTime(1000);
     });
