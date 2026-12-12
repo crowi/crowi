@@ -1,5 +1,13 @@
 # @crowi/web
 
+## 2.0.0-rc.37
+
+### Patch Changes
+
+- a40b0ea: Fix the realtime editor's browser backup of unsaved text. Dismissing the "restore unsaved changes?" prompt from an earlier visit no longer stops the backup of what you are typing now, so a crash or a closed tab after the dismissal no longer loses that text. A periodic backup older than 24 hours is no longer offered ahead of a kept copy that is still waiting to be resolved.
+- cd0db8c: Update Next.js to 16.5.1. Upcoming Next.js security fixes are released only for the 16.5 line.
+- @crowi/api-contract@2.0.0-rc.37
+
 ## 2.0.0-rc.36
 
 ### Patch Changes

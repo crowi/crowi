@@ -1,5 +1,12 @@
 # @crowi/api
 
+## 2.0.0-rc.37
+
+### Patch Changes
+
+- 482e6a3: Allow PATCH in the CORS preflight, so a web app served from a different origin than the api can update a profile or edit a user as an admin.
+- @crowi/api-contract@2.0.0-rc.37
+
 ## 2.0.0-rc.36
 
 ### Patch Changes
