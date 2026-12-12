@@ -103,8 +103,16 @@ export interface UseCollabRecoveryBufferResult {
   recoverable: RecoverySnapshot | null;
   /** Force a snapshot now (e.g. just before a known-destructive reload). */
   snapshotNow: () => void;
-  /** Drop the ordinary snapshot for this page (after restore / dismiss / save). Never removes an until-resolved copy. */
+  /**
+   * Drop the ordinary snapshot for this page and stop snapshotting until the next enable cycle (after a save or an
+   * explicit discard of the edit). Never removes an until-resolved copy.
+   */
   clear: () => void;
+  /**
+   * Drop only the ordinary snapshot a prompt offered (restored, dismissed, or equal to the synced document). The
+   * current edit keeps being snapshotted.
+   */
+  dismiss: (copy: RecoveryCopyRef) => void;
   /**
    * Synchronously keep the text of a document that is about to be destroyed, with the until-resolved marker. An
    * empty text is kept too. Up to two different copies are kept; a third is refused with `kept: false`.
@@ -213,7 +221,12 @@ export function isRecoveryFull(pageId: string | null | undefined): boolean {
 function readEntry(pageId: string, ttlMs: number): RecoverySnapshot | null {
   if (typeof window === 'undefined') return null;
   const latest = unofferedLatest.has(pageId) ? storedAt(sideKey(pageId)) : null;
-  if (latest) return { text: latest.text, savedAt: latest.savedAt };
+  if (latest && Date.now() - latest.savedAt <= ttlMs) return { text: latest.text, savedAt: latest.savedAt };
+  if (latest) {
+    // Expired like any ordinary snapshot: it must not be offered ahead of the unresolved copy, nor block new writes.
+    unofferedLatest.delete(pageId);
+    removeAt(sideKey(pageId));
+  }
   const pending = pendingEntry(pageId);
   if (pending) return pending;
   const entry = storedAt(storageKey(pageId));
@@ -253,6 +266,18 @@ function removeEntry(pageId: string): void {
   removeAt(sideKey(pageId));
   if (pendingAt(storageKey(pageId))) return;
   removeAt(storageKey(pageId));
+}
+
+/** Removes the ordinary snapshot `copy` if it is still the one stored; a newer snapshot of this session stays. */
+function dismissEntry(pageId: string, copy: RecoveryCopyRef): void {
+  const side = storedAt(sideKey(pageId));
+  if (side && sameCopy(side, copy)) {
+    unofferedLatest.delete(pageId);
+    removeAt(sideKey(pageId));
+    return;
+  }
+  const main = storedAt(storageKey(pageId));
+  if (main && main.retention !== 'until-resolved' && sameCopy(main, copy)) removeAt(storageKey(pageId));
 }
 
 function copyId(copy: RecoveryCopyRef): string {
@@ -428,6 +453,15 @@ export function useCollabRecoveryBuffer(options: UseCollabRecoveryBufferOptions)
     setRecoverable(pendingEntry(pageId));
   }, [pageId]);
 
+  const dismiss = useCallback(
+    (copy: RecoveryCopyRef) => {
+      if (!pageId) return;
+      dismissEntry(pageId, copy);
+      setRecoverable((current) => (current && !sameCopy(current, copy) ? current : pendingEntry(pageId)));
+    },
+    [pageId],
+  );
+
   const captureBeforeDispose = useCallback(
     (targetPageId: string, text: string) => {
       const result = captureRecoveryBeforeDispose(targetPageId, text);
@@ -531,6 +565,7 @@ export function useCollabRecoveryBuffer(options: UseCollabRecoveryBufferOptions)
       recoverable,
       snapshotNow,
       clear,
+      dismiss,
       captureBeforeDispose,
       pending: pendingCopies[0] ?? null,
       pendingCopies,
@@ -538,6 +573,6 @@ export function useCollabRecoveryBuffer(options: UseCollabRecoveryBufferOptions)
       settleAgainstSynced,
       isSettled,
     }),
-    [recoverable, snapshotNow, clear, captureBeforeDispose, pendingCopies, resolve, settleAgainstSynced, isSettled],
+    [recoverable, snapshotNow, clear, dismiss, captureBeforeDispose, pendingCopies, resolve, settleAgainstSynced, isSettled],
   );
 }
