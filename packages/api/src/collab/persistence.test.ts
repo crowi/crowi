@@ -515,6 +515,7 @@ describe('collab persistence adapter', () => {
       });
       if (loser.kind !== 'ok') throw new Error('begin');
       const winner = newId();
+      const stageId = newId();
       await revisions().insertOne({
         _id: winner,
         page: pageId,
@@ -523,19 +524,24 @@ describe('collab persistence adapter', () => {
         format: 'markdown',
         author: user._id,
         createdAt: new Date(),
-        authorizationStage: { id: newId(), pageId, accessVectorDigest: 'd' },
+        authorizationStage: { id: stageId, pageId, accessVectorDigest: 'd' },
       });
       await pages().updateOne({ _id: pageId }, { $set: { currentRevision: winner, revision: winner } });
       const Revision = mongoose.model('Revision');
-      jest.spyOn(Revision.collection, 'updateOne').mockImplementation((async () => {
+      const updateOne = jest.spyOn(Revision.collection, 'updateOne').mockImplementation((async () => {
         throw new Error('publish lost');
       }) as never);
-      jest.spyOn(Revision.collection, 'findOne').mockImplementation((async (filter: Record<string, unknown>, options: unknown) => {
-        // The publish readback finds the row still staged under its own stage: not applied.
-        const real = await mongoose.connection.collection('revisions').findOne(filter as never, options as never);
-        return real;
-      }) as never);
+      // Reads go to the real collection, so the publish readback finds the row still staged under its own stage.
+      // The spy must not call `findOne` on the collection: mongoose caches one collection object per name, so that
+      // would be the spy itself, and the overflow would make the winner read fail before publish is ever tried.
+      const findOne = jest.spyOn(Revision.collection, 'findOne');
       expect(await port.tryCoalesce(loser.attempt, winner.toHexString())).toBeNull();
+      expect(updateOne).toHaveBeenCalledWith(expect.objectContaining({ _id: winner, 'authorizationStage.id': stageId }), expect.anything());
+      expect(findOne.mock.calls.length).toBeGreaterThanOrEqual(2);
+      updateOne.mockRestore();
+      findOne.mockRestore();
+      expect((await revisions().findOne({ _id: winner }))?.authorizationStage?.id).toEqual(stageId);
+      expect((await revisions().findOne({ _id: winner }))?.contributors ?? []).toHaveLength(0);
     });
   });
 
