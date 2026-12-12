@@ -660,7 +660,7 @@ function EditorShell({
     if (!yText) return;
     if (!pendingCopy && yText.toString() === snapshot.text) {
       // Snapshot matches the synced doc — nothing unsaved was lost.
-      recovery.clear();
+      recovery.dismiss(snapshot);
       recoveryPromptedRef.current = snapshot;
       return;
     }
@@ -679,7 +679,7 @@ function EditorShell({
         if (recoveryToastIdRef.current !== toastId) return;
         // Closing an ordinary snapshot's prompt is a dismissal of it.
         if (!pendingCopy) {
-          recovery.clear();
+          recovery.dismiss(snapshot);
           return;
         }
         if (isSameCopy(restoredPendingRef.current, snapshot)) return;
@@ -725,12 +725,12 @@ function EditorShell({
             });
           }
           if (snapshot.retention === 'until-resolved') restoredPendingRef.current = snapshot;
-          else recovery.clear();
+          else recovery.dismiss(snapshot);
         },
       },
       cancel: {
         label: m['collab.recovery_dismiss'](),
-        onClick: () => (snapshot.retention === 'until-resolved' ? recovery.resolve(snapshot) : recovery.clear()),
+        onClick: () => (snapshot.retention === 'until-resolved' ? recovery.resolve(snapshot) : recovery.dismiss(snapshot)),
       },
     });
   }, [useRealtimeSave, session.synced, session.yText, recovery, recoveryPromptRound]);
