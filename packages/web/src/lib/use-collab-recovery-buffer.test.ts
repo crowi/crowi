@@ -564,3 +564,104 @@ describe('D-8: teardown直前の全文/空文字、旧snapshotを新seed/別save
     expect(mount('p-direct').result.current.pending?.text).toBe('from teardown');
   });
 });
+
+describe('answering a restore prompt drops only the offered copy', () => {
+  const mountDirty = (pageId: string, getText: () => string) =>
+    renderHook(({ enabled }) => useCollabRecoveryBuffer({ pageId, enabled, getText }), { initialProps: { enabled: false } });
+
+  it('keeps snapshotting new edits after the previous session prompt is dismissed while dirty', () => {
+    let text = 'previous';
+    const first = mountDirty('p1', () => text);
+    act(() => {
+      first.result.current.snapshotNow();
+    });
+    first.unmount();
+    const second = mountDirty('p1', () => text);
+    const offered = second.result.current.recoverable!;
+    expect(offered.text).toBe('previous');
+    text = 'edited';
+    second.rerender({ enabled: true });
+    act(() => {
+      vi.advanceTimersByTime(6000);
+    });
+    expect(JSON.parse(window.localStorage.getItem(KEY('p1'))!).text).toBe('edited');
+    act(() => {
+      second.result.current.dismiss(offered);
+    });
+    expect(second.result.current.recoverable).toBeNull();
+    expect(JSON.parse(window.localStorage.getItem(KEY('p1'))!).text).toBe('edited');
+    text = 'more typing';
+    act(() => {
+      vi.advanceTimersByTime(12000);
+    });
+    expect(JSON.parse(window.localStorage.getItem(KEY('p1'))!).text).toBe('more typing');
+    text = 'typed just before closing';
+    act(() => {
+      window.dispatchEvent(new Event('pagehide'));
+    });
+    second.unmount();
+    expect(mountDirty('p1', () => text).result.current.recoverable?.text).toBe('typed just before closing');
+  });
+
+  it('removes the offered copy when it is still the stored one', () => {
+    window.localStorage.setItem(KEY('p1'), JSON.stringify({ text: 'offered', savedAt: Date.now() }));
+    const { result } = mountDirty('p1', () => 'live');
+    act(() => {
+      result.current.dismiss(result.current.recoverable!);
+    });
+    expect(window.localStorage.getItem(KEY('p1'))).toBeNull();
+    expect(result.current.recoverable).toBeNull();
+  });
+
+  it('dismissing a left-behind side snapshot hands over to the pending copy and lets this session snapshot again', () => {
+    const first = renderHook(() => useCollabRecoveryBuffer({ pageId: 'p1', enabled: false, getText: () => 'typed after the copy' }));
+    act(() => {
+      first.result.current.captureBeforeDispose('p1', 'old copy');
+      first.result.current.snapshotNow();
+    });
+    first.unmount();
+    const again = renderHook(() => useCollabRecoveryBuffer({ pageId: 'p1', enabled: true, getText: () => 'next visit text', snapshotIntervalMs: 1000 }));
+    act(() => {
+      again.result.current.dismiss(again.result.current.recoverable!);
+    });
+    expect(again.result.current.recoverable?.text).toBe('old copy');
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(JSON.parse(window.localStorage.getItem(`${KEY('p1')}:latest`)!).text).toBe('next visit text');
+    expect(again.result.current.pendingCopies.map((copy) => copy.text)).toEqual(['old copy']);
+  });
+
+  it('after a save clears the buffer, neither the timer nor a pagehide brings the saved text back', () => {
+    const { result, unmount } = renderHook(() => useCollabRecoveryBuffer({ pageId: 'p1', enabled: true, getText: () => 'saved text', snapshotIntervalMs: 1000 }));
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(window.localStorage.getItem(KEY('p1'))).not.toBeNull();
+    act(() => {
+      result.current.clear();
+    });
+    act(() => {
+      vi.advanceTimersByTime(5000);
+      window.dispatchEvent(new Event('pagehide'));
+    });
+    unmount();
+    expect(window.localStorage.getItem(KEY('p1'))).toBeNull();
+  });
+});
+
+describe('an expired side snapshot', () => {
+  it('is not offered ahead of the unresolved copy after the TTL', () => {
+    captureRecoveryBeforeDispose('p1', 'permanent');
+    const first = renderHook(() => useCollabRecoveryBuffer({ pageId: 'p1', enabled: true, getText: () => 'expired' }));
+    act(() => {
+      first.result.current.snapshotNow();
+    });
+    first.unmount();
+    vi.advanceTimersByTime(25 * 60 * 60 * 1000);
+    const second = renderHook(() => useCollabRecoveryBuffer({ pageId: 'p1', enabled: false, getText: () => 'expired' }));
+    expect(second.result.current.pending?.text).toBe('permanent');
+    expect(second.result.current.recoverable?.text).toBe('permanent');
+    expect(window.localStorage.getItem(`${KEY('p1')}:latest`)).toBeNull();
+  });
+});
