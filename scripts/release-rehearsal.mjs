@@ -61,7 +61,7 @@ const writeFile = (dir, rel, text) => {
 };
 const commit = (dir, message) => {
   git(dir, 'add', '-A');
-  git(dir, '-c', 'user.email=rehearsal@example.invalid', '-c', 'user.name=release rehearsal', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', message);
+  git(dir, 'commit', '-q', '--allow-empty', '-m', message);
 };
 
 // ---------------------------------------------------------------------------
@@ -78,6 +78,11 @@ const prepare = ({ workdir, source, line, fromLocal }) => {
   }
   mkdirSync(workdir, { recursive: true });
   git(workdir, 'init', '-q', '-b', 'rehearsal-base');
+  // Every commit, merge and tag in the copy is made under this identity, unsigned and with
+  // git's default merge: a CI runner has no identity of its own, and the copy must not use
+  // the operator's signing key or a merge.ff=only that would refuse the line's merge.
+  const local = [['user.email', 'rehearsal@example.invalid'], ['user.name', 'release rehearsal'], ['commit.gpgsign', 'false'], ['tag.gpgsign', 'false'], ['merge.ff', 'true']];
+  for (const [key, value] of local) git(workdir, 'config', key, value);
   const refs = fromLocal
     ? ['+refs/heads/main:refs/heads/main', `+refs/heads/${line}:refs/heads/${line}`]
     : ['+refs/remotes/origin/main:refs/heads/main', `+refs/remotes/origin/${line}:refs/heads/${line}`];
@@ -200,13 +205,18 @@ const release = (ctx, branch, expectedVersion) => {
   return { before, after };
 };
 
-const mergeMainInto = (ctx, line) => {
+export const mergeMainInto = (ctx, line) => {
   git(ctx.dir, 'checkout', '-q', line);
   refresh(ctx.dir, ctx.line);
   const merged = run(ctx.dir, 'git', ['merge', '--no-edit', '-q', 'main'], { allowFail: true });
   if (merged.status === 0) return;
+  // Without MERGE_HEAD git refused or failed before merging anything: that is not a conflict.
+  if (run(ctx.dir, 'git', ['rev-parse', '-q', '--verify', 'MERGE_HEAD'], { allowFail: true }).status !== 0) {
+    throw new SceneFailure(`git could not merge main into ${line} (exit ${merged.status}):\n${`${merged.stderr}${merged.stdout}`.trim()}`);
+  }
   const resolved = node(ctx.dir, 'release-line-merge.mjs', ['--root', ctx.dir], { allowFail: true });
-  if (resolved.status !== 0) throw new SceneFailure(`merging main into ${line} left conflicts that need a person:\n${resolved.stdout.trim()}`);
+  if (resolved.status === 1) throw new SceneFailure(`merging main into ${line} left conflicts that need a person:\n${resolved.stdout.trim()}`);
+  if (resolved.status !== 0) throw new SceneFailure(`release-line-merge.mjs failed with exit ${resolved.status} while merging main into ${line}:\n${`${resolved.stderr}${resolved.stdout}`.trim()}`);
   git(ctx.dir, 'commit', '--no-edit', '-q');
 };
 

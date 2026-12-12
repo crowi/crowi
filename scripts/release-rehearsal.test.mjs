@@ -2,10 +2,10 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import path from 'node:path';
-import { describe, test } from 'node:test';
+import { after, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { gitEnv } from './release-line-info.mjs';
-import { childEnv } from './release-rehearsal.mjs';
+import { childEnv, mergeMainInto } from './release-rehearsal.mjs';
 import { TRIO, addChangeset, changeset, cleanup, commitAll, git, initRepo, makeWorkspace, tmpDir, versionsOf, write } from './release-test-fixture.mjs';
 
 const SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'release-rehearsal.mjs');
@@ -41,10 +41,22 @@ const migrationNpm = (dir) => {
   return file;
 };
 
+// A CI runner may have no git identity at all while a developer's machine has one, and an
+// operator's merge settings are not the copy's. The rehearsal runs with identity
+// auto-detection off and merge.ff=only, so it cannot pass on the host's config alone.
+const noIdentityDir = tmpDir('rehearsal-gitconfig-');
+after(() => cleanup(noIdentityDir));
+write(noIdentityDir, 'gitconfig', '[user]\n\tuseConfigOnly = true\n[merge]\n\tff = only\n');
+const noIdentityEnv = (extra) => {
+  const env = { ...gitEnv(), GIT_CONFIG_GLOBAL: path.join(noIdentityDir, 'gitconfig'), GIT_CONFIG_NOSYSTEM: '1', ...extra };
+  for (const name of ['GIT_AUTHOR_NAME', 'GIT_AUTHOR_EMAIL', 'GIT_COMMITTER_NAME', 'GIT_COMMITTER_EMAIL', 'EMAIL']) delete env[name];
+  return env;
+};
+
 const rehearse = (source, workdir, npm, ...args) =>
   spawnSync('node', [SCRIPT, '--line', 'dev-2.1', '--source', source, '--workdir', workdir, ...args], {
     cwd: source,
-    env: { ...gitEnv(), RELEASE_REHEARSAL_NPM_FIXTURE: npm, NPM_TOKEN: 'secret-npm', GITHUB_TOKEN: 'secret-gh' },
+    env: noIdentityEnv({ RELEASE_REHEARSAL_NPM_FIXTURE: npm, NPM_TOKEN: 'secret-npm', GITHUB_TOKEN: 'secret-gh' }),
     encoding: 'utf8',
   });
 
@@ -218,6 +230,29 @@ describe('the steady stage (after 2.0.0)', () => {
     } finally {
       cleanup(source);
       cleanup(work);
+    }
+  });
+});
+
+describe('merging main into the line', () => {
+  test('a merge that fails for another reason than conflicts shows git\'s own error', () => {
+    const dir = tmpDir('rehearsal-merge-');
+    try {
+      initRepo(dir);
+      commitAll(dir, 'base');
+      git(dir, 'checkout', '-q', '-b', 'dev-2.1');
+      git(dir, 'checkout', '-q', 'main');
+      write(dir, 'added-on-main.txt', 'main\n');
+      commitAll(dir, 'main adds a file');
+      git(dir, 'checkout', '-q', 'dev-2.1');
+      write(dir, 'added-on-main.txt', 'untracked on the line\n');
+      assert.throws(
+        () => mergeMainInto({ dir, line: 'dev-2.1' }, 'dev-2.1'),
+        (err) => /would be overwritten by merge/.test(err.message) && !/left conflicts/.test(err.message),
+      );
+      assert.equal(existsSync(path.join(dir, '.git', 'MERGE_HEAD')), false, 'git stopped before a merge began');
+    } finally {
+      cleanup(dir);
     }
   });
 });
