@@ -76,3 +76,28 @@ export function useMintArtifactUrl() {
     },
   });
 }
+
+export const embeddedArtifactUrlKeys = {
+  all: ['embedded-artifact-url'] as const,
+};
+
+/**
+ * Mints a signed delivery URL for an artifact attachment embedded in a page body. Always a fresh network call, and
+ * `gcTime: 0` for the same reason as `useMintArtifactUrl`: the response holds a live token.
+ */
+export function useMintEmbeddedArtifactUrl() {
+  return useMutation({
+    mutationKey: embeddedArtifactUrlKeys.all,
+    gcTime: 0,
+    mutationFn: async ({ pageId, attachmentId }: { pageId: string; attachmentId: string }): Promise<MintArtifactUrlResponse> => {
+      const response = await apiClient.pages[':id']['embedded-artifact-url'].$post({ param: { id: pageId }, json: { attachmentId } });
+      if (response.ok) {
+        return response.json();
+      }
+      const body = await response.json().catch(() => null);
+      const code = body && typeof body === 'object' && 'error' in body ? (body as { error?: { code?: string } }).error?.code : undefined;
+      if (response.status === 422) throw new ArtifactUrlUnavailableFailure('ARTIFACT_DELIVERY_NOT_CONFIGURED', errorMessage(code));
+      throw new Error(errorMessage(code));
+    },
+  });
+}

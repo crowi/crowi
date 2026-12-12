@@ -6,6 +6,7 @@ import { isLinkCardEnabled } from 'src/util/admin-config';
 import { createMongoCacheStorage, type MongoCacheStorage } from './cache';
 import { createLinkCardRenderer } from './core/link-card';
 import type { MentionUsernameResolver } from './core/mention-resolve';
+import { collectHeadings, type LocatedHeadings } from './heading-sections';
 import { createPipelineEsmDepsLoader, type LoadPipelineEsmDeps, type PipelineMetadata, type PipelineResult, runPipeline } from './pipeline';
 import { RendererRegistryImpl } from './registry';
 import { serializeMdast } from './serialize';
@@ -55,6 +56,11 @@ export interface Renderer {
    * fly fallback for legacy revisions).
    */
   runRender(body: string, options: RunOptions): Promise<{ metadata: PipelineMetadata; renderedAst: unknown }>;
+  /**
+   * Run the read-mode pipeline without plugin dispatch (no embed / URL expansion / code-block dispatch, no DB or
+   * cache access) and return where each heading sits in the parsed source. Section reads slice with this.
+   */
+  locateHeadings(body: string, options: { actor: RenderActor }): Promise<LocatedHeadings>;
   /**
    * Eagerly initialise heavy ESM-only deps (shiki + unified). Fired
    * fire-and-forget from `Crowi.init`'s `setupRenderer` so the first
@@ -157,6 +163,12 @@ export function createRenderer(crowi: Crowi): Renderer {
         metadata: result.metadata,
         renderedAst: serializeMdast(result.tree),
       };
+    },
+    async locateHeadings(body, options) {
+      // micromark offsets ignore a leading BOM, so parse and slice the same BOM-less string.
+      const source = body.startsWith('\uFEFF') ? body.slice(1) : body;
+      const result = await runPipeline(source, registry, buildCtx({ mode: 'read', actor: options.actor }), loadDeps);
+      return collectHeadings(source, result);
     },
     async warmup() {
       try {

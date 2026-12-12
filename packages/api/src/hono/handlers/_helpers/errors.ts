@@ -1,4 +1,5 @@
 import { PAGE_OPERATION_REQUIREMENTS, type PageWriteNotGrantedError } from '@crowi/api-contract';
+import type { DirectPageReadOptions } from 'src/models/page';
 
 /**
  * Literal-typed error bodies reused across Hono handlers.
@@ -41,6 +42,12 @@ export const INVALID_PAGE_ID_BODY = {
 export const PAGE_NOT_FOUND_BODY = {
   error: { code: 'PAGE_NOT_FOUND' as const, message: 'Page not found' as const },
 };
+
+/**
+ * Read options for the direct page reads (`GET /pages`, `GET /pages/section`): a live Page the caller may not read
+ * answers 403 rather than hiding behind a 404, because it occupies its path whether or not it is shown.
+ */
+export const DIRECT_READ = { deniedRead: 'forbidden' } as const satisfies DirectPageReadOptions;
 
 /**
  * `PageWriteNotGrantedErrorSchema` envelope: a caller who can read a Page was refused an edit. Fixed text only — no

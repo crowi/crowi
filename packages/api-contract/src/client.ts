@@ -78,6 +78,7 @@ import type { z } from 'zod';
 import { accessTokenRoutes } from './contracts/access-token';
 import { activationRoutes } from './contracts/activation';
 import { adminAccessRoutes } from './contracts/admin/access';
+import { adminAiIntegrationsRoutes } from './contracts/admin/ai-integrations';
 import { adminAppRoutes } from './contracts/admin/app';
 import { adminArtifactRoutes } from './contracts/admin/artifact';
 import { adminAuthRoutes } from './contracts/admin/auth';
@@ -89,6 +90,7 @@ import { adminSearchRoutes } from './contracts/admin/search';
 import { adminSecurityRoutes } from './contracts/admin/security';
 import { adminStorageRoutes } from './contracts/admin/storage';
 import { adminUsersRoutes } from './contracts/admin/users';
+import { adminWikiGuidelinesRoutes } from './contracts/admin/wiki-guidelines';
 import { adminCryptoRoutes } from './contracts/admin-crypto';
 import { appRoutes } from './contracts/app';
 import { artifactRoutes } from './contracts/artifact';
@@ -122,6 +124,7 @@ import { presenceRoutes } from './contracts/presence';
 import { revisionRoutes } from './contracts/revision';
 import { searchRoutes } from './contracts/search';
 import { tokenAuthRoutes } from './contracts/token-auth';
+import { wikiGuidelinesRoutes } from './contracts/wiki-guidelines';
 import { userRoutes } from './contracts/user';
 import type { AccessTokenSchema, CreateAccessTokenResponseSchema, ListAccessTokensResponseSchema } from './schemas/access-token';
 import type { GetAppSettingsResponseSchema, UpdateAppSettingsResponseSchema } from './schemas/admin/app';
@@ -165,6 +168,7 @@ import type {
 import type { TokenAuthResponseSchema } from './schemas/auth';
 import type { AutocompleteResponseSchema } from './schemas/autocomplete';
 import type { GetBacklinksResponseSchema } from './schemas/backlink';
+import type { WikiGuidelinesResponseSchema } from './schemas/wiki-guidelines';
 import type { BookmarkResponseSchema, GetBookmarkResponseSchema, ListMyBookmarksResponseSchema, RemoveBookmarkResponseSchema } from './schemas/bookmark';
 import type { WsTokenResponseSchema } from './schemas/collab';
 import type { AddCommentResponseSchema, DeleteCommentResponseSchema, ListCommentsResponseSchema } from './schemas/comment';
@@ -187,12 +191,13 @@ import type {
   OpenNotificationResponseSchema,
 } from './schemas/notification';
 import type {
+  AuthorizeContextResponseSchema,
   AuthorizeResponseSchema,
-  ClientInfoResponseSchema,
   DeviceAuthorizeResponseSchema,
   DeviceInfoResponseSchema,
   DeviceVerifyResponseSchema,
   DiscoveryResponseSchema,
+  ProtectedResourceMetadataSchema,
   RevokeResponseSchema,
   TokenResponseSchema,
 } from './schemas/oauth-endpoints';
@@ -228,14 +233,15 @@ type ListAccessTokensResponse = z.infer<typeof ListAccessTokensResponseSchema>;
 type CreateAccessTokenResponse = z.infer<typeof CreateAccessTokenResponseSchema>;
 type OAuthSession = z.infer<typeof OAuthSessionSchema>;
 type ListOAuthSessionsResponse = z.infer<typeof ListOAuthSessionsResponseSchema>;
+type AuthorizeContextResponse = z.infer<typeof AuthorizeContextResponseSchema>;
 type AuthorizeResponse = z.infer<typeof AuthorizeResponseSchema>;
 type TokenResponse = z.infer<typeof TokenResponseSchema>;
 type RevokeResponse = z.infer<typeof RevokeResponseSchema>;
 type DiscoveryResponse = z.infer<typeof DiscoveryResponseSchema>;
+type ProtectedResourceMetadata = z.infer<typeof ProtectedResourceMetadataSchema>;
 type DeviceAuthorizeResponse = z.infer<typeof DeviceAuthorizeResponseSchema>;
 type DeviceInfoResponse = z.infer<typeof DeviceInfoResponseSchema>;
 type DeviceVerifyResponse = z.infer<typeof DeviceVerifyResponseSchema>;
-type ClientInfoResponse = z.infer<typeof ClientInfoResponseSchema>;
 type RecentlyViewedPagesResponse = z.infer<typeof RecentlyViewedPagesResponseSchema>;
 type UserPageResponse = z.infer<typeof UserPageResponseSchema>;
 type UserBookmarksResponse = z.infer<typeof UserBookmarksResponseSchema>;
@@ -246,6 +252,7 @@ type GetBookmarkResponse = z.infer<typeof GetBookmarkResponseSchema>;
 type ListMyBookmarksResponse = z.infer<typeof ListMyBookmarksResponseSchema>;
 type RemoveBookmarkResponse = z.infer<typeof RemoveBookmarkResponseSchema>;
 type GetBacklinksResponse = z.infer<typeof GetBacklinksResponseSchema>;
+type WikiGuidelinesResponse = z.infer<typeof WikiGuidelinesResponseSchema>;
 type ListCommentsResponse = z.infer<typeof ListCommentsResponseSchema>;
 type AddCommentResponse = z.infer<typeof AddCommentResponseSchema>;
 type DeleteCommentResponse = z.infer<typeof DeleteCommentResponseSchema>;
@@ -372,6 +379,16 @@ const stubAccessToken: AccessToken = {
 const stubCreateAccessToken: CreateAccessTokenResponse = { ...stubAccessToken, token: '' };
 
 // OAuth endpoint stubs (RFC-0010 Phase 3).
+const stubAuthorizeContext: AuthorizeContextResponse = {
+  context: '',
+  expiresAt: '',
+  client: { clientId: '', name: '', metadataHost: null, external: false, trusted: false },
+  redirectTarget: '',
+  resource: null,
+  account: { name: '', username: '' },
+  scopes: [],
+  scopeChoice: null,
+};
 const stubAuthorize: AuthorizeResponse = { redirectUri: '' };
 const stubToken: TokenResponse = {
   access_token: '',
@@ -391,6 +408,14 @@ const stubDiscovery: DiscoveryResponse = {
   grant_types_supported: [],
   code_challenge_methods_supported: [],
   token_endpoint_auth_methods_supported: [],
+  authorization_response_iss_parameter_supported: false,
+};
+const stubProtectedResourceMetadata: ProtectedResourceMetadata = {
+  resource: '',
+  authorization_servers: [],
+  scopes_supported: [],
+  bearer_methods_supported: [],
+  resource_name: '',
 };
 // OAuth device-grant stubs (RFC-0010 Phase 4 / RFC 8628).
 const stubDeviceAuthorize: DeviceAuthorizeResponse = {
@@ -403,8 +428,6 @@ const stubDeviceAuthorize: DeviceAuthorizeResponse = {
 };
 const stubDeviceInfo: DeviceInfoResponse = { client_id: '', scopes: [] };
 const stubDeviceVerify: DeviceVerifyResponse = { status: 'approved' };
-// OAuth client-info stub (RFC-0016 Phase 0).
-const stubClientInfo: ClientInfoResponse = { clientId: '', name: '', firstParty: false, trusted: false };
 
 const stubUserPublic = {
   _id: '',
@@ -454,6 +477,7 @@ const stubBookmarkResponse: BookmarkResponse = { bookmark: null };
 const stubGetBookmarkResponse: GetBookmarkResponse = { bookmark: null };
 const stubListMyBookmarks: ListMyBookmarksResponse = { bookmarks: [], pager: stubPager, total: 0 };
 const stubRemoveBookmark: RemoveBookmarkResponse = { ok: true };
+const stubWikiGuidelines: WikiGuidelinesResponse = { guidelines: '', source: 'default' };
 const stubBacklinks: GetBacklinksResponse = { backlinks: [], hasNext: false };
 const stubListComments: ListCommentsResponse = { comments: [] };
 const stubComment = {
@@ -768,6 +792,7 @@ const bookmarkBacklinkCommentRevisionChain = new OpenAPIHono()
   .openapi(bookmarkRoutes.addBookmarkRoute, (c) => c.json(stubBookmarkResponse, 200))
   .openapi(bookmarkRoutes.removeBookmarkRoute, (c) => c.json(stubRemoveBookmark, 200))
   .openapi(backlinkRoutes.getBacklinksRoute, (c) => c.json(stubBacklinks, 200))
+  .openapi(wikiGuidelinesRoutes.getWikiGuidelinesRoute, (c) => c.json(stubWikiGuidelines, 200))
   .openapi(commentRoutes.listCommentsRoute, (c) => c.json(stubListComments, 200))
   .openapi(commentRoutes.addCommentRoute, (c) => c.json(stubAddComment, 200))
   .openapi(commentRoutes.deleteCommentRoute, (c) => c.json(stubDeleteComment, 200))
@@ -792,6 +817,9 @@ const bookmarkBacklinkCommentRevisionChain = new OpenAPIHono()
 // notification chains.
 const pageChain = new OpenAPIHono()
   .openapi(pageRoutes.getPageRoute, (c) => c.json(stubPageWithRevision, 200))
+  .openapi(pageRoutes.getPageSectionRoute, (c) =>
+    c.json({ section: { pageId: '', path: '', revisionId: '', anchorId: '', level: 1, text: '', body: '' } }, 200),
+  )
   .openapi(pageRoutes.listPagesRoute, (c) => c.json(stubListPages, 200))
   .openapi(pageRoutes.listPageChildrenRoute, (c) => c.json(stubListPageChildren, 200))
   .openapi(pageRoutes.createPageRoute, (c) => c.json(stubPageResponse, 200))
@@ -828,6 +856,7 @@ const pageChain = new OpenAPIHono()
   // Artifact URL minting — same `/pages/{id}/<suffix>` shape family (24-hex id,
   // no collision with literal paths like `/pages/list`).
   .openapi(artifactRoutes.mintArtifactUrlRoute, (c) => c.json(stubArtifactUrl, 200))
+  .openapi(artifactRoutes.mintEmbeddedArtifactUrlRoute, (c) => c.json(stubArtifactUrl, 200))
   // pageCollab + presence — `/pages/{id}/<suffix>` routes that share
   // the revision handler's `/pages/*` jwtAuth apply. RFC-0003 wsToken
   // and RFC-0005 presence token / likers list. The path uses a 24-hex
@@ -883,8 +912,9 @@ const lateContractApp = new OpenAPIHono()
  * Batch 9 — admin sub-contracts (26 endpoints across two chains), plus
  * `admin.artifact` (2 endpoints):
  *
- * - `adminSettingsContractApp`: the 6 read+write settings sub-contracts
- *   (app / artifact / auth / security / mail / storage / search) = 13 routes.
+ * - `adminSettingsContractApp`: the read+write settings sub-contracts
+ *   (app / artifact / auth / security / wiki-guidelines / mail / storage /
+ *   search) = 14 routes.
  * - `adminUsersPluginsContractApp`: the larger users (10) + plugins (6)
  *   sub-contracts = 16 routes.
  *
@@ -902,6 +932,7 @@ const adminSettingsContractApp = new OpenAPIHono()
   .openapi(adminAuthRoutes.updateAuthSettingsRoute, (c) => c.json(stubAuthSettings, 200))
   .openapi(adminSecurityRoutes.getSecuritySettingsRoute, (c) => c.json(stubSecuritySettings, 200))
   .openapi(adminSecurityRoutes.updateSecuritySettingsRoute, (c) => c.json(stubSecuritySettings, 200))
+  .openapi(adminWikiGuidelinesRoutes.updateWikiGuidelinesRoute, (c) => c.json(stubWikiGuidelines, 200))
   .openapi(adminArtifactRoutes.getArtifactSettingsRoute, (c) => c.json(stubArtifactSettings, 200))
   .openapi(adminArtifactRoutes.updateArtifactSettingsRoute, (c) => c.json(stubArtifactSettings, 200))
   .openapi(adminMailRoutes.getMailSettingsRoute, (c) => c.json(stubMailSettings, 200))
@@ -1235,26 +1266,54 @@ const adminPageDeletionContractApp = new OpenAPIHono()
   .openapi(adminPageDeletionRoutes.getPageDeletionsByPathRoute, (c) => c.json({ records: [] }, 200))
   .openapi(adminPageDeletionRoutes.erasePageDeletionRoute, (c) => c.json({ deletedCount: 0 }, 200));
 
+/** `admin.ai-integrations` — 7 routes, on their own chain (TS2589 mitigation, see the file header). */
+const stubAiIntegrationSettings = { policy: { enabled: false, allowedHosts: [], scopeCap: 'read_write' as const }, endpoints: null };
+
+const adminAiIntegrationsContractApp = new OpenAPIHono()
+  .openapi(adminAiIntegrationsRoutes.getAiIntegrationSettingsRoute, (c) => c.json(stubAiIntegrationSettings, 200))
+  .openapi(adminAiIntegrationsRoutes.updateAiIntegrationPolicyRoute, (c) => c.json(stubAiIntegrationSettings, 200))
+  .openapi(adminAiIntegrationsRoutes.listAiIntegrationClientsRoute, (c) => c.json({ clients: [], truncated: false }, 200))
+  .openapi(adminAiIntegrationsRoutes.addAiIntegrationClientRoute, (c) => c.json({ outcome: 'added' as const, clientId: '' }, 200))
+  .openapi(adminAiIntegrationsRoutes.approveAiIntegrationClientRoute, (c) => c.json({ clientId: '', status: 'active' as const }, 200))
+  .openapi(adminAiIntegrationsRoutes.revokeAiIntegrationClientRoute, (c) => c.json({ clientId: '', status: 'revoked' as const }, 200))
+  .openapi(adminAiIntegrationsRoutes.listAiIntegrationConnectionsRoute, (c) => c.json({ connections: [], truncated: false }, 200));
+
 /**
  * OAuth 2.0 authorization-server endpoints (RFC-0010 Phase 3) plus the
- * self-service OAuth session list/revoke endpoints — 11 routes. Kept on
+ * self-service OAuth session list/revoke endpoints — 12 routes. Kept on
  * its own chain (rather than extended onto the near-full
  * `appAuthMeUserChain`) to stay well under TS's instantiation-depth
  * ceiling, per the TS2589 mitigation documented in this file's header.
  */
 const oauthContractApp = new OpenAPIHono()
+  .openapi(oauthRoutes.authorizeContextRoute, (c) => c.json(stubAuthorizeContext, 200))
   .openapi(oauthRoutes.authorizeRoute, (c) => c.json(stubAuthorize, 200))
   .openapi(oauthRoutes.authorizeDenyRoute, (c) => c.json(stubAuthorize, 200))
   .openapi(oauthRoutes.tokenRoute, (c) => c.json(stubToken, 200))
   .openapi(oauthRoutes.revokeRoute, (c) => c.json(stubRevoke, 200))
   .openapi(oauthRoutes.discoveryRoute, (c) => c.json(stubDiscovery, 200))
+  .openapi(oauthRoutes.protectedResourceMetadataRoute, (c) => c.json(stubProtectedResourceMetadata, 200))
   .openapi(oauthRoutes.deviceAuthorizeRoute, (c) => c.json(stubDeviceAuthorize, 200))
   .openapi(oauthRoutes.deviceInfoRoute, (c) => c.json(stubDeviceInfo, 200))
   .openapi(oauthRoutes.deviceVerifyRoute, (c) => c.json(stubDeviceVerify, 200))
-  .openapi(oauthRoutes.clientInfoRoute, (c) => c.json(stubClientInfo, 200))
   .openapi(oauthSessionRoutes.listOAuthSessionsRoute, (c) => c.json({ oauthSessions: [] } satisfies ListOAuthSessionsResponse, 200))
   .openapi(oauthSessionRoutes.deleteOAuthSessionRoute, (c) =>
-    c.json({ id: '', clientId: '', clientName: '', scopes: [], authorizedAt: '', lastRefreshedAt: '', expiresAt: '' } satisfies OAuthSession, 200),
+    c.json(
+      {
+        id: '',
+        clientId: '',
+        clientName: '',
+        scopes: [],
+        authorizedAt: '',
+        lastRefreshedAt: '',
+        expiresAt: '',
+        resource: null,
+        external: false,
+        clientHost: null,
+        clientStatus: null,
+      } satisfies OAuthSession,
+      200,
+    ),
   );
 
 /**
@@ -1306,6 +1365,7 @@ export type LateContractApp = typeof lateContractApp;
 export type AdminSettingsContractApp = typeof adminSettingsContractApp;
 export type AdminUsersPluginsContractApp = typeof adminUsersPluginsContractApp;
 export type AdminPageDeletionContractApp = typeof adminPageDeletionContractApp;
+export type AdminAiIntegrationsContractApp = typeof adminAiIntegrationsContractApp;
 export type PageAccessContractApp = typeof pageAccessContractApp;
 export type AccessChangePlanContractApp = typeof accessChangePlanContractApp;
 export type AccessChangeApprovalContractApp = typeof accessChangeApprovalContractApp;
@@ -1354,6 +1414,7 @@ export type CrowiApiClient = ReturnType<typeof hc<AppAuthMeUserChain>> &
   ReturnType<typeof hc<AdminSettingsContractApp>> &
   ReturnType<typeof hc<AdminUsersPluginsContractApp>> &
   ReturnType<typeof hc<AdminPageDeletionContractApp>> &
+  ReturnType<typeof hc<AdminAiIntegrationsContractApp>> &
   ReturnType<typeof hc<PageAccessContractApp>> &
   ReturnType<typeof hc<AccessChangePlanContractApp>> &
   ReturnType<typeof hc<AccessChangeApprovalContractApp>> &

@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 
 import { CliError } from './http';
-import { loginAuthCode, loginDevice, revokeToken, validateScope } from './oauth';
+import { loginAuthCode, loginDevice, refreshTokens, revokeToken, validateScope } from './oauth';
 
 // Stub the browser launcher so no real window opens during the flow tests.
 jest.mock('./browser', () => ({ openBrowser: jest.fn().mockResolvedValue(false) }));
@@ -187,5 +187,23 @@ describe('revokeToken — status-aware (feature-api-v2-path-removal)', () => {
   it('resolves false (never rejects) on a network error', async () => {
     fetchMock.mockRejectedValueOnce(new TypeError('fetch failed'));
     await expect(revokeToken('https://wiki.example.com/api/oauth/revoke', 'refresh-1')).resolves.toBe(false);
+  });
+});
+
+/** The wire schema leaves `refresh_token` optional for external clients only. */
+describe('token response without a refresh token', () => {
+  const originalFetch = global.fetch;
+  afterEach(() => {
+    global.fetch = originalFetch;
+  });
+
+  it('rejects a token response without a refresh token as malformed', async () => {
+    const body = { access_token: 'a', token_type: 'Bearer', expires_in: 3600, scope: 'pages:read' };
+    global.fetch = jest.fn().mockResolvedValue({ ok: true, status: 200, json: async () => body } as Response);
+
+    const attempt = refreshTokens('https://wiki.example.com/api/oauth/token', 'crowi_rt_x');
+
+    await expect(attempt).rejects.toThrow(CliError);
+    await expect(attempt).rejects.toThrow('token endpoint returned a malformed response');
   });
 });

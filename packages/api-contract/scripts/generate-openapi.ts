@@ -47,6 +47,9 @@ import {
   adminSearchRoutes,
   adminSecurityRoutes,
   adminStorageRoutes,
+  adminWikiGuidelinesRoutes,
+  adminAiIntegrationsRoutes,
+  wikiGuidelinesRoutes,
   accessChangeApprovalRoutes,
   accessChangePlanRoutes,
   accessChangeRestoreRoutes,
@@ -160,9 +163,10 @@ import {
   ListPluginsResponseSchema,
   MailSettingsValidationErrorSchema,
   MentionSchema,
+  AuthorizeContextRequestSchema,
+  AuthorizeContextResponseSchema,
   AuthorizeRequestSchema,
   AuthorizeResponseSchema,
-  ClientInfoResponseSchema,
   DeviceAuthorizeRequestSchema,
   DeviceAuthorizeResponseSchema,
   DeviceInfoResponseSchema,
@@ -203,6 +207,7 @@ import {
   UpdateAdminUserEmailRequestSchema,
   UpdateAppSettingsRequestSchema,
   UpdateAppSettingsResponseSchema,
+  UpdateWikiGuidelinesRequestSchema,
   UpdateMailSettingsRequestSchema,
   UpdateMailSettingsResponseSchema,
   UpdatePageRequestSchema,
@@ -213,6 +218,7 @@ import {
   UserPublicSchema,
   UserStatusErrorSchema,
   ValidationErrorSchema,
+  WikiGuidelinesResponseSchema,
   WikiLinkSchema,
 } from '../src/index.js';
 
@@ -249,6 +255,8 @@ const schemas = [
 
   // oauth (RFC-0010 Phase 3)
   ['OAuthError', OAuthErrorSchema],
+  ['AuthorizeContextRequest', AuthorizeContextRequestSchema],
+  ['AuthorizeContextResponse', AuthorizeContextResponseSchema],
   ['AuthorizeRequest', AuthorizeRequestSchema],
   ['AuthorizeResponse', AuthorizeResponseSchema],
   ['TokenRequest', TokenRequestSchema],
@@ -266,9 +274,6 @@ const schemas = [
   // OAuth session list/revoke
   ['OAuthSession', OAuthSessionSchema],
   ['ListOAuthSessionsResponse', ListOAuthSessionsResponseSchema],
-
-  // oauth client-info (RFC-0016 Phase 0)
-  ['ClientInfoResponse', ClientInfoResponseSchema],
 
   // user / shared
   ['UserPublic', UserPublicSchema],
@@ -336,6 +341,10 @@ const schemas = [
   ['UpdateAppSettingsRequest', UpdateAppSettingsRequestSchema],
   ['UpdateAppSettingsResponse', UpdateAppSettingsResponseSchema],
   ['AppSettingsValidationError', AppSettingsValidationErrorSchema],
+
+  // wiki guidelines
+  ['WikiGuidelinesResponse', WikiGuidelinesResponseSchema],
+  ['UpdateWikiGuidelinesRequest', UpdateWikiGuidelinesRequestSchema],
   ['GetMailSettingsResponse', GetMailSettingsResponseSchema],
   ['UpdateMailSettingsRequest', UpdateMailSettingsRequestSchema],
   ['UpdateMailSettingsResponse', UpdateMailSettingsResponseSchema],
@@ -435,6 +444,7 @@ const routeGroups = [
   userRoutes,
   bookmarkRoutes,
   backlinkRoutes,
+  wikiGuidelinesRoutes,
   commentRoutes,
   revisionRoutes,
   // RFC-0021 Phase 3 — the merged timeline, a page-scoped read registered
@@ -484,6 +494,8 @@ const routeGroups = [
   adminAppRoutes,
   adminAuthRoutes,
   adminSecurityRoutes,
+  adminWikiGuidelinesRoutes,
+  adminAiIntegrationsRoutes,
   adminMailRoutes,
   adminStorageRoutes,
   adminSearchRoutes,

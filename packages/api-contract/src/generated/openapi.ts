@@ -3173,6 +3173,11 @@ export interface paths {
                                 lastRefreshedAt: string;
                                 /** Format: date-time */
                                 expiresAt: string;
+                                resource: string | null;
+                                external: boolean;
+                                clientHost: string | null;
+                                /** @enum {string|null} */
+                                clientStatus: "active" | "pending" | "revoked" | "unknown" | null;
                             }[];
                         };
                     };
@@ -3281,6 +3286,11 @@ export interface paths {
                             lastRefreshedAt: string;
                             /** Format: date-time */
                             expiresAt: string;
+                            resource: string | null;
+                            external: boolean;
+                            clientHost: string | null;
+                            /** @enum {string|null} */
+                            clientStatus: "active" | "pending" | "revoked" | "unknown" | null;
                         };
                     };
                 };
@@ -3361,6 +3371,134 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/oauth/authorize/context": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Validate an authorization request and store it as a single-use consent context */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        client_id: string;
+                        redirect_uri: string;
+                        scope?: string;
+                        code_challenge: string;
+                        /** @enum {string} */
+                        code_challenge_method: "S256";
+                        state?: string;
+                        resource?: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description The verified request, as the consent screen displays it */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            context: string;
+                            expiresAt: string;
+                            client: {
+                                clientId: string;
+                                name: string;
+                                metadataHost: string | null;
+                                external: boolean;
+                                trusted: boolean;
+                            };
+                            redirectTarget: string;
+                            resource: string | null;
+                            account: {
+                                name: string;
+                                username: string;
+                            };
+                            scopes: string[];
+                            scopeChoice: {
+                                options: ("read" | "read_write")[];
+                                /** @enum {string} */
+                                preselect: "read" | "read_write";
+                            } | null;
+                        };
+                    };
+                };
+                /** @description Invalid request / scope / client, or a client awaiting approval (RFC 6749 §4.1.2.1) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string} */
+                            error: "invalid_request" | "invalid_client" | "invalid_grant" | "unauthorized_client" | "unsupported_grant_type" | "invalid_scope" | "access_denied" | "authorization_pending" | "slow_down" | "expired_token" | "invalid_target" | "temporarily_unavailable";
+                            error_description?: string;
+                        };
+                    };
+                };
+                /** @description Authorization codes can only be issued from a web session */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "FORBIDDEN";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+                /** @description The client metadata document is temporarily unavailable */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string} */
+                            error: "invalid_request" | "invalid_client" | "invalid_grant" | "unauthorized_client" | "unsupported_grant_type" | "invalid_scope" | "access_denied" | "authorization_pending" | "slow_down" | "expired_token" | "invalid_target" | "temporarily_unavailable";
+                            error_description?: string;
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/oauth/authorize": {
         parameters: {
             query?: never;
@@ -3381,13 +3519,8 @@ export interface paths {
             requestBody?: {
                 content: {
                     "application/json": {
-                        client_id: string;
-                        redirect_uri: string;
-                        scope: string;
-                        code_challenge: string;
-                        /** @enum {string} */
-                        code_challenge_method: "S256";
-                        state?: string;
+                        context: string;
+                        scope?: string;
                     };
                 };
             };
@@ -3403,7 +3536,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Invalid request / scope / client (RFC 6749 §4.1.2.1) */
+                /** @description The authorization context is no longer usable, or invalid scope / client (RFC 6749 §4.1.2.1) */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -3411,7 +3544,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             /** @enum {string} */
-                            error: "invalid_request" | "invalid_client" | "invalid_grant" | "unauthorized_client" | "unsupported_grant_type" | "invalid_scope" | "access_denied" | "authorization_pending" | "slow_down" | "expired_token";
+                            error: "invalid_request" | "invalid_client" | "invalid_grant" | "unauthorized_client" | "unsupported_grant_type" | "invalid_scope" | "access_denied" | "authorization_pending" | "slow_down" | "expired_token" | "invalid_target" | "temporarily_unavailable";
                             error_description?: string;
                         };
                     };
@@ -3475,9 +3608,7 @@ export interface paths {
             requestBody?: {
                 content: {
                     "application/json": {
-                        client_id: string;
-                        redirect_uri: string;
-                        state?: string;
+                        context: string;
                     };
                 };
             };
@@ -3493,7 +3624,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Unknown client or unregistered redirect_uri (RFC 6749 §4.1.2.1: never redirect) */
+                /** @description The authorization context is no longer usable, or the client is unknown (RFC 6749 §4.1.2.1: never redirect) */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -3501,7 +3632,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             /** @enum {string} */
-                            error: "invalid_request" | "invalid_client" | "invalid_grant" | "unauthorized_client" | "unsupported_grant_type" | "invalid_scope" | "access_denied" | "authorization_pending" | "slow_down" | "expired_token";
+                            error: "invalid_request" | "invalid_client" | "invalid_grant" | "unauthorized_client" | "unsupported_grant_type" | "invalid_scope" | "access_denied" | "authorization_pending" | "slow_down" | "expired_token" | "invalid_target" | "temporarily_unavailable";
                             error_description?: string;
                         };
                     };
@@ -3575,7 +3706,7 @@ export interface paths {
                             /** @enum {string} */
                             token_type: "Bearer";
                             expires_in: number;
-                            refresh_token: string;
+                            refresh_token?: string;
                             scope: string;
                         };
                     };
@@ -3588,7 +3719,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             /** @enum {string} */
-                            error: "invalid_request" | "invalid_client" | "invalid_grant" | "unauthorized_client" | "unsupported_grant_type" | "invalid_scope" | "access_denied" | "authorization_pending" | "slow_down" | "expired_token";
+                            error: "invalid_request" | "invalid_client" | "invalid_grant" | "unauthorized_client" | "unsupported_grant_type" | "invalid_scope" | "access_denied" | "authorization_pending" | "slow_down" | "expired_token" | "invalid_target" | "temporarily_unavailable";
                             error_description?: string;
                         };
                     };
@@ -3601,7 +3732,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             /** @enum {string} */
-                            error: "invalid_request" | "invalid_client" | "invalid_grant" | "unauthorized_client" | "unsupported_grant_type" | "invalid_scope" | "access_denied" | "authorization_pending" | "slow_down" | "expired_token";
+                            error: "invalid_request" | "invalid_client" | "invalid_grant" | "unauthorized_client" | "unsupported_grant_type" | "invalid_scope" | "access_denied" | "authorization_pending" | "slow_down" | "expired_token" | "invalid_target" | "temporarily_unavailable";
                             error_description?: string;
                         };
                     };
@@ -3716,6 +3847,65 @@ export interface paths {
                             grant_types_supported: string[];
                             code_challenge_methods_supported: string[];
                             token_endpoint_auth_methods_supported: string[];
+                            authorization_response_iss_parameter_supported?: boolean;
+                            client_id_metadata_document_supported?: boolean;
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/.well-known/oauth-protected-resource": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** OAuth 2.0 protected resource metadata of the MCP endpoint (RFC 9728) */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Protected resource metadata */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            resource: string;
+                            authorization_servers: string[];
+                            scopes_supported: string[];
+                            bearer_methods_supported: string[];
+                            resource_name: string;
+                        };
+                    };
+                };
+                /** @description OAuth is not available for MCP in this deployment (no usable CLIENT_URL) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "NOT_FOUND";
+                                message: string;
+                            };
                         };
                     };
                 };
@@ -3751,6 +3941,7 @@ export interface paths {
                     "application/json": {
                         client_id: string;
                         scope: string;
+                        resource?: string;
                     };
                 };
             };
@@ -3779,7 +3970,7 @@ export interface paths {
                     content: {
                         "application/json": {
                             /** @enum {string} */
-                            error: "invalid_request" | "invalid_client" | "invalid_grant" | "unauthorized_client" | "unsupported_grant_type" | "invalid_scope" | "access_denied" | "authorization_pending" | "slow_down" | "expired_token";
+                            error: "invalid_request" | "invalid_client" | "invalid_grant" | "unauthorized_client" | "unsupported_grant_type" | "invalid_scope" | "access_denied" | "authorization_pending" | "slow_down" | "expired_token" | "invalid_target" | "temporarily_unavailable";
                             error_description?: string;
                         };
                     };
@@ -3951,64 +4142,6 @@ export interface paths {
                 };
             };
         };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/oauth/client-info": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /** Look up non-secret metadata for a registered OAuth client (authorize/consent screen) */
-        get: {
-            parameters: {
-                query: {
-                    client_id: string;
-                };
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: never;
-            responses: {
-                /** @description Client metadata */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            clientId: string;
-                            name: string;
-                            firstParty: boolean;
-                            trusted: boolean;
-                        };
-                    };
-                };
-                /** @description No client registered with this client_id */
-                404: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            error: {
-                                /** @enum {string} */
-                                code: "NOT_FOUND";
-                                message: string;
-                            };
-                        };
-                    };
-                };
-            };
-        };
-        put?: never;
-        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -5865,6 +5998,97 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/wiki-guidelines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get the wiki's page-organization guidelines */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The effective guidelines (the built-in default when the administrators have not set one) */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            guidelines: string;
+                            /** @enum {string} */
+                            source: "default" | "custom";
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description The token lacks the `pages:read` scope */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/comments": {
         parameters: {
             query?: never;
@@ -7195,7 +7419,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Stale revision_id (someone else updated the page) */
+                /** @description PAGE_REVISION_ERROR (stale revision_id: someone else updated the page) / PAGE_LIVE_EDIT_CONFLICT (the change overlaps unsaved edits of someone editing the page; nothing was changed) */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -7205,6 +7429,12 @@ export interface paths {
                             error: {
                                 /** @enum {string} */
                                 code: "PAGE_REVISION_ERROR";
+                                message: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "PAGE_LIVE_EDIT_CONFLICT";
                                 message: string;
                             };
                         };
@@ -7264,6 +7494,21 @@ export interface paths {
                                 code: "INTERNAL_ERROR";
                                 /** @enum {string} */
                                 message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+                /** @description PAGE_LIVE_WRITE_NOT_SAVED: applied to the document being edited, but no revision was saved. Send the same request again. */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "PAGE_LIVE_WRITE_NOT_SAVED";
+                                message: string;
                             };
                         };
                     };
@@ -7953,6 +8198,175 @@ export interface paths {
                 };
             };
         };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/pages/section": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get one section (a toc heading and everything under it) of a markdown page by anchorId */
+        get: {
+            parameters: {
+                query: {
+                    path?: string;
+                    page_id?: string;
+                    revision_id?: string;
+                    anchor: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description The markdown of the section the anchorId names, with its heading line */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            section: {
+                                pageId: string;
+                                path: string;
+                                revisionId: string;
+                                anchorId: string;
+                                level: number;
+                                text: string;
+                                body: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Invalid request (e.g. anchor missing or empty) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description PAGE_NOT_GRANTED (same answer as GET /pages: a live, published Page the caller may not read) or INSUFFICIENT_SCOPE (the token lacks pages:read) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "PAGE_NOT_GRANTED";
+                                /** @enum {string} */
+                                message: "Page is not granted for the user";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description PAGE_NOT_FOUND (same cases as GET /pages) or PAGE_SECTION_NOT_FOUND (the anchorId is not in the revision toc) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "PAGE_NOT_FOUND";
+                                /** @enum {string} */
+                                message: "Page not found";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "PAGE_SECTION_NOT_FOUND";
+                                /** @enum {string} */
+                                message: "Section not found";
+                            };
+                        };
+                    };
+                };
+                /** @description The selected revision is an artifact (HTML) page; sections are markdown only */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "PAGE_CONTENT_TYPE_UNSUPPORTED";
+                                /** @enum {string} */
+                                message: "Sections are not available for artifact (HTML) pages";
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -26231,6 +26645,171 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/pages/{id}/embedded-artifact-url": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Mint a signed delivery URL for an HTML artifact embedded in a Page */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description Page id (24-char hex ObjectId) */
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        attachmentId: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Signed artifact URL minted */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            url: string;
+                            expiresAt: string;
+                        };
+                    };
+                };
+                /** @description Invalid page id or invalid request body */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INVALID_PAGE_ID";
+                                message: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description The access token does not grant attachments:read */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Page not found or not granted (`PAGE_NOT_FOUND`), or not an embeddable artifact of this page (`ATTACHMENT_NOT_FOUND`) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "PAGE_NOT_FOUND";
+                                /** @enum {string} */
+                                message: "Page not found";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_MISSING" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "INVALID_ATTACHMENT_ID" | "ATTACHMENT_NOT_FOUND" | "FORBIDDEN_FOR_DELETE" | "UPLOAD_FAILED" | "REMOVE_FAILED";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description HTML artifact delivery is not configured on this server */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "ARTIFACT_URL_UNAVAILABLE";
+                                /** @enum {string} */
+                                reason: "NOT_AN_ARTIFACT" | "ARTIFACT_DELIVERY_NOT_CONFIGURED";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/pages/{id}/yjs-token": {
         parameters: {
             query?: never;
@@ -27299,6 +27878,8 @@ export interface paths {
                     "multipart/form-data": {
                         /** Format: binary */
                         file?: string;
+                        /** @description `true` uploads an HTML file as an artifact that can be embedded in a page */
+                        artifact?: string;
                     };
                 };
             };
@@ -27338,10 +27919,11 @@ export interface paths {
                                 inUse: boolean;
                             };
                             url: string;
+                            markdown?: string;
                         };
                     };
                 };
-                /** @description Missing file / invalid page id */
+                /** @description Missing file / invalid page id / `artifact` declared for a file that is not HTML (`ARTIFACT_MIME_INVALID`) */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -27351,6 +27933,12 @@ export interface paths {
                             error: {
                                 /** @enum {string} */
                                 code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_MISSING" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "INVALID_ATTACHMENT_ID" | "ATTACHMENT_NOT_FOUND" | "FORBIDDEN_FOR_DELETE" | "UPLOAD_FAILED" | "REMOVE_FAILED";
+                                message: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "ARTIFACT_MIME_INVALID";
                                 message: string;
                             };
                         };
@@ -27414,6 +28002,27 @@ export interface paths {
                                 /** @enum {string} */
                                 code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_MISSING" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "INVALID_ATTACHMENT_ID" | "ATTACHMENT_NOT_FOUND" | "FORBIDDEN_FOR_DELETE" | "UPLOAD_FAILED" | "REMOVE_FAILED";
                                 message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description The artifact upload was refused: ingest rule violation, HTML artifact delivery not configured, or over the artifact size limit */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "ARTIFACT_WRITE_REJECTED";
+                                /** @enum {string} */
+                                reason: "BODY_TOO_LARGE" | "DOM_LIMIT_EXCEEDED" | "HTML_PARSE_ERROR" | "DOCTYPE_INVALID" | "DOCUMENT_STRUCTURE_INVALID" | "ELEMENT_FORBIDDEN" | "INLINE_CODE_CONTENT_INVALID" | "ATTRIBUTE_FORBIDDEN" | "META_FORBIDDEN" | "EXTERNAL_REFERENCE" | "FONT_REFERENCE_FORBIDDEN" | "SCRIPT_TYPE_FORBIDDEN" | "MODULE_SPECIFIER_FORBIDDEN" | "CSS_PARSE_ERROR" | "CSS_AT_RULE_FORBIDDEN" | "CSS_FUNCTION_FORBIDDEN" | "CSS_STRING_ARGUMENT_FORBIDDEN" | "URL_FORBIDDEN" | "CSS_VALUE_NODE_LIMIT_EXCEEDED" | "CSS_VALUE_DEPTH_EXCEEDED" | "CSS_SOURCE_TOO_LARGE" | "NORMALIZER_MARKER_INVALID" | "NORMALIZATION_NOT_IDEMPOTENT" | "CONTENT_TYPE_INVALID" | "CONTENT_TYPE_CONFLICT" | "ARTIFACT_DELIVERY_NOT_CONFIGURED";
+                                ruleId: string;
+                                /** @enum {string} */
+                                diagnosticCode?: "PAGE_LINK_QUERY" | "PAGE_LINK_PERCENT_ENCODING" | "PAGE_LINK_RESERVED_ROUTE" | "PAGE_LINK_INVALID" | "PAGE_LINK_CONTEXT_FORBIDDEN" | "RESOURCE_REFERENCE_FORBIDDEN";
+                                message: string;
+                                target?: string;
                             };
                         };
                     };
@@ -27946,6 +28555,8 @@ export interface paths {
                         mime_type?: string;
                         /** @description The exact byte size of the file you will PUT. */
                         size_bytes: number;
+                        /** @description Upload an HTML file as an artifact: it is checked and normalized on upload so it can be embedded in a page as a sandboxed frame. */
+                        artifact?: boolean;
                     };
                 };
             };
@@ -27969,7 +28580,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Invalid page id (`INVALID_PAGE_ID`) or invalid request body (`VALIDATION_ERROR`) */
+                /** @description Invalid page id (`INVALID_PAGE_ID`), invalid request body (`VALIDATION_ERROR`), or `artifact` declared for a file that is not HTML (`ARTIFACT_MIME_INVALID`) */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -27978,7 +28589,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET";
+                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET" | "ARTIFACT_MIME_INVALID";
                                 message: string;
                             };
                         } | {
@@ -28040,7 +28651,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET";
+                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET" | "ARTIFACT_MIME_INVALID";
                                 message: string;
                             };
                         };
@@ -28055,7 +28666,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET";
+                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET" | "ARTIFACT_MIME_INVALID";
                                 message: string;
                             };
                         };
@@ -28070,8 +28681,29 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET";
+                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET" | "ARTIFACT_MIME_INVALID";
                                 message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description The artifact upload was refused: ingest rule violation, HTML artifact delivery not configured, or over the artifact size limit */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "ARTIFACT_WRITE_REJECTED";
+                                /** @enum {string} */
+                                reason: "BODY_TOO_LARGE" | "DOM_LIMIT_EXCEEDED" | "HTML_PARSE_ERROR" | "DOCTYPE_INVALID" | "DOCUMENT_STRUCTURE_INVALID" | "ELEMENT_FORBIDDEN" | "INLINE_CODE_CONTENT_INVALID" | "ATTRIBUTE_FORBIDDEN" | "META_FORBIDDEN" | "EXTERNAL_REFERENCE" | "FONT_REFERENCE_FORBIDDEN" | "SCRIPT_TYPE_FORBIDDEN" | "MODULE_SPECIFIER_FORBIDDEN" | "CSS_PARSE_ERROR" | "CSS_AT_RULE_FORBIDDEN" | "CSS_FUNCTION_FORBIDDEN" | "CSS_STRING_ARGUMENT_FORBIDDEN" | "URL_FORBIDDEN" | "CSS_VALUE_NODE_LIMIT_EXCEEDED" | "CSS_VALUE_DEPTH_EXCEEDED" | "CSS_SOURCE_TOO_LARGE" | "NORMALIZER_MARKER_INVALID" | "NORMALIZATION_NOT_IDEMPOTENT" | "CONTENT_TYPE_INVALID" | "CONTENT_TYPE_CONFLICT" | "ARTIFACT_DELIVERY_NOT_CONFIGURED";
+                                ruleId: string;
+                                /** @enum {string} */
+                                diagnosticCode?: "PAGE_LINK_QUERY" | "PAGE_LINK_PERCENT_ENCODING" | "PAGE_LINK_RESERVED_ROUTE" | "PAGE_LINK_INVALID" | "PAGE_LINK_CONTEXT_FORBIDDEN" | "RESOURCE_REFERENCE_FORBIDDEN";
+                                message: string;
+                                target?: string;
                             };
                         };
                     };
@@ -28101,7 +28733,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET";
+                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET" | "ARTIFACT_MIME_INVALID";
                                 message: string;
                             };
                         };
@@ -28172,7 +28804,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET";
+                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET" | "ARTIFACT_MIME_INVALID";
                                 message: string;
                             };
                         } | {
@@ -28199,7 +28831,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET";
+                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET" | "ARTIFACT_MIME_INVALID";
                                 message: string;
                             };
                         };
@@ -28214,7 +28846,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET";
+                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET" | "ARTIFACT_MIME_INVALID";
                                 message: string;
                             };
                         };
@@ -28229,7 +28861,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET";
+                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET" | "ARTIFACT_MIME_INVALID";
                                 message: string;
                             };
                         };
@@ -28244,7 +28876,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET";
+                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET" | "ARTIFACT_MIME_INVALID";
                                 message: string;
                             };
                         };
@@ -28259,7 +28891,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET";
+                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET" | "ARTIFACT_MIME_INVALID";
                                 message: string;
                             };
                         };
@@ -28274,8 +28906,29 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET";
+                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET" | "ARTIFACT_MIME_INVALID";
                                 message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description The artifact upload was refused: ingest rule violation, HTML artifact delivery not configured, or over the artifact size limit */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "ARTIFACT_WRITE_REJECTED";
+                                /** @enum {string} */
+                                reason: "BODY_TOO_LARGE" | "DOM_LIMIT_EXCEEDED" | "HTML_PARSE_ERROR" | "DOCTYPE_INVALID" | "DOCUMENT_STRUCTURE_INVALID" | "ELEMENT_FORBIDDEN" | "INLINE_CODE_CONTENT_INVALID" | "ATTRIBUTE_FORBIDDEN" | "META_FORBIDDEN" | "EXTERNAL_REFERENCE" | "FONT_REFERENCE_FORBIDDEN" | "SCRIPT_TYPE_FORBIDDEN" | "MODULE_SPECIFIER_FORBIDDEN" | "CSS_PARSE_ERROR" | "CSS_AT_RULE_FORBIDDEN" | "CSS_FUNCTION_FORBIDDEN" | "CSS_STRING_ARGUMENT_FORBIDDEN" | "URL_FORBIDDEN" | "CSS_VALUE_NODE_LIMIT_EXCEEDED" | "CSS_VALUE_DEPTH_EXCEEDED" | "CSS_SOURCE_TOO_LARGE" | "NORMALIZER_MARKER_INVALID" | "NORMALIZATION_NOT_IDEMPOTENT" | "CONTENT_TYPE_INVALID" | "CONTENT_TYPE_CONFLICT" | "ARTIFACT_DELIVERY_NOT_CONFIGURED";
+                                ruleId: string;
+                                /** @enum {string} */
+                                diagnosticCode?: "PAGE_LINK_QUERY" | "PAGE_LINK_PERCENT_ENCODING" | "PAGE_LINK_RESERVED_ROUTE" | "PAGE_LINK_INVALID" | "PAGE_LINK_CONTEXT_FORBIDDEN" | "RESOURCE_REFERENCE_FORBIDDEN";
+                                message: string;
+                                target?: string;
                             };
                         };
                     };
@@ -28305,7 +28958,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET";
+                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET" | "ARTIFACT_MIME_INVALID";
                                 message: string;
                             };
                         };
@@ -29648,6 +30301,1031 @@ export interface paths {
                 };
             };
         };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/wiki-guidelines": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Save the wiki page-organization guidelines
+         * @description An empty, whitespace-only or default-identical text is stored as an empty string, which resets the guidelines to the built-in default.
+         */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        guidelines: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description The effective guidelines after saving */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            guidelines: string;
+                            /** @enum {string} */
+                            source: "default" | "custom";
+                        };
+                    };
+                };
+                /** @description Validation error (text longer than the limit) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Admin permission required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "ADMIN_REQUIRED";
+                                /** @enum {string} */
+                                message: "Admin permission required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/ai-integrations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get the external client policy and the public endpoints */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Current policy and endpoints */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            policy: {
+                                enabled: boolean;
+                                allowedHosts: string[];
+                                /** @enum {string} */
+                                scopeCap: "read" | "read_write";
+                            };
+                            endpoints: {
+                                issuer: string;
+                                mcpUrl: string;
+                                protectedResourceMetadataUrl: string;
+                            } | null;
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Admin permission required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "ADMIN_REQUIRED";
+                                /** @enum {string} */
+                                message: "Admin permission required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        /** Replace the external client policy */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        enabled: boolean;
+                        allowedHosts: string[];
+                        /** @enum {string} */
+                        scopeCap: "read" | "read_write";
+                    };
+                };
+            };
+            responses: {
+                /** @description Saved policy and endpoints */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            policy: {
+                                enabled: boolean;
+                                allowedHosts: string[];
+                                /** @enum {string} */
+                                scopeCap: "read" | "read_write";
+                            };
+                            endpoints: {
+                                issuer: string;
+                                mcpUrl: string;
+                                protectedResourceMetadataUrl: string;
+                            } | null;
+                        };
+                    };
+                };
+                /** @description Invalid request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Admin permission required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "ADMIN_REQUIRED";
+                                /** @enum {string} */
+                                message: "Admin permission required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/ai-integrations/clients": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List OAuth clients */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Client inventory */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            clients: {
+                                clientId: string;
+                                /** @enum {string} */
+                                source: "seeded" | "cimd";
+                                /** @enum {string} */
+                                status: "pending" | "active" | "revoked";
+                                displayName: string | null;
+                                metadataHost: string | null;
+                                currentMetadataName: string | null;
+                                redirectUris: string[];
+                                publishedRedirectUris: string[] | null;
+                                /** Format: date-time */
+                                metadataFetchedAt: string | null;
+                                allowedScopes: string[];
+                                requestedBy: {
+                                    id: string;
+                                    name: string | null;
+                                    username: string | null;
+                                } | null;
+                                addedBy: {
+                                    id: string;
+                                    name: string | null;
+                                    username: string | null;
+                                } | null;
+                                approvedBy: {
+                                    id: string;
+                                    name: string | null;
+                                    username: string | null;
+                                } | null;
+                                revokedBy: {
+                                    id: string;
+                                    name: string | null;
+                                    username: string | null;
+                                } | null;
+                                /** Format: date-time */
+                                approvedAt: string | null;
+                                /** Format: date-time */
+                                revokedAt: string | null;
+                                /** Format: date-time */
+                                lastAuthorizedAt: string | null;
+                                /** Format: date-time */
+                                lastUsedAt: string | null;
+                                /** Format: date-time */
+                                createdAt: string;
+                                connectionCount: number;
+                                connectedUserCount: number;
+                            }[];
+                            truncated: boolean;
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Admin permission required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "ADMIN_REQUIRED";
+                                /** @enum {string} */
+                                message: "Admin permission required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        /** Add an external client by its metadata document URL and approve it */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        clientId: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Client added or already known */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string} */
+                            outcome: "added" | "approved" | "updated";
+                            clientId: string;
+                        };
+                    };
+                };
+                /** @description Invalid request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Admin permission required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "ADMIN_REQUIRED";
+                                /** @enum {string} */
+                                message: "Admin permission required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Refused for the reason in `error.reason` */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "CONFLICT";
+                                message: string;
+                                /** @enum {string} */
+                                reason: "seeded" | "revoked" | "disabled" | "host-not-allowed" | "invalid-document" | "unusable-record" | "metadata-changed" | "wrong-state";
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+                /** @description The metadata document cannot be fetched right now */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "SERVICE_UNAVAILABLE";
+                                feature: string;
+                                message: string;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/ai-integrations/clients/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Approve a pending external client */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        clientId: string;
+                        publishedRedirectUris: string[];
+                        metadataName: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Approved */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            clientId: string;
+                            /** @enum {string} */
+                            status: "active" | "revoked";
+                        };
+                    };
+                };
+                /** @description Invalid request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Admin permission required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "ADMIN_REQUIRED";
+                                /** @enum {string} */
+                                message: "Admin permission required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description No such external client */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "NOT_FOUND";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Refused for the reason in `error.reason` */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "CONFLICT";
+                                message: string;
+                                /** @enum {string} */
+                                reason: "seeded" | "revoked" | "disabled" | "host-not-allowed" | "invalid-document" | "unusable-record" | "metadata-changed" | "wrong-state";
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/ai-integrations/clients/revoke": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Revoke an external client */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        clientId: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Revoked */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            clientId: string;
+                            /** @enum {string} */
+                            status: "active" | "revoked";
+                        };
+                    };
+                };
+                /** @description Invalid request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Admin permission required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "ADMIN_REQUIRED";
+                                /** @enum {string} */
+                                message: "Admin permission required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description No such external client */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "NOT_FOUND";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Refused for the reason in `error.reason` */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "CONFLICT";
+                                message: string;
+                                /** @enum {string} */
+                                reason: "seeded" | "revoked" | "disabled" | "host-not-allowed" | "invalid-document" | "unusable-record" | "metadata-changed" | "wrong-state";
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/admin/ai-integrations/connections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the connections of a client */
+        get: {
+            parameters: {
+                query: {
+                    clientId: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Connections derived from live refresh tokens */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            connections: {
+                                user: {
+                                    id: string;
+                                    name: string | null;
+                                    username: string | null;
+                                };
+                                resource: string | null;
+                                scopes: string[];
+                                /** Format: date-time */
+                                authorizedAt: string;
+                                /** Format: date-time */
+                                lastRefreshedAt: string;
+                                /** Format: date-time */
+                                expiresAt: string;
+                            }[];
+                            truncated: boolean;
+                        };
+                    };
+                };
+                /** @description Invalid request */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Admin permission required */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "ADMIN_REQUIRED";
+                                /** @enum {string} */
+                                message: "Admin permission required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
         post?: never;
         delete?: never;
         options?: never;
@@ -38004,7 +39682,7 @@ export interface components {
             };
         };
         /** @enum {string} */
-        ErrorCode: "AUTHENTICATION_REQUIRED" | "ADMIN_REQUIRED" | "THIRD_PARTY_AUTH_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "USER_NOT_ACTIVE" | "EMAIL_NOT_CONFIRMED" | "INTERNAL_ERROR" | "VALIDATION_ERROR" | "INVALID_REQUEST" | "NOT_FOUND" | "CONFLICT" | "SERVICE_UNAVAILABLE" | "APPLICATION_NOT_INSTALLED" | "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "PAGE_NOT_GRANTED" | "PAGE_REVISION_ERROR" | "PAGE_TWIN_EXISTS" | "INVALID_GRANT" | "IDEMPOTENCY_KEY_REQUIRED" | "IDEMPOTENCY_KEY_CONFLICT" | "PAGE_TRANSITION_IN_PROGRESS" | "PAGE_TRANSITION_INCOMPLETE" | "COMMENT_NOT_FOUND" | "NOTIFICATION_NOT_FOUND" | "USER_NOT_FOUND" | "USER_EXISTS" | "USERNAME_TAKEN" | "EMAIL_TAKEN" | "EMAIL_NOT_ALLOWED" | "INVALID_ACTIVATION_TOKEN" | "INVALID_INVITE_TOKEN" | "INVITE_ALREADY_ACCEPTED" | "INVALID_RESET_TOKEN" | "INVALID_EMAIL_CHANGE_TOKEN" | "INVALID_CREDENTIALS" | "REFRESH_TOKEN_REQUIRED" | "REGISTRATION_CLOSED" | "FEDERATED_HANDOFF_INVALID" | "FEDERATED_HANDOFF_CONSUMED" | "FEDERATED_IDENTITY_IN_USE" | "FEDERATED_LINK_AUTH_STATE_CHANGED" | "FEDERATED_LINK_NOT_LINKED" | "LINK_COMPLETION_CONSUMED" | "ENCRYPTION_NOT_CONFIGURED" | "MAIL_FROM_NOT_CONFIGURED" | "MAIL_TEST_FAILED" | "PLUGIN_NOT_FOUND" | "PLUGIN_CONFIG_VALIDATION_FAILED" | "LINKED_IDENTITIES_EXIST" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "POLICY_MODEL_REQUIRED" | "POINTER_OPERATION_BUSY" | "PREVIEW_STALE" | "POLICY_CHOICE_REQUIRED" | "HIERARCHY_CONFIRMATION_REQUIRED" | "POLICY_IN_USE" | "OPERATION_IDENTITY_CONFLICT" | "CREATION_SCOPE_CHANGED" | "CREATION_CANCELLED" | "CREATION_NOT_CANCELLABLE" | "PATH_CONFLICT" | "HOME_PATH_OCCUPIED" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "TOP_PAGE_GRANT_PUBLIC_ONLY" | "AUTHORIZATION_FROZEN" | "ARTIFACT_SETTINGS_REJECTED" | "ARTIFACT_WRITE_REJECTED" | "ARTIFACT_URL_UNAVAILABLE";
+        ErrorCode: "AUTHENTICATION_REQUIRED" | "ADMIN_REQUIRED" | "THIRD_PARTY_AUTH_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "USER_NOT_ACTIVE" | "EMAIL_NOT_CONFIRMED" | "INTERNAL_ERROR" | "VALIDATION_ERROR" | "INVALID_REQUEST" | "NOT_FOUND" | "CONFLICT" | "SERVICE_UNAVAILABLE" | "APPLICATION_NOT_INSTALLED" | "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "PAGE_NOT_GRANTED" | "PAGE_SECTION_NOT_FOUND" | "PAGE_CONTENT_TYPE_UNSUPPORTED" | "PAGE_REVISION_ERROR" | "PAGE_TWIN_EXISTS" | "INVALID_GRANT" | "IDEMPOTENCY_KEY_REQUIRED" | "IDEMPOTENCY_KEY_CONFLICT" | "PAGE_TRANSITION_IN_PROGRESS" | "PAGE_TRANSITION_INCOMPLETE" | "COMMENT_NOT_FOUND" | "NOTIFICATION_NOT_FOUND" | "USER_NOT_FOUND" | "USER_EXISTS" | "USERNAME_TAKEN" | "EMAIL_TAKEN" | "EMAIL_NOT_ALLOWED" | "INVALID_ACTIVATION_TOKEN" | "INVALID_INVITE_TOKEN" | "INVITE_ALREADY_ACCEPTED" | "INVALID_RESET_TOKEN" | "INVALID_EMAIL_CHANGE_TOKEN" | "INVALID_CREDENTIALS" | "REFRESH_TOKEN_REQUIRED" | "REGISTRATION_CLOSED" | "FEDERATED_HANDOFF_INVALID" | "FEDERATED_HANDOFF_CONSUMED" | "FEDERATED_IDENTITY_IN_USE" | "FEDERATED_LINK_AUTH_STATE_CHANGED" | "FEDERATED_LINK_NOT_LINKED" | "LINK_COMPLETION_CONSUMED" | "ENCRYPTION_NOT_CONFIGURED" | "MAIL_FROM_NOT_CONFIGURED" | "MAIL_TEST_FAILED" | "PLUGIN_NOT_FOUND" | "PLUGIN_CONFIG_VALIDATION_FAILED" | "LINKED_IDENTITIES_EXIST" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "POLICY_MODEL_REQUIRED" | "POINTER_OPERATION_BUSY" | "PREVIEW_STALE" | "POLICY_CHOICE_REQUIRED" | "HIERARCHY_CONFIRMATION_REQUIRED" | "POLICY_IN_USE" | "OPERATION_IDENTITY_CONFLICT" | "CREATION_SCOPE_CHANGED" | "CREATION_CANCELLED" | "CREATION_NOT_CANCELLABLE" | "PATH_CONFLICT" | "HOME_PATH_OCCUPIED" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "TOP_PAGE_GRANT_PUBLIC_ONLY" | "AUTHORIZATION_FROZEN" | "ARTIFACT_SETTINGS_REJECTED" | "ARTIFACT_WRITE_REJECTED" | "ARTIFACT_URL_UNAVAILABLE";
         ApplicationNotInstalledError: {
             error: {
                 /** @enum {string} */
@@ -38102,17 +39780,45 @@ export interface components {
         };
         OAuthError: {
             /** @enum {string} */
-            error: "invalid_request" | "invalid_client" | "invalid_grant" | "unauthorized_client" | "unsupported_grant_type" | "invalid_scope" | "access_denied" | "authorization_pending" | "slow_down" | "expired_token";
+            error: "invalid_request" | "invalid_client" | "invalid_grant" | "unauthorized_client" | "unsupported_grant_type" | "invalid_scope" | "access_denied" | "authorization_pending" | "slow_down" | "expired_token" | "invalid_target" | "temporarily_unavailable";
             error_description?: string;
         };
-        AuthorizeRequest: {
+        AuthorizeContextRequest: {
             client_id: string;
             redirect_uri: string;
-            scope: string;
+            scope?: string;
             code_challenge: string;
             /** @enum {string} */
             code_challenge_method: "S256";
             state?: string;
+            resource?: string;
+        };
+        AuthorizeContextResponse: {
+            context: string;
+            expiresAt: string;
+            client: {
+                clientId: string;
+                name: string;
+                metadataHost: string | null;
+                external: boolean;
+                trusted: boolean;
+            };
+            redirectTarget: string;
+            resource: string | null;
+            account: {
+                name: string;
+                username: string;
+            };
+            scopes: string[];
+            scopeChoice: {
+                options: ("read" | "read_write")[];
+                /** @enum {string} */
+                preselect: "read" | "read_write";
+            } | null;
+        };
+        AuthorizeRequest: {
+            context: string;
+            scope?: string;
         };
         AuthorizeResponse: {
             redirectUri: string;
@@ -38141,7 +39847,7 @@ export interface components {
             /** @enum {string} */
             token_type: "Bearer";
             expires_in: number;
-            refresh_token: string;
+            refresh_token?: string;
             scope: string;
         };
         RevokeRequest: {
@@ -38159,10 +39865,13 @@ export interface components {
             grant_types_supported: string[];
             code_challenge_methods_supported: string[];
             token_endpoint_auth_methods_supported: string[];
+            authorization_response_iss_parameter_supported?: boolean;
+            client_id_metadata_document_supported?: boolean;
         };
         DeviceAuthorizeRequest: {
             client_id: string;
             scope: string;
+            resource?: string;
         };
         DeviceAuthorizeResponse: {
             device_code: string;
@@ -38196,6 +39905,11 @@ export interface components {
             lastRefreshedAt: string;
             /** Format: date-time */
             expiresAt: string;
+            resource: string | null;
+            external: boolean;
+            clientHost: string | null;
+            /** @enum {string|null} */
+            clientStatus: "active" | "pending" | "revoked" | "unknown" | null;
         };
         ListOAuthSessionsResponse: {
             oauthSessions: {
@@ -38209,13 +39923,12 @@ export interface components {
                 lastRefreshedAt: string;
                 /** Format: date-time */
                 expiresAt: string;
+                resource: string | null;
+                external: boolean;
+                clientHost: string | null;
+                /** @enum {string|null} */
+                clientStatus: "active" | "pending" | "revoked" | "unknown" | null;
             }[];
-        };
-        ClientInfoResponse: {
-            clientId: string;
-            name: string;
-            firstParty: boolean;
-            trusted: boolean;
         };
         UserPublic: {
             _id: string;
@@ -39754,6 +41467,14 @@ export interface components {
                 }[];
                 name?: string;
             };
+        };
+        WikiGuidelinesResponse: {
+            guidelines: string;
+            /** @enum {string} */
+            source: "default" | "custom";
+        };
+        UpdateWikiGuidelinesRequest: {
+            guidelines: string;
         };
         GetMailSettingsResponse: {
             from: string;

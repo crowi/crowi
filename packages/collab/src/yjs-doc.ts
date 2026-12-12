@@ -11,3 +11,9 @@
  * replaces it.
  */
 export const CONTENT_FIELD = 'content' as const;
+
+/**
+ * The line endings a document holds. Whatever is compared with a live document's text (the revision body it was seeded
+ * from, a body about to be merged into it) goes through this, or every CRLF line reads as changed.
+ */
+export const normalizeBodyNewlines = (text: string): string => text.replace(/\r\n?/g, '\n');

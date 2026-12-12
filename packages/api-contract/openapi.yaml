@@ -53,6 +53,8 @@ components:
         - INVALID_PAGE_ID
         - PAGE_NOT_FOUND
         - PAGE_NOT_GRANTED
+        - PAGE_SECTION_NOT_FOUND
+        - PAGE_CONTENT_TYPE_UNSUPPORTED
         - PAGE_REVISION_ERROR
         - PAGE_TWIN_EXISTS
         - INVALID_GRANT
@@ -373,11 +375,13 @@ components:
             - authorization_pending
             - slow_down
             - expired_token
+            - invalid_target
+            - temporarily_unavailable
         error_description:
           type: string
       required:
         - error
-    AuthorizeRequest:
+    AuthorizeContextRequest:
       type: object
       properties:
         client_id:
@@ -388,7 +392,6 @@ components:
           minLength: 1
         scope:
           type: string
-          minLength: 1
         code_challenge:
           type: string
           minLength: 1
@@ -398,12 +401,100 @@ components:
             - S256
         state:
           type: string
+        resource:
+          type: string
       required:
         - client_id
         - redirect_uri
-        - scope
         - code_challenge
         - code_challenge_method
+    AuthorizeContextResponse:
+      type: object
+      properties:
+        context:
+          type: string
+        expiresAt:
+          type: string
+        client:
+          type: object
+          properties:
+            clientId:
+              type: string
+            name:
+              type: string
+            metadataHost:
+              type:
+                - string
+                - 'null'
+            external:
+              type: boolean
+            trusted:
+              type: boolean
+          required:
+            - clientId
+            - name
+            - metadataHost
+            - external
+            - trusted
+        redirectTarget:
+          type: string
+        resource:
+          type:
+            - string
+            - 'null'
+        account:
+          type: object
+          properties:
+            name:
+              type: string
+            username:
+              type: string
+          required:
+            - name
+            - username
+        scopes:
+          type: array
+          items:
+            type: string
+        scopeChoice:
+          type:
+            - object
+            - 'null'
+          properties:
+            options:
+              type: array
+              items:
+                type: string
+                enum:
+                  - read
+                  - read_write
+            preselect:
+              type: string
+              enum:
+                - read
+                - read_write
+          required:
+            - options
+            - preselect
+      required:
+        - context
+        - expiresAt
+        - client
+        - redirectTarget
+        - resource
+        - account
+        - scopes
+        - scopeChoice
+    AuthorizeRequest:
+      type: object
+      properties:
+        context:
+          type: string
+          minLength: 1
+        scope:
+          type: string
+      required:
+        - context
     AuthorizeResponse:
       type: object
       properties:
@@ -490,7 +581,6 @@ components:
         - access_token
         - token_type
         - expires_in
-        - refresh_token
         - scope
     RevokeRequest:
       type: object
@@ -535,6 +625,10 @@ components:
           type: array
           items:
             type: string
+        authorization_response_iss_parameter_supported:
+          type: boolean
+        client_id_metadata_document_supported:
+          type: boolean
       required:
         - issuer
         - authorization_endpoint
@@ -554,6 +648,8 @@ components:
         scope:
           type: string
           minLength: 1
+        resource:
+          type: string
       required:
         - client_id
         - scope
@@ -637,6 +733,26 @@ components:
         expiresAt:
           type: string
           format: date-time
+        resource:
+          type:
+            - string
+            - 'null'
+        external:
+          type: boolean
+        clientHost:
+          type:
+            - string
+            - 'null'
+        clientStatus:
+          type:
+            - string
+            - 'null'
+          enum:
+            - active
+            - pending
+            - revoked
+            - unknown
+            - null
       required:
         - id
         - clientId
@@ -645,6 +761,10 @@ components:
         - authorizedAt
         - lastRefreshedAt
         - expiresAt
+        - resource
+        - external
+        - clientHost
+        - clientStatus
     ListOAuthSessionsResponse:
       type: object
       properties:
@@ -672,6 +792,26 @@ components:
               expiresAt:
                 type: string
                 format: date-time
+              resource:
+                type:
+                  - string
+                  - 'null'
+              external:
+                type: boolean
+              clientHost:
+                type:
+                  - string
+                  - 'null'
+              clientStatus:
+                type:
+                  - string
+                  - 'null'
+                enum:
+                  - active
+                  - pending
+                  - revoked
+                  - unknown
+                  - null
             required:
               - id
               - clientId
@@ -680,24 +820,12 @@ components:
               - authorizedAt
               - lastRefreshedAt
               - expiresAt
+              - resource
+              - external
+              - clientHost
+              - clientStatus
       required:
         - oauthSessions
-    ClientInfoResponse:
-      type: object
-      properties:
-        clientId:
-          type: string
-        name:
-          type: string
-        firstParty:
-          type: boolean
-        trusted:
-          type: boolean
-      required:
-        - clientId
-        - name
-        - firstParty
-        - trusted
     UserPublic:
       type: object
       properties:
@@ -5117,6 +5245,27 @@ components:
             - issues
       required:
         - bodyResult
+    WikiGuidelinesResponse:
+      type: object
+      properties:
+        guidelines:
+          type: string
+        source:
+          type: string
+          enum:
+            - default
+            - custom
+      required:
+        - guidelines
+        - source
+    UpdateWikiGuidelinesRequest:
+      type: object
+      properties:
+        guidelines:
+          type: string
+          maxLength: 8000
+      required:
+        - guidelines
     GetMailSettingsResponse:
       type: object
       properties:
@@ -16222,6 +16371,26 @@ paths:
                         expiresAt:
                           type: string
                           format: date-time
+                        resource:
+                          type:
+                            - string
+                            - 'null'
+                        external:
+                          type: boolean
+                        clientHost:
+                          type:
+                            - string
+                            - 'null'
+                        clientStatus:
+                          type:
+                            - string
+                            - 'null'
+                          enum:
+                            - active
+                            - pending
+                            - revoked
+                            - unknown
+                            - null
                       required:
                         - id
                         - clientId
@@ -16230,6 +16399,10 @@ paths:
                         - authorizedAt
                         - lastRefreshedAt
                         - expiresAt
+                        - resource
+                        - external
+                        - clientHost
+                        - clientStatus
                 required:
                   - oauthSessions
         '401':
@@ -16367,6 +16540,26 @@ paths:
                   expiresAt:
                     type: string
                     format: date-time
+                  resource:
+                    type:
+                      - string
+                      - 'null'
+                  external:
+                    type: boolean
+                  clientHost:
+                    type:
+                      - string
+                      - 'null'
+                  clientStatus:
+                    type:
+                      - string
+                      - 'null'
+                    enum:
+                      - active
+                      - pending
+                      - revoked
+                      - unknown
+                      - null
                 required:
                   - id
                   - clientId
@@ -16375,6 +16568,10 @@ paths:
                   - authorizedAt
                   - lastRefreshedAt
                   - expiresAt
+                  - resource
+                  - external
+                  - clientHost
+                  - clientStatus
         '401':
           description: Authentication required
           content:
@@ -16489,13 +16686,15 @@ paths:
                       - message
                 required:
                   - error
-  /oauth/authorize:
+  /oauth/authorize/context:
     post:
       tags:
         - oauth
       security:
         - bearerAuth: []
-      summary: Issue an authorization code for the consenting web user (PKCE)
+      summary: >-
+        Validate an authorization request and store it as a single-use consent
+        context
       requestBody:
         content:
           application/json:
@@ -16510,7 +16709,6 @@ paths:
                   minLength: 1
                 scope:
                   type: string
-                  minLength: 1
                 code_challenge:
                   type: string
                   minLength: 1
@@ -16520,26 +16718,99 @@ paths:
                     - S256
                 state:
                   type: string
+                resource:
+                  type: string
               required:
                 - client_id
                 - redirect_uri
-                - scope
                 - code_challenge
                 - code_challenge_method
       responses:
         '200':
-          description: Authorization code issued; `redirectUri` carries `code` + `state`
+          description: The verified request, as the consent screen displays it
           content:
             application/json:
               schema:
                 type: object
                 properties:
-                  redirectUri:
+                  context:
                     type: string
+                  expiresAt:
+                    type: string
+                  client:
+                    type: object
+                    properties:
+                      clientId:
+                        type: string
+                      name:
+                        type: string
+                      metadataHost:
+                        type:
+                          - string
+                          - 'null'
+                      external:
+                        type: boolean
+                      trusted:
+                        type: boolean
+                    required:
+                      - clientId
+                      - name
+                      - metadataHost
+                      - external
+                      - trusted
+                  redirectTarget:
+                    type: string
+                  resource:
+                    type:
+                      - string
+                      - 'null'
+                  account:
+                    type: object
+                    properties:
+                      name:
+                        type: string
+                      username:
+                        type: string
+                    required:
+                      - name
+                      - username
+                  scopes:
+                    type: array
+                    items:
+                      type: string
+                  scopeChoice:
+                    type:
+                      - object
+                      - 'null'
+                    properties:
+                      options:
+                        type: array
+                        items:
+                          type: string
+                          enum:
+                            - read
+                            - read_write
+                      preselect:
+                        type: string
+                        enum:
+                          - read
+                          - read_write
+                    required:
+                      - options
+                      - preselect
                 required:
-                  - redirectUri
+                  - context
+                  - expiresAt
+                  - client
+                  - redirectTarget
+                  - resource
+                  - account
+                  - scopes
+                  - scopeChoice
         '400':
-          description: Invalid request / scope / client (RFC 6749 §4.1.2.1)
+          description: >-
+            Invalid request / scope / client, or a client awaiting approval (RFC
+            6749 §4.1.2.1)
           content:
             application/json:
               schema:
@@ -16558,6 +16829,138 @@ paths:
                       - authorization_pending
                       - slow_down
                       - expired_token
+                      - invalid_target
+                      - temporarily_unavailable
+                  error_description:
+                    type: string
+                required:
+                  - error
+        '403':
+          description: Authorization codes can only be issued from a web session
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - FORBIDDEN
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INTERNAL_ERROR
+                      message:
+                        type: string
+                        enum:
+                          - Internal server error
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '503':
+          description: The client metadata document is temporarily unavailable
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    enum:
+                      - invalid_request
+                      - invalid_client
+                      - invalid_grant
+                      - unauthorized_client
+                      - unsupported_grant_type
+                      - invalid_scope
+                      - access_denied
+                      - authorization_pending
+                      - slow_down
+                      - expired_token
+                      - invalid_target
+                      - temporarily_unavailable
+                  error_description:
+                    type: string
+                required:
+                  - error
+  /oauth/authorize:
+    post:
+      tags:
+        - oauth
+      security:
+        - bearerAuth: []
+      summary: Issue an authorization code for the consenting web user (PKCE)
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                context:
+                  type: string
+                  minLength: 1
+                scope:
+                  type: string
+              required:
+                - context
+      responses:
+        '200':
+          description: Authorization code issued; `redirectUri` carries `code` + `state`
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  redirectUri:
+                    type: string
+                required:
+                  - redirectUri
+        '400':
+          description: >-
+            The authorization context is no longer usable, or invalid scope /
+            client (RFC 6749 §4.1.2.1)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: string
+                    enum:
+                      - invalid_request
+                      - invalid_client
+                      - invalid_grant
+                      - unauthorized_client
+                      - unsupported_grant_type
+                      - invalid_scope
+                      - access_denied
+                      - authorization_pending
+                      - slow_down
+                      - expired_token
+                      - invalid_target
+                      - temporarily_unavailable
                   error_description:
                     type: string
                 required:
@@ -16621,17 +17024,11 @@ paths:
             schema:
               type: object
               properties:
-                client_id:
+                context:
                   type: string
                   minLength: 1
-                redirect_uri:
-                  type: string
-                  minLength: 1
-                state:
-                  type: string
               required:
-                - client_id
-                - redirect_uri
+                - context
       responses:
         '200':
           description: >-
@@ -16648,8 +17045,8 @@ paths:
                   - redirectUri
         '400':
           description: >-
-            Unknown client or unregistered redirect_uri (RFC 6749 §4.1.2.1:
-            never redirect)
+            The authorization context is no longer usable, or the client is
+            unknown (RFC 6749 §4.1.2.1: never redirect)
           content:
             application/json:
               schema:
@@ -16668,6 +17065,8 @@ paths:
                       - authorization_pending
                       - slow_down
                       - expired_token
+                      - invalid_target
+                      - temporarily_unavailable
                   error_description:
                     type: string
                 required:
@@ -16745,7 +17144,6 @@ paths:
                   - access_token
                   - token_type
                   - expires_in
-                  - refresh_token
                   - scope
         '400':
           description: >-
@@ -16769,6 +17167,8 @@ paths:
                       - authorization_pending
                       - slow_down
                       - expired_token
+                      - invalid_target
+                      - temporarily_unavailable
                   error_description:
                     type: string
                 required:
@@ -16793,6 +17193,8 @@ paths:
                       - authorization_pending
                       - slow_down
                       - expired_token
+                      - invalid_target
+                      - temporarily_unavailable
                   error_description:
                     type: string
                 required:
@@ -16899,6 +17301,10 @@ paths:
                     type: array
                     items:
                       type: string
+                  authorization_response_iss_parameter_supported:
+                    type: boolean
+                  client_id_metadata_document_supported:
+                    type: boolean
                 required:
                   - issuer
                   - authorization_endpoint
@@ -16909,6 +17315,64 @@ paths:
                   - grant_types_supported
                   - code_challenge_methods_supported
                   - token_endpoint_auth_methods_supported
+  /.well-known/oauth-protected-resource:
+    get:
+      tags:
+        - oauth
+      summary: OAuth 2.0 protected resource metadata of the MCP endpoint (RFC 9728)
+      responses:
+        '200':
+          description: Protected resource metadata
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  resource:
+                    type: string
+                  authorization_servers:
+                    type: array
+                    items:
+                      type: string
+                  scopes_supported:
+                    type: array
+                    items:
+                      type: string
+                  bearer_methods_supported:
+                    type: array
+                    items:
+                      type: string
+                  resource_name:
+                    type: string
+                required:
+                  - resource
+                  - authorization_servers
+                  - scopes_supported
+                  - bearer_methods_supported
+                  - resource_name
+        '404':
+          description: >-
+            OAuth is not available for MCP in this deployment (no usable
+            CLIENT_URL)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - NOT_FOUND
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
   /oauth/device/authorize:
     post:
       tags:
@@ -16928,6 +17392,8 @@ paths:
                 scope:
                   type: string
                   minLength: 1
+                resource:
+                  type: string
               required:
                 - client_id
                 - scope
@@ -16978,6 +17444,8 @@ paths:
                       - authorization_pending
                       - slow_down
                       - expired_token
+                      - invalid_target
+                      - temporarily_unavailable
                   error_description:
                     type: string
                 required:
@@ -17154,62 +17622,6 @@ paths:
                         type: string
                         enum:
                           - Internal server error
-                    required:
-                      - code
-                      - message
-                required:
-                  - error
-  /oauth/client-info:
-    get:
-      tags:
-        - oauth
-      summary: >-
-        Look up non-secret metadata for a registered OAuth client
-        (authorize/consent screen)
-      parameters:
-        - schema:
-            type: string
-            minLength: 1
-          required: true
-          name: client_id
-          in: query
-      responses:
-        '200':
-          description: Client metadata
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  clientId:
-                    type: string
-                  name:
-                    type: string
-                  firstParty:
-                    type: boolean
-                  trusted:
-                    type: boolean
-                required:
-                  - clientId
-                  - name
-                  - firstParty
-                  - trusted
-        '404':
-          description: No client registered with this client_id
-          content:
-            application/json:
-              schema:
-                type: object
-                properties:
-                  error:
-                    type: object
-                    properties:
-                      code:
-                        type: string
-                        enum:
-                          - NOT_FOUND
-                      message:
-                        type: string
                     required:
                       - code
                       - message
@@ -21098,6 +21510,109 @@ paths:
                       - message
                 required:
                   - error
+  /wiki-guidelines:
+    get:
+      tags:
+        - wiki-guidelines
+      security:
+        - bearerAuth: []
+      summary: Get the wiki's page-organization guidelines
+      responses:
+        '200':
+          description: >-
+            The effective guidelines (the built-in default when the
+            administrators have not set one)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  guidelines:
+                    type: string
+                  source:
+                    type: string
+                    enum:
+                      - default
+                      - custom
+                required:
+                  - guidelines
+                  - source
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - AUTHENTICATION_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Authentication is required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '403':
+          description: The token lacks the `pages:read` scope
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INSUFFICIENT_SCOPE
+                      message:
+                        type: string
+                      details:
+                        type: object
+                        properties:
+                          requiredScope:
+                            type: string
+                        required:
+                          - requiredScope
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INTERNAL_ERROR
+                      message:
+                        type: string
+                        enum:
+                          - Internal server error
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
   /comments:
     get:
       tags:
@@ -24334,26 +24849,46 @@ paths:
                 required:
                   - error
         '409':
-          description: Stale revision_id (someone else updated the page)
+          description: >-
+            PAGE_REVISION_ERROR (stale revision_id: someone else updated the
+            page) / PAGE_LIVE_EDIT_CONFLICT (the change overlaps unsaved edits
+            of someone editing the page; nothing was changed)
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: object
+                anyOf:
+                  - type: object
                     properties:
-                      code:
-                        type: string
-                        enum:
-                          - PAGE_REVISION_ERROR
-                      message:
-                        type: string
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - PAGE_REVISION_ERROR
+                          message:
+                            type: string
+                        required:
+                          - code
+                          - message
                     required:
-                      - code
-                      - message
-                required:
-                  - error
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - PAGE_LIVE_EDIT_CONFLICT
+                          message:
+                            type: string
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
         '413':
           description: >-
             The HTML artifact exceeds the configured size/complexity limit
@@ -24508,6 +25043,29 @@ paths:
                         type: string
                         enum:
                           - Internal server error
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '503':
+          description: >-
+            PAGE_LIVE_WRITE_NOT_SAVED: applied to the document being edited, but
+            no revision was saved. Send the same request again.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - PAGE_LIVE_WRITE_NOT_SAVED
+                      message:
+                        type: string
                     required:
                       - code
                       - message
@@ -25459,6 +26017,280 @@ paths:
                     additionalProperties: false
         '500':
           description: Internal error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INTERNAL_ERROR
+                      message:
+                        type: string
+                        enum:
+                          - Internal server error
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+  /pages/section:
+    get:
+      tags:
+        - page
+      security:
+        - bearerAuth: []
+      summary: >-
+        Get one section (a toc heading and everything under it) of a markdown
+        page by anchorId
+      parameters:
+        - schema:
+            type: string
+          required: false
+          name: path
+          in: query
+        - schema:
+            type: string
+          required: false
+          name: page_id
+          in: query
+        - schema:
+            type: string
+          required: false
+          name: revision_id
+          in: query
+        - schema:
+            type: string
+            minLength: 1
+          required: true
+          name: anchor
+          in: query
+      responses:
+        '200':
+          description: >-
+            The markdown of the section the anchorId names, with its heading
+            line
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  section:
+                    type: object
+                    properties:
+                      pageId:
+                        type: string
+                      path:
+                        type: string
+                      revisionId:
+                        type: string
+                      anchorId:
+                        type: string
+                      level:
+                        type: integer
+                        minimum: 1
+                        maximum: 6
+                      text:
+                        type: string
+                      body:
+                        type: string
+                    required:
+                      - pageId
+                      - path
+                      - revisionId
+                      - anchorId
+                      - level
+                      - text
+                      - body
+                required:
+                  - section
+        '400':
+          description: Invalid request (e.g. anchor missing or empty)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - VALIDATION_ERROR
+                      message:
+                        type: string
+                      details:
+                        type: object
+                        properties:
+                          fieldErrors:
+                            type: object
+                            additionalProperties:
+                              type: array
+                              items:
+                                type: string
+                          formErrors:
+                            type: array
+                            items:
+                              type: string
+                        required:
+                          - fieldErrors
+                          - formErrors
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - AUTHENTICATION_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Authentication is required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '403':
+          description: >-
+            PAGE_NOT_GRANTED (same answer as GET /pages: a live, published Page
+            the caller may not read) or INSUFFICIENT_SCOPE (the token lacks
+            pages:read)
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - PAGE_NOT_GRANTED
+                          message:
+                            type: string
+                            enum:
+                              - Page is not granted for the user
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - INSUFFICIENT_SCOPE
+                          message:
+                            type: string
+                          details:
+                            type: object
+                            properties:
+                              requiredScope:
+                                type: string
+                            required:
+                              - requiredScope
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+        '404':
+          description: >-
+            PAGE_NOT_FOUND (same cases as GET /pages) or PAGE_SECTION_NOT_FOUND
+            (the anchorId is not in the revision toc)
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - PAGE_NOT_FOUND
+                          message:
+                            type: string
+                            enum:
+                              - Page not found
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - PAGE_SECTION_NOT_FOUND
+                          message:
+                            type: string
+                            enum:
+                              - Section not found
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+        '422':
+          description: >-
+            The selected revision is an artifact (HTML) page; sections are
+            markdown only
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - PAGE_CONTENT_TYPE_UNSUPPORTED
+                      message:
+                        type: string
+                        enum:
+                          - Sections are not available for artifact (HTML) pages
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '500':
+          description: Internal server error
           content:
             application/json:
               schema:
@@ -74606,6 +75438,258 @@ paths:
                       - message
                 required:
                   - error
+  /pages/{id}/embedded-artifact-url:
+    post:
+      tags:
+        - artifact
+      security:
+        - bearerAuth: []
+      summary: Mint a signed delivery URL for an HTML artifact embedded in a Page
+      parameters:
+        - schema:
+            type: string
+            description: Page id (24-char hex ObjectId)
+            example: 507f1f77bcf86cd799439011
+          required: true
+          description: Page id (24-char hex ObjectId)
+          name: id
+          in: path
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                attachmentId:
+                  type: string
+                  pattern: ^[0-9a-f]{24}$
+              required:
+                - attachmentId
+              additionalProperties: false
+      responses:
+        '200':
+          description: Signed artifact URL minted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  url:
+                    type: string
+                  expiresAt:
+                    type: string
+                required:
+                  - url
+                  - expiresAt
+        '400':
+          description: Invalid page id or invalid request body
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - INVALID_PAGE_ID
+                          message:
+                            type: string
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - VALIDATION_ERROR
+                          message:
+                            type: string
+                          details:
+                            type: object
+                            properties:
+                              fieldErrors:
+                                type: object
+                                additionalProperties:
+                                  type: array
+                                  items:
+                                    type: string
+                              formErrors:
+                                type: array
+                                items:
+                                  type: string
+                            required:
+                              - fieldErrors
+                              - formErrors
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - AUTHENTICATION_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Authentication is required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '403':
+          description: The access token does not grant attachments:read
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INSUFFICIENT_SCOPE
+                      message:
+                        type: string
+                      details:
+                        type: object
+                        properties:
+                          requiredScope:
+                            type: string
+                        required:
+                          - requiredScope
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '404':
+          description: >-
+            Page not found or not granted (`PAGE_NOT_FOUND`), or not an
+            embeddable artifact of this page (`ATTACHMENT_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - PAGE_NOT_FOUND
+                          message:
+                            type: string
+                            enum:
+                              - Page not found
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - INVALID_PAGE_ID
+                              - PAGE_NOT_FOUND
+                              - FILE_MISSING
+                              - FILE_TOO_LARGE
+                              - DISALLOWED_MIME
+                              - INVALID_ATTACHMENT_ID
+                              - ATTACHMENT_NOT_FOUND
+                              - FORBIDDEN_FOR_DELETE
+                              - UPLOAD_FAILED
+                              - REMOVE_FAILED
+                          message:
+                            type: string
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+        '422':
+          description: HTML artifact delivery is not configured on this server
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - ARTIFACT_URL_UNAVAILABLE
+                      reason:
+                        type: string
+                        enum:
+                          - NOT_AN_ARTIFACT
+                          - ARTIFACT_DELIVERY_NOT_CONFIGURED
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - reason
+                      - message
+                required:
+                  - error
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INTERNAL_ERROR
+                      message:
+                        type: string
+                        enum:
+                          - Internal server error
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
   /pages/{id}/yjs-token:
     get:
       tags:
@@ -76162,6 +77246,11 @@ paths:
                 file:
                   type: string
                   format: binary
+                artifact:
+                  type: string
+                  description: >-
+                    `true` uploads an HTML file as an artifact that can be
+                    embedded in a page
       responses:
         '200':
           description: Attachment created
@@ -76248,39 +77337,60 @@ paths:
                       - inUse
                   url:
                     type: string
+                  markdown:
+                    type: string
                 required:
                   - attachment
                   - url
         '400':
-          description: Missing file / invalid page id
+          description: >-
+            Missing file / invalid page id / `artifact` declared for a file that
+            is not HTML (`ARTIFACT_MIME_INVALID`)
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: object
+                anyOf:
+                  - type: object
                     properties:
-                      code:
-                        type: string
-                        enum:
-                          - INVALID_PAGE_ID
-                          - PAGE_NOT_FOUND
-                          - FILE_MISSING
-                          - FILE_TOO_LARGE
-                          - DISALLOWED_MIME
-                          - INVALID_ATTACHMENT_ID
-                          - ATTACHMENT_NOT_FOUND
-                          - FORBIDDEN_FOR_DELETE
-                          - UPLOAD_FAILED
-                          - REMOVE_FAILED
-                      message:
-                        type: string
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - INVALID_PAGE_ID
+                              - PAGE_NOT_FOUND
+                              - FILE_MISSING
+                              - FILE_TOO_LARGE
+                              - DISALLOWED_MIME
+                              - INVALID_ATTACHMENT_ID
+                              - ATTACHMENT_NOT_FOUND
+                              - FORBIDDEN_FOR_DELETE
+                              - UPLOAD_FAILED
+                              - REMOVE_FAILED
+                          message:
+                            type: string
+                        required:
+                          - code
+                          - message
                     required:
-                      - code
-                      - message
-                required:
-                  - error
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - ARTIFACT_MIME_INVALID
+                          message:
+                            type: string
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
         '401':
           description: Authentication required
           content:
@@ -76395,6 +77505,74 @@ paths:
                         type: string
                     required:
                       - code
+                      - message
+                required:
+                  - error
+        '422':
+          description: >-
+            The artifact upload was refused: ingest rule violation, HTML
+            artifact delivery not configured, or over the artifact size limit
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - ARTIFACT_WRITE_REJECTED
+                      reason:
+                        type: string
+                        enum:
+                          - BODY_TOO_LARGE
+                          - DOM_LIMIT_EXCEEDED
+                          - HTML_PARSE_ERROR
+                          - DOCTYPE_INVALID
+                          - DOCUMENT_STRUCTURE_INVALID
+                          - ELEMENT_FORBIDDEN
+                          - INLINE_CODE_CONTENT_INVALID
+                          - ATTRIBUTE_FORBIDDEN
+                          - META_FORBIDDEN
+                          - EXTERNAL_REFERENCE
+                          - FONT_REFERENCE_FORBIDDEN
+                          - SCRIPT_TYPE_FORBIDDEN
+                          - MODULE_SPECIFIER_FORBIDDEN
+                          - CSS_PARSE_ERROR
+                          - CSS_AT_RULE_FORBIDDEN
+                          - CSS_FUNCTION_FORBIDDEN
+                          - CSS_STRING_ARGUMENT_FORBIDDEN
+                          - URL_FORBIDDEN
+                          - CSS_VALUE_NODE_LIMIT_EXCEEDED
+                          - CSS_VALUE_DEPTH_EXCEEDED
+                          - CSS_SOURCE_TOO_LARGE
+                          - NORMALIZER_MARKER_INVALID
+                          - NORMALIZATION_NOT_IDEMPOTENT
+                          - CONTENT_TYPE_INVALID
+                          - CONTENT_TYPE_CONFLICT
+                          - ARTIFACT_DELIVERY_NOT_CONFIGURED
+                      ruleId:
+                        type: string
+                        pattern: ^AI-(R\d{2}[a-c]?|D0[1-3])$
+                      diagnosticCode:
+                        type: string
+                        enum:
+                          - PAGE_LINK_QUERY
+                          - PAGE_LINK_PERCENT_ENCODING
+                          - PAGE_LINK_RESERVED_ROUTE
+                          - PAGE_LINK_INVALID
+                          - PAGE_LINK_CONTEXT_FORBIDDEN
+                          - RESOURCE_REFERENCE_FORBIDDEN
+                      message:
+                        type: string
+                      target:
+                        type: string
+                    required:
+                      - code
+                      - reason
+                      - ruleId
                       - message
                 required:
                   - error
@@ -77137,6 +78315,12 @@ paths:
                   type: integer
                   minimum: 1
                   description: The exact byte size of the file you will PUT.
+                artifact:
+                  type: boolean
+                  description: >-
+                    Upload an HTML file as an artifact: it is checked and
+                    normalized on upload so it can be embedded in a page as a
+                    sandboxed frame.
               required:
                 - filename
                 - size_bytes
@@ -77173,8 +78357,9 @@ paths:
                   - instructions
         '400':
           description: >-
-            Invalid page id (`INVALID_PAGE_ID`) or invalid request body
-            (`VALIDATION_ERROR`)
+            Invalid page id (`INVALID_PAGE_ID`), invalid request body
+            (`VALIDATION_ERROR`), or `artifact` declared for a file that is not
+            HTML (`ARTIFACT_MIME_INVALID`)
           content:
             application/json:
               schema:
@@ -77198,6 +78383,7 @@ paths:
                               - SIZE_MISMATCH
                               - EMPTY_BODY
                               - PUBLIC_ORIGIN_UNSET
+                              - ARTIFACT_MIME_INVALID
                           message:
                             type: string
                         required:
@@ -77314,6 +78500,7 @@ paths:
                           - SIZE_MISMATCH
                           - EMPTY_BODY
                           - PUBLIC_ORIGIN_UNSET
+                          - ARTIFACT_MIME_INVALID
                       message:
                         type: string
                     required:
@@ -77345,6 +78532,7 @@ paths:
                           - SIZE_MISMATCH
                           - EMPTY_BODY
                           - PUBLIC_ORIGIN_UNSET
+                          - ARTIFACT_MIME_INVALID
                       message:
                         type: string
                     required:
@@ -77376,10 +78564,79 @@ paths:
                           - SIZE_MISMATCH
                           - EMPTY_BODY
                           - PUBLIC_ORIGIN_UNSET
+                          - ARTIFACT_MIME_INVALID
                       message:
                         type: string
                     required:
                       - code
+                      - message
+                required:
+                  - error
+        '422':
+          description: >-
+            The artifact upload was refused: ingest rule violation, HTML
+            artifact delivery not configured, or over the artifact size limit
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - ARTIFACT_WRITE_REJECTED
+                      reason:
+                        type: string
+                        enum:
+                          - BODY_TOO_LARGE
+                          - DOM_LIMIT_EXCEEDED
+                          - HTML_PARSE_ERROR
+                          - DOCTYPE_INVALID
+                          - DOCUMENT_STRUCTURE_INVALID
+                          - ELEMENT_FORBIDDEN
+                          - INLINE_CODE_CONTENT_INVALID
+                          - ATTRIBUTE_FORBIDDEN
+                          - META_FORBIDDEN
+                          - EXTERNAL_REFERENCE
+                          - FONT_REFERENCE_FORBIDDEN
+                          - SCRIPT_TYPE_FORBIDDEN
+                          - MODULE_SPECIFIER_FORBIDDEN
+                          - CSS_PARSE_ERROR
+                          - CSS_AT_RULE_FORBIDDEN
+                          - CSS_FUNCTION_FORBIDDEN
+                          - CSS_STRING_ARGUMENT_FORBIDDEN
+                          - URL_FORBIDDEN
+                          - CSS_VALUE_NODE_LIMIT_EXCEEDED
+                          - CSS_VALUE_DEPTH_EXCEEDED
+                          - CSS_SOURCE_TOO_LARGE
+                          - NORMALIZER_MARKER_INVALID
+                          - NORMALIZATION_NOT_IDEMPOTENT
+                          - CONTENT_TYPE_INVALID
+                          - CONTENT_TYPE_CONFLICT
+                          - ARTIFACT_DELIVERY_NOT_CONFIGURED
+                      ruleId:
+                        type: string
+                        pattern: ^AI-(R\d{2}[a-c]?|D0[1-3])$
+                      diagnosticCode:
+                        type: string
+                        enum:
+                          - PAGE_LINK_QUERY
+                          - PAGE_LINK_PERCENT_ENCODING
+                          - PAGE_LINK_RESERVED_ROUTE
+                          - PAGE_LINK_INVALID
+                          - PAGE_LINK_CONTEXT_FORBIDDEN
+                          - RESOURCE_REFERENCE_FORBIDDEN
+                      message:
+                        type: string
+                      target:
+                        type: string
+                    required:
+                      - code
+                      - reason
+                      - ruleId
                       - message
                 required:
                   - error
@@ -77432,6 +78689,7 @@ paths:
                           - SIZE_MISMATCH
                           - EMPTY_BODY
                           - PUBLIC_ORIGIN_UNSET
+                          - ARTIFACT_MIME_INVALID
                       message:
                         type: string
                     required:
@@ -77535,6 +78793,7 @@ paths:
                               - SIZE_MISMATCH
                               - EMPTY_BODY
                               - PUBLIC_ORIGIN_UNSET
+                              - ARTIFACT_MIME_INVALID
                           message:
                             type: string
                         required:
@@ -77600,6 +78859,7 @@ paths:
                           - SIZE_MISMATCH
                           - EMPTY_BODY
                           - PUBLIC_ORIGIN_UNSET
+                          - ARTIFACT_MIME_INVALID
                       message:
                         type: string
                     required:
@@ -77631,6 +78891,7 @@ paths:
                           - SIZE_MISMATCH
                           - EMPTY_BODY
                           - PUBLIC_ORIGIN_UNSET
+                          - ARTIFACT_MIME_INVALID
                       message:
                         type: string
                     required:
@@ -77662,6 +78923,7 @@ paths:
                           - SIZE_MISMATCH
                           - EMPTY_BODY
                           - PUBLIC_ORIGIN_UNSET
+                          - ARTIFACT_MIME_INVALID
                       message:
                         type: string
                     required:
@@ -77695,6 +78957,7 @@ paths:
                           - SIZE_MISMATCH
                           - EMPTY_BODY
                           - PUBLIC_ORIGIN_UNSET
+                          - ARTIFACT_MIME_INVALID
                       message:
                         type: string
                     required:
@@ -77726,6 +78989,7 @@ paths:
                           - SIZE_MISMATCH
                           - EMPTY_BODY
                           - PUBLIC_ORIGIN_UNSET
+                          - ARTIFACT_MIME_INVALID
                       message:
                         type: string
                     required:
@@ -77759,10 +79023,79 @@ paths:
                           - SIZE_MISMATCH
                           - EMPTY_BODY
                           - PUBLIC_ORIGIN_UNSET
+                          - ARTIFACT_MIME_INVALID
                       message:
                         type: string
                     required:
                       - code
+                      - message
+                required:
+                  - error
+        '422':
+          description: >-
+            The artifact upload was refused: ingest rule violation, HTML
+            artifact delivery not configured, or over the artifact size limit
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - ARTIFACT_WRITE_REJECTED
+                      reason:
+                        type: string
+                        enum:
+                          - BODY_TOO_LARGE
+                          - DOM_LIMIT_EXCEEDED
+                          - HTML_PARSE_ERROR
+                          - DOCTYPE_INVALID
+                          - DOCUMENT_STRUCTURE_INVALID
+                          - ELEMENT_FORBIDDEN
+                          - INLINE_CODE_CONTENT_INVALID
+                          - ATTRIBUTE_FORBIDDEN
+                          - META_FORBIDDEN
+                          - EXTERNAL_REFERENCE
+                          - FONT_REFERENCE_FORBIDDEN
+                          - SCRIPT_TYPE_FORBIDDEN
+                          - MODULE_SPECIFIER_FORBIDDEN
+                          - CSS_PARSE_ERROR
+                          - CSS_AT_RULE_FORBIDDEN
+                          - CSS_FUNCTION_FORBIDDEN
+                          - CSS_STRING_ARGUMENT_FORBIDDEN
+                          - URL_FORBIDDEN
+                          - CSS_VALUE_NODE_LIMIT_EXCEEDED
+                          - CSS_VALUE_DEPTH_EXCEEDED
+                          - CSS_SOURCE_TOO_LARGE
+                          - NORMALIZER_MARKER_INVALID
+                          - NORMALIZATION_NOT_IDEMPOTENT
+                          - CONTENT_TYPE_INVALID
+                          - CONTENT_TYPE_CONFLICT
+                          - ARTIFACT_DELIVERY_NOT_CONFIGURED
+                      ruleId:
+                        type: string
+                        pattern: ^AI-(R\d{2}[a-c]?|D0[1-3])$
+                      diagnosticCode:
+                        type: string
+                        enum:
+                          - PAGE_LINK_QUERY
+                          - PAGE_LINK_PERCENT_ENCODING
+                          - PAGE_LINK_RESERVED_ROUTE
+                          - PAGE_LINK_INVALID
+                          - PAGE_LINK_CONTEXT_FORBIDDEN
+                          - RESOURCE_REFERENCE_FORBIDDEN
+                      message:
+                        type: string
+                      target:
+                        type: string
+                    required:
+                      - code
+                      - reason
+                      - ruleId
                       - message
                 required:
                   - error
@@ -77813,6 +79146,7 @@ paths:
                           - SIZE_MISMATCH
                           - EMPTY_BODY
                           - PUBLIC_ORIGIN_UNSET
+                          - ARTIFACT_MIME_INVALID
                       message:
                         type: string
                     required:
@@ -79722,6 +81056,1527 @@ paths:
                   - registrationWhiteList
                   - linkCardEnabled
                   - htmlSanitizationEnabled
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - AUTHENTICATION_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Authentication is required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '403':
+          description: Admin permission required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - ADMIN_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Admin permission required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INTERNAL_ERROR
+                      message:
+                        type: string
+                        enum:
+                          - Internal server error
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+  /admin/wiki-guidelines:
+    put:
+      tags:
+        - admin.wiki-guidelines
+      security:
+        - bearerAuth: []
+      summary: Save the wiki page-organization guidelines
+      description: >-
+        An empty, whitespace-only or default-identical text is stored as an
+        empty string, which resets the guidelines to the built-in default.
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                guidelines:
+                  type: string
+                  maxLength: 8000
+              required:
+                - guidelines
+      responses:
+        '200':
+          description: The effective guidelines after saving
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  guidelines:
+                    type: string
+                  source:
+                    type: string
+                    enum:
+                      - default
+                      - custom
+                required:
+                  - guidelines
+                  - source
+        '400':
+          description: Validation error (text longer than the limit)
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - VALIDATION_ERROR
+                      message:
+                        type: string
+                      details:
+                        type: object
+                        properties:
+                          fieldErrors:
+                            type: object
+                            additionalProperties:
+                              type: array
+                              items:
+                                type: string
+                          formErrors:
+                            type: array
+                            items:
+                              type: string
+                        required:
+                          - fieldErrors
+                          - formErrors
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - AUTHENTICATION_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Authentication is required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '403':
+          description: Admin permission required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - ADMIN_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Admin permission required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INTERNAL_ERROR
+                      message:
+                        type: string
+                        enum:
+                          - Internal server error
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+  /admin/ai-integrations:
+    get:
+      tags:
+        - admin.ai-integrations
+      security:
+        - bearerAuth: []
+      summary: Get the external client policy and the public endpoints
+      responses:
+        '200':
+          description: Current policy and endpoints
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  policy:
+                    type: object
+                    properties:
+                      enabled:
+                        type: boolean
+                      allowedHosts:
+                        type: array
+                        items:
+                          type: string
+                      scopeCap:
+                        type: string
+                        enum:
+                          - read
+                          - read_write
+                    required:
+                      - enabled
+                      - allowedHosts
+                      - scopeCap
+                  endpoints:
+                    type:
+                      - object
+                      - 'null'
+                    properties:
+                      issuer:
+                        type: string
+                      mcpUrl:
+                        type: string
+                      protectedResourceMetadataUrl:
+                        type: string
+                    required:
+                      - issuer
+                      - mcpUrl
+                      - protectedResourceMetadataUrl
+                required:
+                  - policy
+                  - endpoints
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - AUTHENTICATION_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Authentication is required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '403':
+          description: Admin permission required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - ADMIN_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Admin permission required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INTERNAL_ERROR
+                      message:
+                        type: string
+                        enum:
+                          - Internal server error
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+    put:
+      tags:
+        - admin.ai-integrations
+      security:
+        - bearerAuth: []
+      summary: Replace the external client policy
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+                allowedHosts:
+                  type: array
+                  items:
+                    type: string
+                scopeCap:
+                  type: string
+                  enum:
+                    - read
+                    - read_write
+              required:
+                - enabled
+                - allowedHosts
+                - scopeCap
+      responses:
+        '200':
+          description: Saved policy and endpoints
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  policy:
+                    type: object
+                    properties:
+                      enabled:
+                        type: boolean
+                      allowedHosts:
+                        type: array
+                        items:
+                          type: string
+                      scopeCap:
+                        type: string
+                        enum:
+                          - read
+                          - read_write
+                    required:
+                      - enabled
+                      - allowedHosts
+                      - scopeCap
+                  endpoints:
+                    type:
+                      - object
+                      - 'null'
+                    properties:
+                      issuer:
+                        type: string
+                      mcpUrl:
+                        type: string
+                      protectedResourceMetadataUrl:
+                        type: string
+                    required:
+                      - issuer
+                      - mcpUrl
+                      - protectedResourceMetadataUrl
+                required:
+                  - policy
+                  - endpoints
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - VALIDATION_ERROR
+                      message:
+                        type: string
+                      details:
+                        type: object
+                        properties:
+                          fieldErrors:
+                            type: object
+                            additionalProperties:
+                              type: array
+                              items:
+                                type: string
+                          formErrors:
+                            type: array
+                            items:
+                              type: string
+                        required:
+                          - fieldErrors
+                          - formErrors
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - AUTHENTICATION_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Authentication is required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '403':
+          description: Admin permission required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - ADMIN_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Admin permission required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INTERNAL_ERROR
+                      message:
+                        type: string
+                        enum:
+                          - Internal server error
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+  /admin/ai-integrations/clients:
+    get:
+      tags:
+        - admin.ai-integrations
+      security:
+        - bearerAuth: []
+      summary: List OAuth clients
+      responses:
+        '200':
+          description: Client inventory
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  clients:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        clientId:
+                          type: string
+                        source:
+                          type: string
+                          enum:
+                            - seeded
+                            - cimd
+                        status:
+                          type: string
+                          enum:
+                            - pending
+                            - active
+                            - revoked
+                        displayName:
+                          type:
+                            - string
+                            - 'null'
+                        metadataHost:
+                          type:
+                            - string
+                            - 'null'
+                        currentMetadataName:
+                          type:
+                            - string
+                            - 'null'
+                        redirectUris:
+                          type: array
+                          items:
+                            type: string
+                        publishedRedirectUris:
+                          type:
+                            - array
+                            - 'null'
+                          items:
+                            type: string
+                        metadataFetchedAt:
+                          type:
+                            - string
+                            - 'null'
+                          format: date-time
+                        allowedScopes:
+                          type: array
+                          items:
+                            type: string
+                        requestedBy:
+                          type:
+                            - object
+                            - 'null'
+                          properties:
+                            id:
+                              type: string
+                            name:
+                              type:
+                                - string
+                                - 'null'
+                            username:
+                              type:
+                                - string
+                                - 'null'
+                          required:
+                            - id
+                            - name
+                            - username
+                        addedBy:
+                          type:
+                            - object
+                            - 'null'
+                          properties:
+                            id:
+                              type: string
+                            name:
+                              type:
+                                - string
+                                - 'null'
+                            username:
+                              type:
+                                - string
+                                - 'null'
+                          required:
+                            - id
+                            - name
+                            - username
+                        approvedBy:
+                          type:
+                            - object
+                            - 'null'
+                          properties:
+                            id:
+                              type: string
+                            name:
+                              type:
+                                - string
+                                - 'null'
+                            username:
+                              type:
+                                - string
+                                - 'null'
+                          required:
+                            - id
+                            - name
+                            - username
+                        revokedBy:
+                          type:
+                            - object
+                            - 'null'
+                          properties:
+                            id:
+                              type: string
+                            name:
+                              type:
+                                - string
+                                - 'null'
+                            username:
+                              type:
+                                - string
+                                - 'null'
+                          required:
+                            - id
+                            - name
+                            - username
+                        approvedAt:
+                          type:
+                            - string
+                            - 'null'
+                          format: date-time
+                        revokedAt:
+                          type:
+                            - string
+                            - 'null'
+                          format: date-time
+                        lastAuthorizedAt:
+                          type:
+                            - string
+                            - 'null'
+                          format: date-time
+                        lastUsedAt:
+                          type:
+                            - string
+                            - 'null'
+                          format: date-time
+                        createdAt:
+                          type: string
+                          format: date-time
+                        connectionCount:
+                          type: integer
+                          minimum: 0
+                        connectedUserCount:
+                          type: integer
+                          minimum: 0
+                      required:
+                        - clientId
+                        - source
+                        - status
+                        - displayName
+                        - metadataHost
+                        - currentMetadataName
+                        - redirectUris
+                        - publishedRedirectUris
+                        - metadataFetchedAt
+                        - allowedScopes
+                        - requestedBy
+                        - addedBy
+                        - approvedBy
+                        - revokedBy
+                        - approvedAt
+                        - revokedAt
+                        - lastAuthorizedAt
+                        - lastUsedAt
+                        - createdAt
+                        - connectionCount
+                        - connectedUserCount
+                  truncated:
+                    type: boolean
+                required:
+                  - clients
+                  - truncated
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - AUTHENTICATION_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Authentication is required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '403':
+          description: Admin permission required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - ADMIN_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Admin permission required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INTERNAL_ERROR
+                      message:
+                        type: string
+                        enum:
+                          - Internal server error
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+    post:
+      tags:
+        - admin.ai-integrations
+      security:
+        - bearerAuth: []
+      summary: Add an external client by its metadata document URL and approve it
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                clientId:
+                  type: string
+                  minLength: 1
+                  maxLength: 4096
+              required:
+                - clientId
+      responses:
+        '200':
+          description: Client added or already known
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  outcome:
+                    type: string
+                    enum:
+                      - added
+                      - approved
+                      - updated
+                  clientId:
+                    type: string
+                required:
+                  - outcome
+                  - clientId
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - VALIDATION_ERROR
+                      message:
+                        type: string
+                      details:
+                        type: object
+                        properties:
+                          fieldErrors:
+                            type: object
+                            additionalProperties:
+                              type: array
+                              items:
+                                type: string
+                          formErrors:
+                            type: array
+                            items:
+                              type: string
+                        required:
+                          - fieldErrors
+                          - formErrors
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - AUTHENTICATION_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Authentication is required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '403':
+          description: Admin permission required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - ADMIN_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Admin permission required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '409':
+          description: Refused for the reason in `error.reason`
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - CONFLICT
+                      message:
+                        type: string
+                      reason:
+                        type: string
+                        enum:
+                          - seeded
+                          - revoked
+                          - disabled
+                          - host-not-allowed
+                          - invalid-document
+                          - unusable-record
+                          - metadata-changed
+                          - wrong-state
+                    required:
+                      - code
+                      - message
+                      - reason
+                required:
+                  - error
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INTERNAL_ERROR
+                      message:
+                        type: string
+                        enum:
+                          - Internal server error
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '503':
+          description: The metadata document cannot be fetched right now
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - SERVICE_UNAVAILABLE
+                      feature:
+                        type: string
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - feature
+                      - message
+                required:
+                  - error
+  /admin/ai-integrations/clients/approve:
+    post:
+      tags:
+        - admin.ai-integrations
+      security:
+        - bearerAuth: []
+      summary: Approve a pending external client
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                clientId:
+                  type: string
+                  minLength: 1
+                  maxLength: 4096
+                publishedRedirectUris:
+                  type: array
+                  items:
+                    type: string
+                metadataName:
+                  type: string
+              required:
+                - clientId
+                - publishedRedirectUris
+                - metadataName
+      responses:
+        '200':
+          description: Approved
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  clientId:
+                    type: string
+                  status:
+                    type: string
+                    enum:
+                      - active
+                      - revoked
+                required:
+                  - clientId
+                  - status
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - VALIDATION_ERROR
+                      message:
+                        type: string
+                      details:
+                        type: object
+                        properties:
+                          fieldErrors:
+                            type: object
+                            additionalProperties:
+                              type: array
+                              items:
+                                type: string
+                          formErrors:
+                            type: array
+                            items:
+                              type: string
+                        required:
+                          - fieldErrors
+                          - formErrors
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - AUTHENTICATION_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Authentication is required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '403':
+          description: Admin permission required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - ADMIN_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Admin permission required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '404':
+          description: No such external client
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - NOT_FOUND
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '409':
+          description: Refused for the reason in `error.reason`
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - CONFLICT
+                      message:
+                        type: string
+                      reason:
+                        type: string
+                        enum:
+                          - seeded
+                          - revoked
+                          - disabled
+                          - host-not-allowed
+                          - invalid-document
+                          - unusable-record
+                          - metadata-changed
+                          - wrong-state
+                    required:
+                      - code
+                      - message
+                      - reason
+                required:
+                  - error
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INTERNAL_ERROR
+                      message:
+                        type: string
+                        enum:
+                          - Internal server error
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+  /admin/ai-integrations/clients/revoke:
+    post:
+      tags:
+        - admin.ai-integrations
+      security:
+        - bearerAuth: []
+      summary: Revoke an external client
+      requestBody:
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                clientId:
+                  type: string
+                  minLength: 1
+                  maxLength: 4096
+              required:
+                - clientId
+      responses:
+        '200':
+          description: Revoked
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  clientId:
+                    type: string
+                  status:
+                    type: string
+                    enum:
+                      - active
+                      - revoked
+                required:
+                  - clientId
+                  - status
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - VALIDATION_ERROR
+                      message:
+                        type: string
+                      details:
+                        type: object
+                        properties:
+                          fieldErrors:
+                            type: object
+                            additionalProperties:
+                              type: array
+                              items:
+                                type: string
+                          formErrors:
+                            type: array
+                            items:
+                              type: string
+                        required:
+                          - fieldErrors
+                          - formErrors
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - AUTHENTICATION_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Authentication is required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '403':
+          description: Admin permission required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - ADMIN_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Admin permission required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '404':
+          description: No such external client
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - NOT_FOUND
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '409':
+          description: Refused for the reason in `error.reason`
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - CONFLICT
+                      message:
+                        type: string
+                      reason:
+                        type: string
+                        enum:
+                          - seeded
+                          - revoked
+                          - disabled
+                          - host-not-allowed
+                          - invalid-document
+                          - unusable-record
+                          - metadata-changed
+                          - wrong-state
+                    required:
+                      - code
+                      - message
+                      - reason
+                required:
+                  - error
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INTERNAL_ERROR
+                      message:
+                        type: string
+                        enum:
+                          - Internal server error
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+  /admin/ai-integrations/connections:
+    get:
+      tags:
+        - admin.ai-integrations
+      security:
+        - bearerAuth: []
+      summary: List the connections of a client
+      parameters:
+        - schema:
+            type: string
+            minLength: 1
+            maxLength: 4096
+          required: true
+          name: clientId
+          in: query
+      responses:
+        '200':
+          description: Connections derived from live refresh tokens
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  connections:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        user:
+                          type: object
+                          properties:
+                            id:
+                              type: string
+                            name:
+                              type:
+                                - string
+                                - 'null'
+                            username:
+                              type:
+                                - string
+                                - 'null'
+                          required:
+                            - id
+                            - name
+                            - username
+                        resource:
+                          type:
+                            - string
+                            - 'null'
+                        scopes:
+                          type: array
+                          items:
+                            type: string
+                        authorizedAt:
+                          type: string
+                          format: date-time
+                        lastRefreshedAt:
+                          type: string
+                          format: date-time
+                        expiresAt:
+                          type: string
+                          format: date-time
+                      required:
+                        - user
+                        - resource
+                        - scopes
+                        - authorizedAt
+                        - lastRefreshedAt
+                        - expiresAt
+                  truncated:
+                    type: boolean
+                required:
+                  - connections
+                  - truncated
+        '400':
+          description: Invalid request
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - VALIDATION_ERROR
+                      message:
+                        type: string
+                      details:
+                        type: object
+                        properties:
+                          fieldErrors:
+                            type: object
+                            additionalProperties:
+                              type: array
+                              items:
+                                type: string
+                          formErrors:
+                            type: array
+                            items:
+                              type: string
+                        required:
+                          - fieldErrors
+                          - formErrors
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
         '401':
           description: Authentication required
           content:

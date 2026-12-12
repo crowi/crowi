@@ -8,9 +8,11 @@ import { m } from '@paraglide/messages.js';
  */
 export const ADMIN_SECTIONS = {
   app: () => m['admin.nav_app'](),
+  'wiki-guidelines': () => m['admin.nav_wiki_guidelines'](),
   artifact: () => m['admin.nav_artifact'](),
   security: () => m['admin.nav_security'](),
   auth: () => m['admin.nav_auth'](),
+  'ai-integrations': () => m['admin.nav_ai_integrations'](),
   mail: () => m['admin.nav_mail'](),
   aws: () => m['admin.nav_aws'](),
   storage: () => m['admin.nav_storage'](),

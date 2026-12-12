@@ -33,9 +33,12 @@ description: crowi コマンドのサブコマンド・フラグ・終了コー�
 | `open <path-or-id>` | ブラウザでページを開く | `--print` | — |
 | `search <query>` | 全文検索する | `--tree <path>` / `--type <type>` / `--page <n>` / `--limit <n>` / `--format <mode>` / `--template <tpl>` | `pages:read` |
 | `get <path-or-id>` (別名 `cat`) | ページ本文を保存されたとおりに標準出力へ書き出す (本文が改行で終わらないときだけ改行を 1 つ足す) | `--revision <id>` | `pages:read` |
+| `toc <path-or-id>` | markdown ページの見出しを 1 行ずつ出す。anchorId、タブ、深さを表す `#`、見出しの文字列の順。見出しが無いページでは何も出さず、artifact ページは断る (終了コード `6`) | `--revision <id>` | `pages:read` |
+| `section <path-or-id> <anchor>` | markdown ページの 1 つの節を標準出力へ書き出す。`toc` が出した anchorId の見出しから、同じか浅いレベルの次の見出しの直前までを返す。anchor が無ければ終了コード `4`、artifact ページなら `6` | `--revision <id>` | `pages:read` |
 | `ls [path]` | パス配下の子ページを一覧する | `--format <mode>` / `--template <tpl>` | `pages:read` |
 | `diff <path-or-id>` | ページの最新の本文とローカルのファイルを比べる。末尾の改行の数は無視し、違えば unified diff を出して `1` で終わる | `-f, --file <path>` | `pages:read` |
 | `recent` | 最近更新されたページを新しい順に一覧する | `--prefix <path>` / `--limit <n>` / `--offset <n>` / `--format <mode>` / `--template <tpl>` | `pages:read` |
+| `guidelines` | この wiki のページ整理方針 (ページの置き場所と名前の方針) を Markdown のまま表示する。`--json` で `{ guidelines, source }` を出す | `--json` | `pages:read` |
 | `create <path>` | ページを作成する | `-m, --message <text>` / `-f, --file <path>` / `--stdin` / `--editor <bin>` / `--grant <n>` / `--type <kind>` | `pages:write` |
 | `edit <path>` | エディタで対話編集する (artifact ページでも使え、`.html` の一時ファイルを開く) | `--editor <bin>` / `--force` | `pages:write` |
 | `update <path>` | 本文を非対話で置き換える | `-m, --message <text>` / `-f, --file <path>` / `--stdin` / `--force` / `--type <kind>` | `pages:write` |

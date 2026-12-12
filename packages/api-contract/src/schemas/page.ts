@@ -245,6 +245,25 @@ export const GetPageRequestSchema = z.object({
 });
 export type GetPageRequest = z.infer<typeof GetPageRequestSchema>;
 
+// Get one section of a page by the anchorId `revision.meta.toc` lists.
+export const GetPageSectionRequestSchema = GetPageRequestSchema.extend({
+  anchor: z.string().min(1),
+});
+export type GetPageSectionRequest = z.infer<typeof GetPageSectionRequestSchema>;
+
+export const GetPageSectionResponseSchema = z.object({
+  section: z.object({
+    pageId: z.string(),
+    path: z.string(),
+    revisionId: z.string(),
+    anchorId: z.string(),
+    level: z.number().int().min(1).max(6),
+    text: z.string(),
+    body: z.string(),
+  }),
+});
+export type GetPageSectionResponse = z.infer<typeof GetPageSectionResponseSchema>;
+
 // Get page response schema
 export const GetPageResponseSchema = z.object({
   page: PageWithRevisionAndCallerAccessSchema,
@@ -743,6 +762,20 @@ export const PageNotFoundErrorSchema = z.object({
   }),
 });
 
+export const PageSectionNotFoundErrorSchema = z.object({
+  error: z.object({
+    code: z.literal('PAGE_SECTION_NOT_FOUND'),
+    message: z.literal('Section not found'),
+  }),
+});
+
+export const PageContentTypeUnsupportedErrorSchema = z.object({
+  error: z.object({
+    code: z.literal('PAGE_CONTENT_TYPE_UNSUPPORTED'),
+    message: z.literal('Sections are not available for artifact (HTML) pages'),
+  }),
+});
+
 export const PageNotGrantedErrorSchema = z.object({
   error: z.object({
     code: z.literal('PAGE_NOT_GRANTED'),
@@ -770,6 +803,24 @@ export const PageWriteNotGrantedErrorSchema = z.object({
 export const PageRevisionErrorSchema = z.object({
   error: z.object({
     code: z.literal('PAGE_REVISION_ERROR'),
+    message: z.string(),
+  }),
+});
+
+// The write overlaps edits someone has typed into the page and not saved: nothing was changed. Read the page and
+// retry.
+export const PageLiveEditConflictErrorSchema = z.object({
+  error: z.object({
+    code: z.literal('PAGE_LIVE_EDIT_CONFLICT'),
+    message: z.string(),
+  }),
+});
+
+// The write reached the document being edited, but no revision was saved. Sending the same request again saves it
+// without applying it twice.
+export const PageLiveWriteNotSavedErrorSchema = z.object({
+  error: z.object({
+    code: z.literal('PAGE_LIVE_WRITE_NOT_SAVED'),
     message: z.string(),
   }),
 });
@@ -910,9 +961,13 @@ export const PageTransitionIncompleteErrorSchema = z.object({
 
 export type PageNotFoundError = z.infer<typeof PageNotFoundErrorSchema>;
 export type PageNotGrantedError = z.infer<typeof PageNotGrantedErrorSchema>;
+export type PageSectionNotFoundError = z.infer<typeof PageSectionNotFoundErrorSchema>;
+export type PageContentTypeUnsupportedError = z.infer<typeof PageContentTypeUnsupportedErrorSchema>;
 export type PageWriteRefusalDetails = Readonly<z.infer<typeof PageWriteRefusalDetailsSchema>>;
 export type PageWriteNotGrantedError = z.infer<typeof PageWriteNotGrantedErrorSchema>;
 export type PageRevisionError = z.infer<typeof PageRevisionErrorSchema>;
+export type PageLiveEditConflictError = z.infer<typeof PageLiveEditConflictErrorSchema>;
+export type PageLiveWriteNotSavedError = z.infer<typeof PageLiveWriteNotSavedErrorSchema>;
 export type IdempotencyKeyRequiredError = z.infer<typeof IdempotencyKeyRequiredErrorSchema>;
 export type IdempotencyKeyConflictError = z.infer<typeof IdempotencyKeyConflictErrorSchema>;
 export type PageTransitionInProgressError = z.infer<typeof PageTransitionInProgressErrorSchema>;

@@ -25,6 +25,8 @@ interface ConsentCardProps {
   scopes: string[];
   error: string | null;
   isApproving: boolean;
+  /** The request can no longer be answered from this screen. */
+  disabled?: boolean;
   onApprove: () => void;
   onDeny: () => void;
 }
@@ -34,7 +36,7 @@ interface ConsentCardProps {
  * all-or-nothing (PHASE3-Q8): the requested scopes are displayed for
  * transparency and the user either authorizes the whole set or cancels.
  */
-export function ConsentCard({ clientName, scopes, error, isApproving, onApprove, onDeny }: ConsentCardProps) {
+export function ConsentCard({ clientName, scopes, error, isApproving, disabled = false, onApprove, onDeny }: ConsentCardProps) {
   return (
     <Card className="w-full max-w-md">
       <CardHeader>
@@ -64,10 +66,10 @@ export function ConsentCard({ clientName, scopes, error, isApproving, onApprove,
         </div>
 
         <div className="flex justify-end gap-2 pt-2">
-          <Button type="button" variant="outline" onClick={onDeny} disabled={isApproving}>
+          <Button type="button" variant="outline" onClick={onDeny} disabled={disabled || isApproving}>
             {m['oauth.consent.deny']()}
           </Button>
-          <Button type="button" onClick={onApprove} disabled={isApproving || scopes.length === 0}>
+          <Button type="button" onClick={onApprove} disabled={disabled || isApproving || scopes.length === 0}>
             {isApproving ? m['oauth.consent.approving']() : m['oauth.consent.approve']()}
           </Button>
         </div>

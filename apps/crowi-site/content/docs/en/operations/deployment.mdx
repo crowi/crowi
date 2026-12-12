@@ -88,6 +88,8 @@ public origin. The browser talks only to that origin; the proxy routes by path.
                                 └────────┘    └────────┘
 ```
 
+Serve production over HTTPS. If you serve anything other than localhost over plain HTTP, authorization fails for external clients such as ChatGPT and Claude.ai, for the CLI and for the iOS app.
+
 Leave `NEXT_PUBLIC_API_URL` and `NEXT_PUBLIC_COLLAB_URL` **unset** on the web
 container: the browser uses relative HTTP paths and derives WS URLs from
 `window.location`, so nothing api-specific is baked into the image.
@@ -99,9 +101,10 @@ Caddy forwards the WebSocket `Upgrade` automatically and provisions TLS for you:
 ```
 wiki.example.com {
 	# HTTP API + attachments + OAuth/well-known metadata → api
-	# `/.well-known/*` is deliberately broad (not scoped to just
-	# `oauth-authorization-server`) so future OAuth metadata (e.g. RFC 9728
-	# oauth-protected-resource) is covered without another Caddyfile edit.
+	# The api serves both OAuth metadata documents
+	# (`oauth-authorization-server` and RFC 9728 `oauth-protected-resource`),
+	# and also answers `/.well-known/oauth-protected-resource/api/mcp` for MCP,
+	# so the matcher takes all of `/.well-known/*`.
 	# web CANNOT proxy this itself in a standalone production build
 	# (the built-in proxy target is frozen at build time), so the front proxy routing it
 	# to api directly is required. ACME challenges
@@ -126,7 +129,7 @@ wiki.example.com {
 ```nginx
 location /api/         { proxy_pass http://api:3000; }
 location /files/       { proxy_pass http://api:3000; }
-location /.well-known/ { proxy_pass http://api:3000; }  # OAuth discovery, etc.
+location /.well-known/ { proxy_pass http://api:3000; }  # OAuth discovery, the MCP metadata (/.well-known/oauth-protected-resource and its /api/mcp form), etc.
 
 # Realtime WebSocket namespaces — Upgrade-header passthrough is required
 # The trailing (/|$) also catches the bare `/collab` (no segment)
@@ -224,6 +227,10 @@ Attachment URLs require authentication. Only the routes the browser fetches itse
 If web and api live on **different origins** (e.g. web =
 `https://wiki.example.com`, api = `https://api.example.com`) with **no** single
 proxy in front, support is **partial** — prefer (A) for a Crowi wiki.
+
+<Callout type="warn">
+  **If web and api are on different sites (different registrable domains, such as `wiki.example.com` and `api.example.net`), allowing and cancelling on the authorization screen always fail.** Not only ChatGPT and Claude.ai but also signing in from the CLI and the iOS app stops working, because the cookie that ties an authorization to the browser that began it is not sent on requests to another site. Separate origins within one site (such as `wiki.example.com` and `api.example.com`) work. See [AI integrations](./ai-integrations).
+</Callout>
 
 What works: the browser's **HTTP API calls**. Set the browser-facing api URL on
 the web container at start (runtime, no rebuild):

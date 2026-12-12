@@ -32,19 +32,24 @@ import {
   AutocompleteRequestSchema,
   CreatePageRequestSchema,
   GetBacklinksRequestSchema,
+  formatTocLine,
   GetPageRequestSchema,
+  GetPageSectionRequestSchema,
   ListPageChildrenRequestSchema,
   ListPagesRequestSchema,
   ListRevisionsRequestSchema,
   RenamePageRequestSchema,
+  tocLabel,
   UpdatePageRequestSchema,
 } from '@crowi/api-contract';
 import { z } from 'zod';
 
 import { ApiToolError } from '../dispatch';
-import { okResult, okResultWithBody } from '../result';
+import { errorResult, okResult, okResultWithBody } from '../result';
 import type { ToolDescriptor } from '../server';
 import { PLAN_TOOL_SENTENCE } from './access-plans';
+import { ARTIFACT_HTML_RULES_NOTE } from './artifact-note';
+import { GUIDELINES_DESCRIPTION_NOTE } from './guidelines';
 
 // --- local shapes for routes without an exported named request schema ---
 
@@ -121,8 +126,7 @@ const RevertToRevisionShape = {
  * / `crowi_update_page` accept. Omitted (not inferred from `body`) means the
  * server default: markdown on create, the page's current kind on update.
  */
-const ARTIFACT_DESCRIPTION_NOTE =
-  "When content_type is 'artifact', supply one self-contained HTML document: no external or relative script, image, or module references; embed supported binary assets as data: URIs in permitted positions, and remove unsupported @import rules rather than replacing only their URLs. External stylesheets are not allowed except Google Fonts stylesheets when the wiki administrator has enabled web fonts; otherwise, Google Fonts references are rejected with FONT_REFERENCE_FORBIDDEN. Relative stylesheet references are not allowed. HTML a/area href may link within this document (#section) or to wiki pages (/team/guide, ./guide, ../guide, guide), optionally with a page fragment (/guide#overview). Use #id, not # or #a?b, for a same-document fragment; fragment-only links retain their existing rules, including an allowed literal %. Relative page links resolve from the artifact page's directory. External URLs such as http(s):, mailto:, tel:, and protocol-relative //host/... cannot be links; remove the href and show the address as body text. Rewrite a full or protocol-relative URL for this wiki as a page path such as /team/guide, and use the ./ prefix for a colon only when it belongs to a real wiki page name, such as ./ADR:0001. Treat an href beginning with // as a protocol-relative URL, not as a page path with repeated slashes. Remove a placeholder or javascript: href from script-controlled elements rather than turning it into a page path. Links inside artifact HTML must use page paths such as /team/guide or ./guide; neither the full-origin ID form <wiki origin>/<page id> nor the root-level /<page id> form is allowed. Wiki page paths cannot contain a query (/guide?edit=1) or target reserved routes such as /admin, /logout, /-/, API, or delivery paths. Absolute reserved targets are rejected on save; relative targets are checked after resolution when clicked. In page names, every percent escape must be valid %HH; write a literal % as %25 (/discount/100%25off, not /discount/100%off). On rejection, use ruleId, target, diagnosticCode when present, and the message to fix and save the HTML.";
+const ARTIFACT_DESCRIPTION_NOTE = `When content_type is 'artifact', supply one self-contained HTML document: ${ARTIFACT_HTML_RULES_NOTE}`;
 const ContentTypeField = z
   .enum(['markdown', 'artifact'])
   .optional()
@@ -264,6 +268,45 @@ const mapPageResult = (body: unknown) => {
   });
 };
 
+/**
+ * `crowi_get_toc` — the selected revision's headings from the same `GET /pages` answer. An artifact revision has no
+ * markdown headings, so it is refused here (the route itself answers 200 for it).
+ */
+const mapTocResult = (body: unknown) => {
+  const page = (body as { page?: Json }).page ?? {};
+  const revision = (page.revision as Json | undefined) ?? {};
+  const contentType = typeof revision.contentType === 'string' ? revision.contentType : (page.contentType ?? 'markdown');
+  if (contentType !== 'markdown') {
+    return errorResult(
+      new ApiToolError(422, { error: { code: 'PAGE_CONTENT_TYPE_UNSUPPORTED', message: 'Sections are not available for artifact (HTML) pages' } }),
+    );
+  }
+  const meta = (revision.meta as Json | undefined) ?? {};
+  const entries = ((meta.toc as Array<{ level: number; text: string; anchorId: string }> | undefined) ?? []).filter(
+    (entry) => entry && typeof entry.anchorId === 'string',
+  );
+  return okResultWithBody(entries.length ? entries.map(formatTocLine).join('\n') : 'No headings.', {
+    path: page.path,
+    page_id: page._id,
+    revision_id: revision._id,
+    content_type: contentType,
+    toc: entries.map((entry) => ({ level: entry.level, text: tocLabel(entry.text), anchor_id: entry.anchorId })),
+  });
+};
+
+/** `crowi_get_section` — one section's markdown from `GET /pages/section`. */
+const mapSectionResult = (body: unknown) => {
+  const section = (body as { section?: Json }).section ?? {};
+  return okResultWithBody(typeof section.body === 'string' ? section.body : '', {
+    path: section.path,
+    page_id: section.pageId,
+    revision_id: section.revisionId,
+    anchor_id: section.anchorId,
+    level: section.level,
+    text: typeof section.text === 'string' ? tocLabel(section.text) : section.text,
+  });
+};
+
 /** `{ revision }` single revision body (carried in both places, see above). */
 const mapRevisionResult = (body: unknown) => {
   const revision = (body as { revision?: Json }).revision ?? {};
@@ -363,6 +406,28 @@ export const pageTools: ToolDescriptor[] = [
     resultMapper: mapPageResult,
   },
   {
+    name: 'crowi_get_toc',
+    description:
+      'List the headings of a long markdown page (by `path` or `page_id`, optionally `revision_id`) without its body. Each heading is `anchor_id`, its depth and its text; `anchor_id` is what `crowi_get_section` takes. Use this first, then call `crowi_get_section` with the `anchor_id` of the part you need instead of reading the whole page with `crowi_get_page`. Not available for artifact (HTML) pages.',
+    method: 'GET',
+    path: '/pages',
+    schema: GetPageRequestSchema.shape,
+    kind: 'query',
+    scope: 'pages:read',
+    resultMapper: mapTocResult,
+  },
+  {
+    name: 'crowi_get_section',
+    description:
+      'Read one section of a markdown page: the heading whose `anchor_id` `crowi_get_toc` returned, and everything under it up to the next heading of the same or a higher level (deeper sub-headings are included). Pass `path` or `page_id` as for `crowi_get_page`, plus `anchor`. Call `crowi_get_toc` first to learn the anchors. Not available for artifact (HTML) pages.',
+    method: 'GET',
+    path: '/pages/section',
+    schema: GetPageSectionRequestSchema.shape,
+    kind: 'query',
+    scope: 'pages:read',
+    resultMapper: mapSectionResult,
+  },
+  {
     name: 'crowi_list_pages',
     description:
       'List wiki pages under a `path` or created by a `user`, paginated. Returns page paths and metadata, not bodies. Each `pages[].access` is what this token may do on that page (null: unknown); `portalPage` / `contentPage` carry only `_id`, `path` and `access`.',
@@ -428,7 +493,7 @@ export const pageTools: ToolDescriptor[] = [
   // --------------------------------------------------------------- writes
   {
     name: 'crowi_create_page',
-    description: `Create a new wiki page at \`path\` with \`body\` (markdown by default; optional \`grant\` sets the new page's initial visibility: 1 public, 2 restricted, 3 specified, 4 owner). Fails if a page already exists at \`path\`. Paths are slash-separated hierarchies; date-based pages nest by slash, not hyphens — use \`/parent/YYYY/MM/DD/title\` (e.g. /crowi/qa/2026/06/08/mcp-server), not \`/parent/2026-06-08-title\`. The result's \`outcome\` is \`created\`, or \`pending\` when the server accepted the page but did not publish it yet: then call this tool again with only \`resumePageId\` (the returned page id) to finish it, or only \`cancelCreationPageId\` to cancel it — neither resends the body. ${ARTIFACT_DESCRIPTION_NOTE}`,
+    description: `Create a new wiki page at \`path\` with \`body\` (markdown by default; optional \`grant\` sets the new page's initial visibility: 1 public, 2 restricted, 3 specified, 4 owner). Fails if a page already exists at \`path\`. Paths are slash-separated hierarchies; date-based pages nest by slash, not hyphens — use \`/parent/YYYY/MM/DD/title\` (e.g. /crowi/qa/2026/06/08/mcp-server), not \`/parent/2026-06-08-title\`. ${GUIDELINES_DESCRIPTION_NOTE} The result's \`outcome\` is \`created\`, or \`pending\` when the server accepted the page but did not publish it yet: then call this tool again with only \`resumePageId\` (the returned page id) to finish it, or only \`cancelCreationPageId\` to cancel it — neither resends the body. ${ARTIFACT_DESCRIPTION_NOTE}`,
     method: 'POST',
     path: '/pages',
     // The whole strict object, not its shape: an unknown key (a stray `revision_id`, a typo) is refused by the SDK. The
@@ -448,7 +513,7 @@ export const pageTools: ToolDescriptor[] = [
   },
   {
     name: 'crowi_update_page',
-    description: `Update a page (\`page_id\`) with a new \`body\`. ALWAYS pass \`revision_id\` (the page's current revision, from \`crowi_get_page\`) for optimistic locking — a stale \`revision_id\` returns a 409 conflict and you must re-fetch the page and retry. The returned \`revision_id\` is the new one for chaining edits. Omitting \`content_type\` keeps the page's current kind. This changes the body only: \`grant\` and any other unknown argument are rejected. ${PLAN_TOOL_SENTENCE} ${ARTIFACT_DESCRIPTION_NOTE}`,
+    description: `Update a page (\`page_id\`) with a new \`body\`. ALWAYS pass \`revision_id\` (the page's current revision, from \`crowi_get_page\`) for optimistic locking — a stale \`revision_id\` returns a 409 conflict and you must re-fetch the page and retry. The returned \`revision_id\` is the new one for chaining edits. If people are editing the page, your change appears in their editor without a reload and their unsaved typing is kept. The returned body is what was saved and may include that typing; base your next edit on it or on the body you sent — neither removes their input. A 409 \`PAGE_LIVE_EDIT_CONFLICT\` means your change overlaps unsaved typing: read the page again with \`crowi_get_page\` and retry. A 503 \`PAGE_LIVE_WRITE_NOT_SAVED\` means the change reached the editor but was not saved: call again with the same arguments. Omitting \`content_type\` keeps the page's current kind. This changes the body only: \`grant\` and any other unknown argument are rejected. ${PLAN_TOOL_SENTENCE} ${ARTIFACT_DESCRIPTION_NOTE}`,
     method: 'PUT',
     path: '/pages',
     // The whole strict object: `grant`, like any other unknown key, is refused before anything is dispatched.
@@ -460,8 +525,7 @@ export const pageTools: ToolDescriptor[] = [
   },
   {
     name: 'crowi_rename_page',
-    description:
-      'Rename/move a page (`page_id`) to `new_path`. Optionally pass `revision_id` (optimistic lock), `create_redirect` to leave a redirect at the old path (omitted means no redirect), and `include_descendants` to move the whole subtree. Pass `preview: true` first to see what the move would do; when it returns a `previewToken`, execute with that token, a `strategy` from its `allowedStrategies` when it lists any, and the confirmations it asks for. A pending answer is not a success: call again with the same arguments and idempotencyKey.',
+    description: `Rename/move a page (\`page_id\`) to \`new_path\`. ${GUIDELINES_DESCRIPTION_NOTE} Optionally pass \`revision_id\` (optimistic lock), \`create_redirect\` to leave a redirect at the old path (omitted means no redirect), and \`include_descendants\` to move the whole subtree. Pass \`preview: true\` first to see what the move would do; when it returns a \`previewToken\`, execute with that token, a \`strategy\` from its \`allowedStrategies\` when it lists any, and the confirmations it asks for. A pending answer is not a success: call again with the same arguments and idempotencyKey.`,
     method: 'POST',
     path: '/pages/rename',
     schema: { ...RenamePageRequestSchema.shape, ...HierarchyToolFields },

@@ -41,6 +41,18 @@ vi.mock('@/lib/use-html-sanitization-policy', () => ({
   },
 }));
 
+// Only an embedded artifact frame reads these; without delivery info a frame stays waiting.
+const { appInfoRef, mintEmbedded } = vi.hoisted(() => ({
+  appInfoRef: { value: { data: undefined as unknown, isError: false } },
+  mintEmbedded: vi.fn(),
+}));
+vi.mock('@/lib/use-app-info', () => ({ useAppInfo: () => appInfoRef.value }));
+vi.mock('@/lib/use-artifact-url', () => ({ useMintEmbeddedArtifactUrl: () => ({ mutateAsync: mintEmbedded, reset: vi.fn() }) }));
+vi.mock('next/navigation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('next/navigation')>()),
+  useRouter: () => ({ push: vi.fn() }),
+}));
+
 const HEX = 'b'.repeat(24);
 
 /** Build a mdast root whose single paragraph holds one link node. */
@@ -1429,5 +1441,58 @@ describe('PageContent — an author <a> without a usable href reads as text', ()
     const self = screen.getByText('self');
     expect(self.getAttribute('href')).toBe('');
     expect(self.getAttribute('class')).toContain('text-primary');
+  });
+});
+
+describe('PageContent — embedded artifacts', () => {
+  const EMBED = `/api/attachments/${HEX}#crowi-artifact`;
+  const ARTIFACT_ORIGIN = 'https://artifacts.example';
+  const link = (url: string, value = 'Sales chart') => ({ type: 'link', url, children: [{ type: 'text', value }] });
+  const paragraph = (...children: unknown[]) => ({ type: 'paragraph', children });
+  const embeds = (container: HTMLElement) => container.querySelectorAll('[data-testid="embedded-artifact"]');
+
+  afterEach(() => {
+    appInfoRef.value = { data: undefined, isError: false };
+  });
+
+  it('shows a frame for a paragraph holding only the embed link, surrounding whitespace aside', () => {
+    const { container } = renderPage(
+      pageWithAst({ type: 'root', children: [paragraph(link(EMBED)), paragraph({ type: 'text', value: ' ' }, link(EMBED, 'Second'))] }),
+    );
+    expect(embeds(container)).toHaveLength(2);
+    expect(embeds(container)[0].textContent).toContain('Sales chart');
+    expect(container.querySelector(`a[href="${EMBED}"]`)).toBeNull();
+  });
+
+  it.each([
+    ['text beside the link', paragraph({ type: 'text', value: 'See ' }, link(EMBED))],
+    ['two links', paragraph(link(EMBED), link(EMBED))],
+    ['no fragment', paragraph(link(`/api/attachments/${HEX}`))],
+    ['another fragment', paragraph(link(`/api/attachments/${HEX}#other`))],
+    ['the original download', paragraph(link(`/api/attachments/${HEX}/original#crowi-artifact`))],
+    ['a query string', paragraph(link(`/api/attachments/${HEX}?v=1#crowi-artifact`))],
+    ['a tight list item', { type: 'list', spread: false, children: [{ type: 'listItem', spread: false, children: [paragraph(link(EMBED))] }] }],
+  ])('keeps an ordinary link for %s', (_label, node) => {
+    const { container } = renderPage(pageWithAst({ type: 'root', children: [node] }));
+    expect(embeds(container)).toHaveLength(0);
+    expect(screen.getAllByRole('link').length).toBeGreaterThan(0);
+  });
+
+  it("rejects an author's iframe on the artifact origin next to an embed, leaving only the embed's own frame", async () => {
+    appInfoRef.value = { data: { artifactDelivery: { enabled: true, origin: ARTIFACT_ORIGIN } }, isError: false };
+    mintEmbedded.mockResolvedValue({ url: `${ARTIFACT_ORIGIN}/api/artifact/embedded?t=tok`, expiresAt: '' });
+    policyRef.value = {
+      policy: 'relaxed',
+      iframeOrigins: { webOrigin: 'https://wiki.example', apiOrigin: 'https://wiki.example', artifactOrigin: ARTIFACT_ORIGIN },
+    };
+    const { container } = renderPage(
+      pageWithAst({ type: 'root', children: [paragraph(link(EMBED)), { type: 'html', value: `<iframe src="${ARTIFACT_ORIGIN}/api/artifact/x"></iframe>` }] }),
+    );
+    await act(async () => {
+      await Promise.resolve();
+    });
+    const frames = container.querySelectorAll('iframe');
+    expect(frames).toHaveLength(1);
+    expect(frames[0].getAttribute('src')).toMatch(/^\/_artifact-frame\?src=/);
   });
 });

@@ -513,3 +513,77 @@ describe('attach download', () => {
     expect(printed).toEqual({ id: ATTACHMENT_ID, path: out, bytes: bytes.length, filename: 'note.txt' });
   });
 });
+
+describe('attach add --artifact', () => {
+  const pageResponse = () => jsonResponse(200, { page: { _id: 'p1', path: '/a', revision: { _id: 'r1' } } });
+  const MARKDOWN = '[widget.html](/api/attachments/65f0c0ffee0000000000abcd#crowi-artifact)';
+  const written = () => stdout.mock.calls.map(([chunk]) => String(chunk)).join('');
+  const run = (...args: string[]) =>
+    build()
+      .parseAsync(['attach', 'add', '/a', ...args], { from: 'user' })
+      .then(
+        () => undefined,
+        (err: unknown) => err as CliError,
+      );
+  const htmlFile = (name = 'widget.html') => {
+    const file = join(tmpRoot, name);
+    writeFileSync(file, '<p>widget</p>');
+    return file;
+  };
+
+  it('sends artifact=true and prints the Markdown that embeds the upload', async () => {
+    fetchMock.mockResolvedValueOnce(pageResponse());
+    fetchMock.mockResolvedValueOnce(jsonResponse(404, undefined));
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { url: '/api/attachments/65f0c0ffee0000000000abcd', markdown: MARKDOWN }));
+
+    expect(await run(htmlFile(), '--artifact')).toBeUndefined();
+
+    expect((fetchMock.mock.calls[2][1].body as FormData).get('artifact')).toBe('true');
+    expect(written()).toContain(MARKDOWN);
+  });
+
+  it('exits 6 on a rejected artifact, naming the rule, reason and target', async () => {
+    fetchMock.mockResolvedValueOnce(pageResponse());
+    fetchMock.mockResolvedValueOnce(jsonResponse(404, undefined));
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse(422, {
+        error: {
+          code: 'ARTIFACT_WRITE_REJECTED',
+          ruleId: 'AI-R13',
+          reason: 'SCRIPT_TYPE_FORBIDDEN',
+          message: 'This script type is not allowed in an artifact page.',
+          target: 'script[type]',
+        },
+      }),
+    );
+
+    const error = await run(htmlFile(), '--artifact');
+
+    expect(error?.exitCode).toBe(6);
+    expect(error?.message).toContain('AI-R13');
+    expect(error?.message).toContain('SCRIPT_TYPE_FORBIDDEN');
+    expect(error?.message).toContain('script[type]');
+  });
+
+  it('rejects a file that is not HTML without uploading it', async () => {
+    fetchMock.mockResolvedValueOnce(pageResponse());
+    fetchMock.mockResolvedValueOnce(jsonResponse(404, undefined));
+
+    const error = await run(htmlFile('notes.txt'), '--artifact');
+
+    expect(error?.exitCode).toBe(6);
+    expect(uploadPostCalls(fetchMock)).toHaveLength(0);
+  });
+
+  it('without the flag sends no artifact field and prints the URL', async () => {
+    fetchMock.mockResolvedValueOnce(pageResponse());
+    fetchMock.mockResolvedValueOnce(jsonResponse(404, undefined));
+    fetchMock.mockResolvedValueOnce(jsonResponse(200, { url: '/api/attachments/65f0c0ffee0000000000abcd' }));
+
+    expect(await run(htmlFile())).toBeUndefined();
+
+    expect((fetchMock.mock.calls[2][1].body as FormData).has('artifact')).toBe(false);
+    expect(written()).toContain('/api/attachments/65f0c0ffee0000000000abcd');
+    expect(written()).not.toContain('crowi-artifact');
+  });
+});

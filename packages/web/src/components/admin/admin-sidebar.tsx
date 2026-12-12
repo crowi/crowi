@@ -4,7 +4,9 @@ import { useMemo } from 'react';
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
 import {
+  BookText,
   Bell,
+  Bot,
   Cloud,
   Database,
   HardDrive,
@@ -93,6 +95,12 @@ const STATIC_GROUPS: AdminNavGroup[] = [
         description: () => m['admin.nav_app_summary'](),
       },
       {
+        href: '/admin/wiki-guidelines',
+        label: () => m['admin.nav_wiki_guidelines'](),
+        icon: BookText,
+        description: () => m['admin.nav_wiki_guidelines_summary'](),
+      },
+      {
         href: '/admin/security',
         label: () => m['admin.nav_security'](),
         icon: ShieldCheck,
@@ -115,6 +123,12 @@ const STATIC_GROUPS: AdminNavGroup[] = [
         label: () => m['admin.nav_auth'](),
         icon: KeyRound,
         description: () => m['admin.nav_auth_summary'](),
+      },
+      {
+        href: '/admin/ai-integrations',
+        label: () => m['admin.nav_ai_integrations'](),
+        icon: Bot,
+        description: () => m['admin.nav_ai_integrations_summary'](),
       },
       {
         href: '/admin/plugins',

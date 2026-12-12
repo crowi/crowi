@@ -17,9 +17,18 @@
  *   - `headerTokenKinds`: which Bearer credential kinds a boundary accepts
  *     via the header (`pat` / `access` / `oauth_access`). `createJwtAuth`
  *     and `createAttachmentAuth` accept all three; `createMcpAuth` accepts
- *     only `pat` (RFC-0022 §6.2/§7 — OAuth resource/audience binding is not
- *     implemented yet, so `oauth_access` is rejected at this boundary until
- *     it is).
+ *     `pat` and `oauth_access` (RFC-0022 §6.2/§7), the latter only when it is
+ *     bound to the MCP resource (`audience: require`).
+ *
+ *   - `audience`: how an audience-bound `oauth_access` token (one carrying
+ *     `aud`, minted for the MCP resource) is treated. Every boundary today is
+ *     `forbid` except MCP — REST must never honour a token minted for another
+ *     resource (RFC-0022 §6.4), while `/mcp` `require`s an `oauth_access`
+ *     whose `iss` / `aud` / `family_id` match its canonical resource, whose
+ *     client is admitted (`service/oauth-client-resolver.ts`; an external
+ *     client's scopes are narrowed to the policy cap) and whose refresh-token
+ *     family is not revoked. The field is required so a new boundary cannot be
+ *     added without stating its audience handling.
  *
  * Every boundary shares the rest: 401 `AUTHENTICATION_REQUIRED` on missing /
  * invalid / expired token or unknown user (body shape matches
@@ -35,6 +44,7 @@ import { getCookie } from 'hono/cookie';
 import { createMiddleware } from 'hono/factory';
 import type Crowi from 'src/crowi';
 import type { UserDocument } from 'src/models/user';
+import { narrowToPermittedScopes, resolveAdmittedOAuthClient } from 'src/service/oauth-client-resolver';
 import { createJwtUtil, isCurrentAuthVersion } from 'src/util/jwt';
 import type { z } from 'zod';
 
@@ -69,12 +79,25 @@ export const AUTH_REQUIRED_BODY: AuthenticationRequiredError = {
  */
 export type AuthContext = { kind: 'web'; via: 'header' | 'cookie' } | { kind: 'oauth'; clientId: string; expiresAt: number } | { kind: 'pat'; tokenId: string };
 
+/**
+ * The already-authenticated caller of an in-process MCP tool dispatch
+ * (`mcp/dispatch.ts`). `kind: 'web'` is excluded: a dispatch context is only
+ * ever minted for a PAT / OAuth caller, so admin routes keep rejecting it.
+ */
+export interface DispatchAuth {
+  user: UserDocument;
+  authScopes: ReadonlySet<Scope>;
+  authContext: Exclude<AuthContext, { kind: 'web' }>;
+}
+
 export interface HonoAuthVariables {
   user: UserDocument;
   /** Scopes the authenticated principal holds (web sessions = all). */
   authScopes: ReadonlySet<Scope>;
   /** How the request authenticated; lets handlers branch web vs. OAuth. */
   authContext: AuthContext;
+  /** Set only by `mcp/dispatch.ts#createDispatchAuthMiddleware`; read only by `createJwtAuth`. */
+  dispatchAuth?: DispatchAuth;
 }
 
 /** Header-Bearer credential kinds a `CredentialPolicy` may accept. The cookie fallback is always `access`-only, gated separately by `cookieEligible`. */
@@ -87,7 +110,14 @@ export type HeaderTokenKind = 'pat' | 'access' | 'oauth_access';
 export interface CredentialPolicy {
   cookieEligible: boolean;
   headerTokenKinds: ReadonlySet<HeaderTokenKind>;
+  audience: AudiencePolicy;
 }
+
+/** How a boundary treats an `oauth_access` token that carries `aud`. */
+export type AudiencePolicy = { mode: 'forbid' } | { mode: 'require'; issuer: string; audience: string };
+
+/** Reject every audience-bound token (the REST boundaries, and MCP until it accepts them). */
+export const AUDIENCE_POLICY_FORBID: AudiencePolicy = { mode: 'forbid' };
 
 /** Every header-Bearer credential kind — the `createJwtAuth` / `createAttachmentAuth` default. */
 export const HEADER_TOKEN_KINDS_STANDARD: ReadonlySet<HeaderTokenKind> = new Set(['pat', 'access', 'oauth_access']);
@@ -98,6 +128,8 @@ export type CredentialResolution = { ok: true } | { ok: false; status: 401 } | {
 export const createAuthDeps = (crowi: Crowi) => ({
   User: crowi.model('User'),
   PersonalAccessToken: crowi.model('PersonalAccessToken'),
+  admitMcpClient: (clientId: string) => resolveAdmittedOAuthClient(crowi, clientId, 'mcp'),
+  OAuthTokenFamilyRevocation: crowi.model('OAuthTokenFamilyRevocation'),
   jwtUtil: createJwtUtil(crowi),
 });
 
@@ -136,7 +168,7 @@ export type AuthDeps = ReturnType<typeof createAuthDeps>;
  * account's PAT never bumps `lastUsedAt`.
  */
 export async function resolveCredential(c: Context<{ Variables: HonoAuthVariables }>, deps: AuthDeps, policy: CredentialPolicy): Promise<CredentialResolution> {
-  const { User, PersonalAccessToken, jwtUtil } = deps;
+  const { User, PersonalAccessToken, admitMcpClient, OAuthTokenFamilyRevocation, jwtUtil } = deps;
   const authHeader = c.req.header('authorization');
 
   let token: string | null = null;
@@ -175,7 +207,8 @@ export async function resolveCredential(c: Context<{ Variables: HonoAuthVariable
   // records, so the generation check must not apply to them), otherwise
   // it is the token's `av` claim, `undefined` for tokens minted before
   // the claim existed.
-  let resolved: { userId: string; sessionAuthVersion: number | undefined | false; apply: (user: UserDocument) => Promise<void> } | null = null;
+  let resolved: { userId: string; sessionAuthVersion: number | undefined | false; familyId?: string; apply: (user: UserDocument) => Promise<void> } | null =
+    null;
 
   const isPat = !fromCookie && token.startsWith(PersonalAccessToken.TOKEN_PREFIX);
 
@@ -221,9 +254,43 @@ export async function resolveCredential(c: Context<{ Variables: HonoAuthVariable
       return { ok: false, status: 401 };
     }
 
-    const payload = jwtUtil.verifyToken(token, candidateTypes);
-    if (!payload) {
-      return { ok: false, status: 401 };
+    const required = policy.audience.mode === 'require' ? policy.audience : null;
+    let familyId: string | undefined;
+    let permittedScopes: readonly Scope[] | null = null;
+    let payload: ReturnType<typeof jwtUtil.verifyToken<'access' | 'refresh' | 'oauth_access'>>;
+    if (required) {
+      if (!policy.headerTokenKinds.has('oauth_access')) {
+        return { ok: false, status: 401 };
+      }
+      // R-1..R-4 (MCP audience acceptance): only an `oauth_access` bound to
+      // this issuer and audience qualifies; a web session never does here.
+      payload = jwtUtil.verifyToken(token, ['oauth_access'], { issuer: required.issuer, audience: required.audience });
+      if (!payload || payload.type !== 'oauth_access') {
+        return { ok: false, status: 401 };
+      }
+      // jsonwebtoken accepts an `aud` array that merely contains the value; MCP does not.
+      if (payload.aud !== required.audience) {
+        return { ok: false, status: 401 };
+      }
+      if (typeof payload.family_id !== 'string' || payload.family_id === '') {
+        return { ok: false, status: 401 };
+      }
+      const admission = await admitMcpClient(payload.client_id);
+      if (!admission.ok) {
+        return { ok: false, status: 401 };
+      }
+      permittedScopes = admission.permittedScopes;
+      familyId = payload.family_id;
+    } else {
+      payload = jwtUtil.verifyToken(token, candidateTypes);
+      if (!payload) {
+        return { ok: false, status: 401 };
+      }
+      // Defence in depth on top of `verifyToken`'s fixed issuer: a token with
+      // `aud` was minted for another resource and must not authenticate here.
+      if (payload.type === 'oauth_access' && payload.aud !== undefined) {
+        return { ok: false, status: 401 };
+      }
     }
     // Every issued token is signed with an `exp`; an OAuth token without one has no lifetime to hold a connection to.
     const { exp } = payload as { exp?: unknown };
@@ -233,6 +300,7 @@ export async function resolveCredential(c: Context<{ Variables: HonoAuthVariable
     }
     resolved = {
       userId: payload.userId,
+      familyId,
       // OAuth access tokens are not web sessions; only `access` (Bearer
       // or the cookie fallback) carries the session generation.
       sessionAuthVersion: payload.type === 'oauth_access' ? false : payload.av,
@@ -242,7 +310,7 @@ export async function resolveCredential(c: Context<{ Variables: HonoAuthVariable
         // OAuth tokens are limited to their parsed `scope` claim.
         c.set('user', user);
         if (payload.type === 'oauth_access') {
-          c.set('authScopes', parseScopeClaim(payload.scope));
+          c.set('authScopes', new Set(narrowToPermittedScopes(parseScopeClaim(payload.scope), permittedScopes)));
           c.set('authContext', { kind: 'oauth', clientId: payload.client_id, expiresAt: expiresAt as number });
         } else {
           c.set('authScopes', ALL_SCOPES);
@@ -254,6 +322,12 @@ export async function resolveCredential(c: Context<{ Variables: HonoAuthVariable
 
   const user = await User.findById(resolved.userId);
   if (!user) {
+    return { ok: false, status: 401 };
+  }
+
+  // R-6: a revoked refresh-token family kills its access tokens too. Read
+  // before the status check so a revoked token never leaks the owner's status.
+  if (resolved.familyId !== undefined && (await OAuthTokenFamilyRevocation.isRevoked(resolved.familyId, user._id))) {
     return { ok: false, status: 401 };
   }
 
@@ -297,6 +371,20 @@ export async function resolveCredential(c: Context<{ Variables: HonoAuthVariable
   return { ok: true };
 }
 
+/**
+ * Copy the private dispatch context (see `DispatchAuth`) onto the request's
+ * auth variables. Only `createJwtAuth` calls this: the attachment and MCP
+ * boundaries deliberately ignore a dispatch context.
+ */
+const applyDispatchAuth = (c: Context<{ Variables: HonoAuthVariables }>): boolean => {
+  const dispatchAuth = c.get('dispatchAuth');
+  if (!dispatchAuth) return false;
+  c.set('user', dispatchAuth.user);
+  c.set('authScopes', dispatchAuth.authScopes);
+  c.set('authContext', dispatchAuth.authContext);
+  return true;
+};
+
 /** `c.json(...)` for a `resolveCredential` failure — shared by the two REST boundaries below (`createJwtAuth`, `createAttachmentAuth`). `mcp/auth.ts#createMcpAuth` maps 401 to a JSON-RPC envelope instead, so it does not use this helper. */
 const respondToCredentialFailure = (c: Context, result: Extract<CredentialResolution, { ok: false }>) => {
   if (result.status === 401) {
@@ -319,7 +407,11 @@ export const createJwtAuth = (crowi: Crowi) => {
   const deps = createAuthDeps(crowi);
 
   return createMiddleware<{ Variables: HonoAuthVariables }>(async (c, next) => {
-    const result = await resolveCredential(c, deps, { cookieEligible: false, headerTokenKinds: HEADER_TOKEN_KINDS_STANDARD });
+    if (applyDispatchAuth(c)) {
+      await next();
+      return;
+    }
+    const result = await resolveCredential(c, deps, { cookieEligible: false, headerTokenKinds: HEADER_TOKEN_KINDS_STANDARD, audience: AUDIENCE_POLICY_FORBID });
     if (!result.ok) {
       return respondToCredentialFailure(c, result);
     }
@@ -352,7 +444,7 @@ export const createAttachmentAuth = (crowi: Crowi) => {
 
   return createMiddleware<{ Variables: HonoAuthVariables }>(async (c, next) => {
     const cookieEligible = isAttachmentDeliveryRequest(c.req.method, c.req.path);
-    const result = await resolveCredential(c, deps, { cookieEligible, headerTokenKinds: HEADER_TOKEN_KINDS_STANDARD });
+    const result = await resolveCredential(c, deps, { cookieEligible, headerTokenKinds: HEADER_TOKEN_KINDS_STANDARD, audience: AUDIENCE_POLICY_FORBID });
     if (!result.ok) {
       return respondToCredentialFailure(c, result);
     }

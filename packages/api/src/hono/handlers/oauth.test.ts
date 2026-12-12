@@ -5,6 +5,8 @@ import type { UserDocument } from 'src/models/user';
 import { type ConfigRow, restoreCrowiConfig, snapshotCrowiConfig } from 'src/test/config-snapshot';
 import { app, crowi } from 'src/test/setup';
 import { createJwtUtil } from 'src/util/jwt';
+import { buildMcpResource } from 'src/util/oauth-resource';
+import { authorizeThroughContext, createAuthorizeContext, denyThroughContext } from 'src/test/oauth-authorize-helpers';
 import request from 'supertest';
 
 /**
@@ -25,8 +27,8 @@ import request from 'supertest';
  *  - scope outside the client's allowed set rejected
  *  - revoke: refresh + PAT revoked (then 401 / invalid_grant), unknown → 200
  *  - discovery shape
- *  - RFC-0016 Phase 0: GET /oauth/client-info (200 / 404), crowi-ios trusted
- *    first-party custom-scheme authorize → token end-to-end
+ *  - RFC-0016 Phase 0: crowi-ios trusted first-party custom-scheme
+ *    authorize → token end-to-end
  */
 
 const seedActiveUser = async (info: { name: string; username: string; email: string; password: string }) => {
@@ -91,7 +93,7 @@ describe('Routes /api/oauth (Hono)', () => {
     await Device().deleteMany({ clientId: 'crowi-cli' });
   });
 
-  const authorize = (body: Record<string, unknown>) => request(app).post('/api/oauth/authorize').set('Authorization', `Bearer ${webToken}`).send(body);
+  const authorize = (params: Record<string, unknown>) => authorizeThroughContext(app, webToken, params);
 
   const authorizeOk = async (scope = 'pages:read pages:write') => {
     const { verifier, challenge } = pkce();
@@ -111,7 +113,7 @@ describe('Routes /api/oauth (Hono)', () => {
     return { code: code as string, verifier };
   };
 
-  const deny = (body: Record<string, unknown>) => request(app).post('/api/oauth/authorize/deny').set('Authorization', `Bearer ${webToken}`).send(body);
+  const deny = (params: Record<string, unknown>) => denyThroughContext(app, webToken, params);
 
   describe('POST /oauth/authorize/deny', () => {
     it('returns the registered redirect_uri with error=access_denied and state, and no code', async () => {
@@ -150,14 +152,11 @@ describe('Routes /api/oauth (Hono)', () => {
 
     it('is web-session only (403 for an OAuth bearer, 401 without a bearer)', async () => {
       const oauthToken = createJwtUtil(crowi).signOauthAccessToken({ user, scopes: ['pages:read'], clientId: 'crowi-cli' });
-      const forbidden = await request(app)
-        .post('/api/oauth/authorize/deny')
-        .set('Authorization', `Bearer ${oauthToken}`)
-        .send({ client_id: 'crowi-cli', redirect_uri: REDIRECT });
+      const forbidden = await request(app).post('/api/oauth/authorize/deny').set('Authorization', `Bearer ${oauthToken}`).send({ context: 'any' });
       expect(forbidden.status).toBe(403);
       expect(forbidden.body.error.code).toBe('FORBIDDEN');
 
-      const anon = await request(app).post('/api/oauth/authorize/deny').send({ client_id: 'crowi-cli', redirect_uri: REDIRECT });
+      const anon = await request(app).post('/api/oauth/authorize/deny').send({ context: 'any' });
       expect(anon.status).toBe(401);
     });
 
@@ -226,27 +225,13 @@ describe('Routes /api/oauth (Hono)', () => {
 
     it('is web-session only — an OAuth bearer cannot mint codes (403)', async () => {
       const oauthToken = createJwtUtil(crowi).signOauthAccessToken({ user, scopes: ['pages:read'], clientId: 'crowi-cli' });
-      const { challenge } = pkce();
-      const res = await request(app).post('/api/oauth/authorize').set('Authorization', `Bearer ${oauthToken}`).send({
-        client_id: 'crowi-cli',
-        redirect_uri: REDIRECT,
-        scope: 'pages:read',
-        code_challenge: challenge,
-        code_challenge_method: 'S256',
-      });
+      const res = await request(app).post('/api/oauth/authorize').set('Authorization', `Bearer ${oauthToken}`).send({ context: 'any' });
       expect(res.status).toBe(403);
       expect(res.body.error.code).toBe('FORBIDDEN');
     });
 
     it('requires authentication (401 without bearer)', async () => {
-      const { challenge } = pkce();
-      const res = await request(app).post('/api/oauth/authorize').send({
-        client_id: 'crowi-cli',
-        redirect_uri: REDIRECT,
-        scope: 'pages:read',
-        code_challenge: challenge,
-        code_challenge_method: 'S256',
-      });
+      const res = await request(app).post('/api/oauth/authorize').send({ context: 'any' });
       expect(res.status).toBe(401);
     });
   });
@@ -1046,6 +1031,9 @@ describe('Routes /api/oauth (Hono)', () => {
       expect(res.body.scopes_supported).toEqual(expect.arrayContaining(['pages:read', 'pages:write']));
       expect(res.body.scopes_supported).not.toContain('admin:read');
       expect(res.body.token_endpoint_auth_methods_supported).toContain('none');
+      expect(res.body.authorization_response_iss_parameter_supported).toBe(true);
+      expect(res.body).not.toHaveProperty('client_id_metadata_document_supported');
+      expect(res.body).not.toHaveProperty('registration_endpoint');
     });
 
     it('pins every URL to CLIENT_URL and ignores a forged Host header', async () => {
@@ -1075,26 +1063,73 @@ describe('Routes /api/oauth (Hono)', () => {
     });
   });
 
-  describe('GET /oauth/client-info (RFC-0016 §4.4)', () => {
-    it('returns non-secret metadata for a seeded client', async () => {
-      const res = await request(app).get('/api/oauth/client-info').query({ client_id: 'crowi-cli' });
-      expect(res.status).toBe(200);
-      expect(res.body).toEqual({ clientId: 'crowi-cli', name: 'Crowi CLI', firstParty: true, trusted: false });
-      // Never exposes redirectUris / allowedScopes — non-secret lookup only.
-      expect(res.body.redirectUris).toBeUndefined();
-      expect(res.body.allowedScopes).toBeUndefined();
+  describe('GET /.well-known/oauth-protected-resource', () => {
+    const ROOT = '/api/.well-known/oauth-protected-resource';
+    // `/api/.well-known/...` is stripped to the origin-root path the front proxy forwards.
+    const SUFFIXED = `${ROOT}/api/mcp`;
+    const get = (path: string) => request(app).get(path).set('Host', 'evil.example.com').set('X-Forwarded-Host', 'evil.example.com');
+
+    it('serves the same protected resource metadata at the root and the MCP path', async () => {
+      const issuer = (await request(app).get('/api/.well-known/oauth-authorization-server')).body.issuer;
+      const root = await get(ROOT);
+      const suffixed = await get(SUFFIXED);
+      expect(root.status).toBe(200);
+      expect(suffixed.status).toBe(200);
+      expect(root.body).toEqual({
+        resource: buildMcpResource(crowi),
+        authorization_servers: [issuer],
+        scopes_supported: ['pages:read', 'pages:write'],
+        bearer_methods_supported: ['header'],
+        resource_name: 'Crowi MCP',
+      });
+      expect(suffixed.body).toEqual(root.body);
+      expect(root.body.resource.endsWith('/')).toBe(false);
+      expect(JSON.stringify([root.body, suffixed.body])).not.toContain('evil.example.com');
+      expect((await get(`${ROOT}/api/other`)).status).toBe(404);
+      expect((await get(`${ROOT}/`)).status).toBe(404);
     });
 
-    it('returns the trusted crowi-ios client metadata', async () => {
-      const res = await request(app).get('/api/oauth/client-info').query({ client_id: 'crowi-ios' });
-      expect(res.status).toBe(200);
-      expect(res.body).toEqual({ clientId: 'crowi-ios', name: 'Crowi for iOS', firstParty: true, trusted: true });
+    it('hides the protected resource metadata when the MCP resource cannot be built', async () => {
+      const env = crowi.getEnv() as { CLIENT_URL?: string };
+      const previousUrl = env.CLIENT_URL;
+      const previousNodeEnv = crowi.node_env;
+      const { token: pat, tokenHash } = PAT().generateToken();
+      await PAT().create({ tokenHash, userId: user._id, name: 'no-client-url', scopes: ['pages:read'] });
+      const mcp = () => request(app).post('/api/mcp').set('Accept', 'application/json, text/event-stream');
+      const rpc = { jsonrpc: '2.0', id: 1, method: 'tools/list' };
+      delete env.CLIENT_URL;
+      crowi.node_env = 'production';
+      try {
+        expect((await request(app).get(ROOT)).status).toBe(404);
+        expect((await request(app).get(SUFFIXED)).status).toBe(404);
+        const anonymous = await mcp().send(rpc);
+        expect(anonymous.status).toBe(401);
+        expect(anonymous.headers['www-authenticate']).toBe('Bearer scope="pages:read pages:write"');
+        const rejected = await mcp().set('Authorization', 'Bearer nope').send(rpc);
+        expect(rejected.headers['www-authenticate']).toBe(
+          'Bearer scope="pages:read pages:write", error="invalid_token", error_description="The access token is invalid"',
+        );
+        expect((await mcp().set('Authorization', `Bearer ${pat}`).send(rpc)).status).toBe(200);
+      } finally {
+        env.CLIENT_URL = previousUrl;
+        crowi.node_env = previousNodeEnv;
+      }
     });
+  });
 
-    it('404s for an unknown client_id', async () => {
-      const res = await request(app).get('/api/oauth/client-info').query({ client_id: 'no-such-client' });
-      expect(res.status).toBe(404);
-      expect(res.body.error.code).toBe('NOT_FOUND');
+  describe('authorization response issuer (RFC 9207)', () => {
+    it('adds iss to the success and denial redirects', async () => {
+      const issuer = (await request(app).get('/api/.well-known/oauth-authorization-server')).body.issuer;
+      const { challenge } = pkce();
+      const body = { client_id: 'crowi-cli', redirect_uri: REDIRECT, scope: 'pages:read', code_challenge: challenge, code_challenge_method: 'S256' };
+      const granted = await authorize(body);
+      expect(new URL(granted.body.redirectUri).searchParams.get('iss')).toBe(issuer);
+      const denied = await deny({ client_id: 'crowi-cli', redirect_uri: REDIRECT, state: 'xyz' });
+      expect(new URL(denied.body.redirectUri).searchParams.get('iss')).toBe(issuer);
+
+      const unregistered = await authorize({ ...body, redirect_uri: 'https://evil.example/cb' });
+      expect(unregistered.status).toBe(400);
+      expect(unregistered.body).not.toHaveProperty('redirectUri');
     });
   });
 
@@ -1117,6 +1152,18 @@ describe('Routes /api/oauth (Hono)', () => {
       expect(url.protocol).toBe('crowi-ios:');
       expect(url.searchParams.get('code')).toBeTruthy();
       expect(url.searchParams.get('state')).toBe('ios-state');
+    });
+
+    it('is reported as trusted by the authorization context', async () => {
+      const { res } = await createAuthorizeContext(app, webToken, {
+        client_id: 'crowi-ios',
+        redirect_uri: IOS_REDIRECT,
+        scope: 'pages:read pages:write',
+        code_challenge: pkce().challenge,
+        code_challenge_method: 'S256',
+      });
+      expect(res.body.client).toMatchObject({ trusted: true, external: false });
+      expect(res.body.redirectTarget).toBe('crowi-ios:');
     });
 
     it('rejects a redirect_uri that only partially matches the registered custom scheme (400 invalid_request)', async () => {

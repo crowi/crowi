@@ -49,6 +49,8 @@ import {
   CreatePageRequestSchema,
   GetPageRequestSchema,
   GetPageResponseSchema,
+  GetPageSectionRequestSchema,
+  GetPageSectionResponseSchema,
   GetSeenUsersRequestSchema,
   GetWatchStatusRequestSchema,
   HierarchyBeforeOperationConflictSchema,
@@ -72,9 +74,13 @@ import {
   PageCreationPendingResponseSchema,
   PageCreationReceiptResponseSchema,
   PageIdPreviewRequestSchema,
+  PageContentTypeUnsupportedErrorSchema,
   PageNotFoundErrorSchema,
   PageNotGrantedErrorSchema,
+  PageLiveEditConflictErrorSchema,
+  PageLiveWriteNotSavedErrorSchema,
   PageRevisionErrorSchema,
+  PageSectionNotFoundErrorSchema,
   PageSchema,
   PageTransitionIncompleteErrorSchema,
   PageTransitionInProgressErrorSchema,
@@ -260,6 +266,48 @@ export const getPageRoute = createRoute({
     // not-found/not-granted 404/403 branches above, so a reconcile head-GET
     // can tell "page is really gone/forbidden" from "read failed, try
     // again later" (see `packages/api/src/hono/handlers/page.ts`'s split catch).
+    500: {
+      description: 'Internal server error',
+      content: { 'application/json': { schema: InternalServerErrorSchema } },
+    },
+  },
+});
+
+export const getPageSectionRoute = createRoute({
+  method: 'get',
+  path: '/pages/section',
+  tags: ['page'],
+  security: [{ bearerAuth: [] }],
+  summary: 'Get one section (a toc heading and everything under it) of a markdown page by anchorId',
+  request: {
+    query: GetPageSectionRequestSchema,
+  },
+  responses: {
+    200: {
+      description: 'The markdown of the section the anchorId names, with its heading line',
+      content: { 'application/json': { schema: GetPageSectionResponseSchema } },
+    },
+    400: {
+      description: 'Invalid request (e.g. anchor missing or empty)',
+      content: { 'application/json': { schema: ValidationErrorSchema } },
+    },
+    401: {
+      description: 'Authentication required',
+      content: { 'application/json': { schema: AuthenticationRequiredErrorSchema } },
+    },
+    403: {
+      description:
+        'PAGE_NOT_GRANTED (same answer as GET /pages: a live, published Page the caller may not read) or INSUFFICIENT_SCOPE (the token lacks pages:read)',
+      content: { 'application/json': { schema: z.union([PageNotGrantedErrorSchema, InsufficientScopeErrorSchema]) } },
+    },
+    404: {
+      description: 'PAGE_NOT_FOUND (same cases as GET /pages) or PAGE_SECTION_NOT_FOUND (the anchorId is not in the revision toc)',
+      content: { 'application/json': { schema: z.union([PageNotFoundErrorSchema, PageSectionNotFoundErrorSchema]) } },
+    },
+    422: {
+      description: 'The selected revision is an artifact (HTML) page; sections are markdown only',
+      content: { 'application/json': { schema: PageContentTypeUnsupportedErrorSchema } },
+    },
     500: {
       description: 'Internal server error',
       content: { 'application/json': { schema: InternalServerErrorSchema } },
@@ -493,8 +541,9 @@ export const updatePageRoute = createRoute({
       content: { 'application/json': { schema: PageNotFoundErrorSchema } },
     },
     409: {
-      description: 'Stale revision_id (someone else updated the page)',
-      content: { 'application/json': { schema: PageRevisionErrorSchema } },
+      description:
+        'PAGE_REVISION_ERROR (stale revision_id: someone else updated the page) / PAGE_LIVE_EDIT_CONFLICT (the change overlaps unsaved edits of someone editing the page; nothing was changed)',
+      content: { 'application/json': { schema: z.union([PageRevisionErrorSchema, PageLiveEditConflictErrorSchema]) } },
     },
     413: {
       description: 'The HTML artifact exceeds the configured size/complexity limit (RFC-0020)',
@@ -507,6 +556,10 @@ export const updatePageRoute = createRoute({
     500: {
       description: 'Internal server error',
       content: { 'application/json': { schema: InternalServerErrorSchema } },
+    },
+    503: {
+      description: 'PAGE_LIVE_WRITE_NOT_SAVED: applied to the document being edited, but no revision was saved. Send the same request again.',
+      content: { 'application/json': { schema: PageLiveWriteNotSavedErrorSchema } },
     },
   },
 });
@@ -1066,6 +1119,8 @@ export const renameSubtreeRoute = createRoute({
 export const pageRoutes = {
   // GET /pages — getPage (path-or-id query)
   getPageRoute,
+  // GET /pages/section — getPageSection (one toc section of a markdown page)
+  getPageSectionRoute,
   // GET /pages/list — listPages (paginated)
   listPagesRoute,
   // GET /pages/children — listPageChildren (sidebar tree)

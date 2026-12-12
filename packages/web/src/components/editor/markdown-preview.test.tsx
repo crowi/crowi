@@ -16,6 +16,17 @@ vi.mock('@/lib/use-html-sanitization-policy', () => ({
   },
 }));
 
+// Only an embedded artifact frame reads these.
+const { mintEmbedded } = vi.hoisted(() => ({ mintEmbedded: vi.fn() }));
+vi.mock('@/lib/use-app-info', () => ({
+  useAppInfo: () => ({ data: { artifactDelivery: { enabled: true, origin: 'https://artifacts.example' } }, isError: false }),
+}));
+vi.mock('@/lib/use-artifact-url', () => ({ useMintEmbeddedArtifactUrl: () => ({ mutateAsync: mintEmbedded, reset: vi.fn() }) }));
+vi.mock('next/navigation', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('next/navigation')>()),
+  useRouter: () => ({ push: vi.fn() }),
+}));
+
 import { MarkdownPreview } from './markdown-preview';
 
 const DEBOUNCE_MS = 250;
@@ -727,5 +738,88 @@ describe('MarkdownPreview — an author <a> without a usable href reads as text'
     expect(anchors[0]?.hasAttribute('href')).toBe(false);
     expect(anchors[0]?.getAttribute('class')).toBeNull();
     expect(anchors[1]?.getAttribute('class')).toContain('text-primary');
+  });
+});
+
+describe('MarkdownPreview — embedded artifacts', () => {
+  const PAGE = { pageId: 'a'.repeat(24), pagePath: '/docs/host' };
+  const A = '1'.repeat(24);
+  const B = '2'.repeat(24);
+  const text = (value: string) => ({ type: 'paragraph', children: [{ type: 'text', value }] });
+  const embed = (id: string) => ({
+    type: 'paragraph',
+    children: [{ type: 'link', url: `/api/attachments/${id}#crowi-artifact`, children: [{ type: 'text', value: `Artifact ${id[0]}` }] }],
+  });
+  const root = (...children: unknown[]) => ({ type: 'root', children });
+  const frameSources = () => Array.from(document.querySelectorAll('iframe'), (frame) => decodeURIComponent(frame.getAttribute('src') ?? ''));
+  const settle = () =>
+    act(async () => {
+      await vi.advanceTimersByTimeAsync(DEBOUNCE_MS);
+    });
+
+  beforeEach(() => {
+    mintEmbedded.mockReset();
+    mintEmbedded.mockImplementation(async ({ attachmentId }: { attachmentId: string }) => ({
+      url: `https://artifacts.example/${attachmentId}`,
+      expiresAt: '',
+    }));
+  });
+
+  it('shows a saved attachment as a frame when it knows the page being edited', async () => {
+    mutateAsync.mockResolvedValueOnce(root(embed(A)));
+    render(<MarkdownPreview source="a" embeddedArtifactPage={PAGE} />);
+    await settle();
+    expect(mintEmbedded).toHaveBeenCalledExactlyOnceWith({ pageId: PAGE.pageId, attachmentId: A });
+    expect(frameSources()).toEqual([`/_artifact-frame?src=https://artifacts.example/${A}`]);
+  });
+
+  it('keeps the source line of the paragraph on the frame so scroll sync can anchor on it', async () => {
+    mutateAsync.mockResolvedValueOnce(root({ ...embed(A), data: { hProperties: { 'data-source-line': 3 } } }));
+    render(<MarkdownPreview source="a" embeddedArtifactPage={PAGE} />);
+    await settle();
+    expect(document.querySelector('[data-source-line="3"] iframe')).not.toBeNull();
+  });
+
+  it('keeps the ordinary link while there is no saved page', async () => {
+    mutateAsync.mockResolvedValueOnce(root(embed(A)));
+    render(<MarkdownPreview source="a" />);
+    await settle();
+    expect(screen.getByRole('link', { name: 'Artifact 1' })).toBeInTheDocument();
+    expect(frameSources()).toEqual([]);
+    expect(mintEmbedded).not.toHaveBeenCalled();
+  });
+
+  it('mints again when a reference is rewritten and never shows the previous attachment in its place', async () => {
+    mutateAsync.mockResolvedValueOnce(root(embed(A))).mockResolvedValueOnce(root(embed(B)));
+    const { rerender } = render(<MarkdownPreview source="a" embeddedArtifactPage={PAGE} />);
+    await settle();
+    // The new mint is held back, so anything left of the old frame would show.
+    mintEmbedded.mockReturnValueOnce(new Promise(() => {}));
+    rerender(<MarkdownPreview source="b" embeddedArtifactPage={PAGE} />);
+    await settle();
+    expect(mintEmbedded).toHaveBeenLastCalledWith({ pageId: PAGE.pageId, attachmentId: B });
+    expect(frameSources()).toEqual([]);
+  });
+
+  it('keeps each attachment in its own place when a paragraph above is removed', async () => {
+    mutateAsync.mockResolvedValueOnce(root(text('intro'), embed(A), embed(B))).mockResolvedValueOnce(root(embed(A), embed(B)));
+    const { rerender } = render(<MarkdownPreview source="a" embeddedArtifactPage={PAGE} />);
+    await settle();
+    rerender(<MarkdownPreview source="b" embeddedArtifactPage={PAGE} />);
+    await settle();
+    expect(frameSources()).toEqual([`/_artifact-frame?src=https://artifacts.example/${A}`, `/_artifact-frame?src=https://artifacts.example/${B}`]);
+  });
+
+  it('does not count a frame again when the preview re-renders', async () => {
+    const ids = Array.from({ length: 8 }, (_, i) => String(i + 1).padStart(24, '0'));
+    mutateAsync.mockImplementation(async () => root(...ids.map(embed)));
+    const { rerender } = render(<MarkdownPreview source="0" embeddedArtifactPage={PAGE} />);
+    await settle();
+    for (const source of ['1', '2', '3']) {
+      rerender(<MarkdownPreview source={source} embeddedArtifactPage={PAGE} />);
+      await settle();
+    }
+    expect(frameSources()).toHaveLength(8);
+    expect(mintEmbedded).toHaveBeenCalledTimes(8);
   });
 });
