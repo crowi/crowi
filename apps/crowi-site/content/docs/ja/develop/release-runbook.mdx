@@ -301,19 +301,22 @@ Release の後に Docker の image が出ていなければ（`docker.yml` の r
 **Crowi 本体のリリースと完全に独立** しています。`docker-elasticsearch.yml` を
 **`workflow_dispatch`**（本命）または `es-v*` タグ push（補助）で回します。
 
-- **inputs**: `es_version` / `sudachi_plugin_version` / `dict_version` / `variant`
-  （`both` / `kuromoji` / `sudachi`）。
+- **inputs**: `es_version`（kuromoji）/ `sudachi_es_version` / `sudachi_plugin_version` /
+  `dict_version` / `dict_sha256` / `variant`（`both` / `kuromoji` / `sudachi`）。
 - **variant とタグ**:
   - `:<es>`（kuromoji・既定。軽量）
   - `:<es>-sudachi`（kuromoji + `analysis-sudachi` + SudachiDict core）
   - 移動タグ `:9`（kuromoji）/ `:9-sudachi`
-- multi-arch（amd64 + arm64）で build+push します。
+- 各 variant を先に amd64 で起動して日本語の文を各 tokenizer で解析できるかを確かめ、通ったものだけを multi-arch（amd64 + arm64）で build+push します。確認が落ちたら何も push せず、tag も動きません。
 
 <Callout type="warn">
   **version pinning が必須。** `analysis-sudachi` は ES の **patch version と完全一致** が
   要ります。`analysis-sudachi` v3.6.0 が対応する ES 9.x は
-  `9.0.8` / `9.1.10` / `9.2.8` / `9.3.4` / **`9.4.1`** です。SudachiDict は **core**
-  を既定（リリース日 `20260428`）にしています。
+  `9.0.8` / `9.1.10` / `9.2.8` / `9.3.4` / **`9.4.1`** です。そのため sudachi 版は
+  kuromoji 版より古い ES に留まることがあります（`sudachi_es_version` は `es_version`
+  と別に指定します）。SudachiDict は **core** を既定（リリース日 `20260428`）にしています。
+  新しい辞書がそのまま読めるとは限りません（v3.6.0 は `20261015` を `invalid dictionary`
+  で拒否します。出す前の確認で落ちます）。
 </Callout>
 
 <Callout type="warn">
@@ -323,9 +326,9 @@ Release の後に Docker の image が出ていなければ（`docker.yml` の r
   ローカルビルド用の便宜値で、片方だけ直すと drift します）。
 </Callout>
 
-- **SudachiDict の取得** は HTTP（S3 website endpoint。HTTPS 非対応）です。再配布 image を
-  堅くするには、既定の辞書版の既知の sha256 を `DICT_SHA256` build-arg に渡すと
-  ダウンロードの integrity を検証できます（既定は空 = 検証なし）。
+- **SudachiDict は GitHub の release から HTTPS で取得** し、`dict_sha256`（release に
+  載っている digest）と照合します。checksum は必須で、`dict_version` を上げるときは一緒に
+  上げます。合わなければ build が止まります。
 - **ライセンス / 商標**: ES は ELv2 で self-host 用カスタム image の再配布が可能です
   （マネージドサービスとして第三者提供しない・ライセンスキーを回避しない・Elastic の表記を
   削除しない）。商標は nominative use（Elastic 公認に見せない）。upstream の LICENSE / NOTICE と

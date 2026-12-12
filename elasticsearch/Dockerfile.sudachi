@@ -17,6 +17,7 @@
 #   ES_VERSION              base Elasticsearch (patch-exact)            default 9.4.1
 #   SUDACHI_PLUGIN_VERSION  WorksApplications/elasticsearch-sudachi tag default 3.6.0
 #   SUDACHIDICT_VERSION     SudachiDict core release date               default 20260428
+#   DICT_SHA256             sha256 of that release's core zip (required; the build fails closed)
 #
 # License/trademark: see elasticsearch/NOTICE (copied into the image). This is a
 # community redistribution for self-hosting, NOT an official Elastic product.
@@ -24,27 +25,29 @@
 ARG ES_VERSION=9.4.1
 ARG SUDACHI_PLUGIN_VERSION=3.6.0
 ARG SUDACHIDICT_VERSION=20260428
+ARG DICT_SHA256=40c8ffc095283f07aa06cae922e7b8147bf2919ec8830567b0b3f7a7efa3239f
 
 # ---------------------------------------------------------------------------
 # Stage 1: fetch + unpack the SudachiDict core dictionary.
 # The ES base image runs as a non-root user without curl/unzip, so we prepare
 # the dictionary in a small builder and COPY only the resulting .dic in.
 # ---------------------------------------------------------------------------
-FROM alpine:3.21 AS dict
+FROM alpine:3.23 AS dict
 ARG SUDACHIDICT_VERSION
-# Optional integrity check: set DICT_SHA256 to the published SudachiDict core
-# checksum at build time to fail closed on a corrupted/tampered download. Left
-# empty by default because SudachiDict is served over HTTP from an S3 website
-# endpoint (no https) and the project does not publish a stable per-release
-# sha alongside the zip; the docker-elasticsearch.yml workflow can pass one in.
-ARG DICT_SHA256=
+# SudachiDict publishes each release's zips on GitHub with a sha256 digest.
+# The checksum is mandatory: a version bump must bump DICT_SHA256 with it,
+# otherwise the build stops instead of baking in an unverified dictionary.
+# A newer dictionary is not automatically compatible: analysis-sudachi 3.6.0
+# rejects the 20261015 release with "invalid dictionary", which only shows up
+# when a tokenizer is used. The workflow's smoke test runs sudachi_tokenizer.
+ARG DICT_SHA256
 RUN apk add --no-cache curl unzip
 WORKDIR /work
-# NB: SudachiDict core is served over HTTP (S3 website endpoint), not HTTPS.
-RUN curl -fsSL \
-      "http://sudachi.s3-website-ap-northeast-1.amazonaws.com/sudachidict/sudachi-dictionary-${SUDACHIDICT_VERSION}-core.zip" \
+RUN test -n "$DICT_SHA256" || { echo "DICT_SHA256 is required" >&2; exit 1; } \
+  && curl -fsSL \
+      "https://github.com/WorksApplications/SudachiDict/releases/download/v${SUDACHIDICT_VERSION}/sudachi-dictionary-${SUDACHIDICT_VERSION}-core.zip" \
       -o sudachi-dict.zip \
-  && if [ -n "$DICT_SHA256" ]; then echo "${DICT_SHA256}  sudachi-dict.zip" | sha256sum -c -; fi \
+  && echo "${DICT_SHA256}  sudachi-dict.zip" | sha256sum -c - \
   && unzip -q sudachi-dict.zip \
   # The zip expands into a versioned directory (e.g. sudachi-dictionary-<ver>/);
   # locate system_core.dic by name rather than hardcoding the inner directory.

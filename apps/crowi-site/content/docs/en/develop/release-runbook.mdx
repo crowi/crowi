@@ -307,19 +307,22 @@ The Japanese-analyzer Elasticsearch image for the search plugin
 release**. Run `docker-elasticsearch.yml` via **`workflow_dispatch`** (primary) or
 an `es-v*` tag push (auxiliary).
 
-- **inputs**: `es_version` / `sudachi_plugin_version` / `dict_version` / `variant`
-  (`both` / `kuromoji` / `sudachi`).
+- **inputs**: `es_version` (kuromoji) / `sudachi_es_version` / `sudachi_plugin_version` /
+  `dict_version` / `dict_sha256` / `variant` (`both` / `kuromoji` / `sudachi`).
 - **Variants and tags**:
   - `:<es>` (kuromoji, default; lightweight)
   - `:<es>-sudachi` (kuromoji + `analysis-sudachi` + SudachiDict core)
   - moving tags `:9` (kuromoji) / `:9-sudachi`
-- Built+pushed multi-arch (amd64 + arm64).
+- Each variant is smoke-tested on amd64 first (the container starts and its tokenizers analyze Japanese text), then built and pushed multi-arch (amd64 + arm64). A failed smoke test pushes nothing and moves no tag.
 
 <Callout type="warn">
   **Version pinning is required.** `analysis-sudachi` must match the ES **patch
   version exactly**. With `analysis-sudachi` v3.6.0 the supported ES 9.x patches are
-  `9.0.8` / `9.1.10` / `9.2.8` / `9.3.4` / **`9.4.1`**. SudachiDict defaults to
-  **core** (release date `20260428`).
+  `9.0.8` / `9.1.10` / `9.2.8` / `9.3.4` / **`9.4.1`**, so the sudachi variant can
+  trail the kuromoji one (`sudachi_es_version` is separate from `es_version`).
+  SudachiDict defaults to **core** (release date `20260428`); a newer dictionary is
+  not automatically readable by the plugin — v3.6.0 rejects `20261015` with
+  `invalid dictionary`, which the smoke test catches.
 </Callout>
 
 <Callout type="warn">
@@ -329,10 +332,9 @@ an `es-v*` tag push (auxiliary).
   are a local-build convenience; updating only one of them causes drift).
 </Callout>
 
-- **SudachiDict is fetched over HTTP** (the S3 website endpoint has no HTTPS). To
-  harden a redistributable image, pass a known-good sha256 of the default
-  dictionary version in the `DICT_SHA256` build-arg to verify the download integrity
-  (empty by default = no check).
+- **SudachiDict is fetched over HTTPS from its GitHub release** and checked against
+  `dict_sha256` (the digest shown on the release). The checksum is required: bump it
+  together with `dict_version`, or the build stops.
 - **License / trademark**: ES is offered under ELv2, which permits redistributing a
   self-host custom image (do not offer it as a managed service to third parties, do
   not circumvent the license key, do not remove Elastic's notices). The trademark is
