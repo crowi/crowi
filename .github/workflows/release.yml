@@ -293,6 +293,9 @@ jobs:
         if: steps.changesets.outputs.published == 'true' && needs.gate.outputs.kind == 'main' && needs.gate.outputs.rc_line == ''
         continue-on-error: true
         run: |
+          # npm moves a dist-tag over OIDC trusted publishing only from 11.21.0
+          # on; older CLIs answer E401 even with "Allow npm dist-tag" enabled.
+          npm install -g npm@11.21.3
           npm --version
           failed=0
           for spec in $(node -e '
@@ -305,7 +308,16 @@ jobs:
             }'); do
             name="${spec%@*}"
             version="${spec##*@}"
-            [ "$(npm view "$spec" version 2>/dev/null)" = "$version" ] || continue
+            # A version published moments ago can take a while to show up in
+            # `npm view`; without the wait it is skipped silently and latest
+            # stays on the previous release.
+            seen=""
+            for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
+              seen="$(npm view "$spec" version 2>/dev/null)"
+              [ "$seen" = "$version" ] && break
+              sleep 10
+            done
+            [ "$seen" = "$version" ] || continue
             [ "$(npm view "$name" dist-tags.latest 2>/dev/null)" = "$version" ] && continue
             if npm dist-tag add "$spec" latest; then
               echo "latest -> $spec"
