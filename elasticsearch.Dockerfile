@@ -1,10 +1,9 @@
 # crowi/docker-elasticsearch:<es>   (kuromoji variant — the default)
 #
 # This is ALSO the dev ES image (docker-compose.yml builds it with the default
-# ES_VERSION, so dev stays on 9.4.0 unchanged). The docker-elasticsearch.yml
-# workflow overrides ES_VERSION via --build-arg to publish multi-arch images.
+# ES_VERSION). The docker-elasticsearch.yml workflow overrides ES_VERSION via --build-arg to publish multi-arch images.
 
-ARG ES_VERSION=9.4.0
+ARG ES_VERSION=9.5.7
 FROM docker.elastic.co/elasticsearch/elasticsearch:${ES_VERSION}
 
 # `analysis-kuromoji` is the standard Japanese analyzer plugin distributed by

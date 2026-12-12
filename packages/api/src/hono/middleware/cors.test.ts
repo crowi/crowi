@@ -57,6 +57,19 @@ describe('Hono cors middleware', () => {
       expect(allowHeaders).toContain('Idempotency-Key');
     });
 
+    it('lets an allow-listed origin send a credentialed PATCH', async () => {
+      const res = await buildHonoApp(crowi).fetch(
+        new Request(`${BASE_ORIGIN}/admin/roles/0123456789abcdef01234567/external-key`, {
+          method: 'OPTIONS',
+          headers: { Origin: BASE_ORIGIN, 'Access-Control-Request-Method': 'PATCH' },
+        }),
+      );
+
+      expect(res.headers.get('access-control-allow-origin')).toBe(BASE_ORIGIN);
+      expect(res.headers.get('access-control-allow-credentials')).toBe('true');
+      expect(res.headers.get('access-control-allow-methods')).toContain('PATCH');
+    });
+
     it('rejects an unknown origin under non-development node_env (no allow-origin header emitted)', async () => {
       // The harness boots Crowi with `node_env` defaulting from
       // `NODE_ENV` (= `'test'` under jest), which is NOT

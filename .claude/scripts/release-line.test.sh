@@ -128,6 +128,28 @@ echo "$OUT" | grep -q '^| dev-2.1 | dev-2.1 |' \
   && fail "the dev-2.1 integration checkout was listed as a feature worktree" \
   || ok "the dev-2.1 integration checkout is not listed as a feature worktree"
 
+# ---------------------------------------------------------------------------
+section "rc-line, base and of-version"
+rc="$(rl rc-line)"; st=$?
+expect "rc-line succeeds" "0" "$st"
+case " $(rl lines | tr '\n' ' ')" in
+  *" $rc "*) [ "$rc" != "main" ] && ok "RC_LINE is a known line other than main" || fail "RC_LINE must not be main" ;;
+  *) [ -z "$rc" ] && ok "RC_LINE is empty (main is still in pre mode)" || fail "RC_LINE '$rc' is not a known line" ;;
+esac
+expect "base dev-2.1 is 2.1.0" "2.1.0" "$(rl base dev-2.1)"
+expect "base dev-2.3 is 2.3.0" "2.3.0" "$(rl base dev-2.3)"
+rl base main >/dev/null 2>&1; expect "base main exits 2" "2" "$?"
+rl base dev-9.9 >/dev/null 2>&1; expect "base of an unknown line exits 2" "2" "$?"
+rl base >/dev/null 2>&1; expect "base without a line exits 2" "2" "$?"
+of() { rl of-version "$1" 2>/dev/null; }
+expect "of-version v2.0.0-alpha.32 is main" "main" "$(of v2.0.0-alpha.32)"
+expect "of-version 2.0.0-rc.36 is main" "main" "$(of 2.0.0-rc.36)"
+expect "of-version v2.0.1 is main" "main" "$(of v2.0.1)"
+expect "of-version v2.1.0-rc.0 is dev-2.1" "dev-2.1" "$(of v2.1.0-rc.0)"
+expect "of-version 2.2.0-rc.3 is dev-2.2" "dev-2.2" "$(of 2.2.0-rc.3)"
+rl of-version v2.9.0-rc.1 >/dev/null 2>&1; expect "of-version of an unknown minor exits 2" "2" "$?"
+rl of-version nonsense >/dev/null 2>&1; expect "of-version of a non-version exits 2" "2" "$?"
+
 echo
 echo "release-line: $PASS passed, $FAIL failed"
 [ "$FAIL" -eq 0 ]

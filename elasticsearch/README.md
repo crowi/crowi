@@ -24,7 +24,7 @@ Both variants are published as multi-arch manifests (`linux/amd64`,
 
 ## Tags
 
-- **Immutable**: `:<es>` (kuromoji) and `:<es>-sudachi` — e.g. `:9.4.1`,
+- **Immutable**: `:<es>` (kuromoji) and `:<es>-sudachi` — e.g. `:9.5.7`,
   `:9.4.1-sudachi`. These never move once published.
 - **Moving**: `:9` (kuromoji, the default variant — no suffix; `:9-kuromoji` is
   published as an alias) and `:9-sudachi` track the latest 9.x build of each
@@ -32,7 +32,7 @@ Both variants are published as multi-arch manifests (`linux/amd64`,
 
 ```sh
 # kuromoji (default)
-docker pull crowi/docker-elasticsearch:9.4.1
+docker pull crowi/docker-elasticsearch:9.5.7
 docker pull crowi/docker-elasticsearch:9          # latest 9.x kuromoji
 
 # sudachi (kuromoji + sudachi + core dictionary)
@@ -54,9 +54,15 @@ With `analysis-sudachi` **v3.6.0**, the available ES 9.x patch builds are:
 | **9.4.1** (default) | 3.6.0 |
 
 The kuromoji variant is not patch-constrained (the plugin is installed via
-`elasticsearch-plugin install analysis-kuromoji` and tracks the base image),
-but the published default tracks the same ES patch as the sudachi variant for
-consistency.
+`elasticsearch-plugin install analysis-kuromoji` and tracks the base image), so
+it follows the latest Elasticsearch release. The sudachi variant stays on the
+newest Elasticsearch patch that has an `analysis-sudachi` asset, so the two
+variants can be on different Elasticsearch versions.
+
+The SudachiDict dictionary has to be readable by the bundled
+`analysis-sudachi`: with v3.6.0 the `20260428` core dictionary works and the
+`20261015` one is rejected with `invalid dictionary`. The publishing workflow
+smoke-tests each variant's tokenizers before it pushes anything.
 
 ## Build args
 
@@ -65,16 +71,16 @@ the file:
 
 | Build arg | Used by | Default | Meaning |
 | --- | --- | --- | --- |
-| `ES_VERSION` | both | `9.4.0` (kuromoji) / `9.4.1` (sudachi) | Base Elasticsearch version (patch-exact for sudachi). |
+| `ES_VERSION` | both | `9.5.7` (kuromoji) / `9.4.1` (sudachi) | Base Elasticsearch version (patch-exact for sudachi). |
 | `SUDACHI_PLUGIN_VERSION` | sudachi | `3.6.0` | `WorksApplications/elasticsearch-sudachi` release tag. |
 | `SUDACHIDICT_VERSION` | sudachi | `20260428` | SudachiDict core release date. |
-| `DICT_SHA256` | sudachi | _(empty)_ | Optional SudachiDict zip checksum to verify the (HTTP) download. |
+| `DICT_SHA256` | sudachi | sha256 of the `20260428` core zip | Required. The SudachiDict core zip is downloaded over HTTPS from its GitHub release and checked against this digest (published on the release). |
 
 ```sh
 # kuromoji (context = repo root)
 docker build -f elasticsearch.Dockerfile \
-  --build-arg ES_VERSION=9.4.1 \
-  -t crowi/docker-elasticsearch:9.4.1 .
+  --build-arg ES_VERSION=9.5.7 \
+  -t crowi/docker-elasticsearch:9.5.7 .
 
 # sudachi (context = ./elasticsearch)
 docker build -f elasticsearch/Dockerfile.sudachi \
@@ -85,8 +91,8 @@ docker build -f elasticsearch/Dockerfile.sudachi \
 ```
 
 Images are published from CI by the `docker-elasticsearch.yml` workflow
-(`workflow_dispatch` with `es_version` / `sudachi_plugin_version` /
-`dict_version` / `variant` inputs, or an `es-v<es>` tag push). This workflow is
+(`workflow_dispatch` with `es_version` (kuromoji) / `sudachi_es_version` /
+`sudachi_plugin_version` / `dict_version` / `dict_sha256` / `variant` inputs, or an `es-v<es>` tag push). This workflow is
 **completely independent** of the Crowi `release.yml` / `docker.yml` — ES images
 are cut on their own cadence (ES upgrades, plugin/dictionary updates, ES
 security patches).

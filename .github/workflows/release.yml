@@ -1,9 +1,27 @@
 name: Release
 
-# Trigger: push to main runs changesets/action. When unreleased changesets are
-# present it (re)opens a "Version PR"; merging that PR (the human GO gate) lands
-# the version bumps on main, which re-runs this workflow and publishes to npm.
-# workflow_dispatch is kept for manual re-runs / recovery.
+# Trigger: push to main, and to the one RC line named by RC_LINE in
+# .claude/scripts/release-line.sh, runs changesets/action. When unreleased
+# changesets are present it (re)opens a "Version PR" (from changeset-release/<branch>
+# into <branch>); merging that PR (the human GO gate) lands the version bumps,
+# which re-runs this workflow and publishes to npm. The trigger below is static
+# and names exactly main and the RC line; a commit that changes RC_LINE changes
+# it too (scripts/check-release-line-state.mjs rule G-T). workflow_dispatch is
+# kept for manual re-runs / recovery and may run from any branch: the `gate` job
+# decides from main's RC_LINE whether the branch releases at all, and a manual
+# run belongs on main or the RC line only.
+#
+# Safety: nothing leaves the run before it is checked. `gate` checks the release
+# state of the branch (rules K and G). `release` then computes everything it is
+# about to put out (versions, npm dist-tags, git tags, GitHub Release flags,
+# Docker tags) with scripts/release-manifest.mjs and stops on any mismatch with
+# the rules, before the bot App token exists and before changesets/action runs.
+# The manifest is in the job summary.
+#
+# main publishes stable versions to `latest`. The RC line publishes `X.Y.0-rc.N`
+# under the dist-tag `rc`; it never moves `latest` (every public package has a
+# stable version by then, so changesets' own rule picks the pre tag). Stable
+# releases come from main only.
 #
 # Auth: npm publish uses OIDC Trusted Publishing — NO long-lived NPM_TOKEN.
 #   - `id-token: write` (below) lets the runner mint the OIDC token.
@@ -11,7 +29,7 @@ name: Release
 #     to the bundled npm CLI; npm CLI >=11.5.1 on Node >=22.14.0 performs the
 #     OIDC trusted-publishing exchange. Node 24.x here ships a new-enough npm,
 #     and pnpm/action-setup@v6 (>=6.0.6) avoids the pnpm-side OIDC regression.
-#   - One-time external setup (see operations/release-runbook.mdx): each public
+#   - One-time external setup (see develop/release-runbook.mdx): each public
 #     @crowi/* package must have a Trusted Publisher configured on npmjs.com
 #     (repo crowi/crowi + workflow file release.yml).
 #   - NPM_CONFIG_PROVENANCE: 'true' attaches build provenance attestations.
@@ -32,6 +50,7 @@ name: Release
 # steps before it would otherwise eat into that). Because every tag goes out
 # with the App token, they DO start `on: push: tags` workflows (only
 # docker-elasticsearch's `es-v*` exists today, which no release tag matches).
+# See develop/release-runbook.mdx for the operating procedure.
 on:
   workflow_dispatch:
   push:
@@ -41,7 +60,40 @@ on:
 concurrency: ${{ github.workflow }}-${{ github.ref }}
 
 jobs:
+  # Decides whether this ref releases (kind main / line) or nothing (empty), and
+  # refuses a release state that does not match the rules before anything is
+  # installed. It reads RC_LINE from main, never from the branch being released.
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      kind: ${{ steps.guard.outputs.kind }}
+      rc_line: ${{ steps.guard.outputs.rc_line }}
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+
+      - name: Fetch main
+        run: git fetch --depth=1 --no-tags origin +refs/heads/main:refs/remotes/origin/main
+
+      - name: Check the release state of this branch
+        id: guard
+        env:
+          BRANCH: ${{ github.ref_name }}
+        run: node scripts/check-release-line-state.mjs --branch "$BRANCH" --rc-line-from origin/main --github-output "$GITHUB_OUTPUT"
+
   release:
+    needs: gate
+    if: needs.gate.outputs.kind != ''
     runs-on: ubuntu-latest
     # GITHUB_TOKEN is left with what the aggregate release step needs; the PR
     # and every push go through the App token.
@@ -91,23 +143,47 @@ jobs:
       - name: Check the distribution version is free
         run: node scripts/compute-dist-version.mjs --preflight
 
+      # Everything this run is about to put out, computed and checked against
+      # the release rules before the App token exists and before
+      # changesets/action runs, so a failure here leaves nothing behind. The
+      # checkout is a full clone, so these fetches must not be shallow (a
+      # `.git/shallow` would cut the history that `git tag --merged` reads).
+      # The dev-* refs are for the check that a line is merged before main
+      # leaves pre mode.
+      - name: Check what this run would release
+        env:
+          KIND: ${{ needs.gate.outputs.kind }}
+          RC_LINE: ${{ needs.gate.outputs.rc_line }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          git fetch --no-tags origin +refs/heads/main:refs/remotes/origin/main
+          if [ "$KIND" = main ]; then
+            git fetch --no-tags origin '+refs/heads/dev-*:refs/remotes/origin/dev-*'
+          fi
+          node scripts/release-manifest.mjs --kind "$KIND" --branch "$BRANCH" --rc-line "$RC_LINE" --rc-line-from origin/main --summary "$GITHUB_STEP_SUMMARY"
+
       # Do NOT add `--tag` here while `.changeset/pre.json` has `mode: "pre"`:
       # `changeset publish` rejects any explicit tag in pre mode outright
       # ("Releasing under custom tag is not allowed in pre mode",
-      # `@changesets/cli@2.31.0`), before it reaches the per-package tag logic,
+      # `@changesets/cli@3.0.3`), before it reaches the per-package tag logic,
       # so the whole release aborts — no publish, and the dist tag, aggregate
       # release and Docker steps never run because `published` stays false.
       #
       # Which dist tag each package gets is therefore decided by changesets:
-      # in pre mode a package goes to the pre tag unless every one of its
-      # published versions is a prerelease carrying that same tag, in which
-      # case it goes to `latest`. Packages that moved from alpha to rc, and
-      # `@crowi/plugin-slack` (a hand-published `0.1.0-dev` predates its
-      # alphas), go only to the pre tag; the last step of this job points
-      # their `latest` at the new version. Leaving pre mode resolves it.
+      # with a pre.json a package goes to the pre tag unless every one of its
+      # published versions is a prerelease carrying that same tag and it has a
+      # `latest` dist-tag, in which case it goes to `latest`. After 2.0.0 every
+      # public package has a stable version, so the RC line's `rc` never takes
+      # `latest`; only a package published for the first time on the line can
+      # (the manifest names it). Before 2.0.0, packages that moved from alpha
+      # to rc, and `@crowi/plugin-slack` (a hand-published `0.1.0-dev` predates
+      # its alphas), go only to the pre tag; the last step of this job points
+      # their `latest` at the new version, while main is still in pre mode.
       #
-      # changesets/action@v2 refuses to run unless the repo's @changesets/cli
-      # is v3; the two move together.
+      # changesets/action refuses to run unless the repo's @changesets/cli is
+      # v3; the two move together. The action is pinned to a commit because its
+      # Version PR branch (`changeset-release/<branch>`) and base are decided
+      # in its source: read src/run.ts again before moving the pin.
       - name: Create bot App token
         id: app-token
         uses: actions/create-github-app-token@v3
@@ -119,7 +195,7 @@ jobs:
 
       - name: Create Release PR or Publish
         id: changesets
-        uses: changesets/action@v2
+        uses: changesets/action@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2
         with:
           github-token: ${{ steps.app-token.outputs.token }}
           publish-script: pnpm changeset publish
@@ -150,7 +226,7 @@ jobs:
       # created with the App token (see the header), so a `v*` tag trigger
       # added to any workflow would fire here too — docker.yml must not grow
       # one, or every release builds twice. The tag is the durable release
-      # record; docker.yml can fall back to the latest `v*` tag.
+      # record.
       - name: Create and push distribution tag
         if: steps.changesets.outputs.published == 'true'
         env:
@@ -176,14 +252,15 @@ jobs:
         run: |
           node scripts/aggregate-release-notes.mjs --dist-version "$DIST_VERSION" > release-notes.md
           # semver: a dist tag whose version core has a `-` is a prerelease
-          # (v2.0.0-alpha.X / v2.0.0-beta.X / v2.0.0-rc.X). Stable tags
-          # (v2.0.0, v2.1.0, …) get `--latest` instead so the GitHub repo page
-          # promotes them.
-          if [[ "$DIST_VERSION" == *-* ]]; then PRE_FLAG=--prerelease; else PRE_FLAG=--latest; fi
+          # (v2.0.0-alpha.X / v2.1.0-rc.X). It must not become Latest, which the
+          # repo page and `releases/latest` show to users. Stable tags
+          # (v2.0.0, v2.1.0, …) get `--latest` so the GitHub repo page promotes
+          # them.
+          if [[ "$DIST_VERSION" == *-* ]]; then FLAGS=(--prerelease --latest=false); else FLAGS=(--latest); fi
           gh release create "$DIST_VERSION" \
             --title "Crowi $DIST_VERSION" \
             --notes-file release-notes.md \
-            "$PRE_FLAG"
+            "${FLAGS[@]}"
 
       # Hand the distribution version to docker.yml (phase-3) two ways:
       #   (a) as a step output (steps.dist.outputs.dist-version), and
@@ -201,16 +278,19 @@ jobs:
       # `latest` on an older version whenever the package already has versions
       # under another channel (every package that went alpha -> rc), so
       # `npm i @crowi/<pkg>` would install a stale release. Point `latest` at
-      # what was just published. This uses the same OIDC token as the publish;
-      # each package's trusted publisher on npm must allow `npm dist-tag`. It
-      # runs last and never fails the run, because Docker only builds after a
-      # successful Release: a package whose dist-tag move is refused is left
-      # with a warning to move by hand. The package list comes from the
-      # workspace, not from the action's `publishedPackages` output, which is
-      # empty with the changesets v3 CLI: every public package whose current
-      # version is on npm but is not `latest` gets moved.
+      # what was just published. Only while main is in pre mode (RC_LINE empty):
+      # after 2.0.0 main publishes to `latest` itself, and on the RC line this
+      # step would point `latest` at a release candidate. This uses the same
+      # OIDC token as the publish; each package's trusted publisher on npm must
+      # allow `npm dist-tag`. It runs last and never fails the run, because
+      # Docker only builds after a successful Release: a package whose dist-tag
+      # move is refused is left with a warning to move by hand. The package
+      # list comes from the workspace, not from the action's
+      # `publishedPackages` output, which is empty with the changesets v3 CLI:
+      # every public package whose current version is on npm but is not
+      # `latest` gets moved.
       - name: Point latest at the published versions
-        if: steps.changesets.outputs.published == 'true'
+        if: steps.changesets.outputs.published == 'true' && needs.gate.outputs.kind == 'main' && needs.gate.outputs.rc_line == ''
         continue-on-error: true
         run: |
           npm --version
