@@ -1,16 +1,23 @@
 import { e2eUsers } from '../src/config';
-import { expectUserMenuIdentity, loginViaUI, logoutViaUI } from '../src/auth';
+import { expectUserMenuIdentity, loginViaUI, logoutViaUI, overwriteTokensViaApi } from '../src/auth';
 import { expect, test } from '../src/fixtures';
 
 test.describe('auth state propagation', () => {
-  test('same-tab account switch updates the header identity', async ({ page }) => {
-    await loginViaUI(page, e2eUsers.userA);
+  test('opening /login?continue= while signed in moves on without leaving a history entry', async ({ userAPage }) => {
+    const userPage = new RegExp(`/user/${e2eUsers.userA.username}$`);
+    await userAPage.goto(`/user/${e2eUsers.userA.username}`);
+    await expectUserMenuIdentity(userAPage, e2eUsers.userA);
 
-    // Do not log out: overwrite the existing token pair by submitting the login
-    // form as a different user in the same tab. The assertion deliberately reads
-    // the header dropdown (useAuth/auth cache), not the URL or page body.
-    await loginViaUI(page, e2eUsers.userB);
-    await expectUserMenuIdentity(page, e2eUsers.userB);
+    await userAPage.goto('/login?continue=/trash');
+    await expect(userAPage).toHaveURL(/\/trash$/, { timeout: 30_000 });
+
+    await userAPage.goBack();
+    await expect(userAPage).toHaveURL(userPage);
+  });
+
+  test('opening /login while signed in moves to the own user page', async ({ userAPage }) => {
+    await userAPage.goto('/login');
+    await expect(userAPage).toHaveURL(new RegExp(`/user/${e2eUsers.userA.username}$`), { timeout: 30_000 });
   });
 
   test('cross-tab logout redirects the existing tab to login', async ({ browser }) => {
@@ -38,7 +45,7 @@ test.describe('auth state propagation', () => {
     await tabB.goto(`/user/${e2eUsers.userA.username}`);
     await expectUserMenuIdentity(tabB, e2eUsers.userA);
 
-    await loginViaUI(tabB, e2eUsers.userB);
+    await overwriteTokensViaApi(tabB, e2eUsers.userB);
     await expectUserMenuIdentity(tabA, e2eUsers.userB);
     await context.close();
   });
