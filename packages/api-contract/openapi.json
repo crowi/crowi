@@ -1217,6 +1217,12 @@
                         "items": {
                           "type": "string"
                         }
+                      },
+                      "relativeLinks": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
                       }
                     }
                   },
@@ -1801,6 +1807,12 @@
                     "items": {
                       "type": "string"
                     }
+                  },
+                  "relativeLinks": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
                   }
                 }
               },
@@ -2327,6 +2339,12 @@
                 "items": {
                   "type": "string"
                 }
+              },
+              "relativeLinks": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
               }
             }
           },
@@ -2550,6 +2568,12 @@
             }
           },
           "rawSpaceLinks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "relativeLinks": {
             "type": "array",
             "items": {
               "type": "string"
@@ -3331,6 +3355,12 @@
                             "items": {
                               "type": "string"
                             }
+                          },
+                          "relativeLinks": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
                           }
                         }
                       },
@@ -3886,6 +3916,12 @@
                             }
                           },
                           "rawSpaceLinks": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "relativeLinks": {
                             "type": "array",
                             "items": {
                               "type": "string"
@@ -4458,6 +4494,12 @@
                         }
                       },
                       "rawSpaceLinks": {
+                        "type": "array",
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "relativeLinks": {
                         "type": "array",
                         "items": {
                           "type": "string"
@@ -32027,6 +32069,12 @@
                                 "items": {
                                   "type": "string"
                                 }
+                              },
+                              "relativeLinks": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
                               }
                             }
                           },
@@ -32458,6 +32506,12 @@
                               }
                             },
                             "rawSpaceLinks": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "relativeLinks": {
                               "type": "array",
                               "items": {
                                 "type": "string"
@@ -33156,6 +33210,12 @@
                                   }
                                 },
                                 "rawSpaceLinks": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "relativeLinks": {
                                   "type": "array",
                                   "items": {
                                     "type": "string"
@@ -33909,6 +33969,12 @@
                                           }
                                         },
                                         "rawSpaceLinks": {
+                                          "type": "array",
+                                          "items": {
+                                            "type": "string"
+                                          }
+                                        },
+                                        "relativeLinks": {
                                           "type": "array",
                                           "items": {
                                             "type": "string"
@@ -34913,6 +34979,12 @@
                                       }
                                     },
                                     "rawSpaceLinks": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "relativeLinks": {
                                       "type": "array",
                                       "items": {
                                         "type": "string"
@@ -36067,6 +36139,12 @@
                                       }
                                     },
                                     "rawSpaceLinks": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "relativeLinks": {
                                       "type": "array",
                                       "items": {
                                         "type": "string"
@@ -38078,6 +38156,12 @@
                                       "items": {
                                         "type": "string"
                                       }
+                                    },
+                                    "relativeLinks": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
                                     }
                                   }
                                 },
@@ -38633,6 +38717,12 @@
                                       }
                                     },
                                     "rawSpaceLinks": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "relativeLinks": {
                                       "type": "array",
                                       "items": {
                                         "type": "string"
@@ -40167,6 +40257,12 @@
                                       "items": {
                                         "type": "string"
                                       }
+                                    },
+                                    "relativeLinks": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
                                     }
                                   }
                                 },
@@ -41316,6 +41412,12 @@
                                       "items": {
                                         "type": "string"
                                       }
+                                    },
+                                    "relativeLinks": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
                                     }
                                   }
                                 },
@@ -42022,6 +42124,12 @@
                                       }
                                     },
                                     "rawSpaceLinks": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "relativeLinks": {
                                       "type": "array",
                                       "items": {
                                         "type": "string"
@@ -42733,6 +42841,12 @@
                                   }
                                 },
                                 "rawSpaceLinks": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "relativeLinks": {
                                   "type": "array",
                                   "items": {
                                     "type": "string"
@@ -43916,6 +44030,12 @@
                                       }
                                     },
                                     "rawSpaceLinks": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "relativeLinks": {
                                       "type": "array",
                                       "items": {
                                         "type": "string"
@@ -45118,6 +45238,12 @@
                                       }
                                     },
                                     "rawSpaceLinks": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "relativeLinks": {
                                       "type": "array",
                                       "items": {
                                         "type": "string"
@@ -47778,6 +47904,12 @@
                                       }
                                     },
                                     "rawSpaceLinks": {
+                                      "type": "array",
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "relativeLinks": {
                                       "type": "array",
                                       "items": {
                                         "type": "string"
