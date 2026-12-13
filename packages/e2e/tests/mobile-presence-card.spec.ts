@@ -135,7 +135,7 @@ test('mobile presence card: narrow layout, no legacy pre-title row, and a stable
     await expect(compactBar).toBeVisible();
     await expect(compactBar.getByRole('button', { name: CARD_LABEL })).toHaveCount(1);
     await expect(compactBar.getByTestId('presence-banner-slot')).toHaveCount(0);
-    expect(await compactBar.evaluate((el) => Math.round(el.getBoundingClientRect().height)), 'compact bar stays 60px').toBe(60);
+    expect(await compactBar.evaluate((el) => Math.round(el.getBoundingClientRect().height)), 'compact bar stays 68px').toBe(68);
   });
 
   await test.step('that viewer leaving collapses the card, again without moving the body', async () => {

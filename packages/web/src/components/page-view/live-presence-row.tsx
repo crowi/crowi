@@ -75,7 +75,7 @@ function PresenceAvatarStack({ viewers, selfUserId }: ViewerListProps) {
     <div className="flex items-center gap-1.5">
       <ul className="flex items-center -space-x-2" aria-label={m['page.presence_label']()}>
         {visible.map((viewer) => (
-          <li key={viewer.userId} className="rounded-full ring-2 ring-background">
+          <li key={viewer.userId} className="flex rounded-full ring-2 ring-background">
             <PresenceAvatar viewer={viewer} isSelf={viewer.userId === selfUserId} />
           </li>
         ))}

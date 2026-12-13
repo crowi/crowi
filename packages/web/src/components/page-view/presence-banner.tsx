@@ -34,7 +34,7 @@ import { PresenceAvatarVisual, PresenceViewerList } from './live-presence-row';
  *     scroll compensation. Editing viewers carry blinking dots and the
  *     count of editors follows the viewer count.
  *   - `compact` variant — the short `Live · N` / neutral trigger inside the
- *     mobile 60px sticky bar, mounted fresh whenever the bar appears.
+ *     mobile sticky bar, mounted fresh whenever the bar appears.
  */
 
 /** Inline avatars before overflow folds into a non-interactive `+N` badge. */
@@ -268,7 +268,7 @@ export function PresenceBanner({ presence, variant = 'default', density = 'defau
     return (
       <Sheet open={sheetOpen} onOpenChange={setSheetOpen}>
         <SheetTrigger
-          className="inline-flex h-7 items-center gap-1.5 rounded-full bg-muted px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/70"
+          className="inline-flex h-6 items-center gap-1.5 rounded-full bg-muted px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/70"
           aria-label={ariaLabel}
         >
           <span aria-hidden="true" className={cn('h-1.5 w-1.5 shrink-0 rounded-full', isLive ? 'bg-crowi-success' : 'bg-muted-foreground/50')} />
@@ -296,8 +296,8 @@ export function PresenceBanner({ presence, variant = 'default', density = 'defau
         >
           <span className={cn('flex shrink-0 items-center', isSlim ? '-space-x-[3px]' : '-space-x-2')} aria-hidden="true">
             {visibleAvatars.map((viewer) => (
-              // `flex` in slim leaves no line box under the avatar, which would push it against the top edge.
-              <span key={viewer.userId} className={cn('rounded-full ring-secondary', isSlim ? 'flex ring-1' : 'ring-2')}>
+              // `flex` leaves no line box under the avatar, which would stretch the ring and push the avatar upwards.
+              <span key={viewer.userId} className={cn('flex rounded-full ring-secondary', isSlim ? 'ring-1' : 'ring-2')}>
                 <PresenceAvatarVisual
                   viewer={isSlim && !isLive ? { ...viewer, isEditing: false } : viewer}
                   avatarSize={isSlim ? '2xs' : 'sm'}

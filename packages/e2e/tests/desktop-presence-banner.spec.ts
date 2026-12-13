@@ -68,6 +68,28 @@ async function expectSlimGeometry(page: Page): Promise<void> {
   expect(Math.abs(buttonBox.y + buttonBox.height - (avatarBox.y + avatarBox.height) - 3), 'space below the avatar').toBeLessThanOrEqual(0.5);
 }
 
+/** The sticky header: its second row clear of the bottom edge, and each avatar's white ring the circle of its avatar. */
+async function expectCompactHeaderFits(page: Page): Promise<void> {
+  // The document scrolls smoothly by default; measuring or scrolling back mid-animation races it.
+  await page.evaluate(() => window.scrollTo({ top: document.body.scrollHeight, behavior: 'instant' }));
+  const items = page.getByTestId('live-presence-row').locator('li');
+  await expect(items.first()).toBeVisible();
+  const barBox = await page.getByTestId('page-header-compact').boundingBox();
+  const rowBox = await page.getByTestId('live-presence-row').locator('xpath=../..').boundingBox();
+  if (!barBox || !rowBox) throw new Error('compact header boxes are not available');
+  expect(barBox.y + barBox.height - (rowBox.y + rowBox.height), 'space under the second row').toBeGreaterThanOrEqual(3);
+  for (const item of await items.all()) {
+    const itemBox = await item.boundingBox();
+    const avatarBox = await item.locator('[data-slot="avatar"]').boundingBox();
+    if (!itemBox || !avatarBox) throw new Error('avatar boxes are not available');
+    expect(Math.abs(itemBox.height - avatarBox.height), 'ring height').toBeLessThanOrEqual(0.5);
+    expect(Math.abs(itemBox.y - avatarBox.y), 'ring top').toBeLessThanOrEqual(0.5);
+  }
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: 'instant' }));
+  await expect(page.getByTestId('page-header-compact')).toHaveCount(0);
+  await expect.poll(() => page.evaluate(() => window.scrollY)).toBe(0);
+}
+
 test('legacy: the banner fits the row with the chip and TOC, and viewers come and go without moving the page', async ({ userAPage, userBPage }) => {
   test.skip(authority !== 'legacy', 'the legacy half');
   test.setTimeout(150_000);
@@ -75,7 +97,7 @@ test('legacy: the banner fits the row with the chip and TOC, and viewers come an
   const path = uniquePath('legacy');
   await createPageViaApi(userAPage.context(), {
     path,
-    body: '## Section one\n\nFirst paragraph.\n\n## Section two\n\nSecond paragraph.\n\n## Section three\n\nThird paragraph.\n',
+    body: `## Section one\n\nFirst paragraph.\n\n## Section two\n\nSecond paragraph.\n\n## Section three\n\n${'Third paragraph.\n\n'.repeat(30)}`,
   });
 
   for (const width of [1279, 1280]) {
@@ -88,7 +110,10 @@ test('legacy: the banner fits the row with the chip and TOC, and viewers come an
 
       await withSecondViewer(userAPage, userBPage, path, async () => {
         await expectSameLayout(userAPage, 'Section one', before, 'with a second viewer');
-        if (width === 1280) await expectSlimGeometry(userAPage);
+        if (width === 1280) {
+          await expectSlimGeometry(userAPage);
+          await expectCompactHeaderFits(userAPage);
+        }
       });
       await expectSameLayout(userAPage, 'Section one', before, 'after that viewer left');
     });
