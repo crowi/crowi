@@ -158,9 +158,9 @@ Workflow の返り値 `codexFallbacks[]` に fallback 発動が記録される�
        **CLAUDE.md「Wiki page writes」の二段階手順(Write→Read→そのまま渡す。
        body をその場で組み立てない)を必ず守る**。
        MCP 未接続のセッションでは「wiki publish は skip(MCP 未接続)」と報告するだけで
-       よい(エラーにしない)。**RFC は publish 対象外**(正本は repo の docs/rfcs/ commit)。
-     - **RFC** → `docs/rfcs/00NN-<slug>.md`(**未 commit**)。ユーザーにレビューを依頼し、
-       OK をもらったら **`docs(rfc): add RFC-00NN ...` を main 直 commit**(push しない)。
+       よい(エラーにしない)。**RFC は spec の publish の対象外**(正本は repo の docs/rfcs/)。ただし日本語訳は下の RFC の手順で必ず team wiki に書く。
+     - **RFC** → `docs/rfcs/00NN-<slug>.md`(**未 commit**)。レビューを頼む前に、CLAUDE.md の決まりどおり日本語訳を team wiki の `/crowi/rfc/00NN-<slug>` に書き(`crowi -p crowi-team-wiki create` / `update` → `diff` で一致を確認)、その URL を添えてユーザーにレビューを依頼する。直したら wiki も同じ返信で直す。
+       OK をもらったら **`docs(rfc): add RFC-00NN ...` を main 直 commit**(push しない)し、wiki の冒頭の訳した元を commit に書き換える。
        実装パス: RFC → spec(`/crowi-design spec ...`)→ `/crowi-feature`。
    - **NEEDS_WORK** → 残った `blocking` を提示し、人間の設計判断を仰ぐ(doc は残す。
      方針が定まったら `/crowi-design review <docPath>` で再レビュー、または手で是正)。

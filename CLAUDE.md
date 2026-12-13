@@ -207,7 +207,7 @@ In-flight work is whatever sits in `.feature-state/specs/`.
 ### main-direct commit strategy
 - All work commits to **main directly**. No PR / no per-feature branch by default.
 - `git push` waits for explicit user instruction (see `~/.claude/CLAUDE.md`).
-- Once the user has said to push a piece of work, a later commit that continues that same work (for example, another fix for alerts on the same dependency that arrived after the push) is pushed without asking again. Commits for unrelated work still wait for an instruction.
+- Once the user has said to push main in a session, every later commit that session lands on main is pushed without asking again, once its gates pass (`git push origin HEAD:main`, never `--force`), whether or not it continues the same work. Ask again only in a session that has not been told to push yet.
 - Origin is on GitHub but pushes are intentional. Do not create branches /
   PRs unless asked.
 
@@ -294,6 +294,8 @@ Facts that can be recomputed (dependency drift, worktree state) are read from
 the tool that computes them, not copied into a file that nothing re-checks.
 
 **Ideas and feature backlog live on the team wiki, not in the repo.** Product ideas, design discussions held with sotarok, and feature candidates not yet committed to a spec go on the team wiki (`crowi -p crowi-team-wiki`) under `/crowi/backlog/YYYY/MM/DD/<name>`. This is for ideas only; review findings stay fix-or-drop and never go there.
+
+**Every RFC under `docs/rfcs/` gets a Japanese translation on the team wiki as soon as a draft exists — before review, not at commit.** sotarok reviews RFCs on the wiki. When the draft file is first written, write the translation to `crowi -p crowi-team-wiki` at `/crowi/rfc/<number>-<slug>` in the same shape as the existing RFC pages: at the top, state that the English file is the source of truth and wins on any difference, and say whether it is a draft or which commit it was translated from; point links to other RFCs at their `/crowi/rfc/…` pages. Update the page in the same reply whenever the draft is revised and when it is committed. Verify with `crowi -p crowi-team-wiki diff` and give the page URL when asking for review.
 
 #### Severity calibration: crowi is a small-scale internal tool
 
