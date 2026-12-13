@@ -228,7 +228,12 @@ public struct WorkspacePageMarkdownView: View {
                         guard externalURL.scheme != nil else {
                             // A workspace-relative real Markdown link — also
                             // in-app navigation, not a system open.
-                            let path = externalURL.relativeString
+                            let raw = externalURL.relativeString
+                            guard raw.hasPrefix("/") else {
+                                onNavigateToRelativePath(raw)
+                                return .handled
+                            }
+                            let path = raw.removingPercentEncoding ?? raw
                             if case .pageId(let id, _) = WorkspaceLinkRouter.internalLink(forPath: path), let onNavigateToPageId {
                                 onNavigateToPageId(id, nil)
                                 return .handled

@@ -164,6 +164,12 @@ public struct RenderedAstView: View {
                     }
                     return .discarded
                 }
+                // A relative URL is handed on undecoded: it has to be cut at
+                // its query and fragment before decoding (WikiPathResolver).
+                guard raw.hasPrefix("/") else {
+                    onNavigateToRelativePath(raw)
+                    return .handled
+                }
                 let path = raw.removingPercentEncoding ?? raw
                 if case .pageId(let id, _) = WorkspaceLinkRouter.internalLink(forPath: path), let onNavigateToPageId {
                     onNavigateToPageId(id, nil)

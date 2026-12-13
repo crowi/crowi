@@ -71,7 +71,7 @@ struct PageBodyView: View {
                     document: document,
                     imageLoader: session.imageCache,
                     workspaceOrigin: session.context.workspace.workspaceOrigin.baseURL,
-                    onNavigateToWikiLink: { target in onSelectDestination(.page(path: target)) },
+                    onNavigateToWikiLink: openWikiLink,
                     onNavigateToMention: { username in onSelectDestination(.profile(username: username)) },
                     onNavigateToRelativePath: openRelative,
                     onNavigateToPageId: { pageId, accessKey in onSelectDestination(.pageById(pageId, accessKey: accessKey)) },
@@ -85,7 +85,7 @@ struct PageBodyView: View {
                     rawBody: rawBody,
                     imageLoader: session.imageCache,
                     workspaceOrigin: session.context.workspace.workspaceOrigin.baseURL,
-                    onNavigateToWikiLink: { target in onSelectDestination(.page(path: target)) },
+                    onNavigateToWikiLink: openWikiLink,
                     onNavigateToMention: { username in onSelectDestination(.profile(username: username)) },
                     onNavigateToRelativePath: openRelative,
                     onNavigateToPageId: { pageId, accessKey in onSelectDestination(.pageById(pageId, accessKey: accessKey)) },
@@ -104,11 +104,24 @@ struct PageBodyView: View {
         }
     }
 
+    /// A wikilink target is a page path; an explicit relative one
+    /// (`[[./x]]`) is resolved against this page.
+    private func openWikiLink(_ target: String) {
+        guard let resolved = WikiPathResolver.resolve(sourcePath: sourcePath, ref: target) else { return }
+        onSelectDestination(.page(path: resolved))
+    }
+
     /// Resolve first, THEN classify: a bare relative ref is a sibling of this
     /// page, so a 24-hex NAME must not be mistaken for a share URL's id — only
     /// an absolute single-segment path is that.
+    ///
+    /// An absolute `target` is already a decoded page path; a relative one is
+    /// the link's URL as written, decoded here.
     private func openRelative(_ target: String) {
-        guard let resolved = WikiPathResolver.resolve(sourcePath: sourcePath, ref: target) else { return }
+        let resolved = target.hasPrefix("/")
+            ? WikiPathResolver.resolve(sourcePath: sourcePath, ref: target)
+            : WikiPathResolver.resolveRelativeHref(sourcePath: sourcePath, href: target)
+        guard let resolved else { return }
         switch WikiPathResolver.isExternalRef(target) ? nil : WorkspaceLinkRouter.internalLink(forPath: resolved) {
         case .pageId(let id, _): onSelectDestination(.pageById(id))
         default: onSelectDestination(.page(path: resolved))

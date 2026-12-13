@@ -7,15 +7,18 @@ import Foundation
 /// URL, so a relative target arrived here as if it were absolute and the
 /// reader asked the server for a page called `./sibling`.
 ///
-/// A Swift port of the shared `resolveWikiPath` / `isExternalRef` contract
-/// (`feature-relative-wiki-link-resolution`), including the parts that look
-/// arbitrary until the reason is stated. Markdown links are the client's half
-/// of that spec; wiki links (`[[./x]]`) are resolved server-side and arrive
-/// already absolute.
+/// Mirrors `packages/api-contract/src/util/wiki-path.ts`, which the web and the
+/// API share; `WikiPathResolverTests` holds the same input/output table.
 ///
-/// Everything is string work on slash-separated segments. Deliberately NOT
-/// `URL` or percent-decoding: Crowi paths are real-space and `+` means a
-/// literal plus, which URL semantics would read as a space.
+/// Two entry points, for the two shapes a target arrives in:
+/// - `resolve(sourcePath:ref:)` takes a page path (real spaces, no query or
+///   fragment), as a wikilink target is written. No decoding.
+/// - `resolveRelativeHref(sourcePath:href:)` takes the URL of a link in the
+///   rendered page. Markdown links and explicit relative wikilinks (`[[./x]]`)
+///   both arrive this way, percent-encoded, with `+` standing for a space.
+///
+/// Everything is string work on slash-separated segments, never `URL`:
+/// `URL` would resolve `..` past the root and read the path differently.
 public enum WikiPathResolver {
     /// Whether `ref` points outside the wiki and must be left to the system.
     ///
@@ -39,9 +42,45 @@ public enum WikiPathResolver {
     public static func resolve(sourcePath: String, ref: String) -> String? {
         if isExternalRef(ref) { return nil }
         if ref.hasPrefix("/") { return ref }
+        return applySegments(sourcePath: sourcePath, refSegments: ref.components(separatedBy: "/"))
+    }
 
+    /// The absolute page path a relative link URL names when it sits on
+    /// `sourcePath`, or `nil` for absolute, external and undecodable URLs.
+    ///
+    /// The query and fragment are cut off before anything is decoded, so a
+    /// `?return=/../c` cannot climb the path. The external check runs on the
+    /// raw string for the same reason: an encoded `Q1%3Aplan` is a page named
+    /// `Q1:plan`, not a URL with a scheme.
+    public static func resolveRelativeHref(sourcePath: String, href: String) -> String? {
+        if isExternalRef(href) || href.hasPrefix("/") { return nil }
+        let pathPart = href.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)[0]
+            .split(separator: "#", maxSplits: 1, omittingEmptySubsequences: false)[0]
+        if pathPart.isEmpty { return nil }
+        guard let decoded = decodeRelativeRefPath(String(pathPart)) else { return nil }
+        return applySegments(sourcePath: sourcePath, refSegments: decoded.components(separatedBy: "/"))
+    }
+
+    /// Decodes the path part of a relative URL one segment at a time.
+    ///
+    /// A `%` not followed by two hex digits is a literal `%`, so `50%-off`
+    /// and `50%25-off` name the same page. `+` reads as a space, because a
+    /// Crowi page path can never contain a `+`. A segment that decodes to
+    /// something holding `/` (`%2Fnotes`) would change the page the link
+    /// names, so it is refused.
+    public static func decodeRelativeRefPath(_ pathPart: String) -> String? {
+        var decoded: [String] = []
+        for segment in pathPart.components(separatedBy: "/") {
+            let escaped = segment.replacingOccurrences(of: "%(?![0-9A-Fa-f]{2})", with: "%25", options: .regularExpression)
+            guard let value = escaped.removingPercentEncoding?.replacingOccurrences(of: "+", with: " ") else { return nil }
+            if value.contains("/") { return nil }
+            decoded.append(value)
+        }
+        return decoded.joined(separator: "/")
+    }
+
+    private static func applySegments(sourcePath: String, refSegments: [String]) -> String {
         var stack = directorySegments(of: sourcePath)
-        let refSegments = ref.components(separatedBy: "/")
         for segment in refSegments {
             switch segment {
             case ".", "":
