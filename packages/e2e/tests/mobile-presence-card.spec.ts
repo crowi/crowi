@@ -6,7 +6,7 @@ import { expect, test } from '../src/fixtures';
  * feature-mobile-presence-card — the mobile live-presence card, verified in
  * a real browser at real narrow viewports.
  *
- * The unit suite (`live-presence-row.test.tsx` / `page-header.test.tsx`)
+ * The unit suite (`presence-banner.test.tsx` / `page-header.test.tsx`)
  * covers the layout and lifecycle in jsdom, which has no layout engine, no
  * media-query evaluation and no scrolling — exactly the three things this
  * feature's acceptance criteria hinge on. This spec covers what only a
@@ -35,7 +35,7 @@ const VIEWPORT_320 = { width: 320, height: 800 };
 /** The AC's second named width (iPhone 12/13/14-class). */
 const VIEWPORT_375 = { width: 375, height: 800 };
 
-/** `page.presence_card_aria` (en/ja) — the card / compact trigger name. */
+/** `page.presence_banner_aria` (en/ja) — the card / compact trigger name. */
 const CARD_LABEL = /viewing now|閲覧中/;
 
 /** New viewers are admitted after the 3s anti-flicker delay, so every
@@ -69,6 +69,7 @@ test('mobile presence card: narrow layout, no legacy pre-title row, and a stable
     // md:flex` would NOT satisfy.
     await expect(reader.getByTestId('presence-toc-row-desktop')).toHaveCount(0);
     await expect(reader.getByTestId('live-presence-row')).toHaveCount(0);
+    await expect(reader.getByTestId('presence-banner-slim')).toHaveCount(0);
 
     const overflow = await reader.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
     expect(overflow, 'no horizontal overflow at 320px').toBeLessThanOrEqual(0);
@@ -81,7 +82,7 @@ test('mobile presence card: narrow layout, no legacy pre-title row, and a stable
   // reached structurally, not by role: `getByRole` deliberately ignores
   // `aria-hidden` subtrees, which is correct behaviour for a11y queries
   // and exactly wrong for "is the collapsed slot mounted".
-  const cardButton = reader.locator('[data-testid="mobile-presence-card-slot"] button');
+  const cardButton = reader.locator('[data-testid="presence-banner-slot"] button');
 
   await test.step('375px: self-only collapses the card away, and the slot sits last in the expanded header', async () => {
     // Only userA is here, so the card must be collapsed (the animated
@@ -94,7 +95,7 @@ test('mobile presence card: narrow layout, no legacy pre-title row, and a stable
       // The author/updated group's "… に更新" link — a stable marker for
       // the meta group that precedes the statistics chips.
       const updated = header?.querySelector('a[href^="/_history"]') ?? null;
-      const slot = header?.querySelector('[data-testid="mobile-presence-card-slot"]') ?? null;
+      const slot = header?.querySelector('[data-testid="presence-banner-slot"]') ?? null;
       const follows = (a: Element | null, b: Element | null) => Boolean(a && b && a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
       return {
         hasAll: Boolean(title && updated && slot),
@@ -103,7 +104,7 @@ test('mobile presence card: narrow layout, no legacy pre-title row, and a stable
         // Everything else in the expanded header (title, meta group,
         // statistics chips) precedes the slot, so "last child" is the
         // whole `title → author/updated → statistics → card` order.
-        slotIsLast: header?.lastElementChild?.getAttribute('data-testid') === 'mobile-presence-card-slot',
+        slotIsLast: header?.lastElementChild?.getAttribute('data-testid') === 'presence-banner-slot',
       };
     });
     expect(order).toEqual({ hasAll: true, titleThenMeta: true, metaThenSlot: true, slotIsLast: true });
@@ -133,7 +134,7 @@ test('mobile presence card: narrow layout, no legacy pre-title row, and a stable
     const compactBar = reader.getByTestId('page-header-compact');
     await expect(compactBar).toBeVisible();
     await expect(compactBar.getByRole('button', { name: CARD_LABEL })).toHaveCount(1);
-    await expect(compactBar.getByTestId('mobile-presence-card-slot')).toHaveCount(0);
+    await expect(compactBar.getByTestId('presence-banner-slot')).toHaveCount(0);
     expect(await compactBar.evaluate((el) => Math.round(el.getBoundingClientRect().height)), 'compact bar stays 60px').toBe(60);
   });
 
