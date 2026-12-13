@@ -292,6 +292,11 @@ export default (crowi: Crowi) => {
             type: [String],
             default: undefined,
           },
+          // Path part of each relative link destination (`renderer/core/relative-links.ts`).
+          relativeLinks: {
+            type: [String],
+            default: undefined,
+          },
         },
         { _id: false },
       ),
@@ -591,6 +596,8 @@ interface PipelineMetadataLike {
   codeBlockLanguages?: string[];
   /** feature-backlink-raw-space-metadata — see `PipelineMetadata.rawSpaceLinks`. */
   rawSpaceLinks?: string[];
+  /** See `PipelineMetadata.relativeLinks`. */
+  relativeLinks?: string[];
 }
 
 /**
@@ -613,5 +620,6 @@ export function metadataToRevisionMeta(metadata: PipelineMetadataLike): Revision
     mentions: metadata.mentions ?? [],
     codeBlockLanguages: metadata.codeBlockLanguages ?? [],
     rawSpaceLinks: metadata.rawSpaceLinks ?? [],
+    relativeLinks: metadata.relativeLinks ?? [],
   };
 }
