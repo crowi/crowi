@@ -1,6 +1,7 @@
 /**
  * feature-mobile-presence-card — pure exit-lifecycle state machine for the
- * self-only collapse of `MobilePresenceCard`'s default (expanded) variant.
+ * self-only collapse of `PresenceBanner`'s default variant. Only the default
+ * (mobile) density collapses; the slim (desktop) one appears in place.
  *
  * Extracted out of the component the same way `presence-anti-flicker.ts`
  * extracts the admission-delay policy: the tricky part (a generation guard

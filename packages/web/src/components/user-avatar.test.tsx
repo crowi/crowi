@@ -13,6 +13,24 @@ afterEach(() => {
   cleanup();
 });
 
+describe('UserAvatar — sizes', () => {
+  it.each([
+    ['xs', ['h-5', 'w-5'], '20'],
+    ['2xs', ['h-[18px]', 'w-[18px]'], '18'],
+    ['sm', ['h-6', 'w-6'], '24'],
+    ['md', ['h-8', 'w-8'], '32'],
+    ['lg', ['h-20', 'w-20'], '80'],
+    ['xl', ['h-14', 'w-14'], '56'],
+  ] as const)('draws size %s with its class and fallback art px', (size, classes, px) => {
+    const { container } = render(<UserAvatar user={{ username: 'alice' }} size={size} />);
+    const root = container.firstElementChild as HTMLElement;
+    for (const name of classes) expect(root.classList.contains(name)).toBe(true);
+    const art = container.querySelector('svg');
+    expect(art?.getAttribute('width')).toBe(px);
+    expect(art?.getAttribute('height')).toBe(px);
+  });
+});
+
 describe('UserAvatar — legacy attachment URL canonicalization (feature-api-v2-path-removal Phase 3)', () => {
   it('passes through a current-prefix user.image untouched', () => {
     render(<UserAvatar user={{ username: 'alice', name: 'Alice', image: `/api/attachments/${HEX}` }} />);

@@ -183,9 +183,10 @@ export interface UsePresenceResult {
 /**
  * feature-mobile-presence-card — whether any OTHER viewer (not self) is
  * currently present. `status === 'error'` (terminal) always resolves to
- * `false` regardless of `viewers` — the desktop `LivePresenceRow` and the
- * mobile `MobilePresenceCard` both hide/collapse on terminal error rather
- * than trusting a possibly-stale last-known viewer list.
+ * `false` regardless of `viewers` — `PresenceBanner` (desktop slim and
+ * mobile default) and the compact bar's `LivePresenceRow` both
+ * hide/collapse on terminal error rather than trusting a possibly-stale
+ * last-known viewer list.
  */
 export function hasOtherViewers({ status, viewers, selfUserId }: Pick<UsePresenceResult, 'status' | 'viewers' | 'selfUserId'>): boolean {
   return status !== 'error' && viewers.some((v) => v.userId !== selfUserId);

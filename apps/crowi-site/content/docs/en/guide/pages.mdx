@@ -171,33 +171,18 @@ live presence is not above the title: it is a dedicated card placed below
 the statistics chips. See
 [Mobile live presence card](#mobile-live-presence-card) below.
 
-### Live presence row (above the title, wide viewports)
+### Live presence banner (above the title, wide viewports)
 
-Just above the page title, the avatars of **users who currently have the
-page open** appear in real time.
+Just above the page title, a slim banner shows **who currently has the page open**, in real time. The whole banner is a single button. When the same row also carries the visibility indicator or the table of contents button, the banner sits to their left.
 
-- **This applies only to an authenticated user viewing a normal live
-  page** — not a draft and not a stale revision. Opening the page under
-  those conditions automatically connects you to the presence channel, and
-  other viewers' avatars appear within a few seconds; an unauthenticated
-  view, a draft, or a stale-revision view never connects at all. When
-  someone leaves, their avatar disappears.
-- A user who is **also editing** gets a small `✏️` badge in the corner of
-  their avatar. This indicates that they have the
-  [Realtime collaborative editing](./realtime-editing) editor open.
-- Up to 5 avatars are shown; beyond that they collapse into `[+N]`.
-  Clicking `[+N]` opens a popover with the viewer list (your own entry is
-  labelled "(you)"). The list shows up to 20 viewers; beyond that it shows
-  how many more there are instead of listing every one.
-- **If you are the only person present, this row's visible content is not
-  shown** (the row itself keeps its reserved layout height). Your browser
-  tab already tells you that you are here, so a row with just your own
-  avatar adds no value.
-- This row appears on viewports **768px and wider**. Narrower viewports get
-  the [Mobile live presence card](#mobile-live-presence-card) instead.
-- If the realtime presence connection fails, the visible content simply
-  hides itself. The rest of the page (body, meta row, comments) keeps
-  working normally.
+- **This applies only to an authenticated user viewing a normal live page** — not a draft and not a stale revision. Opening the page under those conditions automatically connects you to the presence channel, and the banner appears within a few seconds if anyone else is there; an unauthenticated view, a draft, or a stale-revision view never connects at all.
+- The banner shows **overlapping avatars (up to 12)** plus `+N` for the rest, **a plain-language count** such as "5 viewing now" (it includes you), and **the connection state**: a green dot and `Live` while connected and receiving viewer updates, otherwise a grey dot and "Reconnecting…".
+- A user who is **also editing** is marked by small blinking dots on their avatar, and the count is followed by the number of editors, as in "· 1 editing". This indicates that they have the [Realtime collaborative editing](./realtime-editing) editor open. The dots and the number appear only while `Live`. If your OS has "reduce motion" enabled, the dots are shown without blinking.
+- Clicking the banner opens a sheet with the viewer list from the bottom of the screen (your own entry is labelled "(you)"). The list shows up to 20 viewers; beyond that it shows how many more there are instead of listing every one.
+- **If you are the only person present, the banner is not shown.** Its space keeps the same height, so the body does not move when someone joins or leaves. Your browser tab already tells you that you are here, so a banner with just your own avatar adds no value.
+- The banner appears on viewports **768px and wider**. Narrower viewports get the [Mobile live presence card](#mobile-live-presence-card) instead.
+- When you scroll down and the header shrinks to its compact form, the fixed header shows a row of small avatars instead of the banner: up to 5, with the rest collapsed into `[+N]`, which opens a popover with the viewer list. In that row, anyone who is editing gets a small `✏️` badge in the corner of their avatar.
+- If the realtime presence connection fails, the banner simply hides itself. The rest of the page (body, meta row, comments) keeps working normally.
 
 > **Note**: Live presence is the "who is here now" signal. The list of
 > people who have viewed the page in the past is available from the
@@ -222,8 +207,8 @@ Body
 
 The card shows:
 
-- **Overlapping avatars (up to 3)** plus `+N` for the rest. As on wide
-  viewports, anyone who is also editing gets a `✏️` badge.
+- **Overlapping avatars (up to 3)** plus `+N` for the rest. Anyone who is
+  also editing gets a `✏️` badge.
 - **A plain-language count** such as "5 viewing now". The count includes
   you.
 - **A connection indicator.** A green dot and `Live` only while connected
@@ -235,7 +220,7 @@ The card shows:
 The whole card is a single tap target. Tapping it opens a sheet with a
 viewer list (the current viewers, your own "(you)" label, and who is
 editing) — up to 20 entries, with an overflow count beyond that; this is
-the same list component the wide-viewport popover uses.
+the same list as the sheet the wide-viewport banner opens.
 
 - **When you are the only one present, the card and its divider collapse
   away.** When someone joins, the slot — including its spacing — expands
