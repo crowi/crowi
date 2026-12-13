@@ -24,7 +24,8 @@
     "next": "16.5.1",
     "react": "19.2.3",
     "react-dom": "19.2.3",
-    "tailwind-merge": "^3.4.0"
+    "tailwind-merge": "^3.4.0",
+    "zod": "catalog:"
   },
   "devDependencies": {
     "@crowi/tsconfig": "workspace:*",

@@ -10,6 +10,9 @@
     "docs": "ドキュメント",
     "start": "はじめる"
   },
+  "docsPage": {
+    "since": "{version} から"
+  },
   "release": {
     "version": "2.0",
     "announce": "Crowi 2.0 のリリース候補を公開中"

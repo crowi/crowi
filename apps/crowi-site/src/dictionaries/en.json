@@ -10,6 +10,9 @@
     "docs": "Docs",
     "start": "Get started"
   },
+  "docsPage": {
+    "since": "Since {version}"
+  },
   "release": {
     "version": "2.0",
     "announce": "The Crowi 2.0 release candidate is out"
