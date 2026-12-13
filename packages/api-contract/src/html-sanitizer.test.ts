@@ -174,7 +174,7 @@ describe('strict HTML policy', () => {
       const html = out(el('p', {}, [ref]), section);
       assert.equal(
         html,
-        '<p><sup><a ariaDescribedBy="footnote-label" dataFootnoteRef="" href="#user-content-fn-1" id="user-content-fnref-1">1</a></sup></p><section className="footnotes" dataFootnotes=""><h2 className="sr-only" id="footnote-label">Footnotes</h2><ol><li id="user-content-fn-1"><p>n <a ariaLabel="Back" className="data-footnote-backref" dataFootnoteBackref="" href="#user-content-fnref-1">↩</a></p></li></ol></section>',
+        '<p><sup><a ariaDescribedBy="footnote-label" dataCrowiMdLink="" dataFootnoteRef="" href="#user-content-fn-1" id="user-content-fnref-1">1</a></sup></p><section className="footnotes" dataFootnotes=""><h2 className="sr-only" id="footnote-label">Footnotes</h2><ol><li id="user-content-fn-1"><p>n <a ariaLabel="Back" className="data-footnote-backref" dataCrowiMdLink="" dataFootnoteBackref="" href="#user-content-fnref-1">↩</a></p></li></ol></section>',
       );
     });
 
@@ -203,6 +203,11 @@ describe('strict HTML policy', () => {
 
     it('raw-space link and image URLs are kept verbatim', () => {
       assert.equal(out(rawHtml('<a href="/Team/My Page">p</a>')), '<a href="/Team/My Page">p</a>');
+    });
+
+    it('marks only the links Markdown made', () => {
+      assert.equal(out(el('a', { href: 'x' }, [text('l')])), '<a dataCrowiMdLink="" href="x">l</a>');
+      assert.equal(out(rawHtml('<a data-crowi-md-link href="x">l</a>')), '<a href="x">l</a>');
     });
 
     it('link attributes other than href/name are removed', () => {
@@ -249,7 +254,7 @@ describe('strict HTML policy', () => {
 
     it('href through HTML and Markdown element shapes behaves the same', () => {
       const viaHtml = (v: string) => out(rawHtml(`<a href="${v}">l</a>`));
-      const viaMd = (v: string) => out(el('a', { href: v }, [text('l')]));
+      const viaMd = (v: string) => out(el('a', { href: v }, [text('l')])).replace(' dataCrowiMdLink=""', '');
       for (const v of ['tel:+1', 'file:///x', 'slack://x', 'javascript:alert(1)', 'vbscript:x', 'data:text/html,x']) {
         assert.equal(viaHtml(v), viaMd(v), v);
       }
@@ -479,7 +484,10 @@ describe('strict HTML policy', () => {
 
     it('a generated link fragment splits an outer anchor', () => {
       const html = out(el('p', {}, [el('a', { href: 'https://outer.example/' }, [text('o '), gen('<a href="https://inner.example/">in</a>'), text(' p')])]));
-      assert.equal(html, '<p><a href="https://outer.example/">o </a><a href="https://inner.example/">in</a><a href="https://outer.example/"> p</a></p>');
+      assert.equal(
+        html,
+        '<p><a dataCrowiMdLink="" href="https://outer.example/">o </a><a href="https://inner.example/">in</a><a dataCrowiMdLink="" href="https://outer.example/"> p</a></p>',
+      );
     });
 
     it('generated fragments keep producer style/class and are not filtered as author HTML', () => {
