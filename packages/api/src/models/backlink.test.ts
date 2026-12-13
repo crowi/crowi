@@ -247,6 +247,72 @@ describe('Backlink', () => {
     });
   });
 
+  describe('relative links', () => {
+    const LONG = '日'.repeat(29);
+
+    beforeEach(async () => {
+      await crowi.drainSideEffects();
+      await Promise.all([Page.deleteMany({}), Revision.deleteMany({}), Backlink.deleteMany({})]);
+    });
+
+    const create = (path: string, body: string) => Page.createPage(path, body, user, { creation: creationFor(user) });
+
+    /** Paths of the pages holding a backlink to `target`, sorted. */
+    const linkedFrom = async (target: { _id: unknown }) => {
+      await crowi.drainSideEffects();
+      const rows = await Backlink.find({ page: target._id }).populate('fromPage', 'path');
+      return rows.map((row) => row.fromPage.path).sort();
+    };
+
+    test('a save registers the pages its relative links resolve to', async () => {
+      const [b, c, portal, d, e, f] = await Promise.all(
+        ['/X/logs/b', '/X/logs/c', '/X/', '/X/logs/d', '/X/logs/e', '/X/logs/f'].map((path) => create(path, '# t')),
+      );
+      await create('/X/logs/a', '[x](b)\n\n[[./c]]\n\n[[d]]\n\n`[e](e)`\n\n@[card](f)\n\n[x](..)');
+
+      for (const target of [b, c, portal]) expect(await linkedFrom(target)).toEqual(['/X/logs/a']);
+      for (const target of [d, e, f]) expect(await linkedFrom(target)).toEqual([]);
+    });
+
+    test('a portal link does not fall back to the page without the trailing slash', async () => {
+      const x = await create('/X', '# t');
+      await create('/X/logs/a', '[x](..)');
+      expect(await linkedFrom(x)).toEqual([]);
+    });
+
+    test('stray % and encoded spaces resolve, and a long non-ASCII name counts decoded characters', async () => {
+      const percent = await create('/X/logs/50%-off', '# t');
+      const spaced = await create('/X/logs/my page', '# t');
+      const long = await create(`/X/logs/${LONG}`, '# t');
+      await create('/X/logs/a', `[x](50%-off) [x](my%20page) [[./${LONG}]]`);
+      await create('/X/logs/a2', `[x](./${LONG})`);
+
+      expect(await linkedFrom(percent)).toEqual(['/X/logs/a']);
+      expect(await linkedFrom(spaced)).toEqual(['/X/logs/a']);
+      expect(await linkedFrom(long)).toEqual(['/X/logs/a', '/X/logs/a2']);
+    });
+
+    test('a link that cannot be encoded does not stop the others', async () => {
+      const b = await create('/X/logs/b', '# t');
+      await create('/X/logs/a', '[x](q\uD800) [[./r\uD800]] [x](b)');
+      expect(await linkedFrom(b)).toEqual(['/X/logs/a']);
+    });
+
+    test('createByAllPages rebuilds from relative and raw-space links', async () => {
+      const b = await create('/X/logs/b', '# t');
+      const spaced = await create('/X/my page', '# t');
+      await create('/X/logs/a', '[x](b)');
+      await create('/X/logs/raw', '[x](/X/my page)');
+      await crowi.drainSideEffects();
+      await Backlink.deleteMany({});
+
+      await Backlink.createByAllPages();
+
+      expect(await linkedFrom(b)).toEqual(['/X/logs/a']);
+      expect(await linkedFrom(spaced)).toEqual(['/X/logs/raw']);
+    });
+  });
+
   describe('via pageEvent hooks', () => {
     const PREFIX = '/backlink-event-test/';
 
@@ -409,7 +475,7 @@ describe('Backlink', () => {
     test('a raw-space recovered link creates a backlink extracted from revision.meta.rawSpaceLinks — fragment-stripped, +-mixed decode, and malformed-percent-tolerant, all in one save', async () => {
       // `Backlink.createBySavedPage` extracts these from
       // `savedPage.revision.meta.rawSpaceLinks` (feature-backlink-raw-
-      // space-metadata — `decodeRawSpaceLinkPaths`), NOT from a new
+      // space-metadata — `decodeMetaLinkPaths`), NOT from a new
       // `linkDetector` regex pattern (link-detector.test.ts's matching
       // test pins that `linkDetector.search` itself stays unchanged).
       const target1Path = `${PREFIX}raw space target`;

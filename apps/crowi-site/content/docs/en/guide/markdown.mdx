@@ -74,9 +74,11 @@ You can write inter-page links with the `[[...]]` syntax.
 | `[[/dev/setup|Setup steps]]` | `/dev/setup` | `Setup steps` |
 | `[[/dev/setup#macos]]` | `/dev/setup#macos` | `/dev/setup#macos` |
 
-Absolute paths starting with `/` become regular links. Targets that do not
-start with `/`, and external URLs such as `http(s)://`, are shown dimmed as a
-"broken wiki link".
+Absolute paths starting with `/` become regular links. Targets starting with `./` or `../` (`[[./sibling]]` / `[[../x|Display]]` / `[[./sibling#section]]`) are relative links, resolved from the directory of the page that holds them. A name without `./`, such as `[[sibling]]`, and external URLs such as `http(s)://` are shown dimmed as a "broken wiki link".
+
+In ordinary Markdown links, every relative path resolves from the directory of the page being shown. On `/X/logs/a`, a destination written as `sibling` or `./sibling` points to `/X/logs/sibling`, `..` to `/X/`, and `../..` to the level above that. The starting point is always the current path of the page, so after a page is moved its relative links point to its new siblings. Write `./Q1:plan` for a page whose name contains a colon.
+
+The pages that relative links point to also get backlinks. A page that already contained relative links gets its backlinks the next time it is saved.
 
 ### Ordinary links to a page whose path has a space
 

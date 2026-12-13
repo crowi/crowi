@@ -250,6 +250,7 @@ function pickStoredMeta(stored: RevisionMetaContent): RevisionMetaShape {
   // way as the other 3 — but deliberately NOT part of `metaIsComplete`
   // below (see that constant's comment).
   if (stored.rawSpaceLinks !== undefined) out.rawSpaceLinks = stored.rawSpaceLinks;
+  if (stored.relativeLinks !== undefined) out.relativeLinks = stored.relativeLinks;
   return out;
 }
 
@@ -285,9 +286,9 @@ export const computeRevisionRenderArtifactsAsync = async (
   const fromStored = storedMeta ? pickStoredMeta(storedMeta) : {};
   // Phase 2-written revisions persist every meta sub-field (even empty
   // arrays); the presence of these 3 is the marker that no fallback is
-  // needed for meta. `rawSpaceLinks` (feature-backlink-raw-space-metadata,
-  // additive) is deliberately NOT part of this gate: including it would
-  // mark every revision written before that field existed as incomplete.
+  // needed for meta. The additive `rawSpaceLinks` / `relativeLinks` are
+  // deliberately NOT part of this gate: including them would mark every
+  // revision written before those fields existed as incomplete.
   const metaIsComplete = fromStored.wikiLinks !== undefined && fromStored.mentions !== undefined && fromStored.codeBlockLanguages !== undefined;
   const astIsStored = storedAst !== undefined;
   // RFC-0002 round 3.1 / RFC-0023 §13: a stored `rendererVersion` that

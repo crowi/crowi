@@ -2,6 +2,7 @@ import Crowi from 'src/crowi';
 import { Types, Document, Model, Schema, model } from 'mongoose';
 import Debug from 'debug';
 import LinkDetector, { decodeLinkPath, stripFragmentAndQuery } from 'src/util/link-detector';
+import { resolveRelativeHref } from '@crowi/api-contract';
 import { isCanonicalPointerRow } from 'src/service/page-access/revision-reachability';
 import type { PageViewer } from 'src/service/page-authorization-read';
 import { PageDocument } from './page';
@@ -34,30 +35,25 @@ export interface BacklinkModel extends Model<BacklinkDocument> {
 }
 
 /**
- * feature-backlink-raw-space-metadata — decode the raw-space link
- * destinations `renderer/core/raw-space-links.ts` pushed onto
- * `revision.meta.rawSpaceLinks` at save time (see that transform's doc
- * comment). Replaces the earlier `extractRawSpaceRecoveredPaths` DFS
- * over the full `renderedAst`, which walked every page's whole AST on
- * every save looking for a `data.rawSpaceRecovered === true` marker —
- * almost always a wasted full-tree scan, since only pages that actually
- * contain a raw-space link have anything to find.
+ * Page paths of the links the renderer recorded on `revision.meta`, which the
+ * body regexps cannot see.
  *
- * `rawSpaceLinks` entries are NOT guaranteed to be real-space — the
- * recovery grammar keeps the destination verbatim, so an entry can
- * carry a literal `+` or `%XX` alongside the raw space (e.g. `/a+b c`).
- * Decode with the exact same semantics as the regex-based extraction
- * path (`stripFragmentAndQuery` → `decodeURIComponent` → `+` → space,
- * via `decodeLinkPath`), per-link try/catch (via `decodeLinkPath`'s
- * own null-on-throw contract) so one malformed recovered link doesn't
- * take down the rest — same hardening as the Phase 1 regex path.
+ * `rawSpaceLinks` (`renderer/core/raw-space-links.ts`) keeps each destination
+ * verbatim, so an entry can carry a literal `+` or `%XX` alongside the raw
+ * space; decode it exactly as the regex extraction does
+ * (`stripFragmentAndQuery` then `decodeLinkPath`). `relativeLinks` resolve
+ * against `pagePath`, the same way the page view resolves a click. A link that
+ * cannot be decoded is dropped on its own, so it never takes down the rest.
  */
-function decodeRawSpaceLinkPaths(rawSpaceLinks: string[] | undefined): string[] {
-  if (!rawSpaceLinks) return [];
+function decodeMetaLinkPaths(meta: { rawSpaceLinks?: string[]; relativeLinks?: string[] } | undefined, pagePath: string): string[] {
   const paths: string[] = [];
-  for (const url of rawSpaceLinks) {
+  for (const url of meta?.rawSpaceLinks ?? []) {
     const decoded = decodeLinkPath(stripFragmentAndQuery(url));
     if (decoded !== null) paths.push(decoded);
+  }
+  for (const url of meta?.relativeLinks ?? []) {
+    const resolved = resolveRelativeHref(pagePath, url);
+    if (resolved !== null) paths.push(resolved.path);
   }
   return paths;
 }
@@ -272,28 +268,16 @@ export default (crowi: Crowi) => {
     // racing this one, can still leave stale/missing backlinks (pre-existing,
     // out of scope — see spec's non-goals).
     const links = linkDetector.search(body);
-    // Phase 2 (feature-page-link-space-paths), metadata channel added by
-    // feature-backlink-raw-space-metadata: merge in raw-space recovered
-    // links carried on `revision.meta.rawSpaceLinks` — a second
-    // extraction step, not a new regex pattern (see
-    // `decodeRawSpaceLinkPaths`'s doc comment above). Runs before
+    // Merge in the links recorded on `revision.meta`. Runs before
     // `removeBySavedPage` too, same extract-before-delete guarantee.
     //
     // One asymmetry worth knowing before trusting "behaviour unchanged":
     // this does NOT always run against a freshly built revision. A body save
-    // does, so `meta.rawSpaceLinks` is always present there. Other emitters
-    // of `update` (rename among them) re-run it against the page's existing
-    // revision, and a revision written before `meta.rawSpaceLinks` existed
-    // contributes nothing here — so for those a re-registration can lose the
-    // page's raw-space backlinks until its body is next saved. Exactly which
-    // of those callers hand over a populated revision differs per call site,
-    // so treat this as "not guaranteed" rather than a characterised set.
-    //
-    // Nothing is backfilled, and nothing needs to be: only the marker-era
-    // build could have written such revisions, and it lived a few hours and
-    // never shipped in a release.
-    const rawSpaceRecoveredPaths = decodeRawSpaceLinkPaths(savedPage.revision.meta?.rawSpaceLinks);
-    const paths = rawSpaceRecoveredPaths.length === 0 ? links.paths : Array.from(new Set([...links.paths, ...rawSpaceRecoveredPaths]));
+    // does, so `meta` is always present there. Other emitters of `update`
+    // (rename among them) re-run it against the page's existing revision,
+    // which may carry no `meta` — so a re-registration can lose those
+    // backlinks until the body is next saved.
+    const paths = Array.from(new Set([...links.paths, ...decodeMetaLinkPaths(savedPage.revision.meta, savedPage.path)]));
     const ids = await convertLinksToPageIds(savedPage, { paths, objectIds: links.objectIds });
 
     await Backlink.removeBySavedPage(savedPage);
@@ -318,19 +302,10 @@ export default (crowi: Crowi) => {
     return backlinks;
   };
 
-  // feature-backlink-raw-space-metadata: this rebuild path queries
-  // `Revision.find(...)` directly (a projection of `_id`/`body` only,
-  // never `.meta`) and matches candidates with `linkDetector`'s regexps
-  // — it never called the old `extractRawSpaceRecoveredPaths` DFS over
-  // `renderedAst` either, before this change. So raw-space recovered
-  // links have NEVER been included in a `createByAllPages()` rebuild,
-  // and that stays true unchanged here: revisions this queries can
-  // predate `meta.rawSpaceLinks` (or lack `meta` entirely — this path
-  // doesn't even select the field), and this deliberately does not
-  // special-case that (no DFS-over-renderedAst fallback re-added here —
-  // see the spec's "移行の考え方"). A rebuild that also wants raw-space
-  // backlinks would need to re-run pages through the renderer, which is
-  // out of scope for this refactor (see spec's "やらないこと").
+  // Rebuilds from the same candidates a save uses: the body regexps plus the
+  // links recorded on `revision.meta` (`rawSpaceLinks` / `relativeLinks`). A
+  // revision written before those fields existed contributes only what the
+  // regexps match.
   backlinkSchema.statics.createByAllPages = async function () {
     const Page = crowi.model('Page');
     const Revision = crowi.model('Revision');
@@ -340,7 +315,7 @@ export default (crowi: Crowi) => {
     // indefinitely. Excluding those here keeps them out of the lookup below —
     // they carry no body, so they can contribute no links either way.
     const pages = await Page.find({ revision: { $exists: true, $ne: null } })
-      .select('_id revision')
+      .select('_id revision path')
       .read('primary');
     const latestRevisionIds = pages.map(({ revision }) => revision);
 
@@ -350,7 +325,13 @@ export default (crowi: Crowi) => {
     // eligible.
     const candidates = await Revision.find({ _id: { $in: latestRevisionIds }, contentType: { $ne: 'artifact' } })
       .and({
-        $or: [{ body: linkDetector.getLinkRegexp() }, { body: linkDetector.getPathRegexps()[0] }, { body: linkDetector.getPathRegexps()[1] }],
+        $or: [
+          { body: linkDetector.getLinkRegexp() },
+          { body: linkDetector.getPathRegexps()[0] },
+          { body: linkDetector.getPathRegexps()[1] },
+          { 'meta.relativeLinks.0': { $exists: true } },
+          { 'meta.rawSpaceLinks.0': { $exists: true } },
+        ],
       } as any)
       .read('primary');
     // R-B: only the Revision a Page's own pointer leads to is rebuilt from, never one naming another Page; a staged one only when its stage names that Page.
@@ -366,12 +347,13 @@ export default (crowi: Crowi) => {
     // this command IS the documented recovery path, so a failed run must not
     // end worse than it started.
     const prepared = await Promise.all(
-      revisions.map(async ({ _id: revisionId, body }) => {
+      revisions.map(async ({ _id: revisionId, body, meta }) => {
         const page = pages.find(({ revision }) => revision?.toString() === revisionId.toString()) as PageDocument | undefined;
         if (!page) return null;
 
         const links = linkDetector.search(body);
-        return { pageId: page._id, revisionId, ids: await convertLinksToPageIds(page, links) };
+        const paths = Array.from(new Set([...links.paths, ...decodeMetaLinkPaths(meta, page.path)]));
+        return { pageId: page._id, revisionId, ids: await convertLinksToPageIds(page, { paths, objectIds: links.objectIds }) };
       }),
     );
 

@@ -1,5 +1,5 @@
 import type { Link, PhrasingContent, Text } from 'mdast';
-import type { WikiLinkResponse } from '@crowi/api-contract';
+import { type WikiLinkResponse, wikiLinkTargetToHref } from '@crowi/api-contract';
 import type { PipelineMetadata } from '../pipeline';
 import type { UnifiedTransformPlugin } from './headings';
 
@@ -9,17 +9,16 @@ import type { UnifiedTransformPlugin } from './headings';
  * and push canonical entries into `metadata.wikiLinks`.
  *
  * Supported shapes:
- *   - `[[Page]]`              → link to `Page`, display `Page`
  *   - `[[/path/to/page]]`     → link to `/path/to/page`, display same
- *   - `[[Page|Display]]`      → link to `Page`, display `Display`
- *   - `[[Page#section]]`      → link to `Page#section`, display `Page#section`
+ *   - `[[./page]]` / `[[../page]]` → relative URL (`./page`), which the page
+ *     view and `Backlink` resolve against the page holding the link
+ *   - `[[target|Display]]`    → link to `target`, display `Display`
+ *   - `[[/page#section]]`     → link to `/page#section`, display same
  *
- * Targets that don't start with `/` are kept as-is (Phase 3 will add
- * resolved-wikilink endpoint to map names to paths). The link node
- * carries `data.hProperties.className = 'wikilink-broken'` for
- * non-absolute targets so the web renderer can dim them. `javascript:`
- * and external `http(s)://` targets are stripped to broken-link too —
- * they are never valid wikilink targets.
+ * Anything else — a bare `[[name]]` (reserved for wiki-wide name lookup),
+ * `javascript:`, `http(s)://` — gets a `#` href and
+ * `data.hProperties.className = 'wikilink-broken'` so the web renderer can
+ * dim it.
  *
  * The walker only descends into text nodes; code blocks and inline
  * code (`code`, `inlineCode`) are skipped, matching the spec.
@@ -96,27 +95,16 @@ function parseWikiLink(raw: string): WikiLinkResponse {
 
 function toLinkNode(entry: WikiLinkResponse): Link {
   const display = entry.displayText ?? entry.target;
-  const isValid = isValidTarget(entry.target);
+  const href = wikiLinkTargetToHref(entry.target);
   const data: { hProperties?: Record<string, unknown> } = {};
-  if (!isValid) {
+  if (href === null) {
     data.hProperties = { className: 'wikilink-broken' };
   }
   return {
     type: 'link',
-    url: isValid ? entry.target : '#',
+    url: href ?? '#',
     title: null,
     children: [{ type: 'text', value: display }],
     data,
   };
-}
-
-/**
- * Phase 2 valid-target rule: target must start with `/` (absolute
- * path). Anything else (bare name, external URL, `javascript:`) gets
- * `wikilink-broken` and a `#` href so it's visually distinct without
- * leaving the page.
- */
-function isValidTarget(target: string): boolean {
-  if (!target) return false;
-  return target.startsWith('/');
 }
