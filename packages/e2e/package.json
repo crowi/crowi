@@ -8,7 +8,7 @@
     "e2e": "bash scripts/with-e2e-lock.sh pnpm run e2e:unlocked",
     "e2e:unlocked": "pnpm build:runtime && tsx src/global-setup.ts && playwright test",
     "e2e:model": "bash scripts/with-e2e-lock.sh pnpm run e2e:model:unlocked",
-    "e2e:model:unlocked": "pnpm build:runtime && tsx src/global-setup.ts && tsx src/model-authority-setup.ts && E2E_AUTHORITY=model playwright test tests/rbac-hierarchy.spec.ts tests/page-permission.spec.ts tests/access-change-plans.spec.ts",
+    "e2e:model:unlocked": "pnpm build:runtime && tsx src/global-setup.ts && tsx src/model-authority-setup.ts && E2E_AUTHORITY=model playwright test tests/rbac-hierarchy.spec.ts tests/page-permission.spec.ts tests/access-change-plans.spec.ts tests/desktop-presence-banner.spec.ts",
     "e2e:headed": "bash scripts/with-e2e-lock.sh pnpm run e2e:headed:unlocked",
     "e2e:headed:unlocked": "pnpm build:runtime && tsx src/global-setup.ts && playwright test --headed",
     "e2e:debug": "bash scripts/with-e2e-lock.sh pnpm run e2e:debug:unlocked",

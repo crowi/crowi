@@ -15,7 +15,10 @@ import { useMediaQuery } from '@/lib/use-media-query';
  *     all below 768px (RFC-0005 round 3: the row itself, not just its
  *     contents — a `hidden` row still participates in the vertical
  *     rhythm's sibling chain, and its mobile-irrelevant children would
- *     still mount, run effects and hold state);
+ *     still mount, run effects and hold state). Its presence is the slim
+ *     `PresenceBanner`; mobile mounts `PresenceBanner` after the statistics
+ *     chips instead, and the compact bar uses `LivePresenceRow` on desktop
+ *     and `PresenceBanner`'s compact variant on mobile;
  *   - the editor's wide two-pane layout, where mounting both the wide and
  *     the narrow editor would mean two live editor instances;
  *   - the revision diff's split view, where the viewer builds different DOM

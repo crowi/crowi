@@ -109,6 +109,12 @@ function contrastRatio(foreground: string, background: string): number {
   return (light + 0.05) / (dark + 0.05);
 }
 
+describe('presence editing dots', () => {
+  it('defines the keyframes the dot animation class refers to', () => {
+    expect(CSS).toContain('@keyframes crowi-presence-dot');
+  });
+});
+
 /**
  * The title and the icon are the only body text drawn in a variant
  * colour. The callout paints no surface of its own, so they sit on the

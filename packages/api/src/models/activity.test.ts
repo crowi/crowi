@@ -59,6 +59,49 @@ describe('Activity', function () {
     });
   });
 
+  describe('same-millisecond activities', () => {
+    const user = new ObjectId();
+    const target = new ObjectId();
+
+    afterAll(async () => {
+      await Activity.deleteMany({ user });
+    });
+
+    it('keeps both activities that share user, target, action and createdAt', async () => {
+      const parameters = { user, targetModel: 'Page', target, action: 'MENTION', createdAt: new Date('2026-01-01T00:00:00.000Z') };
+
+      await Activity.createByParameters({ ...parameters });
+      await Activity.createByParameters({ ...parameters });
+
+      expect(await Activity.countDocuments({ user, target })).toBe(2);
+    });
+  });
+
+  describe('.findByUser', () => {
+    const user = new ObjectId();
+    const otherUser = new ObjectId();
+
+    afterAll(async () => {
+      await Activity.deleteMany({ user: { $in: [user, otherUser] } });
+    });
+
+    it("returns only the user's activities, newest first", async () => {
+      const at = (day: number) => new Date(Date.UTC(2026, 0, day));
+      const create = (owner: mongoose.Types.ObjectId, day: number) =>
+        Activity.createByParameters({ user: owner, targetModel: 'Page', target: new ObjectId(), action: 'MENTION', createdAt: at(day) });
+
+      await create(user, 2);
+      await create(otherUser, 3);
+      await create(user, 1);
+      await create(user, 4);
+
+      const activities = await Activity.findByUser(user);
+
+      expect(activities.map((a) => a.createdAt)).toEqual([at(4), at(2), at(1)]);
+      expect(activities.every((a) => String(a.user) === String(user))).toBe(true);
+    });
+  });
+
   describe('.removeByParameters', () => {
     describe('correct parameters', () => {
       const user = new ObjectId();

@@ -992,6 +992,10 @@ components:
                       type: array
                       items:
                         type: string
+                    relativeLinks:
+                      type: array
+                      items:
+                        type: string
                 renderedAst:
                   anyOf:
                     - $ref: '#/components/schemas/RenderedAstEnvelope'
@@ -1387,6 +1391,10 @@ components:
                   type: array
                   items:
                     type: string
+                relativeLinks:
+                  type: array
+                  items:
+                    type: string
             renderedAst:
               anyOf:
                 - $ref: '#/components/schemas/RenderedAstEnvelope'
@@ -1751,6 +1759,10 @@ components:
               type: array
               items:
                 type: string
+            relativeLinks:
+              type: array
+              items:
+                type: string
         renderedAst:
           anyOf:
             - $ref: '#/components/schemas/RenderedAstEnvelope'
@@ -1895,6 +1907,10 @@ components:
           items:
             type: string
         rawSpaceLinks:
+          type: array
+          items:
+            type: string
+        relativeLinks:
           type: array
           items:
             type: string
@@ -2438,6 +2454,10 @@ components:
                           type: array
                           items:
                             type: string
+                        relativeLinks:
+                          type: array
+                          items:
+                            type: string
                     renderedAst:
                       anyOf:
                         - $ref: '#/components/schemas/RenderedAstEnvelope'
@@ -2813,6 +2833,10 @@ components:
                           items:
                             type: string
                         rawSpaceLinks:
+                          type: array
+                          items:
+                            type: string
+                        relativeLinks:
                           type: array
                           items:
                             type: string
@@ -3204,6 +3228,10 @@ components:
                       items:
                         type: string
                     rawSpaceLinks:
+                      type: array
+                      items:
+                        type: string
+                    relativeLinks:
                       type: array
                       items:
                         type: string
@@ -22409,6 +22437,10 @@ paths:
                               type: array
                               items:
                                 type: string
+                            relativeLinks:
+                              type: array
+                              items:
+                                type: string
                         renderedAst:
                           anyOf:
                             - $ref: '#/components/schemas/RenderedAstEnvelope'
@@ -22693,6 +22725,10 @@ paths:
                             items:
                               type: string
                           rawSpaceLinks:
+                            type: array
+                            items:
+                              type: string
+                          relativeLinks:
                             type: array
                             items:
                               type: string
@@ -23156,6 +23192,10 @@ paths:
                                 items:
                                   type: string
                               rawSpaceLinks:
+                                type: array
+                                items:
+                                  type: string
+                              relativeLinks:
                                 type: array
                                 items:
                                   type: string
@@ -23674,6 +23714,10 @@ paths:
                                         items:
                                           type: string
                                       rawSpaceLinks:
+                                        type: array
+                                        items:
+                                          type: string
+                                      relativeLinks:
                                         type: array
                                         items:
                                           type: string
@@ -24379,6 +24423,10 @@ paths:
                                     items:
                                       type: string
                                   rawSpaceLinks:
+                                    type: array
+                                    items:
+                                      type: string
+                                  relativeLinks:
                                     type: array
                                     items:
                                       type: string
@@ -25223,6 +25271,10 @@ paths:
                                     items:
                                       type: string
                                   rawSpaceLinks:
+                                    type: array
+                                    items:
+                                      type: string
+                                  relativeLinks:
                                     type: array
                                     items:
                                       type: string
@@ -26861,6 +26913,10 @@ paths:
                                     type: array
                                     items:
                                       type: string
+                                  relativeLinks:
+                                    type: array
+                                    items:
+                                      type: string
                               renderedAst:
                                 anyOf:
                                   - $ref: '#/components/schemas/RenderedAstEnvelope'
@@ -27236,6 +27292,10 @@ paths:
                                     items:
                                       type: string
                                   rawSpaceLinks:
+                                    type: array
+                                    items:
+                                      type: string
+                                  relativeLinks:
                                     type: array
                                     items:
                                       type: string
@@ -28288,6 +28348,10 @@ paths:
                                     type: array
                                     items:
                                       type: string
+                                  relativeLinks:
+                                    type: array
+                                    items:
+                                      type: string
                               renderedAst:
                                 anyOf:
                                   - $ref: '#/components/schemas/RenderedAstEnvelope'
@@ -29052,6 +29116,10 @@ paths:
                                     type: array
                                     items:
                                       type: string
+                                  relativeLinks:
+                                    type: array
+                                    items:
+                                      type: string
                               renderedAst:
                                 anyOf:
                                   - $ref: '#/components/schemas/RenderedAstEnvelope'
@@ -29524,6 +29592,10 @@ paths:
                                     items:
                                       type: string
                                   rawSpaceLinks:
+                                    type: array
+                                    items:
+                                      type: string
+                                  relativeLinks:
                                     type: array
                                     items:
                                       type: string
@@ -30000,6 +30072,10 @@ paths:
                                 items:
                                   type: string
                               rawSpaceLinks:
+                                type: array
+                                items:
+                                  type: string
+                              relativeLinks:
                                 type: array
                                 items:
                                   type: string
@@ -30786,6 +30862,10 @@ paths:
                                     items:
                                       type: string
                                   rawSpaceLinks:
+                                    type: array
+                                    items:
+                                      type: string
+                                  relativeLinks:
                                     type: array
                                     items:
                                       type: string
@@ -31579,6 +31659,10 @@ paths:
                                     items:
                                       type: string
                                   rawSpaceLinks:
+                                    type: array
+                                    items:
+                                      type: string
+                                  relativeLinks:
                                     type: array
                                     items:
                                       type: string
@@ -33361,6 +33445,10 @@ paths:
                                     items:
                                       type: string
                                   rawSpaceLinks:
+                                    type: array
+                                    items:
+                                      type: string
+                                  relativeLinks:
                                     type: array
                                     items:
                                       type: string

@@ -69,4 +69,5 @@ export * from './util/object-id';
 export * from './util/page-operation-requirements';
 export * from './util/page-path';
 export * from './util/toc';
+export * from './util/wiki-path';
 export * from './util/ws-close-codes';

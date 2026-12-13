@@ -71,7 +71,7 @@ export function GrantSelect({ value, onChange, disabled = false, appearance = 's
         ref={triggerRef}
         className={
           isChip
-            ? 'h-auto w-auto gap-0.5 rounded-full border-0 bg-transparent p-0 shadow-none dark:bg-transparent dark:hover:bg-transparent [&>svg]:hidden'
+            ? 'data-[size=default]:h-6 w-auto gap-0.5 rounded-full border-0 bg-transparent p-0 shadow-none dark:bg-transparent dark:hover:bg-transparent [&>svg]:hidden'
             : 'h-8 w-auto gap-1.5 text-sm'
         }
         aria-label={isKnown && label != null ? `${m['edit.grant_label']()}: ${label}` : m['edit.grant_label']()}
