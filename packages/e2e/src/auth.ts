@@ -1,5 +1,6 @@
 import type { Locator, Page } from '@playwright/test';
 import { expect } from '@playwright/test';
+import { loginViaApi } from './api';
 import type { E2eUserCredentials } from './config';
 
 export async function loginViaUI(page: Page, credentials: E2eUserCredentials): Promise<void> {
@@ -13,6 +14,19 @@ export async function loginViaUI(page: Page, credentials: E2eUserCredentials): P
   ]);
 
   await expectUserMenuIdentity(page, credentials);
+}
+
+/**
+ * Replace the stored token pair with another user's, without going through the
+ * login form (a signed-in browser is redirected away from `/login`). Other tabs
+ * of the same context receive the `storage` event.
+ */
+export async function overwriteTokensViaApi(page: Page, credentials: E2eUserCredentials): Promise<void> {
+  const tokens = await loginViaApi(credentials);
+  await page.evaluate(({ accessToken, refreshToken }) => {
+    window.localStorage.setItem('accessToken', accessToken);
+    window.localStorage.setItem('refreshToken', refreshToken);
+  }, tokens);
 }
 
 export function userMenuButton(page: Page, credentials: Pick<E2eUserCredentials, 'name' | 'username'>): Locator {
