@@ -1,4 +1,5 @@
 import type { MigrationDefinition } from '../types';
+import { activityUniqueIndexRekey } from './activity-unique-index-rekey';
 import { enableModelAuthority, enablePageMarkerProducers, enableRevisionStaging } from './authorization-activation';
 import { authorizationBackfill, authorizationCompare, authorizationCutover, authorizationFreeze, authorizationPrepareCutover } from './authorization-cutover';
 import { collabLifecycleVersion } from './collab-lifecycle-version';
@@ -43,4 +44,5 @@ export const allMigrations: MigrationDefinition[] = [
   authorizationFreeze, // feature-rbac cutover (preflight, explicit --id only)
   authorizationPrepareCutover, // feature-rbac cutover (preflight, explicit --id only)
   authorizationCutover, // feature-rbac cutover (preflight, explicit --id only)
+  activityUniqueIndexRekey, // feature-activity-index-rekey (boot)
 ];
