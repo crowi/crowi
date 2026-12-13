@@ -17,7 +17,7 @@ interface PageTocMenuProps {
   activeId: string | null;
   /**
    * Render the trigger at the compact (sticky-header) size — ~0.75rem
-   * text + matching icons — so it fits the 60px compact bar's presence
+   * text + matching icons — so it fits the compact bar's presence
    * row. Defaults to the roomier expanded-header size.
    */
   compact?: boolean;

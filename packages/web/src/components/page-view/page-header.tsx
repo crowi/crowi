@@ -302,7 +302,7 @@ export function PageHeader({
 
   // Collapsed TOC button shown only below the right-rail breakpoint
   // (< 1280px). `compact` shrinks the trigger to fit the sticky bar's
-  // 60px presence row. `PageTocMenu` itself no-ops for a sub-2-entry
+  // presence row. `PageTocMenu` itself no-ops for a sub-2-entry
   // TOC, but we gate here too so the wrapper span isn't emitted for
   // heading-light pages. `forceCloseMenu` force-closes an EXPANDED-subtree
   // instance when the header compacts (see the forceClose contract note
@@ -310,7 +310,7 @@ export function PageHeader({
   // every time it appears and so never carries stale open state.
   const renderTocMenu = (compactSize: boolean, forceCloseMenu = false) =>
     toc.length >= 2 && (
-      <span data-reading-toc-control="" className={cn(!fullApplied && 'min-[1280px]:hidden')}>
+      <span data-reading-toc-control="" className={cn('inline-flex', !fullApplied && 'min-[1280px]:hidden')}>
         <PageTocMenu
           // A width change recreates just this popover, closed.
           key={readingWidthEnabled ? preference : undefined}
@@ -527,13 +527,13 @@ export function PageHeader({
           data-testid="page-header-compact"
           data-reading-compact-header=""
           className={cn(
-            'fixed inset-x-0 top-0 z-30 h-[60px] bg-background shadow-header dark:shadow-none dark:border-b dark:border-border',
+            'fixed inset-x-0 top-0 z-30 h-[68px] bg-background shadow-header dark:shadow-none dark:border-b dark:border-border',
             'transition-[opacity,transform] duration-150 ease-out motion-reduce:transition-none',
           )}
         >
           {/* Match the (auth) layout content width / gutters so the
               compact header lines up with the article column. The bar
-              is a fixed 60px tall; the title row and the (shrunken)
+              is a fixed 68px tall; the title row and the (shrunken)
               presence row are vertically centred inside it. */}
           <div
             // From 1280 the article is part of a centred `content + rail`
@@ -593,7 +593,7 @@ export function PageHeader({
                       as the expanded header: desktop gets the compact
                       avatar strip, mobile gets the short `Live · N`
                       / neutral trigger. Never both — the AC forbids
-                      double-showing presence in the 60px bar. */}
+                      double-showing presence in the compact bar. */}
                   {showPresence &&
                     isAuthenticated &&
                     presence &&

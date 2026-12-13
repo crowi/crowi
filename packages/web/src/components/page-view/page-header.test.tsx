@@ -667,12 +667,12 @@ describe('PageHeader — mobile presence card DOM order', () => {
     expect(screen.queryByTestId('presence-toc-row-mobile')).toBeNull();
   });
 
-  it('replaces the card with the short Live · N trigger inside the 60px compact bar (never both)', () => {
+  it('replaces the card with the short Live · N trigger inside the compact bar (never both)', () => {
     mockCompact();
     renderHeader(<PageHeader page={makePage()} sticky showActions showPresence presence={presenceTwoViewers} />);
     const bar = screen.getByTestId('page-header-compact');
     expect(within(bar).queryByTestId('presence-banner-slim')).toBeNull();
-    expect(bar.className).toContain('h-[60px]');
+    expect(bar.className).toContain('h-[68px]');
     expect(within(bar).getByText('Live')).toBeTruthy();
     // The full card exists only in the (inert) expanded placeholder — the
     // bar itself must not duplicate it.
