@@ -38,6 +38,7 @@ Bash({ command: 'pgrep -f "^bash .claude/scripts/orchestrate-watch.sh --until-ev
    - `.feature-state/main-write.lock` と `.feature-state/dev-2.1-write.lock` — 残っていれば前セッションの取りっぱなし(>30分なら人間に surface、勝手に消さない)。
    - `.feature-state/kickoff-chain.json` — 直列チェーンの継続待ちがあるか。
    - `git log --oneline -3` + `git status --porcelain`(main が clean か・自分以外の untracked/WIP がないか)。
+   - 公開ロードマップ (`apps/crowi-site/src/dictionaries/ja.json` の `roadmap.items`) — minor ごとの予定。まだラインの無い minor もここに載る。新しいラインを切る時期、spec の kickoff 先、リリースの順番はここに照らして決める。
 5. ユーザーに「manager として起動完了・inbox N 件・稼働 worktree と signal の状況・張り直した watcher」を簡潔に報告し、指示を待つ。
    - **報告の末尾に、判断待ちの一覧を毎回付けない。** 判断待ちは、生じたときに 1 回だけ、何を決めるか・選択肢・推奨を書いて示す。以後は、状態が変わったときと聞かれたときだけ出す。
 
