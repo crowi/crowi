@@ -530,7 +530,7 @@ describe('PageHeader — compact state', () => {
     expect(screen.getByRole('menuitem', { name: 'URLをコピー' })).toBeTruthy();
   });
 
-  it('renders the live presence row at compact size in the compact bar', () => {
+  it('renders the live presence row in the compact bar', () => {
     // Desktop viewport: the compact bar's presence surface is the (
     // unchanged) compact avatar strip. Narrow viewports get the mobile
     // `Live · N` trigger there instead — see the mobile describe below.
@@ -551,9 +551,10 @@ describe('PageHeader — compact state', () => {
       hasViewersForConnection: true,
     };
     renderHeader(<PageHeader page={makePage()} sticky showActions showPresence presence={presence} />);
-    // live-presence-row is a layout row with a data-size attribute but no accessible role;
-    // getByTestId is the only portable way to reach it for data-size inspection.
-    expect(compactBar().getByTestId('live-presence-row').getAttribute('data-size')).toBe('compact');
+    // live-presence-row is a layout row with no accessible role; getByTestId is
+    // the only portable way to reach it.
+    expect(compactBar().getByTestId('live-presence-row')).toBeTruthy();
+    expect(compactBar().queryByTestId('presence-banner-slim')).toBeNull();
   });
 });
 
@@ -597,8 +598,7 @@ const presenceTwoViewers = {
   hasViewersForConnection: true,
 };
 
-// 6 viewers so `LivePresenceRow`'s desktop `[+N]` overflow popover exists
-// too (5 inline max).
+// 6 viewers, so the compact strip also has a `[+N]` overflow (5 inline max).
 const presenceSixViewers = {
   ...presenceTwoViewers,
   viewers: ['u1', 'u2', 'u3', 'u4', 'u5', 'u6'].map((id, i) => ({
@@ -616,13 +616,16 @@ describe('PageHeader — mobile presence card DOM order', () => {
     renderHeader(<PageHeader page={makePage({ commentCount: 2 })} sticky showActions showPresence presence={presenceTwoViewers} />);
     const title = screen.getByRole('heading', { level: 1 });
     const metaTimestamp = screen.getByText(/に更新/);
-    const card = screen.getByTestId('mobile-presence-card-slot');
+    const card = screen.getByTestId('presence-banner-slot');
 
     // Node.DOCUMENT_POSITION_FOLLOWING (4): the argument follows the node
     // compareDocumentPosition was called on.
     expect(title.compareDocumentPosition(metaTimestamp) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(metaTimestamp.compareDocumentPosition(card) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-    expect(screen.getByTestId('page-header-expanded').contains(card)).toBe(true);
+    expect(screen.getByTestId('page-header-expanded').lastElementChild).toBe(card);
+    expect(screen.getAllByTestId('presence-banner-slot')).toHaveLength(1);
+    expect(card.querySelector('button')?.classList.contains('min-h-12')).toBe(true);
+    expect(screen.queryByTestId('presence-banner-slim')).toBeNull();
   });
 
   it('AC: the pre-restructure outer presence/TOC row is NOT RENDERED below 768px (not merely display:none)', () => {
@@ -649,7 +652,7 @@ describe('PageHeader — mobile presence card DOM order', () => {
   it('does not render the mobile presence card at 768px and up', () => {
     mockWideViewport();
     renderHeader(<PageHeader page={makePage()} sticky showActions showPresence presence={presenceTwoViewers} />);
-    expect(screen.queryByTestId('mobile-presence-card-slot')).toBeNull();
+    expect(screen.queryByTestId('presence-banner-slot')).toBeNull();
   });
 
   it('renders a mobile-only TOC row (no presence) when the TOC is needed and presence is off', () => {
@@ -668,11 +671,12 @@ describe('PageHeader — mobile presence card DOM order', () => {
     mockCompact();
     renderHeader(<PageHeader page={makePage()} sticky showActions showPresence presence={presenceTwoViewers} />);
     const bar = screen.getByTestId('page-header-compact');
+    expect(within(bar).queryByTestId('presence-banner-slim')).toBeNull();
     expect(bar.className).toContain('h-[60px]');
     expect(within(bar).getByText('Live')).toBeTruthy();
     // The full card exists only in the (inert) expanded placeholder — the
     // bar itself must not duplicate it.
-    expect(within(bar).queryByTestId('mobile-presence-card-slot')).toBeNull();
+    expect(within(bar).queryByTestId('presence-banner-slot')).toBeNull();
   });
 });
 
@@ -735,25 +739,43 @@ describe('PageHeader — visibility chip sits next to the TOC button, not the ti
   });
 });
 
-describe('PageHeader — desktop presence strip unchanged', () => {
+describe('PageHeader — desktop presence banner', () => {
   beforeEach(() => {
     mockWideViewport();
   });
 
-  it('still renders the desktop avatar strip (LivePresenceRow) inside the desktop-only row', () => {
-    renderHeader(<PageHeader page={makePage()} sticky showActions showPresence presence={presenceTwoViewers} />);
-    const desktopRow = screen.getByTestId('presence-toc-row-desktop');
-    expect(within(desktopRow).getByTestId('live-presence-row').getAttribute('data-size')).toBe('default');
-    // The desktop avatar strip's own viewer names are reachable via its
-    // Tooltip trigger (accessible-name-less avatar, so assert structurally
-    // by counting rendered avatar list items instead).
-    expect(within(desktopRow).getByRole('list')).toBeTruthy();
+  it('draws the slim banner once in the pre-title row, before the chip and the TOC button', () => {
+    renderHeader(
+      <PageHeader
+        page={makePage({ grant: PageGrantEnum.RESTRICTED })}
+        sticky
+        showActions
+        showPresence
+        presence={presenceTwoViewers}
+        toc={makeToc()}
+        pageQueryStatus={{ isFetching: false, isError: false }}
+      />,
+    );
+    const row = screen.getByTestId('presence-toc-row-desktop');
+    const banner = within(row).getByTestId('presence-banner-slim');
+    expect(screen.getAllByTestId('presence-banner-slim')).toHaveLength(1);
+    for (const later of [within(row).getByRole('combobox'), within(row).getByRole('button', { name: m['page.toc_label']() })]) {
+      expect(banner.compareDocumentPosition(later) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+    const expanded = within(screen.getByTestId('page-header-expanded'));
+    expect(expanded.queryByTestId('presence-banner-slot')).toBeNull();
+    expect(expanded.queryByTestId('live-presence-row')).toBeNull();
+    expect(row.classList.contains('min-[1280px]:hidden')).toBe(false);
   });
 
-  it('does not render MobilePresenceCard content duplicated inside the desktop row', () => {
-    renderHeader(<PageHeader page={makePage()} sticky showActions showPresence presence={presenceTwoViewers} />);
-    const desktopRow = screen.getByTestId('presence-toc-row-desktop');
-    expect(within(desktopRow).queryByTestId('mobile-presence-card-slot')).toBeNull();
+  // Without a chip the row is kept by presence alone, so it must not take the
+  // TOC button's rail-breakpoint hiding with it.
+  it('keeps the pre-title row at the rail breakpoint when there is no visibility chip', () => {
+    renderHeader(<PageHeader page={makePage()} sticky showActions showPresence presence={presenceTwoViewers} toc={makeToc()} />);
+    const row = screen.getByTestId('presence-toc-row-desktop');
+    expect(within(row).queryByRole('combobox')).toBeNull();
+    expect(within(row).getByTestId('presence-banner-slim')).toBeTruthy();
+    expect(row.classList.contains('min-[1280px]:hidden')).toBe(false);
   });
 });
 
@@ -844,17 +866,16 @@ describe('PageHeader — compact-transition forceClose + focus handoff', () => {
     expect(screen.queryByText('Intro')).toBeNull();
   });
 
-  it('force-closes the desktop LivePresenceRow [+N] overflow popover when the header compacts', () => {
+  it("force-closes the desktop banner's viewer Sheet when the header compacts", () => {
     mockWideViewport();
     useStickyHeader.mockReturnValue({ compact: false });
     const { rerender } = renderHeader(<PageHeader page={makePage()} sticky showActions showPresence presence={presenceSixViewers} />);
-    // 6 viewers, 5 inline max -> a `+1` overflow trigger.
-    fireEvent.click(screen.getByText('+1'));
-    expect(screen.getByText('User u6')).toBeTruthy();
+    fireEvent.click(within(screen.getByTestId('presence-banner-slim')).getByRole('button'));
+    expect(screen.getByRole('dialog')).toBeTruthy();
 
     useStickyHeader.mockReturnValue({ compact: true });
     rerender(<PageHeader page={makePage()} sticky showActions showPresence presence={presenceSixViewers} />);
-    expect(screen.queryByText('User u6')).toBeNull();
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it("force-closes the mobile card's own viewer Sheet when the header compacts", () => {
