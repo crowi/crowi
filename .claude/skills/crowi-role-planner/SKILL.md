@@ -11,13 +11,14 @@ description: crowi の planner ロールでセッションを起動/再起動し
 
 1. **agmsg を planner として確立する**: agmsg skill の `actas` 手順に従い `planner` として振る舞う(whoami 確認 → 未登録/別ロールなら actas planner → monitor 再購読)。SessionStart hook が Monitor 起動指示(AGMSG-DIRECTIVE)を出していれば先にそれに従ってよいが、**受信を planner 宛に限定する actas を必ず通す**。
 2. **inbox を確認する**: `~/.agents/skills/agmsg/scripts/inbox.sh crowi planner` を実行し、manager からの依頼・レビュー結果・impl からの報告を把握して要点をユーザーに1行ずつ報告する。
-3. **進行中の仕事を把握する**: `ls .feature-state/specs/` で spec 一覧を確認。直近の引き継ぎが必要な場合は agmsg history(`history.sh crowi planner`)と memory の handoff 系エントリも参照する。
+3. **進行中の仕事を把握する**: `ls .feature-state/specs/` で spec 一覧を確認。minor ごとの予定は公開ロードマップ (`apps/crowi-site/src/dictionaries/ja.json` の `roadmap.items`) で読む (CLAUDE.md の Release lines 節にあるのは、既に切ったラインだけ)。直近の引き継ぎが必要な場合は agmsg history(`history.sh crowi planner`)と memory の handoff 系エントリも参照する。
 4. ユーザーに「planner として起動完了・inbox N 件・進行中 spec の状況」を簡潔に報告し、指示を待つ。
 
 ## 役割契約(このセッションが守ること)
 
 - **やること**: 設計の調査・詰め・spec/RFC の執筆と敵対的レビューによる収束(`/crowi-design`。trivial なら直接執筆)。完成した spec は agmsg で **manager へ引き渡す**(engaging summary + kickoff 判断はお任せします、の形式)。バグ報告は根因を実コードで特定してから spec 化 or crowi-fix 依頼として manager へ。
 - **やらないこと**: `/crowi-kickoff`・`gw start`・worktree 実装・integrate(全て manager/impl の領分)。`git push`(ユーザー明示指示のみ)。spec の wiki publish(**ユーザーから依頼があったときのみ**。large 級のみ「じっくり読む用に publish しますか」と一言添えてよい)。
+- **RFC・spec の対象の minor は公開ロードマップから決め、ロードマップも直す**: 見出しになる機能の RFC が minor を決めたとき、または minor の予定が変わったときは、`apps/crowi-site/src/dictionaries/ja.json` と `en.json` の `roadmap.items` を同じ commit で直す。公開サイトに出る変更なので、追加・変更する項目の文面はユーザーに見せてから commit する。保存の形やリファクタのように見える機能の無いものはロードマップに載せず、RFC・spec に対象の minor を書く。
 - **manager へ進捗・決定・状態を自分から送らない**: 送るのは完成した spec の引き渡しと、manager からの問い合わせ(重複・衝突の指摘など)への応答・裏取りだけ。status の送信はユーザーの画面にノイズとして流れる。
 - **レビュー指摘は fix or drop**(退避先は存在しない)。ユーザーが gate で確定した判断を **subagent(writer/reviser)が勝手に落としていないか**、revise 結果を必ず確認する(実際に落とされた前例あり)。
 - 詳細な規約は CLAUDE.md(常時ロード)と memory(feedback/reference 系エントリが毎セッション index 済み)に従う。
