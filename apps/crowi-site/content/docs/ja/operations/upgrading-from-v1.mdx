@@ -134,6 +134,7 @@ crowi-admin migrate status
 | ---- | ---- | ---- | ---- |
 | `page-status-default` | boot | — | `page.status` のバックフィル |
 | `revisions-schema-unify` | boot | — | リビジョンスキーマの統一 (`type:snapshot` のバックフィル) |
+| `activity-unique-index-rekey` | boot | — | `activities` の、`createdAt` を含む一意インデックスの削除 |
 | `wikilink-format` | preflight | cosmetic | wikilink 記法の変換 |
 | `user-unique-prepare` | preflight | **blocking** | ユーザーの重複排除 (一意インデックスの準備) |
 | `relocate-reserved-api-paths` | preflight | cosmetic | `/api` 予約名前空間からの v1 ページ退避 |
@@ -143,7 +144,7 @@ crowi-admin migrate status
 
 severity は `preflight` 移行にのみ適用されます。`boot` 移行は自動適用され probe されないため、起動拒否の severity を持ちません。`blocking` は `user-unique-prepare` と `page-liker-seenusers-to-relations` の 2 本で、残りは `cosmetic` です。`cosmetic` が未適用でも警告は出ますが起動は拒否されません。
 
-boot 移行 (`page-status-default` / `revisions-schema-unify`) は api 起動時に
+boot 移行 (`page-status-default` / `revisions-schema-unify` / `activity-unique-index-rekey`) は api 起動時に
 自動適用されるので、運用者の操作は不要です。以下では、明示的な適用が必要な
 preflight 移行を中心に説明します。
 

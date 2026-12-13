@@ -2,6 +2,7 @@ import type { ComponentProps } from 'react';
 import defaultMdxComponents from 'fumadocs-ui/mdx';
 import { DocsBody, DocsDescription, DocsPage, DocsTitle } from 'fumadocs-ui/page';
 import { notFound } from 'next/navigation';
+import { getDictionary } from '@/lib/dictionaries';
 import { isLocale, locales } from '@/lib/i18n';
 import { socialMetadata } from '@/lib/social-metadata';
 import { source } from '@/lib/source';
@@ -14,6 +15,8 @@ export default async function Page({ params }: { params: Promise<{ lang: string;
   if (!page) notFound();
 
   const MDX = page.data.body;
+  const { since } = page.data;
+  const { docsPage } = await getDictionary(lang);
 
   // Resolve file-relative MDX links (e.g. ./encryption) against the page's
   // own URL — which already carries the locale prefix — instead of letting
@@ -34,7 +37,11 @@ export default async function Page({ params }: { params: Promise<{ lang: string;
   const components = {
     ...defaultMdxComponents,
     a: ({ href, ...props }: ComponentProps<'a'>) => {
-      const resolved = href && /^\.\.?\//.test(href) ? new URL(href, `http://_${base}`).pathname : href;
+      let resolved = href;
+      if (href && /^\.\.?\//.test(href)) {
+        const url = new URL(href, `http://_${base}`);
+        resolved = `${url.pathname}${url.search}${url.hash}`;
+      }
       return <DefaultAnchor href={resolved} {...props} />;
     },
   };
@@ -42,6 +49,11 @@ export default async function Page({ params }: { params: Promise<{ lang: string;
   return (
     <DocsPage toc={page.data.toc} full={page.data.full}>
       <DocsTitle>{page.data.title}</DocsTitle>
+      {since && (
+        <span data-docs-since className="w-fit rounded-full bg-fd-primary px-2.5 py-0.5 text-xs font-semibold text-fd-primary-foreground">
+          {docsPage.since.replace('{version}', since)}
+        </span>
+      )}
       <DocsDescription>{page.data.description}</DocsDescription>
       <DocsBody>
         <MDX components={components} />

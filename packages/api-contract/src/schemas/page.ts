@@ -99,6 +99,9 @@ export const RevisionMetaSchemaShape = z.object({
   // extraction path uses. Mirrors `wikiLinks` above: pushed by the core
   // transform into `PipelineMetadata`, persisted verbatim on `revision.meta`.
   rawSpaceLinks: z.array(z.string()).optional(),
+  // Path part (no query / fragment) of each relative link destination, as written;
+  // `Backlink` resolves them against the page path.
+  relativeLinks: z.array(z.string()).optional(),
 });
 export type RevisionMetaShape = z.infer<typeof RevisionMetaSchemaShape>;
 

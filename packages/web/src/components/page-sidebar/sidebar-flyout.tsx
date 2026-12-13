@@ -237,7 +237,7 @@ export function SidebarFlyoutProvider({
  * 1440px — which is most laptops — leaving the nav links and the hierarchy
  * tree with no way back. This puts them one hover (or tap) away.
  *
- * `compact` sizes it for the 60px scrolled page-header bar, where it sits
+ * `compact` sizes it for the scrolled page-header bar, where it sits
  * beside that bar's scroll-to-top button; the default size matches the app
  * header's other icon buttons. Renders nothing outside a provider, i.e. on
  * routes that have no sidebar to open.

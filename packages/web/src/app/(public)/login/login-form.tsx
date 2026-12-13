@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { Mail, KeyRound, PenLine } from 'lucide-react';
@@ -11,7 +11,8 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { FormErrorList } from '@/components/ui/form-error-list';
 import { loginWithPassword } from '@/lib/auth-login';
 import { buildProviderStartUrl } from '@/lib/auth-handoff';
-import { defaultLandingPath, safeContinueUrl } from '@/lib/login-redirect';
+import { postLoginDestination, safeContinueUrl } from '@/lib/login-redirect';
+import { useAuth } from '@/lib/use-auth';
 import { useAppInfo } from '@/lib/use-app-info';
 import { type AuthProviderSummary, useAuthProviders } from '@/lib/use-auth-providers';
 import { BRAND_MARK_BY_PROVIDER } from '@/components/brand-icons';
@@ -45,6 +46,19 @@ function ProviderMark({ provider }: { provider: AuthProviderSummary }) {
   return Mark ? <Mark className="h-4 w-4" /> : null;
 }
 
+export function LoginFormFallback() {
+  return (
+    <div className="bg-card rounded-lg shadow-2xl p-6 animate-pulse">
+      <div className="h-6 bg-muted rounded w-1/3 mx-auto mb-6" />
+      <div className="space-y-4">
+        <div className="h-10 bg-muted rounded" />
+        <div className="h-10 bg-muted rounded" />
+        <div className="h-12 bg-muted rounded" />
+      </div>
+    </div>
+  );
+}
+
 export function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -75,13 +89,27 @@ export function LoginForm() {
   const federatedError = searchParams.get('error');
 
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [errors, setErrors] = useState<string[]>(
-    federatedError ? [(FEDERATED_ERROR_MESSAGES[federatedError] ?? (() => m['auth.login.federated_error.generic']()))()] : [],
-  );
+  const [errors, setErrors] = useState<string[]>(() => {
+    if (!federatedError) return [];
+    // Own keys only: `?error=constructor` must not reach `Object.prototype`.
+    const known = Object.hasOwn(FEDERATED_ERROR_MESSAGES, federatedError) ? FEDERATED_ERROR_MESSAGES[federatedError] : undefined;
+    return [known ? known() : m['auth.login.federated_error.generic']()];
+  });
   const [formData, setFormData] = useState({
     email: '',
     password: '',
   });
+
+  // A visitor who is already signed in leaves right away. Once the form has
+  // been submitted the submit handler owns the navigation — the successful
+  // login also fills `user`, and a second navigation would race the first.
+  const { user, isLoading } = useAuth();
+  const [submitted, setSubmitted] = useState(false);
+  const leaving = user !== null && !submitted;
+
+  useEffect(() => {
+    if (user && !submitted) router.replace(postLoginDestination(rawContinue, user.username));
+  }, [user, submitted, rawContinue, router]);
 
   const handleChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const { name, value } = e.target;
@@ -106,6 +134,7 @@ export function LoginForm() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    setSubmitted(true);
     setIsSubmitting(true);
     setErrors([]);
 
@@ -114,15 +143,15 @@ export function LoginForm() {
     // helper, reused by the editor's inline session-reauth modal.
     const result = await loginWithPassword(formData.email, formData.password);
     if (result.ok) {
-      // Explicit `continue` (sanitised) wins; otherwise land the user on
-      // their own user page rather than the portal root.
-      const destination = rawContinue ? safeContinueUrl(rawContinue) : defaultLandingPath(result.username);
-      router.push(destination);
+      router.push(postLoginDestination(rawContinue, result.username));
     } else {
       setErrors([result.message]);
+      setSubmitted(false);
     }
     setIsSubmitting(false);
   };
+
+  if (isLoading || leaving) return <LoginFormFallback />;
 
   return (
     <Card className="shadow-2xl">

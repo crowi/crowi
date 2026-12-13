@@ -6,6 +6,7 @@ import type { MongoCacheStorage } from './cache';
 import { buildCorePlugins, buildPluginDispatchPlugins, makePreviewCodeBlockDispatch } from './core';
 import { makeEmojiUnifiedPlugin, type RemarkEmojiFn } from './core/emoji';
 import { type MentionUsernameResolver, makeMentionResolve } from './core/mention-resolve';
+import { collectRelativeLinks } from './core/relative-links';
 import { RendererRegistryImpl } from './registry';
 
 /**
@@ -33,6 +34,8 @@ export interface PipelineMetadata {
    * used to find by walking the whole `renderedAst` on every save.
    */
   rawSpaceLinks: string[];
+  /** Path part of every relative link left in the final tree, as written (see `core/relative-links.ts`). */
+  relativeLinks: string[];
 }
 
 /**
@@ -53,6 +56,7 @@ export const createEmptyPipelineMetadata = (): PipelineMetadata => ({
   mentions: [],
   codeBlockLanguages: [],
   rawSpaceLinks: [],
+  relativeLinks: [],
 });
 
 /**
@@ -510,6 +514,9 @@ export async function runPipeline(
   // NodeRenderer (the core 4 transforms touch the AST themselves);
   // this loop exists for external plugins.
   await runNodeRenderers(transformed, registry, ctx);
+
+  // Collected from the tree that gets persisted: a link an embed or card replaced is not a link any more.
+  collectRelativeLinks(transformed, metadata);
 
   return { tree: transformed, metadata };
 }

@@ -2,7 +2,7 @@
  * feature-mobile-presence-card — scroll-position compensation for the
  * self-only presence card's enter/exit.
  *
- * `MobilePresenceCard`'s self-only collapse inserts/removes a slot above
+ * `PresenceBanner`'s self-only collapse inserts/removes a slot above
  * the article body. Native CSS scroll anchoring (`overflow-anchor`) cannot
  * be relied on: WebKit (i.e. current stable iOS Safari, the spec's named
  * target) does not implement it at all, while Blink/Gecko do. So the

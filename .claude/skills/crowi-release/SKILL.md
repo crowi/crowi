@@ -200,7 +200,18 @@ node scripts/release-rehearsal.mjs --line dev-2.1
 3. release の gate は `mode: exit` を通し、manifest が `2.0.0-rc.N` → `2.0.0` (prerelease の package はすべて stable) を通して Version PR を作る。job summary で固定 3 つが `2.0.0` であることを確かめる。
 4. Version PR の merge (GO) で publish。npm は `latest`、配布版は `v2.0.0`、GitHub Release は `--latest`、Docker は `2.0.0` と `latest`。
 5. verify。wiki は `## v2.0.x` の節を作って行を足す。
-6. Docker の image が出たのを確かめてから、site の `:rc` の参照 (`apps/crowi-site/public/compose.yaml`、`install-docker.mdx`・`aws-lightsail.mdx`・`realtime-collab.mdx` の ja / en) をすべて `latest` に替える 1 commit を作り、`install-docker.mdx` に「`rc` は 2.0.0 の後は次の minor の RC を指す」と書く。image より先にこの commit を push しない (site は main の push で deploy される)。`node scripts/check-site-image-tags.mjs` が通るまで 2.0.0 のリリースを終わったと扱わない。
+6. Docker の image が出たのを確かめてから、site の `:rc` の参照 (`apps/crowi-site/public/compose.yaml`、`install-docker.mdx`・`aws-lightsail.mdx`・`realtime-collab.mdx` の ja / en) をすべて `latest` に替える 1 commit を作り、`install-docker.mdx` に「`rc` は次の minor の最初の RC が出るまで、最後に出た 2.0 の RC を指す」と書く (`scripts/release-tags.mjs` は stable の公開で `latest` だけを動かす)。image より先にこの commit を push しない (site は main の push で deploy される)。`node scripts/check-site-image-tags.mjs` が通るまで 2.0.0 のリリースを終わったと扱わない。
+   同じ 1 commit で、次も確認する。
+   - [ ] 辞書 (`apps/crowi-site/src/dictionaries/{ja,en}.json`) の `release.announce` と、`roadmap` の 2.0 の `statusLabel` を stable の文言に替える。
+   - [ ] `operations/install-docker.mdx` (ja / en) の冒頭の Callout から RC の告知の文だけを外す。同じ Callout にある更新前のバックアップの案内と、更新手順への導線は残す。23 行目のタグの説明は、`latest` と固定の版のタグ (例は `2.0.0`) の説明に書き直し、本番では版を固定する案内は残す。
+   - [ ] `operations/self-hosting.mdx` (ja / en) の `package.json` の例を、公式の `2.0.0` の image の `org.crowi.bundle` ラベルの組み合わせ (すべて stable) に替え、直後の Callout から RC と `npm view … dist-tags` の `rc` の案内を外す。
+   - [ ] `develop/release-runbook.mdx` (ja / en) の「compose のタグをその版に固定する」案内を、この手順と同じ `latest` に替える。
+   - [ ] 替えた後に、次の grep が何も出さないことを確かめる。
+
+     ```bash
+     grep -rnE 'リリース候補|RC 公開中|RC の段階|release candidate|Release candidate|compose は .rc. を使|compose file below uses .rc.|dist-tags|-(rc|alpha|beta)\.[0-9]' apps/crowi-site/src/dictionaries apps/crowi-site/content/docs/ja/operations apps/crowi-site/content/docs/en/operations
+     ```
+   - [ ] push して Pages のデプロイが終わった後、crowi.wiki の ja / en の LP と install-docker・self-hosting のページを開き、RC の文言が消えていることを確かめる。消えていなければ (Pages のビルドの失敗など)、2.0.0 のリリースは終わっていないと扱う。
 
 ## RC の線を有効にする (A、S0 か S の後に 1 回)
 

@@ -75,7 +75,7 @@ export default (crowi: Crowi) => {
     },
   });
   activitySchema.index({ target: 1, action: 1 });
-  activitySchema.index({ user: 1, target: 1, action: 1, createdAt: 1 }, { unique: true });
+  activitySchema.index({ user: 1, createdAt: -1 });
 
   /**
    * @param {object} parameters

@@ -62,6 +62,8 @@ export function buildOwnerEntry(tagName: string, props: Record<string, unknown>)
       if (cls.includes('task-list-item')) fixed.className = ['task-list-item'];
       break;
     case 'a': {
+      // Marks a link Markdown or a wikilink made: only those resolve relative to the page, never an author's raw `<a>`.
+      fixed.dataCrowiMdLink = '';
       const kept = cls.filter((c) => c === 'mention' || c === 'wikilink-broken' || c === 'data-footnote-backref');
       if (kept.length > 0) fixed.className = kept;
       if (prop(props, 'dataFootnoteRef', 'data-footnote-ref') !== undefined) {

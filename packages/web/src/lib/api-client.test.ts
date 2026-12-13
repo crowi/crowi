@@ -205,6 +205,27 @@ describe('apiFetch — token-missing send-avoidance', () => {
     expect(new Headers(init.headers).has('authorization')).toBe(false);
   });
 
+  it.each([
+    '/api/auth/providers',
+    '/api/auth/handoff',
+    '/api/auth/federated-registration/tok-1',
+    '/api/auth/federated-registration/tok-1/logout',
+  ])('sends the federated sign-in route %s while fully logged out', async (path) => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ ok: true }));
+
+    const res = await apiFetch(path);
+
+    expect(res.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['/api/auth/providers/identities', '/api/auth/federated-registration/tok-1/x'])('keeps %s protected while fully logged out', async (path) => {
+    const res = await apiFetch(path);
+
+    expect(res.status).toBe(401);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   /**
    * NEEDS_WORK round 2 — a caller-supplied `Authorization` header is an
    * explicit credential apiFetch must never second-guess. Previously a 401

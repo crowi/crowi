@@ -44,6 +44,14 @@ pnpm --filter @crowi/site preview  # build + ローカル静的サーバ
 
 ## デプロイ (Cloudflare Pages)
 
+本番 (crowi.wiki) は、main に push されるたびに Pages の Git 連携がデプロイします。リリースのタグには結び付けません。Pages のビルドは CI の完了を待ちません。「どの版の説明か」は、デプロイの時点ではなくコンテンツの `since` で示します (「ドキュメント追加」節)。
+
+公開と配布の関係は次のとおりで、これより強い保証はありません。
+
+- 線を merge した main の push で、Pages のデプロイと release の workflow (Version PR → npm の publish → Docker の image) が独立に始まります。どちらが先に終わるかは決まっていません。
+- ドキュメントが先に公開されると、配布が終わるまで、まだ入手できない版の説明が見えます。配布が止まっても、ドキュメントは公開されたまま残ります。
+- 公開した説明を取り下げるときは、main でそのドキュメントの変更を revert して push します。
+
 `pnpm --filter @crowi/site build` の出力先は `out/`。
 
 Wrangler を使う場合:
@@ -80,6 +88,20 @@ Docs は読者別の 4 タブ (Fumadocs の root フォルダ) に分かれて�
 6. `node scripts/check-docs-vocabulary.mjs` で、`guide/` `operations/` `reference/` に RFC 番号・spec id・リポジトリのパス・内部の識別子が入っていないか確認する (同じく `pnpm lint` から走る)。正当な出現は `scripts/docs-vocabulary-allow.json` に `{path, pattern, why}` で登録する。
 
 環境変数・設定キー・CLI オプションのような一覧表は `reference/` の該当ページに 1 か所だけ置き、手順ページはそこへリンクする。表を 2 か所に置かない。
+
+新しい minor で加わった機能を説明するページには、frontmatter に `since` を付けると、タイトルの下に版のバッジ (「2.1 から」「Since 2.1」) が出ます。
+
+```yaml
+---
+title: ...
+since: "2.1"
+---
+```
+
+- 値は `"<major>.<minor>"` の文字列です (`^\d+\.\d+$`)。`"v2.1"`・`"2.1.0"`・引用符の無い `2.1` はサイトのビルドが失敗します。任意のフィールドで、無ければバッジは出ません。
+- 同じページの ja と en は、同じ値を持つか、どちらも持たないようにします。この一致は機械では検査しません。
+- 付けるのは、その minor で新しく加わった機能を説明するページだけです。既存のページに節を足したときは付けません。`since: "2.0"` は付けません。
+- minor ごとの凍結コピーは作りません。2.1、2.2 … は同じドキュメントに積み上げます。
 
 概念の呼び名を増やす・変えるときは `scripts/docs-glossary.json` を先に直す。用語 lint はこのファイルからルールを起こし、`content/docs/<locale>/reference/glossary.mdx` に canonical 語が現れることを `pnpm test:scripts` が assert するので、データとページのどちらか片方だけを直すと落ちる。
 

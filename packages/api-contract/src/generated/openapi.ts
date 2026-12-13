@@ -6581,6 +6581,7 @@ export interface paths {
                                     }[];
                                     codeBlockLanguages?: string[];
                                     rawSpaceLinks?: string[];
+                                    relativeLinks?: string[];
                                 };
                                 renderedAst?: components["schemas"]["RenderedAstEnvelope"] | components["schemas"]["LegacyRenderedAstRoot"];
                                 renderedAstArtifactKey?: string;
@@ -6734,6 +6735,7 @@ export interface paths {
                                     }[];
                                     codeBlockLanguages?: string[];
                                     rawSpaceLinks?: string[];
+                                    relativeLinks?: string[];
                                 };
                                 renderedAst?: components["schemas"]["RenderedAstEnvelope"] | components["schemas"]["LegacyRenderedAstRoot"];
                                 renderedAstArtifactKey?: string;
@@ -7013,6 +7015,7 @@ export interface paths {
                                         }[];
                                         codeBlockLanguages?: string[];
                                         rawSpaceLinks?: string[];
+                                        relativeLinks?: string[];
                                     };
                                     renderedAst?: components["schemas"]["RenderedAstEnvelope"] | components["schemas"]["LegacyRenderedAstRoot"];
                                     renderedAstArtifactKey?: string;
@@ -7237,6 +7240,7 @@ export interface paths {
                                         }[];
                                         codeBlockLanguages?: string[];
                                         rawSpaceLinks?: string[];
+                                        relativeLinks?: string[];
                                     };
                                     renderedAst?: components["schemas"]["RenderedAstEnvelope"] | components["schemas"]["LegacyRenderedAstRoot"];
                                     renderedAstArtifactKey?: string;
@@ -7578,6 +7582,7 @@ export interface paths {
                                         }[];
                                         codeBlockLanguages?: string[];
                                         rawSpaceLinks?: string[];
+                                        relativeLinks?: string[];
                                     };
                                     renderedAst?: components["schemas"]["RenderedAstEnvelope"] | components["schemas"]["LegacyRenderedAstRoot"];
                                     renderedAstArtifactKey?: string;
@@ -7862,6 +7867,7 @@ export interface paths {
                                         }[];
                                         codeBlockLanguages?: string[];
                                         rawSpaceLinks?: string[];
+                                        relativeLinks?: string[];
                                     };
                                     renderedAst?: components["schemas"]["RenderedAstEnvelope"] | components["schemas"]["LegacyRenderedAstRoot"];
                                     renderedAstArtifactKey?: string;
@@ -8555,6 +8561,7 @@ export interface paths {
                                         }[];
                                         codeBlockLanguages?: string[];
                                         rawSpaceLinks?: string[];
+                                        relativeLinks?: string[];
                                     };
                                     renderedAst?: components["schemas"]["RenderedAstEnvelope"] | components["schemas"]["LegacyRenderedAstRoot"];
                                     renderedAstArtifactKey?: string;
@@ -8682,6 +8689,7 @@ export interface paths {
                                         }[];
                                         codeBlockLanguages?: string[];
                                         rawSpaceLinks?: string[];
+                                        relativeLinks?: string[];
                                     };
                                     renderedAst?: components["schemas"]["RenderedAstEnvelope"] | components["schemas"]["LegacyRenderedAstRoot"];
                                     renderedAstArtifactKey?: string;
@@ -9284,6 +9292,7 @@ export interface paths {
                                         }[];
                                         codeBlockLanguages?: string[];
                                         rawSpaceLinks?: string[];
+                                        relativeLinks?: string[];
                                     };
                                     renderedAst?: components["schemas"]["RenderedAstEnvelope"] | components["schemas"]["LegacyRenderedAstRoot"];
                                     renderedAstArtifactKey?: string;
@@ -9720,6 +9729,7 @@ export interface paths {
                                         }[];
                                         codeBlockLanguages?: string[];
                                         rawSpaceLinks?: string[];
+                                        relativeLinks?: string[];
                                     };
                                     renderedAst?: components["schemas"]["RenderedAstEnvelope"] | components["schemas"]["LegacyRenderedAstRoot"];
                                     renderedAstArtifactKey?: string;
@@ -9938,6 +9948,7 @@ export interface paths {
                                         }[];
                                         codeBlockLanguages?: string[];
                                         rawSpaceLinks?: string[];
+                                        relativeLinks?: string[];
                                     };
                                     renderedAst?: components["schemas"]["RenderedAstEnvelope"] | components["schemas"]["LegacyRenderedAstRoot"];
                                     renderedAstArtifactKey?: string;
@@ -10157,6 +10168,7 @@ export interface paths {
                                         }[];
                                         codeBlockLanguages?: string[];
                                         rawSpaceLinks?: string[];
+                                        relativeLinks?: string[];
                                     };
                                     renderedAst?: components["schemas"]["RenderedAstEnvelope"] | components["schemas"]["LegacyRenderedAstRoot"];
                                     renderedAstArtifactKey?: string;
@@ -10603,6 +10615,7 @@ export interface paths {
                                         }[];
                                         codeBlockLanguages?: string[];
                                         rawSpaceLinks?: string[];
+                                        relativeLinks?: string[];
                                     };
                                     renderedAst?: components["schemas"]["RenderedAstEnvelope"] | components["schemas"]["LegacyRenderedAstRoot"];
                                     renderedAstArtifactKey?: string;
@@ -10961,6 +10974,7 @@ export interface paths {
                                         }[];
                                         codeBlockLanguages?: string[];
                                         rawSpaceLinks?: string[];
+                                        relativeLinks?: string[];
                                     };
                                     renderedAst?: components["schemas"]["RenderedAstEnvelope"] | components["schemas"]["LegacyRenderedAstRoot"];
                                     renderedAstArtifactKey?: string;
@@ -11866,6 +11880,7 @@ export interface paths {
                                         }[];
                                         codeBlockLanguages?: string[];
                                         rawSpaceLinks?: string[];
+                                        relativeLinks?: string[];
                                     };
                                     renderedAst?: components["schemas"]["RenderedAstEnvelope"] | components["schemas"]["LegacyRenderedAstRoot"];
                                     renderedAstArtifactKey?: string;
@@ -41242,6 +41257,7 @@ export interface components {
                     }[];
                     codeBlockLanguages?: string[];
                     rawSpaceLinks?: string[];
+                    relativeLinks?: string[];
                 };
                 renderedAst?: components["schemas"]["RenderedAstEnvelope"] | components["schemas"]["LegacyRenderedAstRoot"];
                 renderedAstArtifactKey?: string;
@@ -41379,6 +41395,7 @@ export interface components {
                     }[];
                     codeBlockLanguages?: string[];
                     rawSpaceLinks?: string[];
+                    relativeLinks?: string[];
                 };
                 renderedAst?: components["schemas"]["RenderedAstEnvelope"] | components["schemas"]["LegacyRenderedAstRoot"];
                 renderedAstArtifactKey?: string;
@@ -41503,6 +41520,7 @@ export interface components {
                 }[];
                 codeBlockLanguages?: string[];
                 rawSpaceLinks?: string[];
+                relativeLinks?: string[];
             };
             renderedAst?: components["schemas"]["RenderedAstEnvelope"] | components["schemas"]["LegacyRenderedAstRoot"];
             renderedAstArtifactKey?: string;
@@ -41552,6 +41570,7 @@ export interface components {
             }[];
             codeBlockLanguages?: string[];
             rawSpaceLinks?: string[];
+            relativeLinks?: string[];
         };
         TocEntry: {
             level: number;
@@ -41743,6 +41762,7 @@ export interface components {
                         }[];
                         codeBlockLanguages?: string[];
                         rawSpaceLinks?: string[];
+                        relativeLinks?: string[];
                     };
                     renderedAst?: components["schemas"]["RenderedAstEnvelope"] | components["schemas"]["LegacyRenderedAstRoot"];
                     renderedAstArtifactKey?: string;
@@ -41870,6 +41890,7 @@ export interface components {
                         }[];
                         codeBlockLanguages?: string[];
                         rawSpaceLinks?: string[];
+                        relativeLinks?: string[];
                     };
                     renderedAst?: components["schemas"]["RenderedAstEnvelope"] | components["schemas"]["LegacyRenderedAstRoot"];
                     renderedAstArtifactKey?: string;
@@ -42003,6 +42024,7 @@ export interface components {
                         }[];
                         codeBlockLanguages?: string[];
                         rawSpaceLinks?: string[];
+                        relativeLinks?: string[];
                     };
                     renderedAst?: components["schemas"]["RenderedAstEnvelope"] | components["schemas"]["LegacyRenderedAstRoot"];
                     renderedAstArtifactKey?: string;

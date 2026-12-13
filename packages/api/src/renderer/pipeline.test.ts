@@ -209,6 +209,70 @@ describe('pipeline + core renderers', () => {
     });
   });
 
+  describe('relative links', () => {
+    const DAY = '日';
+    const links = (tree: Root) => {
+      const paragraph = tree.children[0] as unknown as {
+        children: Array<{ type: string; url?: string; data?: { hProperties?: { className?: string } }; children?: Array<{ value?: string }> }>;
+      };
+      return paragraph.children.filter((c) => c.type === 'link').map((c) => [c.url, c.children?.[0]?.value, c.data?.hProperties?.className]);
+    };
+
+    it('renders explicit relative wikilinks as ordinary links and leaves a bare name broken', async () => {
+      const { tree, metadata } = await runCore('[[./b]] [[../b|D]] [[./b#s]] [[./my page]] [[b]]');
+      expect(links(tree)).toEqual([
+        ['./b', './b', undefined],
+        ['../b', 'D', undefined],
+        ['./b#s', './b#s', undefined],
+        ['./my+page', './my page', undefined],
+        ['#', 'b', 'wikilink-broken'],
+      ]);
+      expect(metadata.wikiLinks.map((w) => w.target)).toEqual(['./b', '../b', './b#s', './my page', 'b']);
+    });
+
+    it('accepts a wikilink whose encoded URL is longer than 256 characters', async () => {
+      const { tree } = await runCore(`[[./${DAY.repeat(29)}]]`);
+      const url = `./${'%E6%97%A5'.repeat(29)}`;
+      expect(url).toHaveLength(263);
+      expect(findLink(tree)).toMatchObject({ url });
+      expect(findLink(tree)?.data).toEqual({});
+    });
+
+    it('collects the path part of relative links as written', async () => {
+      const md = '[x](sibling) [x](b "t") [x](<my page>) [x](50%-off) [[./c]] [x](g?tab=1#s) [[./h#s]] [x](sibling)';
+      const { metadata } = await runCore(md);
+      expect(metadata.relativeLinks).toEqual(['sibling', 'b', 'my page', '50%-off', './c', 'g', './h']);
+    });
+
+    it('collects nothing from code, bare wikilinks, images, or absolute, external and anchor links', async () => {
+      const md = ['`[x](e)` `[[./f]]` [[d]] ![a](img) [x](/abs) [x](https://example.com) [x](#h) [x](?q) [x](%FF)', '', '```', '[x](e)', '[[./f]]', '```'].join(
+        '\n',
+      );
+      const { metadata } = await runCore(md);
+      expect(metadata.relativeLinks).toEqual([]);
+    });
+
+    it('limits the path part to 256 decoded characters', async () => {
+      const collected = async (body: string) => (await runCore(body)).metadata.relativeLinks;
+      // `./` counts toward the limit.
+      expect(await collected(`[x](./${DAY.repeat(254)})`)).toEqual([`./${DAY.repeat(254)}`]);
+      expect(await collected(`[[./${DAY.repeat(254)}]]`)).toHaveLength(1);
+      expect(await collected(`[x](./${DAY.repeat(255)})`)).toEqual([]);
+      expect(await collected(`[[./${DAY.repeat(29)}]] [x](./${DAY.repeat(29)})`)).toHaveLength(2);
+      expect(await collected(`[x](./${'%E6%97%A5'.repeat(254)})`)).toHaveLength(1);
+    });
+
+    it('keeps rendering when a wikilink target cannot be encoded', async () => {
+      const { tree, metadata } = await runCore('[[./a\uD800]] [[./b]] [x](c)');
+      expect(links(tree)).toEqual([
+        ['#', './a\uD800', 'wikilink-broken'],
+        ['./b', './b', undefined],
+        ['c', 'x', undefined],
+      ]);
+      expect(metadata.relativeLinks).toEqual(['./b', 'c']);
+    });
+  });
+
   describe('ordinary Markdown link destinations (%20 / + / <...>) — feature-page-link-space-paths Phase 1', () => {
     // `processor.parse(body)` (pipeline.ts:320) is the only step that turns
     // Markdown link syntax into an mdast `link` node for these 3 forms —

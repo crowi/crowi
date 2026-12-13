@@ -137,6 +137,7 @@ The registered migrations are:
 | ---- | ---- | ---- | ---- |
 | `page-status-default` | boot | — | Backfill `page.status` |
 | `revisions-schema-unify` | boot | — | Unify the revision schema (backfill `type:snapshot`) |
+| `activity-unique-index-rekey` | boot | — | Drop the unique index on `activities` that included `createdAt` |
 | `wikilink-format` | preflight | cosmetic | Convert wikilink syntax |
 | `user-unique-prepare` | preflight | **blocking** | Deduplicate users (prepare for the unique index) |
 | `relocate-reserved-api-paths` | preflight | cosmetic | Move v1 pages out of the reserved `/api` namespace |
@@ -146,7 +147,7 @@ The registered migrations are:
 
 (Severity applies only to `preflight` migrations — `boot` migrations are applied automatically and never probed, so they have no boot-block severity. `user-unique-prepare` and `page-liker-seenusers-to-relations` are the two `blocking` migrations; the rest are `cosmetic`, so an unapplied one warns but never refuses boot.)
 
-The boot migrations (`page-status-default` / `revisions-schema-unify`) apply
+The boot migrations (`page-status-default` / `revisions-schema-unify` / `activity-unique-index-rekey`) apply
 automatically when the api starts, so they need no operator action. The
 sections below focus on the preflight migrations, which you apply explicitly.
 

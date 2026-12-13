@@ -578,7 +578,7 @@ describe('crowiAlert rendering', () => {
       },
     ]);
 
-    expect(html).toContain('<a href="/page">link</a>');
+    expect(html).toContain('<a href="/page" data-crowi-md-link="">link</a>');
     expect(html).toContain('<em>em</em>');
     expect(html).toContain('<li>item</li>');
     expect(html).toContain('<blockquote>');
