@@ -12,7 +12,7 @@ name: Docs
 # install step and nothing to cache.
 on:
   push:
-    branches: [main, dev, dev2-2]
+    branches: [main, dev2-2, 'dev-[0-9]*']
     paths: &docs-paths
       - 'apps/crowi-site/content/docs/**'
       - 'scripts/check-docs-links.mjs'
@@ -29,7 +29,7 @@ on:
       - 'scripts/site-lp.test.mjs'
       - '.github/workflows/docs.yml'
   pull_request:
-    branches: [main, dev, dev2-2]
+    branches: [main, dev2-2, 'dev-[0-9]*']
     paths: *docs-paths
 
 jobs:
