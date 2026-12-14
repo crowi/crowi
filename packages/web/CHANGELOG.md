@@ -1,5 +1,18 @@
 # @crowi/web
 
+## 2.0.0-rc.38
+
+### Patch Changes
+
+- 9a7fc96: The header that stays at the top while scrolling now has room below its second row, and the white ring around viewer avatars no longer sticks out under the icon (the mobile viewer banner also centres its avatars).
+- 14f69bb: On desktop, the list of people viewing a page is now a slim banner, in the same place above the title, with the number of viewers and the connection state; clicking it opens the viewer list from the bottom of the screen. People who are editing are marked with blinking dots and counted next to the viewers, and the page no longer shifts when someone joins or leaves.
+- 773da7a: Opening the sign-in screen while already signed in now takes you straight to the page you were heading to.
+  
+  The federated sign-in buttons (such as Google) now appear in a fully signed-out browser, and signing in or registering with them works to the end.
+- 17cedcf: Relative links now work: Markdown links such as `](sibling)` or `](..)` and explicit relative wikilinks (`[[./x]]`, `[[../x]]`) open the page they name from the current page's directory without a full reload, and appear in that page's backlinks. Pages written earlier get their backlinks the next time they are saved.
+- Updated dependencies [17cedcf]
+  - @crowi/api-contract@2.0.0-rc.38
+
 ## 2.0.0-rc.37
 
 ### Patch Changes
