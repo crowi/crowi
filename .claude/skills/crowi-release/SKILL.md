@@ -113,7 +113,7 @@ Bash({ command: 'bash .claude/scripts/pr-merge-watch.sh <N>', description: 'Vers
    ```
    publish 漏れ(直近 bump のはずが古い)をゼロ確認。
    **今回出た各 package の git tag `<name>@<version>` が origin にあることを `git ls-remote --tags origin` で確かめる。** changesets/action は tag の push に失敗しても warning を出すだけで run を落とさないため、npm に出ていても tag が欠けることがある (欠けていれば「失敗したときの戻し方」の表に従う)。
-   **`latest` は CI (Release の workflow の最後の手順) が付け替える。** publish したパッケージの `dist-tags.latest` が今回の版を指しているかを確かめ、指していないものだけ、workflow の警告と合わせて報告し、ユーザーに `npm dist-tag add <パッケージ>@<版> latest` の実行を頼む (npm の trusted publisher で「Allow npm dist-tag」が無効なパッケージで起きる)。
+   **npm の dist-tag は手で調べず、Docker の workflow の `npm-dist-tags` job の結果を読む。** pre mode の間は Release の workflow の最後の手順が `latest` を付け替え、この job が、今回 publish したパッケージの dist-tag をリリースの種類ごとの期待 (main の pre mode は `latest` と `rc` が今回の版、main の stable は `latest` が今回の版、RC の線は `rc` が今回の版で `latest` が stable) と照合する。job が失敗していれば、job summary の表にある食い違いと直すための `npm dist-tag add` のコマンドを報告し、ユーザーに実行を頼む (付け替えの失敗は npm の trusted publisher で「Allow npm dist-tag」が無効なパッケージで起きる)。`plan` の行 (公開の予定と実績の食い違い) は、npm に部分的に出た版が無いかを確かめて報告する。job が `the run uploaded no dist-version artifact` で終わっていれば、その Release は何も publish していない。
 3. **Docker**: `scripts/release-tags.mjs` の tag 規則に従い(実装が正本)、
    `crowi/crowi:<ver>`(full)/ slim variant / `crowi/crowi-web:<ver>` を
    `docker pull` → 起動スモーク(env 不足エラーに到達すれば「image は壊れていない」で
@@ -196,7 +196,7 @@ node scripts/release-rehearsal.mjs --line dev-2.1
 ## 2.0.0 を出す (S0、main で 1 回だけ)
 
 1. 予行 (移行の段階) が全場面で通ることを確かめる。
-2. main で `pnpm changeset pre exit` を実行し、**同じ commit で** `release-line.sh` の `RC_LINE` を `dev-2.1` にし、`release.yml` の `on.push.branches` に `dev-2.1` を足す (trigger は `main` と `RC_LINE` だけ。`check-release-line-state.mjs` の G-T が検査する)。push は指示を待つ。
+2. main で `pnpm changeset pre exit` を実行し、**同じ commit で** `release-line.sh` の `RC_LINE` を `dev-2.1` にし、`release.yml` の `on.push.branches` に `dev-2.1` を足す (trigger は `main` と `RC_LINE` だけ。`check-release-line-state.mjs` の G-T が検査する)。同じ commit で、`release.yml` の `Point latest at the published versions` の手順と、`scripts/npm-dist-tags.mjs` の `apply` とそのテスト、`scripts/release-workflows.test.mjs` のその手順のテストを消し、`develop/release-runbook.mdx` (ja / en) の「pre mode の間、`latest` は CI が付け替えます」の Callout を外す (pre mode の外では main が自分で `latest` に出す。`docker.yml` の `npm-dist-tags` job は残す)。push は指示を待つ。
 3. release の gate は `mode: exit` を通し、manifest が `2.0.0-rc.N` → `2.0.0` (prerelease の package はすべて stable) を通して Version PR を作る。job summary で固定 3 つが `2.0.0` であることを確かめる。
 4. Version PR の merge (GO) で publish。npm は `latest`、配布版は `v2.0.0`、GitHub Release は `--latest`、Docker は `2.0.0` と `latest`。
 5. verify。wiki は `## v2.0.x` の節を作って行を足す。
@@ -239,9 +239,9 @@ node scripts/release-rehearsal.mjs --line dev-2.1
 | gate か manifest が落ちた | 何も出ていない | 違反の規則 id に従って状態を直し (pre.json・版・changeset の bump)、push し直す |
 | Version PR の版が想定と違う | Version PR だけ | merge しない。changeset を直して push すると作り直される。不要なら閉じる |
 | Version PR を merge したが manifest が落ちた | merge の commit だけ (npm には何も出ていない) | 状態を直す commit を足して push し直す。手元で `release-manifest.mjs --kind ... --rc-line-from origin/main` を通す |
-| npm の publish が途中で落ちた | 成功した package の npm の版・dist-tag・git tag・GitHub Release。配布の tag・集約の Release・Docker は出ていない | workflow を再実行する (出た版を除いて残りが出て、後続も走る)。出た package の git tag `<name>@<version>` が origin にあるか `git ls-remote --tags origin` で確かめ、無ければ API で作る |
+| npm の publish が途中で落ちた | 成功した package の npm の版・dist-tag・git tag・GitHub Release。配布の tag・集約の Release・Docker は出ていない | workflow を再実行する (出た版を除いて残りが出て、後続も走る)。出た package の git tag `<name>@<version>` が origin にあるか `git ls-remote --tags origin` で確かめ、無ければ API で作る。**先の試行で出た package の dist-tag は手で確かめる** (再実行の record と Docker の `npm-dist-tags` job は再実行で出た package しか見ないので、先に出た package の `latest` が古いままでも緑になる)。`npm view <name> dist-tags --json` でverify の手順 2 に書いた種類ごとの期待と照らし、違えば `npm dist-tag add` で直す |
 | dist-tag が想定と違う (`latest` が RC を指した) | npm の dist-tag | `npm dist-tag add <name>@<正しい版> latest` (と `rc`) で付け直す。権限が無ければ権限のある人が行う |
-| npm は全部通ったが GitHub Release の作成で run が落ちた | npm の版と dist-tag、package の git tag。配布の tag・集約の Release・Docker は出ていない | 再実行しても publish-plan が空で後続は走らない。手で続ける: (1) `node scripts/compute-dist-version.mjs` の配布版で配布の git tag を API で作る (2) `node scripts/aggregate-release-notes.mjs --dist-version <版>` でノートを作り `gh release create` (prerelease は `--prerelease --latest=false`) (3) `docker.yml` を `workflow_dispatch` (`version=v<配布版>`) で実行 (4) 欠けた package の git tag と GitHub Release |
+| npm は全部通ったが GitHub Release の作成で run が落ちた | npm の版と dist-tag、package の git tag。配布の tag・集約の Release・Docker は出ていない | 再実行しても publish-plan が空で後続は走らない。手で続ける: (1) `node scripts/compute-dist-version.mjs` の配布版で配布の git tag を API で作る (2) `node scripts/aggregate-release-notes.mjs --dist-version <版>` でノートを作り `gh release create` (prerelease は `--prerelease --latest=false`) (3) `docker.yml` を `workflow_dispatch` (`version=v<配布版>`) で実行 (4) 欠けた package の git tag と GitHub Release (5) dist-tag を手で確かめる。`dist-version` の artifact が出ていないので `latest` の付け替えも Docker の `npm-dist-tags` job も走っていない。今回出た各 package を `npm view <name> dist-tags --json` でverify の手順 2 に書いた種類ごとの期待と照らし、違えば `npm dist-tag add` で直す |
 | 出してはいけない版が出た (major の RC、線からの stable など) | npm の版 | 同じ番号は二度と使えない。`npm deprecate <name>@<版> "<理由>"` を付け、dist-tag を正しい版に戻す。次の版はその番号を飛ばして進める |
 | git tag が誤り | git tag | 外の利用者が見る前なら `git push origin :refs/tags/<tag>` で消す。見られた後は消さず、GitHub Release の本文に誤りを書く |
 | GitHub Release の印が誤り | GitHub Release | `gh release edit <tag> --prerelease --latest=false` (または `--latest`) |
