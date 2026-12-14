@@ -5,7 +5,6 @@ import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
 import { Search } from 'lucide-react';
 import type { SearchPageType } from '@crowi/api-contract';
-import { Card, CardContent } from '@/components/ui/card';
 import { ErrorAlert } from '@/components/ui/error-alert';
 import { Input } from '@/components/ui/input';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
@@ -129,76 +128,72 @@ function SearchPageInner() {
   const snippetByPageId = useMemo(() => new Map((data?.data ?? []).map((hit) => [hit.pageId, hit.snippet])), [data]);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       <div>
         <h1 className="text-2xl font-semibold">{m['search.title']()}</h1>
         <p className="text-muted-foreground mt-1 text-sm">{m['search.lead']()}</p>
       </div>
 
-      <Card>
-        <CardContent className="space-y-4 pt-6">
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
-            <Input
-              type="search"
-              autoFocus
-              value={inputValue}
-              onChange={(e) => setInputValue(e.target.value)}
-              placeholder={m['search.input.placeholder']()}
-              aria-label={m['search.input.placeholder']()}
-              className="pl-9"
-            />
+      <div className="relative">
+        <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+        <Input
+          type="search"
+          autoFocus
+          value={inputValue}
+          onChange={(e) => setInputValue(e.target.value)}
+          placeholder={m['search.input.placeholder']()}
+          aria-label={m['search.input.placeholder']()}
+          className="pl-9"
+        />
+      </div>
+
+      <SearchTypeTabs value={urlType} onChange={handleTypeChange} />
+
+      {urlTree.length > 0 && (
+        <p className="text-sm text-muted-foreground">
+          {m['search.tree_filter_active']({ tree: urlTree })}
+          {' · '}
+          <Link replace className="underline hover:text-foreground" href={buildSearchUrl({ q: urlQ, type: urlType, tree: '', page: 1 })}>
+            {m['search.tree_filter_clear']()}
+          </Link>
+        </p>
+      )}
+
+      {!hasQuery && <PageListEmptyCard icon={Search} message={m['search.empty_query']()} />}
+
+      {hasQuery && isSearchDisabled && (
+        <>
+          <ErrorAlert title={m['search.disabled_title']()} message={m['search.disabled_body']()} />
+          <div className="flex justify-end">
+            <Button asChild variant="outline" size="sm">
+              <Link href="/admin/plugins">{m['search.disabled_admin_link']()}</Link>
+            </Button>
           </div>
+        </>
+      )}
 
-          <SearchTypeTabs value={urlType} onChange={handleTypeChange} />
+      {hasQuery && hasOtherError && (
+        <ErrorAlert title={m['search.error_title']()} message={error instanceof Error ? error.message : m['search.error_body']()} />
+      )}
 
-          {urlTree.length > 0 && (
-            <p className="text-sm text-muted-foreground">
-              {m['search.tree_filter_active']({ tree: urlTree })}
-              {' · '}
-              <Link replace className="underline hover:text-foreground" href={buildSearchUrl({ q: urlQ, type: urlType, tree: '', page: 1 })}>
-                {m['search.tree_filter_clear']()}
-              </Link>
-            </p>
+      {hasQuery && !error && isLoading && <LoadingSpinner message={m['search.loading']()} className="py-8" />}
+
+      {hasQuery && !error && !isLoading && data && (
+        <div aria-busy={isFetching} className="space-y-4">
+          <PageListSectionHeader
+            icon={Search}
+            label={data.meta.total === 0 ? m['search.results.none']() : m['search.results.summary']({ total: data.meta.total, q: urlQ })}
+          />
+
+          {data.data.length > 0 ? (
+            <PageRowsCard pages={data.data.map((hit) => hit.page)} getSnippet={(page) => snippetByPageId.get(page._id)} />
+          ) : (
+            <PageListEmptyCard icon={Search} message={m['search.results.empty_for_query']({ q: urlQ })} />
           )}
 
-          {!hasQuery && <PageListEmptyCard icon={Search} message={m['search.empty_query']()} />}
-
-          {hasQuery && isSearchDisabled && (
-            <>
-              <ErrorAlert title={m['search.disabled_title']()} message={m['search.disabled_body']()} />
-              <div className="flex justify-end">
-                <Button asChild variant="outline" size="sm">
-                  <Link href="/admin/plugins">{m['search.disabled_admin_link']()}</Link>
-                </Button>
-              </div>
-            </>
-          )}
-
-          {hasQuery && hasOtherError && (
-            <ErrorAlert title={m['search.error_title']()} message={error instanceof Error ? error.message : m['search.error_body']()} />
-          )}
-
-          {hasQuery && !error && isLoading && <LoadingSpinner message={m['search.loading']()} className="py-8" />}
-
-          {hasQuery && !error && !isLoading && data && (
-            <div aria-busy={isFetching} className="space-y-4">
-              <PageListSectionHeader
-                icon={Search}
-                label={data.meta.total === 0 ? m['search.results.none']() : m['search.results.summary']({ total: data.meta.total, q: urlQ })}
-              />
-
-              {data.data.length > 0 ? (
-                <PageRowsCard pages={data.data.map((hit) => hit.page)} getSnippet={(page) => snippetByPageId.get(page._id)} />
-              ) : (
-                <PageListEmptyCard icon={Search} message={m['search.results.empty_for_query']({ q: urlQ })} />
-              )}
-
-              <SearchPager page={urlPage} total={data.meta.total} limit={RESULTS_PER_PAGE} onPageChange={handlePageChange} />
-            </div>
-          )}
-        </CardContent>
-      </Card>
+          <SearchPager page={urlPage} total={data.meta.total} limit={RESULTS_PER_PAGE} onPageChange={handlePageChange} />
+        </div>
+      )}
     </div>
   );
 }
