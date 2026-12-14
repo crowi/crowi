@@ -7,7 +7,7 @@ import { expect, test } from '../src/fixtures';
  * `/presence` channel as the viewer list + page-updated soft-refresh.
  *
  * Two authenticated contexts view a freshly-created page (isolated from
- * the collab shared page). Once userA's presence row shows userB, both
+ * the collab shared page). Once userA's presence banner shows, both
  * WebSockets are connected — so the comment-changed fan-out can never be
  * missed by a connection race. userB then posts / deletes via the API
  * and userA's list must live-append / live-remove the comment.
@@ -44,9 +44,9 @@ test('a comment posted by another user live-appends (with highlight) and live-re
   // Both users open the page in view mode (not the editor).
   await Promise.all([userAPage.goto(pagePath), userBPage.goto(pagePath)]);
 
-  // userA's presence row shows userB once both presence sockets are up —
+  // userA's presence banner appears once both presence sockets are up —
   // the connected signal that removes the post-before-connect race.
-  await expect(userAPage.getByTestId('live-presence-row').first().getByRole('listitem').first()).toBeVisible({ timeout: 30_000 });
+  await expect(userAPage.locator('[data-testid="presence-banner-slim"] button')).toBeVisible({ timeout: 30_000 });
 
   const marker = `E2E live comment ${Date.now()}`;
   const newComment = userAPage.locator('.comment-item', { hasText: marker });

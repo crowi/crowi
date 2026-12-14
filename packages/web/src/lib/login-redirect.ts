@@ -18,18 +18,23 @@ export function buildLoginRedirectUrl(currentPath: string): string {
  * bounce a logged-in user to an attacker-controlled site (the classic
  * post-login open-redirect vector).
  *
- * Rules:
- * - Must start with a single `/`.
- * - Must NOT start with `//` (protocol-relative — `//evil.example/`
- *   would otherwise navigate cross-origin).
- * - Must NOT start with `/\` — some browsers normalize the backslash
- *   to `//` before navigation.
+ * The value is resolved the way the browser will resolve it (which
+ * strips tabs / newlines, folds `\` into `/` and collapses `..`), so a
+ * prefix check on the raw string is not enough. Resolving the returned
+ * string again always stays on the current origin.
  */
 export function safeContinueUrl(value: string | null | undefined): string {
-  if (!value) return '/';
-  if (!value.startsWith('/')) return '/';
-  if (value.startsWith('//') || value.startsWith('/\\')) return '/';
-  return value;
+  if (!value || !value.startsWith('/')) return '/';
+  try {
+    const url = new URL(value, window.location.origin);
+    if (url.origin !== window.location.origin) return '/';
+    const path = `${url.pathname}${url.search}${url.hash}`;
+    // Normalising `/a/..//host` yields `//host`, which is protocol-relative.
+    if (path.startsWith('//') || path.startsWith('/\\')) return '/';
+    return path;
+  } catch {
+    return '/';
+  }
 }
 
 /**
@@ -41,4 +46,17 @@ export function safeContinueUrl(value: string | null | undefined): string {
 export function defaultLandingPath(username: string | null | undefined): string {
   if (!username) return '/';
   return `/user/${username}`;
+}
+
+/**
+ * Where a signed-in user leaves `/login` for: the sanitised `continue`,
+ * or their own user page when there is none or it points back at
+ * `/login` (which would loop).
+ */
+export function postLoginDestination(rawContinue: string | null, username: string | null | undefined): string {
+  if (!rawContinue) return defaultLandingPath(username);
+  const destination = safeContinueUrl(rawContinue);
+  const pathname = destination.split(/[?#]/, 1)[0];
+  if (pathname === '/login' || pathname.startsWith('/login/')) return defaultLandingPath(username);
+  return destination;
 }

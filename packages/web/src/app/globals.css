@@ -325,6 +325,12 @@
   100% { background-position: 0% 50%; }
 }
 
+/* The editing indicator on the desktop presence banner's avatars. */
+@keyframes crowi-presence-dot {
+  0%, 60%, 100% { opacity: 0.25; }
+  30% { opacity: 1; }
+}
+
 .bg-crowi-login {
   background-color: #406369;
   background-image:

@@ -249,9 +249,13 @@ describe('D-8: 別sessionのrename直後のローカル入力、force-reload/440
     expect(result.current.session.stopped).toBe('force-reload');
     expect(result.current.session.readonly).toBe(true);
     expect(result.current.recovery.pending).toMatchObject({ text: 'typed right after the rename', retention: 'until-resolved' });
-    await waitFor(() => expect(providerInstances).toHaveLength(2));
+    // The new provider is constructed inside the same effect that sets the hook's state, so its count can be seen
+    // before React renders that state: wait for the rendered state too.
+    await waitFor(() => {
+      expect(providerInstances).toHaveLength(2);
+      expect(result.current.session.stopped).toBeNull();
+    });
     expect(current().config.token).toBe('jwt.2');
-    expect(result.current.session.stopped).toBeNull();
     act(() => {
       current().config.onAuthenticated?.({ scope: 'read-write' });
     });
@@ -278,8 +282,10 @@ describe('D-8: 別sessionのrename直後のローカル入力、force-reload/440
       expect(result.current.session.stopped).toBe('epoch-changed');
       expect(current().disconnect).toHaveBeenCalled();
       expect(result.current.recovery.pending).toMatchObject({ text, retention: 'until-resolved' });
-      await waitFor(() => expect(providerInstances).toHaveLength(2));
-      expect(result.current.session.stopped).toBeNull();
+      await waitFor(() => {
+        expect(providerInstances).toHaveLength(2);
+        expect(result.current.session.stopped).toBeNull();
+      });
       unmount();
     }
   });
@@ -348,8 +354,13 @@ describe('D-8: 別sessionのrename直後のローカル入力、force-reload/440
       act(() => {
         current().config.onAuthenticationFailed?.();
       });
-      await waitFor(() => expect(providerInstances).toHaveLength(index + 2), { timeout: 5000 });
-      expect(result.current.recovery.pendingCopies.map((copy) => copy.text)).toEqual([text]);
+      await waitFor(
+        () => {
+          expect(providerInstances).toHaveLength(index + 2);
+          expect(result.current.recovery.pendingCopies.map((copy) => copy.text)).toEqual([text]);
+        },
+        { timeout: 5000 },
+      );
       // The new session syncs to the same text (the server had it): the copy is compared and dropped.
       act(() => {
         const server = new Y.Doc();

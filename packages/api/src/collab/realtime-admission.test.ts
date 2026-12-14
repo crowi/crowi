@@ -91,15 +91,21 @@ describe('admission, journal and checkpoints with a real engine (D-3, D-6, D-7)'
       'persistence.commitPointer',
       'persistence.pruneJournal',
       'persistence.readPage',
+      'engine.invalidateDrain',
     ]) {
       await on.call('fault', { point, hold: false, fail: 0, delayMs: 0, reset: true });
     }
     await on.call('decide', { clear: true, userId: user._id.toHexString() });
   };
 
+  // The invalidation drain window never closes by the clock here: it ends when a test releases the held drain. A test
+  // that restarts the engine spawns it with these options too, or every later test would run on the 100 ms default
+  // grace, and a reconnect that lands after it would no longer be inside the drain.
+  const harnessOptions = { retryMs: 200, graceMs: 600_000, drainDelayMs: 0 };
+
   beforeAll(async () => {
     user = await makeUser(crowi);
-    harness = await spawnRealtimeHarness({ label: 'admission', retryMs: 200 });
+    harness = await spawnRealtimeHarness({ label: 'admission', ...harnessOptions });
   }, 90000);
 
   afterAll(async () => {
@@ -309,7 +315,7 @@ describe('admission, journal and checkpoints with a real engine (D-3, D-6, D-7)'
       await harness.call('fault', { point: 'persistence.beginCheckpoint', fail: 1000 });
       await journal().deleteMany({ pageId: new Types.ObjectId(pageId) });
       await harness.stop();
-      harness = await spawnRealtimeHarness({ label: 'admission-restarted', retryMs: 200 });
+      harness = await spawnRealtimeHarness({ label: 'admission-restarted', ...harnessOptions });
       const reader = await connect(harness, pageId, { readonly: true });
       await reader.synced();
       expect(reader.text.toString()).toContain('AB');
@@ -351,6 +357,95 @@ describe('admission, journal and checkpoints with a real engine (D-3, D-6, D-7)'
       expect(await revisions().countDocuments({ page: new Types.ObjectId(pageId) })).toBe(revisionCount);
       expect(decodeCheckpoint(await page(pageId))).toBe('to be cleared!');
     });
+  });
+
+  describe('an external write to an open Page', () => {
+    const save = (client: TestClient) => client.provider.sendStateless(JSON.stringify({ kind: 'crowi:save' }));
+    const saveResult = async (client: TestClient, from: number) => {
+      await until(() => client.stateless.slice(from).some((payload) => payload.includes('crowi:save')), 10000, 'save answer');
+      return JSON.parse(client.stateless.slice(from).find((payload) => payload.includes('crowi:save')) as string) as {
+        kind: string;
+        revisionId?: string;
+        code?: string;
+      };
+    };
+    const saveNow = async (client: TestClient) => {
+      const from = client.stateless.length;
+      save(client);
+      return saveResult(client, from);
+    };
+    /** What `Page.updatePage` writes: a new Revision as the pointer, the Yjs lineage dropped, the epoch advanced. */
+    const writeExternally = async (pageId: string, body: string, opts: { advanceEpoch: boolean }) => {
+      const row = await page(pageId);
+      const revisionId = newId();
+      await revisions().insertOne({
+        _id: revisionId,
+        page: new Types.ObjectId(pageId),
+        path: row?.path,
+        body,
+        format: 'markdown',
+        author: user._id,
+        createdAt: new Date(),
+      });
+      await pages().updateOne(
+        { _id: new Types.ObjectId(pageId) },
+        opts.advanceEpoch
+          ? { $set: { revision: revisionId, currentRevision: revisionId, yjsState: null, yjsCheckpointAt: null }, $inc: { collabLifecycleVersion: 1 } }
+          : { $set: { revision: revisionId, currentRevision: revisionId } },
+      );
+    };
+
+    it('a client that reconnects inside the invalidation drain saves normally once it ends; saves that race a write still CONFLICT', async () => {
+      const pageId = await seedPage('before');
+      const old = await connect(harness, pageId);
+      await old.synced();
+      old.text.insert(0, 'unsaved ');
+      await until(async () => (await serverText(harness, pageId)) === 'unsaved before', 5000, 'unsaved edit on the old document');
+      await writeExternally(pageId, 'external', { advanceEpoch: true });
+      await harness.call('fault', { point: 'engine.invalidateDrain', hold: true, reset: true });
+      await harness.call('invalidate', { pageIds: [pageId], reason: 'page-body-replaced' });
+      await until(() => old.stateless.some((payload) => payload.includes('crowi:force-reload')), 5000, 'force-reload');
+
+      // The force-reloaded client comes back while the drain is still open.
+      const fresh = await connect(harness, pageId);
+      await fresh.synced();
+      expect(fresh.text.toString()).toBe('external');
+      // Inside the drain neither document can save: the old one is stale, the new one waits for the drain to end.
+      expect(await saveNow(old)).toMatchObject({ kind: 'crowi:save-error', code: 'CONFLICT' });
+      expect(await saveNow(fresh)).toMatchObject({ kind: 'crowi:save-error', code: 'CONFLICT' });
+
+      await harness.call('fault', { point: 'engine.invalidateDrain', hold: false });
+      await until(
+        async () => (await harness.call<Array<{ connections: number }>>('documentInstances', { pageId }))[0]?.connections === 0,
+        10000,
+        'old connection closed by the drain',
+      );
+      // The old document's last-close checkpoint runs after the drain recorded the new base: its text still stays out.
+      await until(
+        async () => {
+          const [drained] = await harness.call<Array<{ unloadsSettled: number; destroyed: boolean }>>('documentInstances', { pageId });
+          return drained.unloadsSettled > 0 && drained.destroyed;
+        },
+        10000,
+        'old document unloaded',
+      );
+      await harness.call('flushStores');
+      expect(decodeCheckpoint(await page(pageId))).not.toContain('unsaved');
+
+      fresh.text.insert(0, 'after the drain ');
+      await until(async () => (await serverText(harness, pageId)) === 'after the drain external', 5000, 'edit applied');
+      const saved = await saveNow(fresh);
+      expect(saved.kind).toBe('crowi:save-ok');
+      expect(String((await page(pageId))?.currentRevision)).toBe(saved.revisionId);
+      expect((await revisions().findOne({ _id: new Types.ObjectId(saved.revisionId) }))?.body).toBe('after the drain external');
+      expect(decodeCheckpoint(await page(pageId))).not.toContain('unsaved');
+
+      // Another writer moves the pointer under the document: its next save is refused.
+      await writeExternally(pageId, 'raced', { advanceEpoch: false });
+      fresh.text.insert(0, '!');
+      await until(async () => (await serverText(harness, pageId))?.startsWith('!') === true, 5000, 'second edit applied');
+      expect(await saveNow(fresh)).toMatchObject({ kind: 'crowi:save-error', code: 'CONFLICT' });
+    }, 30000);
   });
 
   describe('two replicas over a real Redis', () => {

@@ -49,13 +49,14 @@ for d in packages/*/package.json apps/*/package.json; do
 done | sort
 ```
 
-As of 2026-08 that is 22 packages:
+As of 2026-12 that is 23 packages:
 
 ```
 @crowi/admin-cli
 @crowi/api
 @crowi/api-contract
 @crowi/cli
+@crowi/collab
 @crowi/plugin-api
 @crowi/plugin-aws
 @crowi/plugin-google
@@ -76,7 +77,7 @@ As of 2026-08 that is 22 packages:
 @crowi/runner
 ```
 
-**When you add a new published package, publish that one package by hand once.** npm only lets you configure a Trusted Publisher on a package that **already exists on the registry**, so a name that has never been published cannot be registered. The order is: run `npm publish` once locally → register the Trusted Publisher for it on npmjs.com → every release after that goes through CI's OIDC publish. Release before registering and that package's publish is the one step that fails to authenticate.
+**When you add a new published package, publish that one package by hand once.** npm only lets you configure a Trusted Publisher on a package that **already exists on the registry**, so a name that has never been published cannot be registered. The order is: run `pnpm pack` in the package directory and publish the tarball once locally with `npm publish <tarball> --access public` (a plain `npm publish` would ship the `workspace:^` dependencies unresolved) → register the Trusted Publisher for it on npmjs.com → every release after that goes through CI's OIDC publish. Release before registering and that package's publish is the one step that fails to authenticate.
 
 ### 2. GitHub: the bot App that opens the Version PR
 
@@ -103,22 +104,16 @@ reference).
 - **pnpm/action-setup@v6** (≥ 6.0.6, to avoid the OIDC regression in pnpm v11.0.x)
 - **Node 24** (its bundled npm CLI ≥ 11.5.1 is required for OIDC publishing)
 
-## Normal release (alpha.N) flow
+## Normal release flow
 
 1. **Accumulate changesets.** Each time a feature merges to main, add one
    `.changeset/*.md` per unit of user value (`pnpm changeset add`). Internal
    refactors / docs / chores do not need a changeset.
-2. **A Version PR is opened automatically.** On `push: main`, `changesets/action`
-   consumes the accumulated changesets and opens / updates a **Version PR** that
-   bumps the versions (in alpha pre mode it produces `-alpha.N`).
+2. **A Version PR is opened automatically.** On `push: main`, `changesets/action` consumes the accumulated changesets and opens / updates a **Version PR** that bumps the versions.
 3. **GO = merge the Version PR.** Reviewing the PR diff (versions + CHANGELOG) and
-   merging it is the GO decision for the release.
-4. **npm publish (automatic).** The merge runs `release.yml`, and
-   `pnpm changeset publish` publishes each package via **OIDC trusted publishing**
-   (no `NPM_TOKEN`, with provenance).
-5. **Distribution tag (automatic).** Only on a successful publish, CI creates and
-   pushes the independent distribution tag `v2.0.0-alpha.N` (= max existing
-   `v2.0.0-alpha.*` + 1) and uploads a `dist-version` artifact.
+   merging it is the GO decision for the release. Before merging, read the "Release manifest" in the job summary of `release.yml`: it lists the versions, npm dist-tags, git tags, GitHub Release flags and Docker tags this release is about to put out, and the run fails without releasing anything when any of them disagrees with the rules (see "The next minor's RC and stable release").
+4. **npm publish (automatic).** The merge runs `release.yml`, and `pnpm changeset publish` publishes each package via **OIDC trusted publishing** (no `NPM_TOKEN`, with provenance). Outside pre mode, two checks run first and stop the release before anything is published: pending changesets that bump a published package or a package bundled in the Docker image must also bump `@crowi/api` (`scripts/check-changeset-product-bump.mjs`), and the stable tag `v<@crowi/api version>` must not exist yet while packages are waiting to be published (`scripts/compute-dist-version.mjs --preflight`).
+5. **Distribution tag (automatic).** Only on a successful publish, CI creates and pushes the distribution tag and uploads a `dist-version` artifact. In pre mode the tag is `v2.0.0-rc.N` (= max existing `v2.0.0-rc.*` + 1); once stable it is `v<@crowi/api version>`, such as `v2.0.1`.
 6. **Aggregate GitHub Release (automatic).** `scripts/aggregate-release-notes.mjs`
    pulls the section that matches the just-published version out of every
    `@crowi/*` `CHANGELOG.md` that moved this release and groups them by category
@@ -131,33 +126,20 @@ reference).
 7. **Docker images (automatic).** On completion of the Release run, `docker.yml`
    fires via `workflow_run` and builds+pushes full / slim multi-arch
    (amd64 + arm64).
+8. **After a stable release (manual).** When releasing a version without a prerelease suffix, update the pinned versions in the docs (Docker image tags in compose examples, the `package.json` example in [Self-hosting](../operations/self-hosting), and the tag-format descriptions) and `apps/crowi-site/public/compose.yaml` to the stable version just released. During the RC the compose examples use the moving `rc` tag, and the install pages and the landing page say it is a release candidate, so replace those too at the first stable release. `scripts/site-compose.test.mjs` checks that `public/compose.yaml` and the Japanese and English compose examples all match.
 
 <Callout type="warn">
   Release pushes its tags with the bot App's token, so they **do** trigger other workflows' `on: push: tags`. `docker.yml` nonetheless fires on **`workflow_run` (Release completion)**, not on the distribution-tag push: it decides "was this a publishing run?" by whether the Release run uploaded a `dist-version` artifact, and a tag trigger added next to it would build every release twice. A run that only opened a Version PR (no publish) does not build images.
 </Callout>
 
-<Callout type="warn">
-  **While in alpha / rc, `@crowi/plugin-slack` needs its `latest` moved by hand after any release that publishes it.**
+<Callout type="info">
+  **While in pre mode, CI moves `latest`.**
 
-  In pre mode changesets picks the dist tag per package: a package whose every published
-  version is a prerelease carrying the pre tag (`alpha`) goes to `latest`; one with even a
-  single version outside that counts as having had a regular release and goes to the pre tag
-  instead. Twenty-one of the twenty-two are the former. `@crowi/plugin-slack` is not, because a
-  `0.1.0-dev` was published by hand before its alphas — so **its `latest` stays frozen at its
-  first published version**, and `npm i @crowi/plugin-slack` installs months-old code.
+  In pre mode changesets puts a package on `latest` only when every version it has published is a prerelease under the same pre tag; any other package goes only to the pre tag (`rc` and so on). Packages that moved from alpha to rc are the latter, and so is `@crowi/plugin-slack`, which has a hand-published `0.1.0-dev` from before its alphas; left alone, `npm i @crowi/<package>` would install an old version. The last step of the Release workflow therefore points `latest` at the new version of each package it just published that changesets did not put on `latest`. A new version can take several minutes to appear on npm after the publish, so the step waits up to 15 minutes, then moves `latest` and reads it back. It leaves alone a deprecated version and a package whose `latest` already points at a newer version. The move also goes through trusted publishing: for each package, npm obtains an OIDC token and exchanges it for an npm token. The permission to move dist-tags is separate from the permission to publish, so each package's trusted publisher on npm must have "Allow npm dist-tag" enabled.
 
-  After a release that publishes it:
+  The `npm-dist-tags` job in `docker.yml` reads the dist-tags back from npm. When they are not what the release expects, that job fails and lists the `npm dist-tag add` commands that fix them in its job summary; only then run those commands by hand. The job does not stop the image build.
 
-  ```bash
-  npm dist-tag add @crowi/plugin-slack@<the version just released> latest
-  ```
-
-  **Adding `--tag` to the publish command is not a workaround** — in pre mode
-  `changeset publish` rejects an explicit tag and exits 1, so nothing publishes at all and the
-  distribution tag, GitHub Release and Docker steps never run. The `0.1.0-dev` cannot be
-  unpublished either (`@crowi/api` lists it in its published devDependencies, which npm counts
-  as a dependent), and `npm deprecate` does not change the check. **Leaving pre mode resolves
-  it.**
+  Adding `--tag` to the publish command is not a workaround: in pre mode `changeset publish` rejects an explicit tag and exits 1, so nothing publishes at all.
 </Callout>
 
 ## Distribution version model
@@ -165,38 +147,27 @@ reference).
 The Docker image carries a **"Crowi distribution version" that is independent** of
 each npm package's version.
 
-- **It increments by +1 every release.** Even a plugin-only patch release cuts a
-  new distribution version and a new image, to avoid the immutable-tag violation
-  of "the same tag, different contents".
-- **It is numbered as max existing `v2.0.0-alpha.*` git tag + 1.** It advances
-  regardless of whether any npm package bumped.
+- **Every publishing release gets a new distribution version.** Even a plugin-only patch release cuts a new distribution version and a new image, to avoid the immutable-tag violation of "the same tag, different contents".
+- **In pre mode it is numbered as max existing `v2.0.0-<channel>.*` git tag + 1** (`v2.0.0-rc.0`, `v2.0.0-rc.1`, …). It advances regardless of whether any npm package bumped.
+- **Once stable it equals the product version**: the version of `@crowi/api` / `@crowi/web` / `@crowi/api-contract`, which the changesets `fixed` group keeps in step (`v2.0.0`, `v2.0.1`, …). Changesets does not carry a plugin (or `@crowi/cli`) bump over to `@crowi/api`, so a change to any published package or any package bundled in the image must bump `@crowi/api` too. The pre-commit and pre-push hooks, CI on pull requests and the release workflow reject pending changesets that do not, and the release workflow refuses to publish when the tag for the current product version already exists.
 - **Tag rules**:
-  - Immutable: `crowi/crowi:2.0.0-alpha.N` (full) / `:2.0.0-alpha.N-slim` (slim)
-  - Moving: `:alpha` / `:alpha-slim` (point to the latest of that channel)
-  - **Web image**: `crowi/crowi-web:2.0.0-alpha.N` (immutable) + the moving `:alpha`
-    tag. This is the Next.js renderer image — a **single image** with no full/slim
-    split — built multi-arch from `packages/web/Dockerfile` by `docker.yml`'s
-    `build-web` job, in parallel with the api images.
-  - **unstable**: `:unstable` / `:unstable-slim` / `crowi-web:unstable` (moving) and `:unstable-<short sha>` (immutable). Separately from releases, `docker-unstable.yml` builds them for linux/amd64 only from every main commit that passed CI. They never touch the versioned tags, `alpha` or `latest`.
-  - **Prereleases do not take `latest`.** `latest` / `latest-slim` point to v2 only
-    from stable onward (see channel switching below).
-- **Self-describing.** The image embeds the version of each bundled `@crowi/*`
-  package in the OCI label `org.crowi.bundle`, so "which `@crowi/api` is in this
-  alpha.N?" is answerable with `docker buildx imagetools inspect`.
+  - Immutable: `crowi/crowi:2.0.0` (full) / `:2.0.0-slim` (slim).
+  - Moving: `:latest` / `:latest-slim` (point to the latest stable release).
+  - **Web image**: `crowi/crowi-web:2.0.0` (immutable) + moving `:latest`. This is a **single image** for the Next.js renderer, with no full/slim split. The `build-web` job in `docker.yml` builds and pushes it multi-arch from `packages/web/Dockerfile`, in parallel with the api images.
+  - **unstable**: `:unstable` / `:unstable-slim` / `crowi-web:unstable` (moving) and `:unstable-<short sha>` (immutable). Separately from releases, `docker-unstable.yml` builds them for linux/amd64 only from every main commit that passed CI. They never touch the versioned tags or `latest`.
+  - Prereleases move their channel tags and leave `latest` unchanged. During the RC these are `crowi/crowi:2.0.0-rc.N` (immutable) and `:rc` / `:rc-slim` (moving). After 2.0.0, `:rc` points at the next minor's release candidate.
+  - A moving tag is only given to the newest version of its kind (`latest` when the version is the highest existing stable distribution tag, `:rc` when it is the highest RC). Rebuilding an older version never moves `latest` or `:rc` backwards. There is no minor tag such as `2.0`.
+- **Self-describing.** The OCI label `org.crowi.bundle` embeds the version of each bundled `@crowi/*` package. Use `docker buildx imagetools inspect` to see which `@crowi/api` version a release contains.
 
 ## Per-plugin patch release
 
 To fix just one plugin (for example a dependency security update):
 
-1. **Write a changeset for that plugin only** (pick the package in
-   `pnpm changeset add`).
+1. **Write a changeset for that plugin** (pick the package in `pnpm changeset add`). Once stable, also bump `@crowi/api` by `patch` in the same changeset; the `fixed` group bumps `@crowi/web` / `@crowi/api-contract` with it. In pre mode the plugin alone is enough.
 2. Internal dependencies are bumped in consumers via
    `updateInternalDependencies: patch` (e.g. an `@crowi/plugin-aws` update →
    `@crowi/plugin-storage-aws-s3` / `@crowi/plugin-mail-aws-ses` get a patch too).
-3. **The distribution version increments by +1, and the full / slim images are
-   rebuilt.** Because the full image bundles every plugin, a plugin-only fix only
-   reaches users if the image is rebuilt — the always-+1 distribution version
-   guarantees that.
+3. **A new distribution version is cut, and the full / slim images are rebuilt.** Because the full image bundles every plugin, a plugin-only fix only reaches users if the image is rebuilt. In pre mode the counter advances on its own; once stable the `@crowi/api` patch bump provides the new version.
 
 <Callout type="info">
   Operating policy: **accumulate** per-plugin changesets and ship them **together at
@@ -204,7 +175,7 @@ To fix just one plugin (for example a dependency security update):
   batch at the next Version PR merge.
 </Callout>
 
-## Channel switching (entering / exiting pre-mode, manual)
+## Prerelease operation (entering / exiting pre mode, manual)
 
 Only the alpha → rc → stable transitions are manual, each done in one commit.
 
@@ -227,6 +198,14 @@ pnpm changeset pre exit
 
 as a PR exits pre mode and produces stable versions.
 
+To release 2.0.0, do the following once, on main:
+
+1. Run `node scripts/release-rehearsal.mjs --line dev-2.1` (the rehearsal; it publishes nothing).
+2. On main, run `pnpm changeset pre exit` and, **in the same commit**, set `RC_LINE` in `.claude/scripts/release-line.sh` to `dev-2.1` and add `dev-2.1` to `on.push.branches` of `release.yml`.
+3. After the push, the release gate accepts leaving pre mode and the manifest checks the move from `2.0.0-rc.N` to `2.0.0` before the Version PR opens. In the job summary, check that the fixed trio is `2.0.0` and that every prerelease package becomes stable.
+4. Merging the Version PR (GO) publishes to npm `latest`, the distribution version `v2.0.0`, a GitHub Release marked Latest, and Docker `2.0.0` and `latest`.
+5. Once the Docker images are out, make one commit that replaces every `:rc` image reference on the site (`apps/crowi-site/public/compose.yaml`, and `install-docker`, `aws-lightsail` and `realtime-collab` in ja and en) with `latest`. Do not push it before the images exist: the site is published on every push to main, and it would send quick-start users to an old image before `latest` points at 2.0.0. The 2.0.0 release is not finished until `node scripts/check-site-image-tags.mjs` passes.
+
 <Callout type="warn">
   **`latest` points to v2 only at stable** (prereleases do not take `latest`).
   Flipping the bare npm `crowi` package and Docker `latest` / `latest-slim` to v2
@@ -234,17 +213,89 @@ as a PR exits pre mode and produces stable versions.
 </Callout>
 
 <Callout type="info">
-  **Distribution tag shape**: prereleases use `v2.0.0-alpha.N`; stable uses the
-  4-segment `v2.0.0.0` (the last segment is the dist counter). Once the channel has
-  no pre identifier, the distribution version takes the
-  `v<major.minor.patch>.<counter>` form — this is expected.
+  **Distribution tag shape**: prereleases use `v2.0.0-rc.N` (a counter per channel); stable uses the product version itself, `v2.0.0`, `v2.0.1`, … From then on every change that should reach the image carries an `@crowi/api` patch bump.
 </Callout>
+
+## The next minor's RC and stable release
+
+After 2.0.0, main becomes the 2.0.x line (only fixes, released as patch versions to `latest`), and the next minor's features are built on an RC line (`dev-2.1`, then `dev-2.2`) and released as `X.Y.0-rc.N`. Only the latest minor is supported: once 2.1.0 is out, no 2.0.x is released, and there is no maintenance branch for an old minor.
+
+### The RC line and `RC_LINE`
+
+There is always exactly one RC line, named by `RC_LINE` in main's `.claude/scripts/release-line.sh` (empty before 2.0.0). Release and CI always read main's latest value, never the copy on a line's branch. The push trigger of `release.yml` is exactly `main` and `RC_LINE`, and a commit that changes `RC_LINE` changes the trigger in the same commit (`scripts/check-release-line-state.mjs` reports a mismatch). A push to a line that is not the RC line (`dev-2.2`, `dev-2.3`) makes the release do nothing.
+
+### Activating an RC line (once per line)
+
+In the line's checkout:
+
+1. `git merge origin/main`. main's stable versions come in and `pre.json` goes away. On a conflict run `node scripts/release-line-merge.mjs` (only for the activation, take the deletion of `pre.json` by hand).
+2. Run `pnpm changeset pre enter rc` and commit.
+3. Check that `node scripts/check-release-line-state.mjs --branch dev-2.1 --rc-line-from origin/main` passes, then push.
+
+From then on, pushing changesets to the line opens a Version PR from `changeset-release/dev-2.1` into `dev-2.1`, and CI runs on it. Merging it (GO) publishes `2.1.0-rc.N` to npm under the dist-tag `rc`, creates the git tag `v2.1.0-rc.<n>`, a GitHub Release (a prerelease, not Latest), the Docker images `crowi/crowi:2.1.0-rc.<n>` and `-slim`, `crowi/crowi-web:2.1.0-rc.<n>`, and the moving tags `:rc` / `:rc-slim`. The npm `latest` and the Docker `latest` do not move. For the first Version PR to become `2.1.0-rc.0`, the line needs one changeset that bumps the fixed trio as `minor` (only a `patch` would plan `2.0.1-rc.0`, which the release rejects).
+
+Never write `major` for the fixed trio on the line: it would plan `3.0.0-rc.0`, and the guard stops it.
+
+### Taking main into the line
+
+Bring main's fixes into the line with `git merge origin/main` (never rebase). When release state conflicts (`pre.json`, consumed changesets, each package's `version`, `CHANGELOG.md`), `node scripts/release-line-merge.mjs` resolves them with fixed rules. What it cannot resolve is listed and never guessed. Commit only after `node scripts/check-release-line-state.mjs --branch dev-2.1 --rc-line-from origin/main` passes. The 2.0.x sections taken in from main appear in the next RC's release notes.
+
+### The release manifest
+
+Before it opens a Version PR and before it publishes, the release computes everything it is about to put out and checks it against the rules. In the job summary table, read the following:
+
+| Situation | What to check |
+| --- | --- |
+| A Version PR on the RC line | the fixed trio is `2.1.0-rc.<n>` (`rc.0` first), every published version is an `-rc.` version, and none is already on npm or tagged |
+| A publish on the RC line | versions, dist-tag `rc`, distribution version `v2.1.0-rc.<n>`, GitHub Release is a prerelease, no Docker `latest` |
+| main's 2.0.x | only patch bumps, dist-tag `latest`, distribution version `v<@crowi/api version>` higher than every existing stable one |
+| The commit that leaves pre mode on main | every prerelease package becomes the stable version of its own core, npm has no newer RC, and the line is merged |
+
+The dist-tag changesets decides is compared with a value the manifest computes independently; if they differ (changesets changed from what the check assumes), the run stops. A package published to npm for the first time on the line has no stable version, so its `latest` pointing at an RC cannot be avoided; the manifest names it, and the next minor's stable release moves `latest` to a stable version.
+
+### The rehearsal
+
+Run it before 2.0.0 and before every next minor's stable release:
+
+```bash
+node scripts/release-rehearsal.mjs --line dev-2.1
+```
+
+In a throwaway clone (no remote; npm is only read) it plays what would be released next from the current state and prints the manifest and the check result of each scene as a table: `stable` (2.0.0), `patch`, `rc` and `minor` (2.1.0) before 2.0.0, and `patch`, `rc` and `minor` after it.
+
+### The next minor's stable release (2.1.0 as the example)
+
+1. Check that the successor line (`dev-2.2`) is in `KNOWN_LINES` and that the rehearsal passes.
+2. If a Version PR is open on `dev-2.1`, merge it to release the last RC or close it. Merge main into `dev-2.1` one last time, push, and wait for CI.
+3. On main, check that `git merge-base --is-ancestor origin/main origin/dev-2.1` is true (if it is false, main moved: go back to step 2), then `git merge --no-ff origin/dev-2.1`.
+4. Then run `pnpm changeset pre exit`, set `RC_LINE` to `dev-2.2`, replace `dev-2.1` with `dev-2.2` in the trigger of `release.yml`, and push everything as one commit.
+5. The manifest checks the move from `2.1.0-rc.N` to `2.1.0` and the Version PR opens. Merging it (GO) publishes to `latest` (distribution version `v2.1.0`, a GitHub Release marked Latest, Docker `2.1.0` and `latest`).
+6. 2.0.x ends here. Activate the RC line on `dev-2.2`.
+
+### What to do when something goes wrong
+
+What left the machine depends on how far the release got. Every step that undoes something is outward-facing, so the maintainer decides before running it.
+
+| How far it got | What went out | How to recover |
+| --- | --- | --- |
+| The gate or the manifest failed | nothing | fix the state named by the failed rule id (`pre.json`, versions, changeset bumps) and push again |
+| The Version PR has the wrong versions | the Version PR only | do not merge it; fix the changeset and push to have it rebuilt, or close it |
+| The Version PR was merged but the manifest failed | the merge commit only (nothing on npm) | add a commit that fixes the state and push again; run `node scripts/release-manifest.mjs --kind main --branch main --rc-line <value> --rc-line-from origin/main` by hand to check |
+| npm publish stopped half-way | the npm versions, dist-tags, git tags and GitHub Releases of the packages that succeeded; the distribution tag, the aggregate Release and Docker are not out | re-run the workflow (it skips versions already out, publishes the rest and runs the later steps); check with `git ls-remote --tags origin` that the git tag `<name>@<version>` of each package that went out is on origin, and create it through the API when it is not |
+| A dist-tag is wrong (`latest` points at an RC) | the npm dist-tag | `npm dist-tag add <name>@<right version> latest` (and `rc`); someone with the permission does it when you lack it. The version itself stays |
+| npm all succeeded but the run failed creating a GitHub Release | the npm versions and dist-tags, the packages' git tags | re-running does nothing more (the publish plan is empty); continue by hand: create the distribution git tag, build the notes with `node scripts/aggregate-release-notes.mjs --dist-version <version>` and `gh release create` (`--prerelease --latest=false` for a prerelease), run `docker.yml` with `workflow_dispatch`, and create the missing package git tags and GitHub Releases |
+| A version that must not be out went out (a major RC, a stable from the line) | the npm version | a version number can never be reused: `npm deprecate <name>@<version> "<reason>"`, move the dist-tag back, and skip that number for the next version |
+| A git tag is wrong | the git tag | delete it with `git push origin :refs/tags/<tag>` if no outside user has seen it; otherwise leave it and state the error in the GitHub Release body |
+| A GitHub Release flag is wrong | the GitHub Release | `gh release edit <tag> --prerelease --latest=false` (or `--latest`) |
+| A moving Docker tag points at the wrong image | `latest`, `rc` | run `docker.yml` with `workflow_dispatch` for the newest distribution version of that kind (rebuilding a version that is not the newest does not move the moving tags). Pull main before rebuilding from your machine |
+
+### Known issues
+
+If the Docker images are not out after a Release (the `docker.yml` run was cancelled while it waited), that release is not finished: run `docker.yml` with `workflow_dispatch` (`version=v<distribution version>`). Rebuilding an old version does not move the moving tags away from the newest version. Run the Release workflow by hand (`workflow_dispatch`) on main or the RC line only: on a branch that still carries an older `release.yml`, it would run without the gate and the manifest and could publish.
 
 ## Docker rebuild policy
 
-- **Whatever package bumps, the distribution version increments by +1 and the full /
-  slim / web images are rebuilt + retagged.** The principle is "one Crowi release =
-  one monorepo snapshot = one image set".
+- **Every publishing release gets a new distribution version, and the full / slim / web images are rebuilt + retagged.** The principle is "one Crowi release = one monorepo snapshot = one image set".
 - For a **manual rebuild**, use `docker.yml`'s `workflow_dispatch` (pass the
   distribution tag name in the `version` input) to rebuild an existing distribution
   version. To apply a build-only Dockerfile/CI fix **without moving the release
@@ -258,19 +309,22 @@ The Japanese-analyzer Elasticsearch image for the search plugin
 release**. Run `docker-elasticsearch.yml` via **`workflow_dispatch`** (primary) or
 an `es-v*` tag push (auxiliary).
 
-- **inputs**: `es_version` / `sudachi_plugin_version` / `dict_version` / `variant`
-  (`both` / `kuromoji` / `sudachi`).
+- **inputs**: `es_version` (kuromoji) / `sudachi_es_version` / `sudachi_plugin_version` /
+  `dict_version` / `dict_sha256` / `variant` (`both` / `kuromoji` / `sudachi`).
 - **Variants and tags**:
   - `:<es>` (kuromoji, default; lightweight)
   - `:<es>-sudachi` (kuromoji + `analysis-sudachi` + SudachiDict core)
   - moving tags `:9` (kuromoji) / `:9-sudachi`
-- Built+pushed multi-arch (amd64 + arm64).
+- Each variant is smoke-tested on amd64 first (the container starts and its tokenizers analyze Japanese text), then built and pushed multi-arch (amd64 + arm64). A failed smoke test pushes nothing and moves no tag.
 
 <Callout type="warn">
   **Version pinning is required.** `analysis-sudachi` must match the ES **patch
   version exactly**. With `analysis-sudachi` v3.6.0 the supported ES 9.x patches are
-  `9.0.8` / `9.1.10` / `9.2.8` / `9.3.4` / **`9.4.1`**. SudachiDict defaults to
-  **core** (release date `20260428`).
+  `9.0.8` / `9.1.10` / `9.2.8` / `9.3.4` / **`9.4.1`**, so the sudachi variant can
+  trail the kuromoji one (`sudachi_es_version` is separate from `es_version`).
+  SudachiDict defaults to **core** (release date `20260428`); a newer dictionary is
+  not automatically readable by the plugin — v3.6.0 rejects `20261015` with
+  `invalid dictionary`, which the smoke test catches.
 </Callout>
 
 <Callout type="warn">
@@ -280,10 +334,9 @@ an `es-v*` tag push (auxiliary).
   are a local-build convenience; updating only one of them causes drift).
 </Callout>
 
-- **SudachiDict is fetched over HTTP** (the S3 website endpoint has no HTTPS). To
-  harden a redistributable image, pass a known-good sha256 of the default
-  dictionary version in the `DICT_SHA256` build-arg to verify the download integrity
-  (empty by default = no check).
+- **SudachiDict is fetched over HTTPS from its GitHub release** and checked against
+  `dict_sha256` (the digest shown on the release). The checksum is required: bump it
+  together with `dict_version`, or the build stops.
 - **License / trademark**: ES is offered under ELv2, which permits redistributing a
   self-host custom image (do not offer it as a managed service to third parties, do
   not circumvent the license key, do not remove Elastic's notices). The trademark is

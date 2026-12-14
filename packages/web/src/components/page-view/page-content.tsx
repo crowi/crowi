@@ -1,6 +1,6 @@
 'use client';
 
-import { type PageWithRevision, unwrapRenderedAst } from '@crowi/api-contract';
+import { type PageWithRevision, resolveRelativeHref, unwrapRenderedAst } from '@crowi/api-contract';
 import { isReservedChromeId, safeDecodeFragment } from '@crowi/api-contract/html-sanitizer';
 import { m } from '@paraglide/messages.js';
 import { AlertCircle, Check, Copy, Edit2, Link2, RefreshCw, X } from 'lucide-react';
@@ -19,6 +19,7 @@ import { authorFigureClassTokens, classNameTokens, LI_CLASSNAME, mergeListClassN
 import { type RenderMdastResult, renderMdastToReactResult } from '@/components/editor/render-mdast';
 import { Button } from '@/components/ui/button';
 import { findPageContentElementById, PageContentBoundary } from '@/components/page-view/page-content-boundary';
+import { EmbeddedArtifactProvider, useEmbeddedArtifactParagraph } from '@/components/page-view/embedded-artifact-frame';
 import { extractAttachmentId, InlineAttachmentLink, InlineAttachmentProvider } from '@/components/page-view/inline-attachment-link';
 import { MarkdownTableFullscreen } from '@/components/page-view/markdown-table-fullscreen';
 import { MentionLink } from '@/components/page-view/mention-link';
@@ -49,6 +50,13 @@ interface TargetHashContextValue {
   clear: () => void;
 }
 const TargetHashContext = createContext<TargetHashContextValue>({ hash: '', clear: () => {} });
+
+/**
+ * The page the body belongs to, which relative links resolve against, and
+ * whether the current URL carries a query (a history view): a same-page hash
+ * link would keep it, so it navigates instead.
+ */
+const PagePathContext = createContext<{ path: string; hasQuery: boolean }>({ path: '', hasQuery: false });
 
 interface TargetedSectionProps extends React.HTMLAttributes<HTMLElement> {
   // hast-util-to-jsx-runtime delivers data-* attributes via this prop
@@ -236,6 +244,21 @@ function makeHeading(Tag: HeadingTag) {
 }
 
 /**
+ * Where a relative Markdown / wikilink href leads from `page`: `hash` for a
+ * section of the page already on screen, `route` for a client-side navigation,
+ * null when the href is not a relative page link.
+ */
+function toRelativeTarget(href: string, page: { path: string; hasQuery: boolean }): { kind: 'hash' | 'route'; href: string } | null {
+  if (!page.path) return null;
+  const resolved = resolveRelativeHref(page.path, href);
+  if (!resolved) return null;
+  const restAt = href.search(/[?#]/);
+  const rest = restAt === -1 ? '' : href.slice(restAt);
+  if (resolved.path === page.path && !page.hasQuery && rest.startsWith('#')) return { kind: 'hash', href: rest };
+  return { kind: 'route', href: resolved.href };
+}
+
+/**
  * Resolve a link href to an internal app path, or `null` when it points
  * elsewhere. A bare `/path` is internal as-is; an absolute `http(s)` URL
  * is internal when its origin matches the running app's — covers links
@@ -258,6 +281,17 @@ function toInternalHref(href: string | undefined): string | null {
   }
 }
 
+function Paragraph({ children, className, ...props }: ChildrenProps) {
+  const embedded = useEmbeddedArtifactParagraph(children);
+  return (
+    embedded ?? (
+      <p className={mergeListClassName('my-4 leading-[1.7] text-foreground/90', className)} {...props}>
+        {children}
+      </p>
+    )
+  );
+}
+
 const components = {
   section: TargetedSection,
   h1: makeHeading('h1'),
@@ -271,13 +305,19 @@ const components = {
     children,
     className,
     style,
+    // Stamped by the sanitizer on links Markdown made, never on an author's raw `<a>`; not forwarded to the DOM.
+    'data-crowi-md-link': markdownLink,
     ...props
   }: {
     href?: string;
     children?: React.ReactNode;
     className?: string;
     style?: React.CSSProperties;
+    'data-crowi-md-link'?: string;
   }) => {
+    // Rendered as a React component by hast-util-to-jsx-runtime, like `code` below.
+    // eslint-disable-next-line react-hooks/rules-of-hooks
+    const page = useContext(PagePathContext);
     // Canonicalize a persisted legacy `/api/v2/attachments/...` href BEFORE
     // any detection/use below (spec §5.3) — every subsequent branch
     // (attachment link, internal router link, plain external `<a>`) reads
@@ -329,7 +369,13 @@ const components = {
     // re-check, no layout loading flash. Genuinely external links and
     // in-page `#` anchors (incl. broken wikilinks, whose href is `#`)
     // stay plain `<a>`.
-    const internalHref = toInternalHref(href);
+    let internalHref = toInternalHref(href);
+    let plainHref = href;
+    if (!internalHref && markdownLink !== undefined) {
+      const relative = toRelativeTarget(href, page);
+      if (relative?.kind === 'route') internalHref = relative.href;
+      else if (relative) plainHref = relative.href;
+    }
     if (internalHref) {
       return (
         <Link href={internalHref} className={composedClassName} style={style} {...props}>
@@ -339,7 +385,7 @@ const components = {
     }
     return (
       <a
-        href={href}
+        href={plainHref}
         className={composedClassName}
         style={style}
         target={isExternal ? '_blank' : undefined}
@@ -578,11 +624,7 @@ const components = {
     );
   },
   hr: ({ className, ...props }: { className?: unknown }) => <hr className={mergeListClassName('my-10 border-foreground/10', className)} {...props} />,
-  p: ({ children, className, ...props }: ChildrenProps) => (
-    <p className={mergeListClassName('my-4 leading-[1.7] text-foreground/90', className)} {...props}>
-      {children}
-    </p>
-  ),
+  p: Paragraph,
   strong: ({ children, className, ...props }: ChildrenProps) => (
     <strong className={mergeListClassName('font-semibold text-foreground', className)} {...props}>
       {children}
@@ -631,7 +673,10 @@ export function PageContent({ page, onEdit }: PageContentProps) {
   // change opens a new view, while a refetched body or a new current revision
   // of the same page does not.
   const pathname = usePathname();
-  const explicitRevisionId = useSearchParams()?.get('revision_id') ?? '';
+  const searchParams = useSearchParams();
+  const explicitRevisionId = searchParams?.get('revision_id') ?? '';
+  const hasQuery = (searchParams?.toString() ?? '') !== '';
+  const pagePathContextValue = useMemo(() => ({ path: page.path, hasQuery }), [page.path, hasQuery]);
   const { snapshot: sanitization, status: sanitizationStatus } = useHtmlSanitizationPolicy(JSON.stringify([pathname, page._id, explicitRevisionId]));
 
   // URL hash is the single source of truth; `useSyncExternalStore`
@@ -791,8 +836,9 @@ export function PageContent({ page, onEdit }: PageContentProps) {
 
   return (
     <TargetHashContext.Provider value={targetHashContextValue}>
-      <InlineAttachmentProvider>
-        {/* `key={revisionId}` forces a full remount of this subtree on a new
+      <PagePathContext.Provider value={pagePathContextValue}>
+        <InlineAttachmentProvider>
+          {/* `key={revisionId}` forces a full remount of this subtree on a new
             revision. `hast-util-to-jsx-runtime` assigns each `<table>` a
             POSITIONAL key (`table-0`, `table-1`, …), so without this key a
             re-render that reorders/inserts tables could fiber-swap a table
@@ -802,10 +848,13 @@ export function PageContent({ page, onEdit }: PageContentProps) {
             never letting React attempt positional reconciliation across a
             revision boundary: every open table Dialog (and any other local
             UI state under here) is discarded instead. */}
-        <PageContentBoundary kind="document" className="crowi-prose min-w-0" key={revisionId} ref={boundaryRef} sanitizationStatus={sanitizationStatus}>
-          {renderedNode}
-        </PageContentBoundary>
-      </InlineAttachmentProvider>
+          <PageContentBoundary kind="document" className="crowi-prose min-w-0" key={revisionId} ref={boundaryRef} sanitizationStatus={sanitizationStatus}>
+            <EmbeddedArtifactProvider pageId={page._id} pagePath={page.path}>
+              {renderedNode}
+            </EmbeddedArtifactProvider>
+          </PageContentBoundary>
+        </InlineAttachmentProvider>
+      </PagePathContext.Provider>
     </TargetHashContext.Provider>
   );
 }

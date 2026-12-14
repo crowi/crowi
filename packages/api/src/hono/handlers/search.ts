@@ -194,7 +194,8 @@ export const registerSearchRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(a
       // the driver's hits unconditionally. The viewer admits every status a
       // reader can reach; the status filter below narrows that to what a
       // search result may show.
-      const viewer = await readViewer(crowi, user._id, 'read', { lifecycle: 'any' });
+      // Built on the search viewer's snapshot when that is a model one, so the request resolves the actor once.
+      const viewer = await readViewer(crowi, user._id, 'read', { lifecycle: 'any' }, searchViewer.viewer);
       // The re-check runs under the authority the driver filtered with; a process authority never moves mid-request.
       if (viewer.authority !== authority) return c.json(INTERNAL_ERROR_BODY, 500);
       const [pages, bookmarkCounts] = await Promise.all([

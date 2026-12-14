@@ -246,6 +246,16 @@ describe('Routes /api attachments (Hono)', () => {
       expect(target?.inUse).toBe(true);
     });
 
+    it('counts an embedded artifact line as a reference (the usage view lists it as in use)', async () => {
+      const page = await createPageViaApi(accessToken, `${PATH_PREFIX}inuse-embedded-artifact`, '# placeholder');
+      const id = await uploadTo(page._id);
+      await setBody(page._id, `# doc\n\n[widget](/api/attachments/${id}#crowi-artifact)\n`);
+
+      const usage = await request(app).get(`/api/pages/${page._id}/attachments/usage`).set(authHeaders(accessToken));
+      expect(usage.status).toBe(200);
+      expect(usage.body.latest.map((a: { _id: string; inUse: boolean }) => [a._id, a.inUse])).toEqual([[id, true]]);
+    });
+
     it('reports inUse=false on the addAttachment (upload) response — a fresh upload is not yet referenced', async () => {
       const page = await createPageViaApi(accessToken, `${PATH_PREFIX}inuse-upload-resp`, '# x');
       const res = await request(app)
@@ -1603,6 +1613,23 @@ describe('Routes /api attachments (Hono)', () => {
       expect(res.headers['content-type']).toBe('application/octet-stream');
       expect(res.headers['content-disposition']).toMatch(/^attachment;/);
       expect(res.headers['x-content-type-options']).toBe('nosniff');
+    });
+
+    it('keeps delivering an ingested artifact attachment as a download from this origin', async () => {
+      jest.spyOn(crowi, 'getArtifactDeliveryEnv').mockReturnValue({ artifactOrigin: 'https://artifacts.test', crowiOrigin: 'http://localhost:13001' });
+      const page = await createPageViaApi(accessToken, `${PATH_PREFIX}xss-artifact-${Date.now()}`, '# x');
+      const upload = await request(app)
+        .post(`/api/pages/${page._id}/attachments`)
+        .set(authHeaders(accessToken))
+        .field('artifact', 'true')
+        .attach('file', Buffer.from('<p>widget</p>'), { filename: 'widget.html', contentType: 'text/html' });
+      expect(upload.status).toBe(200);
+
+      const res = await request(app).get(`/api/attachments/${upload.body.attachment._id}`).set(authHeaders(accessToken)).buffer(true).parse(bufferParser);
+
+      expect(res.status).toBe(200);
+      expect(res.headers['content-type']).toBe('application/octet-stream');
+      expect(res.headers['content-disposition']).toMatch(/^attachment;/);
     });
 
     it('does not 500 on a corrupt non-string fileFormat (falls through to the safe branch)', async () => {

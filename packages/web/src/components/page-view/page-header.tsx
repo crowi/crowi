@@ -27,7 +27,7 @@ import { LikeButton } from './like-button';
 import { LinkSharePopover } from './link-share-popover';
 import { LivePresenceRow } from './live-presence-row';
 import { MetaChipRow } from './meta-chip-row';
-import { MobilePresenceCard } from './mobile-presence-card';
+import { PresenceBanner } from './presence-banner';
 import { PageActionsMenu } from './page-actions-menu';
 import { PageTocMenu } from './page-toc-menu';
 import { focusMainContent, isFocusTarget } from '@/lib/use-route-focus';
@@ -131,7 +131,8 @@ export function PageHeader({
   const { preference } = useReadingWidth();
 
   // feature-mobile-presence-card — the header's mobile and desktop
-  // presence surfaces are DIFFERENT DOM (not one tree styled two ways),
+  // presence surfaces are mounted at DIFFERENT places (the pre-title row vs.
+  // after the statistics chips), not one tree styled two ways,
   // and RFC-0005 round 3 requires the pre-title row to be absent — not
   // merely `display: none` — below 768px. So the split is a real
   // conditional render keyed off a live `md`-breakpoint subscription.
@@ -172,8 +173,8 @@ export function PageHeader({
   // when the header compacts, the (still-mounted, now `inert`) expanded
   // subtree's portaled overlays (LinkSharePopover, PageActionsMenu's
   // dotmenu AND its rename/portalize/delete/share Dialogs, MetaChipRow's
-  // likers/seen-by Dialogs, LivePresenceRow's desktop popover, expanded
-  // PageTocMenu, the mobile card's own viewer Sheet) all force-close, and
+  // likers/seen-by Dialogs, the presence banner's viewer Sheet, expanded
+  // PageTocMenu) all force-close, and
   // — if focus was inside
   // that subtree — it moves to the compact bar's scroll-to-top button
   // (the one control guaranteed to exist whenever `compact` is true)
@@ -228,7 +229,7 @@ export function PageHeader({
   // `presence` is supplied by the PageView (single hoisted `usePresence`
   // call → one shared `/presence` WebSocket for the expanded + compact
   // rows). Hosts that don't show presence (deleted page / user cover)
-  // omit it; the `LivePresenceRow` / `MobilePresenceCard` gates below
+  // omit it; the `LivePresenceRow` / `PresenceBanner` gates below
   // narrow it before use.
 
   const isLiked = page.isLiked;
@@ -301,7 +302,7 @@ export function PageHeader({
 
   // Collapsed TOC button shown only below the right-rail breakpoint
   // (< 1280px). `compact` shrinks the trigger to fit the sticky bar's
-  // 60px presence row. `PageTocMenu` itself no-ops for a sub-2-entry
+  // presence row. `PageTocMenu` itself no-ops for a sub-2-entry
   // TOC, but we gate here too so the wrapper span isn't emitted for
   // heading-light pages. `forceCloseMenu` force-closes an EXPANDED-subtree
   // instance when the header compacts (see the forceClose contract note
@@ -309,7 +310,7 @@ export function PageHeader({
   // every time it appears and so never carries stale open state.
   const renderTocMenu = (compactSize: boolean, forceCloseMenu = false) =>
     toc.length >= 2 && (
-      <span data-reading-toc-control="" className={cn(!fullApplied && 'min-[1280px]:hidden')}>
+      <span data-reading-toc-control="" className={cn('inline-flex', !fullApplied && 'min-[1280px]:hidden')}>
         <PageTocMenu
           // A width change recreates just this popover, closed.
           key={readingWidthEnabled ? preference : undefined}
@@ -342,12 +343,11 @@ export function PageHeader({
       <div className="flex flex-col gap-2 md:flex-row md:items-center md:justify-between md:gap-4 min-h-9">
         <Breadcrumb path={page.path} />
 
-        {/* Action group. Mobile renders `chip → like → edit → dotmenu`
-            here (the title row is intentionally bare); md+ goes back to
-            the icon-button toolbar (chip + edit live next to the title
-            on md+, watch / bookmark / link surface as own buttons). */}
+        {/* Action group. Mobile renders `like → edit → dotmenu` here (the
+            title row is intentionally bare); md+ goes back to the
+            icon-button toolbar (edit lives next to the title on md+,
+            watch / bookmark / link surface as own buttons). */}
         <div className="flex items-center gap-2 md:gap-1 shrink-0 self-end md:self-auto">
-          {!isWide && expandedGrant}
           {!isDraft && isAuthenticated && <LikeButton pageId={page._id} isLiked={isLiked} />}
           {!isDraft && isAuthenticated && (
             <span className="hidden md:inline-flex">
@@ -385,35 +385,38 @@ export function PageHeader({
         </div>
       </div>
 
-      {/* feature-mobile-presence-card — the pre-title presence/TOC row is
-          now DESKTOP-ONLY, and gated in JS (`isWide`) rather than by
-          `display`. RFC-0005 round 3 requires it to not be RENDERED below
-          768px: the pre-fix code kept the row mounted on every viewport
-          whenever `showPresence && isAuthenticated` and hid only its
-          `LivePresenceRow` grandchild, so mobile still paid the row's
-          reserved height + `space-y-5` rhythm margin with nobody else
-          present. `hidden md:flex` would fix the pixels, but the row (and
-          a `LivePresenceRow` that mobile never shows) would still mount,
-          run effects and hold state — so the gate is a real conditional
-          render, with the responsive classes kept as belt-and-braces for
-          the single pre-hydration commit where `isWide` is still the SSR
-          default. Mobile's live presence lives in `MobilePresenceCard`
-          after `MetaChipRow` below; this row keeps ONLY the unchanged
-          desktop avatar-strip + TOC pairing. */}
+      {/* The pre-title presence/TOC row with presence is DESKTOP-ONLY, and
+          gated in JS (`isWide`) rather than by `display`. RFC-0005 round 3
+          requires it to not be RENDERED below 768px: a row kept mounted and
+          merely hidden would still run effects, hold state and, without
+          anyone else present, take its `space-y-5` rhythm margin. The
+          responsive classes stay as belt-and-braces for the single
+          pre-hydration commit where `isWide` is still the SSR default. Mobile's
+          live presence is the `PresenceBanner` after `MetaChipRow` below; here
+          the desktop `PresenceBanner` (slim) shares the row with the TOC. Its
+          root reserves 24px, no taller than the row's other items, so viewers
+          joining or leaving never change the row's height.
+
+          The visibility chip sits right before the TOC button on this row
+          (not beside the title, where it squeezed long titles), so the row
+          is drawn for the chip alone too: a page with fewer than two
+          headings, or a 1280px+ layout where the rail owns the TOC. */}
       {isWide
-        ? ((showPresence && isAuthenticated) || tocMenuExpanded) && (
+        ? ((showPresence && isAuthenticated) || expandedGrant || tocMenuExpanded) && (
             <div className="hidden md:flex items-center gap-2" data-testid="presence-toc-row-desktop">
               <div className="min-w-0 flex-1">
-                {showPresence && isAuthenticated && presence && <LivePresenceRow presence={presence} forceClose={compact} />}
+                {showPresence && isAuthenticated && presence && <PresenceBanner presence={presence} density="slim" forceClose={compact} />}
               </div>
+              {expandedGrant}
               {tocMenuExpanded}
             </div>
           )
-        : /* Narrow viewports: no presence here at all. When the TOC menu
-             is needed at this width it gets a row of its own, in the same
-             "before the title" position. */
-          tocMenuExpanded && (
-            <div className="flex items-center justify-end md:hidden" data-testid="presence-toc-row-mobile">
+        : /* Narrow viewports: no presence here at all. The chip and the TOC
+             menu get a row of their own, in the same "before the title"
+             position. */
+          (expandedGrant || tocMenuExpanded) && (
+            <div className="flex items-center justify-end gap-2 md:hidden" data-testid="presence-toc-row-mobile">
+              {expandedGrant}
               {tocMenuExpanded}
             </div>
           )}
@@ -425,26 +428,15 @@ export function PageHeader({
               <KindTag icon={LayoutFreeform} label={m['page.artifact.kind_label']()} />
             </div>
           )}
-          {/* Mobile stacks the chip + edit button onto their own row below
-              the title and right-aligns them so the title gets the full
-              width to wrap into; from `md` up everything sits on one row. */}
           <div className="flex flex-col gap-2 md:flex-row md:items-center md:gap-3">
             <h1 className="text-3xl md:text-[2.5rem] font-bold tracking-tight leading-[1.15] text-foreground md:flex-1 md:min-w-0">{pageTitle}</h1>
-            {/* md+ only — mobile keeps the title row bare (chip + edit
-                live next to the breadcrumb on mobile). */}
-            <div className="hidden md:flex shrink-0 items-center justify-end gap-3 empty:hidden">
-              {isWide && expandedGrant}
-              {editButton}
-            </div>
+            {/* md+ only — mobile keeps the title row bare (edit lives next
+                to the breadcrumb on mobile). */}
+            <div className="hidden md:flex shrink-0 items-center justify-end gap-3 empty:hidden">{editButton}</div>
           </div>
         </div>
       ) : (
-        ((isWide && expandedGrant) || onEdit) && (
-          <div className="flex items-center justify-end gap-3">
-            {isWide && expandedGrant}
-            {editButton}
-          </div>
-        )
+        onEdit && <div className="flex items-center justify-end gap-3">{editButton}</div>
       )}
 
       {showMeta && <MetaChipRow page={page} forceClose={compact} />}
@@ -453,14 +445,13 @@ export function PageHeader({
           the mirror image of the `isWide` gate above: rendered only on
           narrow viewports, so its collapse animation / scroll
           compensation / sticky-threshold freeze never run on desktop
-          (where the desktop strip owns presence and the AC requires the
-          expanded header to be untouched). DOM order here is what the AC
+          (where the slim banner in the pre-title row owns presence). DOM order here is what the AC
           pins: title → author/updated → statistics chips → presence card
-          → divider (rendered by the card itself, part of its own animated
+          → divider (rendered by the banner itself, part of its own animated
           slot) → body content (owned by `PageView`, outside this
           component). */}
       {!isWide && showPresence && isAuthenticated && presence && (
-        <MobilePresenceCard presence={presence} forceClose={compact} onTransitionStateChange={setCardTransitioning} />
+        <PresenceBanner presence={presence} forceClose={compact} onTransitionStateChange={setCardTransitioning} />
       )}
     </div>
   );
@@ -505,8 +496,8 @@ export function PageHeader({
         accessibility tree (a sighted keyboard user could otherwise still
         Tab into an invisible expanded control without `inert`). It does
         NOT by itself close a still-open Portal-rendered overlay owned by
-        this subtree (LinkSharePopover / PageActionsMenu / LivePresenceRow
-        popover / expanded PageTocMenu / the mobile card's viewer Sheet all
+        this subtree (LinkSharePopover / PageActionsMenu / expanded
+        PageTocMenu / the presence banner's viewer Sheet all
         portal to `document.body`, outside this subtree) — that is what
         each owner's own `forceClose={compact}` prop above handles.
       */}
@@ -536,13 +527,13 @@ export function PageHeader({
           data-testid="page-header-compact"
           data-reading-compact-header=""
           className={cn(
-            'fixed inset-x-0 top-0 z-30 h-[60px] bg-background shadow-header dark:shadow-none dark:border-b dark:border-border',
+            'fixed inset-x-0 top-0 z-30 h-[68px] bg-background shadow-header dark:shadow-none dark:border-b dark:border-border',
             'transition-[opacity,transform] duration-150 ease-out motion-reduce:transition-none',
           )}
         >
           {/* Match the (auth) layout content width / gutters so the
               compact header lines up with the article column. The bar
-              is a fixed 60px tall; the title row and the (shrunken)
+              is a fixed 68px tall; the title row and the (shrunken)
               presence row are vertically centred inside it. */}
           <div
             // From 1280 the article is part of a centred `content + rail`
@@ -588,7 +579,6 @@ export function PageHeader({
                 </button>
               </div>
               <h1 className="text-base md:text-lg font-semibold tracking-tight text-foreground flex-1 min-w-0 truncate">{pageTitle}</h1>
-              {compactGrant}
               <div className="flex items-center gap-1 shrink-0">
                 {!isDraft && isAuthenticated && <LikeButton pageId={page._id} isLiked={isLiked} iconOnly />}
                 {editIconButton}
@@ -596,19 +586,20 @@ export function PageHeader({
                 {showActions && <PageActionsMenu page={page} compact isAuthenticated={isAuthenticated} />}
               </div>
             </div>
-            {((showPresence && isAuthenticated) || tocMenuCompact) && (
+            {((showPresence && isAuthenticated) || compactGrant || tocMenuCompact) && (
               <div className="flex items-center gap-2">
                 <div className="flex min-w-0 flex-1 items-center gap-2">
                   {/* One presence surface per viewport, same `isWide` gate
-                      as the expanded header: desktop keeps the unchanged
-                      compact avatar strip, mobile gets the short `Live · N`
+                      as the expanded header: desktop gets the compact
+                      avatar strip, mobile gets the short `Live · N`
                       / neutral trigger. Never both — the AC forbids
-                      double-showing presence in the 60px bar. */}
+                      double-showing presence in the compact bar. */}
                   {showPresence &&
                     isAuthenticated &&
                     presence &&
-                    (isWide ? <LivePresenceRow presence={presence} size="compact" /> : <MobilePresenceCard presence={presence} variant="compact" />)}
+                    (isWide ? <LivePresenceRow presence={presence} /> : <PresenceBanner presence={presence} variant="compact" />)}
                 </div>
+                {compactGrant}
                 {tocMenuCompact}
               </div>
             )}

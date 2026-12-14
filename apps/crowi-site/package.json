@@ -10,6 +10,7 @@
     "lint": "eslint",
     "check:links": "node ../../scripts/check-docs-links.mjs",
     "check:vocabulary": "node ../../scripts/check-docs-vocabulary.mjs",
+    "og:generate": "node scripts/generate-og-images.mjs",
     "type-check": "tsc --noEmit",
     "postinstall": "fumadocs-mdx",
     "preview": "next build && npx serve@latest out"
@@ -20,10 +21,11 @@
     "fumadocs-mdx": "^15.0.12",
     "fumadocs-ui": "^16.10.4",
     "lucide-react": "catalog:",
-    "next": "16.4.5",
+    "next": "16.5.1",
     "react": "19.2.3",
     "react-dom": "19.2.3",
-    "tailwind-merge": "^3.4.0"
+    "tailwind-merge": "^3.4.0",
+    "zod": "catalog:"
   },
   "devDependencies": {
     "@crowi/tsconfig": "workspace:*",

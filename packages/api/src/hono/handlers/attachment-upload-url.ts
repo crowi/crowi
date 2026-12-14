@@ -32,9 +32,14 @@ import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 import { createMiddleware } from 'hono/factory';
 
+import { embeddedArtifactMaxBytes } from 'src/artifact/constants';
+import { ingestEmbeddedArtifactFile } from 'src/artifact/embedded-ingest';
+import { artifactWriteRejectionBody } from 'src/artifact/write-rejection';
 import type Crowi from 'src/crowi';
+import { ARTIFACT_HTML_RULES_NOTE } from 'src/mcp/tools/artifact-note';
 import { createAttachmentUploadTokenUtil } from 'src/util/attachment-upload-token';
 import FileUploader from 'src/util/file-uploader';
+import { DEV_CLIENT_BASE_URL } from 'src/util/oauth-resource';
 import { createRateLimiter } from 'src/util/rate-limit';
 import { resolveRedisKeyspaceIfEnabled } from 'src/util/redis-keyspace';
 import { isValidObjectId } from 'src/util/ts-rest-helpers';
@@ -52,8 +57,17 @@ import {
   UPLOAD_RATE_LIMIT,
   UPLOAD_RATE_WINDOW_MS,
 } from './attachment';
-import { allocateUploadTmpPath, buildAttachmentMarkdown, loadAttachableGrantedPage, saveAttachmentFromTmp, streamBodyToTmp } from './attachment-save';
-import { DEV_CLIENT_BASE_URL } from 'src/util/oauth-resource';
+import {
+  ARTIFACT_MIME_INVALID_BODY,
+  allocateUploadTmpPath,
+  buildAttachmentMarkdown,
+  cleanupTmp,
+  type EmbeddedArtifactUploadGate,
+  loadAttachableGrantedPage,
+  resolveEmbeddedArtifactUploadGate,
+  saveAttachmentFromTmp,
+  streamBodyToTmp,
+} from './attachment-save';
 
 const debug = Debug('crowi:hono:handlers:attachment-upload-url');
 
@@ -88,8 +102,15 @@ export const resolveUploadPublicOrigin = (crowi: Crowi): string | null => {
 /**
  * The PUT procedure, as fixed English text. Only server-made values
  * (URL, limit, expiry) are embedded — never the caller's filename.
+ * `artifactMaxBytes` is given for an upload declared as an artifact.
  */
-export const buildUploadInstructions = (input: { uploadUrl: string; maxBytes: number; expiresAt: Date }): string =>
+export const buildUploadInstructions = (input: {
+  uploadUrl: string;
+  maxBytes: number;
+  expiresAt: Date;
+  artifact?: boolean;
+  artifactMaxBytes?: number;
+}): string =>
   [
     `HTTP PUT the file to upload_url: ${input.uploadUrl}`,
     `- Do not send an Authorization header. The URL itself is the credential: it is valid only for this page, this filename and this size, until ${input.expiresAt.toISOString()}. It is not single-use, so do not PUT again after a successful upload.`,
@@ -101,6 +122,15 @@ export const buildUploadInstructions = (input: { uploadUrl: string; maxBytes: nu
     '- The response JSON contains markdown. Put it into the page body with crowi_update_page (using the revision_id from crowi_get_page).',
     '- If the PUT times out, check the page attachment list before sending again; the upload may already have been saved.',
     '- If the PUT ends in a dropped or reset connection, treat the URL as rejected: start over with a new upload URL, and check that size_bytes equals the byte size of the body, that the body is the raw bytes, and that the URL has not expired.',
+    ...(input.artifact
+      ? [
+          '- This upload is an artifact: send an HTML fragment or a complete HTML document.',
+          `- The same rules as an artifact page apply (no external references, among others): ${ARTIFACT_HTML_RULES_NOTE}`,
+          `- Maximum artifact size: ${input.artifactMaxBytes} bytes.`,
+          '- A rule violation makes the PUT answer 422 ARTIFACT_WRITE_REJECTED with ruleId, reason and target; nothing is stored.',
+          '- Write the markdown from the response into the page body as its own paragraph with crowi_update_page. The link text becomes the title of the frame.',
+        ]
+      : []),
   ].join('\n');
 
 export const registerAttachmentUploadUrlRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
@@ -161,7 +191,7 @@ export const registerAttachmentUploadUrlRoutes = <E extends OpenAPIHono<CrowiHon
       .openapi(beginAttachmentUploadRoute, async (c) => {
         const user = c.get('user');
         const { pageId } = c.req.valid('param');
-        const { filename, mime_type, size_bytes } = c.req.valid('json');
+        const { filename, mime_type, size_bytes, artifact } = c.req.valid('json');
 
         const grant = await loadAttachableGrantedPage(crowi, Page, pageId, user);
         if ('error' in grant) {
@@ -178,6 +208,14 @@ export const registerAttachmentUploadUrlRoutes = <E extends OpenAPIHono<CrowiHon
           return c.json(errorBody('DISALLOWED_MIME', disallowedMimeMessage(mime)), 415);
         }
 
+        let artifactMaxBytes: number | undefined;
+        if (artifact) {
+          if (mime !== 'text/html') return c.json(ARTIFACT_MIME_INVALID_BODY, 400);
+          const gate = resolveEmbeddedArtifactUploadGate(crowi, size_bytes);
+          if (!gate.ok) return c.json(gate.body, 422);
+          artifactMaxBytes = embeddedArtifactMaxBytes(gate.snapshot.maxBytes);
+        }
+
         const origin = resolveUploadPublicOrigin(crowi);
         if (origin === null) {
           return c.json(errorBody('PUBLIC_ORIGIN_UNSET', 'CLIENT_URL is not configured, so no upload URL reachable by an external client can be issued.'), 503);
@@ -189,6 +227,7 @@ export const registerAttachmentUploadUrlRoutes = <E extends OpenAPIHono<CrowiHon
           filename,
           mime,
           size: size_bytes,
+          ...(artifact ? { artifact: true as const } : {}),
         });
         const uploadUrl = `${origin}/api/attachment-uploads/${token}`;
 
@@ -199,7 +238,7 @@ export const registerAttachmentUploadUrlRoutes = <E extends OpenAPIHono<CrowiHon
             headers: {},
             expires_at: expiresAt.toISOString(),
             max_bytes: uploadMaxBytes,
-            instructions: buildUploadInstructions({ uploadUrl, maxBytes: uploadMaxBytes, expiresAt }),
+            instructions: buildUploadInstructions({ uploadUrl, maxBytes: uploadMaxBytes, expiresAt, artifact, artifactMaxBytes }),
           },
           200,
         );
@@ -241,10 +280,23 @@ export const registerAttachmentUploadUrlRoutes = <E extends OpenAPIHono<CrowiHon
         if (declaredBytes !== claims.size) {
           return c.json(SIZE_MISMATCH_BODY, 400);
         }
+        // Decided again here: the policy or its size limit may have changed since the URL was issued.
+        let artifactGate: Extract<EmbeddedArtifactUploadGate, { ok: true }> | null = null;
+        if (claims.artifact) {
+          let gate: EmbeddedArtifactUploadGate;
+          try {
+            gate = resolveEmbeddedArtifactUploadGate(crowi, declaredBytes);
+          } catch (err) {
+            debug('artifact upload gate failed', err);
+            return c.json(UPLOAD_FAILED_BODY, 500);
+          }
+          if (!gate.ok) return c.json(gate.body, 422);
+          artifactGate = gate;
+        }
         if (declaredBytes > uploadMaxBytes) {
           return c.json(fileTooLargeBody(uploadMaxBytes), 413);
         }
-        const effectiveMax = Math.min(claims.size, uploadMaxBytes);
+        const effectiveMax = Math.min(claims.size, uploadMaxBytes, artifactGate ? embeddedArtifactMaxBytes(artifactGate.snapshot.maxBytes) : Infinity);
 
         // Read per request (not once at registration) so a test can point it
         // at an isolated directory.
@@ -261,6 +313,23 @@ export const registerAttachmentUploadUrlRoutes = <E extends OpenAPIHono<CrowiHon
           return c.json(SIZE_MISMATCH_BODY, 400);
         }
 
+        let storedBytes = streamed.bytes;
+        if (artifactGate) {
+          try {
+            const ingested = await ingestEmbeddedArtifactFile(tmpPath, artifactGate.snapshot);
+            if (!ingested.ok) {
+              cleanupTmp(tmpPath);
+              debug('artifact upload rejected', { reason: ingested.failure.reason, ruleId: ingested.failure.ruleId });
+              return c.json(artifactWriteRejectionBody(ingested.failure), 422);
+            }
+            storedBytes = ingested.bytes;
+          } catch (err) {
+            cleanupTmp(tmpPath);
+            debug('artifact upload could not be ingested', err);
+            return c.json(UPLOAD_FAILED_BODY, 500);
+          }
+        }
+
         let created: Awaited<ReturnType<typeof saveAttachmentFromTmp>>;
         try {
           created = await saveAttachmentFromTmp({
@@ -272,7 +341,8 @@ export const registerAttachmentUploadUrlRoutes = <E extends OpenAPIHono<CrowiHon
             tmpPath,
             mimetype: claims.mime,
             originalName: claims.filename,
-            size: streamed.bytes,
+            size: storedBytes,
+            embeddedArtifact: artifactGate !== null,
           });
         } catch (err) {
           debug('signed-URL upload could not be saved', err);
@@ -287,7 +357,7 @@ export const registerAttachmentUploadUrlRoutes = <E extends OpenAPIHono<CrowiHon
           {
             attachment: { id: r._id, originalName: r.originalName, fileFormat: r.fileFormat, fileSize: r.fileSize, url: r.url, createdAt: r.createdAt },
             url: r.url,
-            markdown: buildAttachmentMarkdown({ originalName: r.originalName, url: r.url, fileFormat: r.fileFormat }),
+            markdown: buildAttachmentMarkdown({ originalName: r.originalName, url: r.url, fileFormat: r.fileFormat, embeddedArtifact: artifactGate !== null }),
           },
           201,
         );

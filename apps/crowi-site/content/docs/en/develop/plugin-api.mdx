@@ -5,6 +5,8 @@ description: Reference for CrowiPlugin, PluginContext, the extension points and 
 
 The reference for the types `@crowi/plugin-api` exposes. For a tutorial, see [Developing plugins](./plugins-developing); for the list of plugins, [First-party plugins](../reference/plugins).
 
+The plugin API (the public types and extension points in `@crowi/plugin-api`) remains compatible throughout Crowi 2.x. Existing fields and functions keep their types and meaning, and additions are made in a backward-compatible way.
+
 ## `CrowiPlugin`
 
 Every plugin **default-exports** an object satisfying `CrowiPlugin`. The runtime dynamic-imports it by npm package name at boot.

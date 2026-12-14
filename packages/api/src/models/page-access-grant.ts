@@ -19,11 +19,12 @@ import {
   canonicalizeBindings,
   isLowercaseObjectIdHex,
   type LowercaseObjectIdHex,
+  objectIdHex,
   principalKeyOf,
   type ValidatedPageAccessBindings,
 } from './page-access-canonical';
 import type { PolicySnapshotHead } from './page-access-policy';
-import { readSnapshotManifest, type SnapshotManifestClaim } from './page-access-snapshot-manifest';
+import { readSnapshotManifest, readSnapshotManifests, type SnapshotManifestClaim, type SnapshotManifestView } from './page-access-snapshot-manifest';
 import { isPagePermissionLevel } from './page-permission-level';
 
 export { SnapshotIntegrityError };
@@ -88,6 +89,11 @@ async function readGrantRows(
 ): Promise<CanonicalPageAccessBinding[]> {
   const query = compilePageAccessGrant(crowi).find({ policyId, policyRevision }).sort({ principalType: 1, principalId: 1 }).read('primary');
   const rows = await (bounded ? applyReadBudget(query.limit(bounded.maxRows), bounded.budget) : query).lean<GrantFields[]>().exec();
+  return toVerifiedBindings(rows);
+}
+
+/** Stored rows of one snapshot, in canonical order, as bindings: a malformed row or a repeated principal breaks the snapshot. */
+function toVerifiedBindings(rows: readonly GrantFields[]): CanonicalPageAccessBinding[] {
   const bindings: CanonicalPageAccessBinding[] = [];
   for (const row of rows) {
     const binding = toStoredBinding(row);
@@ -168,12 +174,22 @@ async function readVerifiedRows(
   headPrincipals: readonly string[] | null,
   budget?: AuthorizationReadBudget,
 ): Promise<readonly CanonicalPageAccessBinding[]> {
-  const manifest = await readSnapshotManifest(crowi, { policyId: ref.policyId, policyRevision: ref.policyRevision }, budget);
+  const manifest = verifyManifest(await readSnapshotManifest(crowi, { policyId: ref.policyId, policyRevision: ref.policyRevision }, budget), headPrincipals);
+  // One row past the manifest's count is enough to prove a mismatch without reading an unbounded set.
+  const rows = await readGrantRows(crowi, ref.policyId, ref.policyRevision, budget ? { budget, maxRows: manifest.bindingCount + 1 } : undefined);
+  return verifyBindings(manifest, rows);
+}
+
+/** The manifest half of a snapshot's verification: it exists, it is complete and, against a head, it summarizes the head's principals. */
+function verifyManifest(manifest: SnapshotManifestView | null, headPrincipals: readonly string[] | null): SnapshotManifestView {
   if (!manifest) throw new SnapshotIntegrityError('manifest-missing');
   if (manifest.state !== 'complete') throw new SnapshotIntegrityError('manifest-incomplete');
   if (headPrincipals !== null && !sameStringList(manifest.principalSummary, headPrincipals)) throw new SnapshotIntegrityError('principal-mismatch');
-  // One row past the manifest's count is enough to prove a mismatch without reading an unbounded set.
-  const bindings = await readGrantRows(crowi, ref.policyId, ref.policyRevision, budget ? { budget, maxRows: manifest.bindingCount + 1 } : undefined);
+  return manifest;
+}
+
+/** The rows half: they match the manifest's count and canonical digest. */
+function verifyBindings(manifest: SnapshotManifestView, bindings: CanonicalPageAccessBinding[]): readonly CanonicalPageAccessBinding[] {
   if (bindings.length !== manifest.bindingCount) throw new SnapshotIntegrityError('count-mismatch');
   if (canonicalizeBindings(bindings).digest !== manifest.bindingDigest) throw new SnapshotIntegrityError('digest-mismatch');
   return Object.freeze(bindings.map((b) => Object.freeze(b)));
@@ -210,6 +226,61 @@ export async function readCurrentPolicyGrants(
     },
     budget,
   );
+}
+
+export type CurrentPolicyGrantsOutcome = { kind: 'ok'; bindings: readonly CanonicalPageAccessBinding[] } | { kind: 'invalid'; error: SnapshotIntegrityError };
+
+/** Exact snapshot pairs per `$or`: every arm is a prefix equality on the unique index. */
+const SNAPSHOT_REF_CHUNK = 512;
+
+const snapshotKey = (policyId: Types.ObjectId, policyRevision: string): string => `${objectIdHex(policyId)}:${policyRevision}`;
+
+/**
+ * `readCurrentPolicyGrants` for many captured heads in one manifest read and one grant read (per chunk of heads),
+ * with the same verification in the same order, so each head gets the bindings or the integrity error its own read
+ * would have produced. One head's failure never affects another's outcome; a driver failure fails the whole call.
+ * The outcomes are in the order of `heads`.
+ */
+export async function readCurrentPolicyGrantsForHeads(crowi: Crowi, heads: readonly PolicySnapshotHead[]): Promise<readonly CurrentPolicyGrantsOutcome[]> {
+  // One ref per snapshot: a snapshot repeated across two chunks would otherwise collect its rows twice.
+  const uniqueRefs = new Map<string, { policyId: Types.ObjectId; policyRevision: LowercaseObjectIdHex }>();
+  for (const head of heads)
+    if (head.headRevision != null) uniqueRefs.set(snapshotKey(head._id, head.headRevision), { policyId: head._id, policyRevision: head.headRevision });
+  const refs = [...uniqueRefs.values()];
+  if (refs.length === 0) return heads.map(() => ({ kind: 'invalid', error: new SnapshotIntegrityError('null-head') }));
+
+  const manifests = new Map<string, SnapshotManifestView>();
+  for (const view of await readSnapshotManifests(crowi, refs)) manifests.set(snapshotKey(view.policyId, view.policyRevision), view);
+  const rowsBySnapshot = await guarded(MODULE, async () => {
+    const grouped = new Map<string, GrantFields[]>();
+    for (let i = 0; i < refs.length; i += SNAPSHOT_REF_CHUNK) {
+      const rows = await compilePageAccessGrant(crowi)
+        .find({ $or: refs.slice(i, i + SNAPSHOT_REF_CHUNK).map((ref) => ({ policyId: ref.policyId, policyRevision: ref.policyRevision })) })
+        .sort({ policyId: 1, policyRevision: 1, principalType: 1, principalId: 1 })
+        .read('primary')
+        .lean<GrantFields[]>()
+        .exec();
+      for (const row of rows) {
+        const key = snapshotKey(row.policyId, row.policyRevision);
+        const group = grouped.get(key);
+        if (group) group.push(row);
+        else grouped.set(key, [row]);
+      }
+    }
+    return grouped;
+  });
+
+  return heads.map((head): CurrentPolicyGrantsOutcome => {
+    try {
+      if (head.headRevision == null) throw new SnapshotIntegrityError('null-head');
+      const key = snapshotKey(head._id, head.headRevision);
+      const manifest = verifyManifest(manifests.get(key) ?? null, head.headPrincipals);
+      return { kind: 'ok', bindings: verifyBindings(manifest, toVerifiedBindings(rowsBySnapshot.get(key) ?? [])) };
+    } catch (err) {
+      if (err instanceof SnapshotIntegrityError) return { kind: 'invalid', error: err };
+      throw err;
+    }
+  });
 }
 
 /**

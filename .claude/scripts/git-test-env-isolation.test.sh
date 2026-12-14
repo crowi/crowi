@@ -87,6 +87,11 @@ done
 # hook environment through `pnpm test:scripts`.
 NODE_SUITE=(
   "$HERE/../../scripts/ci-budget.test.mjs"
+  "$HERE/../../scripts/aggregate-release-notes.test.mjs"
+  "$HERE/../../scripts/release-line-info.test.mjs"
+  "$HERE/../../scripts/release-line-merge.test.mjs"
+  "$HERE/../../scripts/release-manifest.test.mjs"
+  "$HERE/../../scripts/release-rehearsal.test.mjs"
 )
 
 for t in "${NODE_SUITE[@]}"; do

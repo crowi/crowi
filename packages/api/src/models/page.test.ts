@@ -1653,6 +1653,7 @@ describe('Page', () => {
           'format',
           'historyOperationId',
           'historySequence',
+          'liveWriteBase',
           'message',
           'meta',
           'page',

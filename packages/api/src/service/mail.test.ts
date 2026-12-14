@@ -31,12 +31,18 @@ function makeCrowi(opts: { from?: string; appTitle?: string; mail: MailSender | 
 
 describe('renderTemplateString', () => {
   it('interpolates flat and nested keys, trims whitespace inside braces', () => {
-    const out = renderTemplateString('Hi {{ name }} <{{ user.email }}>', { name: 'Bob', user: { email: 'b@x.io' } });
+    const out = renderTemplateString('Hi {{ name }} <{{ user.email }}>', { name: 'Bob', user: { email: 'b@x.io' } }, 'text');
     expect(out).toBe('Hi Bob <b@x.io>');
   });
 
   it('renders unknown keys as empty string', () => {
-    expect(renderTemplateString('a={{ missing }}b', {})).toBe('a=b');
+    expect(renderTemplateString('a={{ missing }}b', {}, 'text')).toBe('a=b');
+  });
+
+  it("escapes values only in 'html' format", () => {
+    const vars = { name: `<b>"Tom" & 'Jerry'</b>` };
+    expect(renderTemplateString('{{ name }}', vars, 'html')).toBe('&lt;b&gt;&quot;Tom&quot; &amp; &#39;Jerry&#39;&lt;/b&gt;');
+    expect(renderTemplateString('{{ name }}', vars, 'text')).toBe(vars.name);
   });
 });
 
@@ -148,7 +154,7 @@ describe('MailService HTML (MJML) templates', () => {
     const msg = sender.sent[0];
     expect(msg.html).toBeDefined();
     expect(msg.html).toContain('https://wiki.example.com/invite/accept?token=abc');
-    expect(msg.html).toContain("You've been invited");
+    expect(msg.html).toContain('You&#39;ve been invited');
     expect(msg.html).toContain('MyWiki');
     // text part is non-empty and carries the URL
     expect(msg.text).toContain('https://wiki.example.com/invite/accept?token=abc');
@@ -169,7 +175,7 @@ describe('MailService HTML (MJML) templates', () => {
     const sender = fakeSender();
     const svc = new MailService(makeCrowi({ from: 'f@example.com', appTitle: 'W', mail: sender, rootDir: apiRoot }));
     await svc.send({ to: 'x@example.com', htmlTemplate: 'invite', lang: 'en-US', vars: { inviteUrl: 'https://w/i', appTitle: 'W', appUrl: 'https://w' } });
-    expect(sender.sent[0].html).toContain("You've been invited");
+    expect(sender.sent[0].html).toContain('You&#39;ve been invited');
   });
 
   it.each([
@@ -199,5 +205,42 @@ describe('MailService HTML (MJML) templates', () => {
     });
     expect(sender.sent[0].html).toContain('https://w/admin/users');
     expect(sender.sent[0].html).toContain('new@example.com');
+  });
+
+  it('escapes a self-registered name so it cannot inject markup into the admin approval mail', async () => {
+    const sender = fakeSender();
+    const svc = new MailService(makeCrowi({ from: 'f@example.com', appTitle: 'W', mail: sender, rootDir: apiRoot }));
+    const createdUserName = '<a href="https://evil.example">click</a></mj-text><mj-button href="https://evil.example/btn">Approve</mj-button><mj-text>';
+    await svc.send({
+      to: 'admin@example.com',
+      htmlTemplate: 'adminApprovalPending',
+      vars: { appTitle: 'W', appUrl: 'https://w', createdUserName, createdUserEmail: 'x"@example.com', adminUsersUrl: 'https://w/admin/users' },
+    });
+    const msg = sender.sent[0];
+    expect(msg.html).not.toContain('evil.example">');
+    expect(msg.html).not.toMatch(/<a [^>]*href="https:\/\/evil\.example/);
+    expect(msg.html).not.toContain('https://evil.example/btn"');
+    expect(msg.html).toContain('&lt;a href=&quot;https://evil.example&quot;&gt;click&lt;/a&gt;');
+    expect(msg.html).toContain('x&quot;@example.com');
+    // the plain-text part and the subject are not HTML, so they keep the name as typed
+    expect(msg.text).toContain(createdUserName);
+    expect(msg.subject).toBe('A new user is awaiting approval on W');
+  });
+
+  it('attribute-escapes URL variables without breaking the link, and leaves the text part and subject unescaped', async () => {
+    const sender = fakeSender();
+    const svc = new MailService(makeCrowi({ from: 'f@example.com', appTitle: 'R&D <Wiki>', mail: sender, rootDir: apiRoot }));
+    await svc.send({
+      to: 'x@example.com',
+      htmlTemplate: 'invite',
+      vars: { appTitle: 'R&D <Wiki>', appUrl: 'https://w', inviteUrl: 'https://w/invite/accept?token=a&b="c' },
+    });
+    const msg = sender.sent[0];
+    expect(msg.html).toContain('href="https://w/invite/accept?token=a&amp;b=&quot;c"');
+    expect(msg.html).not.toContain('b="c');
+    expect(msg.html).toContain('R&amp;D &lt;Wiki&gt;');
+    expect(msg.text).toContain('https://w/invite/accept?token=a&b="c');
+    expect(msg.text).toContain('R&D <Wiki>');
+    expect(msg.subject).toBe("You're invited to R&D <Wiki>");
   });
 });

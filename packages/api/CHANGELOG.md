@@ -1,5 +1,64 @@
 # @crowi/api
 
+## 2.0.0-rc.38
+
+### Patch Changes
+
+- c84a548: Fix mention notifications being silently lost when one save mentions several users. An index on the activity log rejected entries created in the same millisecond; it is now removed automatically the next time the api starts, with no operator action.
+- 17cedcf: Relative links now work: Markdown links such as `](sibling)` or `](..)` and explicit relative wikilinks (`[[./x]]`, `[[../x]]`) open the page they name from the current page's directory without a full reload, and appear in that page's backlinks. Pages written earlier get their backlinks the next time they are saved.
+- Updated dependencies [17cedcf]
+  - @crowi/api-contract@2.0.0-rc.38
+
+## 2.0.0-rc.37
+
+### Patch Changes
+
+- 482e6a3: Allow PATCH in the CORS preflight, so a web app served from a different origin than the api can update a profile or edit a user as an admin.
+- @crowi/api-contract@2.0.0-rc.37
+
+## 2.0.0-rc.36
+
+### Patch Changes
+
+- 667cd7c: Security: values inserted into notification emails, such as a newly registered user's name in the mail sent to administrators, are now escaped, so they always show as plain text and can no longer add links, images or buttons to the email.
+- 8be982b: Publish `@crowi/collab` to npm. `@crowi/api` depends on it, so installing `@crowi/api` from npm failed with `E404`. The official Docker images were not affected.
+- Updated dependencies [f73a4ab]
+- Updated dependencies [8be982b]
+  - @crowi/collab@0.1.0-rc.10
+  - @crowi/api-contract@2.0.0-rc.36
+
+## 2.0.0-rc.35
+
+### Patch Changes
+
+- 106909b: Page lists, the sidebar page tree, backlinks and search are fast again on wikis that use the page access model with many access policies: checking what a reader may see no longer reads each access policy one at a time, and a page list or a search checks the reader's access once per request instead of twice.
+- 6c7ef35: Page lists, the sidebar page tree, backlinks and search respond faster on wikis that use the page access model with many access policies: an access setting that has already been read and verified is reused instead of being read from the database on every request. Changes to a page's access still take effect on the next request.
+- @crowi/api-contract@2.0.0-rc.35
+
+## 2.0.0-rc.34
+
+### Patch Changes
+
+- cea7bcf: An administrator's password reset now mails the user a reset link, signs them out and disables their current password; no screen shows an administrator a password any more, including when unlinking an external account. Invitations are always mailed. Password resets and invitations now require mail to be configured. An administrator cannot reset their own password from the user list, and a reset is refused while `CLIENT_URL` is not set. Sending a reset link, unlinking an external account, changing a user's email address and cancelling a pending page creation are recorded in the administrator audit history.
+- 2105513: The server and the admin CLI now refuse to start on a database whose pages point to access policies while the authorization activation record is missing, and the permission backfill migration stops there without writing. The remedy shown when legacy data is loaded into a wiki installed with the new page permissions has been corrected.
+- 183da12: Hardened realtime collaboration connections: what a read-only connection can send to editors is now restricted, only people who actually edited are recorded as collaborators, and revoking a credential now closes the collaboration, presence and notification connections opened with it.
+- 850ce17: Listing comments for a page_id that names no page now answers 404 PAGE_NOT_FOUND, the same as a page the caller cannot read, instead of 400.
+- 168e24d: Creating a page or a draft where you have no permission to create, fetching an attachment of a page you cannot read, and deleting a comment on such a page no longer answer differently depending on whether the page or attachment exists. Page creation now stores the normalized path.
+- 1a1213b: Link-share URLs now carry an unguessable key, and only the people who manage the share can see it, replace it, and remove participants. URLs handed out before this release no longer admit new people, and turning link sharing off removes those who joined. On wikis using the new page permissions, rebuilding the search index is recommended.
+- 8425d17: Security: PlantUML SVG diagrams are now embedded as images, the same way Mermaid diagrams are. Links inside a diagram are no longer clickable, and its text can no longer be selected or found with in-page search. The SVG sanitizer no longer keeps comments. Existing pages show the new form the next time they are opened; `crowi-admin rebuild rendered-ast` also updates the stored copies.
+- 301a4ae: Security fix: the profile picture route no longer returns files other than profile pictures.
+- 43a121e: Moving a folder no longer places pages into an area with its own access policy inside the destination, or onto a user's home page path; the move dialog says to move such pages separately. Restore now accepts only pages that are in the trash, and rename only pages that are not.
+- ed12407: Token scopes now also apply to attachment delivery, bookmarks, user pages, recently viewed pages and your own Role list (which now requires `pages:read`), so a token limited to other scopes can receive `403 INSUFFICIENT_SCOPE` there; adding a bookmark returns the page as a list row. A token without `profile:read` no longer receives your email address from the signed-in user endpoint.
+- Updated dependencies [cea7bcf]
+- Updated dependencies [183da12]
+- Updated dependencies [84d626d]
+- Updated dependencies [1a1213b]
+- Updated dependencies [8425d17]
+- Updated dependencies [ed12407]
+  - @crowi/api-contract@2.0.0-rc.34
+  - @crowi/collab@0.1.0-rc.9
+  - @crowi/plugin-api@1.0.0-rc.13
+
 ## 2.0.0-alpha.33
 
 ### Major Changes

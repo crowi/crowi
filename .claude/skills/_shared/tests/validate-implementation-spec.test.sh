@@ -449,6 +449,33 @@ status="$(run_validator_structure_only "$NOT_ANCESTOR_REPO" "$NOT_ANCESTOR_REPO/
 assert_status 1 "$status" "--structure-only must still reject a grounded_at that is not an ancestor of HEAD"
 grep -qi 'not an ancestor' "$OUTPUT" || fail "not-ancestor failure must be explicit"
 
+# A resumed later phase must accept a `status: new` path that an earlier phase
+# of the same spec created after grounded_at, while a path that already existed
+# at grounded_at stays rejected as `new` both on kickoff and on resume.
+RESUME_REPO="$TMP_ROOT/resume-new-repo"
+cp -R "$REPO" "$RESUME_REPO"
+RESUME_NEW_SPEC="$RESUME_REPO/specs/resume-new.md"
+write_ready_spec "$RESUME_NEW_SPEC" "$BASE_SHA" "src/export/phase-one.ts" "phaseOne"
+sed -i.bak 's/^- status: existing$/- status: new/' "$RESUME_NEW_SPEC"
+status="$(run_validator "$RESUME_REPO" "$RESUME_NEW_SPEC" "$OUTPUT")"
+assert_status 0 "$status" "a new path that does not exist yet must pass on kickoff"
+printf 'export function phaseOne() { return 1 }\n' >"$RESUME_REPO/src/export/phase-one.ts"
+git -C "$RESUME_REPO" add src/export/phase-one.ts
+git -C "$RESUME_REPO" commit -qm "phase one creates its new file"
+status="$(run_validator "$RESUME_REPO" "$RESUME_NEW_SPEC" "$OUTPUT")"
+assert_status 1 "$status" "full validation must still reject a new path that already exists"
+grep -q 'marks an existing path as new' "$OUTPUT" || fail "kickoff must name the existing new path"
+status="$(run_validator_structure_only "$RESUME_REPO" "$RESUME_NEW_SPEC" "$OUTPUT")"
+assert_status 0 "$status" "--structure-only must accept a new path created after grounded_at by an earlier phase"
+
+PREEXISTING_NEW_SPEC="$RESUME_REPO/specs/preexisting-new.md"
+write_ready_spec "$PREEXISTING_NEW_SPEC" "$BASE_SHA" "src/export/export.ts"
+sed -i.bak 's/^- status: existing$/- status: new/' "$PREEXISTING_NEW_SPEC"
+status="$(run_validator_structure_only "$RESUME_REPO" "$PREEXISTING_NEW_SPEC" "$OUTPUT")"
+assert_status 1 "$status" "--structure-only must still reject a new path that existed at grounded_at"
+grep -q 'marks an existing path as new: src/export/export.ts' "$OUTPUT" ||
+  fail "resume must name the pre-existing new path"
+
 UNRELATED_REPO="$TMP_ROOT/unrelated-repo"
 cp -R "$REPO" "$UNRELATED_REPO"
 git -C "$UNRELATED_REPO" reset -q --hard "$BASE_SHA"

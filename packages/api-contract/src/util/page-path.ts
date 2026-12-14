@@ -61,6 +61,19 @@ export function pagePathToHref(path: string): string {
 }
 
 /**
+ * Real page path → href with every segment percent-encoded and spaces written
+ * as `+`: the inverse of `decodePagePathFromUrl`, so a name holding `%`, `?`
+ * or `#` round-trips. Throws `URIError` on a lone surrogate.
+ */
+export function pagePathToSafeHref(pagePath: string, fragment: string | null): string {
+  const encodedPath = pagePath
+    .split('/')
+    .map((segment) => encodeURIComponent(segment).replace(/%20/g, ' '))
+    .join('/');
+  return `${pagePathToHref(encodedPath)}${fragment === null ? '' : `#${encodeURIComponent(fragment)}`}`;
+}
+
+/**
  * URL pathname (or a `?path=` value) → real page path. Both `+` and `%20`
  * decode to a space, so — as in legacy Crowi — a literal `+` cannot appear
  * in a page path (it is always read as a space).

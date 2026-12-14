@@ -856,6 +856,7 @@ const pageChain = new OpenAPIHono()
   // Artifact URL minting — same `/pages/{id}/<suffix>` shape family (24-hex id,
   // no collision with literal paths like `/pages/list`).
   .openapi(artifactRoutes.mintArtifactUrlRoute, (c) => c.json(stubArtifactUrl, 200))
+  .openapi(artifactRoutes.mintEmbeddedArtifactUrlRoute, (c) => c.json(stubArtifactUrl, 200))
   // pageCollab + presence — `/pages/{id}/<suffix>` routes that share
   // the revision handler's `/pages/*` jwtAuth apply. RFC-0003 wsToken
   // and RFC-0005 presence token / likers list. The path uses a 24-hex

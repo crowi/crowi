@@ -340,7 +340,7 @@ describe('Routes /api/search (Hono)', () => {
           expect((await search(accessToken, { q: 'once' })).status).toBe(200);
         });
         expect(resolve).toHaveBeenCalledTimes(1);
-        expect(resolve.mock.calls[0].slice(2)).toEqual(['read', { lifecycle: 'any' }]);
+        expect(resolve.mock.calls[0].slice(2, 4)).toEqual(['read', { lifecycle: 'any' }]);
         resolve.mockRestore();
 
         await withMockDriver(buildMockDriver({ total: 7, hits: [] }), async () => {
@@ -576,7 +576,7 @@ describe('Routes /api/search (Hono)', () => {
         // Two separate resolutions: the hydration viewer comes from readViewer, never from the search adapter.
         expect(readViewerSpy).toHaveBeenCalledTimes(1);
         expect(searchViewerSpy).toHaveBeenCalledTimes(1);
-        expect(readViewerSpy.mock.calls[0].slice(2)).toEqual(['read', { lifecycle: 'any' }]);
+        expect(readViewerSpy.mock.calls[0].slice(2, 4)).toEqual(['read', { lifecycle: 'any' }]);
         const hydrationViewer = await readViewerSpy.mock.results[0].value;
         const { viewer: searchViewer } = await searchViewerSpy.mock.results[0].value;
         expect(hydrate.mock.calls[0][2]).toBe(hydrationViewer);

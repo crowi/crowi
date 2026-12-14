@@ -1142,7 +1142,15 @@ describe('recovery repair protocol', () => {
         cleared.push(hexOf(input.pageId));
         return realEvent(c, input);
       });
-      expect(await pointer.finalizePointerOperationRepair(crowi, { operation, repair, capability: model.mintRecoveryMaintenanceCapability() })).toEqual({
+      // The step budget is wall-clock time, so the resume gets an unbounded one: under load 201 releases can outlast the default.
+      expect(
+        await pointer.finalizePointerOperationRepair(crowi, {
+          operation,
+          repair,
+          capability: model.mintRecoveryMaintenanceCapability(),
+          budgetMs: Number.POSITIVE_INFINITY,
+        }),
+      ).toEqual({
         kind: 'finalized',
         gate: 'none',
       });

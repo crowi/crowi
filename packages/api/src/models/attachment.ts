@@ -33,6 +33,11 @@ export interface AttachmentDocument extends Document {
    * Never `required` — additive, backward-compatible with existing rows.
    */
   derivatives?: AttachmentDerivatives;
+  /**
+   * Set only by an upload that declared `artifact` and passed ingest. It is the sole evidence that the stored bytes
+   * may be delivered as an embedded artifact; absent on every other row.
+   */
+  artifact?: { ingestedAt: Date };
 
   // virtual
   fileUrl: string;
@@ -108,6 +113,7 @@ export default (crowi: Crowi) => {
       fileSize: { type: Number, default: 0 },
       createdAt: { type: Date, default: Date.now },
       derivatives: { type: attachmentDerivativesSchema, default: undefined },
+      artifact: { type: new Schema({ ingestedAt: { type: Date, required: true } }, { _id: false }), default: undefined },
     },
     {
       toJSON: {

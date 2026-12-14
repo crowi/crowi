@@ -6,18 +6,22 @@ import { type AppInfoQuery, makeAppInfo } from '@/lib/use-app-info.test-helpers'
 // Mock the hook + navigation + the login helper so the test is pure layout.
 // Paraglide messages are the real compiled output (aliased in
 // vitest.config.ts).
-const { useAppInfo, useAuthProviders, buildProviderStartUrl } = vi.hoisted(() => ({
+const { useAppInfo, useAuthProviders, buildProviderStartUrl, useAuth, loginWithPassword, router } = vi.hoisted(() => ({
   useAppInfo: vi.fn(),
   useAuthProviders: vi.fn(),
   buildProviderStartUrl: vi.fn(),
+  useAuth: vi.fn(),
+  loginWithPassword: vi.fn(),
+  router: { push: vi.fn(), replace: vi.fn(), back: vi.fn() },
 }));
+vi.mock('@/lib/use-auth', () => ({ useAuth }));
 vi.mock('@/lib/use-app-info', () => ({ useAppInfo }));
 vi.mock('@/lib/use-auth-providers', () => ({ useAuthProviders }));
 vi.mock('@/lib/auth-handoff', () => ({ buildProviderStartUrl }));
-vi.mock('@/lib/auth-login', () => ({ loginWithPassword: vi.fn() }));
+vi.mock('@/lib/auth-login', () => ({ loginWithPassword }));
 const searchParams = { current: new URLSearchParams() };
 vi.mock('next/navigation', () => ({
-  useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }),
+  useRouter: () => router,
   useSearchParams: () => searchParams.current,
 }));
 
@@ -27,12 +31,19 @@ const mockAppInfo = (state: AppInfoQuery) => {
   useAppInfo.mockReturnValue(state);
 };
 
+const signedOut = { user: null, isLoading: false, isAuthenticated: false };
+const signedIn = { user: { username: 'alice' }, isLoading: false, isAuthenticated: true };
+
 const registerLink = () => screen.queryByRole('link', { name: /新規登録/ });
 
 beforeEach(() => {
   searchParams.current = new URLSearchParams();
   useAuthProviders.mockReturnValue({ data: undefined });
   buildProviderStartUrl.mockReset();
+  useAuth.mockReturnValue(signedOut);
+  loginWithPassword.mockReset();
+  router.push.mockReset();
+  router.replace.mockReset();
 });
 
 afterEach(cleanup);
@@ -201,5 +212,74 @@ describe('LoginForm provider brand marks', () => {
     const button = screen.getByRole('button', { name: 'Okta でサインイン' });
     expect(button.querySelector('svg')).not.toBeInTheDocument();
     expect(button.querySelector('img')).not.toBeInTheDocument();
+  });
+});
+
+describe('LoginForm when a session already exists', () => {
+  const emailInput = () => document.querySelector('#email');
+
+  beforeEach(() => {
+    mockAppInfo({ data: makeAppInfo({ canSelfRegister: true }), isLoading: false, isError: false });
+  });
+
+  it('replaces the history entry with the continue path instead of showing the form', () => {
+    searchParams.current = new URLSearchParams({ continue: '/foo?a=1' });
+    useAuth.mockReturnValue(signedIn);
+    render(<LoginForm />);
+
+    expect(router.replace).toHaveBeenCalledWith('/foo?a=1');
+    expect(router.push).not.toHaveBeenCalled();
+    expect(emailInput()).not.toBeInTheDocument();
+  });
+
+  it('goes to the user page when there is no continue', () => {
+    useAuth.mockReturnValue(signedIn);
+    render(<LoginForm />);
+
+    expect(router.replace).toHaveBeenCalledWith('/user/alice');
+  });
+
+  it('shows the skeleton, not the form, while the session is being checked', () => {
+    useAuth.mockReturnValue({ user: null, isLoading: true, isAuthenticated: true });
+    const { container } = render(<LoginForm />);
+
+    expect(emailInput()).not.toBeInTheDocument();
+    expect(container.querySelector('.animate-pulse')).toBeInTheDocument();
+    expect(router.replace).not.toHaveBeenCalled();
+  });
+
+  // Covers no token at all and a token whose `/auth/me` failed: both leave `user` null.
+  it.each([
+    ['there is no token', signedOut],
+    ['the session check failed', { user: null, isLoading: false, isAuthenticated: true }],
+  ])('keeps the form and stays put when %s', (_label, auth) => {
+    searchParams.current = new URLSearchParams('continue=/foo');
+    useAuth.mockReturnValue(auth);
+    render(<LoginForm />);
+
+    expect(emailInput()).toBeInTheDocument();
+    expect(router.replace).not.toHaveBeenCalled();
+  });
+
+  it('leaves the navigation after a submit to the submit handler', async () => {
+    searchParams.current = new URLSearchParams({ continue: '/foo?a=1#b' });
+    loginWithPassword.mockResolvedValue({ ok: true, username: 'alice' });
+    const { rerender } = render(<LoginForm />);
+
+    fireEvent.submit(emailInput()!.closest('form')!);
+    useAuth.mockReturnValue(signedIn);
+    rerender(<LoginForm />);
+
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith('/foo?a=1#b'));
+    rerender(<LoginForm />);
+    expect(router.push).toHaveBeenCalledTimes(1);
+    expect(router.replace).not.toHaveBeenCalled();
+  });
+
+  it('renders the generic message for an ?error= value that names an Object property', () => {
+    searchParams.current = new URLSearchParams('error=constructor');
+    render(<LoginForm />);
+
+    expect(screen.getByText('サインインを完了できませんでした。もう一度お試しください。')).toBeInTheDocument();
   });
 });

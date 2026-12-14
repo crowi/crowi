@@ -6581,6 +6581,7 @@ export interface paths {
                                     }[];
                                     codeBlockLanguages?: string[];
                                     rawSpaceLinks?: string[];
+                                    relativeLinks?: string[];
                                 };
                                 renderedAst?: components["schemas"]["RenderedAstEnvelope"] | components["schemas"]["LegacyRenderedAstRoot"];
                                 renderedAstArtifactKey?: string;
@@ -6734,6 +6735,7 @@ export interface paths {
                                     }[];
                                     codeBlockLanguages?: string[];
                                     rawSpaceLinks?: string[];
+                                    relativeLinks?: string[];
                                 };
                                 renderedAst?: components["schemas"]["RenderedAstEnvelope"] | components["schemas"]["LegacyRenderedAstRoot"];
                                 renderedAstArtifactKey?: string;
@@ -7013,6 +7015,7 @@ export interface paths {
                                         }[];
                                         codeBlockLanguages?: string[];
                                         rawSpaceLinks?: string[];
+                                        relativeLinks?: string[];
                                     };
                                     renderedAst?: components["schemas"]["RenderedAstEnvelope"] | components["schemas"]["LegacyRenderedAstRoot"];
                                     renderedAstArtifactKey?: string;
@@ -7237,6 +7240,7 @@ export interface paths {
                                         }[];
                                         codeBlockLanguages?: string[];
                                         rawSpaceLinks?: string[];
+                                        relativeLinks?: string[];
                                     };
                                     renderedAst?: components["schemas"]["RenderedAstEnvelope"] | components["schemas"]["LegacyRenderedAstRoot"];
                                     renderedAstArtifactKey?: string;
@@ -7419,7 +7423,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Stale revision_id (someone else updated the page) */
+                /** @description PAGE_REVISION_ERROR (stale revision_id: someone else updated the page) / PAGE_LIVE_EDIT_CONFLICT (the change overlaps unsaved edits of someone editing the page; nothing was changed) */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -7429,6 +7433,12 @@ export interface paths {
                             error: {
                                 /** @enum {string} */
                                 code: "PAGE_REVISION_ERROR";
+                                message: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "PAGE_LIVE_EDIT_CONFLICT";
                                 message: string;
                             };
                         };
@@ -7488,6 +7498,21 @@ export interface paths {
                                 code: "INTERNAL_ERROR";
                                 /** @enum {string} */
                                 message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+                /** @description PAGE_LIVE_WRITE_NOT_SAVED: applied to the document being edited, but no revision was saved. Send the same request again. */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "PAGE_LIVE_WRITE_NOT_SAVED";
+                                message: string;
                             };
                         };
                     };
@@ -7557,6 +7582,7 @@ export interface paths {
                                         }[];
                                         codeBlockLanguages?: string[];
                                         rawSpaceLinks?: string[];
+                                        relativeLinks?: string[];
                                     };
                                     renderedAst?: components["schemas"]["RenderedAstEnvelope"] | components["schemas"]["LegacyRenderedAstRoot"];
                                     renderedAstArtifactKey?: string;
@@ -7841,6 +7867,7 @@ export interface paths {
                                         }[];
                                         codeBlockLanguages?: string[];
                                         rawSpaceLinks?: string[];
+                                        relativeLinks?: string[];
                                     };
                                     renderedAst?: components["schemas"]["RenderedAstEnvelope"] | components["schemas"]["LegacyRenderedAstRoot"];
                                     renderedAstArtifactKey?: string;
@@ -8534,6 +8561,7 @@ export interface paths {
                                         }[];
                                         codeBlockLanguages?: string[];
                                         rawSpaceLinks?: string[];
+                                        relativeLinks?: string[];
                                     };
                                     renderedAst?: components["schemas"]["RenderedAstEnvelope"] | components["schemas"]["LegacyRenderedAstRoot"];
                                     renderedAstArtifactKey?: string;
@@ -8661,6 +8689,7 @@ export interface paths {
                                         }[];
                                         codeBlockLanguages?: string[];
                                         rawSpaceLinks?: string[];
+                                        relativeLinks?: string[];
                                     };
                                     renderedAst?: components["schemas"]["RenderedAstEnvelope"] | components["schemas"]["LegacyRenderedAstRoot"];
                                     renderedAstArtifactKey?: string;
@@ -9263,6 +9292,7 @@ export interface paths {
                                         }[];
                                         codeBlockLanguages?: string[];
                                         rawSpaceLinks?: string[];
+                                        relativeLinks?: string[];
                                     };
                                     renderedAst?: components["schemas"]["RenderedAstEnvelope"] | components["schemas"]["LegacyRenderedAstRoot"];
                                     renderedAstArtifactKey?: string;
@@ -9699,6 +9729,7 @@ export interface paths {
                                         }[];
                                         codeBlockLanguages?: string[];
                                         rawSpaceLinks?: string[];
+                                        relativeLinks?: string[];
                                     };
                                     renderedAst?: components["schemas"]["RenderedAstEnvelope"] | components["schemas"]["LegacyRenderedAstRoot"];
                                     renderedAstArtifactKey?: string;
@@ -9917,6 +9948,7 @@ export interface paths {
                                         }[];
                                         codeBlockLanguages?: string[];
                                         rawSpaceLinks?: string[];
+                                        relativeLinks?: string[];
                                     };
                                     renderedAst?: components["schemas"]["RenderedAstEnvelope"] | components["schemas"]["LegacyRenderedAstRoot"];
                                     renderedAstArtifactKey?: string;
@@ -10136,6 +10168,7 @@ export interface paths {
                                         }[];
                                         codeBlockLanguages?: string[];
                                         rawSpaceLinks?: string[];
+                                        relativeLinks?: string[];
                                     };
                                     renderedAst?: components["schemas"]["RenderedAstEnvelope"] | components["schemas"]["LegacyRenderedAstRoot"];
                                     renderedAstArtifactKey?: string;
@@ -10582,6 +10615,7 @@ export interface paths {
                                         }[];
                                         codeBlockLanguages?: string[];
                                         rawSpaceLinks?: string[];
+                                        relativeLinks?: string[];
                                     };
                                     renderedAst?: components["schemas"]["RenderedAstEnvelope"] | components["schemas"]["LegacyRenderedAstRoot"];
                                     renderedAstArtifactKey?: string;
@@ -10940,6 +10974,7 @@ export interface paths {
                                         }[];
                                         codeBlockLanguages?: string[];
                                         rawSpaceLinks?: string[];
+                                        relativeLinks?: string[];
                                     };
                                     renderedAst?: components["schemas"]["RenderedAstEnvelope"] | components["schemas"]["LegacyRenderedAstRoot"];
                                     renderedAstArtifactKey?: string;
@@ -11845,6 +11880,7 @@ export interface paths {
                                         }[];
                                         codeBlockLanguages?: string[];
                                         rawSpaceLinks?: string[];
+                                        relativeLinks?: string[];
                                     };
                                     renderedAst?: components["schemas"]["RenderedAstEnvelope"] | components["schemas"]["LegacyRenderedAstRoot"];
                                     renderedAstArtifactKey?: string;
@@ -26624,6 +26660,171 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/pages/{id}/embedded-artifact-url": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Mint a signed delivery URL for an HTML artifact embedded in a Page */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description Page id (24-char hex ObjectId) */
+                    id: string;
+                };
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        attachmentId: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Signed artifact URL minted */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            url: string;
+                            expiresAt: string;
+                        };
+                    };
+                };
+                /** @description Invalid page id or invalid request body */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INVALID_PAGE_ID";
+                                message: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description The access token does not grant attachments:read */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Page not found or not granted (`PAGE_NOT_FOUND`), or not an embeddable artifact of this page (`ATTACHMENT_NOT_FOUND`) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "PAGE_NOT_FOUND";
+                                /** @enum {string} */
+                                message: "Page not found";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_MISSING" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "INVALID_ATTACHMENT_ID" | "ATTACHMENT_NOT_FOUND" | "FORBIDDEN_FOR_DELETE" | "UPLOAD_FAILED" | "REMOVE_FAILED";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description HTML artifact delivery is not configured on this server */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "ARTIFACT_URL_UNAVAILABLE";
+                                /** @enum {string} */
+                                reason: "NOT_AN_ARTIFACT" | "ARTIFACT_DELIVERY_NOT_CONFIGURED";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/pages/{id}/yjs-token": {
         parameters: {
             query?: never;
@@ -27692,6 +27893,8 @@ export interface paths {
                     "multipart/form-data": {
                         /** Format: binary */
                         file?: string;
+                        /** @description `true` uploads an HTML file as an artifact that can be embedded in a page */
+                        artifact?: string;
                     };
                 };
             };
@@ -27731,10 +27934,11 @@ export interface paths {
                                 inUse: boolean;
                             };
                             url: string;
+                            markdown?: string;
                         };
                     };
                 };
-                /** @description Missing file / invalid page id */
+                /** @description Missing file / invalid page id / `artifact` declared for a file that is not HTML (`ARTIFACT_MIME_INVALID`) */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -27744,6 +27948,12 @@ export interface paths {
                             error: {
                                 /** @enum {string} */
                                 code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_MISSING" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "INVALID_ATTACHMENT_ID" | "ATTACHMENT_NOT_FOUND" | "FORBIDDEN_FOR_DELETE" | "UPLOAD_FAILED" | "REMOVE_FAILED";
+                                message: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "ARTIFACT_MIME_INVALID";
                                 message: string;
                             };
                         };
@@ -27807,6 +28017,27 @@ export interface paths {
                                 /** @enum {string} */
                                 code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_MISSING" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "INVALID_ATTACHMENT_ID" | "ATTACHMENT_NOT_FOUND" | "FORBIDDEN_FOR_DELETE" | "UPLOAD_FAILED" | "REMOVE_FAILED";
                                 message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description The artifact upload was refused: ingest rule violation, HTML artifact delivery not configured, or over the artifact size limit */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "ARTIFACT_WRITE_REJECTED";
+                                /** @enum {string} */
+                                reason: "BODY_TOO_LARGE" | "DOM_LIMIT_EXCEEDED" | "HTML_PARSE_ERROR" | "DOCTYPE_INVALID" | "DOCUMENT_STRUCTURE_INVALID" | "ELEMENT_FORBIDDEN" | "INLINE_CODE_CONTENT_INVALID" | "ATTRIBUTE_FORBIDDEN" | "META_FORBIDDEN" | "EXTERNAL_REFERENCE" | "FONT_REFERENCE_FORBIDDEN" | "SCRIPT_TYPE_FORBIDDEN" | "MODULE_SPECIFIER_FORBIDDEN" | "CSS_PARSE_ERROR" | "CSS_AT_RULE_FORBIDDEN" | "CSS_FUNCTION_FORBIDDEN" | "CSS_STRING_ARGUMENT_FORBIDDEN" | "URL_FORBIDDEN" | "CSS_VALUE_NODE_LIMIT_EXCEEDED" | "CSS_VALUE_DEPTH_EXCEEDED" | "CSS_SOURCE_TOO_LARGE" | "NORMALIZER_MARKER_INVALID" | "NORMALIZATION_NOT_IDEMPOTENT" | "CONTENT_TYPE_INVALID" | "CONTENT_TYPE_CONFLICT" | "ARTIFACT_DELIVERY_NOT_CONFIGURED";
+                                ruleId: string;
+                                /** @enum {string} */
+                                diagnosticCode?: "PAGE_LINK_QUERY" | "PAGE_LINK_PERCENT_ENCODING" | "PAGE_LINK_RESERVED_ROUTE" | "PAGE_LINK_INVALID" | "PAGE_LINK_CONTEXT_FORBIDDEN" | "RESOURCE_REFERENCE_FORBIDDEN";
+                                message: string;
+                                target?: string;
                             };
                         };
                     };
@@ -28339,6 +28570,8 @@ export interface paths {
                         mime_type?: string;
                         /** @description The exact byte size of the file you will PUT. */
                         size_bytes: number;
+                        /** @description Upload an HTML file as an artifact: it is checked and normalized on upload so it can be embedded in a page as a sandboxed frame. */
+                        artifact?: boolean;
                     };
                 };
             };
@@ -28362,7 +28595,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Invalid page id (`INVALID_PAGE_ID`) or invalid request body (`VALIDATION_ERROR`) */
+                /** @description Invalid page id (`INVALID_PAGE_ID`), invalid request body (`VALIDATION_ERROR`), or `artifact` declared for a file that is not HTML (`ARTIFACT_MIME_INVALID`) */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -28371,7 +28604,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET";
+                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET" | "ARTIFACT_MIME_INVALID";
                                 message: string;
                             };
                         } | {
@@ -28433,7 +28666,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET";
+                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET" | "ARTIFACT_MIME_INVALID";
                                 message: string;
                             };
                         };
@@ -28448,7 +28681,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET";
+                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET" | "ARTIFACT_MIME_INVALID";
                                 message: string;
                             };
                         };
@@ -28463,8 +28696,29 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET";
+                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET" | "ARTIFACT_MIME_INVALID";
                                 message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description The artifact upload was refused: ingest rule violation, HTML artifact delivery not configured, or over the artifact size limit */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "ARTIFACT_WRITE_REJECTED";
+                                /** @enum {string} */
+                                reason: "BODY_TOO_LARGE" | "DOM_LIMIT_EXCEEDED" | "HTML_PARSE_ERROR" | "DOCTYPE_INVALID" | "DOCUMENT_STRUCTURE_INVALID" | "ELEMENT_FORBIDDEN" | "INLINE_CODE_CONTENT_INVALID" | "ATTRIBUTE_FORBIDDEN" | "META_FORBIDDEN" | "EXTERNAL_REFERENCE" | "FONT_REFERENCE_FORBIDDEN" | "SCRIPT_TYPE_FORBIDDEN" | "MODULE_SPECIFIER_FORBIDDEN" | "CSS_PARSE_ERROR" | "CSS_AT_RULE_FORBIDDEN" | "CSS_FUNCTION_FORBIDDEN" | "CSS_STRING_ARGUMENT_FORBIDDEN" | "URL_FORBIDDEN" | "CSS_VALUE_NODE_LIMIT_EXCEEDED" | "CSS_VALUE_DEPTH_EXCEEDED" | "CSS_SOURCE_TOO_LARGE" | "NORMALIZER_MARKER_INVALID" | "NORMALIZATION_NOT_IDEMPOTENT" | "CONTENT_TYPE_INVALID" | "CONTENT_TYPE_CONFLICT" | "ARTIFACT_DELIVERY_NOT_CONFIGURED";
+                                ruleId: string;
+                                /** @enum {string} */
+                                diagnosticCode?: "PAGE_LINK_QUERY" | "PAGE_LINK_PERCENT_ENCODING" | "PAGE_LINK_RESERVED_ROUTE" | "PAGE_LINK_INVALID" | "PAGE_LINK_CONTEXT_FORBIDDEN" | "RESOURCE_REFERENCE_FORBIDDEN";
+                                message: string;
+                                target?: string;
                             };
                         };
                     };
@@ -28494,7 +28748,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET";
+                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET" | "ARTIFACT_MIME_INVALID";
                                 message: string;
                             };
                         };
@@ -28565,7 +28819,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET";
+                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET" | "ARTIFACT_MIME_INVALID";
                                 message: string;
                             };
                         } | {
@@ -28592,7 +28846,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET";
+                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET" | "ARTIFACT_MIME_INVALID";
                                 message: string;
                             };
                         };
@@ -28607,7 +28861,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET";
+                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET" | "ARTIFACT_MIME_INVALID";
                                 message: string;
                             };
                         };
@@ -28622,7 +28876,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET";
+                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET" | "ARTIFACT_MIME_INVALID";
                                 message: string;
                             };
                         };
@@ -28637,7 +28891,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET";
+                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET" | "ARTIFACT_MIME_INVALID";
                                 message: string;
                             };
                         };
@@ -28652,7 +28906,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET";
+                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET" | "ARTIFACT_MIME_INVALID";
                                 message: string;
                             };
                         };
@@ -28667,8 +28921,29 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET";
+                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET" | "ARTIFACT_MIME_INVALID";
                                 message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description The artifact upload was refused: ingest rule violation, HTML artifact delivery not configured, or over the artifact size limit */
+                422: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "ARTIFACT_WRITE_REJECTED";
+                                /** @enum {string} */
+                                reason: "BODY_TOO_LARGE" | "DOM_LIMIT_EXCEEDED" | "HTML_PARSE_ERROR" | "DOCTYPE_INVALID" | "DOCUMENT_STRUCTURE_INVALID" | "ELEMENT_FORBIDDEN" | "INLINE_CODE_CONTENT_INVALID" | "ATTRIBUTE_FORBIDDEN" | "META_FORBIDDEN" | "EXTERNAL_REFERENCE" | "FONT_REFERENCE_FORBIDDEN" | "SCRIPT_TYPE_FORBIDDEN" | "MODULE_SPECIFIER_FORBIDDEN" | "CSS_PARSE_ERROR" | "CSS_AT_RULE_FORBIDDEN" | "CSS_FUNCTION_FORBIDDEN" | "CSS_STRING_ARGUMENT_FORBIDDEN" | "URL_FORBIDDEN" | "CSS_VALUE_NODE_LIMIT_EXCEEDED" | "CSS_VALUE_DEPTH_EXCEEDED" | "CSS_SOURCE_TOO_LARGE" | "NORMALIZER_MARKER_INVALID" | "NORMALIZATION_NOT_IDEMPOTENT" | "CONTENT_TYPE_INVALID" | "CONTENT_TYPE_CONFLICT" | "ARTIFACT_DELIVERY_NOT_CONFIGURED";
+                                ruleId: string;
+                                /** @enum {string} */
+                                diagnosticCode?: "PAGE_LINK_QUERY" | "PAGE_LINK_PERCENT_ENCODING" | "PAGE_LINK_RESERVED_ROUTE" | "PAGE_LINK_INVALID" | "PAGE_LINK_CONTEXT_FORBIDDEN" | "RESOURCE_REFERENCE_FORBIDDEN";
+                                message: string;
+                                target?: string;
                             };
                         };
                     };
@@ -28698,7 +28973,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET";
+                                code: "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "FILE_TOO_LARGE" | "DISALLOWED_MIME" | "UPLOAD_FAILED" | "UPLOAD_URL_INVALID" | "UPLOAD_FORBIDDEN" | "CONTENT_LENGTH_REQUIRED" | "SIZE_MISMATCH" | "EMPTY_BODY" | "PUBLIC_ORIGIN_UNSET" | "ARTIFACT_MIME_INVALID";
                                 message: string;
                             };
                         };
@@ -39730,6 +40005,7 @@ export interface components {
                     }[];
                     codeBlockLanguages?: string[];
                     rawSpaceLinks?: string[];
+                    relativeLinks?: string[];
                 };
                 renderedAst?: components["schemas"]["RenderedAstEnvelope"] | components["schemas"]["LegacyRenderedAstRoot"];
                 renderedAstArtifactKey?: string;
@@ -39867,6 +40143,7 @@ export interface components {
                     }[];
                     codeBlockLanguages?: string[];
                     rawSpaceLinks?: string[];
+                    relativeLinks?: string[];
                 };
                 renderedAst?: components["schemas"]["RenderedAstEnvelope"] | components["schemas"]["LegacyRenderedAstRoot"];
                 renderedAstArtifactKey?: string;
@@ -39991,6 +40268,7 @@ export interface components {
                 }[];
                 codeBlockLanguages?: string[];
                 rawSpaceLinks?: string[];
+                relativeLinks?: string[];
             };
             renderedAst?: components["schemas"]["RenderedAstEnvelope"] | components["schemas"]["LegacyRenderedAstRoot"];
             renderedAstArtifactKey?: string;
@@ -40040,6 +40318,7 @@ export interface components {
             }[];
             codeBlockLanguages?: string[];
             rawSpaceLinks?: string[];
+            relativeLinks?: string[];
         };
         TocEntry: {
             level: number;
@@ -40231,6 +40510,7 @@ export interface components {
                         }[];
                         codeBlockLanguages?: string[];
                         rawSpaceLinks?: string[];
+                        relativeLinks?: string[];
                     };
                     renderedAst?: components["schemas"]["RenderedAstEnvelope"] | components["schemas"]["LegacyRenderedAstRoot"];
                     renderedAstArtifactKey?: string;
@@ -40358,6 +40638,7 @@ export interface components {
                         }[];
                         codeBlockLanguages?: string[];
                         rawSpaceLinks?: string[];
+                        relativeLinks?: string[];
                     };
                     renderedAst?: components["schemas"]["RenderedAstEnvelope"] | components["schemas"]["LegacyRenderedAstRoot"];
                     renderedAstArtifactKey?: string;
@@ -40491,6 +40772,7 @@ export interface components {
                         }[];
                         codeBlockLanguages?: string[];
                         rawSpaceLinks?: string[];
+                        relativeLinks?: string[];
                     };
                     renderedAst?: components["schemas"]["RenderedAstEnvelope"] | components["schemas"]["LegacyRenderedAstRoot"];
                     renderedAstArtifactKey?: string;

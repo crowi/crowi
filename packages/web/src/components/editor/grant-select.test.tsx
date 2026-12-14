@@ -102,6 +102,19 @@ describe('GrantSelect', () => {
     }
   });
 
+  it('describes "Everyone" with a second line that stays out of the option name and the trigger', () => {
+    render(<GrantSelect value={PageGrantEnum.PUBLIC} onChange={vi.fn()} appearance="select" />);
+    const trigger = screen.getByRole('combobox');
+    act(() => {
+      trigger.click();
+    });
+    const option = screen.getByRole('option', { name: m['edit.grant_public']() });
+    expect(option).toHaveAccessibleDescription(m['edit.grant_public_description']());
+    expect(screen.getByRole('option', { name: m['edit.grant_owner']() })).not.toHaveAttribute('aria-describedby');
+    expect(trigger.textContent).toContain(m['edit.grant_public']());
+    expect(trigger.textContent).not.toContain(m['edit.grant_public_description']());
+  });
+
   it('supports a controlled open state in chip appearance', () => {
     const onOpenChange = vi.fn();
     render(<GrantSelect value={PageGrantEnum.PUBLIC} onChange={vi.fn()} appearance="chip" open onOpenChange={onOpenChange} />);

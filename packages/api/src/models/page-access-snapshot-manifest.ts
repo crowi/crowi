@@ -124,6 +124,28 @@ export async function readSnapshotManifest(
   );
 }
 
+/** Exact snapshot pairs per `$or`: every arm is an equality on the unique index. */
+const SNAPSHOT_REF_CHUNK = 512;
+
+/** The persisted manifests of many exact `(policyId, policyRevision)` pairs, from the primary; an absent pair has no view. */
+export async function readSnapshotManifests(
+  crowi: Crowi,
+  refs: readonly { policyId: Types.ObjectId; policyRevision: LowercaseObjectIdHex }[],
+): Promise<readonly SnapshotManifestView[]> {
+  return guarded(MODULE, async () => {
+    const views: SnapshotManifestView[] = [];
+    for (let i = 0; i < refs.length; i += SNAPSHOT_REF_CHUNK) {
+      const rows = await compilePageAccessSnapshotManifest(crowi)
+        .find({ $or: refs.slice(i, i + SNAPSHOT_REF_CHUNK).map((ref) => ({ policyId: ref.policyId, policyRevision: ref.policyRevision })) })
+        .read('primary')
+        .lean<(ManifestFields & { _id: Types.ObjectId })[]>()
+        .exec();
+      for (const row of rows) views.push(toView(row));
+    }
+    return views;
+  });
+}
+
 const mintClaim = (input: SnapshotManifestClaimInput, state: 'writing' | 'complete'): SnapshotManifestClaim =>
   Object.freeze({
     ...input,

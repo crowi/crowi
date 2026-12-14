@@ -77,6 +77,11 @@ A long markdown page does not have to be read whole. `crowi_get_toc` returns onl
 
 `crowi_update_page` takes the revision the client read along with the update. If someone else saved the page in the meantime the call fails as a conflict, and the AI re-reads the page and tries again.
 
+Writing to a page someone is editing in the browser does not reload their screen. The AI's change appears in their editor, and what they have typed but not saved stays. A successful write saves the whole text being edited as one revision, so the body in the result may include their unsaved input. The AI can base its next edit on the returned body or continue from the body it sent; neither removes that input.
+
+- If the AI's change overlaps their unsaved edits on the same line (or the line next to it), nothing is written and the call fails with 409 `PAGE_LIVE_EDIT_CONFLICT`. Read the page again and retry.
+- If the change reached the editor but the revision could not be saved, the call fails with 503 `PAGE_LIVE_WRITE_NOT_SAVED`. Call again with the same arguments; the change is not applied twice.
+
 ### Checking what you can do on a page
 
 The results of the tools that read pages state what **the token the client connects with** may do on each page.
@@ -126,6 +131,8 @@ curl --fail-with-body -X PUT --data-binary @photo.png '<upload_url>'
 - `Content-Length` is required and must equal `size_bytes`. A chunked request is rejected. `Content-Type` is ignored; the stored type is the one decided in step 1.
 - The size limit and the allowed file types are the same as for attaching from the browser ([Attachments](./attachments)).
 - `upload_url` is bound to one page and one file name and size, and stops working after 10 minutes. It is not single-use: sending to the same URL again after a success adds another copy of the attachment. Anyone holding the URL can create that attachment repeatedly until it expires, so do not share it.
+
+To embed HTML in the text of a page, pass `artifact: true` in step 1 (the type must be `text/html`, up to 256 KiB, or the administrator's artifact size limit if that is smaller). The PUT in step 2 validates the HTML and answers 422 when it fails; fix the HTML using `ruleId`, `reason` and `target` from the response. On success, put the returned `markdown` into the body in step 3 as its own paragraph, and the HTML runs at that position. See [Artifact pages](./artifacts) for how it is displayed.
 
 ### Writing an artifact page
 

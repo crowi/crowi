@@ -136,13 +136,13 @@ services:
       --tls-auth-clients no
 
   elasticsearch:
-    # Custom image: stock 9.4.0 + analysis-kuromoji preinstalled so the
+    # Custom image: stock ES + analysis-kuromoji preinstalled so the
     # `kuromoji` analyzer in the search-plugin admin UI works out of the
     # box. The `sudachi` analyzer is NOT bundled — see elasticsearch.Dockerfile.
     build:
       context: .
       dockerfile: elasticsearch.Dockerfile
-    image: crowi-elasticsearch:9.4.0
+    image: crowi-elasticsearch:9.5.7
     container_name: crowi-elasticsearch
     restart: unless-stopped
     environment:

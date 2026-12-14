@@ -129,6 +129,27 @@ describe('events/mention-dispatch (RFC-0002 Phase 8)', () => {
     expect(String(aliceNotif[0].target)).toBe(String(page._id));
   });
 
+  it('notifies every mentioned user when their activities are created in the same millisecond', async () => {
+    const authorId = new ObjectId();
+    const aliceId = new ObjectId();
+    const bobId = new ObjectId();
+    await Fixture.generate('User', [
+      { _id: authorId, username: 'author', email: faker.internet.email(), status: User.STATUS_ACTIVE },
+      { _id: aliceId, username: 'alice', email: faker.internet.email(), status: User.STATUS_ACTIVE },
+      { _id: bobId, username: 'bob', email: faker.internet.email(), status: User.STATUS_ACTIVE },
+    ]);
+    const { page } = await seedPage({ authorId, mentions: ['alice', 'bob'] });
+
+    const createdAt = new Date();
+    const original = Activity.createByParameters.bind(Activity);
+    jest.spyOn(Activity, 'createByParameters').mockImplementation((parameters: object) => original({ ...parameters, createdAt }));
+
+    await dispatchMentions(crowi, page, { _id: authorId });
+
+    expect(await Notification.find({ user: aliceId, action: 'MENTION' })).toHaveLength(1);
+    expect(await Notification.find({ user: bobId, action: 'MENTION' })).toHaveLength(1);
+  });
+
   it('only notifies usernames added in the latest revision (diff against previous)', async () => {
     const authorId = new ObjectId();
     const aliceId = new ObjectId();

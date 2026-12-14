@@ -5,7 +5,7 @@ import { grantLabel } from './grant-label';
 
 describe('grantLabel', () => {
   it.each([
-    [PageGrantEnum.PUBLIC, '公開'],
+    [PageGrantEnum.PUBLIC, '全員'],
     [PageGrantEnum.RESTRICTED, 'リンクのみ'],
     [PageGrantEnum.SPECIFIED, '指定ユーザー'],
     [PageGrantEnum.OWNER, '自分のみ'],

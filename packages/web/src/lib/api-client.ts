@@ -138,18 +138,21 @@ const REFRESH_PATH = '/auth/refresh';
  * endpoints. Every other path is "protected" — `apiFetch` must not send it
  * headerless once both tokens are gone; see the guard below. Kept in exact
  * lock-step with each route's own `path:` (`packages/api-contract/src/
- * contracts/{token-auth,password-reset,activation,email-change,invite-accept,
- * installer,app,oauth}.ts`) — the api itself is the source of truth for
- * which routes install `createJwtAuth`, so this list is not re-derived at
- * request time, only kept aligned with it. Every entry here is a bare
- * pathname with no trailing wildcard — see `isPublicPath` below for why
- * membership is an EXACT match, never a substring/prefix one: `/oauth/device`
- * (public, `deviceInfoRoute`) and `/oauth/device/verify` (protected,
- * `deviceVerifyRoute` — web-session-only device approval) share a path
- * prefix but must resolve to opposite answers.
+ * contracts/{token-auth,federated-auth,federated-registration,password-reset,
+ * activation,email-change,invite-accept,installer,app,oauth}.ts`) — the api
+ * itself is the source of truth for which routes install `createJwtAuth`, so
+ * this list is not re-derived at request time, only kept aligned with it.
+ * Every entry here is a bare pathname with no trailing wildcard (routes that
+ * carry a token in the path live in {@link PUBLIC_PATH_PATTERNS}) — see
+ * `isPublicPath` below for why membership is an EXACT match, never a
+ * substring/prefix one: `/oauth/device` (public, `deviceInfoRoute`) and
+ * `/oauth/device/verify` (protected, `deviceVerifyRoute` — web-session-only
+ * device approval) share a path prefix but must resolve to opposite answers.
  */
 const PUBLIC_PATHS = [
   '/auth/login',
+  '/auth/providers',
+  '/auth/handoff',
   '/auth/register',
   REFRESH_PATH,
   '/auth/forgot-password',
@@ -166,6 +169,9 @@ const PUBLIC_PATHS = [
   '/oauth/device/authorize',
   '/.well-known/oauth-authorization-server',
 ] as const;
+
+/** Public routes with a token segment; each pattern matches the WHOLE path (bare or `/api`-prefixed). */
+const PUBLIC_PATH_PATTERNS = [/^(?:\/api)?\/auth\/federated-registration\/[^/]+(?:\/logout)?$/];
 
 /**
  * Normalises a bare relative path (same-origin, `resolveApiUrl` returns it
@@ -185,8 +191,9 @@ const toPathname = (urlString: string): string => {
 };
 
 /**
- * EXACT pathname match against {@link PUBLIC_PATHS} — never a substring/
- * prefix check. Checked against the entry both bare and `/api`-prefixed
+ * EXACT pathname match against {@link PUBLIC_PATHS} (or a whole-path match
+ * against {@link PUBLIC_PATH_PATTERNS}) — never a substring/prefix check.
+ * Checked against the entry both bare and `/api`-prefixed
  * because `apiClient` is built with base `/api` (so real request paths are
  * `/api/auth/login` etc.) while {@link PUBLIC_PATHS} itself is written
  * without that prefix for direct correspondence with each contract's own
@@ -200,7 +207,7 @@ const toPathname = (urlString: string): string => {
 const PUBLIC_PATH_SET = new Set(PUBLIC_PATHS.flatMap((path) => [path, `/api${path}`]));
 
 /** Takes an already-extracted pathname so callers that have one don't re-parse the URL. */
-const isPublicPath = (pathname: string): boolean => PUBLIC_PATH_SET.has(pathname);
+const isPublicPath = (pathname: string): boolean => PUBLIC_PATH_SET.has(pathname) || PUBLIC_PATH_PATTERNS.some((pattern) => pattern.test(pathname));
 
 /**
  * feature-auth-cookie-fallback-scope — the api's `createJwtAuth` default is

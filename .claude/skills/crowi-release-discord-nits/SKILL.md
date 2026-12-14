@@ -31,8 +31,10 @@ CI がリリースごとに Discord へ自動投稿する告知(`Crowi Releases`
 ### Step 1: 対象リリースと比較起点の解決
 
 - 引数が無ければ対象 tag = `git describe --tags --abbrev=0 --match 'v*'`(最新)。
-- 比較起点(1 つ前のリリース)は `git tag --list 'v*' --sort=-creatordate` で対象 tag の
-  直前の 1 件を取る。
+- 比較起点(1 つ前のリリース)は `node scripts/aggregate-release-notes.mjs --previous-of <対象 tag>`
+  が出す tag を使う(集約の GitHub Release が前回に選ぶ tag と同じ規則: 対象 tag から
+  到達できる tag の中で、stable なら最も高い stable、そうでなければ最も高い tag。
+  main の 2.0.x が RC の線の tag を前回にしない)。空行が返ったら前回は無い(初回)。
 
 ### Step 2: 実際に出荷された変更点の収集(CHANGELOG 差分が正)
 
@@ -43,6 +45,7 @@ CI がリリースごとに Discord へ自動投稿する告知(`Crowi Releases`
 
 ```bash
 git diff <比較起点>..<対象 tag> -- 'packages/*/CHANGELOG.md' 'apps/*/CHANGELOG.md'
+# stable の対象 tag では `## x.y.z-rc.N` の節は RC で出荷済みなので除いて読む
 ```
 
 **フィルタなしの生の diff をそのまま読むこと** — `grep '^+- '` のような 1 行抽出は

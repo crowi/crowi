@@ -1,6 +1,6 @@
 import { ARTIFACT_LINK_MAX_LENGTH, hasControlCharOrLoneSurrogate, parseArtifactPageLink, type ParsedArtifactPageLink } from './artifact-link';
 import { isObjectId } from './object-id';
-import { decodePagePathFromUrl, decodeRouteParamSegment, isReservedPagePath, pageDirname, pagePathToHref } from './page-path';
+import { decodePagePathFromUrl, decodeRouteParamSegment, isReservedPagePath, pageDirname, pagePathToSafeHref } from './page-path';
 
 export type ArtifactNavigationTarget = Readonly<{ pagePath: string; href: string }>;
 
@@ -99,14 +99,6 @@ export function resolveArtifactPagePath(link: ParsedArtifactPageLink, sourcePage
   const lastSegment = link.segments[link.segments.length - 1];
   const keepTrailingSlash = link.trailingSlash || lastSegment === '.' || lastSegment === '..';
   return stack.length === 0 ? '/' : `/${stack.join('/')}${keepTrailingSlash ? '/' : ''}`;
-}
-
-function pagePathToSafeHref(pagePath: string, fragment: string | null): string {
-  const encodedPath = pagePath
-    .split('/')
-    .map((segment) => encodeURIComponent(segment).replace(/%20/g, ' '))
-    .join('/');
-  return `${pagePathToHref(encodedPath)}${fragment === null ? '' : `#${encodeURIComponent(fragment)}`}`;
 }
 
 /**

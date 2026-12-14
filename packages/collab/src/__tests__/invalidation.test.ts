@@ -115,12 +115,13 @@ describe('external-edit invalidation (G1)', () => {
   const Revision = () => models.Revision as any;
 
   /** Simulate an external `Page.updatePage`: new revision, bump pointer, null yjsState. */
-  const externalEdit = async (pageId: string, body: string, authorId: Types.ObjectId): Promise<string> => {
+  const externalEdit = async (pageId: string, body: string, authorId: Types.ObjectId, opts: { advanceEpoch?: boolean } = {}): Promise<string> => {
     const page = await Page().collection.findOne({ _id: new Types.ObjectId(pageId) });
     const rev = await Revision().collection.insertOne({ path: page.path, page: page._id, body, author: authorId, format: 'markdown', createdAt: new Date() });
+    const epoch = opts.advanceEpoch ? { collabLifecycleVersion: (page.collabLifecycleVersion ?? 0) + 1 } : {};
     await Page().collection.updateOne(
       { _id: page._id },
-      { $set: { revision: rev.insertedId, currentRevision: rev.insertedId, yjsState: null, yjsCheckpointAt: null } },
+      { $set: { revision: rev.insertedId, currentRevision: rev.insertedId, yjsState: null, yjsCheckpointAt: null, ...epoch } },
     );
     return rev.insertedId.toString();
   };
@@ -232,6 +233,95 @@ describe('external-edit invalidation (G1)', () => {
     // tombstone, can never match the live pointer).
     doc.getText(CONTENT_FIELD).insert(doc.getText(CONTENT_FIELD).length, ' stale append');
     await expect(flow.executeSave({ pageId, userId: user._id.toHexString(), access, document: doc })).rejects.toMatchObject({ code: 'CONFLICT' });
+  });
+
+  test('a document materialised during the drain saves normally once the drain ends; a racing pointer move still CONFLICTs', async () => {
+    const h = createSaveHarness(models);
+    const { docBases: docBaseRevisions, invalidatedPages, flow } = h;
+    const { pageId } = await fixtures.seedPage();
+    const user = await fixtures.seedUser();
+    const userId = user._id.toHexString();
+
+    const { document: stale, access: staleAccess } = await h.open(pageId, userId);
+    stale.getText(CONTENT_FIELD).insert(0, 'before the external write');
+    await flow.executeSave({ pageId, userId, access: staleAccess, document: stale });
+
+    const instance = makeFakeInstance();
+    instance.documents.set(pageId, makeFakeDoc(pageId));
+    const externalRevId = await externalEdit(pageId, 'external body', user._id, { advanceEpoch: true });
+    const drains: Array<() => void> = [];
+    // A grace far longer than the test, so the tombstone cannot expire by the clock before the held drain runs.
+    const invalidator = createPageInvalidator({ instance, docBaseRevisions, invalidatedPages, graceMs: 60_000, schedule: (fn) => drains.push(fn) });
+    await invalidator.invalidatePages([pageId], 'page-body-replaced');
+
+    // The force-reloaded client comes back inside the drain window.
+    const { document: fresh, access: freshAccess } = await h.open(pageId, userId);
+    expect(fresh.getText(CONTENT_FIELD).toString()).toBe('external body');
+    expect(docBaseRevisions.get(pageId)).toBe(INVALIDATED_DOC_BASE);
+
+    drains.forEach((fn) => fn());
+
+    // The drain is over: the document loaded inside it now saves against the revision it was seeded from.
+    expect(docBaseRevisions.get(pageId)).toBe(externalRevId);
+    fresh.getText(CONTENT_FIELD).insert(0, 'after the drain: ');
+    const saved = await flow.executeSave({ pageId, userId, access: freshAccess, document: fresh });
+    expect(String((await Page().collection.findOne({ _id: new Types.ObjectId(pageId) })).currentRevision)).toBe(saved.revisionId);
+
+    // The old document still cannot save over it.
+    stale.getText(CONTENT_FIELD).insert(0, 'stale ');
+    await expect(flow.executeSave({ pageId, userId, access: staleAccess, document: stale })).rejects.toMatchObject({ code: 'CONFLICT' });
+
+    // A pointer moved under the document by another writer still CONFLICTs its next save.
+    const page = await Page().collection.findOne({ _id: new Types.ObjectId(pageId) });
+    const raced = await Revision().collection.insertOne({
+      path: page.path,
+      page: page._id,
+      body: 'raced',
+      author: user._id,
+      format: 'markdown',
+      createdAt: new Date(),
+    });
+    await Page().collection.updateOne({ _id: page._id }, { $set: { revision: raced.insertedId, currentRevision: raced.insertedId } });
+    fresh.getText(CONTENT_FIELD).insert(0, 'x');
+    await expect(flow.executeSave({ pageId, userId, access: freshAccess, document: fresh })).rejects.toMatchObject({ code: 'CONFLICT' });
+  });
+
+  test('an older drain never hands its document the base of a load that a newer invalidation superseded', async () => {
+    const h = createSaveHarness(models);
+    const { docBases: docBaseRevisions, invalidatedPages, flow } = h;
+    const { pageId } = await fixtures.seedPage();
+    const user = await fixtures.seedUser();
+    const userId = user._id.toHexString();
+
+    const { document: first, access: firstAccess } = await h.open(pageId, userId);
+    first.getText(CONTENT_FIELD).insert(0, 'first');
+    await flow.executeSave({ pageId, userId, access: firstAccess, document: first });
+
+    const instance = makeFakeInstance();
+    const drains: Array<() => void> = [];
+    const invalidator = createPageInvalidator({ instance, docBaseRevisions, invalidatedPages, graceMs: 60_000, schedule: (fn) => drains.push(fn) });
+
+    instance.documents.set(pageId, makeFakeDoc(pageId));
+    await externalEdit(pageId, 'second', user._id, { advanceEpoch: true });
+    await invalidator.invalidatePages([pageId], 'page-body-replaced');
+    // Loaded inside the first drain from the second revision.
+    await h.open(pageId, userId);
+
+    // A second external write lands before the first drain ends and invalidates that document in turn.
+    instance.documents.set(pageId, makeFakeDoc(pageId));
+    const thirdRevId = await externalEdit(pageId, 'third', user._id, { advanceEpoch: true });
+    await invalidator.invalidatePages([pageId], 'page-body-replaced');
+
+    // The first drain ends: the second revision is no longer what any live document should save against.
+    drains.shift()?.();
+    expect(docBaseRevisions.get(pageId)).toBe(INVALIDATED_DOC_BASE);
+    drains.shift()?.();
+
+    const { document: latest, access: latestAccess } = await h.open(pageId, userId);
+    expect(latest.getText(CONTENT_FIELD).toString()).toBe('third');
+    expect(docBaseRevisions.get(pageId)).toBe(thirdRevId);
+    latest.getText(CONTENT_FIELD).insert(0, 'ok ');
+    await expect(flow.executeSave({ pageId, userId, access: latestAccess, document: latest })).resolves.toMatchObject({ revisionId: expect.any(String) });
   });
 
   test('the tombstoned doc base makes an old-base save after an external edit CONFLICT', async () => {

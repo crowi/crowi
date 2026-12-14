@@ -992,6 +992,10 @@ components:
                       type: array
                       items:
                         type: string
+                    relativeLinks:
+                      type: array
+                      items:
+                        type: string
                 renderedAst:
                   anyOf:
                     - $ref: '#/components/schemas/RenderedAstEnvelope'
@@ -1387,6 +1391,10 @@ components:
                   type: array
                   items:
                     type: string
+                relativeLinks:
+                  type: array
+                  items:
+                    type: string
             renderedAst:
               anyOf:
                 - $ref: '#/components/schemas/RenderedAstEnvelope'
@@ -1751,6 +1759,10 @@ components:
               type: array
               items:
                 type: string
+            relativeLinks:
+              type: array
+              items:
+                type: string
         renderedAst:
           anyOf:
             - $ref: '#/components/schemas/RenderedAstEnvelope'
@@ -1895,6 +1907,10 @@ components:
           items:
             type: string
         rawSpaceLinks:
+          type: array
+          items:
+            type: string
+        relativeLinks:
           type: array
           items:
             type: string
@@ -2438,6 +2454,10 @@ components:
                           type: array
                           items:
                             type: string
+                        relativeLinks:
+                          type: array
+                          items:
+                            type: string
                     renderedAst:
                       anyOf:
                         - $ref: '#/components/schemas/RenderedAstEnvelope'
@@ -2813,6 +2833,10 @@ components:
                           items:
                             type: string
                         rawSpaceLinks:
+                          type: array
+                          items:
+                            type: string
+                        relativeLinks:
                           type: array
                           items:
                             type: string
@@ -3204,6 +3228,10 @@ components:
                       items:
                         type: string
                     rawSpaceLinks:
+                      type: array
+                      items:
+                        type: string
+                    relativeLinks:
                       type: array
                       items:
                         type: string
@@ -22410,6 +22438,10 @@ paths:
                               type: array
                               items:
                                 type: string
+                            relativeLinks:
+                              type: array
+                              items:
+                                type: string
                         renderedAst:
                           anyOf:
                             - $ref: '#/components/schemas/RenderedAstEnvelope'
@@ -22694,6 +22726,10 @@ paths:
                             items:
                               type: string
                           rawSpaceLinks:
+                            type: array
+                            items:
+                              type: string
+                          relativeLinks:
                             type: array
                             items:
                               type: string
@@ -23157,6 +23193,10 @@ paths:
                                 items:
                                   type: string
                               rawSpaceLinks:
+                                type: array
+                                items:
+                                  type: string
+                              relativeLinks:
                                 type: array
                                 items:
                                   type: string
@@ -23675,6 +23715,10 @@ paths:
                                         items:
                                           type: string
                                       rawSpaceLinks:
+                                        type: array
+                                        items:
+                                          type: string
+                                      relativeLinks:
                                         type: array
                                         items:
                                           type: string
@@ -24383,6 +24427,10 @@ paths:
                                     type: array
                                     items:
                                       type: string
+                                  relativeLinks:
+                                    type: array
+                                    items:
+                                      type: string
                               renderedAst:
                                 anyOf:
                                   - $ref: '#/components/schemas/RenderedAstEnvelope'
@@ -24850,26 +24898,46 @@ paths:
                 required:
                   - error
         '409':
-          description: Stale revision_id (someone else updated the page)
+          description: >-
+            PAGE_REVISION_ERROR (stale revision_id: someone else updated the
+            page) / PAGE_LIVE_EDIT_CONFLICT (the change overlaps unsaved edits
+            of someone editing the page; nothing was changed)
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: object
+                anyOf:
+                  - type: object
                     properties:
-                      code:
-                        type: string
-                        enum:
-                          - PAGE_REVISION_ERROR
-                      message:
-                        type: string
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - PAGE_REVISION_ERROR
+                          message:
+                            type: string
+                        required:
+                          - code
+                          - message
                     required:
-                      - code
-                      - message
-                required:
-                  - error
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - PAGE_LIVE_EDIT_CONFLICT
+                          message:
+                            type: string
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
         '413':
           description: >-
             The HTML artifact exceeds the configured size/complexity limit
@@ -25029,6 +25097,29 @@ paths:
                       - message
                 required:
                   - error
+        '503':
+          description: >-
+            PAGE_LIVE_WRITE_NOT_SAVED: applied to the document being edited, but
+            no revision was saved. Send the same request again.
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - PAGE_LIVE_WRITE_NOT_SAVED
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
     delete:
       tags:
         - page
@@ -25181,6 +25272,10 @@ paths:
                                     items:
                                       type: string
                                   rawSpaceLinks:
+                                    type: array
+                                    items:
+                                      type: string
+                                  relativeLinks:
                                     type: array
                                     items:
                                       type: string
@@ -26819,6 +26914,10 @@ paths:
                                     type: array
                                     items:
                                       type: string
+                                  relativeLinks:
+                                    type: array
+                                    items:
+                                      type: string
                               renderedAst:
                                 anyOf:
                                   - $ref: '#/components/schemas/RenderedAstEnvelope'
@@ -27194,6 +27293,10 @@ paths:
                                     items:
                                       type: string
                                   rawSpaceLinks:
+                                    type: array
+                                    items:
+                                      type: string
+                                  relativeLinks:
                                     type: array
                                     items:
                                       type: string
@@ -28246,6 +28349,10 @@ paths:
                                     type: array
                                     items:
                                       type: string
+                                  relativeLinks:
+                                    type: array
+                                    items:
+                                      type: string
                               renderedAst:
                                 anyOf:
                                   - $ref: '#/components/schemas/RenderedAstEnvelope'
@@ -29010,6 +29117,10 @@ paths:
                                     type: array
                                     items:
                                       type: string
+                                  relativeLinks:
+                                    type: array
+                                    items:
+                                      type: string
                               renderedAst:
                                 anyOf:
                                   - $ref: '#/components/schemas/RenderedAstEnvelope'
@@ -29482,6 +29593,10 @@ paths:
                                     items:
                                       type: string
                                   rawSpaceLinks:
+                                    type: array
+                                    items:
+                                      type: string
+                                  relativeLinks:
                                     type: array
                                     items:
                                       type: string
@@ -29958,6 +30073,10 @@ paths:
                                 items:
                                   type: string
                               rawSpaceLinks:
+                                type: array
+                                items:
+                                  type: string
+                              relativeLinks:
                                 type: array
                                 items:
                                   type: string
@@ -30744,6 +30863,10 @@ paths:
                                     items:
                                       type: string
                                   rawSpaceLinks:
+                                    type: array
+                                    items:
+                                      type: string
+                                  relativeLinks:
                                     type: array
                                     items:
                                       type: string
@@ -31537,6 +31660,10 @@ paths:
                                     items:
                                       type: string
                                   rawSpaceLinks:
+                                    type: array
+                                    items:
+                                      type: string
+                                  relativeLinks:
                                     type: array
                                     items:
                                       type: string
@@ -33319,6 +33446,10 @@ paths:
                                     items:
                                       type: string
                                   rawSpaceLinks:
+                                    type: array
+                                    items:
+                                      type: string
+                                  relativeLinks:
                                     type: array
                                     items:
                                       type: string
@@ -75396,6 +75527,258 @@ paths:
                       - message
                 required:
                   - error
+  /pages/{id}/embedded-artifact-url:
+    post:
+      tags:
+        - artifact
+      security:
+        - bearerAuth: []
+      summary: Mint a signed delivery URL for an HTML artifact embedded in a Page
+      parameters:
+        - schema:
+            type: string
+            description: Page id (24-char hex ObjectId)
+            example: 507f1f77bcf86cd799439011
+          required: true
+          description: Page id (24-char hex ObjectId)
+          name: id
+          in: path
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                attachmentId:
+                  type: string
+                  pattern: ^[0-9a-f]{24}$
+              required:
+                - attachmentId
+              additionalProperties: false
+      responses:
+        '200':
+          description: Signed artifact URL minted
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  url:
+                    type: string
+                  expiresAt:
+                    type: string
+                required:
+                  - url
+                  - expiresAt
+        '400':
+          description: Invalid page id or invalid request body
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - INVALID_PAGE_ID
+                          message:
+                            type: string
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - VALIDATION_ERROR
+                          message:
+                            type: string
+                          details:
+                            type: object
+                            properties:
+                              fieldErrors:
+                                type: object
+                                additionalProperties:
+                                  type: array
+                                  items:
+                                    type: string
+                              formErrors:
+                                type: array
+                                items:
+                                  type: string
+                            required:
+                              - fieldErrors
+                              - formErrors
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - AUTHENTICATION_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Authentication is required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '403':
+          description: The access token does not grant attachments:read
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INSUFFICIENT_SCOPE
+                      message:
+                        type: string
+                      details:
+                        type: object
+                        properties:
+                          requiredScope:
+                            type: string
+                        required:
+                          - requiredScope
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '404':
+          description: >-
+            Page not found or not granted (`PAGE_NOT_FOUND`), or not an
+            embeddable artifact of this page (`ATTACHMENT_NOT_FOUND`)
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - PAGE_NOT_FOUND
+                          message:
+                            type: string
+                            enum:
+                              - Page not found
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - INVALID_PAGE_ID
+                              - PAGE_NOT_FOUND
+                              - FILE_MISSING
+                              - FILE_TOO_LARGE
+                              - DISALLOWED_MIME
+                              - INVALID_ATTACHMENT_ID
+                              - ATTACHMENT_NOT_FOUND
+                              - FORBIDDEN_FOR_DELETE
+                              - UPLOAD_FAILED
+                              - REMOVE_FAILED
+                          message:
+                            type: string
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+        '422':
+          description: HTML artifact delivery is not configured on this server
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - ARTIFACT_URL_UNAVAILABLE
+                      reason:
+                        type: string
+                        enum:
+                          - NOT_AN_ARTIFACT
+                          - ARTIFACT_DELIVERY_NOT_CONFIGURED
+                      message:
+                        type: string
+                    required:
+                      - code
+                      - reason
+                      - message
+                required:
+                  - error
+        '500':
+          description: Internal server error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INTERNAL_ERROR
+                      message:
+                        type: string
+                        enum:
+                          - Internal server error
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
   /pages/{id}/yjs-token:
     get:
       tags:
@@ -76952,6 +77335,11 @@ paths:
                 file:
                   type: string
                   format: binary
+                artifact:
+                  type: string
+                  description: >-
+                    `true` uploads an HTML file as an artifact that can be
+                    embedded in a page
       responses:
         '200':
           description: Attachment created
@@ -77038,39 +77426,60 @@ paths:
                       - inUse
                   url:
                     type: string
+                  markdown:
+                    type: string
                 required:
                   - attachment
                   - url
         '400':
-          description: Missing file / invalid page id
+          description: >-
+            Missing file / invalid page id / `artifact` declared for a file that
+            is not HTML (`ARTIFACT_MIME_INVALID`)
           content:
             application/json:
               schema:
-                type: object
-                properties:
-                  error:
-                    type: object
+                anyOf:
+                  - type: object
                     properties:
-                      code:
-                        type: string
-                        enum:
-                          - INVALID_PAGE_ID
-                          - PAGE_NOT_FOUND
-                          - FILE_MISSING
-                          - FILE_TOO_LARGE
-                          - DISALLOWED_MIME
-                          - INVALID_ATTACHMENT_ID
-                          - ATTACHMENT_NOT_FOUND
-                          - FORBIDDEN_FOR_DELETE
-                          - UPLOAD_FAILED
-                          - REMOVE_FAILED
-                      message:
-                        type: string
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - INVALID_PAGE_ID
+                              - PAGE_NOT_FOUND
+                              - FILE_MISSING
+                              - FILE_TOO_LARGE
+                              - DISALLOWED_MIME
+                              - INVALID_ATTACHMENT_ID
+                              - ATTACHMENT_NOT_FOUND
+                              - FORBIDDEN_FOR_DELETE
+                              - UPLOAD_FAILED
+                              - REMOVE_FAILED
+                          message:
+                            type: string
+                        required:
+                          - code
+                          - message
                     required:
-                      - code
-                      - message
-                required:
-                  - error
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - ARTIFACT_MIME_INVALID
+                          message:
+                            type: string
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
         '401':
           description: Authentication required
           content:
@@ -77185,6 +77594,74 @@ paths:
                         type: string
                     required:
                       - code
+                      - message
+                required:
+                  - error
+        '422':
+          description: >-
+            The artifact upload was refused: ingest rule violation, HTML
+            artifact delivery not configured, or over the artifact size limit
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - ARTIFACT_WRITE_REJECTED
+                      reason:
+                        type: string
+                        enum:
+                          - BODY_TOO_LARGE
+                          - DOM_LIMIT_EXCEEDED
+                          - HTML_PARSE_ERROR
+                          - DOCTYPE_INVALID
+                          - DOCUMENT_STRUCTURE_INVALID
+                          - ELEMENT_FORBIDDEN
+                          - INLINE_CODE_CONTENT_INVALID
+                          - ATTRIBUTE_FORBIDDEN
+                          - META_FORBIDDEN
+                          - EXTERNAL_REFERENCE
+                          - FONT_REFERENCE_FORBIDDEN
+                          - SCRIPT_TYPE_FORBIDDEN
+                          - MODULE_SPECIFIER_FORBIDDEN
+                          - CSS_PARSE_ERROR
+                          - CSS_AT_RULE_FORBIDDEN
+                          - CSS_FUNCTION_FORBIDDEN
+                          - CSS_STRING_ARGUMENT_FORBIDDEN
+                          - URL_FORBIDDEN
+                          - CSS_VALUE_NODE_LIMIT_EXCEEDED
+                          - CSS_VALUE_DEPTH_EXCEEDED
+                          - CSS_SOURCE_TOO_LARGE
+                          - NORMALIZER_MARKER_INVALID
+                          - NORMALIZATION_NOT_IDEMPOTENT
+                          - CONTENT_TYPE_INVALID
+                          - CONTENT_TYPE_CONFLICT
+                          - ARTIFACT_DELIVERY_NOT_CONFIGURED
+                      ruleId:
+                        type: string
+                        pattern: ^AI-(R\d{2}[a-c]?|D0[1-3])$
+                      diagnosticCode:
+                        type: string
+                        enum:
+                          - PAGE_LINK_QUERY
+                          - PAGE_LINK_PERCENT_ENCODING
+                          - PAGE_LINK_RESERVED_ROUTE
+                          - PAGE_LINK_INVALID
+                          - PAGE_LINK_CONTEXT_FORBIDDEN
+                          - RESOURCE_REFERENCE_FORBIDDEN
+                      message:
+                        type: string
+                      target:
+                        type: string
+                    required:
+                      - code
+                      - reason
+                      - ruleId
                       - message
                 required:
                   - error
@@ -77927,6 +78404,12 @@ paths:
                   type: integer
                   minimum: 1
                   description: The exact byte size of the file you will PUT.
+                artifact:
+                  type: boolean
+                  description: >-
+                    Upload an HTML file as an artifact: it is checked and
+                    normalized on upload so it can be embedded in a page as a
+                    sandboxed frame.
               required:
                 - filename
                 - size_bytes
@@ -77963,8 +78446,9 @@ paths:
                   - instructions
         '400':
           description: >-
-            Invalid page id (`INVALID_PAGE_ID`) or invalid request body
-            (`VALIDATION_ERROR`)
+            Invalid page id (`INVALID_PAGE_ID`), invalid request body
+            (`VALIDATION_ERROR`), or `artifact` declared for a file that is not
+            HTML (`ARTIFACT_MIME_INVALID`)
           content:
             application/json:
               schema:
@@ -77988,6 +78472,7 @@ paths:
                               - SIZE_MISMATCH
                               - EMPTY_BODY
                               - PUBLIC_ORIGIN_UNSET
+                              - ARTIFACT_MIME_INVALID
                           message:
                             type: string
                         required:
@@ -78104,6 +78589,7 @@ paths:
                           - SIZE_MISMATCH
                           - EMPTY_BODY
                           - PUBLIC_ORIGIN_UNSET
+                          - ARTIFACT_MIME_INVALID
                       message:
                         type: string
                     required:
@@ -78135,6 +78621,7 @@ paths:
                           - SIZE_MISMATCH
                           - EMPTY_BODY
                           - PUBLIC_ORIGIN_UNSET
+                          - ARTIFACT_MIME_INVALID
                       message:
                         type: string
                     required:
@@ -78166,10 +78653,79 @@ paths:
                           - SIZE_MISMATCH
                           - EMPTY_BODY
                           - PUBLIC_ORIGIN_UNSET
+                          - ARTIFACT_MIME_INVALID
                       message:
                         type: string
                     required:
                       - code
+                      - message
+                required:
+                  - error
+        '422':
+          description: >-
+            The artifact upload was refused: ingest rule violation, HTML
+            artifact delivery not configured, or over the artifact size limit
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - ARTIFACT_WRITE_REJECTED
+                      reason:
+                        type: string
+                        enum:
+                          - BODY_TOO_LARGE
+                          - DOM_LIMIT_EXCEEDED
+                          - HTML_PARSE_ERROR
+                          - DOCTYPE_INVALID
+                          - DOCUMENT_STRUCTURE_INVALID
+                          - ELEMENT_FORBIDDEN
+                          - INLINE_CODE_CONTENT_INVALID
+                          - ATTRIBUTE_FORBIDDEN
+                          - META_FORBIDDEN
+                          - EXTERNAL_REFERENCE
+                          - FONT_REFERENCE_FORBIDDEN
+                          - SCRIPT_TYPE_FORBIDDEN
+                          - MODULE_SPECIFIER_FORBIDDEN
+                          - CSS_PARSE_ERROR
+                          - CSS_AT_RULE_FORBIDDEN
+                          - CSS_FUNCTION_FORBIDDEN
+                          - CSS_STRING_ARGUMENT_FORBIDDEN
+                          - URL_FORBIDDEN
+                          - CSS_VALUE_NODE_LIMIT_EXCEEDED
+                          - CSS_VALUE_DEPTH_EXCEEDED
+                          - CSS_SOURCE_TOO_LARGE
+                          - NORMALIZER_MARKER_INVALID
+                          - NORMALIZATION_NOT_IDEMPOTENT
+                          - CONTENT_TYPE_INVALID
+                          - CONTENT_TYPE_CONFLICT
+                          - ARTIFACT_DELIVERY_NOT_CONFIGURED
+                      ruleId:
+                        type: string
+                        pattern: ^AI-(R\d{2}[a-c]?|D0[1-3])$
+                      diagnosticCode:
+                        type: string
+                        enum:
+                          - PAGE_LINK_QUERY
+                          - PAGE_LINK_PERCENT_ENCODING
+                          - PAGE_LINK_RESERVED_ROUTE
+                          - PAGE_LINK_INVALID
+                          - PAGE_LINK_CONTEXT_FORBIDDEN
+                          - RESOURCE_REFERENCE_FORBIDDEN
+                      message:
+                        type: string
+                      target:
+                        type: string
+                    required:
+                      - code
+                      - reason
+                      - ruleId
                       - message
                 required:
                   - error
@@ -78222,6 +78778,7 @@ paths:
                           - SIZE_MISMATCH
                           - EMPTY_BODY
                           - PUBLIC_ORIGIN_UNSET
+                          - ARTIFACT_MIME_INVALID
                       message:
                         type: string
                     required:
@@ -78325,6 +78882,7 @@ paths:
                               - SIZE_MISMATCH
                               - EMPTY_BODY
                               - PUBLIC_ORIGIN_UNSET
+                              - ARTIFACT_MIME_INVALID
                           message:
                             type: string
                         required:
@@ -78390,6 +78948,7 @@ paths:
                           - SIZE_MISMATCH
                           - EMPTY_BODY
                           - PUBLIC_ORIGIN_UNSET
+                          - ARTIFACT_MIME_INVALID
                       message:
                         type: string
                     required:
@@ -78421,6 +78980,7 @@ paths:
                           - SIZE_MISMATCH
                           - EMPTY_BODY
                           - PUBLIC_ORIGIN_UNSET
+                          - ARTIFACT_MIME_INVALID
                       message:
                         type: string
                     required:
@@ -78452,6 +79012,7 @@ paths:
                           - SIZE_MISMATCH
                           - EMPTY_BODY
                           - PUBLIC_ORIGIN_UNSET
+                          - ARTIFACT_MIME_INVALID
                       message:
                         type: string
                     required:
@@ -78485,6 +79046,7 @@ paths:
                           - SIZE_MISMATCH
                           - EMPTY_BODY
                           - PUBLIC_ORIGIN_UNSET
+                          - ARTIFACT_MIME_INVALID
                       message:
                         type: string
                     required:
@@ -78516,6 +79078,7 @@ paths:
                           - SIZE_MISMATCH
                           - EMPTY_BODY
                           - PUBLIC_ORIGIN_UNSET
+                          - ARTIFACT_MIME_INVALID
                       message:
                         type: string
                     required:
@@ -78549,10 +79112,79 @@ paths:
                           - SIZE_MISMATCH
                           - EMPTY_BODY
                           - PUBLIC_ORIGIN_UNSET
+                          - ARTIFACT_MIME_INVALID
                       message:
                         type: string
                     required:
                       - code
+                      - message
+                required:
+                  - error
+        '422':
+          description: >-
+            The artifact upload was refused: ingest rule violation, HTML
+            artifact delivery not configured, or over the artifact size limit
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - ARTIFACT_WRITE_REJECTED
+                      reason:
+                        type: string
+                        enum:
+                          - BODY_TOO_LARGE
+                          - DOM_LIMIT_EXCEEDED
+                          - HTML_PARSE_ERROR
+                          - DOCTYPE_INVALID
+                          - DOCUMENT_STRUCTURE_INVALID
+                          - ELEMENT_FORBIDDEN
+                          - INLINE_CODE_CONTENT_INVALID
+                          - ATTRIBUTE_FORBIDDEN
+                          - META_FORBIDDEN
+                          - EXTERNAL_REFERENCE
+                          - FONT_REFERENCE_FORBIDDEN
+                          - SCRIPT_TYPE_FORBIDDEN
+                          - MODULE_SPECIFIER_FORBIDDEN
+                          - CSS_PARSE_ERROR
+                          - CSS_AT_RULE_FORBIDDEN
+                          - CSS_FUNCTION_FORBIDDEN
+                          - CSS_STRING_ARGUMENT_FORBIDDEN
+                          - URL_FORBIDDEN
+                          - CSS_VALUE_NODE_LIMIT_EXCEEDED
+                          - CSS_VALUE_DEPTH_EXCEEDED
+                          - CSS_SOURCE_TOO_LARGE
+                          - NORMALIZER_MARKER_INVALID
+                          - NORMALIZATION_NOT_IDEMPOTENT
+                          - CONTENT_TYPE_INVALID
+                          - CONTENT_TYPE_CONFLICT
+                          - ARTIFACT_DELIVERY_NOT_CONFIGURED
+                      ruleId:
+                        type: string
+                        pattern: ^AI-(R\d{2}[a-c]?|D0[1-3])$
+                      diagnosticCode:
+                        type: string
+                        enum:
+                          - PAGE_LINK_QUERY
+                          - PAGE_LINK_PERCENT_ENCODING
+                          - PAGE_LINK_RESERVED_ROUTE
+                          - PAGE_LINK_INVALID
+                          - PAGE_LINK_CONTEXT_FORBIDDEN
+                          - RESOURCE_REFERENCE_FORBIDDEN
+                      message:
+                        type: string
+                      target:
+                        type: string
+                    required:
+                      - code
+                      - reason
+                      - ruleId
                       - message
                 required:
                   - error
@@ -78603,6 +79235,7 @@ paths:
                           - SIZE_MISMATCH
                           - EMPTY_BODY
                           - PUBLIC_ORIGIN_UNSET
+                          - ARTIFACT_MIME_INVALID
                       message:
                         type: string
                     required:

@@ -8,6 +8,8 @@ const nextConfig: NextConfig = {
   images: { unoptimized: true },
   reactStrictMode: true,
   trailingSlash: false,
+  // Otherwise `next dev` writes an AGENTS.md into this app on every start.
+  experimental: { agentUpgrade: false },
 };
 
 export default withMDX(nextConfig);

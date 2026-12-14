@@ -11,7 +11,13 @@ import {
 } from 'src/test/authorization-fixtures';
 import { crowi } from 'src/test/setup';
 import { canonicalizeBindings, type LowercaseObjectIdHex, type PrincipalKey, type ValidatedPageAccessBindings } from './page-access-canonical';
-import { readCurrentPolicyGrants, readSnapshotGrants, SnapshotIntegrityError, upsertSnapshotGrants } from './page-access-grant';
+import {
+  readCurrentPolicyGrants,
+  readCurrentPolicyGrantsForHeads,
+  readSnapshotGrants,
+  SnapshotIntegrityError,
+  upsertSnapshotGrants,
+} from './page-access-grant';
 import type { PolicySnapshotHead } from './page-access-policy';
 import { claimSnapshotManifest } from './page-access-snapshot-manifest';
 import { createRole } from './role';
@@ -144,5 +150,83 @@ describe('PageAccessGrant', () => {
     head = await healthy();
     await grants().updateOne({ policyId: head._id, principalType: 'user' }, { $set: { principalId: 'NOT-HEX' } });
     await expectIntegrity(head, 'malformed-row');
+  });
+
+  it('gives every head of a batch read the outcome its own read gives, in two primary queries, unaffected by its neighbours', async () => {
+    const heads: [string, PolicySnapshotHead][] = [];
+    const add = async (label: string, corrupt: (head: PolicySnapshotHead) => Promise<PolicySnapshotHead | void>) => {
+      const head = await healthy();
+      heads.push([label, (await corrupt(head)) ?? head]);
+    };
+    await add('healthy', async () => {});
+    await add('null-head', async (head) => ({ ...head, headRevision: null }));
+    await add('manifest-missing', async (head) => void (await manifests().deleteOne({ policyId: head._id })));
+    await add('manifest-incomplete', async (head) => void (await manifests().updateOne({ policyId: head._id }, { $set: { state: 'writing' } })));
+    await add('principal-mismatch', async (head) => ({ ...head, headPrincipals: [...head.headPrincipals].reverse().slice(1) }));
+    await add('count-mismatch', async (head) => void (await grants().deleteOne({ policyId: head._id, principalType: 'user' })));
+    await add('digest-mismatch', async (head) => void (await grants().updateOne({ policyId: head._id, principalType: 'user' }, { $set: { level: 'read' } })));
+    await add(
+      'malformed-row',
+      async (head) => void (await grants().updateOne({ policyId: head._id, principalType: 'user' }, { $set: { level: 'superuser' } })),
+    );
+    const duplicateId = newId();
+    await add('duplicate-row', async (head) => {
+      // The unique index forbids it, so the repeated principal is written past the index the way a bypass would.
+      const row = await grants().findOne({ policyId: head._id, principalType: 'user' });
+      await grants().dropIndexes();
+      await grants().insertOne({ ...row, _id: duplicateId } as never);
+    });
+    // Rows of another revision of a healthy policy must not reach the current one.
+    await add('other-revision', async (head) => {
+      const rows = await grants().find({ policyId: head._id }).toArray();
+      await grants().insertMany(rows.map((row) => ({ ...row, _id: newId(), policyRevision: hexOf(newId()) })) as never);
+    });
+
+    const single = async (head: PolicySnapshotHead) => {
+      try {
+        return { kind: 'ok', bindings: await readCurrentPolicyGrants(crowi, head) };
+      } catch (err) {
+        if (!(err instanceof SnapshotIntegrityError)) throw err;
+        return { kind: 'invalid', code: err.code };
+      }
+    };
+    const expected = await Promise.all(heads.map(async ([label, head]) => ({ label, ...(await single(head)) })));
+    expect(expected.map((e) => [e.label, e.kind === 'ok' ? 'ok' : (e as { code: string }).code])).toEqual([
+      ['healthy', 'ok'],
+      ['null-head', 'null-head'],
+      ['manifest-missing', 'manifest-missing'],
+      ['manifest-incomplete', 'manifest-incomplete'],
+      ['principal-mismatch', 'principal-mismatch'],
+      ['count-mismatch', 'count-mismatch'],
+      ['digest-mismatch', 'digest-mismatch'],
+      ['malformed-row', 'malformed-row'],
+      ['duplicate-row', 'malformed-row'],
+      ['other-revision', 'ok'],
+    ]);
+
+    const recorded = captureQueries();
+    const outcomes = await readCurrentPolicyGrantsForHeads(
+      crowi,
+      heads.map(([, head]) => head),
+    );
+    recorded.restore();
+    expect(
+      outcomes.map((o, i) => ({ label: heads[i][0], ...(o.kind === 'ok' ? { kind: 'ok', bindings: o.bindings } : { kind: 'invalid', code: o.error.code }) })),
+    ).toEqual(expected);
+    for (const o of outcomes) if (o.kind === 'ok') expect(Object.isFrozen(o.bindings) && o.bindings.every(Object.isFrozen)).toBe(true);
+    expect(recorded.records.map((r) => r.model).sort()).toEqual(['PageAccessGrant', 'PageAccessSnapshotManifest']);
+    for (const record of recorded.records) expect(readPreferenceMode(record)).toBe('primary');
+    await grants().deleteOne({ _id: duplicateId });
+
+    // The same head repeated past one query chunk still reads its rows once.
+    const [, healthyHead] = heads[0];
+    const repeated = await readCurrentPolicyGrantsForHeads(
+      crowi,
+      Array.from({ length: 513 }, () => healthyHead),
+    );
+    expect(new Set(repeated.map((o) => (o.kind === 'ok' ? JSON.stringify(o.bindings) : o.error.code)))).toEqual(
+      new Set([JSON.stringify(expected[0].bindings)]),
+    );
+    await grants().createIndex({ policyId: 1, policyRevision: 1, principalType: 1, principalId: 1 }, { unique: true });
   });
 });

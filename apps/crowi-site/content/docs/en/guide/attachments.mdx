@@ -285,13 +285,9 @@ delete button on each tile. Click an attachment to open its modal, then
 remove it from there. Removing an attachment also deletes the
 stored file itself.
 
-**Any user who can view the owning page** can remove an attachment. Like
-the page body, attachments are treated as collectively editable by the
-team — removal is not restricted to the uploader or to administrators.
+**Any user who can edit the owning page** can remove an attachment. Like the page body, attachments are treated as collectively editable by the team — removal is not restricted to the uploader or to administrators.
 
-The page's grant check still applies, so you cannot remove an attachment
-on a page you are not allowed to view (a 404 is returned to hide its
-existence).
+[Page permissions](./permissions) are checked, so you cannot remove an attachment on a page you are not allowed to edit (a 404 is returned to hide its existence).
 
 ## Compatibility with legacy URLs
 

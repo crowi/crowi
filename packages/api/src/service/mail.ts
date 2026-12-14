@@ -95,14 +95,25 @@ async function loadMjml(): Promise<Mjml2Html> {
   return mjml2htmlFn;
 }
 
+const HTML_ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
+
+/** Escape a value for HTML text and for a quoted attribute value (MJML passes both through to the output). */
+export function escapeHtml(value: string): string {
+  return value.replace(/[&<>"']/g, (ch) => HTML_ESCAPES[ch]);
+}
+
 /**
  * Render a `{{ key }}` / `{{ nested.key }}` template against `vars`.
- * Intentionally minimal — a full template engine is out of scope; this
- * only replaces the legacy `JSON.stringify(vars)` placeholder so the
- * existing `views/mail/*.txt` templates render properly. Unknown keys
- * resolve to an empty string.
+ * Intentionally minimal — a full template engine is out of scope. Unknown
+ * keys resolve to an empty string.
+ *
+ * `format` is required so no caller can forget it: `'html'` escapes every
+ * substituted value, because vars carry user-chosen strings (a
+ * self-registered user's name reaches an admin's inbox) and must never
+ * become markup; `'text'` is for the plain-text part and the subject, which
+ * no client renders as HTML, so escaping there would show `&amp;` literally.
  */
-export function renderTemplateString(template: string, vars: Record<string, unknown> = {}): string {
+export function renderTemplateString(template: string, vars: Record<string, unknown>, format: 'html' | 'text'): string {
   return template.replace(/\{\{\s*([\w.]+)\s*\}\}/g, (_match, key: string) => {
     const value = key.split('.').reduce<unknown>((acc, part) => {
       if (acc != null && typeof acc === 'object' && part in (acc as Record<string, unknown>)) {
@@ -110,7 +121,8 @@ export function renderTemplateString(template: string, vars: Record<string, unkn
       }
       return undefined;
     }, vars);
-    return value == null ? '' : String(value);
+    const str = value == null ? '' : String(value);
+    return format === 'html' ? escapeHtml(str) : str;
   });
 }
 
@@ -184,7 +196,7 @@ export class MailService {
   }
 
   async renderTemplate(template: string, vars: Record<string, unknown> = {}): Promise<string> {
-    return renderTemplateString(await this.loadTemplateSource(template), vars);
+    return renderTemplateString(await this.loadTemplateSource(template), vars, 'text');
   }
 
   /**
@@ -200,7 +212,7 @@ export class MailService {
       this.loadTemplateSource(`${name}.mjml`),
       this.loadTemplateSource(`${name}.text`),
     ]);
-    const mergedSource = renderTemplateString(layout.replace('<!--BODY-->', body), vars);
+    const mergedSource = renderTemplateString(layout.replace('<!--BODY-->', body), vars, 'html');
     const mjml2html = await loadMjml();
     const { html, errors } = await mjml2html(mergedSource, { validationLevel: 'soft' });
     if (errors && errors.length > 0) {
@@ -210,7 +222,7 @@ export class MailService {
         errors.map((e) => e.formattedMessage ?? e.message),
       );
     }
-    return { html, text: renderTemplateString(textSource, vars) };
+    return { html, text: renderTemplateString(textSource, vars, 'text') };
   }
 
   /**
@@ -234,7 +246,7 @@ export class MailService {
       text = rendered.text;
       // Subject lives in the catalog and may itself reference {{ appTitle }},
       // so render it standalone against the same vars.
-      subject = subject ?? renderTemplateString(catalog[options.htmlTemplate].subject, vars);
+      subject = subject ?? renderTemplateString(catalog[options.htmlTemplate].subject, vars, 'text');
     } else {
       text = options.template ? await this.renderTemplate(options.template, options.vars) : (options.text ?? '');
     }

@@ -5,6 +5,8 @@ description: CrowiPlugin / PluginContext / 拡張ポイント / スキーママ�
 
 `@crowi/plugin-api` が公開する型の参照です。書き方のチュートリアルは [プラグイン開発](./plugins-developing)、プラグインの一覧は [ファーストパーティプラグイン](../reference/plugins) を参照してください。
 
+プラグインの API (`@crowi/plugin-api` の公開型と拡張ポイント) は、Crowi 2.x の間は互換性を保ちます。既存のフィールドと関数の型・意味は変えず、追加は互換な形で行います。
+
 ## `CrowiPlugin`
 
 すべてのプラグインは `CrowiPlugin` を満たすオブジェクトを **デフォルトエクスポート** します。ランタイムは起動時に npm パッケージ名で動的 import します。

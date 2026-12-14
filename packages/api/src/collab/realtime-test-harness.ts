@@ -17,7 +17,15 @@ import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import readline from 'node:readline';
 import type { WsCredentialRef } from '@crowi/api-contract';
-import type { CollabAuthorizationPort, CollabDecision, CollabPersistencePort, EditorCapCounter, InvalidateReason, RecheckTarget } from '@crowi/collab';
+import type {
+  CollabAuthorizationPort,
+  CollabDecision,
+  CollabPersistencePort,
+  EditorCapCounter,
+  InvalidateReason,
+  LiveWriteInput,
+  RecheckTarget,
+} from '@crowi/collab';
 import type { Document, Extension } from '@hocuspocus/server';
 import Crowi from 'src/crowi';
 import { createWsTokenUtil } from 'src/util/ws-token';
@@ -185,9 +193,10 @@ async function main(): Promise<void> {
     recheckTickMs: Number(process.env.CROWI_RT_TICK_MS ?? 0),
     recheckDeadlineMs: Number(process.env.CROWI_RT_DEADLINE_MS ?? 5000),
     invalidateGraceMs: Number(process.env.CROWI_RT_GRACE_MS ?? 100),
-    // The drain runs through a fault point so a test can hold it past the grace.
+    // The drain runs through a fault point so a test can hold it past the grace. `CROWI_RT_DRAIN_DELAY_MS` starts it
+    // sooner than the grace, so a test can keep the drain window open by the hold alone, not by the clock.
     invalidateSchedule: (fn, ms) => {
-      setTimeout(() => void pass('engine.invalidateDrain').then(fn), ms);
+      setTimeout(() => void pass('engine.invalidateDrain').then(fn), Number(process.env.CROWI_RT_DRAIN_DELAY_MS ?? ms));
     },
     checkpointRetryBaseMs: Number(process.env.CROWI_RT_RETRY_MS ?? 5000),
   });
@@ -283,6 +292,12 @@ async function main(): Promise<void> {
         destroyed: document.isDestroyed,
         text: document.getText('content').toString(),
       }));
+    },
+    async writeLive(args) {
+      const result = await engine.writeLive(args as unknown as LiveWriteInput);
+      if (result.kind !== 'saved') return result;
+      const { committed: _committed, ...saved } = result;
+      return saved;
     },
     capCalls() {
       return capCalls;

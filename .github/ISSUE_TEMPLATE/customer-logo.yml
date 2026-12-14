@@ -1,0 +1,71 @@
+name: "Add your organization's logo / 組織のロゴの掲載"
+description: "Show your organization's logo on crowi.wiki as an organization using Crowi. / crowi.wiki に、Crowi を使っている組織としてロゴを掲載します。"
+title: "Logo: <organization name>"
+labels: ["customer-logo"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for using Crowi. Fill in this form to have your organization's logo shown in the "Organizations using Crowi" section of https://crowi.wiki .
+        A maintainer reviews the request and adds the logo. **This issue is public**: do not write private email addresses, phone numbers or anything else you do not want published.
+
+        Crowi をお使いいただきありがとうございます。このフォームで申し込むと、https://crowi.wiki の「Crowi を使っている組織」にロゴを掲載します。
+        メンテナーが内容を確認して追加します。**この issue は公開されます**。個人のメールアドレスや電話番号など、公開したくない情報は書かないでください。
+  - type: input
+    id: organization
+    attributes:
+      label: "Organization name / 組織名"
+      description: "The name shown as the logo's alternative text. If it differs between Japanese and English, write both. / ロゴの代替テキストとして表示する名前です。日本語と英語で異なる場合は両方を書いてください。"
+      placeholder: "Example Inc. / 株式会社サンプル"
+    validations:
+      required: true
+  - type: input
+    id: website
+    attributes:
+      label: "Website URL / Web サイトの URL"
+      description: "The logo links here. Leave it blank for no link. / ロゴのリンク先です。リンクが不要なら空のままにしてください。"
+      placeholder: "https://example.com"
+    validations:
+      required: false
+  - type: input
+    id: contact-name
+    attributes:
+      label: "Contact person / 担当者の名前"
+      description: "The person who can answer questions about this request. / この申し込みについて問い合わせに答えられる方です。"
+    validations:
+      required: true
+  - type: input
+    id: contact
+    attributes:
+      label: "How to reach the contact / 担当者の連絡先"
+      description: "A GitHub handle is enough. Do not post a private email address or phone number here; this issue is public. / GitHub のユーザー名で十分です。この issue は公開されるため、個人のメールアドレスや電話番号は書かないでください。"
+      placeholder: "@your-github-handle"
+    validations:
+      required: true
+  - type: textarea
+    id: logo
+    attributes:
+      label: "Logo files / ロゴの画像"
+      description: |
+        Drag and drop the image into this box. Use an SVG, or a PNG or WebP with a transparent background, at least 400 px wide and cropped to the mark. If the logo is hard to see on a dark background, also attach a variant for dark backgrounds (for example a white version) of the same size.
+        この欄に画像をドラッグ & ドロップしてください。SVG、または背景が透明な PNG か WebP で、幅 400 px 以上、余白を切り詰めたものをお願いします。暗い背景で見えにくいロゴの場合は、同じ大きさの暗い背景用 (白抜きなど) も添付してください。
+      placeholder: "Drop the logo files here / ここに画像をドロップ"
+    validations:
+      required: true
+  - type: textarea
+    id: usage
+    attributes:
+      label: "How you use Crowi (optional) / Crowi の使い方 (任意)"
+      description: "A sentence or two is plenty. It is not published on crowi.wiki. / 1、2 文で十分です。crowi.wiki には掲載しません。"
+    validations:
+      required: false
+  - type: checkboxes
+    id: consent
+    attributes:
+      label: "Consent / 同意事項"
+      description: "To remove the logo later, open a new issue at any time. / 掲載をやめたいときは、いつでも新しい issue でお知らせください。"
+      options:
+        - label: "I am authorized to let Crowi show this organization's name and logo on crowi.wiki. / この組織の名前とロゴを crowi.wiki に掲載することを許可する権限があります。"
+          required: true
+        - label: "I understand that this issue and the files attached to it are public. / この issue と添付した画像が公開されることを理解しています。"
+          required: true

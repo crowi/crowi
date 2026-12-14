@@ -286,6 +286,8 @@ export interface UpdatePageOptions {
   preserveTimestamps?: boolean;
   /** Required (with a body equal to the one stored) when the context's kind is artifact; see `PushRevisionOptions`. */
   artifactPreWrite?: ArtifactPreWriteAccepted;
+  /** The body the writer sent, when the one stored was merged from it; see `RevisionDocument.liveWriteBase`. */
+  liveWriteBase?: string;
 }
 
 /** Options for `Page.createPage`. `creation` says whose creation it is; nothing else may stand in for it. */
@@ -2412,7 +2414,13 @@ export default (crowi: Crowi) => {
       { _id: page.pageId, path: page.path, revision: page.revision, contentType: context.contentType } as PrepareRevisionPage,
       body,
       user,
-      { editVia: options.editVia as PrepareRevisionOptions['editVia'], contentType: context.contentType, artifactPreWrite: options.artifactPreWrite },
+      {
+        editVia: options.editVia as PrepareRevisionOptions['editVia'],
+        contentType: context.contentType,
+        artifactPreWrite: options.artifactPreWrite,
+        // `savedBy` is how the writer is recognised on its next write.
+        ...(options.liveWriteBase === undefined ? {} : { liveWriteBase: options.liveWriteBase, savedBy: user._id }),
+      },
     );
     const committed = await Page.pushRevision(context, newRevision, {
       preserveTimestamps: options.preserveTimestamps,

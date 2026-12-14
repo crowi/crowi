@@ -1,6 +1,6 @@
 ---
 title: Pages
-description: Page URL hierarchy, creating, editing, moving and deleting pages
+description: Page URL hierarchy, creating, editing, moving, deleting and permissions
 ---
 
 Every piece of content in Crowi is a "page". A page's body is usually written
@@ -32,8 +32,7 @@ A path ending with `/` (for example `/dev/`) is a special page called a
 
 - A portal page is displayed together with the list of pages under that
   path. Use it as a landing page at the top of a "directory".
-- A portal page's grant is always forced to **Public**. Because it exposes
-  the list of child pages, it cannot be made restricted.
+- Portal pages can have [page permissions](./permissions). Pages below a portal inherit its settings unless they have their own. On wikis that use legacy visibility, portal pages are set to Everyone when created (the top page `/` is always set to Everyone).
 
 When a portal path exists implicitly (it has child pages but **no
 portal document of its own**), the list view shows a folder icon next
@@ -172,33 +171,18 @@ live presence is not above the title: it is a dedicated card placed below
 the statistics chips. See
 [Mobile live presence card](#mobile-live-presence-card) below.
 
-### Live presence row (above the title, wide viewports)
+### Live presence banner (above the title, wide viewports)
 
-Just above the page title, the avatars of **users who currently have the
-page open** appear in real time.
+Just above the page title, a slim banner shows **who currently has the page open**, in real time. The whole banner is a single button. When the same row also carries the visibility indicator or the table of contents button, the banner sits to their left.
 
-- **This applies only to an authenticated user viewing a normal live
-  page** — not a draft and not a stale revision. Opening the page under
-  those conditions automatically connects you to the presence channel, and
-  other viewers' avatars appear within a few seconds; an unauthenticated
-  view, a draft, or a stale-revision view never connects at all. When
-  someone leaves, their avatar disappears.
-- A user who is **also editing** gets a small `✏️` badge in the corner of
-  their avatar. This indicates that they have the
-  [Realtime collaborative editing](./realtime-editing) editor open.
-- Up to 5 avatars are shown; beyond that they collapse into `[+N]`.
-  Clicking `[+N]` opens a popover with the viewer list (your own entry is
-  labelled "(you)"). The list shows up to 20 viewers; beyond that it shows
-  how many more there are instead of listing every one.
-- **If you are the only person present, this row's visible content is not
-  shown** (the row itself keeps its reserved layout height). Your browser
-  tab already tells you that you are here, so a row with just your own
-  avatar adds no value.
-- This row appears on viewports **768px and wider**. Narrower viewports get
-  the [Mobile live presence card](#mobile-live-presence-card) instead.
-- If the realtime presence connection fails, the visible content simply
-  hides itself. The rest of the page (body, meta row, comments) keeps
-  working normally.
+- **This applies only to an authenticated user viewing a normal live page** — not a draft and not a stale revision. Opening the page under those conditions automatically connects you to the presence channel, and the banner appears within a few seconds if anyone else is there; an unauthenticated view, a draft, or a stale-revision view never connects at all.
+- The banner shows **overlapping avatars (up to 12)** plus `+N` for the rest, **a plain-language count** such as "5 viewing now" (it includes you), and **the connection state**: a green dot and `Live` while connected and receiving viewer updates, otherwise a grey dot and "Reconnecting…".
+- A user who is **also editing** is marked by small blinking dots on their avatar, and the count is followed by the number of editors, as in "· 1 editing". This indicates that they have the [Realtime collaborative editing](./realtime-editing) editor open. The dots and the number appear only while `Live`. If your OS has "reduce motion" enabled, the dots are shown without blinking.
+- Clicking the banner opens a sheet with the viewer list from the bottom of the screen (your own entry is labelled "(you)"). The list shows up to 20 viewers; beyond that it shows how many more there are instead of listing every one.
+- **If you are the only person present, the banner is not shown.** Its space keeps the same height, so the body does not move when someone joins or leaves. Your browser tab already tells you that you are here, so a banner with just your own avatar adds no value.
+- The banner appears on viewports **768px and wider**. Narrower viewports get the [Mobile live presence card](#mobile-live-presence-card) instead.
+- When you scroll down and the header shrinks to its compact form, the fixed header shows a row of small avatars instead of the banner: up to 5, with the rest collapsed into `[+N]`, which opens a popover with the viewer list. In that row, anyone who is editing gets a small `✏️` badge in the corner of their avatar.
+- If the realtime presence connection fails, the banner simply hides itself. The rest of the page (body, meta row, comments) keeps working normally.
 
 > **Note**: Live presence is the "who is here now" signal. The list of
 > people who have viewed the page in the past is available from the
@@ -223,8 +207,8 @@ Body
 
 The card shows:
 
-- **Overlapping avatars (up to 3)** plus `+N` for the rest. As on wide
-  viewports, anyone who is also editing gets a `✏️` badge.
+- **Overlapping avatars (up to 3)** plus `+N` for the rest. Anyone who is
+  also editing gets a `✏️` badge.
 - **A plain-language count** such as "5 viewing now". The count includes
   you.
 - **A connection indicator.** A green dot and `Live` only while connected
@@ -236,7 +220,7 @@ The card shows:
 The whole card is a single tap target. Tapping it opens a sheet with a
 viewer list (the current viewers, your own "(you)" label, and who is
 editing) — up to 20 entries, with an overflow count beyond that; this is
-the same list component the wide-viewport popover uses.
+the same list as the sheet the wide-viewport banner opens.
 
 - **When you are the only one present, the card and its divider collapse
   away.** When someone joins, the slot — including its spacing — expands
@@ -373,68 +357,9 @@ Deletion in Crowi has two stages.
 Note that a user page itself in the form `/user/<username>` cannot be
 deleted (it is a special page tied to the user).
 
-## Page grant
+## Page permissions
 
-Each page has a grant (visibility scope). Crowi 2.x offers the following
-three options.
-
-| Grant | Internal value | Description |
-| ----- | -------------- | ----------- |
-| Public | `1` | All signed-in users can view and edit. The default. |
-| Anyone with the link | `2` | Restricted to people with the link. A signed-in user who opens the share URL (`/<page id>?access=<key>`) is registered as an editor of that page. |
-| Just me | `4` | Only the creator can access it. |
-
-Grants behave as follows.
-
-- For pages whose grant is not Public, a grant check runs for viewing,
-  editing, commenting, and history access alike.
-- A signed-in user who opens the share URL of an **Anyone with the link**
-  page becomes an editor of that page. From then on — including by opening
-  the page's regular path directly — they can view, edit, move, delete, and
-  change its sharing settings, not just read it. Changing the page's sharing
-  settings (visibility) removes everyone who joined through the link.
-- Joining needs the key carried by the share URL; the page's ID URL
-  (`/<page id>`) alone does not admit anyone. People who manage an
-  **Anyone with the link** page see a banner near the top of the screen with
-  the share URL and a copy button. Hand out that URL to invite someone.
-- If a user without access rights directly specifies the page ID of a
-  **Just me** page, the page is treated as "not found" to hide its very
-  existence (a design that does not leak whether the user has permission).
-- A portal page (ending with `/`) is always Public.
-
-The grant can be changed while editing a page. Switching from Public to a
-restricted grant registers the acting user as a granted user.
-
-### The share URL (wikis using page permissions)
-
-On a wiki that has [switched to page permissions](../operations/upgrade), a page
-whose permissions give something to anyone with the link has a share URL. Only
-people with manage permission on the page can see it, in the banner at the top
-of the page and in the permission panel. There they can also:
-
-- **Replace the URL**: URLs handed out so far no longer admit anyone new.
-  People who already joined stay.
-- **Remove a participant**: remove the people who joined one at a time. Someone
-  who still has the URL can join again, so replace the URL as well to stop that.
-
-When the link setting is removed, or a move or similar changes which permission
-settings the page follows, everyone who joined is removed and earlier URLs stop
-working.
-
-### Visual grant signal
-
-Pages whose grant is not Public are tagged with two complementary
-visual cues, so the sharing posture is obvious at a glance:
-
-- A thin **accent strip** sits just below the screen header. **Anyone with
-  the link** pages get a dark-purple tint; **Just me** pages get a dark
-  grey one. Public pages show no strip.
-- Next to the page title, a small **grant chip** displays the icon and
-  label — 🔗 "Link only" for **Anyone with the link**, 🔒 "Just me" for
-  **Just me**. The chip's border and text colour pick up the same accent.
-
-The strip and the chip always agree on tint. Public pages have no signal —
-being readable across the team is the default state.
+Page permissions determine who can read, comment on, edit and manage a page. Permissions are inherited from higher in the path hierarchy. Open **Access** in the page header to check or change them. See [Page permissions](./permissions) for details. A wiki that still uses the older visibility settings has no **Access** button; see [Legacy visibility](./permissions#legacy-visibility).
 
 ## Related pages
 
@@ -442,3 +367,4 @@ being readable across the team is the default state.
 - [Realtime collaborative editing](./realtime-editing) — how concurrent editing works
 - [Revisions and rollback](./revisions) — viewing and restoring revisions
 - [Trash](./trash) — restoring soft-deleted pages
+- [Page permissions](./permissions) — who can read and edit

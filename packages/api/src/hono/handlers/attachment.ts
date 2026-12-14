@@ -90,6 +90,8 @@ import Debug from 'debug';
 import { createMiddleware } from 'hono/factory';
 import { Types } from 'mongoose';
 
+import { ingestEmbeddedArtifactFile } from 'src/artifact/embedded-ingest';
+import { artifactWriteRejectionBody } from 'src/artifact/write-rejection';
 import type Crowi from 'src/crowi';
 import type { AttachmentDocument } from 'src/models/attachment';
 import type { PageDocument } from 'src/models/page';
@@ -116,7 +118,15 @@ import { withRateLimit } from '../middleware/rate-limit';
 import { applyScope } from '../middleware/require-scope';
 
 import { INTERNAL_ERROR_BODY } from './_helpers/errors';
-import { allocateUploadTmpPath, loadAttachableGrantedPage, saveAttachmentFromTmp } from './attachment-save';
+import {
+  ARTIFACT_MIME_INVALID_BODY,
+  allocateUploadTmpPath,
+  buildAttachmentMarkdown,
+  cleanupTmp,
+  loadAttachableGrantedPage,
+  resolveEmbeddedArtifactUploadGate,
+  saveAttachmentFromTmp,
+} from './attachment-save';
 
 const debug = Debug('crowi:hono:handlers:attachment');
 
@@ -755,11 +765,33 @@ export const registerAttachmentRoutes = <E extends OpenAPIHono<CrowiHonoBindings
           return c.json(errorBody('DISALLOWED_MIME', disallowedMimeMessage(declaredType)), 415);
         }
 
+        const embeddedArtifact = pickString(parsed, 'artifact') === 'true';
+        if (embeddedArtifact && declaredType !== 'text/html') {
+          return c.json(ARTIFACT_MIME_INVALID_BODY, 400);
+        }
+
         let created: AttachmentDocument;
+        // Held until `saveAttachmentFromTmp` takes the tmp file over, so a throw before that still removes it.
+        let unownedTmpPath: string | null = null;
         try {
+          const gate = embeddedArtifact ? resolveEmbeddedArtifactUploadGate(crowi, file.size) : null;
+          if (gate && !gate.ok) return c.json(gate.body, 422);
+
           const persisted = await persistUploadToTmp(file, crowi.tmpDir);
+          unownedTmpPath = persisted.tmpPath;
+          let size = persisted.size;
+          if (gate) {
+            const ingested = await ingestEmbeddedArtifactFile(persisted.tmpPath, gate.snapshot);
+            if (!ingested.ok) {
+              cleanupTmp(persisted.tmpPath);
+              debug('artifact upload rejected', { reason: ingested.failure.reason, ruleId: ingested.failure.ruleId });
+              return c.json(artifactWriteRejectionBody(ingested.failure), 422);
+            }
+            size = ingested.bytes;
+          }
           // `saveAttachmentFromTmp` owns the tmp file from here on and
           // removes it whether it succeeds or throws.
+          unownedTmpPath = null;
           created = await saveAttachmentFromTmp({
             crowi,
             Attachment,
@@ -769,9 +801,11 @@ export const registerAttachmentRoutes = <E extends OpenAPIHono<CrowiHonoBindings
             tmpPath: persisted.tmpPath,
             mimetype: persisted.mimetype,
             originalName: persisted.originalname,
-            size: persisted.size,
+            size,
+            embeddedArtifact,
           });
         } catch (err) {
+          cleanupTmp(unownedTmpPath);
           debug('addAttachment error', err);
           return c.json(errorBody('UPLOAD_FAILED', 'Failed to save attachment'), 500);
         }
@@ -780,7 +814,9 @@ export const registerAttachmentRoutes = <E extends OpenAPIHono<CrowiHonoBindings
         // so it starts `inUse: false`. The next `listAttachments`
         // recomputes from the latest revision.
         const responseBody = attachmentToResponse(created, false);
-        return c.json({ attachment: responseBody, url: responseBody.url }, 200);
+        const { originalName, url, fileFormat } = responseBody;
+        const markdown = embeddedArtifact ? buildAttachmentMarkdown({ originalName, url, fileFormat, embeddedArtifact }) : undefined;
+        return c.json({ attachment: responseBody, url, ...(markdown === undefined ? {} : { markdown }) }, 200);
       })
       // --------------------------------------------------------------
       // POST /attachments/upload  (multipart/form-data)

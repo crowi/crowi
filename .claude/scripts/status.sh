@@ -116,8 +116,12 @@ since="$(git rev-list --count "$tag..main")"
 pr="-" wiki="-"
 if [ "$REMOTE" = 1 ]; then
   pr="$(gh pr list --head changeset-release/main --state open --json number --jq '.[0].number // "none"' 2>/dev/null || echo '?')"
-  n="${tag##*.}"
-  page="/crowi/release/${date//-//}/alpha-$n"
+  ver="${tag#v}"
+  case "$ver" in
+    *-*) pre="${ver#*-}"; slug="${pre%%.*}-${pre##*.}" ;;  # 2.0.0-rc.2 -> rc-2
+    *) slug="${ver//./-}" ;;                               # 2.0.1 -> 2-0-1
+  esac
+  page="/crowi/release/${date//-//}/$slug"
   # Only "Page not found" means the record is absent; any other failure
   # (network, expired login) is reported as unknown, never as missing.
   if err="$(crowi -p crowi-team-wiki get "$page" 2>&1 >/dev/null)"; then

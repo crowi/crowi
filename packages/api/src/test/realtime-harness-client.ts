@@ -26,6 +26,8 @@ export interface SpawnRealtimeHarnessOptions {
   tickMs?: number;
   deadlineMs?: number;
   graceMs?: number;
+  /** When the scheduled drain starts, if not after the grace (see `CROWI_RT_DRAIN_DELAY_MS` in the harness). */
+  drainDelayMs?: number;
   debounce?: number;
   maxDebounce?: number;
   retryMs?: number;
@@ -45,6 +47,7 @@ export function spawnRealtimeHarness(options: SpawnRealtimeHarnessOptions = {}):
         ...(options.tickMs !== undefined ? { CROWI_RT_TICK_MS: String(options.tickMs) } : {}),
         ...(options.deadlineMs !== undefined ? { CROWI_RT_DEADLINE_MS: String(options.deadlineMs) } : {}),
         ...(options.graceMs !== undefined ? { CROWI_RT_GRACE_MS: String(options.graceMs) } : {}),
+        ...(options.drainDelayMs !== undefined ? { CROWI_RT_DRAIN_DELAY_MS: String(options.drainDelayMs) } : {}),
         ...(options.debounce !== undefined ? { CROWI_RT_DEBOUNCE: String(options.debounce) } : {}),
         ...(options.maxDebounce !== undefined ? { CROWI_RT_MAX_DEBOUNCE: String(options.maxDebounce) } : {}),
         ...(options.retryMs !== undefined ? { CROWI_RT_RETRY_MS: String(options.retryMs) } : {}),

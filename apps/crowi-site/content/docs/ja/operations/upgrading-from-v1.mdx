@@ -35,16 +35,10 @@ UI とアプリケーション層は作り直されていますが、**データ
 
 ## 移行パスの現状
 
-データ形状は互換ですが、v1 → v2 の **移行パスそのものはまだ整備中**です。
+データ形状は互換なので、v2 は v1 の MongoDB を読み込めます。移行には後述の移行フレームワーク (`crowi-admin migrate`) と、検索インデックスやストレージ向けのコマンドを使います。
 
-- v1 の MongoDB をそのまま v2 で起動させる手順は技術的には可能ですが、
-  公式に検証・ドキュメント化された移行手順はまだ確立していません。
-- 一部のデータには、v2 の新機能に合わせた変換が必要なものがあります
-  (後述の wikilink 移行など)。
-- 安定版リリースに向けて、移行手順とツールは順次整備されます。
-
-このため、現時点では **本番データでの移行は行わず**、v1 データのコピーを
-使った検証環境での試用にとどめることを強くおすすめします。
+- 一部のデータには、v2 の新機能に合わせた変換が必要です (後述の wikilink の移行など)。
+- 移行の前には必ずバックアップを取得してください。そのうえで v1 のデータの複製を使った検証環境で、`crowi-admin migrate plan` で未適用の移行を確認し、移行の手順を確かめてから本番のデータに適用してください。
 
 ## 機密設定の入れ直し
 
@@ -140,6 +134,7 @@ crowi-admin migrate status
 | ---- | ---- | ---- | ---- |
 | `page-status-default` | boot | — | `page.status` のバックフィル |
 | `revisions-schema-unify` | boot | — | リビジョンスキーマの統一 (`type:snapshot` のバックフィル) |
+| `activity-unique-index-rekey` | boot | — | `activities` の、`createdAt` を含む一意インデックスの削除 |
 | `wikilink-format` | preflight | cosmetic | wikilink 記法の変換 |
 | `user-unique-prepare` | preflight | **blocking** | ユーザーの重複排除 (一意インデックスの準備) |
 | `relocate-reserved-api-paths` | preflight | cosmetic | `/api` 予約名前空間からの v1 ページ退避 |
@@ -149,7 +144,7 @@ crowi-admin migrate status
 
 severity は `preflight` 移行にのみ適用されます。`boot` 移行は自動適用され probe されないため、起動拒否の severity を持ちません。`blocking` は `user-unique-prepare` と `page-liker-seenusers-to-relations` の 2 本で、残りは `cosmetic` です。`cosmetic` が未適用でも警告は出ますが起動は拒否されません。
 
-boot 移行 (`page-status-default` / `revisions-schema-unify`) は api 起動時に
+boot 移行 (`page-status-default` / `revisions-schema-unify` / `activity-unique-index-rekey`) は api 起動時に
 自動適用されるので、運用者の操作は不要です。以下では、明示的な適用が必要な
 preflight 移行を中心に説明します。
 

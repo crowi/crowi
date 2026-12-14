@@ -1,5 +1,54 @@
 # @crowi/web
 
+## 2.0.0-rc.38
+
+### Patch Changes
+
+- 9a7fc96: The header that stays at the top while scrolling now has room below its second row, and the white ring around viewer avatars no longer sticks out under the icon (the mobile viewer banner also centres its avatars).
+- 14f69bb: On desktop, the list of people viewing a page is now a slim banner, in the same place above the title, with the number of viewers and the connection state; clicking it opens the viewer list from the bottom of the screen. People who are editing are marked with blinking dots and counted next to the viewers, and the page no longer shifts when someone joins or leaves.
+- 773da7a: Opening the sign-in screen while already signed in now takes you straight to the page you were heading to.
+  
+  The federated sign-in buttons (such as Google) now appear in a fully signed-out browser, and signing in or registering with them works to the end.
+- 17cedcf: Relative links now work: Markdown links such as `](sibling)` or `](..)` and explicit relative wikilinks (`[[./x]]`, `[[../x]]`) open the page they name from the current page's directory without a full reload, and appear in that page's backlinks. Pages written earlier get their backlinks the next time they are saved.
+- Updated dependencies [17cedcf]
+  - @crowi/api-contract@2.0.0-rc.38
+
+## 2.0.0-rc.37
+
+### Patch Changes
+
+- a40b0ea: Fix the realtime editor's browser backup of unsaved text. Dismissing the "restore unsaved changes?" prompt from an earlier visit no longer stops the backup of what you are typing now, so a crash or a closed tab after the dismissal no longer loses that text. A periodic backup older than 24 hours is no longer offered ahead of a kept copy that is still waiting to be resolved.
+- cd0db8c: Update Next.js to 16.5.1. Upcoming Next.js security fixes are released only for the 16.5 line.
+- @crowi/api-contract@2.0.0-rc.37
+
+## 2.0.0-rc.36
+
+### Patch Changes
+
+- @crowi/api-contract@2.0.0-rc.36
+
+## 2.0.0-rc.35
+
+### Patch Changes
+
+- 1327030: The page visibility that lets everyone who can sign in to the wiki read a page is now called "Everyone" (「全員」) instead of "Public" (「公開」), with a people icon, and the visibility menu explains it as "Everyone who can sign in to this wiki" so it is not mistaken for publishing the page on the internet.
+- e264beb: The page visibility chip in the page header now sits next to the table of contents button instead of beside the page title, both in the full header and in the compact bar shown after scrolling, so long titles keep their width on phones. Pages without a table of contents still show the chip on that row.
+- @crowi/api-contract@2.0.0-rc.35
+
+## 2.0.0-rc.34
+
+### Patch Changes
+
+- cea7bcf: An administrator's password reset now mails the user a reset link, signs them out and disables their current password; no screen shows an administrator a password any more, including when unlinking an external account. Invitations are always mailed. Password resets and invitations now require mail to be configured. An administrator cannot reset their own password from the user list, and a reset is refused while `CLIENT_URL` is not set. Sending a reset link, unlinking an external account, changing a user's email address and cancelling a pending page creation are recorded in the administrator audit history.
+- 183da12: Hardened realtime collaboration connections: what a read-only connection can send to editors is now restricted, only people who actually edited are recorded as collaborators, and revoking a credential now closes the collaboration, presence and notification connections opened with it.
+- 1a1213b: Link-share URLs now carry an unguessable key, and only the people who manage the share can see it, replace it, and remove participants. URLs handed out before this release no longer admit new people, and turning link sharing off removes those who joined. On wikis using the new page permissions, rebuilding the search index is recommended.
+- 74ae09b: Deleting a role on the admin Roles page now asks for confirmation first, and says that a role a page's permissions still use cannot be deleted.
+- 43a121e: Moving a folder no longer places pages into an area with its own access policy inside the destination, or onto a user's home page path; the move dialog says to move such pages separately. Restore now accepts only pages that are in the trash, and rename only pages that are not.
+- Updated dependencies [cea7bcf]
+- Updated dependencies [1a1213b]
+- Updated dependencies [ed12407]
+  - @crowi/api-contract@2.0.0-rc.34
+
 ## 2.0.0-alpha.33
 
 ### Major Changes

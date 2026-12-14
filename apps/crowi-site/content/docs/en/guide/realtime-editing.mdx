@@ -160,7 +160,7 @@ If the editor still looks wrong, reload the page.
 
 ## When a visibility change shuts you out
 
-If someone changes the page's visibility so that you can no longer see it while you are editing, your editing session ends: you can no longer edit the page or receive other people's edits, and opening the edit screen again is refused. People who can still see the page keep editing as before, and their unsaved changes stay.
+If someone changes the [page permissions](./permissions) so that you can no longer see the page while you are editing, your editing session ends: you can no longer edit the page or receive other people's edits, and opening the edit screen again is refused. If you lose only edit access and can still read the page, you reconnect in read-only mode. People who can still edit keep editing as before, and their unsaved changes stay.
 
 ## Force-reload dialog
 
@@ -176,6 +176,8 @@ modified externally. Please reload."**
   normal use.
 - Trying to keep editing after dismissing the dialog will most
   likely fail to save. Reload the page.
+
+When an AI tool, the API or the CLI rewrites the page, this dialog normally does not appear: the change flows into your editor and what you have not saved stays. A write that overlaps your unsaved edits fails on their side. You still get the dialog in some cases, such as an HTML page, or a deployment with several servers where your editing session is on a different one.
 
 ## Revision history view
 
