@@ -4,7 +4,8 @@
 // contract the release safety rules depend on.
 
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { describe, test } from 'node:test';
@@ -99,6 +100,52 @@ describe('release.yml', () => {
     const step = release.slice(at, at + 400);
     assert.match(step, /needs\.gate\.outputs\.kind == 'main'/);
     assert.match(step, /needs\.gate\.outputs\.rc_line == ''/);
+  });
+
+  test('"Point latest" keeps waiting when the registry does not list the new version yet', () => {
+    // The step runs under `bash -e`: a failing `npm view` inside an assignment
+    // must not end the step before the wait loop retries.
+    const at = stepStart(release, 'Point latest at the published versions');
+    const lines = release.slice(at).split('\n');
+    const runAt = lines.findIndex((l) => l.trim() === 'run: |');
+    const body = [];
+    for (const l of lines.slice(runAt + 1)) {
+      if (l.trim() !== '' && !l.startsWith('          ')) break;
+      body.push(l.slice(10));
+    }
+    const dir = mkdtempSync(path.join(tmpdir(), 'point-latest-'));
+    mkdirSync(path.join(dir, 'packages/api'), { recursive: true });
+    writeFileSync(path.join(dir, 'packages/api/package.json'), JSON.stringify({ name: '@crowi/api', version: '9.9.9-rc.1' }));
+    const bin = path.join(dir, 'bin');
+    mkdirSync(bin);
+    writeFileSync(
+      path.join(bin, 'npm'),
+      `#!/bin/bash
+case "$1" in
+  view)
+    if [ "$3" = version ]; then
+      n=$(cat "${dir}/views" 2>/dev/null || echo 0); echo $((n + 1)) > "${dir}/views"
+      [ "$n" -ge 1 ] || { echo 'E404' >&2; exit 1; }
+      echo 9.9.9-rc.1
+    else
+      echo 9.9.9-rc.0
+    fi ;;
+  dist-tag) echo "$3" >> "${dir}/moved" ;;
+esac
+`,
+      { mode: 0o755 },
+    );
+    writeFileSync(path.join(bin, 'sleep'), '#!/bin/bash\n', { mode: 0o755 });
+    try {
+      execFileSync('bash', ['-e', '-c', body.join('\n')], {
+        cwd: dir,
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
+        stdio: 'pipe',
+      });
+      assert.equal(readFileSync(path.join(dir, 'moved'), 'utf8').trim(), '@crowi/api@9.9.9-rc.1');
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
