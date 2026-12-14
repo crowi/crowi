@@ -177,7 +177,7 @@ Bash({ command: 'bash .claude/scripts/pr-merge-watch.sh <N>', description: 'Vers
 8. **X への投稿文を作る。** 7 と同じ条件で、英語の本投稿と、そこへ返信 (add post) でつなぐ日本語の投稿の 2 つを作り、報告に添える。投稿はしない (公開の投稿は人が行う)。
    - 英語: 1 行目に `Crowi <tag> is out.`、続けてカテゴリ別の箇条書き (7 と同じ CHANGELOG 由来の事実だけ)、GitHub Release の URL、最後に `#crowi`。
    - 日本語: 1 行目に `Crowi <tag> をリリースしました。`、英語と同じ中身を日本語で書き、最後に `#crowi`。URL は本投稿にあるので付けない。
-   - どちらも X の上限 (280。URL は 23、日本語などの全角文字は 2 と数える) に収め、数えた結果を確かめてから出す。超えたら補足から削る。
+   - どちらも X の上限 (280。URL は 23、日本語などの全角文字は 2 と数える) に収める。目で数えず、それぞれをファイルに書いて `node .claude/skills/crowi-release/scripts/count-x-chars.mjs <英語> <日本語>` で数え、exit 0 (両方 280 以下) を確かめてから出す。超えたら補足から削って数え直す。報告には数えた値を添える。
    - セキュリティ修正は、何が直ったかと更新の推奨だけを書き、攻撃の手順は書かない。
 
 ## 予行 (release-rehearsal.mjs)
