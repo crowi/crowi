@@ -1,5 +1,14 @@
 # @crowi/api
 
+## 2.0.0-rc.38
+
+### Patch Changes
+
+- c84a548: Fix mention notifications being silently lost when one save mentions several users. An index on the activity log rejected entries created in the same millisecond; it is now removed automatically the next time the api starts, with no operator action.
+- 17cedcf: Relative links now work: Markdown links such as `](sibling)` or `](..)` and explicit relative wikilinks (`[[./x]]`, `[[../x]]`) open the page they name from the current page's directory without a full reload, and appear in that page's backlinks. Pages written earlier get their backlinks the next time they are saved.
+- Updated dependencies [17cedcf]
+  - @crowi/api-contract@2.0.0-rc.38
+
 ## 2.0.0-rc.37
 
 ### Patch Changes
