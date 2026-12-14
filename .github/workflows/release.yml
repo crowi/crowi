@@ -149,7 +149,8 @@ jobs:
       # checkout is a full clone, so these fetches must not be shallow (a
       # `.git/shallow` would cut the history that `git tag --merged` reads).
       # The dev-* refs are for the check that a line is merged before main
-      # leaves pre mode.
+      # leaves pre mode. The manifest file is written outside the checkout so
+      # it can never end up in a Version PR commit.
       - name: Check what this run would release
         env:
           KIND: ${{ needs.gate.outputs.kind }}
@@ -160,7 +161,7 @@ jobs:
           if [ "$KIND" = main ]; then
             git fetch --no-tags origin '+refs/heads/dev-*:refs/remotes/origin/dev-*'
           fi
-          node scripts/release-manifest.mjs --kind "$KIND" --branch "$BRANCH" --rc-line "$RC_LINE" --rc-line-from origin/main --summary "$GITHUB_STEP_SUMMARY"
+          node scripts/release-manifest.mjs --kind "$KIND" --branch "$BRANCH" --rc-line "$RC_LINE" --rc-line-from origin/main --summary "$GITHUB_STEP_SUMMARY" --out "$RUNNER_TEMP/release-manifest.json"
 
       # Do NOT add `--tag` here while `.changeset/pre.json` has `mode: "pre"`:
       # `changeset publish` rejects any explicit tag in pre mode outright
@@ -262,17 +263,35 @@ jobs:
             --notes-file release-notes.md \
             "${FLAGS[@]}"
 
+      # What was published (the action's `published-packages`) against what the
+      # manifest planned, with the dist-tag changesets chose for each package.
+      # docker.yml's npm dist-tag check reads it from the artifact below. A
+      # mismatch is written into the record rather than failing here: failing
+      # after publish would stop Docker, and that check goes red instead. For the
+      # same reason the step itself may fail without failing the run; the check
+      # then reports the missing record.
+      - name: Record the published packages
+        if: steps.changesets.outputs.published == 'true'
+        continue-on-error: true
+        env:
+          PUBLISHED: ${{ steps.changesets.outputs['published-packages'] }}
+        run: node scripts/npm-dist-tags.mjs record --manifest "$RUNNER_TEMP/release-manifest.json" --published-json "$PUBLISHED" --out release-record.json
+
       # Hand the distribution version to docker.yml (phase-3) two ways:
       #   (a) as a step output (steps.dist.outputs.dist-version), and
       #   (b) as an artifact, which a workflow_run-triggered docker.yml can
       #       download from this (the triggering) run.
+      # dist-version.txt always exists here (its step has no continue-on-error);
+      # release-record.json may not, and its absence must not stop the upload.
       - name: Upload distribution version artifact
         if: steps.changesets.outputs.published == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: dist-version
-          path: dist-version.txt
-          if-no-files-found: error
+          path: |
+            dist-version.txt
+            release-record.json
+          if-no-files-found: warn
 
       # In pre mode changesets puts a prerelease on its channel tag and leaves
       # `latest` on an older version whenever the package already has versions
@@ -280,50 +299,20 @@ jobs:
       # `npm i @crowi/<pkg>` would install a stale release. Point `latest` at
       # what was just published. Only while main is in pre mode (RC_LINE empty):
       # after 2.0.0 main publishes to `latest` itself, and on the RC line this
-      # step would point `latest` at a release candidate. This uses the same
-      # OIDC token as the publish; each package's trusted publisher on npm must
-      # allow `npm dist-tag`. It runs last and never fails the run, because
-      # Docker only builds after a successful Release: a package whose dist-tag
-      # move is refused is left with a warning to move by hand. The package
-      # list comes from the workspace, not from the action's
-      # `publishedPackages` output, which is empty with the changesets v3 CLI:
-      # every public package whose current version is on npm but is not
-      # `latest` gets moved.
+      # would point `latest` at a release candidate. Delete this step in the
+      # commit that leaves pre mode.
+      #
+      # npm moves a dist-tag over OIDC trusted publishing only from 11.21.0 on,
+      # and each package's trusted publisher must allow `npm dist-tag`. The
+      # script waits for the published versions to appear on the registry
+      # (they have lagged the publish by up to ~9 minutes) before moving them.
+      # The step never fails the run, because Docker only builds after a
+      # successful Release; docker.yml's npm dist-tag check is what goes red
+      # when `latest` was not moved.
       - name: Point latest at the published versions
         if: steps.changesets.outputs.published == 'true' && needs.gate.outputs.kind == 'main' && needs.gate.outputs.rc_line == ''
         continue-on-error: true
+        timeout-minutes: 25
         run: |
-          # npm moves a dist-tag over OIDC trusted publishing only from 11.21.0
-          # on; older CLIs answer E401 even with "Allow npm dist-tag" enabled.
           npm install -g npm@11.21.3
-          npm --version
-          failed=0
-          for spec in $(node -e '
-            const fs = require("fs");
-            for (const dir of fs.readdirSync("packages")) {
-              const file = `packages/${dir}/package.json`;
-              if (!fs.existsSync(file)) continue;
-              const p = JSON.parse(fs.readFileSync(file, "utf8"));
-              if (!p.private) console.log(`${p.name}@${p.version}`);
-            }'); do
-            name="${spec%@*}"
-            version="${spec##*@}"
-            # A version published moments ago can take a while to show up in
-            # `npm view`; without the wait it is skipped silently and latest
-            # stays on the previous release.
-            seen=""
-            for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
-              seen="$(npm view "$spec" version 2>/dev/null || true)"
-              [ "$seen" = "$version" ] && break
-              sleep 10
-            done
-            [ "$seen" = "$version" ] || continue
-            [ "$(npm view "$name" dist-tags.latest 2>/dev/null)" = "$version" ] && continue
-            if npm dist-tag add "$spec" latest; then
-              echo "latest -> $spec"
-            else
-              echo "::warning::could not move latest to $spec; run npm dist-tag add $spec latest by hand"
-              failed=1
-            fi
-          done
-          exit $failed
+          node scripts/npm-dist-tags.mjs apply --record release-record.json --summary "$GITHUB_STEP_SUMMARY"

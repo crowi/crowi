@@ -10,7 +10,10 @@
 //   node scripts/release-manifest.mjs --kind <main|line> --branch <branch> \
 //     --rc-line <gate output> --rc-line-from <ref> [--root <dir>] \
 //     [--release-plan-json <file>] [--publish-plan-json <file>] [--npm-json <file>] \
-//     [--assume-published <name@version,...>] [--summary <file>]
+//     [--assume-published <name@version,...>] [--summary <file>] [--out <file>]
+//
+// The manifest JSON goes to stdout; --out also writes it to a file, for the steps
+// after publish (a pipe through tee would hide this script's exit code).
 //
 // Exit 0: nothing to check or all rules hold, 1: a rule is violated,
 // 2: bad usage, unreadable input or an npm failure (closed: nothing is released).
@@ -525,7 +528,9 @@ const run = async (argv) => {
 
   const manifest = buildManifest(inputs);
   const violations = checkManifest({ kind, rcLine, base, manifest });
-  process.stdout.write(`${JSON.stringify({ ...manifest, violations }, null, 2)}\n`);
+  const json = `${JSON.stringify({ ...manifest, violations }, null, 2)}\n`;
+  process.stdout.write(json);
+  if (args.out) writeFileSync(args.out, json);
   if (args.summary) appendFileSync(args.summary, renderSummary(manifest, violations));
   if (manifest.path === 'none') process.stderr.write('release-manifest: this run releases nothing (only empty changesets are waiting)\n');
   for (const v of violations) process.stderr.write(`${v.rule} ${v.message}\n`);

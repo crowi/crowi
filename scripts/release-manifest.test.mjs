@@ -365,16 +365,18 @@ describe('CLI', () => {
   const run = (dir, args) => spawnSync('node', [SCRIPT, '--root', dir, ...args], { cwd: dir, env: gitEnv(), encoding: 'utf8' });
   const releasePlan = (releases) => ({ changesets: [{ id: 'x', releases: releases.map((r) => ({ name: r.name, type: r.type })) }], releases });
 
-  test('prints the manifest as JSON and appends a summary table', () => {
+  test('prints the manifest as JSON, writes the same JSON to --out and appends a summary table', () => {
     const dir = setup({ rcLine: 'dev-2.1', branch: 'dev-2.1', pre: RC, trioVersion: '2.0.0', branches: ['main', 'dev-2.1'] });
     try {
       write(dir, 'plan.json', releasePlan(trioRel('2.0.0', '2.1.0-rc.0')));
       const summary = path.join(dir, 'summary.md');
       const r = run(dir, ['--kind', 'line', '--branch', 'main', '--rc-line', 'dev-2.1', '--rc-line-from', 'origin/main', '--release-plan-json', path.join(dir, 'plan.json'), '--summary', summary]);
       assert.equal(r.status, 1, 'the branch name main is not the line: M-1 stops it');
-      const ok = run(dir, ['--kind', 'line', '--branch', 'dev-2.1', '--rc-line', 'dev-2.1', '--rc-line-from', 'origin/main', '--release-plan-json', path.join(dir, 'plan.json'), '--summary', summary]);
+      const out = path.join(dir, 'manifest.json');
+      const ok = run(dir, ['--kind', 'line', '--branch', 'dev-2.1', '--rc-line', 'dev-2.1', '--rc-line-from', 'origin/main', '--release-plan-json', path.join(dir, 'plan.json'), '--summary', summary, '--out', out]);
       assert.equal(ok.status, 0, ok.stderr);
       const manifest = JSON.parse(ok.stdout);
+      assert.equal(readFileSync(out, 'utf8'), ok.stdout);
       assert.equal(manifest.path, 'V');
       assert.deepEqual(manifest.violations, []);
       assert.match(readFileSync(summary, 'utf8'), /\| @fx\/api \| 2\.0\.0 \| 2\.1\.0-rc\.0 \| minor \|/);

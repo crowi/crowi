@@ -70,14 +70,47 @@ jobs:
       # inputs at all, so this must not be read from the input directly.
       push: ${{ github.event.inputs.push != 'false' }}
     steps:
-      # workflow_run path: download the dist-version artifact from the
-      # triggering Release run. continue-on-error so a publish-less run (no
-      # artifact) does not fail the workflow — we treat "no artifact" as
-      # "nothing to build".
-      - name: Download distribution version artifact
+      - name: Checkout code
         if: github.event_name == 'workflow_run'
-        id: download
-        continue-on-error: true
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        if: github.event_name == 'workflow_run'
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+
+      # workflow_run path: a Release that published nothing uploaded no
+      # dist-version artifact, and that means "nothing to build". A listing
+      # that fails, or an artifact that exists but does not download, fails
+      # this job instead of quietly skipping the build. The listing is retried a
+      # few times so a transient API error does not stop the images.
+      - name: Find distribution version artifact
+        if: github.event_name == 'workflow_run'
+        id: find
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          listed=false
+          for wait in 5 15 30; do
+            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/artifacts?per_page=100" > "$RUNNER_TEMP/artifacts.json"; then
+              listed=true
+              break
+            fi
+            sleep "$wait"
+          done
+          if [ "$listed" != true ]; then
+            echo "::error::could not list the artifacts of Release run $RUN_ID after 3 tries"
+            exit 1
+          fi
+          node scripts/npm-dist-tags.mjs find-artifact --list "$RUNNER_TEMP/artifacts.json" --name dist-version --head-sha "$RUN_HEAD_SHA" --github-output "$GITHUB_OUTPUT"
+
+      - name: Download distribution version artifact
+        if: github.event_name == 'workflow_run' && steps.find.outputs.present == 'true'
         uses: actions/download-artifact@v8
         with:
           name: dist-version
@@ -91,7 +124,7 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           INPUT_VERSION: ${{ github.event.inputs.version }}
           INPUT_REF: ${{ github.event.inputs.ref }}
-          DOWNLOAD_OUTCOME: ${{ steps.download.outcome }}
+          PRESENT: ${{ steps.find.outputs.present }}
           RUN_HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
         run: |
           if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
@@ -111,9 +144,12 @@ jobs:
             fi
           else
             # workflow_run: build only if the Release produced a dist-version artifact.
-            if [ "$DOWNLOAD_OUTCOME" != "success" ] || [ ! -f dist-version/dist-version.txt ]; then
+            if [ "$PRESENT" != "true" ]; then
               echo "Release run published nothing (no dist-version artifact); skipping image build."
               echo "should-build=false" >> "$GITHUB_OUTPUT"
+            elif [ ! -f dist-version/dist-version.txt ]; then
+              echo "::error::the dist-version artifact has no dist-version.txt"
+              exit 1
             else
               DIST_VERSION="$(tr -d '[:space:]' < dist-version/dist-version.txt)"
               echo "should-build=true" >> "$GITHUB_OUTPUT"
@@ -123,6 +159,42 @@ jobs:
               echo "checkout-ref=$RUN_HEAD_SHA" >> "$GITHUB_OUTPUT"
             fi
           fi
+
+  # Read-only check that the release's npm dist-tags are what the release rules
+  # say (scripts/npm-dist-tags.mjs verify), from the record Release uploaded
+  # with dist-version. It runs beside the image build and nothing needs it, so a
+  # wrong dist-tag turns this workflow red without stopping the images or the
+  # announcement. `resolve` has already told "no artifact" (nothing published)
+  # from a failed listing or download; an artifact without the record is red.
+  npm-dist-tags:
+    needs: resolve
+    if: github.event_name == 'workflow_run' && needs.resolve.outputs.should-build == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 24.x
+
+      - name: Download the release record
+        uses: actions/download-artifact@v8
+        with:
+          name: dist-version
+          path: dist-version
+          run-id: ${{ github.event.workflow_run.id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Check the npm dist-tags
+        run: node scripts/npm-dist-tags.mjs verify --record dist-version/release-record.json --summary "$GITHUB_STEP_SUMMARY"
 
   # One job per (variant, architecture), each on a runner of that architecture,
   # so nothing runs under emulation. A real run pushes the image by digest only

@@ -4,8 +4,7 @@
 // contract the release safety rules depend on.
 
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { describe, test } from 'node:test';
@@ -102,50 +101,34 @@ describe('release.yml', () => {
     assert.match(step, /needs\.gate\.outputs\.rc_line == ''/);
   });
 
-  test('"Point latest" keeps waiting when the registry does not list the new version yet', () => {
-    // The step runs under `bash -e`: a failing `npm view` inside an assignment
-    // must not end the step before the wait loop retries.
+  test('"Point latest" runs the tested script on the record, keeps npm >= 11.21 and never fails the run', () => {
     const at = stepStart(release, 'Point latest at the published versions');
-    const lines = release.slice(at).split('\n');
-    const runAt = lines.findIndex((l) => l.trim() === 'run: |');
-    const body = [];
-    for (const l of lines.slice(runAt + 1)) {
-      if (l.trim() !== '' && !l.startsWith('          ')) break;
-      body.push(l.slice(10));
-    }
-    const dir = mkdtempSync(path.join(tmpdir(), 'point-latest-'));
-    mkdirSync(path.join(dir, 'packages/api'), { recursive: true });
-    writeFileSync(path.join(dir, 'packages/api/package.json'), JSON.stringify({ name: '@crowi/api', version: '9.9.9-rc.1' }));
-    const bin = path.join(dir, 'bin');
-    mkdirSync(bin);
-    writeFileSync(
-      path.join(bin, 'npm'),
-      `#!/bin/bash
-case "$1" in
-  view)
-    if [ "$3" = version ]; then
-      n=$(cat "${dir}/views" 2>/dev/null || echo 0); echo $((n + 1)) > "${dir}/views"
-      [ "$n" -ge 1 ] || { echo 'E404' >&2; exit 1; }
-      echo 9.9.9-rc.1
-    else
-      echo 9.9.9-rc.0
-    fi ;;
-  dist-tag) echo "$3" >> "${dir}/moved" ;;
-esac
-`,
-      { mode: 0o755 },
-    );
-    writeFileSync(path.join(bin, 'sleep'), '#!/bin/bash\n', { mode: 0o755 });
-    try {
-      execFileSync('bash', ['-e', '-c', body.join('\n')], {
-        cwd: dir,
-        env: { ...process.env, PATH: `${bin}:${process.env.PATH}` },
-        stdio: 'pipe',
-      });
-      assert.equal(readFileSync(path.join(dir, 'moved'), 'utf8').trim(), '@crowi/api@9.9.9-rc.1');
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+    const step = activeLines(release.slice(at)).join('\n');
+    assert.match(step, /continue-on-error: true/);
+    assert.match(step, /npm install -g npm@11\.(2[1-9]|[3-9]\d)\.\d+/);
+    assert.match(step, /node scripts\/npm-dist-tags\.mjs apply --record release-record\.json/);
+    assert.doesNotMatch(step, /npm (view|dist-tag)/, 'the registry is only touched from the script');
+  });
+
+  test('the record takes the action\'s published-packages output through env and goes into the dist-version artifact', () => {
+    const at = stepStart(release, 'Record the published packages');
+    const step = release.slice(at, stepStart(release, 'Upload distribution version artifact'));
+    assert.match(step, /PUBLISHED: \$\{\{ steps\.changesets\.outputs\['published-packages'\] \}\}/);
+    assert.match(step, /continue-on-error: true/);
+    assert.match(step, /npm-dist-tags\.mjs record --manifest "\$RUNNER_TEMP\/release-manifest\.json" --published-json "\$PUBLISHED" --out release-record\.json/);
+    assert.doesNotMatch(activeLines(release).join('\n'), /publishedPackages/);
+    const upload = release.slice(stepStart(release, 'Upload distribution version artifact'), stepStart(release, 'Point latest at the published versions'));
+    assert.match(upload, /dist-version\.txt/);
+    assert.match(upload, /release-record\.json/);
+    assert.match(upload, /if-no-files-found: warn/);
+    assert.ok(at < stepStart(release, 'Upload distribution version artifact'));
+  });
+
+  test('the manifest step writes its file with --out, outside the checkout, and through no pipe', () => {
+    const at = stepStart(release, 'Check what this run would release');
+    const step = activeLines(release.slice(at, stepStart(release, 'Create bot App token'))).join('\n');
+    assert.match(step, /--out "\$RUNNER_TEMP\/release-manifest\.json"/);
+    assert.doesNotMatch(step, /\|\s*tee|release-manifest\.mjs[^\n]*\|/);
   });
 });
 
@@ -181,6 +164,31 @@ describe('ci.yml and release-line-state.yml', () => {
 });
 
 describe('docker.yml', () => {
+  test('the npm dist-tag check is read-only, can go red, and nothing waits for it', () => {
+    const docker = readWorkflow('docker.yml');
+    const job = jobBlock(docker, 'npm-dist-tags');
+    assert.match(job, /needs: resolve/);
+    assert.match(job, /if: github\.event_name == 'workflow_run' && needs\.resolve\.outputs\.should-build == 'true'/);
+    assert.doesNotMatch(job, /continue-on-error/);
+    assert.doesNotMatch(job, /id-token|write/);
+    assert.match(job, /npm-dist-tags\.mjs verify --record dist-version\/release-record\.json/);
+    for (const other of ['build', 'build-web', 'merge', 'announce']) {
+      const needs = /needs: (.+)/.exec(jobBlock(docker, other))?.[1] ?? '';
+      assert.doesNotMatch(needs, /npm-dist-tags/, `${other} must not wait for the npm dist-tag check`);
+    }
+  });
+
+  test('resolve tells "no artifact" from a failed listing or download: only a listing without it skips the build', () => {
+    const resolve = jobBlock(readWorkflow('docker.yml'), 'resolve');
+    assert.doesNotMatch(activeLines(resolve).join('\n'), /continue-on-error/);
+    assert.match(resolve, /npm-dist-tags\.mjs find-artifact --list "\$RUNNER_TEMP\/artifacts\.json" --name dist-version --head-sha "\$RUN_HEAD_SHA"/);
+    assert.match(resolve, /if: github\.event_name == 'workflow_run' && steps\.find\.outputs\.present == 'true'/);
+    assert.match(resolve, /PRESENT: \$\{\{ steps\.find\.outputs\.present \}\}/);
+    assert.doesNotMatch(resolve, /DOWNLOAD_OUTCOME/);
+    assert.match(resolve, /for wait in \d+ \d+ \d+; do\n\s+if gh api "repos\/\$GITHUB_REPOSITORY\/actions\/runs\/\$RUN_ID\/artifacts/, 'the listing is retried');
+    assert.match(resolve, /could not list the artifacts of Release run \$RUN_ID after 3 tries/);
+  });
+
   test('the merge job takes the tag rule from main and passes the existing tags', () => {
     const docker = readWorkflow('docker.yml');
     assert.equal((docker.match(/- name: Compute image tags/g) ?? []).length, 1, 'the step exists in the merge job only');

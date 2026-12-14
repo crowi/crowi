@@ -132,7 +132,9 @@ OIDC publish の前提は次の組合せです（CI 設定済み・参考情報�
 <Callout type="info">
   **pre mode の間、`latest` は CI が付け替えます。**
 
-  changesets は pre mode のとき、公開済みの版がすべて同じ pre tag の prerelease のパッケージだけを `latest` に載せ、ほかは pre tag (`rc` など) にだけ載せます。alpha から rc に移ったパッケージと、alpha より前に `0.1.0-dev` を手で publish した `@crowi/plugin-slack` は後者で、そのままだと `npm i @crowi/<パッケージ>` が古い版を入れます。そこで Release の workflow の最後の手順が、publish したパッケージの `latest` を今回の版に付け替えます。publish と同じ OIDC を使うので、各パッケージの npm の trusted publisher の設定で「Allow npm dist-tag」を有効にしておきます。付け替えに失敗したパッケージは、workflow の警告に出るので、そのときだけ `npm dist-tag add <パッケージ>@<版> latest` を手で実行します。
+  changesets は pre mode のとき、公開済みの版がすべて同じ pre tag の prerelease のパッケージだけを `latest` に載せ、ほかは pre tag (`rc` など) にだけ載せます。alpha から rc に移ったパッケージと、alpha より前に `0.1.0-dev` を手で publish した `@crowi/plugin-slack` は後者で、そのままだと `npm i @crowi/<パッケージ>` が古い版を入れます。そこで Release の workflow の最後の手順が、今回 publish したパッケージのうち changesets が `latest` に載せなかったものの `latest` を、今回の版に付け替えます。npm に版が現れるまでには publish から数分かかることがあるので、最大 15 分待ってから付け替え、付け替えた後に読み直して確かめます。deprecate された版と、`latest` がすでに新しい版を指しているパッケージは付け替えません。付け替えにも trusted publishing の OIDC を使い、npm はパッケージごとに OIDC のトークンを取得して npm のトークンに交換します。dist-tag の権限は publish の権限とは別なので、各パッケージの npm の trusted publisher の設定で「Allow npm dist-tag」を有効にしておきます。
+
+  付け替えの結果は `docker.yml` の `npm-dist-tags` job が npm から読み直して確かめ、想定と違えばその job が失敗し、直すための `npm dist-tag add` のコマンドを job summary に出します。この job が失敗したときだけ、そのコマンドを手で実行します。この job は image の build を止めません。
 
   publish に `--tag` を足して回避することはできません。pre mode では `changeset publish` が明示の tag を拒否して exit 1 になり、publish 自体が走りません。
 </Callout>
