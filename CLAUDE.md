@@ -298,6 +298,8 @@ the tool that computes them, not copied into a file that nothing re-checks.
 
 **Every RFC under `docs/rfcs/` gets a Japanese translation on the team wiki as soon as a draft exists — before review, not at commit.** sotarok reviews RFCs on the wiki. When the draft file is first written, write the translation to `crowi -p crowi-team-wiki` at `/crowi/rfc/<number>-<slug>` in the same shape as the existing RFC pages: at the top, state that the English file is the source of truth and wins on any difference, and say whether it is a draft or which commit it was translated from; point links to other RFCs at their `/crowi/rfc/…` pages. Update the page in the same reply whenever the draft is revised and when it is committed. Verify with `crowi -p crowi-team-wiki diff` and give the page URL when asking for review.
 
+**An RFC whose design has been implemented is a historical record; do not revise it.** When the implementation later departs from it, the implementation is the source of truth. A design decision about implemented behavior goes into a spec that changes the code, not into the RFC (sotarok's decision).
+
 #### Severity calibration: crowi is a small-scale internal tool
 
 The deployment crowi is designed for is a few to at most a few hundred people
