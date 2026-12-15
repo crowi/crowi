@@ -71,13 +71,14 @@ import { clearPageAccessTransition, computeFence, markerOwnedBy, type PageTransi
 import {
   beginPointerOperation,
   type ExtensionMarkedPage,
-  releaseMarkerWithHistory,
   type HierarchyOperationExtension,
   isHierarchyExtensionRegistered,
   type PointerExecution,
   reconcilePointerOperation,
   registerHierarchyOperationExtension,
+  releaseMarkerWithHistory,
   resumeExpiredHierarchyHolder,
+  retirePolicyChangedLinkClaims,
 } from './pointer-operation';
 import { accessPolicyChangedEvent, accessPolicyFollowedEvent, type PolicyRevisions, type PolicySideReader, pointerChangeOf } from './policy-history-sides';
 
@@ -1030,7 +1031,23 @@ async function scanMembers(crowi: Crowi, operation: AuthorizationOperationDocume
   return members;
 }
 
-/** One Page's release: the history entries it still owes and the write that removes its marker. */
+/**
+ * Whether a Page that follows another policy once released has no link claims left. The stored authority decides, as
+ * for every other judgement of the operation: claims grant only under the model.
+ */
+async function linkClaimsRetired(
+  crowi: Crowi,
+  h: StoredHierarchy,
+  page: Pick<Parameters<HierarchyOperationExtension['release']>[2], 'pageId' | 'marker' | 'final'>,
+): Promise<boolean> {
+  if (h.authority !== 'model' || !pointerChangeOf(page.marker, page.final)) return true;
+  return retirePolicyChangedLinkClaims(crowi, { pageId: page.pageId, actorId: h.actorId });
+}
+
+/**
+ * One Page's release: the link claims it loses, the history entries it still owes and the write that removes its
+ * marker. Every release of a moved or re-pointed Page passes here, whether the request, a resume or a repair drives it.
+ */
 async function releaseHierarchyPage(
   crowi: Crowi,
   operation: AuthorizationOperationDocument,
@@ -1041,6 +1058,7 @@ async function releaseHierarchyPage(
   const digest = readTransitionDigest(operation) ?? '';
   if (!(await isMover(crowi, operation, h, page.pageId))) {
     if (page.evidence.redirectTo !== null) return 'conflict';
+    if (!(await linkClaimsRetired(crowi, h, page))) return 'pending';
     // A Page the move re-points without moving it (a remainder, an absorbed destination Page) records that it now
     // follows another policy, in the same write that releases it.
     const released = await releaseMarkerWithHistory(crowi, {
@@ -1134,6 +1152,7 @@ async function releaseHierarchyPage(
       : h.command === 'restore'
         ? { kind: 'page_restored' as const, payload: { fromPath, toPath } }
         : { kind: 'page_renamed' as const, payload: { fromPath, toPath, redirectCreated, subtree: h.command === 'subtree-rename' } };
+  if (!(await linkClaimsRetired(crowi, h, page))) return 'pending';
   const released = await exitJointTransition(crowi, context, {
     actor: h.actorId,
     source: h.source,
@@ -1228,16 +1247,8 @@ export const hierarchyMoveExtension: HierarchyOperationExtension = {
     return finishDeletedPages(crowi, operation);
   },
 
-  // Every release of a moved or re-pointed Page passes here, whether the request, a resume or a repair drives it, and
-  // the marker that names the previous policy is gone right after: a Page that changes policy loses its link claims now.
-  async release(crowi, operation, page) {
-    const released = await releaseHierarchyPage(crowi, operation, page);
-    const h = released === 'released' ? readStoredHierarchy(operation) : null;
-    if (h?.authority === 'model' && pointerChangeOf(page.marker, page.final)) {
-      const { retireLinkClaims } = await import('./link-share');
-      await retireLinkClaims(crowi, { pageIds: [page.pageId], rule: 'policy-changed', actorId: h.actorId });
-    }
-    return released;
+  release(crowi, operation, page) {
+    return releaseHierarchyPage(crowi, operation, page);
   },
 
   async abandon(crowi, operation, page, renew) {

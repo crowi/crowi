@@ -90,6 +90,22 @@ afterEach(async () => {
 });
 
 describe('link claims need the access key', () => {
+  it('a key checked before the Page moved on adds no claim at the generation it moved to', async () => {
+    const { pageId } = await anchor(`/ls-${randomTag()}`, owner, sharing(owner));
+    const user = await makeUser(crowi);
+    const accessKey = await accessKeyFor(crowi, pageId);
+    const real = linkShareModule.verifyPageLinkShareKey;
+    // The Page changes generation (as a move under another policy does) right after the key was accepted.
+    jest.spyOn(linkShareModule, 'verifyPageLinkShareKey').mockImplementationOnce(async (...args) => {
+      const verified = await real(...args);
+      await pages().updateOne({ _id: pageId }, { $inc: { accessGeneration: 2 } });
+      return verified;
+    });
+    const outcome = await runClaimChangeOperation(crowi, { pageId, actorId: user._id, action: 'add', accessKey }, { ports: createRecordingPorts().ports });
+    expect(outcome.kind).not.toBe('applied');
+    expect(await holdsClaim(user._id, pageId)).toBe(false);
+  });
+
   it('runClaimChangeOperation with a wrong key adds no claim in legacy and model authority', async () => {
     const { pageId } = await anchor(`/ls-${randomTag()}`, owner, sharing(owner));
     const user = await makeUser(crowi);
@@ -303,7 +319,52 @@ describe('retirement when a Page follows another policy', () => {
     expect(await holdsClaim(repaired._id, broken)).toBe(false);
   });
 
-  it('a repair repoint stopped after its child succeeded, or left with claims it could not retire, retires them when it is resent', async () => {
+  it('a move whose retirement is left unfinished or throws keeps the Page marked until a resend retires the claims', async () => {
+    for (const stop of ['thrown', 'incomplete'] as const) {
+      const tag = randomTag();
+      const from = await anchor(`/ls-${tag}/a/`, owner, sharing(owner));
+      await anchor(`/ls-${tag}/b/`, owner, sharing(owner));
+      const doc = await readyPage(`/ls-${tag}/a/doc`, owner, { head: from.head, grant: 2 });
+      const docId = doc._id as Types.ObjectId;
+      const holder = await claimant(docId);
+      const request = {
+        command: 'rename' as const,
+        actor: owner,
+        pageId: docId,
+        newPath: `/ls-${tag}/b/doc`,
+        createRedirect: false,
+        strategy: 'adopt-destination' as const,
+      };
+      const plan = await planFor({ ...request, oldPath: null, includeDescendants: false });
+      const send = { ...request, ...confirmationOf(plan), idempotencyKey: nextKey() };
+      const marked = async () => ((await pages().findOne({ _id: docId }))?.accessPolicyTransition ?? null) !== null;
+
+      const retiredWhileMarked: boolean[] = [];
+      const retire = jest.spyOn(linkShareModule, 'retireLinkClaims').mockImplementationOnce(async () => {
+        retiredWhileMarked.push(await marked());
+        if (stop === 'thrown') throw new Error('stopped');
+        return { kind: 'incomplete' };
+      });
+      expect({ stop, outcome: (await runHierarchyCommand(send)).kind }).toEqual({ stop, outcome: 'pending' });
+      retire.mockRestore();
+      expect({ stop, retiredWhileMarked, marked: await marked(), held: await holdsClaim(holder, docId) }).toEqual({
+        stop,
+        retiredWhileMarked: [true],
+        marked: true,
+        held: true,
+      });
+      for (const row of await collectionOf('authorizationoperations').find({ state: 'pending' }).toArray()) {
+        await expireLease(collectionOf('authorizationoperations'), row._id as Types.ObjectId);
+      }
+
+      expect({ stop, outcome: (await runHierarchyCommand(send)).kind }).toEqual({ stop, outcome: 'completed' });
+      expect({ stop, marked: await marked(), held: await holdsClaim(holder, docId) }).toEqual({ stop, marked: false, held: false });
+      expect((await pages().findOne({ _id: docId }))?.path).toBe(`/ls-${tag}/b/doc`);
+      expect(await readPageLinkShare(crowi, docId)).toBeNull();
+    }
+  });
+
+  it('a repair repoint whose retirement is left unfinished or throws keeps the Page marked until a resend retires the claims', async () => {
     const admin = await adminUser();
     const root = await rootHead();
     for (const stop of ['thrown', 'incomplete'] as const) {
@@ -324,24 +385,29 @@ describe('retirement when a Page follows another policy', () => {
           capability,
         );
       };
+      const marked = async () => ((await pages().findOne({ _id: broken }))?.accessPolicyTransition ?? null) !== null;
 
-      // The child re-pointed the Page and finished; the run stopped, or its retirement answered that some were left.
-      const retire = jest.spyOn(linkShareModule, 'retireLinkClaims');
-      if (stop === 'thrown') {
-        retire.mockRejectedValueOnce(new Error('stopped'));
-        await expect(run()).rejects.toThrow('stopped');
-      } else {
-        retire.mockResolvedValueOnce({ kind: 'incomplete' });
-        expect(await run()).toMatchObject({ kind: 'result', result: { outcome: 'pending', code: 'AUTHORIZATION_INVALIDATION_PENDING' } });
-      }
+      // The child re-pointed the Page; its retirement threw, or answered that some were left, before the release.
+      const retiredWhileMarked: boolean[] = [];
+      const retire = jest.spyOn(linkShareModule, 'retireLinkClaims').mockImplementationOnce(async () => {
+        retiredWhileMarked.push(await marked());
+        if (stop === 'thrown') throw new Error('stopped');
+        return { kind: 'incomplete' };
+      });
+      expect(await run()).toMatchObject({ kind: 'result', result: { outcome: 'pending', code: 'REPAIR_BUSY' } });
       retire.mockRestore();
-      expect({ stop, held: await holdsClaim(holder._id, broken) }).toEqual({ stop, held: true });
+      expect({ stop, retiredWhileMarked, marked: await marked(), held: await holdsClaim(holder._id, broken) }).toEqual({
+        stop,
+        retiredWhileMarked: [true],
+        marked: true,
+        held: true,
+      });
       for (const row of await collectionOf('authorizationoperations').find({ state: 'pending' }).toArray()) {
         await expireLease(collectionOf('authorizationoperations'), row._id as Types.ObjectId);
       }
 
       expect(await run()).toMatchObject({ kind: 'result', result: { outcome: 'repaired' } });
-      expect({ stop, held: await holdsClaim(holder._id, broken) }).toEqual({ stop, held: false });
+      expect({ stop, marked: await marked(), held: await holdsClaim(holder._id, broken) }).toEqual({ stop, marked: false, held: false });
       expect(await readPageLinkShare(crowi, broken)).toBeNull();
     }
   });
