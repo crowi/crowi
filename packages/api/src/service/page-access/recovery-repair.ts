@@ -9,6 +9,7 @@ import {
 } from '@crowi/api-contract';
 import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
+import { nullOrValue } from 'src/models/access-components';
 import { type AuthorizationAuditKind, appendAuthorizationAuditEvent, readAuthorizationAuditEventByOperationId } from 'src/models/authorization-audit-event';
 import { canonicalJson, isObjectId, isRecord, SnapshotIntegrityError, sha256Hex } from 'src/models/authorization-model-support';
 import {
@@ -75,8 +76,8 @@ import {
   readPreparedPolicySnapshotRef,
   releaseMarkerWithHistory,
 } from './pointer-operation';
-import { accessPolicyFollowedEvent, createPolicySideReader, pointerChangeOf } from './policy-history-sides';
 import { createSnapshot, type DestructiveReason, isLegacyPublicGrant, validateRecoveryManagerAddition } from './policy-bindings';
+import { accessPolicyFollowedEvent, createPolicySideReader, pointerChangeOf } from './policy-history-sides';
 import {
   adoptionSourceOf,
   adoptOrphanPageMarker,
@@ -90,6 +91,8 @@ import {
   readRecoveryPageMetadata,
   repairDivergedPageUnderAccessTransition,
   repointSinglePage,
+  retireAfterRepoint,
+  retirePolicyChangedLinkClaims,
 } from './recovery-repair-page';
 
 /**
@@ -1238,10 +1241,24 @@ async function repointPage(
 ): Promise<RepairDomainOutcome> {
   const crowi = repair.crowi;
   const expected = fixed.expected as { pageGeneration: number; targetRevision: string; targetEpoch: number };
+  // A run that stopped after its child finished may not have retired the link claims yet: every settle retires them first.
+  const settleRetired = async (child: AuthorizationOperationDocument, settle: () => RepairDomainOutcome): Promise<RepairDomainOutcome> => {
+    const retired = await retireAfterRepoint(
+      crowi,
+      {
+        pageId: id(fixed.pageId),
+        observedPointer: fixed.observedPointer ? id(fixed.observedPointer) : null,
+        target: { policyId: id(fixed.targetPolicyId) },
+        actorId: id(repair.operation.actorKey),
+      },
+      { kind: 'terminal', operation: child },
+    );
+    return retired.kind === 'pending' ? pending('AUTHORIZATION_INVALIDATION_PENDING') : settle();
+  };
   const known = (repair.progress as RecoveryRepairProgress).targetOperationId;
   if (isLowercaseObjectIdHex(known)) {
     const child = await readAuthorizationOperationPrimary(crowi, id(known));
-    if (child && child.state !== 'pending') return settleRepointChild(child);
+    if (child && child.state !== 'pending') return settleRetired(child, () => settleRepointChild(child));
   }
   if (typeof fixed.path !== 'string' || fixed.observedPointer === undefined) return settled({ outcome: 'failed', partial: false });
   const context = repairContextOf(repair, deps);
@@ -1269,7 +1286,10 @@ async function repointPage(
       // A child that finished with its obligations already done is ended here, by this maintenance run.
       if (child && child.state === 'pending' && isRecord(readOperationProgress(child).repairObligationCandidate)) {
         const ended = await endCandidateTarget(repair, deps, child._id);
-        if (ended) return ended;
+        if (ended) {
+          const done = await readAuthorizationOperationPrimary(crowi, child._id);
+          return done && done.state !== 'pending' ? settleRetired(done, () => ended) : ended;
+        }
         return pending('AUTHORIZATION_INVALIDATION_PENDING');
       }
       return pending(
@@ -1465,6 +1485,11 @@ type AdoptReceipt = {
   observedGeneration: number;
   final: { policyId: string; headRevision: string; authorizationPath: string };
   source: Record<string, unknown>;
+  /**
+   * Whether the Page followed the final policy both before the adopted operation and when it was adopted. Only then are
+   * its link claims kept; a receipt without it retires them.
+   */
+  keepsLinkClaims?: boolean;
 };
 
 const readAdoptReceipt = (progress: RecoveryRepairProgress): AdoptReceipt | null => {
@@ -1473,6 +1498,16 @@ const readAdoptReceipt = (progress: RecoveryRepairProgress): AdoptReceipt | null
     return null;
   if (!isRecord(raw.final) || !isRecord(raw.source)) return null;
   return raw as unknown as AdoptReceipt;
+};
+
+/**
+ * Whether a marked Page followed `policyId` before the operation that marked it and still does: the stored pointer and
+ * the marker's sealed source both name it. An unreadable marker proves nothing about the policy before.
+ */
+const followsBeforeAndNow = (meta: Extract<Awaited<ReturnType<typeof readRecoveryPageMetadata>>, { kind: 'readable' }>, policyId: Types.ObjectId): boolean => {
+  const raw = meta.marker?.sourceDigestInputs.effectiveAccessPolicyId;
+  const before = isRecord(raw) ? nullOrValue(raw) : null;
+  return !!meta.evidence.effectiveAccessPolicyId?.equals(policyId) && isObjectId(before) && before.equals(policyId);
 };
 
 const adoptSteps = (progress: RecoveryRepairProgress): Record<string, unknown> => (isRecord(progress.adoptSteps) ? progress.adoptSteps : {});
@@ -1546,6 +1581,7 @@ async function adoptMarker(
       observedGeneration: meta.evidence.accessGeneration,
       final: { policyId: fixed.targetPolicyId, headRevision: expected.targetRevision, authorizationPath: meta.evidence.path },
       source: adoptionSourceOf(meta.evidence, meta.evidence.accessGeneration) as unknown as Record<string, unknown>,
+      keepsLinkClaims: followsBeforeAndNow(meta, id(fixed.targetPolicyId)),
     };
     const recorded = await advanceOperationProgress(repair, {
       firstDurableStep: true,
@@ -1611,6 +1647,11 @@ async function adoptMarker(
       const indexed = await indexPageInSearchByIdStrict(crowi, fixed.pageId);
       if (!indexed.ok) return pending('REPAIR_CHILD_PENDING');
       if (!(await step({ strict: true }))) return LEASE_LOST;
+    }
+    // Claims taken under the policy before are retired while the marker is still held, so a stop cannot skip them.
+    if (receipt.keepsLinkClaims !== true && adoptSteps(repair.progress as RecoveryRepairProgress).linkClaimsRetired !== true) {
+      if (!(await retirePolicyChangedLinkClaims(crowi, pageId, id(repair.operation.actorKey)))) return pending('AUTHORIZATION_INVALIDATION_PENDING');
+      if (!(await step({ linkClaimsRetired: true }))) return LEASE_LOST;
     }
     // At least one invalidation attempt before the release; whether it was accepted is the obligation's own business.
     if ((await runInvalidationObligation(repair, repairContextOf(repair, deps))) === 'lease-lost') return LEASE_LOST;
