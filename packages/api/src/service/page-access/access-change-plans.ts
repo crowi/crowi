@@ -94,6 +94,7 @@ export const ACCESS_CHANGE_REFUSAL_STATUS: Record<AccessChangeRefusalCode, Acces
   RATE_LIMITED: 429,
   IMPACT_BUSY: 503,
   AUTHORIZATION_UNAVAILABLE: 503,
+  DESTRUCTIVE_CONFIRMATION_REQUIRED: 409,
 };
 
 /** Not an `Error` on purpose: a refusal is an answer, so it carries no stack and is never caught by accident. */

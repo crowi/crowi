@@ -1,14 +1,20 @@
 import type { PageAccessSummary, PageWithRevision } from '@crowi/api-contract';
 import { PageGrantEnum, PageStatusEnum } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { createElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildPageInviteUrl } from '@/lib/build-page-share-url';
 import { RestrictedShareBanner, shouldShowRestrictedShareBanner } from './restricted-share-banner';
 
 const KEY = 'k'.repeat(22);
-const { usePageLinkShareKey } = vi.hoisted(() => ({ usePageLinkShareKey: vi.fn() }));
-vi.mock('@/lib/use-page-link-share', () => ({ usePageLinkShareKey }));
+const { usePageLinkShareKey, readKey } = vi.hoisted(() => ({ usePageLinkShareKey: vi.fn(), readKey: vi.fn() }));
+vi.mock('@/lib/use-page-link-share', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/use-page-link-share')>()),
+  usePageLinkShareKey,
+}));
+vi.mock('@/lib/api-client', () => ({ apiClient: { pages: { ':pageId': { access: { 'link-share': { $get: readKey } } } } } }));
 usePageLinkShareKey.mockReturnValue({ data: KEY });
 
 afterEach(() => {
@@ -194,5 +200,37 @@ describe('RestrictedShareBanner', () => {
     expect(screen.queryByRole('button', { name: /dismiss|close/i })).toBeNull();
     // Only the one copy button — no second (dismiss) control.
     expect(screen.getAllByRole('button')).toHaveLength(1);
+  });
+});
+
+describe('RestrictedShareBanner after a change of policy re-keyed the page', () => {
+  it('offers no URL while the key is read again or after that read failed, and the new one once it is read', async () => {
+    const actual = await vi.importActual<typeof import('@/lib/use-page-link-share')>('@/lib/use-page-link-share');
+    const { invalidateAfterPageAccessChange } = await vi.importActual<typeof import('@/lib/use-page-access')>('@/lib/use-page-access');
+    usePageLinkShareKey.mockImplementation(actual.usePageLinkShareKey);
+    const wire = (status: number, body: unknown) => ({ status, json: async () => body });
+    readKey.mockResolvedValueOnce(wire(200, { accessKey: 'o'.repeat(22) }));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    try {
+      render(createElement(QueryClientProvider, { client }, createElement(RestrictedShareBanner, { pageId: 'p1', variant: 'model' })));
+      await screen.findByDisplayValue(buildPageInviteUrl('p1', 'o'.repeat(22)));
+
+      let release: (value: unknown) => void = () => undefined;
+      readKey.mockReturnValueOnce(new Promise((resolve) => (release = resolve)));
+      act(() => invalidateAfterPageAccessChange(client));
+      await waitFor(() => expect(readKey).toHaveBeenCalledTimes(2));
+      expect(screen.queryByDisplayValue(buildPageInviteUrl('p1', 'o'.repeat(22)))).toBeNull();
+      expect(screen.queryByRole('textbox')).toBeNull();
+
+      await act(async () => release(wire(500, {})));
+      await waitFor(() => expect(client.getQueryState(['page-link-share', 'key', 'p1'])?.status).toBe('error'));
+      expect(screen.queryByRole('textbox')).toBeNull();
+
+      readKey.mockResolvedValueOnce(wire(200, { accessKey: 'n'.repeat(22) }));
+      await act(async () => void (await client.refetchQueries({ queryKey: ['page-link-share', 'key', 'p1'] })));
+      await screen.findByDisplayValue(buildPageInviteUrl('p1', 'n'.repeat(22)));
+    } finally {
+      usePageLinkShareKey.mockReset().mockReturnValue({ data: KEY });
+    }
   });
 });

@@ -99,9 +99,15 @@ export function pointerChangeOf(
   marker: Pick<PageAccessTransition, 'sourceDigestInputs'>,
   final: PageTransitionFinal,
 ): { before: Types.ObjectId | null; after: Types.ObjectId } | null {
-  const after = final.effectiveAccessPolicyId ?? null;
+  return policyPointerChange(nullOrValue(marker.sourceDigestInputs.effectiveAccessPolicyId), final.effectiveAccessPolicyId ?? null);
+}
+
+/** The change from one followed policy to another, or `null` when there is no final policy or it is the same one. */
+export function policyPointerChange(
+  before: Types.ObjectId | null,
+  after: Types.ObjectId | null,
+): { before: Types.ObjectId | null; after: Types.ObjectId } | null {
   if (!after) return null;
-  const before = nullOrValue(marker.sourceDigestInputs.effectiveAccessPolicyId);
   return before?.equals(after) ? null : { before, after };
 }
 

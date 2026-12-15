@@ -20,6 +20,7 @@ const STALE = /(Out of date|古くなりました)/;
 const STALE_REASON = /(out of date because related settings changed|提案後に関連する設定が変わったため)/;
 const MINIMAL_STATUS = /(can no longer see the content of this plan|この plan の内容を表示する権限がありません)/;
 const DENIED = /(cannot be shown|この権限変更は表示できません)/;
+const LINK_WARNING_TITLE = /(This change affects link sharing|リンク共有に影響する変更です)/;
 
 type Binding = { principalType: 'role' | 'user' | 'linkClaimant'; principalId: string; level: string };
 
@@ -226,5 +227,38 @@ test.describe('access change plans', () => {
     await expect(userBPage.getByText(DENIED)).toBeVisible();
     await expect(userBPage.getByRole('button', { name: REVIEW })).toHaveCount(0);
     await expect(userBPage.getByRole('button', { name: APPROVE })).toHaveCount(0);
+  });
+
+  test('a plan that ends the link share asks again after its acknowledgements, and completes once confirmed', async ({ userAPage, userBPage }) => {
+    const aId = await currentUserIdFromContext(userAPage.context());
+    const path = uniquePath('link-claims');
+    const pageId = await createPageViaApi(userAPage.context(), { path, body: '# Plan\n\nshared body' });
+    await installOwnPolicyViaApi(userAPage.context(), pageId, [
+      { principalType: 'user', principalId: aId, level: 'manage' },
+      { principalType: 'linkClaimant', principalId: '*', level: 'read' },
+    ]);
+    // Someone joins through the link first, so there is someone the plan would cut off.
+    await userAPage.goto(path);
+    const shareUrl = await userAPage.getByRole('textbox', { name: /^(Share URL|共有の URL)$/ }).inputValue();
+    await userBPage.goto(shareUrl);
+    await expect(userBPage.getByText('shared body')).toBeVisible();
+    const token = await issueProposerToken(userAPage.context());
+    const { reviewPath } = await proposeReplace(token, pageId, [{ principalType: 'user', principalId: aId, level: 'manage' }]);
+
+    await openReview(userAPage, reviewPath);
+    await userAPage.getByRole('button', { name: REVIEW }).click();
+    const approve = userAPage.getByRole('button', { name: APPROVE });
+    await expect(approve).toBeVisible();
+    const boxes = userAPage.getByRole('checkbox');
+    const count = await boxes.count();
+    for (let i = 0; i < count; i++) await boxes.nth(i).check();
+    await approve.click();
+
+    const dialog = userAPage.getByRole('alertdialog');
+    await expect(dialog.getByText(LINK_WARNING_TITLE)).toBeVisible();
+    await dialog.getByRole('button', { name: APPROVE }).click();
+    await expect(userAPage.getByTestId('access-plan-status')).toContainText(COMPLETED, { timeout: 30_000 });
+    const policy = await readPolicy(userAPage.context(), pageId);
+    expect(policy.bindings.map((entry) => entry.principalType)).toEqual(['user']);
   });
 });

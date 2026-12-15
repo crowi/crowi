@@ -1,6 +1,6 @@
 import { m } from '@paraglide/messages.js';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { createElement } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -250,6 +250,82 @@ describe('AccessChangePlanReview display', () => {
     expect(await text(m['access_plan.denied']())).toBeTruthy();
     expect(screen.queryByText('/target/page', { exact: false })).toBeNull();
     expect(screen.getByRole('button', { name: m['access_plan.reload']() })).toBeTruthy();
+  });
+});
+
+describe('AccessChangePlanReview link-claim warning', () => {
+  const DIGEST = '1'.repeat(64);
+  const warning = (over: Record<string, unknown> = {}) =>
+    wire(409, {
+      error: {
+        code: 'DESTRUCTIVE_CONFIRMATION_REQUIRED',
+        message: 'x',
+        details: { reason: 'link-claims-retired', digest: DIGEST, linkClaimantCount: 2, linkShareRevoked: false, ...over },
+      },
+    });
+  const reviewAndApprove = async () => {
+    postReview.mockResolvedValue(wire(200, reviewBody()));
+    showing(approvable());
+    mount();
+    fireEvent.click(await screen.findByRole('button', { name: m['access_plan.review_button']() }));
+    fireEvent.click(await screen.findByLabelText(m['access_plan.ack_scope_expands']()));
+    fireEvent.click(screen.getByLabelText(m['access_plan.ack_inheritance_changes']()));
+    fireEvent.click(screen.getByRole('button', { name: m['access_plan.approve_button']() }));
+  };
+
+  it('asks after the acknowledgements, sends nothing more on cancel, and approves again with the digest on confirm', async () => {
+    postApprove.mockResolvedValueOnce(warning());
+    await reviewAndApprove();
+    const dialog = await screen.findByRole('alertdialog');
+    expect(within(dialog).getByText(m['edit.page_access.confirm_link_claims_title']())).toBeTruthy();
+    expect(dialog.textContent).toContain(m['edit.page_access.confirm_link_claims_count']({ count: 2 }));
+    expect(dialog.textContent).not.toContain(m['edit.page_access.confirm_link_share_revoked']());
+    expect(screen.queryByText(m['access_plan.refused_heading']({ op: m['access_plan.op_approve'](), code: 'DESTRUCTIVE_CONFIRMATION_REQUIRED' }))).toBeNull();
+
+    fireEvent.click(within(dialog).getByRole('button', { name: m['common.cancel']() }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(postApprove).toHaveBeenCalledTimes(1);
+
+    postApprove.mockResolvedValueOnce(warning());
+    fireEvent.click(screen.getByRole('button', { name: m['access_plan.approve_button']() }));
+    const again = await screen.findByRole('alertdialog');
+    postApprove.mockResolvedValueOnce(wire(200, approvable({ state: 'completed', execution: executionOf({ outcome: 'applied' }) })));
+    fireEvent.click(within(again).getByRole('button', { name: m['access_plan.approve_button']() }));
+    await waitFor(() => expect(postApprove).toHaveBeenCalledTimes(3));
+    expect(postApprove.mock.calls[2][0].json).toEqual({
+      digest: 'digest-1',
+      reviewId: REVIEW_ID,
+      acknowledgements: expect.arrayContaining(['scope-expands', 'inheritance-changes']),
+      linkClaimConfirmationDigest: DIGEST,
+    });
+  });
+
+  it('says only that shared links stop working when nobody joined, and that the number is unknown when it could not be counted', async () => {
+    postApprove.mockResolvedValueOnce(warning({ linkClaimantCount: 0, linkShareRevoked: true }));
+    await reviewAndApprove();
+    let dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).toContain(m['edit.page_access.confirm_link_share_revoked']());
+    expect(dialog.textContent).not.toContain(m['edit.page_access.confirm_link_claims_count']({ count: 0 }));
+    expect(dialog.textContent).not.toContain(m['edit.page_access.confirm_link_claims_one']());
+    fireEvent.click(within(dialog).getByRole('button', { name: m['common.cancel']() }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+
+    postApprove.mockResolvedValueOnce(warning({ linkClaimantCount: null, linkShareRevoked: null }));
+    fireEvent.click(screen.getByRole('button', { name: m['access_plan.approve_button']() }));
+    dialog = await screen.findByRole('alertdialog');
+    expect(dialog.textContent).toContain(m['edit.page_access.confirm_link_claims_unknown']());
+    expect(dialog.textContent).toContain(m['edit.page_access.confirm_link_share_maybe_revoked']());
+  });
+
+  it('notes that the evaluation leaves the link claims out when the policy a page follows changes, and only then', async () => {
+    showing(planOf());
+    const first = mount();
+    expect(await text(m['access_plan.impact_excludes_link_claim_retirement']())).toBeTruthy();
+    first.unmount();
+    showing(planOf({ details: detailsOf({ diff: pageDiff({ policyState: { before: 'explicit', after: 'explicit' } }) }) }));
+    mount();
+    await text('/target/page');
+    expect(screen.queryByText(m['access_plan.impact_excludes_link_claim_retirement']())).toBeNull();
   });
 });
 

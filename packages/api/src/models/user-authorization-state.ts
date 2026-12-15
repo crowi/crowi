@@ -10,6 +10,7 @@ import {
   guarded,
   isObjectId,
   isRecord,
+  readBudgetMaxTimeMs,
   RUNTIME_BRANDS,
   sameStringList,
   sha256Hex,
@@ -831,6 +832,32 @@ export async function listClaimedPageIdsPrimary(
     const items = rows.slice(0, CLAIMED_PAGE_PAGE_MAX).map((row) => row._id);
     return Object.freeze({ items: Object.freeze(items), next: rows.length > CLAIMED_PAGE_PAGE_MAX ? items[items.length - 1] : null });
   });
+}
+
+/**
+ * The actors holding a confirmed claim (never only a reservation) on any of the Pages, in `userId` order from the
+ * primary, at most `limit` (1..100) per call and bounded by `budget`. `next` is the cursor of the following call.
+ */
+export async function captureConfirmedLinkClaimantIds(
+  crowi: Crowi,
+  input: { pageIds: readonly Types.ObjectId[]; after: Types.ObjectId | null; limit: number; budget: AuthorizationReadBudget },
+): Promise<{ items: Types.ObjectId[]; next: Types.ObjectId | null }> {
+  if (input.pageIds.length === 0) return { items: [], next: null };
+  const limit = Math.min(Math.max(input.limit, 1), CLAIMANT_PAGE_MAX);
+  const maxTimeMS = readBudgetMaxTimeMs(input.budget);
+  return guarded(
+    MODULE,
+    async () => {
+      const filter: Record<string, unknown> = { 'claims.pageId': { $in: [...input.pageIds] } };
+      if (input.after) filter.userId = { $gt: input.after };
+      const rows = (await compileUserAuthorizationState(crowi)
+        .collection.find(filter, { projection: { _id: 0, userId: 1 }, sort: { userId: 1 }, limit: limit + 1, maxTimeMS, readPreference: 'primary' })
+        .toArray()) as unknown as { userId: Types.ObjectId }[];
+      const items = rows.slice(0, limit).map((row) => row.userId);
+      return { items, next: rows.length > limit ? items[items.length - 1] : null };
+    },
+    input.budget,
+  );
 }
 
 /** How many actors hold a claim on the Page (a reservation alone is not a claim), from the primary. */

@@ -65,6 +65,7 @@ const MESSAGES: Record<AccessChangeRefusalCode, string> = {
   RATE_LIMITED: 'Too many requests',
   IMPACT_BUSY: 'The impact evaluation is busy; try again shortly',
   AUTHORIZATION_UNAVAILABLE: 'Authorization is temporarily unavailable',
+  DESTRUCTIVE_CONFIRMATION_REQUIRED: 'Confirm the effect on link sharing',
 };
 
 const INTERNAL_ERROR_ENVELOPE = { error: { code: 'INTERNAL_ERROR' as const, message: 'Internal server error' } };

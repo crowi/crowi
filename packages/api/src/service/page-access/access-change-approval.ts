@@ -1,4 +1,10 @@
-import type { AccessChangeAcknowledgement, AccessChangePlan, AccessChangeRejection, AccessChangeReview } from '@crowi/api-contract';
+import type {
+  AccessChangeAcknowledgement,
+  AccessChangeApprovalRequest,
+  AccessChangePlan,
+  AccessChangeRejection,
+  AccessChangeReview,
+} from '@crowi/api-contract';
 import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import {
@@ -49,6 +55,7 @@ import {
   writePageAccessPolicyCommand,
 } from './anchor-ops';
 import type { AuthorizationOperationDispatcher } from './authorization-operations';
+import { linkClaimConfirmationDigestOf, linkClaimRetirementTargetOf, requireLinkClaimRetirementConfirmation } from './link-claim-retirement-confirmation';
 import { findOverlappingPendingTopology, pointerTargetDigest, resumeExpiredHierarchyHolder } from './pointer-operation';
 
 /**
@@ -377,6 +384,7 @@ async function buildPageDomain(
           actorId: objectIdHex(approverId),
           source: SYSTEM_SOURCE,
           historyAction: 'install',
+          linkClaimRetirement: 'policy-changed',
         },
         policy: { policyId: objectIdHex(policyId), policyRevision, expectedHeadRevision },
         bindings,
@@ -425,6 +433,7 @@ async function buildPageDomain(
         actorId: objectIdHex(approverId),
         source: SYSTEM_SOURCE,
         historyAction: 'remove',
+        linkClaimRetirement: 'policy-changed',
       },
       confirmation: confirmation(removalDigest),
       audit: null,
@@ -637,7 +646,7 @@ export async function approveAccessChange(
   crowi: Crowi,
   principal: AccessChangePrincipal,
   plan: AccessChangePlanDocument,
-  body: { digest: string; reviewId: string; acknowledgements: readonly string[] },
+  body: AccessChangeApprovalRequest,
   dispatcher: AuthorizationOperationDispatcher,
 ): Promise<AccessChangePlan | Refusal> {
   if (principal.credential.kind !== 'web') return refuse('WEB_APPROVAL_REQUIRED');
@@ -681,6 +690,31 @@ export async function approveAccessChange(
   const execution = await buildExecution(crowi, plan, { evaluation, evidence }, principal.userId, review, required, now);
   if (execution instanceof AccessChangeRefusal) return execution;
 
+  let acceptedAt = now;
+  const planCommand = readPlanCommand(plan);
+  if (planCommand.kind === 'page-policy.replace' || planCommand.kind === 'page-policy.inherit') {
+    const target = linkClaimRetirementTargetOf({ command: execution.domainCommand, intent: execution.domainIntent });
+    const warning = target
+      ? await requireLinkClaimRetirementConfirmation(crowi, {
+          target,
+          actorId: principal.userId,
+          digest: linkClaimConfirmationDigestOf({
+            kind: 'plan-approval',
+            actorId: hex(principal.userId),
+            scope: [hex(plan._id), plan.digest, hex(review.reviewId), review.reviewDigest],
+          }),
+          confirmedDigest: body.linkClaimConfirmationDigest,
+        })
+      : null;
+    // The count takes time, so both deadlines are judged again at the moment the approval would be accepted.
+    acceptedAt = await readPrimaryServerTime(crowi);
+    const expired = await refusalForState(crowi, plan, acceptedAt);
+    if (expired) return expired;
+    if (review.validUntil.getTime() <= acceptedAt.getTime()) return refuse('REVIEW_STALE', { planId: hex(plan._id) });
+    if (warning) return refuse('DESTRUCTIVE_CONFIRMATION_REQUIRED', warning);
+    execution.acceptedAt = acceptedAt;
+  }
+
   // (c) One compare-and-set fixes the actor, the command and the key.
   const claimed = await claimAccessChangeExecution(crowi, {
     planId: plan._id,
@@ -688,14 +722,14 @@ export async function approveAccessChange(
     reviewId: review.reviewId,
     approverId: principal.userId,
     reviewDigest: review.reviewDigest,
-    now,
+    now: acceptedAt,
     execution,
   });
   if (!claimed) {
     const current = await readAccessChangePlan(crowi, plan._id);
     if (!current) return refuse('NOT_FOUND');
     if (current.execution) return statusOf(crowi, principal, plan._id);
-    return (await refusalForState(crowi, current, now)) ?? refuse('REVIEW_STALE', { planId: hex(plan._id) });
+    return (await refusalForState(crowi, current, await readPrimaryServerTime(crowi))) ?? refuse('REVIEW_STALE', { planId: hex(plan._id) });
   }
 
   // (d)-(g)

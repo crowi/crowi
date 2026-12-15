@@ -7,7 +7,7 @@ import type { AuthorizationOperationDocument } from 'src/models/authorization-op
 import { findPendingMutationOperationPrimary, readAuthorizationOperationPrimary, readRepairCorrelation } from 'src/models/authorization-operation';
 import type { PageDocument } from 'src/models/page';
 import { objectIdHex } from 'src/models/page-access-canonical';
-import { GRANT_PUBLIC } from 'src/models/page-grants';
+import { GRANT_PUBLIC, GRANT_RESTRICTED } from 'src/models/page-grants';
 import { addPageLinkClaim, removePageLinkClaim } from 'src/models/page-link-claim';
 import { deletePageLinkShare } from 'src/models/page-link-share';
 import { acquirePageWriteSite } from 'src/models/page-write-site';
@@ -30,6 +30,7 @@ import {
   PageEvidenceMalformedError,
   type PageVersionEvidence,
   type RawPageWriteSnapshot,
+  readRequestAuthority,
 } from '../page-authorization-evaluator';
 import { authorizePageRead } from '../page-authorization-read';
 import { authorizePageMutation } from '../page-authorization-write';
@@ -941,7 +942,9 @@ export type ClaimChangeOutcome =
   /** The Page is hidden from the actor, or the claim is pending, unconfirmed or refused (capacity included). */
   | { kind: 'not-found' }
   /** The Page is visible to exist but not readable and not claimable. */
-  | { kind: 'not-granted' };
+  | { kind: 'not-granted' }
+  /** As `not-granted`, for a share URL that no longer works: a stale key, or the Page no longer shares by link. */
+  | { kind: 'link-unavailable' };
 
 export type ClaimChangeInput =
   | { pageId: Types.ObjectId; actorId: Types.ObjectId; action: 'add'; accessKey: string }
@@ -994,11 +997,22 @@ export async function runClaimChangeOperation(crowi: Crowi, input: ClaimChangeIn
   const decisions = keyed ? decided : { ...decided, eligibility: 'ineligible' as const };
   const markerArm = getActivationSnapshot(crowi).arms['page-marker-producers'];
   const listed = evidence.grantedUsers.some((id) => id.equals(input.actorId));
+  // Why a caller who knows the Page is refused: only a stale key or a Page without a link share is told apart.
+  const refusal = async (): Promise<ClaimChangeOutcome> => {
+    if (listed) return { kind: 'not-granted' };
+    if (!keyed) return { kind: 'link-unavailable' };
+    if (readRequestAuthority(crowi).mode === 'legacy') {
+      return evidence.grant === GRANT_RESTRICTED ? { kind: 'not-granted' } : { kind: 'link-unavailable' };
+    }
+    const { sharesByLink } = await import('./link-share');
+    return (await sharesByLink(crowi, input.pageId)) === false ? { kind: 'link-unavailable' } : { kind: 'not-granted' };
+  };
 
   if (!markerArm) {
     if (decisions.read === 'allow') return { kind: 'applied', page: await responsePageOf(crowi, snapshot), granted: false };
     if (decisions.read !== 'deny-forbidden') return { kind: 'not-found' };
-    if (decisions.eligibility !== 'claim-eligible' || listed) return { kind: 'not-granted' };
+    if (listed) return { kind: 'not-granted' };
+    if (decisions.eligibility !== 'claim-eligible') return refusal();
     // F-1: the read that needs no write is answered above even while frozen; a new legacy claim is not.
     assertLegacyAuthorizationWritable(crowi, { kind: 'claim-add' });
     return addToPageOnly(crowi, input.pageId, input.actorId);
@@ -1008,7 +1022,7 @@ export async function runClaimChangeOperation(crowi: Crowi, input: ClaimChangeIn
   const needsClaim = decisions.eligibility === 'claim-eligible' && !claim.claimed;
   if (!needsClaim) {
     if (decisions.read === 'allow') return { kind: 'applied', page: await responsePageOf(crowi, snapshot), granted: false };
-    return decisions.read === 'deny-forbidden' ? { kind: 'not-granted' } : { kind: 'not-found' };
+    return decisions.read === 'deny-forbidden' ? refusal() : { kind: 'not-found' };
   }
   // A reader who reaches the Page some other way and is not listed is left as is; a listed one missing its claim is
   // completed (an unchanged Page write and the promotion), and a refused one is a new claim.

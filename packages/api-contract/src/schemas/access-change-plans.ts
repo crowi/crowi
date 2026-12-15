@@ -3,6 +3,7 @@ import type { ErrorCode } from '../errors/codes';
 import { PrincipalNamesSchema, UpdateRootPolicyRequestSchema } from './admin/access';
 import { PagePermissionLevelSchema } from './admin/roles';
 import { AuthenticationRequiredErrorSchema, UserStatusErrorSchema, ValidationErrorSchema } from './common';
+import { LinkClaimRetirementConfirmationSchema } from './page-access';
 
 /**
  * Wire shapes of a permission-change plan (`/access-change-plans`): the single command a token proposes, the
@@ -286,6 +287,7 @@ const SHARED_ERROR_CODES = [
   'ROOT_PAGE_FOLLOWS_DEFAULT',
   'AUTHORIZATION_OPERATION_IN_PROGRESS',
   'POLICY_MODEL_REQUIRED',
+  'DESTRUCTIVE_CONFIRMATION_REQUIRED',
   'INTERNAL_ERROR',
 ] as const satisfies readonly ErrorCode[];
 
@@ -313,22 +315,27 @@ export const ACCESS_CHANGE_ERROR_CODES = [
 export const AccessChangeErrorCodeSchema = z.enum(ACCESS_CHANGE_ERROR_CODES);
 export type AccessChangeErrorCode = z.infer<typeof AccessChangeErrorCodeSchema>;
 
+const accessChangeErrorDetails = z.object({
+  planId: ObjectIdHexSchema.optional(),
+  operationId: ObjectIdHexSchema.optional(),
+  creationKey: z.string().optional(),
+  reviewUrl: z.string().nullable().optional(),
+  retryAt: IsoDateSchema.optional(),
+  blockers: z.array(AccessChangeBlockerSchema).optional(),
+  requiredScope: z.string().optional(),
+  // A link-claim refusal is only the shape above: one that lost a field must not pass as an ordinary detail.
+  reason: z
+    .string()
+    .refine((reason) => reason !== 'link-claims-retired')
+    .optional(),
+});
+
 /** The envelope the plan handlers and services return. Middleware-level failures keep their own bodies (see `AccessChangeErrorSchema`). */
 export const AccessChangeApiErrorSchema = z.object({
   error: z.object({
     code: AccessChangeErrorCodeSchema,
     message: z.string(),
-    details: z
-      .object({
-        planId: ObjectIdHexSchema.optional(),
-        operationId: ObjectIdHexSchema.optional(),
-        creationKey: z.string().optional(),
-        reviewUrl: z.string().nullable().optional(),
-        retryAt: IsoDateSchema.optional(),
-        blockers: z.array(AccessChangeBlockerSchema).optional(),
-        requiredScope: z.string().optional(),
-      })
-      .optional(),
+    details: z.union([LinkClaimRetirementConfirmationSchema, accessChangeErrorDetails]).optional(),
   }),
 });
 export type AccessChangeApiError = z.infer<typeof AccessChangeApiErrorSchema>;
