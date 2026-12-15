@@ -178,6 +178,10 @@ const PAGE_NOT_GRANTED_BODY = {
   error: { code: 'PAGE_NOT_GRANTED' as const, message: 'Page is not granted for the user' as const },
 };
 
+const PAGE_LINK_SHARE_UNAVAILABLE_BODY = {
+  error: { code: 'PAGE_LINK_SHARE_UNAVAILABLE' as const, message: 'This shared link is no longer available' as const },
+};
+
 /** A legacy ACL change the authority cutover froze (the fixed contract body; clients branch on the code). */
 const AUTHORIZATION_FROZEN_BODY = {
   error: { code: 'AUTHORIZATION_FROZEN' as const, message: 'Authorization changes are frozen' as const },
@@ -1528,6 +1532,9 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           }
           if (error.message === 'Page is not granted for the user') {
             return c.json(PAGE_NOT_GRANTED_BODY, 403);
+          }
+          if (error.name === 'Crowi:Page:LinkShareUnavailable') {
+            return c.json(PAGE_LINK_SHARE_UNAVAILABLE_BODY, 403);
           }
           return c.json(PAGE_NOT_FOUND_BODY, 404);
         }

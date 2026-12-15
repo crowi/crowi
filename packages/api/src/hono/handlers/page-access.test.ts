@@ -4,6 +4,7 @@ import { Types } from 'mongoose';
 import { canonicalizeBindings } from 'src/models/page-access-canonical';
 import { type PolicySnapshotHead, readCurrentPolicy, readPolicyByScope } from 'src/models/page-access-policy';
 import * as roleModel from 'src/models/role';
+import { readUserAuthorizationState } from 'src/models/user-authorization-state';
 import { ensureAccessPolicyBootstrap } from 'src/service/page-access/access-policy-bootstrap';
 import * as anchorOps from 'src/service/page-access/anchor-ops';
 import * as anchorResolver from 'src/service/page-access/anchor-resolver';
@@ -72,6 +73,13 @@ const suspend = async (userId: Types.ObjectId) => {
 };
 
 const sourceOf = (head: PolicySnapshotHead) => ({ policyId: hexOf(head._id), headRevision: head.headRevision as string });
+
+/** The confirmation fields a `link-claims-retired` refusal asks for. */
+const confirmLinkClaims = (refusal: Call) => ({
+  confirmDestructive: true,
+  confirmationReason: 'link-claims-retired',
+  confirmationDigest: refusal.body.error?.details?.digest as string,
+});
 
 async function makeActor(tag: string): Promise<Actor> {
   const n = seq++;
@@ -588,10 +596,11 @@ describe('Routes /api/pages/{pageId}/access (Hono)', () => {
       expect(await durableCounts()).toEqual(before);
       expect(await pointerOf(child)).toBe(hexOf(anchor.head._id));
 
-      // A manager through a user binding manages the same Page normally.
-      expect((await put(alice, anchor.pageId, { expectedRevision: anchor.head.headRevision, bindings: [binding('user', alice._id, 'manage')] })).status).toBe(
-        200,
-      );
+      // A manager through a user binding manages the same Page normally, after confirming the link holder loses it.
+      const closing = { expectedRevision: anchor.head.headRevision, bindings: [binding('user', alice._id, 'manage')] };
+      const warned = await put(alice, anchor.pageId, closing);
+      expect(warned.status).toBe(409);
+      expect((await put(alice, anchor.pageId, { ...closing, ...confirmLinkClaims(warned) })).status).toBe(200);
 
       // The root's link holder grants no more than the page one.
       await clearCollections('pageaccesspolicies', 'pageaccessgrants', 'pageaccesssnapshotmanifests');
@@ -610,16 +619,115 @@ describe('Routes /api/pages/{pageId}/access (Hono)', () => {
         body: NOT_GRANTED,
       });
       expect(await durableCounts()).toEqual(rootBefore);
-      // A Role manager installs there.
-      expect(
-        (
-          await put(dave, underRoot, {
-            expectedRevision: null,
-            expectedInheritedSource: sourceOf(rootHead),
-            bindings: [binding('role', managerRole, 'manage')],
-          })
-        ).status,
-      ).toBe(200);
+      // A Role manager installs there, after confirming the link holder loses it.
+      const installation = { expectedRevision: null, expectedInheritedSource: sourceOf(rootHead), bindings: [binding('role', managerRole, 'manage')] };
+      const asked = await put(dave, underRoot, installation);
+      expect(asked.status).toBe(409);
+      expect((await put(dave, underRoot, { ...installation, ...confirmLinkClaims(asked) })).status).toBe(200);
+    });
+  });
+
+  describe('link claim confirmation (AC-03)', () => {
+    const sharingOf = (actor: Actor) => [binding('user', actor._id, 'manage'), binding('linkClaimant', '*', 'read')];
+    const closedOf = (actor: Actor) => [binding('user', actor._id, 'manage')];
+    const claimOf = async (userId: Types.ObjectId, pageId: Types.ObjectId) =>
+      (await readUserAuthorizationState(crowi, userId)).claims.some((claim) => claim.pageId.equals(pageId));
+    const holderOn = async (pageId: Types.ObjectId) => {
+      const user = await makeUser(crowi);
+      await claimPageFor(crowi, user._id, pageId);
+      return user._id;
+    };
+    const warning = (res: Call) => res.body.error?.details;
+
+    it('asks before an install, a replacement and a removal, changing nothing until the digest is sent back', async () => {
+      const alice = await makeActor('lcw');
+      const anchor = await anchorFixture(`${PREFIX}lcw`, sharingOf(alice));
+      const child = await pageUnder(anchor.head, { path: `${PREFIX}lcw/child` });
+      const holder = await holderOn(child);
+      const before = await durableCounts();
+
+      const installed = await install(alice, child, closedOf(alice));
+      expect([installed.status, installed.body.error?.code]).toEqual([409, 'DESTRUCTIVE_CONFIRMATION_REQUIRED']);
+      expect(warning(installed)).toEqual({
+        reason: 'link-claims-retired',
+        digest: expect.stringMatching(/^[0-9a-f]{64}$/),
+        linkClaimantCount: 1,
+        linkShareRevoked: false,
+      });
+      expect(await durableCounts()).toEqual(before);
+      expect(await pointerOf(child)).toBe(hexOf(anchor.head._id));
+      expect(await claimOf(holder, child)).toBe(true);
+
+      const source = sourceOf(anchor.head);
+      const action = { expectedRevision: null, expectedInheritedSource: source, bindings: closedOf(alice) };
+      const key = nextKey();
+      const confirmed = { ...action, ...confirmLinkClaims(installed) };
+      expect((await put(alice, child, confirmed, key)).status).toBe(200);
+      expect(await claimOf(holder, child)).toBe(false);
+      // A resend of the accepted request is answered from its operation.
+      expect((await put(alice, child, confirmed, key)).status).toBe(200);
+
+      // A replacement that keeps no link share asks about the claims the Page itself holds.
+      const shared = await anchorFixture(`${PREFIX}lcw-replace`, sharingOf(alice));
+      const replaceHolder = await holderOn(shared.pageId);
+      const replacement = { expectedRevision: shared.head.headRevision, bindings: closedOf(alice) };
+      const replaced = await put(alice, shared.pageId, replacement);
+      expect([replaced.status, warning(replaced)?.linkClaimantCount]).toEqual([409, 1]);
+      expect((await readCurrentPolicy(crowi, shared.head._id))?.headRevision).toBe(shared.head.headRevision);
+      expect((await put(alice, shared.pageId, { ...replacement, ...confirmLinkClaims(replaced) })).status).toBe(200);
+      expect(await claimOf(replaceHolder, shared.pageId)).toBe(false);
+
+      // Removing the Page's own policy lands on a source without the link holder.
+      const own = await anchorFixture(`${PREFIX}lcw-remove`, sharingOf(alice));
+      const removeHolder = await holderOn(own.pageId);
+      const removed = await remove(alice, own.pageId);
+      expect([removed.status, warning(removed)?.linkClaimantCount]).toEqual([409, 1]);
+      expect((await remove(alice, own.pageId, confirmLinkClaims(removed))).status).toBe(200);
+      expect(await claimOf(removeHolder, own.pageId)).toBe(false);
+    });
+
+    it('binds a digest to the body it was given for, and validates its form', async () => {
+      const alice = await makeActor('lcd');
+      const shared = await anchorFixture(`${PREFIX}lcd`, sharingOf(alice));
+      const holder = await holderOn(shared.pageId);
+      const body = { expectedRevision: shared.head.headRevision, bindings: closedOf(alice) };
+      const asked = await put(alice, shared.pageId, body);
+      const other = await put(alice, shared.pageId, {
+        expectedRevision: shared.head.headRevision,
+        bindings: [binding('user', alice._id, 'manage'), binding('user', newId(), 'read')],
+        ...confirmLinkClaims(asked),
+      });
+      // An unknown user in the other body is refused on its own; a valid other body is asked again.
+      expect(other.status).not.toBe(200);
+      const bob = await makeUser(crowi);
+      const second = await put(alice, shared.pageId, {
+        expectedRevision: shared.head.headRevision,
+        bindings: [binding('user', alice._id, 'manage'), binding('user', bob._id, 'read')],
+        ...confirmLinkClaims(asked),
+      });
+      expect([second.status, warning(second)?.reason]).toEqual([409, 'link-claims-retired']);
+      expect(warning(second)?.digest).not.toBe(warning(asked)?.digest);
+      expect(await claimOf(holder, shared.pageId)).toBe(true);
+
+      for (const extra of [
+        { linkClaimConfirmationDigest: 'zz' },
+        { confirmDestructive: true, confirmationReason: 'link-claims-retired', confirmationDigest: 'A'.repeat(64) },
+      ]) {
+        expect((await put(alice, shared.pageId, { ...body, ...extra })).status).toBe(400);
+      }
+      expect((await readCurrentPolicy(crowi, shared.head._id))?.headRevision).toBe(shared.head.headRevision);
+    });
+
+    it('tells nothing to a caller who cannot manage the Page or writes with a token', async () => {
+      const alice = await makeActor('lcn');
+      const carol = await makeActor('lcn');
+      const shared = await anchorFixture(`${PREFIX}lcn`, sharingOf(alice));
+      await claimPageFor(crowi, carol._id, shared.pageId);
+      const body = { expectedRevision: shared.head.headRevision, bindings: closedOf(carol) };
+      const refused = await put(carol, shared.pageId, body);
+      expect([refused.status, refused.body]).toEqual([403, NOT_GRANTED]);
+      const token = createJwtUtil(crowi).signOauthAccessToken({ user: { _id: alice._id } as never, scopes: ['write', 'read'] as never, clientId: 'crowi-cli' });
+      expect((await put(token, shared.pageId, body)).body.error?.code).toBe('WEB_APPROVAL_REQUIRED');
     });
   });
 

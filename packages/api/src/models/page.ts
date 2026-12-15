@@ -1375,7 +1375,7 @@ export default (crowi: Crowi) => {
    * The claim itself — its eligibility, the Page-only add while the marker arm is off, and the claim operation
    * (reservation, Page write, actor claim and relation) once it is on — belongs to the mutation operations. This
    * static maps their outcome to the errors its callers already distinguish: a hidden or unconfirmed claim is not
-   * found, a visible but unclaimable Page is not granted. `granted` is true only when this call added the caller to
+   * found, a visible but unclaimable Page is not granted, and a share URL that no longer works is its own error. `granted` is true only when this call added the caller to
    * the Page. Search indexing and events stay with the handler.
    */
   pageSchema.statics.findPageByIdForSharedLinkAccess = async function (id, userData, accessKey) {
@@ -1389,6 +1389,8 @@ export default (crowi: Crowi) => {
       { ports: linkClaimPorts() },
     );
     if (outcome.kind === 'not-granted') throw new Error('Page is not granted for the user'); // PAGE_GRANT_ERROR
+    if (outcome.kind === 'link-unavailable')
+      throw Object.assign(new Error('This shared link is no longer available'), { name: 'Crowi:Page:LinkShareUnavailable' });
     if (outcome.kind !== 'applied') throw pageNotFoundError();
     return { page: outcome.page, granted: outcome.granted };
   };

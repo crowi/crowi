@@ -1,14 +1,17 @@
 import type { SearchDriver } from '@crowi/plugin-api';
 import type { Types } from 'mongoose';
+import * as authorizationOperation from 'src/models/authorization-operation';
 import { validateEnvelopeField } from 'src/models/authorization-operation';
 import { type PolicySnapshotHead, readPolicyByScope } from 'src/models/page-access-policy';
 import * as gateModule from 'src/models/pointer-operation-gate';
 import { acquirePointerOperationGate, readPointerOperationGate, releasePointerOperationGate } from 'src/models/pointer-operation-gate';
+import { readUserAuthorizationState } from 'src/models/user-authorization-state';
 import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
 import * as eventCommandModule from 'src/service/page-history/page-event-command';
 import { openSearchMaintenanceContext, repairPageSearchWork } from 'src/service/page-search-work';
 import {
   binding,
+  claimPageFor,
   clearCollections,
   collectionOf,
   hexOf,
@@ -1289,5 +1292,106 @@ describe('plan install: the validation gate and the restore source (AC-07, AC-08
     await pageUnder(await rootHead(), { _id: other, path: '/authz-plan-gate-raw' });
     expect(await install(alice._id, other)).toMatchObject({ outcome: 'applied' });
     expect(check).not.toHaveBeenCalled();
+  });
+});
+
+describe('pointer operations accepted before the link-claim rule was recorded (AC-07)', () => {
+  let alice: { _id: Types.ObjectId };
+
+  beforeEach(async () => {
+    alice = await makeUser(crowi);
+    await enableArmsForTest('page-marker-producers');
+    setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    setRequestAuthorityForTests(crowi, null);
+    await resetArmsForTest();
+    await clearCollections('pages', 'authorizationoperations', 'userauthorizationstates', 'pagelinkshares');
+    await gates().deleteMany({});
+    await resetNonRootPolicies();
+  });
+
+  const sharing = () => [binding('user', alice._id, 'manage'), binding('linkClaimant', '*', 'read')];
+  const anchorAt = async (path: string) => {
+    const pageId = newId();
+    const head = await publishPolicy(crowi, sharing(), { kind: 'page', anchorPageId: pageId });
+    await pageUnder(head, { _id: pageId, path });
+    return { pageId, head };
+  };
+
+  /** An install or a removal onto a sharing source, confirmed and stopped at the strict barrier with markers standing. */
+  async function stopped(mode: 'install' | 'remove', recorded: boolean) {
+    const tag = hexOf(newId()).slice(-8);
+    const parent = await anchorAt(`/old-${tag}/`);
+    const top = mode === 'remove' ? await anchorAt(`/old-${tag}/top/`) : null;
+    const pageId = top ? top.pageId : await pageUnder(parent.head, { path: `/old-${tag}/top/` });
+    const doc = await pageUnder(top ? top.head : parent.head, { path: `/old-${tag}/top/doc` });
+    const holder = await makeUser(crowi);
+    await claimPageFor(crowi, holder._id, doc);
+    const inherited = { policyId: hexOf(parent.head._id), headRevision: parent.head.headRevision as string };
+    const action: PageAccessPolicyAction = top
+      ? { kind: 'delete', expectedRevision: top.head.headRevision as string, expectedInheritedSource: inherited }
+      : { kind: 'put', bindings: sharing(), expectedRevision: null, expectedInheritedSource: inherited };
+    const run = (extra: PageAccessPolicyAction, key: string) =>
+      writePageAccessPolicyCommand(crowi, { pageId, actorId: alice._id, idempotencyKey: key, dispatcher: dispatcher(), source: 'web', action: extra });
+    const warned = await run(action, nextKey());
+    if (warned.outcome !== 'link-claim-confirmation-required') throw new Error(`no warning: ${warned.outcome}`);
+    const confirmed: PageAccessPolicyAction = {
+      ...action,
+      confirmDestructive: true,
+      confirmationReason: 'link-claims-retired',
+      confirmationDigest: warned.details.digest,
+    };
+    const strict = jest.spyOn(searchIndexModule, 'indexPageInSearchByIdStrict').mockResolvedValue({ ok: false, reason: 'SEARCH_INDEX_WRITE_FAILED' });
+    const key = nextKey();
+    expect(await run(confirmed, key)).toMatchObject({ outcome: 'pending' });
+    strict.mockRestore();
+    const row = await operations().findOne({ idempotencyKey: key });
+    if (!row?.lease) throw new Error('setup: pending operation');
+    if (!recorded) await operations().updateOne({ _id: row._id }, { $unset: { 'intent.pointer.linkClaimRetirement': '' } });
+    const held = async () => (await readUserAuthorizationState(crowi, holder._id)).claims.some((claim) => claim.pageId.equals(doc));
+    const markers = () => pages().countDocuments({ 'accessPolicyTransition.operationId': row._id });
+    return { row, key, held, markers, resend: () => run(confirmed, key) };
+  }
+
+  it.each(['install', 'remove'] as const)('releases a %s without the recorded rule keeping the claims, and retires them with it', async (mode) => {
+    for (const recorded of [false, true]) {
+      const op = await stopped(mode, recorded);
+      await expireLease(operations(), op.row._id as Types.ObjectId);
+      expect(await op.resend()).toMatchObject({ outcome: 'applied' });
+      expect({ recorded, markers: await op.markers(), held: await op.held() }).toEqual({ recorded, markers: 0, held: !recorded });
+    }
+  });
+
+  it.each(['install', 'remove'] as const)('finalizing the markers of a finished %s follows the same rule', async (mode) => {
+    for (const recorded of [false, true]) {
+      const op = await stopped(mode, recorded);
+      const lease = op.row.lease as { token: string };
+      expect(await authorizationOperation.terminalize(crowi, { id: op.row._id as Types.ObjectId, token: lease.token, result: { kind: 'applied' } })).toBe(
+        'terminalized',
+      );
+      const operation = await authorizationOperation.readAuthorizationOperationPrimary(crowi, op.row._id as Types.ObjectId);
+      const begun = await operationsModule.beginAuthorizationOperation(crowi, {
+        kind: 'recovery-repair',
+        actorKey: hexOf(alice._id),
+        command: 'recovery.repair-marker',
+        idempotencyKey: `old-fin-${hexOf(newId())}`,
+        requestFingerprint: 'b'.repeat(64),
+        intent: { repair: {}, audit: null, invalidation: { kind: 'page', pageId: hexOf(newId()) } },
+        owner: 'old-fin-test',
+      });
+      if (begun.kind !== 'created') throw new Error('setup: repair');
+      const repair = operationsModule.createOperationHandle(crowi, begun.operation, begun.token);
+      jest.spyOn(searchIndexModule, 'indexPageInSearchByIdStrict').mockResolvedValue({ ok: true });
+      await pointerOperations.finalizePointerOperationRepair(crowi, {
+        operation: operation as NonNullable<typeof operation>,
+        repair,
+        capability: authorizationOperation.mintRecoveryMaintenanceCapability(),
+      });
+      jest.restoreAllMocks();
+      expect({ recorded, markers: await op.markers(), held: await op.held() }).toEqual({ recorded, markers: 0, held: !recorded });
+    }
   });
 });
