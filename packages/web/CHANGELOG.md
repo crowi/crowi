@@ -1,5 +1,14 @@
 # @crowi/web
 
+## 2.0.0-rc.39
+
+### Patch Changes
+
+- 738d71d: The search page no longer wraps its results in a second frame, so on a phone the results use the full width instead of sitting inside a padded card. On narrow screens, page lists (search, portal listings, user pages, bookmarks, trash) leave the author's name to the avatar and give its room to the page's directory, so rows with the same title can be told apart.
+- b67d7a0: Changing a page's permissions now asks for confirmation when the change affects link sharing: when people who joined through a shared link would lose access, or when shared links of the pages that switch settings would stop working. The page permission panel and the web approval of a proposed change show how many people lose access at that moment (or that the number could not be determined) and apply the change only after it is confirmed; adding settings of its own to a page or returning it to inherited settings now retires the shared-link registrations and keys of the pages that move, even when the new settings also share by link. Opening a shared URL whose link no longer works, by someone who already knows the page exists, now shows a dedicated "this shared link no longer works" screen instead of the generic permission message.
+- Updated dependencies [b67d7a0]
+  - @crowi/api-contract@2.0.0-rc.39
+
 ## 2.0.0-rc.38
 
 ### Patch Changes
