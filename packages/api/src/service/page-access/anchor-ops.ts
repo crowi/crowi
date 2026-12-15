@@ -1,4 +1,5 @@
 import { randomBytes } from 'node:crypto';
+import type { LinkClaimRetirementConfirmation } from '@crowi/api-contract';
 import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { canonicalJson, isRecord, SnapshotIntegrityError, sha256Hex } from 'src/models/authorization-model-support';
@@ -30,6 +31,7 @@ import {
 } from './anchor-resolver';
 import { runPlanValidationGate } from './access-change-execution';
 import type { AuthorizationOperationPorts, DurableIntentEvidenceInspector } from './authorization-operation-types';
+import { linkClaimConfirmationDigestOf, linkClaimRetirementTargetOf, requireLinkClaimRetirementConfirmation } from './link-claim-retirement-confirmation';
 import {
   type AuthorizationOperationDispatcher,
   type AuthorizationOperationResumer,
@@ -88,7 +90,13 @@ export const PAGE_POLICY_DELETE = 'pages.access.policy.delete';
 
 export type InheritedSource = { policyId: string; headRevision: string };
 
-export type PageAccessPolicyConfirmation = { confirmDestructive?: boolean; confirmationDigest?: string; confirmationReason?: PageDestructiveReason };
+export type PageAccessPolicyConfirmation = {
+  confirmDestructive?: boolean;
+  confirmationDigest?: string;
+  confirmationReason?: PageDestructiveReason | 'link-claims-retired';
+  /** The link-claim confirmation carried along with a confirmation of another reason. */
+  linkClaimConfirmationDigest?: string;
+};
 
 export type PageAccessPolicyPutAction = { kind: 'put'; bindings: UnvalidatedBinding[] } & PageAccessPolicyConfirmation &
   ({ expectedRevision: null; expectedInheritedSource: InheritedSource } | { expectedRevision: string; expectedInheritedSource?: never });
@@ -130,6 +138,8 @@ export type PageAccessPolicyCommandOutcome =
   | { outcome: 'pending'; operationId: string }
   | { outcome: 'busy'; operationId?: string; retryAt?: string }
   | { outcome: 'idempotency-conflict' }
+  /** The change would take link access away and that has not been confirmed: nothing was started. */
+  | { outcome: 'link-claim-confirmation-required'; details: LinkClaimRetirementConfirmation }
   /** Link claims left over from before could not all be retired, so the edit that would share by link again was not started. */
   | { outcome: 'link-claims-pending' }
   | { outcome: 'invalid-request'; code: string; bindingErrors?: { index: number; code: string }[] }
@@ -161,6 +171,8 @@ export function pageAccessPolicyFingerprint(input: { pageId: Types.ObjectId; act
       confirmDestructive: action.confirmDestructive === true,
       confirmationDigest: action.confirmationDigest ?? null,
       confirmationReason: action.confirmationReason ?? null,
+      // Only when sent, so a request written without it keeps the fingerprint it always had.
+      ...(action.linkClaimConfirmationDigest !== undefined ? { linkClaimConfirmationDigest: action.linkClaimConfirmationDigest } : {}),
     }),
   );
 }
@@ -330,8 +342,53 @@ async function linkRetirementOf(
 
 type LinkRetirementTarget = { policyId: Types.ObjectId; regionPath?: string };
 
+/** The link-claim digest this request confirms: its own when it confirms that reason alone, else the one carried. */
+const confirmedLinkClaimDigest = (action: PageAccessPolicyAction): string | undefined => {
+  if (action.confirmDestructive !== true || action.confirmationDigest === undefined || action.confirmationReason === undefined) return undefined;
+  return action.confirmationReason === 'link-claims-retired' ? action.confirmationDigest : action.linkClaimConfirmationDigest;
+};
+
+/** A new direct request that would take link access away answers with the warning instead of starting. */
+async function checkLinkClaimConfirmation(
+  crowi: Crowi,
+  input: PageAccessPolicyCommandInput,
+  request: StartRequest,
+): Promise<Extract<PageAccessPolicyCommandOutcome, { outcome: 'link-claim-confirmation-required' }> | null> {
+  const target = linkClaimRetirementTargetOf({ command: request.command, intent: request.intent });
+  if (!target) return null;
+  const {
+    confirmDestructive: _destructive,
+    confirmationDigest: _digest,
+    confirmationReason: _reason,
+    linkClaimConfirmationDigest: _link,
+    ...unconfirmed
+  } = input.action;
+  const digest = linkClaimConfirmationDigestOf({
+    kind: 'page-policy',
+    actorId: objectIdHex(input.actorId),
+    scope: [
+      pageAccessPolicyFingerprint({ pageId: input.pageId, action: unconfirmed as PageAccessPolicyAction }),
+      target.kind,
+      target.kind === 'pointer' ? target.anchorPath : null,
+      target.kind === 'replace' ? objectIdHex(target.policyId) : target.newPolicy ? null : objectIdHex(target.targetPolicyId),
+    ],
+  });
+  const details = await requireLinkClaimRetirementConfirmation(crowi, {
+    target,
+    actorId: input.actorId,
+    digest,
+    confirmedDigest: confirmedLinkClaimDigest(input.action),
+  });
+  return details ? { outcome: 'link-claim-confirmation-required', details } : null;
+}
+
 /** A new request (never a resend): retire leftover link claims around the operation. */
 async function startNewOperation(crowi: Crowi, input: PageAccessPolicyCommandInput, request: StartRequest): Promise<PageAccessPolicyCommandOutcome> {
+  // A plan's approval asked already; nothing is retired or started before the answer.
+  if (!input.planContext) {
+    const unconfirmed = await checkLinkClaimConfirmation(crowi, input, request);
+    if (unconfirmed) return unconfirmed;
+  }
   const retirement = await linkRetirementOf(crowi, request.intent);
   const { retireDisabledLinkClaimsUnder } = await import('./link-share');
   if (retirement?.sharesAfter) {
@@ -389,6 +446,8 @@ const confirmationOf = (action: PageAccessPolicyAction, digest: string | null): 
   action.confirmDestructive === true &&
   typeof action.confirmationDigest === 'string' &&
   action.confirmationReason !== undefined &&
+  // Confirms the link claims, never a snapshot or a removal target.
+  action.confirmationReason !== 'link-claims-retired' &&
   (digest === null || action.confirmationDigest === digest)
     ? { destructive: true, digest: action.confirmationDigest, reason: action.confirmationReason }
     : { destructive: false };
@@ -402,6 +461,8 @@ export async function writePageAccessPolicyCommand(crowi: Crowi, input: PageAcce
   const { action } = input;
   if (action.confirmationDigest !== undefined && !CONFIRMATION_DIGEST.test(action.confirmationDigest))
     return { outcome: 'invalid-request', code: 'confirmation-digest' };
+  if (action.linkClaimConfirmationDigest !== undefined && !CONFIRMATION_DIGEST.test(action.linkClaimConfirmationDigest))
+    return { outcome: 'invalid-request', code: 'link-claim-confirmation-digest' };
   const command = action.kind === 'put' ? PAGE_POLICY_PUT : PAGE_POLICY_DELETE;
   const fingerprint = input.planContext?.fingerprint ?? pageAccessPolicyFingerprint({ pageId: input.pageId, action });
 
@@ -540,6 +601,7 @@ export async function writePageAccessPolicyCommand(crowi: Crowi, input: PageAcce
           actorId: objectIdHex(input.actorId),
           source,
           historyAction: 'install',
+          linkClaimRetirement: 'policy-changed',
         },
         policy: { policyId: objectIdHex(policyId), policyRevision, expectedHeadRevision: retained?.headRevision ?? null },
         bindings: ok.bindings.map(storedBinding),
@@ -588,6 +650,7 @@ export async function writePageAccessPolicyCommand(crowi: Crowi, input: PageAcce
         actorId: objectIdHex(input.actorId),
         source,
         historyAction: 'remove',
+        linkClaimRetirement: 'policy-changed',
       },
       confirmation: confirmationOf(action, removalDigest),
       audit,

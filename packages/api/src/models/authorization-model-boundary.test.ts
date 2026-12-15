@@ -302,6 +302,7 @@ describe('authorization model boundary', () => {
         'MAX_CLAIMS_PER_USER',
         'MAX_ROLES_PER_USER',
         'assessManagerLoss',
+        'captureConfirmedLinkClaimantIds',
         'compareAndSetClaims',
         'compareAndSetRoleIds',
         'countClaimReservationsPrimary',
@@ -353,6 +354,7 @@ describe('authorization model boundary', () => {
       'scanPageLinkClaimActors',
     ]);
     expect(exportsOf(shareModule)).toEqual([
+      'capturePageLinkSharePresence',
       'deletePageLinkShare',
       'ensurePageLinkShare',
       'ensurePageLinkShareIndexes',

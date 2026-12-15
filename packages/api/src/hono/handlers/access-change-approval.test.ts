@@ -3,7 +3,17 @@ import { Types } from 'mongoose';
 import { createAdminAuthorizationDispatcher } from 'src/service/page-access/admin-operations';
 import { ensureAccessPolicyBootstrap } from 'src/service/page-access/access-policy-bootstrap';
 import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
-import { binding, clearCollections, collectionOf, hexOf, newId, pageUnder, publishPolicy, resetNonRootPolicies } from 'src/test/authorization-fixtures';
+import {
+  binding,
+  claimPageFor,
+  clearCollections,
+  collectionOf,
+  hexOf,
+  newId,
+  pageUnder,
+  publishPolicy,
+  resetNonRootPolicies,
+} from 'src/test/authorization-fixtures';
 import { enableArmsForTest, resetArmsForTest } from 'src/test/page-write-helpers';
 import { crowi } from 'src/test/setup';
 import { authHeaders, createTestUser } from 'src/test/test-helpers';
@@ -218,6 +228,52 @@ describe('Routes /api/access-change-plans review, approve, resume and reject (Ho
       expect(refused.status).toBe(404);
       const resumed = await resume(carol.token, planId);
       expect([resumed.status, resumed.body.state, resumed.body.execution.outcome]).toEqual([200, 'completed', 'applied']);
+    });
+
+    it('asks about the link claims after the review, refuses a token and a malformed digest, and completes with the same review and the digest', async () => {
+      const alice = await makeActor('lcalice');
+      const carol = await makeActor('lcarol');
+      const holder = await makeActor('lcholder');
+      const sharing = [binding('user', alice._id, 'manage'), binding('user', carol._id, 'manage'), binding('linkClaimant', '*', 'read')];
+      const pageId = await ownedPage(sharing);
+      await claimPageFor(crowi, holder._id, pageId);
+      const stored = await create(alice.token, replace(pageId, sharing.slice(0, 2)));
+      const planId = stored.body.planId as string;
+      const reviewed = await review(carol.token, planId);
+      const body = { digest: stored.body.digest, reviewId: reviewed.body.reviewId, acknowledgements: reviewed.body.requiredAcknowledgements };
+
+      const asked = await approve(carol.token, planId, body);
+      expect([asked.status, asked.body.error.code]).toEqual([409, 'DESTRUCTIVE_CONFIRMATION_REQUIRED']);
+      expect(asked.body.error.details).toEqual({
+        reason: 'link-claims-retired',
+        digest: expect.stringMatching(/^[0-9a-f]{64}$/),
+        linkClaimantCount: 1,
+        linkShareRevoked: false,
+      });
+      expect((await plans().findOne({ _id: new Types.ObjectId(planId) }))?.state).toBe('proposed');
+
+      const token = await patToken(carol);
+      expect((await call(token, 'POST', `/access-change-plans/${planId}/approve`, { body })).body.error.code).toBe('WEB_APPROVAL_REQUIRED');
+      expect((await call(carol.token, 'POST', `/access-change-plans/${planId}/approve`, { body: { ...body, linkClaimConfirmationDigest: 'zz' } })).status).toBe(
+        400,
+      );
+
+      // A digest given for one review is no use on the next: the question is asked again.
+      const next = await review(carol.token, planId);
+      const again = await approve(carol.token, planId, {
+        ...body,
+        reviewId: next.body.reviewId,
+        linkClaimConfirmationDigest: asked.body.error.details.digest,
+      });
+      expect([again.status, again.body.error.code]).toEqual([409, 'DESTRUCTIVE_CONFIRMATION_REQUIRED']);
+      expect(again.body.error.details.digest).not.toBe(asked.body.error.details.digest);
+
+      const done = await approve(carol.token, planId, {
+        ...body,
+        reviewId: next.body.reviewId,
+        linkClaimConfirmationDigest: again.body.error.details.digest,
+      });
+      expect([done.status, done.body.state]).toEqual([200, 'completed']);
     });
 
     it('lets the proposer and a reviewer reject, and refuses anyone else', async () => {

@@ -93,6 +93,18 @@ describe('IdRedirector — resolves via useClaimPageLinkAccess', () => {
     expect(readPage).not.toHaveBeenCalled();
   });
 
+  it('tells a shared link that no longer works apart from a page the caller may not view', async () => {
+    claimLinkAccess.mockResolvedValue({ status: 403, json: async () => ({ error: { code: 'PAGE_LINK_SHARE_UNAVAILABLE', message: 'x' } }) });
+
+    renderWithClient('p1');
+
+    // baseLocale (ja) message text — see messages/ja.json "page.share.link_unavailable_*".
+    await waitFor(() => expect(screen.getByText('この共有リンクは使えなくなりました')).toBeInTheDocument());
+    expect(screen.getByText('ページの管理者に、もう一度共有してもらってください。')).toBeInTheDocument();
+    expect(screen.queryByText('このページを閲覧する権限がありません')).toBeNull();
+    expect(readPage).not.toHaveBeenCalled();
+  });
+
   it('shows that the page cannot be viewed when the claim hides it but the page read answers 403', async () => {
     claimLinkAccess.mockResolvedValue({ status: 404, json: async () => ({}) });
     readPage.mockResolvedValue({ status: 403, json: async () => ({}) });

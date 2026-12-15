@@ -37,6 +37,8 @@ class ClaimRequestError extends Error {
 export interface ClaimPageLinkAccessState extends PageState {
   /** The server answered the claim with something other than 401, so the key in the URL has served its purpose. */
   answered: boolean;
+  /** The Page is known to the caller, but its share URL no longer works (the key is stale, or the Page does not share by link). */
+  linkShareUnavailable: boolean;
 }
 
 function invalidateAfterClaim(queryClient: QueryClient, page: PageWithRevision): void {
@@ -73,6 +75,7 @@ export function useClaimPageLinkAccess(pageId: string, accessKey: string | null)
           page,
           notFound: false,
           notGranted: false,
+          linkShareUnavailable: false,
         };
       }
 
@@ -81,14 +84,22 @@ export function useClaimPageLinkAccess(pageId: string, accessKey: string | null)
           page: null,
           notFound: true,
           notGranted: false,
+          linkShareUnavailable: false,
         };
       }
 
       if (response.status === 403) {
+        // Only this code tells an unusable share URL from a plain refusal; a body that cannot be read is a plain refusal.
+        const code = await response
+          .json()
+          .then((body) => (body as { error?: { code?: unknown } } | null)?.error?.code)
+          .catch(() => undefined);
+        const linkShareUnavailable = code === 'PAGE_LINK_SHARE_UNAVAILABLE';
         return {
           page: null,
           notFound: false,
-          notGranted: true,
+          notGranted: !linkShareUnavailable,
+          linkShareUnavailable,
         };
       }
 
@@ -113,6 +124,7 @@ export function useClaimPageLinkAccess(pageId: string, accessKey: string | null)
     error: query.error,
     notFound: query.data?.notFound ?? false,
     notGranted: query.data?.notGranted ?? false,
+    linkShareUnavailable: query.data?.linkShareUnavailable ?? false,
     redirectTo: query.data?.page?.redirectTo ?? null,
     isDeleted: query.data?.page?.status === 'deleted',
   };

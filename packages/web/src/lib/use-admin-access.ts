@@ -58,6 +58,8 @@ export type AdminFailureDetails = {
   reason?: string;
   integrityCode?: string;
   bindingErrors?: { index: number; code: string }[];
+  linkClaimantCount?: number | null;
+  linkShareRevoked?: boolean | null;
 };
 
 /** What one admin mutation came back as. */

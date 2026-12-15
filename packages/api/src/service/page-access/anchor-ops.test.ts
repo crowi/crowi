@@ -1,11 +1,14 @@
 import type { Types } from 'mongoose';
+import { AuthorizationReadBudgetExceededError, canonicalJson, sha256Hex } from 'src/models/authorization-model-support';
 import { canonicalizeBindings } from 'src/models/page-access-canonical';
 import { readCurrentPolicyGrants } from 'src/models/page-access-grant';
 import { type PolicySnapshotHead, readCurrentPolicy, readPolicyByScope } from 'src/models/page-access-policy';
 import { readEveryoneRole } from 'src/models/role';
+import * as stateModule from 'src/models/user-authorization-state';
 import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
 import {
   binding,
+  claimPageFor,
   clearCollections,
   collectionOf,
   hexOf,
@@ -21,6 +24,8 @@ import {
 import { enableArmsForTest, resetArmsForTest } from 'src/test/page-write-helpers';
 import { crowi } from 'src/test/setup';
 import { bypassPlanValidationGateForTests } from './access-change-execution';
+import * as impactModule from './access-change-impact';
+import * as resolverModule from './anchor-resolver';
 import { createAdminAuthorizationDispatcher } from './admin-operations';
 import * as opsModule from './authorization-operations';
 import type { BeginAuthorizationOperationInput } from './authorization-operations';
@@ -760,6 +765,144 @@ describe('page policy commands — link claims (AC-5)', () => {
     } as PageAccessPolicyAction);
     expect(outcome).toEqual({ outcome: 'invalid-request', code: 'validation-error', bindingErrors: [{ index: 1, code: 'link-claimant-manage-not-allowed' }] });
     expect(await durableCounts()).toEqual(before);
+  });
+});
+
+describe('page policy commands — link claim confirmation (AC-03, AC-08)', () => {
+  let alice: { _id: Types.ObjectId };
+  let bob: { _id: Types.ObjectId };
+
+  beforeEach(async () => {
+    alice = await makeUser(crowi);
+    bob = await makeUser(crowi);
+    await enableArmsForTest('page-marker-producers');
+    setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    setRequestAuthorityForTests(crowi, null);
+    await resetArmsForTest();
+    await clearCollections('pages', 'authorizationoperations', 'userauthorizationstates', 'pagelinkshares');
+    await historyEvents().deleteMany({});
+    await collectionOf('pointeroperationgates' as never).deleteMany({});
+    await resetNonRootPolicies();
+  });
+
+  const own = (actorId: Types.ObjectId, ...extra: ReturnType<typeof binding>[]) => [binding('user', actorId, 'manage'), ...extra];
+  const link = () => binding('linkClaimant', '*', 'read');
+
+  async function anchorAt(path: string, bindings: ReturnType<typeof binding>[], parent: PolicySnapshotHead | null = null) {
+    const pageId = newId();
+    const head = await publishPolicy(crowi, bindings, { kind: 'page', anchorPageId: pageId });
+    await pageUnder(head, { _id: pageId, path });
+    return { pageId, head, parent };
+  }
+  const holderOn = async (pageId: Types.ObjectId) => {
+    const user = await makeUser(crowi);
+    await claimPageFor(crowi, user._id, pageId);
+    return user._id;
+  };
+  const warning = (outcome: PageAccessPolicyCommandOutcome) => {
+    if (outcome.outcome !== 'link-claim-confirmation-required') throw new Error(`no warning: ${JSON.stringify(outcome)}`);
+    return outcome.details;
+  };
+  const linkConfirmed = (digest: string) => ({ confirmDestructive: true, confirmationDigest: digest, confirmationReason: 'link-claims-retired' as const });
+
+  it('asks about the claims first and about losing MANAGE next, and applies only with both', async () => {
+    const parent = await anchorAt('/lcc/', own(bob._id, binding('user', alice._id, 'read')));
+    const page = await anchorAt('/lcc/doc', own(alice._id, link()), parent.head);
+    await holderOn(page.pageId);
+
+    const asked = warning(await remove(alice._id, page.pageId));
+    expect(asked).toMatchObject({ reason: 'link-claims-retired', linkClaimantCount: 1 });
+    const refused = await remove(alice._id, page.pageId, linkConfirmed(asked.digest));
+    expect(refused).toMatchObject({ outcome: 'failed', code: 'destructive-confirmation-required', reason: 'caller-loses-manage' });
+    const self = (refused as { digest: string }).digest;
+    const existing = { confirmDestructive: true, confirmationDigest: self, confirmationReason: 'caller-loses-manage' as const };
+
+    expect(warning(await remove(alice._id, page.pageId, existing))).toMatchObject({ reason: 'link-claims-retired' });
+    expect(await remove(alice._id, page.pageId, { ...existing, linkClaimConfirmationDigest: asked.digest })).toMatchObject({ outcome: 'applied' });
+  });
+
+  it('shows no count to a caller the change will refuse, and counts every Page for one who manages them all', async () => {
+    const page = await anchorAt('/lcd', own(alice._id, link()));
+    const foreign = await publishPolicy(crowi, own(bob._id, binding('user', alice._id, 'read'), link()));
+    const child = await pageUnder(foreign, { path: '/lcd/child' });
+    await holderOn(child);
+    const counted = jest.spyOn(stateModule, 'captureConfirmedLinkClaimantIds');
+
+    expect(await remove(alice._id, page.pageId)).toMatchObject({ outcome: 'failed', code: 'structural-forbidden' });
+    expect(counted).not.toHaveBeenCalled();
+
+    const mine = await publishPolicy(crowi, own(alice._id, link()));
+    await pages().updateOne({ _id: child }, { $set: { effectiveAccessPolicyId: mine._id } });
+    expect(warning(await remove(alice._id, page.pageId)).linkClaimantCount).toBe(1);
+  });
+
+  it('leaves the existing MANAGE question ahead of the structural refusal for a caller the change will refuse', async () => {
+    const parent = await anchorAt('/lce/', own(bob._id, binding('user', alice._id, 'read')));
+    const page = await anchorAt('/lce/doc', own(alice._id, link()), parent.head);
+    const foreign = await publishPolicy(crowi, own(bob._id, binding('user', alice._id, 'read'), link()));
+    await holderOn(await pageUnder(foreign, { path: '/lce/doc/child' }));
+
+    const refused = await remove(alice._id, page.pageId);
+    expect(refused).toMatchObject({ outcome: 'failed', code: 'destructive-confirmation-required', reason: 'caller-loses-manage' });
+    const digest = (refused as { digest: string }).digest;
+    expect(
+      await remove(alice._id, page.pageId, { confirmDestructive: true, confirmationDigest: digest, confirmationReason: 'caller-loses-manage' }),
+    ).toMatchObject({ outcome: 'failed', code: 'structural-forbidden' });
+  });
+
+  it('cannot tell a refusal from a count past the bound, and prefers a refusal established before it', async () => {
+    const page = await anchorAt('/lcf', own(alice._id, link()));
+    const foreign = await publishPolicy(crowi, own(bob._id, binding('user', alice._id, 'read'), link()));
+    await pageUnder(foreign, { path: '/lcf/refused' });
+    const more: Types.ObjectId[] = [];
+    for (let i = 0; i < 100; i++) more.push(await pageUnder(page.head, { path: `/lcf/p${i}` }));
+    await holderOn(more[0]);
+
+    jest.replaceProperty(impactModule.IMPACT_LIMITS, 'pages', 1 as never);
+    expect(warning(await remove(alice._id, page.pageId))).toMatchObject({ linkClaimantCount: null, linkShareRevoked: null });
+    jest.restoreAllMocks();
+
+    const real = resolverModule.scanRegion;
+    jest.spyOn(resolverModule, 'scanRegion').mockImplementation(async (c, input) => {
+      if (input.budget && input.after) throw new AuthorizationReadBudgetExceededError();
+      return real(c, input);
+    });
+    expect(await remove(alice._id, page.pageId)).toMatchObject({ outcome: 'failed', code: 'structural-forbidden' });
+  });
+
+  it('keeps the fingerprint of a request that carries no link-claim field', async () => {
+    const page = await anchorAt('/lcg', own(alice._id));
+    const state = await readPageAccessPolicyState(crowi, page.pageId);
+    if (state?.kind !== 'explicit') throw new Error('not explicit');
+    const bindings = own(alice._id, binding('user', bob._id, 'read'));
+    const action: PageAccessPolicyAction = { kind: 'put', bindings, expectedRevision: state.own.headRevision as string };
+    const key = nextKey();
+    const first = await command(alice._id, page.pageId, action, key);
+    expect(first).toMatchObject({ outcome: 'applied' });
+
+    const stored = await operations().findOne({ idempotencyKey: key });
+    const sorted = [...bindings].sort((a, b) =>
+      JSON.stringify([a.principalType, a.principalId, a.level]) < JSON.stringify([b.principalType, b.principalId, b.level]) ? -1 : 1,
+    );
+    expect(stored?.requestFingerprint).toBe(
+      sha256Hex(
+        canonicalJson({
+          pageId: hexOf(page.pageId),
+          action: 'put',
+          bindings: sorted,
+          expectedRevision: state.own.headRevision,
+          expectedInheritedSource: null,
+          confirmDestructive: false,
+          confirmationDigest: null,
+          confirmationReason: null,
+        }),
+      ),
+    );
+    expect(await command(alice._id, page.pageId, action, key)).toEqual(first);
   });
 });
 

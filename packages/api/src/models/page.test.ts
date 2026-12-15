@@ -35,6 +35,7 @@ import {
   publishPolicy,
   claimWithKey,
 } from 'src/test/authorization-fixtures';
+import { readyPage } from 'src/test/hierarchy-fixtures';
 import { creationFor, enableArmsForTest, pushRevisionForTest, resetArmsForTest, updatePageForTest } from 'src/test/page-write-helpers';
 import { allocateContentSequence } from 'src/service/page-history/content-sequence';
 import { crowi, Fixture } from 'src/test/setup';
@@ -2197,7 +2198,8 @@ describe('Page', () => {
         const result = await claimWithKey(crowi, page._id, claimant);
         expect(result.granted).toBe(false);
       } else {
-        await expect(claimWithKey(crowi, page._id, claimant)).rejects.toThrow('Page is not granted for the user');
+        // The key is right and the Page cannot be shared by link at all: the share URL is not usable.
+        await expect(claimWithKey(crowi, page._id, claimant)).rejects.toMatchObject({ name: 'Crowi:Page:LinkShareUnavailable' });
       }
       expect(await grantedUsersOf(page._id)).not.toContain(claimant._id.toString());
     });
@@ -2283,6 +2285,34 @@ describe('Page', () => {
 
       const result = await claimWithKey(crowi, page._id, claimant);
       expect(result.granted).toBe(true);
+    });
+
+    test.each([
+      true,
+      false,
+    ])('marker arm %s: a stale key or a Page that cannot be shared by link is an unavailable link, and a Page the caller cannot see stays not found', async (armOn) => {
+      const unavailable = { name: 'Crowi:Page:LinkShareUnavailable' };
+      if (armOn) await enableArmsForTest('page-marker-producers');
+      try {
+        const restricted = (await readyPage(`/link-access-model/arm-${armOn}-restricted`, linkCreator, { grant: Page.GRANT_RESTRICTED }))._id;
+        const owner = (await readyPage(`/link-access-model/arm-${armOn}-owner`, linkCreator, { grant: Page.GRANT_OWNER }))._id;
+        const outsider = await makeUser(crowi);
+
+        await expect(Page.findPageByIdForSharedLinkAccess(restricted, outsider, 'x'.repeat(22))).rejects.toMatchObject(unavailable);
+        await expect(claimWithKey(crowi, owner, outsider as never)).rejects.toMatchObject(unavailable);
+        // The Page's own reader opens it with any key.
+        expect((await Page.findPageByIdForSharedLinkAccess(restricted, { _id: linkCreator._id }, 'x'.repeat(22))).granted).toBe(false);
+
+        // Under model authority nobody learns of a Page they cannot see, whatever the key.
+        setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+        const closing = await publishPolicy(crowi, [binding('user', linkCreator._id, 'manage')]);
+        const closed = (await readyPage(`/link-access-model/arm-${armOn}-closed`, linkCreator, { head: closing, grant: Page.GRANT_RESTRICTED }))._id;
+        await expect(Page.findPageByIdForSharedLinkAccess(closed, outsider, 'x'.repeat(22))).rejects.toMatchObject({ name: 'Crowi:Page:NotFound' });
+        await expect(claimWithKey(crowi, closed, outsider as never)).rejects.toMatchObject({ name: 'Crowi:Page:NotFound' });
+      } finally {
+        setRequestAuthorityForTests(crowi, null);
+        await resetArmsForTest();
+      }
     });
 
     test('TOCTOU: a concurrent grant change landing between read and write leaves the write unmatched — fresh reread falls to 403', async () => {
@@ -2541,7 +2571,7 @@ describe('Page', () => {
           expect(writes[0].update).toEqual({ $set: { grantedUsers: [reader._id] } });
 
           // Not eligible: another grant, a trashed Page, a hidden one.
-          await expect(claimWithKey(crowi, await raw({ grant: 4 }), reader)).rejects.toThrow(notGranted);
+          await expect(claimWithKey(crowi, await raw({ grant: 4 }), reader)).rejects.toMatchObject({ name: 'Crowi:Page:LinkShareUnavailable' });
           await expect(claimWithKey(crowi, await raw({ grant: 2, status: 'deleted' }), reader)).rejects.toThrow(notGranted);
           await expect(claimWithKey(crowi, await raw({ grant: 2, status: 'draft' }), reader)).rejects.toMatchObject(notFound);
         });

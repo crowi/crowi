@@ -13,6 +13,13 @@ import {
   AccessChangeRejectionSchema,
   AccessChangeReviewSchema,
 } from '../schemas/access-change-approval';
+import { AccessChangeApiErrorSchema } from '../schemas/access-change-plans';
+import {
+  LinkClaimRetirementConfirmationSchema,
+  PageAccessErrorSchema,
+  RemovePageAccessPolicyRequestSchema,
+  ReplacePageAccessPolicyRequestSchema,
+} from '../schemas/page-access';
 import { accessChangeApprovalRoutes } from './access-change-approval';
 
 const ID = 'a'.repeat(24);
@@ -89,6 +96,68 @@ describe('AccessChangeApprovalRequestSchema', () => {
     assert.equal(AccessChangeApprovalRequestSchema.safeParse({ ...body, acknowledgements: ['yes'] }).success, false);
     assert.equal(AccessChangeApprovalRequestSchema.safeParse({ ...body, reviewId: 'x' }).success, false);
     assert.equal(AccessChangeApprovalRequestSchema.safeParse({ digest: body.digest, acknowledgements: [] }).success, false);
+  });
+});
+
+describe('link claim confirmation', () => {
+  const digest = 'e'.repeat(64);
+  const approval = { digest: 'd'.repeat(64), reviewId: ID, acknowledgements: [] };
+  const put = { expectedRevision: ID, bindings: [] };
+  const remove = { expectedRevision: ID, expectedInheritedSource: { policyId: ID, headRevision: ID } };
+  const requests = [
+    [AccessChangeApprovalRequestSchema, approval],
+    [ReplacePageAccessPolicyRequestSchema, put],
+    [RemovePageAccessPolicyRequestSchema, remove],
+  ] as const;
+
+  it('takes the carried digest as an optional lowercase 64 hex field on approve, PUT and DELETE', () => {
+    for (const [schema, body] of requests) {
+      assert.ok(schema.safeParse(body).success);
+      assert.ok(schema.safeParse({ ...body, linkClaimConfirmationDigest: digest }).success);
+      for (const bad of ['e', 'E'.repeat(64), 1]) assert.equal(schema.safeParse({ ...body, linkClaimConfirmationDigest: bad }).success, false);
+    }
+    assert.ok(
+      RemovePageAccessPolicyRequestSchema.safeParse({
+        ...remove,
+        confirmDestructive: true,
+        confirmationReason: 'link-claims-retired',
+        confirmationDigest: digest,
+      }).success,
+    );
+  });
+
+  it('reads the link-claim refusal in both envelopes, with a counted and an uncounted number', () => {
+    const counted = { reason: 'link-claims-retired', digest, linkClaimantCount: 2, linkShareRevoked: false };
+    const uncounted = { ...counted, linkClaimantCount: null, linkShareRevoked: null };
+    const linkOnly = { ...counted, linkClaimantCount: 0, linkShareRevoked: true };
+    for (const details of [counted, uncounted, linkOnly]) {
+      assert.deepEqual(LinkClaimRetirementConfirmationSchema.parse(details), details);
+      for (const schema of [PageAccessErrorSchema, AccessChangeApiErrorSchema]) {
+        const parsed = schema.parse({ error: { code: 'DESTRUCTIVE_CONFIRMATION_REQUIRED', message: 'm', details } });
+        assert.deepEqual(parsed.error.details, details);
+      }
+    }
+  });
+
+  it('refuses a link-claim refusal that lost a field or has nothing to warn of', () => {
+    const counted = { reason: 'link-claims-retired', digest, linkClaimantCount: 2, linkShareRevoked: false };
+    const { linkClaimantCount: _count, ...noCount } = counted;
+    const { linkShareRevoked: _revoked, ...noRevoked } = counted;
+    for (const details of [noCount, noRevoked, { ...counted, linkClaimantCount: 0 }]) {
+      for (const schema of [PageAccessErrorSchema, AccessChangeApiErrorSchema]) {
+        assert.equal(schema.safeParse({ error: { code: 'DESTRUCTIVE_CONFIRMATION_REQUIRED', message: 'm', details } }).success, false);
+      }
+    }
+  });
+
+  it('still reads the existing details of both envelopes', () => {
+    assert.ok(
+      PageAccessErrorSchema.safeParse({
+        error: { code: 'DESTRUCTIVE_CONFIRMATION_REQUIRED', message: 'm', details: { digest, reason: 'caller-loses-manage' } },
+      }).success,
+    );
+    assert.ok(PageAccessErrorSchema.safeParse({ error: { code: 'DESTRUCTIVE_CONFIRMATION_REQUIRED', message: 'm' } }).success);
+    assert.ok(AccessChangeApiErrorSchema.safeParse({ error: { code: 'PLAN_STALE', message: 'm', details: { planId: ID } } }).success);
   });
 });
 

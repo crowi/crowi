@@ -6436,6 +6436,32 @@ describe('Routes /api/pages/link-access (Hono claimPageLinkAccessRoute — grant
       expect(pathRes.status).toBe(200);
     });
 
+    it('answers a stale key as an unavailable link, a missing page as not found, and a reader with the page', async () => {
+      const page = await createPageViaApi(ownerToken, `${PATH_PREFIX}stale-key`, '# restricted', GRANT_RESTRICTED);
+      const stale = await request(app)
+        .post('/api/pages/link-access')
+        .set(authHeaders(claimantToken))
+        .send({ page_id: page._id, access: 'x'.repeat(22) });
+      expect(stale.status).toBe(403);
+      expect(stale.body).toEqual({ error: { code: 'PAGE_LINK_SHARE_UNAVAILABLE', message: 'This shared link is no longer available' } });
+      expect(await grantedUsersOf(page._id)).not.toContain(claimantId);
+
+      // A page nobody knows of stays not found, with the key right or wrong.
+      const missing = new Types.ObjectId().toString();
+      const gone = await request(app)
+        .post('/api/pages/link-access')
+        .set(authHeaders(claimantToken))
+        .send({ page_id: missing, access: 'x'.repeat(22) });
+      expect([gone.status, gone.body.error.code]).toEqual([404, 'PAGE_NOT_FOUND']);
+
+      // Someone who can read the page opens it with any key.
+      const read = await request(app)
+        .post('/api/pages/link-access')
+        .set(authHeaders(ownerToken))
+        .send({ page_id: page._id, access: 'x'.repeat(22) });
+      expect([read.status, read.body.page._id]).toEqual([200, page._id]);
+    });
+
     it('403s a different user who never claimed the page, both via the claim endpoint and the canonical path', async () => {
       const page = await createPageViaApi(ownerToken, `${PATH_PREFIX}never-claimed`, '# restricted', GRANT_RESTRICTED);
       const stranger = await createTestUser({
@@ -6456,9 +6482,10 @@ describe('Routes /api/pages/link-access (Hono claimPageLinkAccessRoute — grant
     ])('does not invite into a %s page (grant-on-access is confined to GRANT_RESTRICTED)', async (_label, grant) => {
       const page = await createPageViaApi(ownerToken, `${PATH_PREFIX}non-restricted-${grant}`, '# body', grant);
 
+      // The key is right, but the Page does not share by link: the share URL is told apart from a plain refusal.
       const res = await claim(claimantToken, page._id);
       expect(res.status).toBe(403);
-      expect(res.body.error.code).toBe('PAGE_NOT_GRANTED');
+      expect(res.body.error.code).toBe('PAGE_LINK_SHARE_UNAVAILABLE');
       expect(await grantedUsersOf(page._id)).not.toContain(claimantId);
     });
   });

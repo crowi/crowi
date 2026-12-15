@@ -168,6 +168,11 @@ export interface PointerOperationIntent {
   source: string;
   historyAction: 'install' | 'remove' | null;
   /**
+   * The link-claim rule an install or a removal was accepted with: `policy-changed` retires every Page whose pointer it
+   * moves before its marker goes. `null` (an operation accepted before the rule was recorded) retires none there.
+   */
+  linkClaimRetirement: 'policy-changed' | null;
+  /**
    * `recovery-pointer`: a `repoint-one` the stopped-maintenance repair began for one Page whose pointer is broken. It is
    * authorized by RFC §9's metadata repair (an active administrator, the maintenance capability and the repair's own
    * fixed request), never by MANAGE over the broken pointer, and marks with the pointer it observed.
@@ -276,6 +281,7 @@ export function readPointerOperationIntent(operation: Pick<AuthorizationOperatio
     actorId,
     source: typeof pointer.source === 'string' ? pointer.source : 'system',
     historyAction,
+    linkClaimRetirement: pointer.linkClaimRetirement === 'policy-changed' ? 'policy-changed' : null,
     authorization,
     recovery,
     planContext: readPlanContext(intent),
@@ -531,6 +537,7 @@ type CoordinatorIntent =
   | ({ extension: HierarchyOperationExtension } & ExtensionOperationIntent & {
         anchorPath: null;
         historyAction: null;
+        linkClaimRetirement: null;
         authorization: 'manage';
         recovery: null;
         planContext: null;
@@ -1173,6 +1180,13 @@ async function releaseCoreMember(
 ): Promise<CoreReleaseOutcome> {
   const { intent, operationId, page, final } = input;
   const operationHex = objectIdHex(operationId);
+  const change = pointerChangeOf(page.marker, final);
+  // Retired under the marker, before any release, so a stop leaves a marked Page to retire again. A repair's re-point
+  // always retires; an install or a removal only when its intent recorded the rule.
+  const retires = intent.mode === 'repoint-one' || intent.linkClaimRetirement === 'policy-changed';
+  if (change && retires && readRequestAuthority(crowi).mode === 'model') {
+    if (!(await retirePolicyChangedLinkClaims(crowi, { pageId: page.pageId, actorId: intent.actorId }))) return 'contended';
+  }
   if (page.pageId.equals(intent.anchorPageId) && intent.historyAction) {
     const event = await pointerHistoryEvent(crowi, intent, intent.historyAction, operationHex);
     const recorded = await runPageEventCommand(crowi, {
@@ -1197,12 +1211,6 @@ async function releaseCoreMember(
     if (recorded.status === 'committed') return 'released';
     if (recorded.status !== 'contended') return 'rejected';
     return judgeContendedRelease(crowi, { pageId: page.pageId, operationId, marker: page.marker, kind: 'pointer', final });
-  }
-  const change = pointerChangeOf(page.marker, final);
-  // A repair's re-point retires here. An install or a removal retires only where the link share ends, which the policy
-  // write does with the `disabled` rule.
-  if (change && intent.mode === 'repoint-one' && readRequestAuthority(crowi).mode === 'model') {
-    if (!(await retirePolicyChangedLinkClaims(crowi, { pageId: page.pageId, actorId: intent.actorId }))) return 'contended';
   }
   const event = change
     ? await accessPolicyFollowedEvent(input.sides, { operationId: operationHex, ...coreFollowCause(intent), revisions: coreRevisions(intent), change })
@@ -1668,7 +1676,16 @@ function readCoordinatorIntent(operation: AuthorizationOperationDocument): Coord
   if (extension) {
     const read = readExtensionOperationIntent(operation, extension);
     return read
-      ? { ...read, extension, anchorPath: null, historyAction: null, authorization: 'manage' as const, recovery: null, planContext: null }
+      ? {
+          ...read,
+          extension,
+          anchorPath: null,
+          historyAction: null,
+          linkClaimRetirement: null,
+          authorization: 'manage' as const,
+          recovery: null,
+          planContext: null,
+        }
       : { invalid: 'pointer-intent-invalid' };
   }
   const core = readPointerOperationIntent(operation);

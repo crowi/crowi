@@ -44,7 +44,10 @@ const { useAppInfo, usePageAccessSummary, accessApi } = vi.hoisted(() => ({
   accessApi: { put: vi.fn(), del: vi.fn() },
 }));
 vi.mock('@/lib/use-app-info', () => ({ useAppInfo }));
-vi.mock('@/lib/use-page-link-share', () => ({ usePageLinkShareKey: () => ({ data: 'k'.repeat(22) }) }));
+vi.mock('@/lib/use-page-link-share', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/use-page-link-share')>()),
+  usePageLinkShareKey: () => ({ data: 'k'.repeat(22) }),
+}));
 // The gate has its own tests (use-page-level-gate.test.ts); here it allows everything unless a case says otherwise.
 const { gateDenies } = vi.hoisted(() => ({ gateDenies: vi.fn((_required: string) => false) }));
 vi.mock('@/lib/use-page-level-gate', async () => {

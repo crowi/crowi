@@ -73,6 +73,7 @@ import {
   PageCreationReceiptResponseSchema,
   PageIdPreviewRequestSchema,
   PageNotFoundErrorSchema,
+  PageLinkShareUnavailableErrorSchema,
   PageNotGrantedErrorSchema,
   PageRevisionErrorSchema,
   PageSchema,
@@ -705,10 +706,10 @@ export const claimPageLinkAccessRoute = createRoute({
     },
     403: {
       description:
-        'The caller has no access to the page (isGrantedFor is false) or lacks scope / is a non-web session — 403 is about the caller lacking access, never about the page grant type per se',
+        'The caller has no access to the page (isGrantedFor is false) or lacks scope / is a non-web session — 403 is about the caller lacking access, never about the page grant type per se. PAGE_LINK_SHARE_UNAVAILABLE: the caller may not read the page (its existence is known to them) and either the access key does not match or the page no longer shares by link',
       content: {
         'application/json': {
-          schema: z.union([PageNotGrantedErrorSchema, InsufficientScopeErrorSchema]),
+          schema: z.union([PageNotGrantedErrorSchema, PageLinkShareUnavailableErrorSchema, InsufficientScopeErrorSchema]),
         },
       },
     },

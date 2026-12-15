@@ -2,7 +2,7 @@ import { randomBytes } from 'node:crypto';
 import type { Model, Types } from 'mongoose';
 import { model, Schema } from 'mongoose';
 import type Crowi from 'src/crowi';
-import { ensureCollectionAndIndexes, guarded } from './authorization-model-support';
+import { type AuthorizationReadBudget, ensureCollectionAndIndexes, guarded, readBudgetMaxTimeMs } from './authorization-model-support';
 
 const MODULE = 'page-link-share';
 
@@ -82,6 +82,25 @@ export async function rotatePageLinkShare(crowi: Crowi, input: { pageId: Types.O
     );
     return Object.freeze({ nonce });
   });
+}
+
+/** Whether any of the Pages has a share record, from the primary, bounded by `budget`. */
+export async function capturePageLinkSharePresence(
+  crowi: Crowi,
+  input: { pageIds: readonly Types.ObjectId[]; budget: AuthorizationReadBudget },
+): Promise<boolean> {
+  if (input.pageIds.length === 0) return false;
+  const maxTimeMS = readBudgetMaxTimeMs(input.budget);
+  return guarded(
+    MODULE,
+    async () => {
+      const rows = await compilePageLinkShare(crowi)
+        .collection.find({ pageId: { $in: [...input.pageIds] } }, { projection: { _id: 1 }, limit: 1, maxTimeMS, readPreference: 'primary' })
+        .toArray();
+      return rows.length > 0;
+    },
+    input.budget,
+  );
 }
 
 /** Idempotent: a Page without a record is left as it is. */
