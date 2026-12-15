@@ -31,7 +31,7 @@ import { readCurrentPolicy } from 'src/models/page-access-policy';
 import { readSnapshotManifest } from 'src/models/page-access-snapshot-manifest';
 import { acquirePointerOperationGate, readPointerOperationGate, releasePointerOperationGate } from 'src/models/pointer-operation-gate';
 import { reconcileActorRelations } from 'src/models/user-authorization-state';
-import { loadRawPageVersionEvidence, type PageVersionEvidence } from 'src/service/page-authorization-evaluator';
+import { loadRawPageVersionEvidence, type PageVersionEvidence, readRequestAuthority } from 'src/service/page-authorization-evaluator';
 import { indexPageInSearchByIdStrict } from 'src/util/page-search-index';
 import { getActivationSnapshot } from './activation-snapshot';
 import { recordRecoveryPolicyHistory } from './anchor-ops';
@@ -75,6 +75,7 @@ import {
   readPointerOperationFinal,
   readPreparedPolicySnapshotRef,
   releaseMarkerWithHistory,
+  retirePolicyChangedLinkClaims,
 } from './pointer-operation';
 import { createSnapshot, type DestructiveReason, isLegacyPublicGrant, validateRecoveryManagerAddition } from './policy-bindings';
 import { accessPolicyFollowedEvent, createPolicySideReader, pointerChangeOf } from './policy-history-sides';
@@ -91,8 +92,6 @@ import {
   readRecoveryPageMetadata,
   repairDivergedPageUnderAccessTransition,
   repointSinglePage,
-  retireAfterRepoint,
-  retirePolicyChangedLinkClaims,
 } from './recovery-repair-page';
 
 /**
@@ -1241,24 +1240,10 @@ async function repointPage(
 ): Promise<RepairDomainOutcome> {
   const crowi = repair.crowi;
   const expected = fixed.expected as { pageGeneration: number; targetRevision: string; targetEpoch: number };
-  // A run that stopped after its child finished may not have retired the link claims yet: every settle retires them first.
-  const settleRetired = async (child: AuthorizationOperationDocument, settle: () => RepairDomainOutcome): Promise<RepairDomainOutcome> => {
-    const retired = await retireAfterRepoint(
-      crowi,
-      {
-        pageId: id(fixed.pageId),
-        observedPointer: fixed.observedPointer ? id(fixed.observedPointer) : null,
-        target: { policyId: id(fixed.targetPolicyId) },
-        actorId: id(repair.operation.actorKey),
-      },
-      { kind: 'terminal', operation: child },
-    );
-    return retired.kind === 'pending' ? pending('AUTHORIZATION_INVALIDATION_PENDING') : settle();
-  };
   const known = (repair.progress as RecoveryRepairProgress).targetOperationId;
   if (isLowercaseObjectIdHex(known)) {
     const child = await readAuthorizationOperationPrimary(crowi, id(known));
-    if (child && child.state !== 'pending') return settleRetired(child, () => settleRepointChild(child));
+    if (child && child.state !== 'pending') return settleRepointChild(child);
   }
   if (typeof fixed.path !== 'string' || fixed.observedPointer === undefined) return settled({ outcome: 'failed', partial: false });
   const context = repairContextOf(repair, deps);
@@ -1286,10 +1271,7 @@ async function repointPage(
       // A child that finished with its obligations already done is ended here, by this maintenance run.
       if (child && child.state === 'pending' && isRecord(readOperationProgress(child).repairObligationCandidate)) {
         const ended = await endCandidateTarget(repair, deps, child._id);
-        if (ended) {
-          const done = await readAuthorizationOperationPrimary(crowi, child._id);
-          return done && done.state !== 'pending' ? settleRetired(done, () => ended) : ended;
-        }
+        if (ended) return ended;
         return pending('AUTHORIZATION_INVALIDATION_PENDING');
       }
       return pending(
@@ -1648,9 +1630,15 @@ async function adoptMarker(
       if (!indexed.ok) return pending('REPAIR_CHILD_PENDING');
       if (!(await step({ strict: true }))) return LEASE_LOST;
     }
-    // Claims taken under the policy before are retired while the marker is still held, so a stop cannot skip them.
-    if (receipt.keepsLinkClaims !== true && adoptSteps(repair.progress as RecoveryRepairProgress).linkClaimsRetired !== true) {
-      if (!(await retirePolicyChangedLinkClaims(crowi, pageId, id(repair.operation.actorKey)))) return pending('AUTHORIZATION_INVALIDATION_PENDING');
+    // Claims taken under the policy before are retired while the marker is still held, so a stop cannot skip them. Under
+    // the legacy authority no claim grants and the step is not recorded, so an adoption resumed after the cutover retires.
+    if (
+      receipt.keepsLinkClaims !== true &&
+      readRequestAuthority(crowi).mode === 'model' &&
+      adoptSteps(repair.progress as RecoveryRepairProgress).linkClaimsRetired !== true
+    ) {
+      if (!(await retirePolicyChangedLinkClaims(crowi, { pageId, actorId: id(repair.operation.actorKey) })))
+        return pending('AUTHORIZATION_INVALIDATION_PENDING');
       if (!(await step({ linkClaimsRetired: true }))) return LEASE_LOST;
     }
     // At least one invalidation attempt before the release; whether it was accepted is the obligation's own business.
