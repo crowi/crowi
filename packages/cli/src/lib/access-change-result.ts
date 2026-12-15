@@ -338,7 +338,10 @@ function readDetails(err: CliError): ErrorDetails {
     return parsed.success ? (parsed.data.error.details ?? {}) : {};
   }
   const parsed = AccessChangeApiErrorSchema.safeParse(err.rawBody);
-  return parsed.success ? (parsed.data.error.details ?? {}) : {};
+  const details = parsed.success ? parsed.data.error.details : undefined;
+  // The link-claim confirmation is asked only of plan approval, which happens on the Web; it carries nothing to print here.
+  if (details === undefined || 'digest' in details) return {};
+  return details;
 }
 
 function writeDetails(d: ErrorDetails) {
