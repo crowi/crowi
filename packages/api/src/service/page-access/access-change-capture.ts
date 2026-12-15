@@ -12,7 +12,7 @@ import { type CanonicalPageAccessBinding, objectIdHex as hex, type PrincipalKey 
 import { readCurrentPolicyGrants } from 'src/models/page-access-grant';
 import { type PolicySnapshotHead, readPageScopePoliciesByAnchors, readPolicyHeadsByPrincipals } from 'src/models/page-access-policy';
 import { STATUS_DELETED } from 'src/models/page-visibility';
-import { readActiveRoles, readEveryoneRole, type RoleSnapshot } from 'src/models/role';
+import { type RoleSnapshot, readActiveRoles, readEveryoneRole } from 'src/models/role';
 import { findActiveUserIdsPrimary } from 'src/models/user';
 import { readUserAuthorizationState, readUserAuthorizationStatesByIds, type UserAuthorizationSnapshot } from 'src/models/user-authorization-state';
 import { type RegionMember, scanRegion, segmentRegex } from './anchor-resolver';
@@ -64,7 +64,7 @@ export function newCaptureBudget(input: {
   };
 }
 
-const sizeOf = (value: unknown): number => mongoose.mongo.BSON.calculateObjectSize({ v: value } as never);
+export const sizeOf = (value: unknown): number => mongoose.mongo.BSON.calculateObjectSize({ v: value } as never);
 
 const exhausted = (budget: CaptureBudget): CaptureIncomplete | null =>
   budget.signal?.aborted || Date.now() >= budget.deadline ? 'deadline' : budget.remainingBytes <= 0 ? 'evidenceBytes' : null;

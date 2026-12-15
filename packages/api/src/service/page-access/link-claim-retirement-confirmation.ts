@@ -4,7 +4,7 @@
  * only reads; the count states who is in by link at that moment, never what the change will remove.
  */
 import type { LinkClaimRetirementConfirmation } from '@crowi/api-contract';
-import mongoose, { Types } from 'mongoose';
+import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { AuthorizationReadBudgetExceededError, canonicalJson, isRecord, SnapshotIntegrityError, sha256Hex } from 'src/models/authorization-model-support';
 import { type CanonicalPageAccessBinding, isLowercaseObjectIdHex, objectIdHex } from 'src/models/page-access-canonical';
@@ -15,16 +15,17 @@ import { AuthorizationUnstableError } from '../page-authorization';
 import {
   CAPTURE_BATCH_SIZE,
   type CaptureBudget,
-  captureRegion,
   capturePolicyReferences,
+  captureRegion,
   captureVerifiedBindings,
   newCaptureBudget,
+  sizeOf,
   verifiedBindingsKey,
 } from './access-change-capture';
 import { IMPACT_DEADLINE_MS, IMPACT_EVIDENCE_BYTES, IMPACT_LIMITS, IMPACT_QUERY_MAX_TIME_MS, linkShareOf } from './access-change-impact';
 import { authorizeStructuralPolicy, type RegionMember, type StructuralTarget } from './anchor-resolver';
-import { pointerChangeOf } from './policy-history-sides';
 import { POINTER_OPERATION_COMMANDS, readIntentBindings, readPointerOperationIntent } from './pointer-operation';
+import { policyPointerChange } from './policy-history-sides';
 
 export const LINK_CLAIM_CONFIRMATION_LIMITS = {
   /** Claimant rows read across all batches; a user met in two batches counts twice. */
@@ -75,8 +76,6 @@ const uncounted = (target: LinkClaimRetirementTarget): LinkClaimantCount => ({
 });
 
 const exhausted = (budget: CaptureBudget): boolean => Date.now() >= budget.deadline || budget.remainingBytes < 0;
-
-const sizeOf = (value: unknown): number => mongoose.mongo.BSON.calculateObjectSize({ v: value } as never);
 
 const chunksOf = <T>(items: readonly T[]): T[][] => {
   const chunks: T[][] = [];
@@ -208,12 +207,7 @@ async function countForRepointing(
 
   // The same pointer comparison the operation makes against each marker, over the pointer read here.
   const moved = region.items.filter(
-    (member) =>
-      member.kind === 'page' &&
-      pointerChangeOf(
-        { sourceDigestInputs: { effectiveAccessPolicyId: { present: true, value: member.effectiveAccessPolicyId } } } as Parameters<typeof pointerChangeOf>[0],
-        { effectiveAccessPolicyId: target.targetPolicyId },
-      ) !== null,
+    (member) => member.kind === 'page' && policyPointerChange(member.effectiveAccessPolicyId ?? null, target.targetPolicyId ?? null) !== null,
   );
   const movedIds = moved.map((member) => member._id);
 
