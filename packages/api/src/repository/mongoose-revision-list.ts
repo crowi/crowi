@@ -7,7 +7,7 @@ import { revisionReachabilityClause } from 'src/service/page-access/revision-rea
 import type { AuthorizeRevisionList, RevisionListPage, RevisionListRow, RevisionListUser, RevisionListWindow } from 'src/service/revision-list';
 import { isPopulatedUser } from 'src/util/ts-rest-helpers';
 
-export const toRevisionListUser = (value: unknown): RevisionListUser | undefined => {
+const toRevisionListUser = (value: unknown): RevisionListUser | undefined => {
   if (!isPopulatedUser(value)) return undefined;
   return {
     id: value._id.toString(),
@@ -19,7 +19,7 @@ export const toRevisionListUser = (value: unknown): RevisionListUser | undefined
   };
 };
 
-export const toRevisionListRow = (revision: RevisionDocument): RevisionListRow => {
+const toRevisionListRow = (revision: RevisionDocument): RevisionListRow => {
   const obj = revision.toObject() as {
     author?: unknown;
     savedBy?: unknown;

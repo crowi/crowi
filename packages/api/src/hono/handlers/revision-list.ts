@@ -9,11 +9,11 @@ import { invalidRequestBody, PAGE_NOT_FOUND_BODY } from './_helpers/errors';
 
 const debug = Debug('crowi:hono:handlers:revision');
 
-export type RevisionUserJson = PageUserResponse<RevisionListUser>;
+type RevisionUserJson = PageUserResponse<RevisionListUser>;
 
 // Stored values are passed through as they are (the public schema is stricter than legacy rows), so the
 // registration side narrows to the published type only at the 200 `c.json`.
-export type RevisionMetaJson = Omit<RevisionMeta, 'author' | 'savedBy' | 'contributors' | 'editVia' | 'contentType'> & {
+type RevisionMetaJson = Omit<RevisionMeta, 'author' | 'savedBy' | 'contributors' | 'editVia' | 'contentType'> & {
   author: RevisionUserJson | null;
   savedBy?: RevisionUserJson;
   contributors?: RevisionUserJson[];
@@ -28,7 +28,7 @@ export type RevisionListHttpResult =
   | { status: 400; body: ReturnType<typeof invalidRequestBody> }
   | { status: 404; body: typeof PAGE_NOT_FOUND_BODY };
 
-export const toRevisionMetaResponse = (row: RevisionListRow): RevisionMetaJson => ({
+const toRevisionMetaResponse = (row: RevisionListRow): RevisionMetaJson => ({
   _id: row.id,
   path: row.path,
   author: row.author ? toPageUserResponse(row.author) : null,
