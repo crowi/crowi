@@ -126,6 +126,43 @@ describe('MCP server (/api/mcp)', () => {
     return token;
   };
 
+  it('serves crowi_get_page_history through the dispatched caller', async () => {
+    // A caller of its own: the per-user MCP rate limit is shared by every call of `user`, and this file runs close to it.
+    const historyUser = await createTestUser({ name: 'MCP History', username: 'mcpHistory', email: 'mcp-history@example.com' });
+    const reader = await patToken(historyUser, ['pages:read']);
+    const PersonalAccessToken = crowi.model('PersonalAccessToken');
+    const lookup = jest.spyOn(PersonalAccessToken, 'findActiveByHash');
+    const history = async (id: string) => {
+      lookup.mockClear();
+      const res = await callMcp(reader, {
+        jsonrpc: '2.0',
+        id: 77,
+        method: 'tools/call',
+        params: { name: 'crowi_get_page_history', arguments: { page_id: id } },
+      });
+      expect(res.status).toBe(200);
+      const result = parseRpc(res).result as { isError?: boolean; structuredContent: Record<string, unknown> };
+      return { result, lookups: lookup.mock.calls.length };
+    };
+    try {
+      const { result, lookups } = await history(pageId);
+      expect(result.isError).toBeFalsy();
+      expect(lookups).toBe(1);
+      const rest = await request(app).get(`/api/pages/${pageId}/revisions`).set('Authorization', `Bearer ${reader}`);
+      expect(rest.status).toBe(200);
+      expect(result.structuredContent).toMatchObject({ pager: rest.body.pager });
+      const revisions = (result.structuredContent.revisions ?? []) as Array<{ id?: string; _id?: string }>;
+      expect(revisions.map((row) => row.id ?? row._id)).toEqual(rest.body.revisions.map((row: { _id: string }) => row._id));
+
+      const missing = await history(new Types.ObjectId().toString());
+      expect(missing.result.isError).toBe(true);
+      expect(JSON.stringify(missing.result)).toContain('PAGE_NOT_FOUND');
+    } finally {
+      lookup.mockRestore();
+      await crowi.model('User').deleteMany({ email: 'mcp-history@example.com' });
+    }
+  });
+
   it('rejects an unauthenticated request (no token) with 401', async () => {
     const res = await callMcp(null, { jsonrpc: '2.0', id: 1, method: 'tools/list' });
     expect(res.status).toBe(401);

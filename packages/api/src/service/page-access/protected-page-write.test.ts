@@ -1343,9 +1343,31 @@ describe('protected Page write gateway', () => {
     });
 
     it('serves detail and byIds through the reachable helpers and removes the evidence-free lookups', () => {
-      const route = REVISION_STAGING_ENTRY('packages/api/src/hono/handlers/revision.ts#registerRevisionRoutes:model-access');
-      expect(route).toMatchObject({ class: 'A', ownerLeaf: PHASE3, landed: true, expected: 'expected-present' });
-      expect(route.closure).toMatch(/reachability helpers/);
+      for (const key of [
+        'packages/api/src/service/page-access/revision-reachability.ts#findReachableRevision:findOne',
+        'packages/api/src/service/page-access/revision-reachability.ts#findReachableRevisions:find',
+      ]) {
+        expect(REVISION_STAGING_ENTRY(key)).toMatchObject({ ownerLeaf: PHASE3, landed: true, expected: 'expected-present' });
+      }
+      // The route no longer reads the model itself: its old registrations are tombstones and the list's successors are registered.
+      for (const key of [
+        'packages/api/src/hono/handlers/revision.ts#registerRevisionRoutes:model-access',
+        'packages/api/src/hono/handlers/revision.ts#registerRevisionRoutes:find',
+      ]) {
+        expect(REVISION_STAGING_ENTRY(key)).toMatchObject({ ownerLeaf: PHASE3, landed: true, expected: 'expected-absent' });
+      }
+      for (const key of [
+        'packages/api/src/hono/index.ts#buildHonoApp:model-access',
+        'packages/api/src/repository/mongoose-revision-list.ts#listReachableRevisions:find',
+      ]) {
+        expect(REVISION_STAGING_ENTRY(key)).toMatchObject({
+          class: 'C',
+          family: 'revision-list',
+          ownerLeaf: PHASE3,
+          landed: true,
+          expected: 'expected-present',
+        });
+      }
       for (const helper of REVISION_HELPER_TOMBSTONES) {
         const sites = REVISION_READ_SITES.filter((site) => site.symbol === helper.symbol);
         expect({ helper: helper.symbol, sites: sites.map((site) => site.expected) }).toEqual({ helper: helper.symbol, sites: ['expected-absent'] });
@@ -1416,7 +1438,7 @@ describe('protected Page write gateway', () => {
     });
 
     it('lands the revision list C readers on the shared reachability query', () => {
-      const list = revisionSites('revision-list');
+      const list = revisionSites('revision-list').filter(present);
       expect(list.length).toBeGreaterThanOrEqual(3);
       for (const site of list) {
         expect(site).toMatchObject({ class: 'C', ownerLeaf: PHASE3, landed: true });

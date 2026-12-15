@@ -6,6 +6,8 @@ import type Crowi from 'src/crowi';
 import type { PageDocument } from 'src/models/page';
 import { isDraftStatusHiddenFrom, pageCreatorId } from 'src/models/page-visibility';
 import type { UserDocument } from 'src/models/user';
+import { isValidObjectId } from './object-id';
+import { toISOStringOrNull, toPageUserResponse } from './response-fields';
 
 /**
  * Shape of a populated User as it appears on Mongoose documents that have
@@ -20,10 +22,7 @@ export interface PopulatedUser {
   createdAt?: Date;
 }
 
-export const toISOStringOrNull = (date: Date | undefined | null): string | null => {
-  if (!date) return null;
-  return date instanceof Date ? date.toISOString() : String(date);
-};
+export { toISOStringOrNull };
 
 export const toStringId = (id: Types.ObjectId | string): string => {
   return typeof id === 'string' ? id : id.toString();
@@ -32,15 +31,7 @@ export const toStringId = (id: Types.ObjectId | string): string => {
 /** Build the `RenderActor` every authenticated call site passes to the renderer (feature-plugin-renderer-mermaid spec §6). */
 export const actorFromUser = (user: { _id: Types.ObjectId | string }): RenderActor => ({ kind: 'user', userId: toStringId(user._id) });
 
-export const toPageUser = (user: PopulatedUser): PageUser => ({
-  _id: user._id.toString(),
-  id: user._id.toString(),
-  username: user.username,
-  name: user.name,
-  email: user.email,
-  image: user.image || null,
-  createdAt: toISOStringOrNull(user.createdAt) || new Date().toISOString(),
-});
+export const toPageUser = (user: PopulatedUser): PageUser => toPageUserResponse({ ...user, id: user._id.toString() });
 
 /**
  * Looser shape than UserDocument: covers populated subdocuments where _id may
@@ -85,12 +76,7 @@ export const toUserPublic = (user: UserDocument | PopulatedUserPublic): UserPubl
   status: toUserStatus(user.status),
 });
 
-/**
- * Strict 24-character hex string check for Mongo ObjectId.
- * `Types.ObjectId.isValid()` accepts 12-byte buffers and other formats; we
- * only accept the canonical hex string used in URLs and request bodies.
- */
-export const isValidObjectId = (id: string | undefined | null): id is string => typeof id === 'string' && /^[0-9a-f]{24}$/.test(id);
+export { isValidObjectId };
 
 /**
  * Heuristic for "this is a populated user document, not just an ObjectId".

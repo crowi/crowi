@@ -7,6 +7,7 @@ import * as artifactPolicy from 'src/artifact/policy';
 import { STATUS_DRAFT, STATUS_RENAMING } from 'src/models/page';
 import { validArtifactHtml } from 'src/test/artifact-fixtures';
 import { type ConfigRow, restoreCrowiConfig, snapshotCrowiConfig } from 'src/test/config-snapshot';
+import { captureNativeCalls } from 'src/test/authorization-fixtures';
 import { app, crowi } from 'src/test/setup';
 import { authHeaders, createPageViaApi, createTestUser } from 'src/test/test-helpers';
 import { createJwtUtil } from 'src/util/jwt';
@@ -97,6 +98,28 @@ describe('POST /api/pages/:id/artifact-url (Hono)', () => {
   test('401 when unauthenticated', async () => {
     const res = await request(app).post('/api/pages/000000000000000000000000/artifact-url').send({});
     expect(res.status).toBe(401);
+  });
+
+  test('200 for a pages:read PAT, resolving its credential once', async () => {
+    enableArtifactDelivery();
+    const page = await createArtifactPage(`${PATH_PREFIX}pat-url`, await ingestedBody(validArtifactHtml()));
+    const PersonalAccessToken = crowi.model('PersonalAccessToken');
+    const { token, tokenHash } = PersonalAccessToken.generateToken();
+    const pat = await PersonalAccessToken.create({ tokenHash, userId: user._id, name: `artifact-url-${Date.now()}`, scopes: ['pages:read'] });
+    const lookup = jest.spyOn(PersonalAccessToken, 'findActiveByHash');
+    const native = captureNativeCalls(['updateOne']);
+    try {
+      const res = await request(app).post(`/api/pages/${page._id}/artifact-url`).set(authHeaders(token)).send({});
+      expect(res.status).toBe(200);
+      expect(lookup).toHaveBeenCalledTimes(1);
+      expect(native.calls.filter((call) => call.collection === 'personalaccesstokens' && JSON.stringify(call.args[0]).includes(String(pat._id)))).toHaveLength(
+        1,
+      );
+    } finally {
+      native.restore();
+      lookup.mockRestore();
+      await PersonalAccessToken.deleteOne({ _id: pat._id });
+    }
   });
 
   test('403 INSUFFICIENT_SCOPE for a token lacking pages:read', async () => {
