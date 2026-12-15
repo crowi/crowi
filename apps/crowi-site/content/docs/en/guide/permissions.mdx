@@ -39,6 +39,10 @@ A page whose permissions give something to anyone with the link has a share URL.
 
 When the link setting is removed, or a move or similar changes which permission settings the page follows, everyone who joined is removed and earlier URLs stop working.
 
+When a change made from the permission panel, or a change plan being approved, would remove people who joined through the link, you are asked to confirm before it is applied. The confirmation shows how many people's link access is removed (counted at that moment) and, when the change does this, that the share URL stops working. When the count or the effect on the URL could not be determined, it says only that they may be affected. People who can still read the page through other permissions keep reading it.
+
+When someone who cannot read the page opens a share URL whose key no longer works, they see “This shared link no longer works”. To let them join again, someone who manages the page gives access to anyone with the link, if it is not given already, and hands out the current share URL.
+
 ## Inheritance
 
 A page without its own settings inherits the nearest settings higher in the path hierarchy. If there are none, it follows the **wiki-wide default permissions**. Administrators can change the defaults under **Access** in the admin panel. On a newly installed wiki, the default gives Everyone **Manage**.
