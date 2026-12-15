@@ -48,6 +48,33 @@ const PAGE_READ_GUARD_SELECTORS = [
   `AssignmentExpression${pageModelCall('right')}[left.name!='Page']`,
 ].map((selector) => ({ selector, message: PAGE_READ_GUARD_MESSAGE }));
 
+// The revision-list slice keeps its dependency direction by file: each path may import only the listed modules
+// (a negated whole-match regex over the import source), and the escape hatches that would bypass an import
+// (require, dynamic import, `import x = require()`, `typeof import()`) are refused. The `no-restricted-syntax`
+// array restates the guards of the broader blocks above because a config object REPLACES that rule's array.
+const importAllowList = (allowed, why) => ({
+  patterns: [
+    {
+      regex: `^(?!(?:${allowed.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})$)`,
+      message: `${why} may only import: ${allowed.length > 0 ? allowed.join(', ') : 'nothing'}.`,
+    },
+  ],
+});
+const IMPORT_ESCAPE_SELECTORS = [
+  { selector: "CallExpression[callee.name='require']", message: 'Use a static import from the allowed list; require() bypasses the dependency guard.' },
+  { selector: 'ImportExpression', message: 'Use a static import from the allowed list; dynamic import() bypasses the dependency guard.' },
+  { selector: 'TSImportEqualsDeclaration', message: 'Use a static import from the allowed list; `import x = require()` bypasses the dependency guard.' },
+  { selector: 'TSImportType', message: 'Use a static import from the allowed list; `typeof import()` bypasses the dependency guard.' },
+];
+const revisionListDependencyGuard = (files, allowed, why) => ({
+  files,
+  ignores: ['**/*.test.ts'],
+  rules: {
+    'no-restricted-imports': ['error', importAllowList(allowed, why)],
+    'no-restricted-syntax': ['error', DUPLICATE_GUARD_SELECTOR, ...PAGE_READ_GUARD_SELECTORS, ...IMPORT_ESCAPE_SELECTORS],
+  },
+});
+
 export default defineConfig([
   globalIgnores([
     'dist/**',
@@ -156,6 +183,14 @@ export default defineConfig([
       'no-restricted-syntax': ['error', DUPLICATE_GUARD_SELECTOR, ...PAGE_READ_GUARD_SELECTORS],
     },
   },
+  revisionListDependencyGuard(
+    ['src/hono/handlers/revision-list.ts'],
+    ['@crowi/api-contract', 'debug', './_helpers/errors', 'src/service/revision-list', 'src/util/object-id', 'src/util/response-fields'],
+    'The revision list handler',
+  ),
+  revisionListDependencyGuard(['src/service/revision-list.ts'], [], 'The revision list service'),
+  revisionListDependencyGuard(['src/util/object-id.ts'], [], 'The object id helper'),
+  revisionListDependencyGuard(['src/util/response-fields.ts'], ['@crowi/api-contract'], 'The response field helper'),
   // T: ordinary test files only (`src/test/**` carved back out — matches
   // the eslintrc override's `excludedFiles`). Ordered AFTER D and matching
   // the same files D does, so — per flat config's same-rule-replace
