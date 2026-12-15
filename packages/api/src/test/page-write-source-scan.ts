@@ -171,6 +171,8 @@ export function createFixtureProgram(files: Readonly<Record<string, string>>, re
 // Shared machinery
 // ---------------------------------------------------------------------------------------------
 
+const REVISION_LIST_ADAPTER_FILE = 'packages/api/src/repository/mongoose-revision-list.ts';
+
 type ReceiverClass = 'page-model' | 'page-document' | 'page-native' | 'revision-model' | 'revision-native' | 'site-writer' | 'other' | 'unresolved';
 
 const PAGE_MODEL_WRITES = new Set([
@@ -308,6 +310,7 @@ export class Scanner {
   private callSitesBySymbol: Map<ts.Symbol, ts.CallExpression[]> | null = null;
   private readonly pageDocumentSymbol: ts.Symbol | null;
   private readonly revisionDocumentSymbol: ts.Symbol | null;
+  private readonly revisionModelSymbol: ts.Symbol | null;
   private readonly collabPageDecl: ts.Declaration | null;
   private readonly collabRevisionDecl: ts.Declaration | null;
   private readonly collabOtherDecls = new Set<ts.Declaration>();
@@ -325,6 +328,7 @@ export class Scanner {
     });
     this.pageDocumentSymbol = this.findDeclared('packages/api/src/models/page.ts', 'PageDocument');
     this.revisionDocumentSymbol = this.findDeclared('packages/api/src/models/revision.ts', 'RevisionDocument');
+    this.revisionModelSymbol = this.findDeclared('packages/api/src/models/revision.ts', 'RevisionModel');
     const collabModels = this.findDeclared('packages/collab/src/models.ts', 'CollabModels');
     this.collabPageDecl = collabModels?.members?.get('Page' as ts.__String)?.declarations?.[0] ?? null;
     this.collabRevisionDecl = collabModels?.members?.get('Revision' as ts.__String)?.declarations?.[0] ?? null;
@@ -727,6 +731,7 @@ export class Scanner {
         return this.classifyBinding(decl, seen, inner);
       }
       if (ts.isParameter(decl)) {
+        if (this.isRevisionListAdapterModelParameter(decl, inner)) return 'revision-model';
         const typed = this.classifyByType(inner);
         if (typed === 'page-document' || typed === 'other') return typed;
         return this.classifyParameter(decl, seen, inner);
@@ -735,6 +740,18 @@ export class Scanner {
     }
 
     return this.classifyByType(inner);
+  }
+
+  /**
+   * The revision-list adapter declares its model parameters as `RevisionModel`, which `classifyByType` cannot tell
+   * from any other concrete model type. Scoped to that one file by declaration so no other typed parameter changes class.
+   */
+  private isRevisionListAdapterModelParameter(decl: ts.ParameterDeclaration, node: ts.Node): boolean {
+    if (!this.revisionModelSymbol) return false;
+    if (this.relative(decl.getSourceFile().fileName) !== REVISION_LIST_ADAPTER_FILE) return false;
+    const nonNull = this.checker.getNonNullableType(this.checker.getTypeAtLocation(node));
+    const symbol = nonNull.aliasSymbol ?? nonNull.getSymbol();
+    return symbol === this.revisionModelSymbol;
   }
 
   private assignmentsBySymbol: Map<ts.Symbol, ts.Node[]> | null = null;

@@ -15,6 +15,7 @@ import {
   scanPointerDerivedReadArguments,
   scanRevisionReadSites,
 } from 'src/test/page-write-source-scan';
+import * as tsApi from 'typescript';
 import type * as ts from 'typescript';
 import { ACTIVATION_REQUIRED_CLOSURES } from './model-authority-readiness';
 import { evaluateMutationWriteClosure, evaluateUserPinnedWritersInterlocked } from './mutation-write-readiness';
@@ -271,6 +272,91 @@ describe('Page write and Revision read registry gate', () => {
     const find = REVISION_READ_SITES.find((site) => site.key === 'packages/plugin-search-mongo/src/driver.ts#createMongoSearchDriver.query:find');
     expect(find).toMatchObject({ kind: 'terminal-read', class: 'B', family: 'search-plugin-capture' });
     expect(assertRevisionReadRegistryBijection(revisionScan, REVISION_READ_SITES)).toEqual({ extra: [], missing: [], tombstoned: [], mismatches: [] });
+  });
+
+  describe('revision list adapter typed arguments', () => {
+    const ADAPTER = 'packages/api/src/repository/mongoose-revision-list.ts';
+    const MODEL_DECL = `
+      export interface RevisionModel { find(filter: unknown): { exec(): Promise<unknown[]> } }
+    `;
+    const adapterSource = (modelImport = 'src/models/revision') => `
+      import type { RevisionModel } from '${modelImport}';
+      export const createRepo = (revisionModel: RevisionModel) => (id: string) => listReachable(revisionModel, id);
+      export const listReachable = async (revisionModel: RevisionModel, _id: string) => revisionModel.find({}).exec();
+    `;
+    const hono = `
+      import { createRepo } from '../repository/mongoose-revision-list';
+      declare const crowi: { model(name: string): any };
+      export const buildHonoApp = () => createRepo(crowi.model('Revision'));
+    `;
+    const keysOf = (files: Record<string, string>) =>
+      scanRevisionFixture({ 'packages/api/src/models/revision.ts': MODEL_DECL, ...files }).discovered.map((site) => site.key);
+
+    it('classifies the typed parameters of the adapter file and nothing else', () => {
+      const found = keysOf({ [ADAPTER]: adapterSource(), 'packages/api/src/hono/index.ts': hono });
+      expect(found).toEqual(expect.arrayContaining([`${ADAPTER}#listReachable:find`, 'packages/api/src/hono/index.ts#buildHonoApp:model-access']));
+    });
+
+    it.each([
+      ['the same typed function in another file', { 'packages/api/src/repository/other-list.ts': adapterSource() }],
+      [
+        'a schema static typed through this',
+        {
+          'packages/api/src/models/revision-static.ts': `
+            import type { RevisionModel } from 'src/models/revision';
+            declare const revisionSchema: { statics: Record<string, unknown> };
+            revisionSchema.statics.latest = function (this: RevisionModel) { return this.find({}).exec(); };
+          `,
+        },
+      ],
+      [
+        'a same-named interface declared elsewhere',
+        {
+          'packages/api/src/repository/fake-model.ts': 'export interface RevisionModel { find(filter: unknown): { exec(): Promise<unknown[]> } }',
+          [ADAPTER]: adapterSource('./fake-model'),
+        },
+      ],
+    ])('does not discover %s', (_label, files) => {
+      const found = keysOf(files as Record<string, string>);
+      expect(found.filter((key) => /listReachable|createRepo|latest|other-list/.test(key))).toEqual([]);
+    });
+
+    it('registers the successors, tombstones the old sites and keeps the three unrelated typed readers out of the scan', () => {
+      const discovered = revisionScan.discovered.map((site) => site.key);
+      expect(discovered).toEqual(
+        expect.arrayContaining([`${ADAPTER}#listReachableRevisions:find`, 'packages/api/src/hono/index.ts#buildHonoApp:model-access']),
+      );
+      expect(discovered).not.toContain('packages/api/src/hono/handlers/revision.ts#registerRevisionRoutes:find');
+      expect(discovered).not.toContain('packages/api/src/hono/handlers/revision.ts#registerRevisionRoutes:model-access');
+      for (const key of ['findLatestRevision:findOne', 'collectPrefilteredTargets:find', 'countRemainingEligible:find']) {
+        expect(discovered.filter((found) => found.endsWith(`#${key}`))).toEqual([]);
+      }
+      expect(assertRevisionReadRegistryBijection(revisionScan, REVISION_READ_SITES)).toEqual({ extra: [], missing: [], tombstoned: [], mismatches: [] });
+    });
+
+    it('keeps the list handler on plain inputs: four primitive fields and the ListRevisions function', () => {
+      const checker = program.getTypeChecker();
+      const source = program.getSourceFile(path.join(REPO_ROOT, 'packages/api/src/hono/handlers/revision-list.ts'));
+      expect(source).toBeDefined();
+      let declaration: ts.FunctionLikeDeclaration | undefined;
+      source!.forEachChild((node) => {
+        if (!tsApi.isVariableStatement(node)) return;
+        for (const item of node.declarationList.declarations) {
+          if (tsApi.isIdentifier(item.name) && item.name.text === 'handleRevisionList' && item.initializer && tsApi.isArrowFunction(item.initializer))
+            declaration = item.initializer;
+        }
+      });
+      expect(declaration).toBeDefined();
+      const [input, listRevisions] = declaration!.parameters;
+      const inputType = checker.getTypeAtLocation(input);
+      const props = Object.fromEntries(
+        inputType.getProperties().map((prop) => [prop.name, checker.typeToString(checker.getTypeOfSymbolAtLocation(prop, input))]),
+      );
+      expect(props).toEqual({ pageId: 'string', actorId: 'string', limit: 'number', offset: 'number' });
+      expect(inputType.getStringIndexType()).toBeUndefined();
+      expect(inputType.getNumberIndexType()).toBeUndefined();
+      expect(checker.typeToString(checker.getTypeAtLocation(listRevisions))).toBe('ListRevisions');
+    });
   });
 
   it('discovers Revision model native alias cursor and populate readers including search mongo and fails on unresolved receivers', () => {

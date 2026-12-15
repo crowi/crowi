@@ -190,6 +190,10 @@ function duplicateGuardMessages(messages: LintMessage[]): LintMessage[] {
 
 const HANDLERS_DIR = path.join(API_ROOT, 'src', 'hono', 'handlers');
 const HANDLER_FIXTURE_PATH = path.join(HANDLERS_DIR, 'backlink.ts');
+const REVISION_LIST_HANDLER_PATH = path.join(HANDLERS_DIR, 'revision-list.ts');
+const REVISION_LIST_SERVICE_PATH = path.join(API_ROOT, 'src', 'service', 'revision-list.ts');
+const OBJECT_ID_PATH = path.join(API_ROOT, 'src', 'util', 'object-id.ts');
+const RESPONSE_FIELDS_PATH = path.join(API_ROOT, 'src', 'util', 'response-fields.ts');
 const SERVICE_FIXTURE_PATH = path.join(API_ROOT, 'src', 'service', 'page-authorization-read.ts');
 
 /** `no-restricted-syntax` is shared with the DB and `.duplicate()` guards, so match this guard by its message. */
@@ -223,6 +227,10 @@ const WARMUP_PATHS = [
   REDIS_OPTS_PATH,
   HANDLER_FIXTURE_PATH,
   SERVICE_FIXTURE_PATH,
+  REVISION_LIST_HANDLER_PATH,
+  REVISION_LIST_SERVICE_PATH,
+  OBJECT_ID_PATH,
+  RESPONSE_FIELDS_PATH,
   path.join(API_ROOT, 'src', 'test', '__eslint-warmup-fixture__.ts'),
 ];
 
@@ -374,6 +382,68 @@ describe('feature-redis-subscriber-crash-fix duplicate() guard (packages/api/esl
     expect(messages).toHaveLength(1);
     expect(messages[0].ruleId).toBe('no-restricted-syntax');
     expect(messages[0].severity).toBe(2); // 'error'
+  });
+});
+
+describe('revision list dependency guard (packages/api/eslint.config.mjs)', () => {
+  const guard = async (code: string, filePath: string) =>
+    (await lintAt(code, filePath)).filter((m) => m.ruleId === 'no-restricted-imports' || m.ruleId === 'no-restricted-syntax');
+
+  it.each([
+    ['@crowi/api-contract', "import type { PageUser } from '@crowi/api-contract';\nexport type T = PageUser;\n"],
+    ['debug', "import Debug from 'debug';\nexport const d = Debug;\n"],
+    ['./_helpers/errors', "import { PAGE_NOT_FOUND_BODY } from './_helpers/errors';\nexport const b = PAGE_NOT_FOUND_BODY;\n"],
+    ['src/service/revision-list', "import type { ListRevisions } from 'src/service/revision-list';\nexport type T = ListRevisions;\n"],
+    ['src/util/object-id', "import { isValidObjectId } from 'src/util/object-id';\nexport const v = isValidObjectId;\n"],
+    ['src/util/response-fields', "import { toISOStringOrNull } from 'src/util/response-fields';\nexport const v = toISOStringOrNull;\n"],
+  ])('lets the handler import %s', async (_label, code) => {
+    expect(await guard(code, REVISION_LIST_HANDLER_PATH)).toHaveLength(0);
+  });
+
+  it.each([
+    ['mongoose', "import { Types } from 'mongoose';\nexport const t = Types;\n"],
+    ['a model', "import type { RevisionModel } from 'src/models/revision';\nexport type T = RevisionModel;\n"],
+    [
+      'a repository',
+      "import { createMongooseRevisionListRepository } from 'src/repository/mongoose-revision-list';\nexport const r = createMongooseRevisionListRepository;\n",
+    ],
+    ['Crowi', "import type Crowi from 'src/crowi';\nexport type T = Crowi;\n"],
+    ['a DB-backed helper', "import { loadGrantedPage } from 'src/util/ts-rest-helpers';\nexport const v = loadGrantedPage;\n"],
+    ['the app bindings', "import type { CrowiHonoBindings } from '../app';\nexport type U = CrowiHonoBindings['Variables']['user'];\n"],
+    ['hono', "import type { Context } from 'hono';\nexport type C = Context;\n"],
+    ['a prefix of an allowed name', "import { x } from 'src/util/object-id-extra';\nexport const y = x;\n"],
+  ])('refuses the handler importing %s', async (_label, code) => {
+    expect((await guard(code, REVISION_LIST_HANDLER_PATH)).length).toBeGreaterThan(0);
+  });
+
+  it.each([
+    ['require', "const m = require('mongoose');\nexport const v = m;\n"],
+    ['a dynamic import', "export const load = () => import('mongoose');\n"],
+    ['an import-equals', "import m = require('mongoose');\nexport const v = m;\n"],
+    ['typeof import', "export type M = typeof import('mongoose');\n"],
+  ])('refuses %s in the handler', async (_label, code) => {
+    expect((await guard(code, REVISION_LIST_HANDLER_PATH)).length).toBeGreaterThan(0);
+  });
+
+  it('refuses a type reached through Context<CrowiHonoBindings> by refusing the imports that start it', async () => {
+    const code =
+      "import type { Context } from 'hono';\nimport type { CrowiHonoBindings } from '../app';\nexport type U = Context<CrowiHonoBindings>['var']['user'];\n";
+    expect((await guard(code, REVISION_LIST_HANDLER_PATH)).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('keeps the service, the object id helper and the response field helper on their own lists', async () => {
+    expect((await guard("import type { Types } from 'mongoose';\nexport type T = Types.ObjectId;\n", REVISION_LIST_SERVICE_PATH)).length).toBeGreaterThan(0);
+    expect(
+      (await guard("import type { PageUser } from '@crowi/api-contract';\nexport type T = PageUser;\n", REVISION_LIST_SERVICE_PATH)).length,
+    ).toBeGreaterThan(0);
+    expect((await guard("import Debug from 'debug';\nexport const d = Debug;\n", OBJECT_ID_PATH)).length).toBeGreaterThan(0);
+    expect(await guard("import type { PageUser } from '@crowi/api-contract';\nexport type T = PageUser;\n", RESPONSE_FIELDS_PATH)).toHaveLength(0);
+    expect((await guard("import Debug from 'debug';\nexport const d = Debug;\n", RESPONSE_FIELDS_PATH)).length).toBeGreaterThan(0);
+  });
+
+  it('keeps the .duplicate() and Page read guards on the revision list handler', async () => {
+    expect(duplicateGuardMessages(await lintAt('void client.duplicate();\n', REVISION_LIST_HANDLER_PATH)).length).toBeGreaterThan(0);
+    expect(pageReadGuardMessages(await lintAt('void page.isGrantedFor(user);\n', REVISION_LIST_HANDLER_PATH))).toHaveLength(1);
   });
 });
 
