@@ -225,13 +225,22 @@ export const REVISION_READ_SITE_ENTRIES: readonly RevisionReadSite[] = [
   ),
   site(
     'terminal-read',
-    'packages/api/src/repository/mongoose-revision-list.ts#listReachableRevisions:find',
+    'packages/api/src/repository/mongoose/revision-repository.ts#listReachableRevisions:find',
     'C',
     'revision-list',
     PHASE3,
     'user',
     'revision list under the reachability clause of the R-A1 evidence; pagination and hasNext exclude orphan stages',
     true,
+  ),
+  tombstone(
+    'terminal-read',
+    'packages/api/src/repository/mongoose-revision-list.ts#listReachableRevisions:find',
+    'C',
+    'revision-list',
+    PHASE3,
+    'user',
+    'moved: the revision-list terminal query now lives in the Mongoose revision repository, behind the authorizer and repository ports',
   ),
   site(
     'terminal-read',
