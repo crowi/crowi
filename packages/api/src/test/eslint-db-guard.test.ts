@@ -192,6 +192,10 @@ const HANDLERS_DIR = path.join(API_ROOT, 'src', 'hono', 'handlers');
 const HANDLER_FIXTURE_PATH = path.join(HANDLERS_DIR, 'backlink.ts');
 const REVISION_LIST_HANDLER_PATH = path.join(HANDLERS_DIR, 'revision-list.ts');
 const REVISION_LIST_SERVICE_PATH = path.join(API_ROOT, 'src', 'service', 'revision-list.ts');
+const REVISION_REPOSITORY_PATH = path.join(API_ROOT, 'src', 'repository', 'revision-repository.ts');
+const PAGE_REVISION_READ_AUTHORIZER_PATH = path.join(API_ROOT, 'src', 'service', 'page-revision-read-authorizer.ts');
+const REVISION_LIST_CONTRACT_PATH = path.join(API_ROOT, 'src', 'test', 'revision-list-repository-contract.ts');
+const REVISION_LIST_UNIT_TEST_PATH = path.join(API_ROOT, 'src', 'service', 'revision-list.unit.test.ts');
 const OBJECT_ID_PATH = path.join(API_ROOT, 'src', 'util', 'object-id.ts');
 const RESPONSE_FIELDS_PATH = path.join(API_ROOT, 'src', 'util', 'response-fields.ts');
 const SERVICE_FIXTURE_PATH = path.join(API_ROOT, 'src', 'service', 'page-authorization-read.ts');
@@ -229,6 +233,10 @@ const WARMUP_PATHS = [
   SERVICE_FIXTURE_PATH,
   REVISION_LIST_HANDLER_PATH,
   REVISION_LIST_SERVICE_PATH,
+  REVISION_REPOSITORY_PATH,
+  PAGE_REVISION_READ_AUTHORIZER_PATH,
+  REVISION_LIST_CONTRACT_PATH,
+  REVISION_LIST_UNIT_TEST_PATH,
   OBJECT_ID_PATH,
   RESPONSE_FIELDS_PATH,
   path.join(API_ROOT, 'src', 'test', '__eslint-warmup-fixture__.ts'),
@@ -404,8 +412,12 @@ describe('revision list dependency guard (packages/api/eslint.config.mjs)', () =
     ['mongoose', "import { Types } from 'mongoose';\nexport const t = Types;\n"],
     ['a model', "import type { RevisionModel } from 'src/models/revision';\nexport type T = RevisionModel;\n"],
     [
-      'a repository',
-      "import { createMongooseRevisionListRepository } from 'src/repository/mongoose-revision-list';\nexport const r = createMongooseRevisionListRepository;\n",
+      'the Mongoose repository',
+      "import { createMongooseRevisionRepository } from 'src/repository/mongoose/revision-repository';\nexport const r = createMongooseRevisionRepository;\n",
+    ],
+    [
+      'the authorizer adapter',
+      "import { createPageRevisionReadAuthorizer } from 'src/hono/revision-list-authorizer';\nexport const r = createPageRevisionReadAuthorizer;\n",
     ],
     ['Crowi', "import type Crowi from 'src/crowi';\nexport type T = Crowi;\n"],
     ['a DB-backed helper', "import { loadGrantedPage } from 'src/util/ts-rest-helpers';\nexport const v = loadGrantedPage;\n"],
@@ -439,6 +451,78 @@ describe('revision list dependency guard (packages/api/eslint.config.mjs)', () =
     expect((await guard("import Debug from 'debug';\nexport const d = Debug;\n", OBJECT_ID_PATH)).length).toBeGreaterThan(0);
     expect(await guard("import type { PageUser } from '@crowi/api-contract';\nexport type T = PageUser;\n", RESPONSE_FIELDS_PATH)).toHaveLength(0);
     expect((await guard("import Debug from 'debug';\nexport const d = Debug;\n", RESPONSE_FIELDS_PATH)).length).toBeGreaterThan(0);
+  });
+
+  const TYPE_ONLY: ReadonlyArray<{ label: string; file: string; source: string; name: string }> = [
+    { label: 'the handler', file: REVISION_LIST_HANDLER_PATH, source: 'src/repository/revision-repository', name: 'RevisionListRow' },
+    { label: 'the service', file: REVISION_LIST_SERVICE_PATH, source: 'src/repository/revision-repository', name: 'RevisionRepository' },
+    { label: 'the service', file: REVISION_LIST_SERVICE_PATH, source: 'src/service/page-revision-read-authorizer', name: 'PageRevisionReadAuthorizer' },
+    { label: 'the authorizer type', file: PAGE_REVISION_READ_AUTHORIZER_PATH, source: 'src/repository/revision-repository', name: 'RevisionReadScope' },
+    { label: 'the contract', file: REVISION_LIST_CONTRACT_PATH, source: 'src/repository/revision-repository', name: 'RevisionRepository' },
+    { label: 'the service unit test', file: REVISION_LIST_UNIT_TEST_PATH, source: 'src/repository/revision-repository', name: 'RevisionRepository' },
+    {
+      label: 'the service unit test',
+      file: REVISION_LIST_UNIT_TEST_PATH,
+      source: 'src/service/page-revision-read-authorizer',
+      name: 'PageRevisionReadAuthorizer',
+    },
+  ];
+
+  it.each(TYPE_ONLY)('lets $label import type from $source and refuses it at runtime', async ({ file, source, name }) => {
+    expect(await guard(`import type { ${name} } from '${source}';\nexport type T = ${name};\n`, file)).toHaveLength(0);
+    expect(await guard(`export type { ${name} } from '${source}';\n`, file)).toHaveLength(0);
+    expect((await guard(`import '${source}';\n`, file)).length).toBeGreaterThan(0);
+    expect((await guard(`import { ${name} } from '${source}';\nexport const v = ${name};\n`, file)).length).toBeGreaterThan(0);
+    expect((await guard(`import { type ${name} } from '${source}';\nexport type T = ${name};\n`, file)).length).toBeGreaterThan(0);
+    expect((await guard(`export { ${name} } from '${source}';\n`, file)).length).toBeGreaterThan(0);
+    expect((await guard(`export * from '${source}';\n`, file)).length).toBeGreaterThan(0);
+  });
+
+  it.each([
+    ['the authorizer type', PAGE_REVISION_READ_AUTHORIZER_PATH],
+    ['the repository type', REVISION_REPOSITORY_PATH],
+    ['the contract', REVISION_LIST_CONTRACT_PATH],
+  ])('refuses mongoose and the adapters in %s', async (_label, file) => {
+    expect((await guard("import { Types } from 'mongoose';\nexport const t = Types;\n", file)).length).toBeGreaterThan(0);
+    expect((await guard("import type Crowi from 'src/crowi';\nexport type T = Crowi;\n", file)).length).toBeGreaterThan(0);
+    expect(
+      (
+        await guard(
+          "import { createMongooseRevisionRepository } from 'src/repository/mongoose/revision-repository';\nexport const r = createMongooseRevisionRepository;\n",
+          file,
+        )
+      ).length,
+    ).toBeGreaterThan(0);
+  });
+
+  it('refuses any import from the repository type module', async () => {
+    expect(
+      (await guard("import type { RevisionListRow } from 'src/repository/revision-repository';\nexport type T = RevisionListRow;\n", REVISION_REPOSITORY_PATH))
+        .length,
+    ).toBeGreaterThan(0);
+  });
+
+  it.each([
+    ['require', "const m = require('mongoose');\nexport const v = m;\n"],
+    ['a dynamic import', "export const load = () => import('mongoose');\n"],
+    ['an import-equals', "import m = require('mongoose');\nexport const v = m;\n"],
+    ['typeof import', "export type M = typeof import('mongoose');\n"],
+  ])('refuses %s in the contract', async (_label, code) => {
+    expect((await guard(code, REVISION_LIST_CONTRACT_PATH)).length).toBeGreaterThan(0);
+  });
+
+  it('refuses mongoose in the revision list service unit test', async () => {
+    expect((await guard("import { Types } from 'mongoose';\nexport const t = Types;\n", REVISION_LIST_UNIT_TEST_PATH)).length).toBeGreaterThan(0);
+    expect(
+      await guard(
+        "import type { RevisionReadScope } from 'src/repository/revision-repository';\nimport { describeRevisionListRepositoryContract } from 'src/test/revision-list-repository-contract';\nimport { createRevisionListService } from './revision-list';\nexport const v = [describeRevisionListRepositoryContract, createRevisionListService];\nexport type T = RevisionReadScope;\n",
+        REVISION_LIST_UNIT_TEST_PATH,
+      ),
+    ).toHaveLength(0);
+    expect((await guard("import { crowi } from 'src/test/setup';\nexport const c = crowi;\n", REVISION_LIST_UNIT_TEST_PATH)).length).toBeGreaterThan(0);
+    // The ordinary test guards still apply to this file.
+    expect((await guard('mongoose.connect(uri);\n', REVISION_LIST_UNIT_TEST_PATH)).length).toBeGreaterThan(0);
+    expect((await guard('void client.duplicate();\n', REVISION_LIST_UNIT_TEST_PATH)).length).toBeGreaterThan(0);
   });
 
   it('keeps the .duplicate() and Page read guards on the revision list handler', async () => {

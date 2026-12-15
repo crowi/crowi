@@ -1353,12 +1353,13 @@ describe('protected Page write gateway', () => {
       for (const key of [
         'packages/api/src/hono/handlers/revision.ts#registerRevisionRoutes:model-access',
         'packages/api/src/hono/handlers/revision.ts#registerRevisionRoutes:find',
+        'packages/api/src/repository/mongoose-revision-list.ts#listReachableRevisions:find',
       ]) {
         expect(REVISION_STAGING_ENTRY(key)).toMatchObject({ ownerLeaf: PHASE3, landed: true, expected: 'expected-absent' });
       }
       for (const key of [
         'packages/api/src/hono/index.ts#buildHonoApp:model-access',
-        'packages/api/src/repository/mongoose-revision-list.ts#listReachableRevisions:find',
+        'packages/api/src/repository/mongoose/revision-repository.ts#listReachableRevisions:find',
       ]) {
         expect(REVISION_STAGING_ENTRY(key)).toMatchObject({
           class: 'C',

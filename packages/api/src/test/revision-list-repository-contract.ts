@@ -1,47 +1,54 @@
 /**
- * One set of fixtures and expectations for the revision-list port (`AuthorizeRevisionList` →
- * `RevisionListRepository`), run against the in-memory fake in a unit project and against the real Mongoose
- * adapter in an integration project. This file imports no Crowi, Mongo driver or Hono code: a harness supplies the
- * port, the shared fixture says what it must answer.
+ * One set of fixtures and expectations for the revision repository port (`RevisionRepository.listReachable`), run
+ * against the in-memory fake in a unit project and against the real Mongoose adapter in an integration project.
+ * This file imports no Crowi, Mongo driver or Hono code: every id is a lowercase 24-digit hex string, a harness
+ * converts them to its storage representation and supplies the repository, the shared fixture says what it must
+ * answer.
  */
-import { Types } from 'mongoose';
+import type { RevisionListRow, RevisionListUser, RevisionReadScope, RevisionRepository } from 'src/repository/revision-repository';
 
-import type { AuthorizeRevisionList, RevisionListRow, RevisionListUser } from 'src/service/revision-list';
-
-const objectId = (prefix: string, n: number): Types.ObjectId => new Types.ObjectId(`${prefix}${n.toString(16).padStart(24 - prefix.length, '0')}`);
-const pageIdOf = (n: number) => objectId('a1', n);
-const revisionIdOf = (n: number) => objectId('b2', n);
-const userIdOf = (n: number) => objectId('c3', n);
+export const fixtureId = (prefix: string, n: number): string => `${prefix}${n.toString(16).padStart(24 - prefix.length, '0')}`;
+const pageIdOf = (n: number) => fixtureId('a1', n);
+const revisionIdOf = (n: number) => fixtureId('b2', n);
+const userIdOf = (n: number) => fixtureId('c3', n);
+// Distinct from the sequential revision ids, with the last digits carrying across a hex digit (`00ff` -> `0100`).
+const tieIdOf = (n: number) => `b2${'0'.repeat(16)}a0${n.toString(16).padStart(4, '0')}`;
 const at = (seconds: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, seconds));
 
 export const REVISION_LIST_PATH_PREFIX = '/revision-list-contract/';
 
-export type RawUser = Readonly<Record<string, unknown> & { _id: Types.ObjectId; username: string; email: string }>;
-export type RawPage = Readonly<{ _id: Types.ObjectId; path: string; revision: Types.ObjectId | null; currentRevision: Types.ObjectId | null }>;
-export type RawRevision = Readonly<Record<string, unknown> & { _id: Types.ObjectId }>;
+export type RawUser = Readonly<Record<string, unknown> & { _id: string; username: string; email: string }>;
+export type RawPage = Readonly<{ _id: string; path: string; revision: string | null; currentRevision: string | null }>;
+export type RawRevision = Readonly<Record<string, unknown> & { _id: string }>;
 
-type ReachabilityCase = Readonly<{ name: string; pageId: Types.ObjectId; visible: readonly Types.ObjectId[] }>;
+type ReachabilityCase = Readonly<{ name: string; pageId: string; visible: readonly string[] }>;
 
 export type RevisionListFixture = Readonly<{
   users: readonly RawUser[];
   pages: readonly RawPage[];
   revisions: readonly RawRevision[];
-  actorId: Types.ObjectId;
-  missingPageId: Types.ObjectId;
   reachability: readonly ReachabilityCase[];
-  ties: Readonly<{ pageId: Types.ObjectId; expected: readonly Types.ObjectId[] }>;
-  projection: Readonly<{ pageId: Types.ObjectId; expected: readonly unknown[] }>;
+  ties: Readonly<{ pageId: string; expected: readonly string[] }>;
+  createdAt: Readonly<{ pageId: string; expected: readonly string[]; storedAt: Date }>;
+  noCanonical: Readonly<{ pageId: string; visible: readonly string[] }>;
+  projection: Readonly<{ pageId: string; expected: readonly unknown[] }>;
   /** Every id the fixture creates lies in these closed ranges, so a harness can clean up without touching other rows. */
   idRanges: Readonly<{
-    page: readonly [Types.ObjectId, Types.ObjectId];
-    revision: readonly [Types.ObjectId, Types.ObjectId];
-    user: readonly [Types.ObjectId, Types.ObjectId];
+    revision: readonly [string, string];
+    user: readonly [string, string];
   }>;
 }>;
 
-export type RevisionListContractHarness = Readonly<{ authorize: AuthorizeRevisionList; cleanup: () => Promise<void> }>;
+export type RevisionListContractHarness = Readonly<{ repository: RevisionRepository; cleanup: () => Promise<void> }>;
 
-const stageOf = (pageId: Types.ObjectId, id: Types.ObjectId = new Types.ObjectId('d4' + '0'.repeat(22))) => ({ id, pageId, accessVectorDigest: 'digest' });
+/** The scope an authorization of `pageId` hands over: the page and the pointers it holds. */
+export const scopeForPage = (fixture: RevisionListFixture, pageId: string): RevisionReadScope => {
+  const page = fixture.pages.find((candidate) => candidate._id === pageId);
+  if (!page) throw new Error(`fixture page ${pageId} does not exist`);
+  return { pageId: page._id, canonicalRevisionIds: [page.revision, page.currentRevision].flatMap((id) => (id === null ? [] : [id])) };
+};
+
+const stageOf = (pageId: string, id: string = fixtureId('d4', 0)) => ({ id, pageId, accessVectorDigest: 'digest' });
 
 export function revisionListFixture(): RevisionListFixture {
   let pageSeq = 1;
@@ -52,23 +59,24 @@ export function revisionListFixture(): RevisionListFixture {
   const users: RawUser[] = [];
   const reachability: ReachabilityCase[] = [];
 
-  const addPage = (revision: Types.ObjectId | null, currentRevision: Types.ObjectId | null): Types.ObjectId => {
+  const addPage = (revision: string | null, currentRevision: string | null): string => {
     const _id = pageIdOf(pageSeq++);
     pages.push({ _id, path: `${REVISION_LIST_PATH_PREFIX}page-${pages.length}`, revision, currentRevision });
     return _id;
   };
+  // `createdAt`: a number is seconds after the base date, `null` is stored as null, `'missing'` omits the field.
   const addRevision = (
-    pageId: Types.ObjectId | null | undefined,
-    seconds: number,
+    pageId: string | null | undefined,
+    createdAt: number | null | 'missing',
     extra: Record<string, unknown> = {},
     id = revisionIdOf(revisionSeq++),
-  ): Types.ObjectId => {
+  ): string => {
     revisions.push({
       _id: id,
       ...(pageId === undefined ? {} : { page: pageId }),
       path: `${REVISION_LIST_PATH_PREFIX}row-${revisions.length}`,
       body: 'body',
-      createdAt: at(seconds),
+      ...(createdAt === 'missing' ? {} : { createdAt: createdAt === null ? null : at(createdAt) }),
       ...extra,
     });
     return id;
@@ -78,8 +86,6 @@ export function revisionListFixture(): RevisionListFixture {
     users.push(user);
     return user;
   };
-
-  const actor = addUser({ username: 'rl-actor', email: 'rl-actor@example.com' });
 
   // The shared case: two canonical pointers that name staged rows, a newer and an older orphan, rows of other pages
   // or of none, and committed rows (two of them created in the same instant).
@@ -101,23 +107,14 @@ export function revisionListFixture(): RevisionListFixture {
     reachability.push({ name: 'committed rows, two canonical staged rows, orphans and foreign rows', pageId, visible: [stagedB, stagedA, c3, c2, c1] });
   }
 
-  // One canonical pointer is replaced by a row whose stage is malformed (or shaped like an array); everything else
-  // stays the same, so the only variable in each case is that row.
-  const variants: ReadonlyArray<{ name: string; visible: boolean; stage: (pageId: Types.ObjectId) => unknown }> = [
-    { name: 'a stage without an id', visible: false, stage: (p) => ({ pageId: p, accessVectorDigest: 'd' }) },
-    { name: 'a null stage', visible: false, stage: () => null },
-    { name: 'a stage whose id is a string', visible: false, stage: (p) => ({ id: 'x', pageId: p, accessVectorDigest: 'd' }) },
-    { name: 'a stage that names another page', visible: false, stage: () => ({ id: revisionIdOf(9100), pageId: pageIdOf(901), accessVectorDigest: 'd' }) },
-    { name: 'a stage whose digest is not a string', visible: false, stage: (p) => ({ id: revisionIdOf(9101), pageId: p, accessVectorDigest: 7 }) },
-    { name: 'a stage whose id array holds no ObjectId', visible: false, stage: (p) => ({ id: ['x', 1], pageId: p, accessVectorDigest: 'd' }) },
-    { name: 'a stage whose id array holds an ObjectId', visible: true, stage: (p) => ({ id: ['x', revisionIdOf(9102)], pageId: p, accessVectorDigest: 'd' }) },
-    {
-      name: 'a stage whose pageId array holds the page',
-      visible: true,
-      stage: (p) => ({ id: revisionIdOf(9103), pageId: [pageIdOf(902), p], accessVectorDigest: 'd' }),
-    },
-    { name: 'a stage whose digest array holds a string', visible: true, stage: (p) => ({ id: revisionIdOf(9104), pageId: p, accessVectorDigest: [3, 'd'] }) },
-    { name: 'a stage that is an array with one valid element', visible: true, stage: (p) => [{ id: revisionIdOf(9105), pageId: p, accessVectorDigest: 'd' }] },
+  // One canonical pointer is replaced by a row whose stage is malformed; everything else stays the same, so the
+  // only variable in each case is that row. Array-shaped stages are Mongo-specific and live in its own tests.
+  const variants: ReadonlyArray<{ name: string; stage: (pageId: string) => unknown }> = [
+    { name: 'a stage without an id', stage: (p) => ({ pageId: p, accessVectorDigest: 'd' }) },
+    { name: 'a null stage', stage: () => null },
+    { name: 'a stage whose id is a string', stage: (p) => ({ id: 'x', pageId: p, accessVectorDigest: 'd' }) },
+    { name: 'a stage that names another page', stage: () => ({ id: revisionIdOf(9100), pageId: pageIdOf(901), accessVectorDigest: 'd' }) },
+    { name: 'a stage whose digest is not a string', stage: (p) => ({ id: revisionIdOf(9101), pageId: p, accessVectorDigest: 7 }) },
   ];
   for (const variant of variants) {
     for (const slot of ['revision', 'currentRevision'] as const) {
@@ -127,19 +124,34 @@ export function revisionListFixture(): RevisionListFixture {
       const base = addRevision(pageId, 1);
       addRevision(pageId, 2, { authorizationStage: variant.stage(pageId) }, target);
       addRevision(pageId, 3, { authorizationStage: stageOf(pageId, revisionIdOf(9200)) }, good);
-      reachability.push({
-        name: `${variant.name} behind the ${slot} pointer`,
-        pageId,
-        visible: variant.visible ? [good, target, base] : [good, base],
-      });
+      reachability.push({ name: `${variant.name} behind the ${slot} pointer`, pageId, visible: [good, base] });
     }
   }
 
-  // Rows created in the same instant: descending id decides.
+  // Rows created in the same instant: descending id decides, across a carry of the hex digits.
   const ties = (() => {
     const pageId = addPage(null, null);
-    const ids = [1, 2, 3, 4].map(() => addRevision(pageId, 30));
+    const ids = [0x000f, 0x0010, 0x00ff, 0x0100].map((n) => addRevision(pageId, 30, {}, tieIdOf(n)));
     return { pageId, expected: [...ids].reverse() };
+  })();
+
+  // A stored date sorts before a stored null and a missing field; those two tie and fall back to descending id.
+  const createdAt = (() => {
+    const pageId = addPage(null, null);
+    const stored = addRevision(pageId, 3);
+    const missing = addRevision(pageId, 'missing');
+    const explicitNull = addRevision(pageId, null);
+    return { pageId, expected: [stored, explicitNull, missing], storedAt: at(3) };
+  })();
+
+  // No canonical pointer: only committed rows count, and staged rows do not move the window or `hasNext`.
+  const noCanonical = (() => {
+    const pageId = addPage(null, null);
+    const older = addRevision(pageId, 10);
+    addRevision(pageId, 20, { authorizationStage: stageOf(pageId, revisionIdOf(9300)) });
+    const newer = addRevision(pageId, 30);
+    addRevision(pageId, 40, { authorizationStage: stageOf(pageId, revisionIdOf(9301)) });
+    return { pageId, visible: [newer, older] };
   })();
 
   // Related users and optional historical fields.
@@ -153,17 +165,17 @@ export function revisionListFixture(): RevisionListFixture {
     const p2 = addRevision(pageId, 2, { author: missing, contributors: [missing], editVia: null, contentType: null });
     const p3 = addRevision(pageId, 3, { author: b._id, savedBy: missing, editVia: 'whatever', contentType: 'x-new' });
     const p4 = addRevision(pageId, 4, { contributors: [] });
-    const pathOf = (id: Types.ObjectId) => revisions.find((r) => r._id.equals(id))!.path;
+    const pathOf = (id: string) => revisions.find((r) => r._id === id)!.path;
     const userJson = (u: RawUser) => ({
-      id: u._id.toString(),
+      id: u._id,
       username: u.username,
       ...('name' in u ? { name: u.name } : {}),
       email: u.email,
       ...(u.image === undefined ? {} : { image: u.image }),
       createdAt: (u.createdAt as Date).toISOString(),
     });
-    const row = (id: Types.ObjectId, seconds: number, rest: Record<string, unknown>) => ({
-      id: id.toString(),
+    const row = (id: string, seconds: number, rest: Record<string, unknown>) => ({
+      id,
       path: pathOf(id),
       createdAt: at(seconds).toISOString(),
       ...rest,
@@ -179,21 +191,18 @@ export function revisionListFixture(): RevisionListFixture {
     };
   })();
 
-  const range = (items: ReadonlyArray<{ _id: Types.ObjectId }>) => [items[0]._id, items[items.length - 1]._id] as const;
-  const sorted = (items: ReadonlyArray<{ _id: Types.ObjectId }>) => [...items].sort((x, y) => x._id.toString().localeCompare(y._id.toString()));
   return {
     users,
     pages,
     revisions,
-    actorId: actor._id,
-    missingPageId: pageIdOf(999),
     reachability,
     ties,
+    createdAt,
+    noCanonical,
     projection,
     idRanges: {
-      page: range(sorted(pages)),
-      // The deliberately sparse ids (stage ids, canonical rows) all stay within the b2 prefix.
-      revision: [new Types.ObjectId('b2' + '0'.repeat(22)), new Types.ObjectId('b2' + 'f'.repeat(22))],
+      // The deliberately sparse ids (stage ids, canonical rows, ties) all stay within the b2 prefix.
+      revision: [revisionIdOf(0), `b2${'f'.repeat(22)}`],
       user: [userIdOf(0), userIdOf(0xfff)],
     },
   };
@@ -201,39 +210,38 @@ export function revisionListFixture(): RevisionListFixture {
 
 // --- the in-memory evaluation -------------------------------------------------------------------------------------
 
-/** The values a dotted path reaches in a document, the way a query reads it: through arrays at every step. */
-const valuesAt = (doc: unknown, dotted: string): unknown[] => {
-  let current: unknown[] = [doc];
-  for (const key of dotted.split('.')) {
-    const next: unknown[] = [];
-    for (const value of current) {
-      const holders = Array.isArray(value) ? value : [value];
-      for (const holder of holders) {
-        if (holder && typeof holder === 'object' && !(holder instanceof Types.ObjectId) && key in holder) next.push((holder as Record<string, unknown>)[key]);
-      }
-    }
-    current = next;
-  }
-  // A final array matches as itself or through any element.
-  return current.flatMap((value) => (Array.isArray(value) ? [value, ...value] : [value]));
-};
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+const isHexId = (value: unknown): value is string => typeof value === 'string' && /^[0-9a-f]{24}$/.test(value);
 
-const sameId = (a: unknown, b: Types.ObjectId): boolean => a instanceof Types.ObjectId && a.equals(b);
-
-const isReachable = (doc: RawRevision, page: RawPage): boolean => {
-  if (!valuesAt(doc, 'page').some((value) => sameId(value, page._id))) return false;
+const isReachable = (doc: RawRevision, scope: RevisionReadScope): boolean => {
+  if (doc.page !== scope.pageId) return false;
   if (!('authorizationStage' in doc)) return true;
-  const canonical = [page.revision, page.currentRevision].filter((id): id is Types.ObjectId => id !== null);
+  const stage = doc.authorizationStage;
   return (
-    canonical.some((id) => id.equals(doc._id)) &&
-    valuesAt(doc, 'authorizationStage.id').some((value) => value instanceof Types.ObjectId) &&
-    valuesAt(doc, 'authorizationStage.pageId').some((value) => sameId(value, page._id)) &&
-    valuesAt(doc, 'authorizationStage.accessVectorDigest').some((value) => typeof value === 'string')
+    scope.canonicalRevisionIds.includes(doc._id) &&
+    isRecord(stage) &&
+    isHexId(stage.id) &&
+    stage.pageId === scope.pageId &&
+    typeof stage.accessVectorDigest === 'string'
   );
 };
 
+const storedAt = (doc: RawRevision): number | null => (doc.createdAt instanceof Date ? doc.createdAt.valueOf() : null);
+
+// Stored dates first, newest first; rows without one (null or missing) after them; ties by descending id.
+const byStoredDateThenId = (x: RawRevision, y: RawRevision): number => {
+  const dx = storedAt(x);
+  const dy = storedAt(y);
+  if (dx !== dy) {
+    if (dx === null) return 1;
+    if (dy === null) return -1;
+    return dy - dx;
+  }
+  return x._id < y._id ? 1 : -1;
+};
+
 const toUser = (raw: RawUser): RevisionListUser => ({
-  id: raw._id.toString(),
+  id: raw._id,
   username: raw.username,
   ...('name' in raw ? { name: raw.name as string | null } : {}),
   email: raw.email,
@@ -241,44 +249,35 @@ const toUser = (raw: RawUser): RevisionListUser => ({
   createdAt: raw.createdAt as Date,
 });
 
-export function createInMemoryRevisionListAuthorization(fixture: RevisionListFixture): AuthorizeRevisionList {
+export function createInMemoryRevisionRepository(fixture: RevisionListFixture): RevisionRepository {
   const userOf = (ref: unknown): RevisionListUser | undefined => {
-    const found = fixture.users.find((user) => sameId(ref, user._id));
+    const found = fixture.users.find((user) => user._id === ref);
     return found ? toUser(found) : undefined;
   };
-  return async ({ pageId, actorId }) => {
-    const page = fixture.pages.find((candidate) => candidate._id.toString() === pageId);
-    if (!page || actorId !== fixture.actorId.toString()) return { kind: 'hidden' };
-    return {
-      kind: 'allowed',
-      repository: {
-        listReachableRevisions: async ({ offset, limit }) => {
-          const matched = fixture.revisions.filter((doc) => isReachable(doc, page));
-          const sorted = [...matched].sort(
-            (x, y) => (y.createdAt as Date).valueOf() - (x.createdAt as Date).valueOf() || y._id.toString().localeCompare(x._id.toString()),
-          );
-          const window = sorted.slice(offset, offset + limit + 1);
-          const hasNext = window.length > limit;
-          const rows = window.slice(0, limit).map((doc): RevisionListRow => {
-            const savedBy = userOf(doc.savedBy);
-            const contributors = Array.isArray(doc.contributors)
-              ? doc.contributors.map(userOf).filter((user): user is RevisionListUser => user !== undefined)
-              : undefined;
-            return {
-              id: doc._id.toString(),
-              path: doc.path as string,
-              author: userOf(doc.author) ?? null,
-              ...(savedBy ? { savedBy } : {}),
-              ...(contributors ? { contributors } : {}),
-              ...(doc.editVia === undefined ? {} : { editVia: doc.editVia as string | null }),
-              createdAt: doc.createdAt as Date,
-              contentType: doc.contentType as string | null | undefined,
-            };
-          });
-          return { rows, hasNext };
-        },
-      },
-    };
+  return {
+    listReachable: async (scope, { offset, limit }) => {
+      const sorted = fixture.revisions.filter((doc) => isReachable(doc, scope)).sort(byStoredDateThenId);
+      const window = sorted.slice(offset, offset + limit + 1);
+      const hasNext = window.length > limit;
+      const fetchedAt = new Date();
+      const rows = window.slice(0, limit).map((doc): RevisionListRow => {
+        const savedBy = userOf(doc.savedBy);
+        const contributors = Array.isArray(doc.contributors)
+          ? doc.contributors.map(userOf).filter((user): user is RevisionListUser => user !== undefined)
+          : undefined;
+        return {
+          id: doc._id,
+          path: doc.path as string,
+          author: userOf(doc.author) ?? null,
+          ...(savedBy ? { savedBy } : {}),
+          ...(contributors ? { contributors } : {}),
+          ...(doc.editVia === undefined ? {} : { editVia: doc.editVia as string | null }),
+          createdAt: 'createdAt' in doc ? (doc.createdAt as Date | null) : fetchedAt,
+          contentType: doc.contentType as string | null | undefined,
+        };
+      });
+      return { rows, hasNext };
+    },
   };
 }
 
@@ -301,21 +300,12 @@ export function describeRevisionListRepositoryContract(
       await harness?.cleanup();
     });
 
-    const repositoryFor = async (pageId: Types.ObjectId) => {
-      const result = await harness.authorize({ pageId: pageId.toString(), actorId: fixture.actorId.toString() });
-      if (result.kind !== 'allowed') throw new Error(`fixture page ${pageId} was not allowed`);
-      return result.repository;
-    };
+    const list = (pageId: string, window: { offset: number; limit: number }) => harness.repository.listReachable(scopeForPage(fixture, pageId), window);
     const idsOf = (rows: readonly RevisionListRow[]) => rows.map((row) => row.id);
-
-    it('hides a page that does not exist', async () => {
-      expect(await harness.authorize({ pageId: fixture.missingPageId.toString(), actorId: fixture.actorId.toString() })).toEqual({ kind: 'hidden' });
-    });
 
     it('keeps only reachable rows before applying the window', async () => {
       for (const scenario of fixture.reachability) {
-        const repository = await repositoryFor(scenario.pageId);
-        const expected = scenario.visible.map((id) => id.toString());
+        const expected = scenario.visible;
         // Every window over the visible rows, including the one whose raw lookahead row is not reachable.
         for (const [offset, limit] of [
           [0, 200],
@@ -324,7 +314,7 @@ export function describeRevisionListRepositoryContract(
           [1, 2],
           [expected.length, 3],
         ] as const) {
-          const page = await repository.listReachableRevisions({ offset, limit });
+          const page = await list(scenario.pageId, { offset, limit });
           expect({ scenario: scenario.name, offset, limit, ids: idsOf(page.rows), hasNext: page.hasNext }).toEqual({
             scenario: scenario.name,
             offset,
@@ -337,23 +327,58 @@ export function describeRevisionListRepositoryContract(
     });
 
     it('breaks equal creation times by descending id', async () => {
-      const repository = await repositoryFor(fixture.ties.pageId);
-      const expected = fixture.ties.expected.map((id) => id.toString());
+      const expected = fixture.ties.expected;
       for (let offset = 0; offset < expected.length; offset++) {
-        const page = await repository.listReachableRevisions({ offset, limit: 1 });
+        const page = await list(fixture.ties.pageId, { offset, limit: 1 });
         expect({ offset, ids: idsOf(page.rows), hasNext: page.hasNext }).toEqual({ offset, ids: [expected[offset]], hasNext: offset < expected.length - 1 });
       }
     });
 
     it('preserves missing users and optional historical fields', async () => {
-      const repository = await repositoryFor(fixture.projection.pageId);
-      const page = await repository.listReachableRevisions({ offset: 0, limit: 200 });
+      const page = await list(fixture.projection.pageId, { offset: 0, limit: 200 });
       expect(page.hasNext).toBe(false);
       expect(json(page.rows)).toStrictEqual(fixture.projection.expected);
       // JSON cannot tell an absent `name` from an undefined one, so the missing key is asserted on the rows themselves.
       const withoutName = page.rows.flatMap((row) => [row.author, row.savedBy, ...(row.contributors ?? [])]).filter((user) => user?.username === 'rl-b');
       expect(withoutName.length).toBeGreaterThan(0);
       for (const user of withoutName) expect(user && 'name' in user).toBe(false);
+    });
+
+    it('orders by stored dates before applying display defaults', async () => {
+      const { pageId, expected } = fixture.createdAt;
+      const before = Date.now();
+      const rows = [];
+      for (let offset = 0; offset < expected.length; offset++) {
+        const page = await list(pageId, { offset, limit: 1 });
+        expect({ offset, ids: idsOf(page.rows), hasNext: page.hasNext }).toEqual({ offset, ids: [expected[offset]], hasNext: offset < expected.length - 1 });
+        rows.push(page.rows[0]);
+      }
+      const after = Date.now();
+      expect(rows[0].createdAt).toEqual(fixture.createdAt.storedAt);
+      expect(rows[1].createdAt).toBeNull();
+      const defaulted = rows[2].createdAt;
+      if (!(defaulted instanceof Date)) throw new Error('expected a defaulted creation date');
+      expect(defaulted.valueOf()).toBeGreaterThanOrEqual(before);
+      expect(defaulted.valueOf()).toBeLessThanOrEqual(after);
+    });
+
+    it('returns only committed rows when the page has no canonical pointer', async () => {
+      const { pageId, visible } = fixture.noCanonical;
+      expect(scopeForPage(fixture, pageId).canonicalRevisionIds).toEqual([]);
+      for (const [offset, limit] of [
+        [0, 1],
+        [0, 2],
+        [1, 1],
+        [0, 200],
+      ] as const) {
+        const page = await list(pageId, { offset, limit });
+        expect({ offset, limit, ids: idsOf(page.rows), hasNext: page.hasNext }).toEqual({
+          offset,
+          limit,
+          ids: visible.slice(offset, offset + limit),
+          hasNext: visible.length > offset + limit,
+        });
+      }
     });
   });
 }
