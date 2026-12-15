@@ -280,47 +280,23 @@ export async function repointSinglePage(
         begun.kind === 'created'
           ? await beginPointerOperation(crowi, begun.operation, begun.token, begun.freshStartPermit, input.context)
           : await reconcilePointerOperation(crowi, begun.operation, begun.token, input.context);
-      return retireAfterRepoint(crowi, input, await afterChildRun(crowi, begun.operation._id, run.outcome));
+      return afterChildRun(crowi, begun.operation._id, run.outcome);
     }
     case 'replay': {
       const child = await readChild(crowi, input.repair);
-      return child ? retireAfterRepoint(crowi, input, { kind: 'terminal', operation: child }) : { kind: 'pending', code: 'resume' };
+      return child ? { kind: 'terminal', operation: child } : { kind: 'pending', code: 'resume' };
     }
     case 'busy': {
       if ((await recordChild(input.repair, begun.operationId)) === 'lease-lost') return { kind: 'lease-lost' };
       const claimed = await input.claim(begun.operationId);
-      if (claimed.kind === 'terminal') return retireAfterRepoint(crowi, input, { kind: 'terminal', operation: claimed.operation });
+      if (claimed.kind === 'terminal') return { kind: 'terminal', operation: claimed.operation };
       if (claimed.kind !== 'claimed') return { kind: 'pending', code: 'busy' };
       const run = await reconcilePointerOperation(crowi, claimed.operation, claimed.token, input.context);
-      return retireAfterRepoint(crowi, input, await afterChildRun(crowi, begun.operationId, run.outcome));
+      return afterChildRun(crowi, begun.operationId, run.outcome);
     }
     default:
       return { kind: 'pending', code: 'busy' };
   }
-}
-
-/**
- * A Page that now follows another policy loses its link claims. A retirement that could not finish leaves the repair
- * pending, and a resume retires again: the claims never outlive a result that says the Page was repaired.
- */
-export async function retireAfterRepoint(
-  crowi: Crowi,
-  input: { pageId: Types.ObjectId; observedPointer: Types.ObjectId | null; target: { policyId: Types.ObjectId }; actorId: Types.ObjectId },
-  outcome: RepointOutcome,
-): Promise<RepointOutcome> {
-  if (outcome.kind !== 'terminal' || outcome.operation.state !== 'succeeded') return outcome;
-  if (input.observedPointer?.equals(input.target.policyId)) return outcome;
-  return (await retirePolicyChangedLinkClaims(crowi, input.pageId, input.actorId)) ? outcome : { kind: 'pending', code: 'obligations' };
-}
-
-/**
- * Retire the link claims of a Page a repair moved to another policy (only under model authority, where claims grant).
- * `false` when some were left: the caller keeps its repair pending and retires again.
- */
-export async function retirePolicyChangedLinkClaims(crowi: Crowi, pageId: Types.ObjectId, actorId: Types.ObjectId): Promise<boolean> {
-  if (readRequestAuthority(crowi).mode !== 'model') return true;
-  const { retireLinkClaims } = await import('./link-share');
-  return (await retireLinkClaims(crowi, { pageIds: [pageId], rule: 'policy-changed', actorId })).kind === 'complete';
 }
 
 /** The command every child a repair begins is stored under. */

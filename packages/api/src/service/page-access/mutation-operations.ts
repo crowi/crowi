@@ -35,7 +35,6 @@ import { authorizePageRead } from '../page-authorization-read';
 import { authorizePageMutation } from '../page-authorization-write';
 import { getActivationSnapshot } from './activation-snapshot';
 import { isTopPagePath } from './anchor-resolver';
-import { assertLegacyAuthorizationWritable, CutoverError, isAuthorizationFrozenError } from './cutover-state';
 import {
   type AuthorizationOperationPorts,
   type AuthorizationOperationResumer,
@@ -63,6 +62,7 @@ import {
   runAuditObligation,
   runInvalidationObligation,
 } from './authorization-operations';
+import { assertLegacyAuthorizationWritable, CutoverError, isAuthorizationFrozenError } from './cutover-state';
 import { clearPageAccessTransition, computeFence, setPageAccessTransitionFromSource } from './page-transition';
 import { createPageTransitionResumer } from './page-transition-resumer';
 
@@ -1015,7 +1015,7 @@ export async function runClaimChangeOperation(crowi: Crowi, input: ClaimChangeIn
   if (decisions.read === 'allow' && !listed) return { kind: 'applied', page: await responsePageOf(crowi, snapshot), granted: false };
   // F-1: before a reservation or an operation is begun or resent.
   assertLegacyAuthorizationWritable(crowi, { kind: 'claim-add' });
-  return runClaimAdd(crowi, input, ports, afterLatch);
+  return runClaimAdd(crowi, { ...input, keyedGeneration: evidence.accessGeneration }, ports, afterLatch);
 }
 
 async function addToPageOnly(crowi: Crowi, pageId: Types.ObjectId, actorId: Types.ObjectId): Promise<ClaimChangeOutcome> {
@@ -1064,7 +1064,7 @@ function readClaimIntent(operation: Pick<AuthorizationOperationDocument, 'intent
 
 async function runClaimAdd(
   crowi: Crowi,
-  input: { pageId: Types.ObjectId; actorId: Types.ObjectId },
+  input: { pageId: Types.ObjectId; actorId: Types.ObjectId; keyedGeneration: number },
   ports: AuthorizationOperationPorts,
   afterLatch: AfterLatch,
 ): Promise<ClaimChangeOutcome> {
@@ -1080,6 +1080,9 @@ async function runClaimAdd(
       const evidence = await loadEvidence(crowi, input.pageId);
       if (!evidence || !isSeededPointer(evidence.raw.revision.present ? evidence.raw.revision.value : undefined))
         return { kind: 'refused', outcome: 'not-found' };
+      // The key was checked against the Page at this generation; a Page that moved on since (another policy, a rotated
+      // or retired share) is not claimed on the strength of that check.
+      if (evidence.accessGeneration !== input.keyedGeneration) return { kind: 'refused', outcome: 'not-found' };
       if ((await claimDecisions(crowi, evidence, input.actorId)).eligibility !== 'claim-eligible') return { kind: 'refused', outcome: 'not-found' };
       return { kind: 'intent', intent: claimIntentOf(input.pageId, input.actorId, 'add', evidence.accessGeneration) };
     },
