@@ -26,9 +26,9 @@ import {
   beginAuthorizationOperation,
   type DispatchContext,
   type OperationHandle,
+  type ResumeOutcome,
   readOperationProgress,
   renewOperation,
-  type ResumeOutcome,
 } from './authorization-operations';
 import {
   buildRepairTransitionPredicate,
@@ -36,8 +36,8 @@ import {
   computeFence,
   markerFenceMatches,
   markerOwnedBy,
-  type PageTransitionFinal,
   PAGE_TRANSITION_OVERWRITES,
+  type PageTransitionFinal,
   preservedFieldsAtSource,
   readPageTransitionIntent,
   sourceDigestInputsOf,
@@ -299,18 +299,28 @@ export async function repointSinglePage(
   }
 }
 
-/** A Page that now follows another policy loses its link claims; their retirement never changes the repair's result. */
-async function retireAfterRepoint(
+/**
+ * A Page that now follows another policy loses its link claims. A retirement that could not finish leaves the repair
+ * pending, and a resume retires again: the claims never outlive a result that says the Page was repaired.
+ */
+export async function retireAfterRepoint(
   crowi: Crowi,
   input: { pageId: Types.ObjectId; observedPointer: Types.ObjectId | null; target: { policyId: Types.ObjectId }; actorId: Types.ObjectId },
   outcome: RepointOutcome,
 ): Promise<RepointOutcome> {
   if (outcome.kind !== 'terminal' || outcome.operation.state !== 'succeeded') return outcome;
-  if (readRequestAuthority(crowi).mode === 'model' && !input.observedPointer?.equals(input.target.policyId)) {
-    const { retireLinkClaims } = await import('./link-share');
-    await retireLinkClaims(crowi, { pageIds: [input.pageId], rule: 'policy-changed', actorId: input.actorId });
-  }
-  return outcome;
+  if (input.observedPointer?.equals(input.target.policyId)) return outcome;
+  return (await retirePolicyChangedLinkClaims(crowi, input.pageId, input.actorId)) ? outcome : { kind: 'pending', code: 'obligations' };
+}
+
+/**
+ * Retire the link claims of a Page a repair moved to another policy (only under model authority, where claims grant).
+ * `false` when some were left: the caller keeps its repair pending and retires again.
+ */
+export async function retirePolicyChangedLinkClaims(crowi: Crowi, pageId: Types.ObjectId, actorId: Types.ObjectId): Promise<boolean> {
+  if (readRequestAuthority(crowi).mode !== 'model') return true;
+  const { retireLinkClaims } = await import('./link-share');
+  return (await retireLinkClaims(crowi, { pageIds: [pageId], rule: 'policy-changed', actorId })).kind === 'complete';
 }
 
 /** The command every child a repair begins is stored under. */
