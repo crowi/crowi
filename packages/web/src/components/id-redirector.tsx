@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { Button } from '@/components/ui/button';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { ErrorAlert } from '@/components/ui/error-alert';
+import { PageLinkShareUnavailable } from '@/components/page-view/page-link-share-unavailable';
 import { PageReadForbidden } from '@/components/page-view/page-read-forbidden';
 import { NotFoundCard } from '@/components/ui/not-found-card';
 import { useClaimPageLinkAccess } from '@/lib/use-claim-page-link-access';
@@ -58,6 +59,10 @@ export function IdRedirector({ pageId, accessKey }: IdRedirectorProps) {
 
   if (isLoading) {
     return <LoadingSpinner message={m['page.id_redirector_looking_up']()} />;
+  }
+
+  if (key && claim.linkShareUnavailable) {
+    return <PageLinkShareUnavailable />;
   }
 
   if (notGranted || read.notGranted) {

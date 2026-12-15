@@ -337,6 +337,75 @@ describe('useAccessChangePlanRunner', () => {
     expect(setData).not.toHaveBeenCalled();
   });
 
+  describe('the link-claim warning of an approval', () => {
+    const DIGEST = '1'.repeat(64);
+    const warning = (over: Record<string, unknown> = {}) =>
+      refusal(409, 'DESTRUCTIVE_CONFIRMATION_REQUIRED', {
+        reason: 'link-claims-retired',
+        digest: DIGEST,
+        linkClaimantCount: 2,
+        linkShareRevoked: false,
+        ...over,
+      });
+    const reviewed = async (actorId = 'u1') => {
+      getStatus.mockResolvedValue(wire(200, plan({ capabilities: { canReview: true, canApprove: true, canResume: false, canReject: true } })));
+      postReview.mockResolvedValue(wire(200, REVIEW));
+      const { wrapper } = context();
+      const hook = runner(wrapper, actorId);
+      await waitFor(() => expect(hook.result.current.status.data?.kind).toBe('plan'));
+      await act(async () => void (await hook.result.current.requestReview()));
+      return hook;
+    };
+
+    it('keeps a complete warning with its review, sends the digest back with the same body, and forgets it on cancel', async () => {
+      postApprove.mockResolvedValueOnce(warning());
+      const { result } = await reviewed();
+      await act(async () => void (await result.current.approve(['scope-expands'])));
+      expect(result.current.review?.reviewId).toBe(REVIEW.reviewId);
+      expect(result.current.linkClaimConfirmation).toEqual({ reason: 'link-claims-retired', digest: DIGEST, linkClaimantCount: 2, linkShareRevoked: false });
+      expect(result.current.heldSend).toBeNull();
+
+      act(() => result.current.dismissLinkClaimConfirmation());
+      expect(result.current.linkClaimConfirmation).toBeNull();
+      expect(postApprove).toHaveBeenCalledTimes(1);
+
+      postApprove.mockResolvedValueOnce(warning());
+      await act(async () => void (await result.current.approve(['scope-expands'])));
+      postApprove.mockResolvedValueOnce(wire(200, completed()));
+      await act(async () => void (await result.current.approve(['scope-expands'], DIGEST)));
+      expect(postApprove.mock.calls[2][0].json).toEqual({
+        digest: 'digest-1',
+        reviewId: REVIEW.reviewId,
+        acknowledgements: ['scope-expands'],
+        linkClaimConfirmationDigest: DIGEST,
+      });
+      expect(result.current.linkClaimConfirmation).toBeNull();
+    });
+
+    it('does not read a warning that lost a field as one, and shows it as an ordinary refusal', async () => {
+      postApprove.mockResolvedValueOnce(warning({ linkClaimantCount: undefined }));
+      const { result } = await reviewed();
+      await act(async () => void (await result.current.approve(['scope-expands'])));
+      expect(result.current.linkClaimConfirmation).toBeNull();
+      expect(result.current.lastResult).toMatchObject({ op: 'approve', outcome: { kind: 'refused', code: 'DESTRUCTIVE_CONFIRMATION_REQUIRED' } });
+      expect(result.current.heldSend).toBeNull();
+    });
+
+    it('drops the warning when another review is asked for or the actor changes', async () => {
+      postApprove.mockResolvedValue(warning());
+      const { result, rerender } = await reviewed('A');
+      await act(async () => void (await result.current.approve(['scope-expands'])));
+      expect(result.current.linkClaimConfirmation).not.toBeNull();
+      await act(async () => void (await result.current.requestReview()));
+      expect(result.current.linkClaimConfirmation).toBeNull();
+
+      await act(async () => void (await result.current.approve(['scope-expands'])));
+      expect(result.current.linkClaimConfirmation).not.toBeNull();
+      rerender({ actorId: 'B' });
+      expect(result.current.linkClaimConfirmation).toBeNull();
+    });
+  });
+
   it('rejects with the status digest and no held review', async () => {
     getStatus.mockResolvedValue(wire(200, plan({ capabilities: { canReview: false, canApprove: false, canResume: false, canReject: true } })));
     postReject.mockResolvedValue(wire(200, { planId: ID, state: 'rejected' }));

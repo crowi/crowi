@@ -73,5 +73,21 @@ export const approvalBody = (plan: AccessChangePlanDocument, reviewed: AccessCha
   acknowledgements: [...acknowledgements],
 });
 
-export const approve = async (who: AccessChangePrincipal, plan: AccessChangePlanDocument, body: ReturnType<typeof approvalBody>, dispatcher = dispatcherOf()) =>
-  approveAccessChange(crowi, who, await reload(plan), body, dispatcher);
+export const approve = async (
+  who: AccessChangePrincipal,
+  plan: AccessChangePlanDocument,
+  body: ReturnType<typeof approvalBody> & { linkClaimConfirmationDigest?: string },
+  dispatcher = dispatcherOf(),
+) => approveAccessChange(crowi, who, await reload(plan), body, dispatcher);
+
+/** Approve, confirming the link-claim warning when the first answer asks for it. */
+export async function approveConfirmingLinkClaims(
+  who: AccessChangePrincipal,
+  plan: AccessChangePlanDocument,
+  body: ReturnType<typeof approvalBody>,
+  dispatcher = dispatcherOf(),
+) {
+  const first = await approve(who, plan, body, dispatcher);
+  if (!(first instanceof AccessChangeRefusal) || first.code !== 'DESTRUCTIVE_CONFIRMATION_REQUIRED') return first;
+  return approve(who, plan, { ...body, linkClaimConfirmationDigest: first.details?.digest as string }, dispatcher);
+}

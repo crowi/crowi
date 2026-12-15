@@ -787,6 +787,17 @@ export const PageNotGrantedErrorSchema = z.object({
 });
 
 /**
+ * A shared URL whose link no longer works (a stale key, or the Page no longer shares by link), answered only to a
+ * caller the Page's existence is already known to.
+ */
+export const PageLinkShareUnavailableErrorSchema = z.object({
+  error: z.object({
+    code: z.literal('PAGE_LINK_SHARE_UNAVAILABLE'),
+    message: z.literal('This shared link is no longer available'),
+  }),
+});
+
+/**
  * What a readable-but-not-writable refusal tells the caller: the level the write needs. Taken from the same table the
  * route guards read, so the advertised level and the enforced level cannot drift.
  */
@@ -966,6 +977,7 @@ export type PageNotFoundError = z.infer<typeof PageNotFoundErrorSchema>;
 export type PageNotGrantedError = z.infer<typeof PageNotGrantedErrorSchema>;
 export type PageSectionNotFoundError = z.infer<typeof PageSectionNotFoundErrorSchema>;
 export type PageContentTypeUnsupportedError = z.infer<typeof PageContentTypeUnsupportedErrorSchema>;
+export type PageLinkShareUnavailableError = z.infer<typeof PageLinkShareUnavailableErrorSchema>;
 export type PageWriteRefusalDetails = Readonly<z.infer<typeof PageWriteRefusalDetailsSchema>>;
 export type PageWriteNotGrantedError = z.infer<typeof PageWriteNotGrantedErrorSchema>;
 export type PageRevisionError = z.infer<typeof PageRevisionErrorSchema>;

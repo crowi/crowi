@@ -1471,3 +1471,222 @@ describe('link share of a link-shared Page', () => {
     await screen.findByDisplayValue(urlOf('new-key'));
   });
 });
+
+describe('link claims: a change that takes link access away asks first, in the same dialog as the other confirmations', () => {
+  const LINK_DIGEST = '1'.repeat(64);
+  const linkRefusal = (details: Record<string, unknown> = {}) => ({
+    error: {
+      code: 'DESTRUCTIVE_CONFIRMATION_REQUIRED',
+      message: 'x',
+      details: { reason: 'link-claims-retired', digest: LINK_DIGEST, linkClaimantCount: 3, linkShareRevoked: false, ...details },
+    },
+  });
+  const selfRefusal = { error: { code: 'DESTRUCTIVE_CONFIRMATION_REQUIRED', message: 'x', details: { digest: DIGEST, reason: 'caller-loses-manage' } } };
+  const linkConfirmed = { confirmDestructive: true, confirmationDigest: LINK_DIGEST, confirmationReason: 'link-claims-retired' };
+  const selfConfirmed = { confirmDestructive: true, confirmationDigest: DIGEST, confirmationReason: 'caller-loses-manage' };
+
+  beforeEach(() => {
+    api.summary.mockImplementation(() => respond(200, summary({ policyState: 'explicit', inheritedFrom: null })));
+    api.policy.mockImplementation(() => respond(200, explicitPolicy()));
+  });
+
+  const startEdit = async (props: Parameters<typeof renderPanel>[0] = {}) => {
+    const rendered = renderPanel(props);
+    await ready();
+    fireEvent.click(await screen.findByRole('button', { name: m['edit.page_access.edit_own']() }));
+    return rendered;
+  };
+  const save = (refusal: unknown) => {
+    api.put.mockImplementationOnce(() => respond(409, refusal));
+    fireEvent.click(button(m['edit.page_access.save']()));
+    return screen.findByRole('alertdialog');
+  };
+  const apply = (dialog: HTMLElement, name: string, next: () => Promise<unknown>) => {
+    api.put.mockImplementationOnce(next);
+    fireEvent.click(within(dialog).getByRole('button', { name }));
+  };
+
+  it('words the warning by how many people lose access and whether shared links stop working, and sends nothing on cancel', async () => {
+    await startEdit();
+    const people = (dialog: HTMLElement) => dialog.textContent ?? '';
+    let dialog = await save(linkRefusal({ linkClaimantCount: 1 }));
+    expect(within(dialog).getByText(m['edit.page_access.confirm_link_claims_title']())).toBeTruthy();
+    expect(people(dialog)).toContain(m['edit.page_access.confirm_link_claims_one']());
+    expect(people(dialog)).not.toContain(m['edit.page_access.confirm_link_share_revoked']());
+    expect(within(dialog).queryByText(m['edit.page_access.confirm_contact_admin']())).toBeNull();
+    fireEvent.click(within(dialog).getByRole('button', { name: m['common.cancel']() }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(api.put).toHaveBeenCalledTimes(1);
+
+    dialog = await save(linkRefusal({ linkClaimantCount: 12, linkShareRevoked: true }));
+    expect(people(dialog)).toContain(m['edit.page_access.confirm_link_claims_count']({ count: 12 }));
+    expect(people(dialog)).toContain(m['edit.page_access.confirm_link_share_revoked']());
+    fireEvent.click(within(dialog).getByRole('button', { name: m['common.cancel']() }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+
+    dialog = await save(linkRefusal({ linkClaimantCount: 0, linkShareRevoked: true }));
+    expect(people(dialog)).toContain(m['edit.page_access.confirm_link_share_revoked']());
+    expect(people(dialog)).not.toMatch(/人のアクセス|people who joined|person who joined/);
+    fireEvent.click(within(dialog).getByRole('button', { name: m['common.cancel']() }));
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+
+    dialog = await save(linkRefusal({ linkClaimantCount: null, linkShareRevoked: null }));
+    expect(people(dialog)).toContain(m['edit.page_access.confirm_link_claims_unknown']());
+    expect(people(dialog)).toContain(m['edit.page_access.confirm_link_share_maybe_revoked']());
+  });
+
+  it('sends the link confirmation under a new key with the same revision, and the existing reason asked next carries it along', async () => {
+    await startEdit();
+    const dialog = await save(linkRefusal());
+    apply(dialog, m['edit.page_access.confirm_link_claims_apply'](), () => respond(409, selfRefusal));
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(2));
+    expect(keyOf(api.put, 1)).not.toBe(keyOf(api.put, 0));
+    expect(callArg(api.put, 1).json).toEqual({ ...callArg(api.put, 0).json, ...linkConfirmed });
+    expect(callArg(api.put, 1).json.expectedRevision).toBe(OWN_HEAD);
+
+    const next = await screen.findByText(m['edit.page_access.confirm_self_title']());
+    apply(next.closest('[role="alertdialog"]') as HTMLElement, m['edit.page_access.confirm_self_apply'](), () => respond(200, SUCCESS));
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(3));
+    expect(callArg(api.put, 2).json).toEqual({ ...callArg(api.put, 0).json, ...selfConfirmed, linkClaimConfirmationDigest: LINK_DIGEST });
+    expect(keyOf(api.put, 2)).not.toBe(keyOf(api.put, 1));
+  });
+
+  it('keeps the existing confirmation given first when the link warning comes back', async () => {
+    await startEdit();
+    const dialog = await save(selfRefusal);
+    apply(dialog, m['edit.page_access.confirm_self_apply'](), () => respond(409, linkRefusal()));
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(2));
+    expect(callArg(api.put, 1).json).toEqual({ ...callArg(api.put, 0).json, ...selfConfirmed });
+
+    const next = await screen.findByText(m['edit.page_access.confirm_link_claims_title']());
+    apply(next.closest('[role="alertdialog"]') as HTMLElement, m['edit.page_access.confirm_link_claims_apply'](), () => respond(200, SUCCESS));
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(3));
+    expect(callArg(api.put, 2).json).toEqual({ ...callArg(api.put, 0).json, ...selfConfirmed, linkClaimConfirmationDigest: LINK_DIGEST });
+  });
+
+  it('reads again and sends the link confirmation along when an answer carries the code alone, under a new key and the same revision', async () => {
+    await startEdit();
+    const dialog = await save(linkRefusal());
+    apply(dialog, m['edit.page_access.confirm_link_claims_apply'](), () =>
+      respond(409, { error: { code: 'DESTRUCTIVE_CONFIRMATION_REQUIRED', message: 'x' } }),
+    );
+    api.put.mockImplementationOnce(() => respond(409, selfRefusal));
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(3));
+    expect(callArg(api.put, 2).json).toEqual({ ...callArg(api.put, 0).json, ...linkConfirmed });
+    expect(keyOf(api.put, 2)).not.toBe(keyOf(api.put, 1));
+    expect(callArg(api.put, 2).json.expectedRevision).toBe(OWN_HEAD);
+    const asked = await screen.findByText(m['edit.page_access.confirm_self_title']());
+    apply(asked.closest('[role="alertdialog"]') as HTMLElement, m['edit.page_access.confirm_self_apply'](), () => respond(200, SUCCESS));
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(4));
+    // Back to the three fields of the one answer that has none to give: the link digest, which was given first.
+    expect(callArg(api.put, 3).json).toEqual({ ...callArg(api.put, 0).json, ...selfConfirmed, linkClaimConfirmationDigest: LINK_DIGEST });
+  });
+
+  it('puts the carried link digest back into the three confirmation fields when the answer to both carries the code alone', async () => {
+    await startEdit();
+    const dialog = await save(selfRefusal);
+    apply(dialog, m['edit.page_access.confirm_self_apply'](), () => respond(409, linkRefusal()));
+    const next = await screen.findByText(m['edit.page_access.confirm_link_claims_title']());
+    apply(next.closest('[role="alertdialog"]') as HTMLElement, m['edit.page_access.confirm_link_claims_apply'](), () =>
+      respond(409, { error: { code: 'DESTRUCTIVE_CONFIRMATION_REQUIRED', message: 'x' } }),
+    );
+    api.put.mockImplementationOnce(() => respond(200, SUCCESS));
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(4));
+    expect(callArg(api.put, 3).json).toEqual({ ...callArg(api.put, 0).json, ...linkConfirmed });
+    expect(keyOf(api.put, 3)).not.toBe(keyOf(api.put, 2));
+  });
+
+  it('shows a warning that lost a field as an ordinary failure and never sends it again by itself', async () => {
+    await startEdit();
+    api.put.mockImplementationOnce(() => respond(409, linkRefusal({ linkClaimantCount: undefined })));
+    fireEvent.click(button(m['edit.page_access.save']()));
+    await screen.findByText(m['edit.page_access.failed']({ code: 'DESTRUCTIVE_CONFIRMATION_REQUIRED' }));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+    expect(api.put).toHaveBeenCalledTimes(1);
+  });
+
+  it('asks nothing when the answer arrives after the panel was closed or the edit was changed', async () => {
+    const { reopen } = await startEdit();
+    let release: (value: unknown) => void = () => undefined;
+    api.put.mockImplementationOnce(() => new Promise((resolve) => (release = resolve)));
+    fireEvent.click(button(m['edit.page_access.save']()));
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(1));
+    reopen(false);
+    reopen(true);
+    await ready();
+    await act(async () => release(await respond(409, linkRefusal())));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+
+    fireEvent.click(await screen.findByRole('button', { name: m['edit.page_access.edit_own']() }));
+    api.put.mockImplementationOnce(() => new Promise((resolve) => (release = resolve)));
+    fireEvent.click(button(m['edit.page_access.save']()));
+    await waitFor(() => expect(api.put).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByRole('button', { name: m['edit.page_access.add_user']() }));
+    await act(async () => release(await respond(409, linkRefusal())));
+    expect(screen.queryByRole('alertdialog')).toBeNull();
+  });
+
+  describe('a status check that answers with the link warning', () => {
+    const heldPut = (client: ReturnType<typeof renderPanel>['client']) => {
+      const body = { expectedRevision: OWN_HEAD, bindings: [{ principalType: 'user', principalId: id('1'), level: 'manage' }] };
+      act(() => {
+        const store = getPageAccessOperationStore(client);
+        store.register({ method: 'put', body, actorId: 'u1', pageId: 'page1', pagePath: '/docs', authorityMode: 'model', key: 'held-put' });
+        store.settle('held-put', { kind: 'pending', operationId: id('9') });
+      });
+    };
+    const heldDelete = (client: ReturnType<typeof renderPanel>['client']) => {
+      const body = { expectedRevision: OWN_HEAD, expectedInheritedSource: { policyId: ROOT_POLICY, headRevision: ROOT_HEAD } };
+      act(() => {
+        const store = getPageAccessOperationStore(client);
+        store.register({ method: 'delete', body, actorId: 'u1', pageId: 'page1', pagePath: '/docs', authorityMode: 'model', key: 'held-delete' });
+        store.settle('held-delete', { kind: 'pending', operationId: id('9') });
+      });
+    };
+    const recheck = () => fireEvent.click(screen.getByRole('button', { name: m['edit.page_access.held_recheck']() }));
+
+    it('says the change was not applied and to save again while the draft is there, then asks on the next save', async () => {
+      const { client } = await startEdit();
+      heldPut(client);
+      api.put.mockImplementationOnce(() => respond(409, linkRefusal()));
+      recheck();
+      await screen.findByText(m['edit.page_access.link_claims_resubmit']());
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+      await waitFor(() => expect(getPageAccessOperationStore(client).getSnapshot()).toHaveLength(0));
+
+      const dialog = await save(linkRefusal());
+      expect(within(dialog).getByText(m['edit.page_access.confirm_link_claims_title']())).toBeTruthy();
+      expect(keyOf(api.put, 1)).not.toBe('held-put');
+    });
+
+    it('says to make the change again when the panel was closed and opened again, for a replacement and for a removal', async () => {
+      const { client, reopen } = await startEdit();
+      heldPut(client);
+      reopen(false);
+      reopen(true);
+      await ready();
+      api.put.mockImplementationOnce(() => respond(409, linkRefusal()));
+      recheck();
+      await screen.findByText(m['edit.page_access.link_claims_redo']());
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+
+      heldDelete(client);
+      api.del.mockImplementationOnce(() => respond(409, linkRefusal()));
+      recheck();
+      await waitFor(() => expect(api.del).toHaveBeenCalledTimes(1));
+      await screen.findByText(m['edit.page_access.link_claims_redo']());
+    });
+
+    it('says to press the inherit button again while the removal preview is there', async () => {
+      const { client } = renderPanel();
+      await ready();
+      fireEvent.click(await screen.findByRole('button', { name: m['edit.page_access.revert']() }));
+      heldDelete(client);
+      api.del.mockImplementationOnce(() => respond(409, linkRefusal()));
+      recheck();
+      await screen.findByText(m['edit.page_access.link_claims_remove_again']());
+      expect(screen.queryByRole('alertdialog')).toBeNull();
+      expect(screen.getByTestId('page-access-removal-preview')).toBeTruthy();
+    });
+  });
+});

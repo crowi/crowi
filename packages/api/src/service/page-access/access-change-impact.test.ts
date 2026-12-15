@@ -1,5 +1,6 @@
 import type { Types } from 'mongoose';
 import type { CanonicalPageAccessBinding, LowercaseObjectIdHex } from 'src/models/page-access-canonical';
+import { AuthorizationReadBudgetExceededError } from 'src/models/authorization-model-support';
 import * as stateModule from 'src/models/user-authorization-state';
 import {
   binding as fixtureBinding,
@@ -739,6 +740,33 @@ describe('evaluateAccessChangeImpact on real state', () => {
     expect(outcome.evaluation.risk).toMatchObject({ contracts: true, expands: false, changesInheritance: false, proposerLosesManage: false });
     expect(finder).not.toHaveBeenCalled();
     expect(witnessRead).not.toHaveBeenCalled();
+  });
+
+  it('AC-04: only the confirmation read caps the region query by the budget, so a plan evaluation is left to its overall deadline', async () => {
+    const alice = await makeUser(crowi);
+    const { pageId } = await ownedPage(bindingsOf(fixtureBinding('user', alice._id, 'manage')), '/capped');
+    await pageUnder(null, { path: '/capped/child' });
+    const budget = () => captureModule.newCaptureBudget({ deadline: Date.now() + 10_000, maxTimeMS: 2000, remainingBytes: 1 << 20 });
+    const region = (limitRegionQueryTime?: boolean) =>
+      captureModule.captureRegion(crowi, { rootPath: '/capped', rootPageId: pageId, after: null, limit: 5000, budget: budget(), limitRegionQueryTime });
+
+    const scan = jest.spyOn(anchorResolverModule, 'scanRegion');
+    expect((await region()).incomplete).toBeNull();
+    expect((await region(true)).incomplete).toBeNull();
+    expect(scan.mock.calls.map(([, input]) => input.budget !== undefined)).toEqual([false, true]);
+
+    // A batch the server cuts short is an incomplete read only where the cap was asked for.
+    scan.mockRestore();
+    const cut = jest.spyOn(anchorResolverModule, 'scanRegion').mockRejectedValue(new AuthorizationReadBudgetExceededError());
+    expect((await region(true)).incomplete).toBe('deadline');
+    cut.mockRestore();
+
+    const outcome = await evaluateAccessChangeImpact(crowi, {
+      intent: toIntent(pageId, bindingsOf(fixtureBinding('user', alice._id, 'manage'), fixtureBinding('linkClaimant', '*', 'read'))),
+      proposerId: alice._id,
+      witnessRule: 'exact-user',
+    });
+    expect(outcome.kind).toBe('evaluated');
   });
 
   it('AC-11: an admin replace asks the finder for the before and after bindings and refuses a transition to nobody', async () => {

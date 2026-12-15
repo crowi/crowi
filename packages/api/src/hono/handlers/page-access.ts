@@ -378,10 +378,13 @@ function respondToCommand(c: Context, outcome: PageAccessPolicyCommandOutcome): 
       );
     case 'idempotency-conflict':
       return reply(c, errorBody('IDEMPOTENCY_KEY_CONFLICT'), 409);
+    case 'link-claim-confirmation-required':
+      return reply(c, errorBody('DESTRUCTIVE_CONFIRMATION_REQUIRED', { details: outcome.details }), 409);
     case 'link-claims-pending':
       return reply(c, errorBody('AUTHORIZATION_OPERATION_IN_PROGRESS'), 409);
     case 'invalid-request':
       if (outcome.bindingErrors) return validationError(c, ['bindings'], { bindingErrors: outcome.bindingErrors });
+      if (outcome.code === 'link-claim-confirmation-digest') return validationError(c, ['linkClaimConfirmationDigest']);
       return validationError(c, outcome.code === 'confirmation-digest' ? ['confirmationDigest'] : []);
     case 'internal-error':
       return internalError(c);
@@ -481,10 +484,12 @@ export const registerPageAccessRoutes = <E extends OpenAPIHono<CrowiHonoBindings
     confirmDestructive?: boolean;
     confirmationDigest?: string;
     confirmationReason?: PageAccessPolicyAction['confirmationReason'];
+    linkClaimConfirmationDigest?: string;
   }) => ({
     ...(body.confirmDestructive !== undefined ? { confirmDestructive: body.confirmDestructive } : {}),
     ...(body.confirmationDigest !== undefined ? { confirmationDigest: body.confirmationDigest } : {}),
     ...(body.confirmationReason !== undefined ? { confirmationReason: body.confirmationReason } : {}),
+    ...(body.linkClaimConfirmationDigest !== undefined ? { linkClaimConfirmationDigest: body.linkClaimConfirmationDigest } : {}),
   });
 
   return app

@@ -29,6 +29,11 @@ const LEVEL_EDIT = /^(Edit|編集)$/;
 const SAVE = /^(Save|保存)$/;
 const SAVED = /^(Saved\.|保存しました。)$/;
 const STATE_EXPLICIT = /^(Has settings of its own|このページ専用の設定があります)$/;
+const EDIT_OWN = /^(Edit settings|設定を編集)$/;
+const CANCEL = /^(Cancel|キャンセル)$/;
+const LINK_WARNING_TITLE = /(This change affects link sharing|リンク共有に影響する変更です)/;
+const LINK_WARNING_APPLY = /^(Confirm and apply|確認して反映)$/;
+const LINK_WARNING_ONE = /(1 person who joined through a shared link will lose access|リンク共有で入った 1 人のアクセスが外れます)/;
 
 const BOUNDARY = '.crowi-content-boundary';
 const GRANT_RESTRICTED = 2;
@@ -230,6 +235,90 @@ test.describe('page access UI (RFC-0026 row 7)', () => {
       // The claim is the user's own now: the page opens by its path too.
       await openPage(userBPage, path);
       await expect(userBPage.locator(BOUNDARY).first()).toContainText('shared body');
+    });
+
+    test('model: taking the link share away asks first, keeps access on cancel, and cuts off the person who joined through the link once confirmed', async ({
+      userAPage,
+      userBPage,
+    }) => {
+      test.skip(authority !== 'model', 'the model half of the row');
+      const path = uniquePath('link-claims-drop');
+      const pageId = await createPageViaApi(userAPage.context(), { path, body: '# Shared\n\nshared body' });
+      const ownerId = await currentUserIdFromContext(userAPage.context());
+      await installOwnPolicyViaApi(userAPage.context(), pageId, [
+        { principalType: 'user', principalId: ownerId, level: 'manage' },
+        { principalType: 'linkClaimant', principalId: '*', level: 'read' },
+      ]);
+      await openPage(userAPage, path);
+      const shareUrl = await userAPage.getByRole('textbox', { name: SHARE_URL }).inputValue();
+      await userBPage.goto(shareUrl);
+      await expect(userBPage.locator(BOUNDARY).first()).toContainText('shared body');
+      const bToken = await accessTokenFromContext(userBPage.context());
+      const bReads = async () =>
+        (await fetch(`${E2E_API_URL}/api/pages?path=${encodeURIComponent(path)}`, { headers: { authorization: `Bearer ${bToken}` } })).status;
+      expect(await bReads()).toBe(200);
+
+      await userAPage.getByRole('button', { name: ACCESS_ENTRY }).first().click();
+      const sheet = userAPage.getByTestId('page-permission-sheet');
+      await expect(sheet.getByTestId('page-access-summary')).toBeVisible();
+      await sheet.getByRole('button', { name: EDIT_OWN }).click();
+      await sheet.getByLabel(LINK_HOLDER_TOGGLE).uncheck();
+      await sheet.getByRole('button', { name: SAVE }).click();
+
+      const dialog = userAPage.getByRole('alertdialog');
+      await expect(dialog.getByText(LINK_WARNING_TITLE)).toBeVisible();
+      await expect(dialog).toContainText(LINK_WARNING_ONE);
+      await dialog.getByRole('button', { name: CANCEL }).click();
+      await expect(dialog).toHaveCount(0);
+      expect(await bReads()).toBe(200);
+
+      const saved = userAPage.waitForResponse(
+        (response) => response.url().includes('/access/policy') && response.request().method() === 'PUT' && response.status() === 200,
+      );
+      await sheet.getByRole('button', { name: SAVE }).click();
+      await userAPage.getByRole('alertdialog').getByRole('button', { name: LINK_WARNING_APPLY }).click();
+      await saved;
+      await expect(sheet.getByText(SAVED)).toBeVisible();
+      expect(await bReads()).not.toBe(200);
+    });
+
+    test('model: giving a child its own settings asks even when the link share stays, and the old link of the child stops working once confirmed', async ({
+      userAPage,
+      userBPage,
+    }) => {
+      test.skip(authority !== 'model', 'the model half of the row');
+      const parentPath = uniquePath('link-claims-parent');
+      const childPath = `${parentPath}/child`;
+      const parentId = await createPageViaApi(userAPage.context(), { path: parentPath, body: '# Parent\n\nbody' });
+      await createPageViaApi(userAPage.context(), { path: childPath, body: '# Child\n\nchild body' });
+      const ownerId = await currentUserIdFromContext(userAPage.context());
+      await installOwnPolicyViaApi(userAPage.context(), parentId, [
+        { principalType: 'user', principalId: ownerId, level: 'manage' },
+        { principalType: 'linkClaimant', principalId: '*', level: 'read' },
+      ]);
+      await openPage(userAPage, childPath);
+      const shareUrl = await userAPage.getByRole('textbox', { name: SHARE_URL }).inputValue();
+      await userBPage.goto(shareUrl);
+      await expect(userBPage.locator(BOUNDARY).first()).toContainText('child body');
+
+      await userAPage.getByRole('button', { name: ACCESS_ENTRY }).first().click();
+      const sheet = userAPage.getByTestId('page-permission-sheet');
+      await expect(sheet.getByTestId('page-access-summary')).toBeVisible();
+      await sheet.getByRole('button', { name: CREATE_OWN }).click();
+      await sheet.getByRole('button', { name: SAVE }).click();
+      const dialog = userAPage.getByRole('alertdialog');
+      await expect(dialog.getByText(LINK_WARNING_TITLE)).toBeVisible();
+      await expect(dialog).toContainText(LINK_WARNING_ONE);
+      const saved = userAPage.waitForResponse(
+        (response) => response.url().includes('/access/policy') && response.request().method() === 'PUT' && response.status() === 200,
+      );
+      await dialog.getByRole('button', { name: LINK_WARNING_APPLY }).click();
+      await saved;
+      await expect(sheet.getByText(SAVED)).toBeVisible();
+
+      const bToken = await accessTokenFromContext(userBPage.context());
+      const read = await fetch(`${E2E_API_URL}/api/pages?path=${encodeURIComponent(childPath)}`, { headers: { authorization: `Bearer ${bToken}` } });
+      expect(read.status).not.toBe(200);
     });
   });
 });

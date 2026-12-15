@@ -66,6 +66,8 @@ export type AdminFailureDetails = {
   providers?: string[];
   memberCount?: number;
   managesPolicy?: boolean;
+  linkClaimantCount?: number | null;
+  linkShareRevoked?: boolean | null;
 };
 
 /** What one admin mutation came back as. */

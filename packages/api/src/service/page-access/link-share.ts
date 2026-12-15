@@ -230,7 +230,7 @@ async function selectLinkClaimPagesFollowing(crowi: Crowi, input: { policyId: Ty
 }
 
 /** Whether the Page still shares by link; `null` when its effective policy cannot be read. */
-async function sharesByLink(crowi: Crowi, pageId: Types.ObjectId): Promise<boolean | null> {
+export async function sharesByLink(crowi: Crowi, pageId: Types.ObjectId): Promise<boolean | null> {
   const page = await loadRawPageVersionEvidence(crowi, pageId);
   if (!page) return false;
   if (!page.effectiveAccessPolicyId) return null;

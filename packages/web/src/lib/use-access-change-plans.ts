@@ -7,6 +7,8 @@ import {
   AccessChangeRejectionSchema,
   type AccessChangeReview,
   AccessChangeReviewSchema,
+  type LinkClaimRetirementConfirmation,
+  LinkClaimRetirementConfirmationSchema,
 } from '@crowi/api-contract';
 import { type QueryClient, type UseQueryResult, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -34,7 +36,14 @@ export const accessChangePlanKeys = {
 
 type WireResponse = { status: number; json: () => Promise<unknown> };
 
-export type AccessChangeRefused = { kind: 'refused'; status: number; code: string; retryAt?: string };
+export type AccessChangeRefused = {
+  kind: 'refused';
+  status: number;
+  code: string;
+  retryAt?: string;
+  /** The link-claim warning of a refused approval, only when its details are complete. */
+  linkClaimConfirmation?: LinkClaimRetirementConfirmation;
+};
 export type AccessChangeUnknown = { kind: 'unknown'; reason: 'transport' | 'schema' };
 export type AccessChangePlanOutcome = { kind: 'plan'; plan: AccessChangePlan } | AccessChangeRefused | AccessChangeUnknown;
 export type AccessChangeBlocked = { kind: 'blocked' };
@@ -52,7 +61,13 @@ async function readEnvelope(response: WireResponse): Promise<Envelope> {
   const error = (body as { error?: { code?: unknown; details?: { retryAt?: unknown } } } | null)?.error;
   if (!error || typeof error.code !== 'string') return { kind: 'unknown', reason: 'schema' };
   const retryAt = typeof error.details?.retryAt === 'string' ? error.details.retryAt : undefined;
-  return retryAt ? { kind: 'refused', status: response.status, code: error.code, retryAt } : { kind: 'refused', status: response.status, code: error.code };
+  const refused: AccessChangeRefused = { kind: 'refused', status: response.status, code: error.code, ...(retryAt ? { retryAt } : {}) };
+  if (error.code === 'DESTRUCTIVE_CONFIRMATION_REQUIRED') {
+    // Only a complete warning is asked about; one that lost a field stays an ordinary refusal and is never sent again by itself.
+    const warning = LinkClaimRetirementConfirmationSchema.safeParse(error.details);
+    if (warning.success) refused.linkClaimConfirmation = warning.data;
+  }
+  return refused;
 }
 
 /** approve / resume / status response -> plan, refused or unknown. */
@@ -118,7 +133,12 @@ export type HeldReview = { reviewId: string; digest: string; requiredAcknowledge
 export type ReviewDisplay = Pick<AccessChangeReview, 'diff' | 'impact' | 'risk' | 'everyoneRoleId' | 'roleNames' | 'userNames'>;
 export type HeldSend = { op: 'approve' | 'resume'; body: unknown };
 export type AccessChangeOp = 'review' | 'approve' | 'resume' | 'reject';
-export type LastResult = { op: AccessChangeOp; outcome: AccessChangeRefused | AccessChangeUnknown };
+export type LastResult = {
+  op: AccessChangeOp;
+  outcome: AccessChangeRefused | AccessChangeUnknown;
+  /** The review an approval was sent for, so a warning it drew belongs to that review alone. */
+  reviewId?: string;
+};
 
 type Bound<T> = { key: string; value: T };
 
@@ -149,7 +169,10 @@ export function useAccessChangePlanRunner(input: { actorId: string | null; planI
   const reviewDisplay = key !== null && displayState?.key === key && !denied ? displayState.value : null;
   const heldSend =
     key !== null && heldState?.key === key && planData && (planData.state === 'proposed' || planData.state === 'executing') ? heldState.value : null;
-  const lastResult = key !== null && lastState?.key === key ? lastState.value : null;
+  const lastResult =
+    key !== null && lastState?.key === key && !(denied && lastState.value.outcome.kind === 'refused' && lastState.value.outcome.linkClaimConfirmation)
+      ? lastState.value
+      : null;
 
   // Values are dropped for good, not just hidden, so they cannot reappear when the status becomes readable again.
   if (denied && (reviewState || displayState || heldState)) {
@@ -157,6 +180,7 @@ export function useAccessChangePlanRunner(input: { actorId: string | null; planI
     setDisplayState(null);
     setHeldState(null);
   }
+  if (denied && lastState?.value.outcome.kind === 'refused' && lastState.value.outcome.linkClaimConfirmation) setLastState(null);
   if (planData && planData.state !== 'proposed' && planData.state !== 'executing' && heldState) setHeldState(null);
 
   const executionOutcome = planData && isApplied(planData);
@@ -174,9 +198,9 @@ export function useAccessChangePlanRunner(input: { actorId: string | null; planI
   }, [refetch]);
 
   const settle = useCallback(
-    async (sentKey: string, op: AccessChangeOp, outcome: AccessChangeRefused | AccessChangeUnknown, send: HeldSend | null) => {
+    async (sentKey: string, op: AccessChangeOp, outcome: AccessChangeRefused | AccessChangeUnknown, send: HeldSend | null, reviewId?: string) => {
       if (keyRef.current !== sentKey) return;
-      setLastState({ key: sentKey, value: { op, outcome } });
+      setLastState({ key: sentKey, value: { op, outcome, ...(reviewId ? { reviewId } : {}) } });
       if (outcome.kind === 'refused') {
         setHeldState(null);
         if (DENIED_STATUSES.includes(outcome.status) || REVIEW_DROPPING_CODES.has(outcome.code)) {
@@ -256,7 +280,7 @@ export function useAccessChangePlanRunner(input: { actorId: string | null; planI
   }, [actorId, client, planId, reviewMutation, settle, status.data?.kind, statusKey]);
 
   const sendPlanOp = useCallback(
-    async (op: 'approve' | 'resume', body: unknown): Promise<AccessChangePlanOutcome> => {
+    async (op: 'approve' | 'resume', body: unknown, reviewId?: string): Promise<AccessChangePlanOutcome> => {
       const scope = { actorId: actorId as string, planId };
       const sentKey = scopeKey(scope);
       setLastState(null);
@@ -266,7 +290,7 @@ export function useAccessChangePlanRunner(input: { actorId: string | null; planI
         setHeldState(null);
         await reread();
       } else {
-        await settle(sentKey, op, outcome, outcome.kind === 'unknown' ? { op, body } : null);
+        await settle(sentKey, op, outcome, outcome.kind === 'unknown' ? { op, body } : null, reviewId);
       }
       return outcome;
     },
@@ -274,12 +298,25 @@ export function useAccessChangePlanRunner(input: { actorId: string | null; planI
   );
 
   const approve = useCallback(
-    async (acknowledgements: AccessChangeAcknowledgement[]): Promise<AccessChangePlanOutcome | AccessChangeBlocked> => {
+    async (acknowledgements: AccessChangeAcknowledgement[], linkClaimConfirmationDigest?: string): Promise<AccessChangePlanOutcome | AccessChangeBlocked> => {
       if (actorId === null || !planData || !review) return { kind: 'blocked' };
-      return sendPlanOp('approve', { digest: review.digest, reviewId: review.reviewId, acknowledgements });
+      return sendPlanOp(
+        'approve',
+        { digest: review.digest, reviewId: review.reviewId, acknowledgements, ...(linkClaimConfirmationDigest ? { linkClaimConfirmationDigest } : {}) },
+        review.reviewId,
+      );
     },
     [actorId, planData, review, sendPlanOp],
   );
+
+  // The warning an approval drew, while it still belongs to this actor, this plan and this review.
+  const linkClaimConfirmation =
+    lastResult?.op === 'approve' && lastResult.outcome.kind === 'refused' && review !== null && lastResult.reviewId === review.reviewId
+      ? (lastResult.outcome.linkClaimConfirmation ?? null)
+      : null;
+  const dismissLinkClaimConfirmation = useCallback((): void => {
+    setLastState(null);
+  }, []);
 
   const resume = useCallback(async (): Promise<AccessChangePlanOutcome | AccessChangeBlocked> => {
     if (actorId === null || !planData) return { kind: 'blocked' };
@@ -309,5 +346,18 @@ export function useAccessChangePlanRunner(input: { actorId: string | null; planI
     return envelope;
   }, [actorId, planData, planId, reread, rejectMutation, settle]);
 
-  return { status, review, reviewDisplay, heldSend, lastResult, requestReview, approve, resume, reject, resend };
+  return {
+    status,
+    review,
+    reviewDisplay,
+    heldSend,
+    lastResult,
+    linkClaimConfirmation,
+    dismissLinkClaimConfirmation,
+    requestReview,
+    approve,
+    resume,
+    reject,
+    resend,
+  };
 }

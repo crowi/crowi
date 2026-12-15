@@ -2,6 +2,7 @@ import { ALL_SCOPES, type AccessChangeCommand, type AccessChangePlan, type Acces
 import { Types } from 'mongoose';
 import { type AccessChangePlanDocument, readAccessChangePlan } from 'src/models/access-change-plan';
 import { readAuthorizationAuditEventByOperationId } from 'src/models/authorization-audit-event';
+import * as authorizationOperationModel from 'src/models/authorization-operation';
 import { readAuthorizationOperationByIdentity, readAuthorizationOperationPrimary } from 'src/models/authorization-operation';
 import { readCurrentPolicy, readPolicyByScope } from 'src/models/page-access-policy';
 import * as roleModel from 'src/models/role';
@@ -46,6 +47,7 @@ import { AccessChangeRefusal, type AccessChangePrincipal, proposeAccessChange } 
 import { approveAccessChange, rejectAccessChange, resumeAccessChangeExecution, reviewAccessChange } from './access-change-approval';
 import * as executionModule from './access-change-execution';
 import * as restoreModule from './access-change-restore';
+import * as linkClaimConfirmation from './link-claim-retirement-confirmation';
 import { type RestoreSourceCheck, projectAccessChangeExecution, registerRestoreSourceCheck, resetRestoreSourceCheckForTests } from './access-change-execution';
 import { acquireImpactEvaluationSlot } from './access-change-impact';
 import { createAdminAuthorizationDispatcher } from './admin-operations';
@@ -145,6 +147,54 @@ describe('access change approval (service)', () => {
       expect(refusalOf(await approve(who, plan, body)).code).toBe('REVIEW_STALE');
       expect((await reload(plan)).state).toBe('proposed');
       expect(await operations().countDocuments({})).toBe(0);
+    });
+
+    it('judges both deadlines again after the link-claim count, and answers the plan that ended first', async () => {
+      const alice = await makeUser(crowi);
+      const bob = await makeUser(crowi);
+      const { pageId } = await ownedPage([binding('user', alice._id, 'manage'), binding('user', bob._id, 'read')]);
+      const who = principal(alice._id);
+      const plan = await propose(who, replace(pageId, [binding('user', alice._id, 'manage')]));
+      const reviewed = await review(who, plan);
+      const body = approvalBody(plan, reviewed);
+      const { latestReview, expiresAt } = await reload(plan);
+
+      // The approval is judged at the time the count finished: nobody is counted, and still it is too late.
+      let clock: Date | null = null;
+      const realTime = authorizationOperationModel.readPrimaryServerTime;
+      jest.spyOn(authorizationOperationModel, 'readPrimaryServerTime').mockImplementation(async (c) => clock ?? realTime(c));
+      const realCount = linkClaimConfirmation.requireLinkClaimRetirementConfirmation;
+      const countedAt = (at: Date) =>
+        jest.spyOn(linkClaimConfirmation, 'requireLinkClaimRetirementConfirmation').mockImplementationOnce(async (...args) => {
+          const answer = await realCount(...args);
+          clock = at;
+          return answer;
+        });
+
+      countedAt(new Date((latestReview as { validUntil: Date }).validUntil.getTime() + 1));
+      expect(refusalOf(await approve(who, plan, body)).code).toBe('REVIEW_STALE');
+      expect((await reload(plan)).execution).toBeFalsy();
+      expect(await operations().countDocuments({})).toBe(0);
+
+      clock = null;
+      countedAt(new Date(expiresAt.getTime() + 1));
+      expect(refusalOf(await approve(who, plan, body)).code).toBe('PLAN_EXPIRED');
+      expect((await reload(plan)).state).toBe('expired');
+      expect(await operations().countDocuments({})).toBe(0);
+    });
+
+    it('takes a review stored before the link-claim field existed, with its own review id and acknowledgements', async () => {
+      const alice = await makeUser(crowi);
+      const bob = await makeUser(crowi);
+      const { pageId } = await ownedPage([binding('user', alice._id, 'manage'), binding('user', bob._id, 'read')]);
+      const who = principal(alice._id);
+      const plan = await propose(who, replace(pageId, [binding('user', alice._id, 'manage')]));
+      const reviewed = await review(who, plan);
+
+      expect(Object.keys((await reload(plan)).latestReview as object).sort()).toEqual(
+        ['approverId', 'digest', 'evaluatedAt', 'evidence', 'impact', 'reviewDigest', 'reviewId', 'risk', 'validUntil'].sort(),
+      );
+      expect(okOf(await approve(who, plan, approvalBody(plan, reviewed)))).toMatchObject({ state: 'completed' });
     });
 
     it('answers a plan whose evidence moved after the proposal as stale, writing nothing', async () => {

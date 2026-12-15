@@ -1,5 +1,6 @@
 import { z } from '@hono/zod-openapi';
 import { PrincipalNamesSchema } from './admin/access';
+import { ConfirmationDigestSchema } from './admin/roles';
 import { AccessChangeDiffSchema, AccessChangeImpactSchema, AccessChangeRiskSchema } from './access-change-plans';
 
 /**
@@ -43,6 +44,8 @@ export const AccessChangeApprovalRequestSchema = z.strictObject({
   digest: z.string(),
   reviewId: ObjectIdHexSchema,
   acknowledgements: z.array(AccessChangeAcknowledgementSchema).max(8),
+  /** The `details.digest` of the `link-claims-retired` refusal this approval confirms. */
+  linkClaimConfirmationDigest: ConfirmationDigestSchema.optional(),
 });
 export type AccessChangeApprovalRequest = z.infer<typeof AccessChangeApprovalRequestSchema>;
 

@@ -10302,7 +10302,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description The caller has no access to the page (isGrantedFor is false) or lacks scope / is a non-web session — 403 is about the caller lacking access, never about the page grant type per se */
+                /** @description The caller has no access to the page (isGrantedFor is false) or lacks scope / is a non-web session — 403 is about the caller lacking access, never about the page grant type per se. PAGE_LINK_SHARE_UNAVAILABLE: the caller may not read the page (its existence is known to them) and either the access key does not match or the page no longer shares by link */
                 403: {
                     headers: {
                         [name: string]: unknown;
@@ -10314,6 +10314,13 @@ export interface paths {
                                 code: "PAGE_NOT_GRANTED";
                                 /** @enum {string} */
                                 message: "Page is not granted for the user";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "PAGE_LINK_SHARE_UNAVAILABLE";
+                                /** @enum {string} */
+                                message: "This shared link is no longer available";
                             };
                         } | {
                             error: {
@@ -13158,6 +13165,12 @@ export interface paths {
                                 operationId?: string;
                                 retryAt?: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     policies?: {
                                         policyId: string;
                                         anchorPageId: string | null;
@@ -13252,6 +13265,12 @@ export interface paths {
                                 operationId?: string;
                                 retryAt?: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     policies?: {
                                         policyId: string;
                                         anchorPageId: string | null;
@@ -13417,6 +13436,12 @@ export interface paths {
                                 operationId?: string;
                                 retryAt?: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     policies?: {
                                         policyId: string;
                                         anchorPageId: string | null;
@@ -13511,6 +13536,12 @@ export interface paths {
                                 operationId?: string;
                                 retryAt?: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     policies?: {
                                         policyId: string;
                                         anchorPageId: string | null;
@@ -13586,7 +13617,8 @@ export interface paths {
                         confirmDestructive?: boolean;
                         confirmationDigest?: string;
                         /** @enum {string} */
-                        confirmationReason?: "no-actionable-manager" | "predecessor-unreadable" | "root-everyone-lowered" | "caller-loses-manage";
+                        confirmationReason?: "no-actionable-manager" | "predecessor-unreadable" | "root-everyone-lowered" | "caller-loses-manage" | "link-claims-retired";
+                        linkClaimConfirmationDigest?: string;
                     } | {
                         expectedRevision: string;
                         bindings: {
@@ -13597,7 +13629,8 @@ export interface paths {
                         confirmDestructive?: boolean;
                         confirmationDigest?: string;
                         /** @enum {string} */
-                        confirmationReason?: "no-actionable-manager" | "predecessor-unreadable" | "root-everyone-lowered" | "caller-loses-manage";
+                        confirmationReason?: "no-actionable-manager" | "predecessor-unreadable" | "root-everyone-lowered" | "caller-loses-manage" | "link-claims-retired";
+                        linkClaimConfirmationDigest?: string;
                     };
                 };
             };
@@ -13648,6 +13681,12 @@ export interface paths {
                                 operationId?: string;
                                 retryAt?: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     policies?: {
                                         policyId: string;
                                         anchorPageId: string | null;
@@ -13741,7 +13780,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description POLICY_MODEL_REQUIRED / ROOT_PAGE_FOLLOWS_DEFAULT (any write on the top page `/`) / POLICY_REVISION_STALE / DESTRUCTIVE_CONFIRMATION_REQUIRED (details.digest / reason on a first refusal) / AUTHORIZATION_OPERATION_IN_PROGRESS / IDEMPOTENCY_KEY_CONFLICT / a replayed refusal by its code only */
+                /** @description POLICY_MODEL_REQUIRED / ROOT_PAGE_FOLLOWS_DEFAULT (any write on the top page `/`) / POLICY_REVISION_STALE / DESTRUCTIVE_CONFIRMATION_REQUIRED (details.digest / reason on a first refusal; reason link-claims-retired also carries linkClaimantCount and linkShareRevoked, and is confirmed with confirmationDigest or linkClaimConfirmationDigest) / AUTHORIZATION_OPERATION_IN_PROGRESS / IDEMPOTENCY_KEY_CONFLICT / a replayed refusal by its code only */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -13755,6 +13794,12 @@ export interface paths {
                                 operationId?: string;
                                 retryAt?: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     policies?: {
                                         policyId: string;
                                         anchorPageId: string | null;
@@ -13826,7 +13871,8 @@ export interface paths {
                         confirmDestructive?: boolean;
                         confirmationDigest?: string;
                         /** @enum {string} */
-                        confirmationReason?: "no-actionable-manager" | "predecessor-unreadable" | "root-everyone-lowered" | "caller-loses-manage";
+                        confirmationReason?: "no-actionable-manager" | "predecessor-unreadable" | "root-everyone-lowered" | "caller-loses-manage" | "link-claims-retired";
+                        linkClaimConfirmationDigest?: string;
                     };
                 };
             };
@@ -13877,6 +13923,12 @@ export interface paths {
                                 operationId?: string;
                                 retryAt?: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     policies?: {
                                         policyId: string;
                                         anchorPageId: string | null;
@@ -13970,7 +14022,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description POLICY_MODEL_REQUIRED / ROOT_PAGE_FOLLOWS_DEFAULT (any write on the top page `/`) / POLICY_REVISION_STALE / DESTRUCTIVE_CONFIRMATION_REQUIRED (details.digest / reason on a first refusal) / AUTHORIZATION_OPERATION_IN_PROGRESS / IDEMPOTENCY_KEY_CONFLICT / a replayed refusal by its code only */
+                /** @description POLICY_MODEL_REQUIRED / ROOT_PAGE_FOLLOWS_DEFAULT (any write on the top page `/`) / POLICY_REVISION_STALE / DESTRUCTIVE_CONFIRMATION_REQUIRED (details.digest / reason on a first refusal; reason link-claims-retired also carries linkClaimantCount and linkShareRevoked, and is confirmed with confirmationDigest or linkClaimConfirmationDigest) / AUTHORIZATION_OPERATION_IN_PROGRESS / IDEMPOTENCY_KEY_CONFLICT / a replayed refusal by its code only */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -13984,6 +14036,12 @@ export interface paths {
                                 operationId?: string;
                                 retryAt?: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     policies?: {
                                         policyId: string;
                                         anchorPageId: string | null;
@@ -14097,6 +14155,12 @@ export interface paths {
                                 operationId?: string;
                                 retryAt?: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     policies?: {
                                         policyId: string;
                                         anchorPageId: string | null;
@@ -14198,6 +14262,12 @@ export interface paths {
                                 operationId?: string;
                                 retryAt?: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     policies?: {
                                         policyId: string;
                                         anchorPageId: string | null;
@@ -14325,6 +14395,12 @@ export interface paths {
                                 operationId?: string;
                                 retryAt?: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     policies?: {
                                         policyId: string;
                                         anchorPageId: string | null;
@@ -14434,6 +14510,12 @@ export interface paths {
                                 operationId?: string;
                                 retryAt?: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     policies?: {
                                         policyId: string;
                                         anchorPageId: string | null;
@@ -14560,6 +14642,12 @@ export interface paths {
                                 operationId?: string;
                                 retryAt?: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     policies?: {
                                         policyId: string;
                                         anchorPageId: string | null;
@@ -14646,6 +14734,12 @@ export interface paths {
                                 operationId?: string;
                                 retryAt?: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     policies?: {
                                         policyId: string;
                                         anchorPageId: string | null;
@@ -14753,6 +14847,12 @@ export interface paths {
                                 operationId?: string;
                                 retryAt?: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     policies?: {
                                         policyId: string;
                                         anchorPageId: string | null;
@@ -14855,6 +14955,12 @@ export interface paths {
                                 operationId?: string;
                                 retryAt?: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     policies?: {
                                         policyId: string;
                                         anchorPageId: string | null;
@@ -14979,6 +15085,12 @@ export interface paths {
                                 operationId?: string;
                                 retryAt?: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     policies?: {
                                         policyId: string;
                                         anchorPageId: string | null;
@@ -15065,6 +15177,12 @@ export interface paths {
                                 operationId?: string;
                                 retryAt?: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     policies?: {
                                         policyId: string;
                                         anchorPageId: string | null;
@@ -15108,6 +15226,12 @@ export interface paths {
                                 operationId?: string;
                                 retryAt?: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     policies?: {
                                         policyId: string;
                                         anchorPageId: string | null;
@@ -15237,6 +15361,12 @@ export interface paths {
                                 operationId?: string;
                                 retryAt?: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     policies?: {
                                         policyId: string;
                                         anchorPageId: string | null;
@@ -15323,6 +15453,12 @@ export interface paths {
                                 operationId?: string;
                                 retryAt?: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     policies?: {
                                         policyId: string;
                                         anchorPageId: string | null;
@@ -15366,6 +15502,12 @@ export interface paths {
                                 operationId?: string;
                                 retryAt?: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     policies?: {
                                         policyId: string;
                                         anchorPageId: string | null;
@@ -15478,6 +15620,12 @@ export interface paths {
                                 operationId?: string;
                                 retryAt?: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     policies?: {
                                         policyId: string;
                                         anchorPageId: string | null;
@@ -15564,6 +15712,12 @@ export interface paths {
                                 operationId?: string;
                                 retryAt?: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     policies?: {
                                         policyId: string;
                                         anchorPageId: string | null;
@@ -15607,6 +15761,12 @@ export interface paths {
                                 operationId?: string;
                                 retryAt?: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     policies?: {
                                         policyId: string;
                                         anchorPageId: string | null;
@@ -15839,6 +15999,12 @@ export interface paths {
                                 operationId?: string;
                                 retryAt?: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     policies?: {
                                         policyId: string;
                                         anchorPageId: string | null;
@@ -16213,9 +16379,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -16242,6 +16414,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -16283,9 +16456,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -16312,6 +16491,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -16353,9 +16533,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -16382,6 +16568,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -16423,9 +16610,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -16452,6 +16645,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -16493,9 +16687,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -16522,6 +16722,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -16563,9 +16764,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -16592,6 +16799,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -16633,9 +16841,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -16662,6 +16876,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -16703,9 +16918,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -16732,6 +16953,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -16773,9 +16995,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -16802,6 +17030,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -16843,9 +17072,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -16872,6 +17107,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -17510,9 +17746,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -17539,6 +17781,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -17580,9 +17823,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -17609,6 +17858,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -17650,9 +17900,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -17679,6 +17935,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -17720,9 +17977,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -17749,6 +18012,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -17790,9 +18054,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -17819,6 +18089,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -17860,9 +18131,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -17889,6 +18166,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -17930,9 +18208,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -17959,6 +18243,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -18000,9 +18285,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -18029,6 +18320,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -18070,9 +18362,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -18099,6 +18397,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -18140,9 +18439,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -18169,6 +18474,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -18493,9 +18799,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -18522,6 +18834,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -18563,9 +18876,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -18592,6 +18911,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -18633,9 +18953,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -18662,6 +18988,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -18703,9 +19030,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -18732,6 +19065,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -18773,9 +19107,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -18802,6 +19142,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -18843,9 +19184,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -18872,6 +19219,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -18913,9 +19261,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -18942,6 +19296,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -18983,9 +19338,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -19012,6 +19373,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -19053,9 +19415,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -19082,6 +19450,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -19673,9 +20042,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -19702,6 +20077,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -19743,9 +20119,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -19772,6 +20154,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -19813,9 +20196,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -19842,6 +20231,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -19883,9 +20273,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -19912,6 +20308,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -19953,9 +20350,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -19982,6 +20385,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -20023,9 +20427,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -20052,6 +20462,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -20093,9 +20504,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -20122,6 +20539,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -20163,9 +20581,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -20192,6 +20616,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -20233,9 +20658,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -20262,6 +20693,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -20517,9 +20949,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -20546,6 +20984,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -20587,9 +21026,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -20616,6 +21061,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -20657,9 +21103,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -20686,6 +21138,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -20727,9 +21180,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -20756,6 +21215,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -20797,9 +21257,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -20826,6 +21292,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -20867,9 +21334,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -20896,6 +21369,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -20937,9 +21411,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -20966,6 +21446,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -21007,9 +21488,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -21036,6 +21523,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -21077,9 +21565,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -21106,6 +21600,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -21147,9 +21642,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -21176,6 +21677,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -21244,6 +21746,7 @@ export interface paths {
                         digest: string;
                         reviewId: string;
                         acknowledgements: ("scope-expands" | "scope-contracts" | "approver-loses-manage" | "proposer-loses-manage" | "inheritance-changes")[];
+                        linkClaimConfirmationDigest?: string;
                     };
                 };
             };
@@ -21769,9 +22272,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -21798,6 +22307,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -21839,9 +22349,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -21868,6 +22384,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -21909,9 +22426,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -21938,6 +22461,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -21979,9 +22503,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -22008,6 +22538,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -22040,7 +22571,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description REVIEW_STALE / PLAN_STALE / PLAN_EXPIRED / PLAN_REJECTED / AUTHORIZATION_OPERATION_IN_PROGRESS (a page topology operation is running) */
+                /** @description REVIEW_STALE / PLAN_STALE / PLAN_EXPIRED / PLAN_REJECTED / AUTHORIZATION_OPERATION_IN_PROGRESS (a page topology operation is running) / DESTRUCTIVE_CONFIRMATION_REQUIRED (details.reason link-claims-retired with digest, linkClaimantCount and linkShareRevoked; resend with linkClaimConfirmationDigest) */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -22049,9 +22580,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -22078,6 +22615,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -22119,9 +22657,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -22148,6 +22692,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -22189,9 +22734,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -22218,6 +22769,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -22259,9 +22811,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -22288,6 +22846,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -22329,9 +22888,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -22358,6 +22923,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -22399,9 +22965,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -22428,6 +23000,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -23014,9 +23587,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -23043,6 +23622,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -23084,9 +23664,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -23113,6 +23699,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -23154,9 +23741,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -23183,6 +23776,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -23224,9 +23818,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -23253,6 +23853,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -23294,9 +23895,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -23323,6 +23930,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -23364,9 +23972,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -23393,6 +24007,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -23434,9 +24049,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -23463,6 +24084,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -23504,9 +24126,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -23533,6 +24161,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -23574,9 +24203,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -23603,6 +24238,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -23692,9 +24328,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -23721,6 +24363,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -23762,9 +24405,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -23791,6 +24440,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -23832,9 +24482,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -23861,6 +24517,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -23902,9 +24559,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -23931,6 +24594,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -23972,9 +24636,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -24001,6 +24671,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -24042,9 +24713,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -24071,6 +24748,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -24112,9 +24790,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -24141,6 +24825,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -24182,9 +24867,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -24211,6 +24902,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -24252,9 +24944,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -24281,6 +24979,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -24580,9 +25279,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -24609,6 +25314,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -24650,9 +25356,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -24679,6 +25391,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -24720,9 +25433,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -24749,6 +25468,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -24790,9 +25510,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -24819,6 +25545,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -24860,9 +25587,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -24889,6 +25622,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -24930,9 +25664,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -24959,6 +25699,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -25000,9 +25741,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -25029,6 +25776,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -25070,9 +25818,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -25099,6 +25853,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -25140,9 +25895,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -25169,6 +25930,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -25210,9 +25972,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -25239,6 +26007,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -25830,9 +26599,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -25859,6 +26634,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -25900,9 +26676,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -25929,6 +26711,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -25970,9 +26753,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -25999,6 +26788,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -26040,9 +26830,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -26069,6 +26865,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -26110,9 +26907,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -26139,6 +26942,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -26180,9 +26984,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -26209,6 +27019,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -26250,9 +27061,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -26279,6 +27096,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -26320,9 +27138,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -26349,6 +27173,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -26390,9 +27215,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -26419,6 +27250,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -26460,9 +27292,15 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                                 message: string;
                                 details?: {
+                                    /** @enum {string} */
+                                    reason: "link-claims-retired";
+                                    digest: string;
+                                    linkClaimantCount: number | null;
+                                    linkShareRevoked: boolean | null;
+                                } | {
                                     planId?: string;
                                     operationId?: string;
                                     creationKey?: string;
@@ -26489,6 +27327,7 @@ export interface paths {
                                         count?: number;
                                     })[];
                                     requiredScope?: string;
+                                    reason?: string;
                                 };
                             };
                         } | {
@@ -43729,7 +44568,8 @@ export interface components {
             confirmDestructive?: boolean;
             confirmationDigest?: string;
             /** @enum {string} */
-            confirmationReason?: "no-actionable-manager" | "predecessor-unreadable" | "root-everyone-lowered" | "caller-loses-manage";
+            confirmationReason?: "no-actionable-manager" | "predecessor-unreadable" | "root-everyone-lowered" | "caller-loses-manage" | "link-claims-retired";
+            linkClaimConfirmationDigest?: string;
         } | {
             expectedRevision: string;
             bindings: {
@@ -43740,7 +44580,8 @@ export interface components {
             confirmDestructive?: boolean;
             confirmationDigest?: string;
             /** @enum {string} */
-            confirmationReason?: "no-actionable-manager" | "predecessor-unreadable" | "root-everyone-lowered" | "caller-loses-manage";
+            confirmationReason?: "no-actionable-manager" | "predecessor-unreadable" | "root-everyone-lowered" | "caller-loses-manage" | "link-claims-retired";
+            linkClaimConfirmationDigest?: string;
         };
         RemovePageAccessPolicyRequest: {
             expectedRevision: string;
@@ -43751,7 +44592,8 @@ export interface components {
             confirmDestructive?: boolean;
             confirmationDigest?: string;
             /** @enum {string} */
-            confirmationReason?: "no-actionable-manager" | "predecessor-unreadable" | "root-everyone-lowered" | "caller-loses-manage";
+            confirmationReason?: "no-actionable-manager" | "predecessor-unreadable" | "root-everyone-lowered" | "caller-loses-manage" | "link-claims-retired";
+            linkClaimConfirmationDigest?: string;
         };
         PageAccessMutationResult: {
             operationId: string;
@@ -43796,6 +44638,12 @@ export interface components {
                 operationId?: string;
                 retryAt?: string;
                 details?: {
+                    /** @enum {string} */
+                    reason: "link-claims-retired";
+                    digest: string;
+                    linkClaimantCount: number | null;
+                    linkShareRevoked: boolean | null;
+                } | {
                     policies?: {
                         policyId: string;
                         anchorPageId: string | null;
@@ -44446,9 +45294,15 @@ export interface components {
         AccessChangeError: {
             error: {
                 /** @enum {string} */
-                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
+                code: "VALIDATION_ERROR" | "AUTHENTICATION_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "ADMIN_REQUIRED" | "PAGE_NOT_GRANTED" | "PAGE_NOT_FOUND" | "NOT_FOUND" | "IDEMPOTENCY_KEY_CONFLICT" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "POLICY_MODEL_REQUIRED" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "INSUFFICIENT_SCOPE" | "WEB_APPROVAL_REQUIRED" | "OPERATION_NOT_FOUND" | "APPROVAL_REQUIRED" | "PLAN_STALE" | "PLAN_EXPIRED" | "PLAN_REJECTED" | "REVIEW_STALE" | "RESTORE_CONFLICT" | "REQUEST_TOO_LARGE" | "NO_ACTIONABLE_MANAGER" | "IMPACT_INCOMPLETE" | "NO_CHANGES" | "RESTORE_UNAVAILABLE" | "PLAN_LIMIT_EXCEEDED" | "RATE_LIMITED" | "IMPACT_BUSY" | "AUTHORIZATION_UNAVAILABLE";
                 message: string;
                 details?: {
+                    /** @enum {string} */
+                    reason: "link-claims-retired";
+                    digest: string;
+                    linkClaimantCount: number | null;
+                    linkShareRevoked: boolean | null;
+                } | {
                     planId?: string;
                     operationId?: string;
                     creationKey?: string;
@@ -44475,6 +45329,7 @@ export interface components {
                         count?: number;
                     })[];
                     requiredScope?: string;
+                    reason?: string;
                 };
             };
         } | {
@@ -44682,6 +45537,7 @@ export interface components {
             digest: string;
             reviewId: string;
             acknowledgements: ("scope-expands" | "scope-contracts" | "approver-loses-manage" | "proposer-loses-manage" | "inheritance-changes")[];
+            linkClaimConfirmationDigest?: string;
         };
         AccessChangeRejection: {
             planId: string;

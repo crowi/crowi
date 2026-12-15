@@ -3,11 +3,13 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { createElement, type PropsWithChildren } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const { getSummary, getPolicy, putPolicy, deletePolicy } = vi.hoisted(() => ({
+const { getSummary, getPolicy, putPolicy, deletePolicy, getLinkKey, getClaimants } = vi.hoisted(() => ({
   getSummary: vi.fn(),
   getPolicy: vi.fn(),
   putPolicy: vi.fn(),
   deletePolicy: vi.fn(),
+  getLinkKey: vi.fn(),
+  getClaimants: vi.fn(),
 }));
 vi.mock('./api-client', () => ({
   apiClient: {
@@ -16,6 +18,7 @@ vi.mock('./api-client', () => ({
         access: {
           summary: { $get: getSummary },
           policy: { $get: getPolicy, $put: putPolicy, $delete: deletePolicy },
+          'link-share': { $get: getLinkKey, claims: { $get: getClaimants } },
         },
       },
     },
@@ -24,7 +27,8 @@ vi.mock('./api-client', () => ({
 
 import { getPageAccessOperationStore } from './page-access-operation-store';
 import { pageAccessKeys, userPageKeys } from './page-query-keys';
-import { sendHeldPageAccessOperation, usePageAccessCycle, usePageAccessOperationRunner } from './use-page-access';
+import { invalidateAfterPageAccessChange, sendHeldPageAccessOperation, usePageAccessCycle, usePageAccessOperationRunner } from './use-page-access';
+import { usePageLinkClaimants, usePageLinkShareKey } from './use-page-link-share';
 
 const wire = (status: number, body: unknown) => ({ status, ok: status >= 200 && status < 300, json: async () => body });
 const deferred = <T>() => {
@@ -69,7 +73,7 @@ const runnerFor = (wrapper: ReturnType<typeof context>['wrapper'], actorId = 'u1
   renderHook(() => usePageAccessOperationRunner({ actorId, pageId, pagePath: '/docs' }), { wrapper });
 
 beforeEach(() => {
-  for (const fn of [getSummary, getPolicy, putPolicy, deletePolicy]) fn.mockReset();
+  for (const fn of [getSummary, getPolicy, putPolicy, deletePolicy, getLinkKey, getClaimants]) fn.mockReset();
 });
 
 afterEach(() => {
@@ -306,5 +310,37 @@ describe('Q-4: pending with marker → summary 404 → resend still possible。�
     });
     expect(getPageAccessOperationStore(client).get(held.key)).toBeUndefined();
     for (const call of putPolicy.mock.calls) expect(call[0]).toEqual({ param: { pageId: 'page1' }, header: { 'idempotency-key': held.key }, json: PUT_BODY });
+  });
+});
+
+describe('the share key and the claimant list after a change of policy', () => {
+  const CLAIMANTS = { claimantCount: 1, claimants: [{ userId: 'u2', username: 'ken', name: 'Ken' }], claimantsTruncated: false };
+
+  it('empties both while they are read again and after a read that fails, and holds the new key once it is read', async () => {
+    getLinkKey.mockResolvedValueOnce(wire(200, { accessKey: 'old-key' }));
+    getClaimants.mockResolvedValueOnce(wire(200, CLAIMANTS));
+    const { client, wrapper } = context();
+    const { result } = renderHook(() => ({ key: usePageLinkShareKey('page1'), claimants: usePageLinkClaimants('page1') }), { wrapper });
+    await waitFor(() => expect(result.current.key.data).toBe('old-key'));
+    await waitFor(() => expect(result.current.claimants.data).toEqual(CLAIMANTS));
+
+    // The read after the change waits, then fails: neither the key nor the list of before is ever offered meanwhile.
+    const pending = deferred<ReturnType<typeof wire>>();
+    getLinkKey.mockReturnValueOnce(pending.promise);
+    getClaimants.mockResolvedValueOnce(wire(500, {}));
+    act(() => invalidateAfterPageAccessChange(client));
+    await waitFor(() => expect(getLinkKey).toHaveBeenCalledTimes(2));
+    expect(result.current.key.data).toBeUndefined();
+    await waitFor(() => expect(result.current.claimants.isError).toBe(true));
+    expect(result.current.claimants.data).toBeUndefined();
+
+    await act(async () => pending.resolve(wire(500, {})));
+    await waitFor(() => expect(client.getQueryState(['page-link-share', 'key', 'page1'])?.status).toBe('error'));
+    expect(client.getQueryData(['page-link-share', 'key', 'page1'])).toBeUndefined();
+    expect(result.current.key.data).toBeUndefined();
+
+    getLinkKey.mockResolvedValueOnce(wire(200, { accessKey: 'new-key' }));
+    await act(async () => void (await client.refetchQueries({ queryKey: ['page-link-share', 'key', 'page1'] })));
+    await waitFor(() => expect(result.current.key.data).toBe('new-key'));
   });
 });

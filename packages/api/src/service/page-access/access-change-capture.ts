@@ -12,7 +12,7 @@ import { type CanonicalPageAccessBinding, objectIdHex as hex, type PrincipalKey 
 import { readCurrentPolicyGrants } from 'src/models/page-access-grant';
 import { type PolicySnapshotHead, readPageScopePoliciesByAnchors, readPolicyHeadsByPrincipals } from 'src/models/page-access-policy';
 import { STATUS_DELETED } from 'src/models/page-visibility';
-import { readActiveRoles, readEveryoneRole, type RoleSnapshot } from 'src/models/role';
+import { type RoleSnapshot, readActiveRoles, readEveryoneRole } from 'src/models/role';
 import { findActiveUserIdsPrimary } from 'src/models/user';
 import { readUserAuthorizationState, readUserAuthorizationStatesByIds, type UserAuthorizationSnapshot } from 'src/models/user-authorization-state';
 import { type RegionMember, scanRegion, segmentRegex } from './anchor-resolver';
@@ -64,7 +64,7 @@ export function newCaptureBudget(input: {
   };
 }
 
-const sizeOf = (value: unknown): number => mongoose.mongo.BSON.calculateObjectSize({ v: value } as never);
+export const sizeOf = (value: unknown): number => mongoose.mongo.BSON.calculateObjectSize({ v: value } as never);
 
 const exhausted = (budget: CaptureBudget): CaptureIncomplete | null =>
   budget.signal?.aborted || Date.now() >= budget.deadline ? 'deadline' : budget.remainingBytes <= 0 ? 'evidenceBytes' : null;
@@ -275,12 +275,20 @@ export async function captureNestedAnchors(
 /**
  * The Pages an install or an inherit would re-point: the region under `rootPath` without the subtrees of its nested
  * anchors. The nested anchors are captured first (bounded) and handed to `scanRegion`, so its own unbounded
- * nested-anchor read never runs. `scanRegion` itself takes no budget and cannot be interrupted once a batch has
- * started; the deadline is checked between batches.
+ * nested-anchor read never runs. The deadline is checked between batches; a batch query is capped by the budget only
+ * with `limitRegionQueryTime`. `onBatch` sees each batch before the next is read and may stop the walk.
  */
 export async function captureRegion(
   crowi: Crowi,
-  input: { rootPath: string; rootPageId: Types.ObjectId | null; after: Types.ObjectId | null; limit: number; budget: CaptureBudget },
+  input: {
+    rootPath: string;
+    rootPageId: Types.ObjectId | null;
+    after: Types.ObjectId | null;
+    limit: number;
+    budget: CaptureBudget;
+    limitRegionQueryTime?: boolean;
+    onBatch?: (members: readonly RegionMember[]) => Promise<'continue' | 'stop'>;
+  },
 ): Promise<CapturePage<RegionMember> & { nestedAnchors: NestedAnchor[] }> {
   const { budget } = input;
   const nested = await drain((after) =>
@@ -294,16 +302,23 @@ export async function captureRegion(
   for (;;) {
     const stop = exhausted(budget);
     if (stop) return { items: members, next: null, limitExceeded: false, incomplete: stop, nestedAnchors: nested.items };
-    const batch = await guarded('page', () =>
-      scanRegion(crowi, {
-        rootPath: input.rootPath,
-        rootPageId: input.rootPageId,
-        excludeNestedAnchors: true,
-        nestedAnchors: nested.items,
-        after,
-        limit: budget.batchSize,
-      }),
+    const scanned = await budgeted(() =>
+      guarded('page', () =>
+        scanRegion(crowi, {
+          rootPath: input.rootPath,
+          rootPageId: input.rootPageId,
+          excludeNestedAnchors: true,
+          nestedAnchors: nested.items,
+          after,
+          limit: budget.batchSize,
+          ...(input.limitRegionQueryTime ? { budget } : {}),
+        }),
+      ),
     );
+    if (!scanned.ok) return { items: members, next: null, limitExceeded: false, incomplete: scanned.incomplete, nestedAnchors: nested.items };
+    const batch = scanned.value;
+    if (input.onBatch && (await input.onBatch(batch.members)) === 'stop')
+      return { items: members, next: null, limitExceeded: false, incomplete: null, nestedAnchors: nested.items };
     budget.remainingRows -= batch.members.length;
     budget.remainingBytes -= sizeOf(batch.members.map((member) => ({ id: member._id, path: member.path, policy: member.effectiveAccessPolicyId })));
     members.push(...batch.members);

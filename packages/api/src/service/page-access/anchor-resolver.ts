@@ -1,7 +1,7 @@
 import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { CREATION_MARKER_KIND } from 'src/models/access-components';
-import { guarded, isObjectId, SnapshotIntegrityError } from 'src/models/authorization-model-support';
+import { type AuthorizationReadBudget, guarded, isObjectId, readBudgetMaxTimeMs, SnapshotIntegrityError } from 'src/models/authorization-model-support';
 import { type CanonicalPageAccessBinding, objectIdHex } from 'src/models/page-access-canonical';
 import { readCurrentPolicyGrants } from 'src/models/page-access-grant';
 import { type PolicySnapshotHead, readCurrentPolicy, readPageScopePoliciesByAnchors, readPolicyByScope } from 'src/models/page-access-policy';
@@ -261,6 +261,8 @@ export async function scanRegion(
     nestedAnchors?: readonly { path: string }[];
     after: Types.ObjectId | null;
     limit?: number;
+    /** Caps the batch query's server time; without it the query runs uncapped. */
+    budget?: AuthorizationReadBudget;
   },
 ): Promise<{ members: RegionMember[]; next: Types.ObjectId | null }> {
   const limit = Math.min(input.limit ?? REGION_BATCH, REGION_BATCH);
@@ -272,23 +274,28 @@ export async function scanRegion(
     ],
   };
   if (input.after) filter._id = { $gt: input.after };
-  const rows = (await guarded('page', () =>
-    crowi
-      .model('Page')
-      .collection.find(filter, {
-        projection: {
-          _id: 1,
-          path: 1,
-          effectiveAccessPolicyId: 1,
-          'creationReceipt.state': 1,
-          'creationReceipt.requestedPath': 1,
-          'accessPolicyTransition.kind': 1,
-        },
-        sort: { _id: 1 },
-        limit: limit + 1,
-        readPreference: 'primary',
-      })
-      .toArray(),
+  const maxTimeMS = input.budget ? readBudgetMaxTimeMs(input.budget) : undefined;
+  const rows = (await guarded(
+    'page',
+    () =>
+      crowi
+        .model('Page')
+        .collection.find(filter, {
+          projection: {
+            _id: 1,
+            path: 1,
+            effectiveAccessPolicyId: 1,
+            'creationReceipt.state': 1,
+            'creationReceipt.requestedPath': 1,
+            'accessPolicyTransition.kind': 1,
+          },
+          sort: { _id: 1 },
+          limit: limit + 1,
+          readPreference: 'primary',
+          ...(maxTimeMS === undefined ? {} : { maxTimeMS }),
+        })
+        .toArray(),
+    input.budget,
   )) as unknown as RegionRow[];
   const batch = rows.slice(0, limit);
   const nested = input.excludeNestedAnchors
@@ -330,6 +337,8 @@ export async function scanRegion(
 export type StructuralTarget = Readonly<{
   /** The policy a member is governed by before the operation, when model authority decides. */
   policy?: PolicySnapshotHead;
+  /** `policy`'s bindings when the caller already read and verified them; read here otherwise. */
+  bindings?: readonly CanonicalPageAccessBinding[];
   /** The member's own legacy ACL, when legacy authority decides. */
   legacy?: { grant: number | null; creator: Types.ObjectId | null; grantedUsers: readonly Types.ObjectId[] };
 }>;
@@ -366,11 +375,14 @@ export async function authorizeStructuralPolicy(
     if (seen.has(key)) continue;
     seen.add(key);
     let bindings: readonly CanonicalPageAccessBinding[];
-    try {
-      bindings = await readCurrentPolicyGrants(crowi, head);
-    } catch (err) {
-      if (err instanceof SnapshotIntegrityError) return { kind: 'unavailable', code: err.code };
-      throw err;
+    if (target.bindings) bindings = target.bindings;
+    else {
+      try {
+        bindings = await readCurrentPolicyGrants(crowi, head);
+      } catch (err) {
+        if (err instanceof SnapshotIntegrityError) return { kind: 'unavailable', code: err.code };
+        throw err;
+      }
     }
     const decision = await decideActorManage(crowi, context, bindings);
     if (decision !== 'allow') return { kind: 'deny', decision };
