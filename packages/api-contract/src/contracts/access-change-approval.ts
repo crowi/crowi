@@ -44,7 +44,10 @@ const reviewErrors = errors(
 
 const approveErrors = errors(
   ...common,
-  [409, 'REVIEW_STALE / PLAN_STALE / PLAN_EXPIRED / PLAN_REJECTED / AUTHORIZATION_OPERATION_IN_PROGRESS (a page topology operation is running)'],
+  [
+    409,
+    'REVIEW_STALE / PLAN_STALE / PLAN_EXPIRED / PLAN_REJECTED / AUTHORIZATION_OPERATION_IN_PROGRESS (a page topology operation is running) / DESTRUCTIVE_CONFIRMATION_REQUIRED (details.reason link-claims-retired with digest, linkClaimantCount and linkShareRevoked; resend with linkClaimConfirmationDigest)',
+  ],
   [422, 'NO_CHANGES / NO_ACTIONABLE_MANAGER / IMPACT_INCOMPLETE (details.blockers)'],
   [503, 'IMPACT_BUSY (Retry-After) / AUTHORIZATION_UNAVAILABLE'],
 );
