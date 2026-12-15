@@ -1,7 +1,8 @@
 import type { ListRevisionsResponse, RevisionMeta } from '@crowi/api-contract';
 import Debug from 'debug';
 
-import type { ListRevisions, RevisionListInput, RevisionListRow, RevisionListUser } from 'src/service/revision-list';
+import type { RevisionListRow, RevisionListUser } from 'src/repository/revision-repository';
+import type { ListRevisions, RevisionListInput } from 'src/service/revision-list';
 import { isValidObjectId } from 'src/util/object-id';
 import { type PageUserResponse, toISOStringOrNull, toPageUserResponse } from 'src/util/response-fields';
 

@@ -1,11 +1,10 @@
 import { Types } from 'mongoose';
 
 import type { RevisionDocument, RevisionModel } from 'src/models/revision';
-import type { PageVersionEvidence } from 'src/service/page-authorization-evaluator';
-import type { AuthorizedRevisionPage } from 'src/service/page-authorization-read';
-import { revisionReachabilityClause } from 'src/service/page-access/revision-reachability';
-import type { AuthorizeRevisionList, RevisionListPage, RevisionListRow, RevisionListUser, RevisionListWindow } from 'src/service/revision-list';
+import { revisionReachabilityClauseFor } from 'src/service/page-access/revision-reachability';
 import { isPopulatedUser } from 'src/util/ts-rest-helpers';
+
+import type { RevisionListPage, RevisionListRow, RevisionListUser, RevisionListWindow, RevisionReadScope, RevisionRepository } from '../revision-repository';
 
 const toRevisionListUser = (value: unknown): RevisionListUser | undefined => {
   if (!isPopulatedUser(value)) return undefined;
@@ -42,15 +41,13 @@ const toRevisionListRow = (revision: RevisionDocument): RevisionListRow => {
 };
 
 // The query itself carries reachability, so a staged candidate that did not win never takes a slot in the window,
-// the count or `hasNext`. One round-trip: chained populate() calls collapse into a single `$lookup`; the extra
-// row only decides `hasNext`.
-export const listReachableRevisions = async (
-  revisionModel: RevisionModel,
-  evidence: Readonly<PageVersionEvidence>,
-  window: RevisionListWindow,
-): Promise<RevisionListPage> => {
+// the count or `hasNext`. The extra row only decides `hasNext`; each populate() issues its own query per referenced
+// collection, and the lookahead row's users are populated too.
+const listReachableRevisions = async (revisionModel: RevisionModel, scope: RevisionReadScope, window: RevisionListWindow): Promise<RevisionListPage> => {
+  const page = new Types.ObjectId(scope.pageId);
+  const canonical = scope.canonicalRevisionIds.map((id) => new Types.ObjectId(id));
   const found = await revisionModel
-    .find({ $and: [{ page: evidence.pageId }, revisionReachabilityClause(evidence)] })
+    .find({ $and: [{ page }, revisionReachabilityClauseFor(page, canonical)] })
     .select('_id path author savedBy contributors editVia createdAt contentType')
     .sort({ createdAt: -1, _id: -1 })
     .read('primary')
@@ -65,23 +62,9 @@ export const listReachableRevisions = async (
   return { rows: shown.map(toRevisionListRow), hasNext };
 };
 
-export const createMongooseRevisionListRepository =
-  (
-    revisionModel: RevisionModel,
-    authorizePage: (pageId: Types.ObjectId, actorId: Types.ObjectId) => Promise<AuthorizedRevisionPage>,
-    requireReaderSnapshot: () => void,
-  ): AuthorizeRevisionList =>
-  async ({ pageId, actorId }) => {
-    const authorized = await authorizePage(new Types.ObjectId(pageId), new Types.ObjectId(actorId));
-    if (authorized.decision !== 'allow') return { kind: 'hidden' };
-    const { evidence } = authorized;
-    return {
-      kind: 'allowed',
-      repository: {
-        listReachableRevisions: async (window) => {
-          requireReaderSnapshot();
-          return listReachableRevisions(revisionModel, evidence, window);
-        },
-      },
-    };
-  };
+export const createMongooseRevisionRepository = (revisionModel: RevisionModel, requireReaderSnapshot: () => void): RevisionRepository => ({
+  listReachable: async (scope, window) => {
+    requireReaderSnapshot();
+    return listReachableRevisions(revisionModel, scope, window);
+  },
+});

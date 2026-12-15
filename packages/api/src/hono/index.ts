@@ -21,10 +21,9 @@ import { attachMcp } from '../mcp/attach';
 import { createDispatchAuthMiddleware } from '../mcp/dispatch';
 import { createPluginContext } from '../plugin/plugin-context';
 import { makePluginRouterScope } from '../plugin/registries';
-import { createMongooseRevisionListRepository } from '../repository/mongoose-revision-list';
+import { createMongooseRevisionRepository } from '../repository/mongoose/revision-repository';
 import { createFederatedHandoffStore } from '../service/federated-handoff';
 import { requireRevisionReaderSnapshot } from '../service/page-access/revision-reachability';
-import { authorizeRevisionPage } from '../service/page-authorization-read';
 import { createRevisionListService } from '../service/revision-list';
 import { createAuthRegistrationTerminal } from '../services/auth-registration';
 import { resolveRedisKeyspaceIfEnabled } from '../util/redis-keyspace';
@@ -91,6 +90,7 @@ import { createAstNegotiation } from './middleware/ast-negotiation';
 import { createCors } from './middleware/cors';
 import { createRequestScope, REQUEST_ID_HEADER } from './middleware/request-scope';
 import { createSecurityHeaders } from './middleware/security-headers';
+import { createPageRevisionReadAuthorizer } from './revision-list-authorizer';
 
 export type { CrowiHonoBindings } from './app';
 export { createHonoApp, createJwtAdminRequired, createJwtAuth, defaultHook, honoOnError } from './app';
@@ -271,13 +271,10 @@ export const buildHonoApp = (crowi: Crowi) => {
   // already-installed middleware (Hono does not dedupe middleware by
   // reference — re-installing would cost a second JWT verify +
   // User.findById per request).
-  const listRevisions = createRevisionListService(
-    createMongooseRevisionListRepository(
-      crowi.model('Revision'),
-      (pageId, actorId) => authorizeRevisionPage(crowi, pageId, actorId, 'read', { lifecycle: 'any' }),
-      () => requireRevisionReaderSnapshot(crowi),
-    ),
-  );
+  const listRevisions = createRevisionListService({
+    authorizer: createPageRevisionReadAuthorizer(crowi),
+    revisions: createMongooseRevisionRepository(crowi.model('Revision'), () => requireRevisionReaderSnapshot(crowi)),
+  });
   const withRevision = registerRevisionRoutes(withComment, crowi, listRevisions);
   // RFC-0021 Phase 3 — registered between revision and page so it reuses the
   // `/pages/*` auth apply revision installs, and so its `{pageId}/history` path

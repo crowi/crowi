@@ -171,7 +171,7 @@ export function createFixtureProgram(files: Readonly<Record<string, string>>, re
 // Shared machinery
 // ---------------------------------------------------------------------------------------------
 
-const REVISION_LIST_ADAPTER_FILE = 'packages/api/src/repository/mongoose-revision-list.ts';
+const REVISION_LIST_ADAPTER_FILE = 'packages/api/src/repository/mongoose/revision-repository.ts';
 
 type ReceiverClass = 'page-model' | 'page-document' | 'page-native' | 'revision-model' | 'revision-native' | 'site-writer' | 'other' | 'unresolved';
 

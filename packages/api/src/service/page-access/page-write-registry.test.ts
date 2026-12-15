@@ -275,7 +275,7 @@ describe('Page write and Revision read registry gate', () => {
   });
 
   describe('revision list adapter typed arguments', () => {
-    const ADAPTER = 'packages/api/src/repository/mongoose-revision-list.ts';
+    const ADAPTER = 'packages/api/src/repository/mongoose/revision-repository.ts';
     const MODEL_DECL = `
       export interface RevisionModel { find(filter: unknown): { exec(): Promise<unknown[]> } }
     `;
@@ -285,7 +285,7 @@ describe('Page write and Revision read registry gate', () => {
       export const listReachable = async (revisionModel: RevisionModel, _id: string) => revisionModel.find({}).exec();
     `;
     const hono = `
-      import { createRepo } from '../repository/mongoose-revision-list';
+      import { createRepo } from '../repository/mongoose/revision-repository';
       declare const crowi: { model(name: string): any };
       export const buildHonoApp = () => createRepo(crowi.model('Revision'));
     `;
@@ -313,7 +313,7 @@ describe('Page write and Revision read registry gate', () => {
         'a same-named interface declared elsewhere',
         {
           'packages/api/src/repository/fake-model.ts': 'export interface RevisionModel { find(filter: unknown): { exec(): Promise<unknown[]> } }',
-          [ADAPTER]: adapterSource('./fake-model'),
+          [ADAPTER]: adapterSource('../fake-model'),
         },
       ],
     ])('does not discover %s', (_label, files) => {
