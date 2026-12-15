@@ -1,6 +1,6 @@
 import { Types } from 'mongoose';
-import { deletePageLinkShare, readPageLinkShare } from 'src/models/page-link-share';
 import { type PolicySnapshotHead, readCurrentPolicy, readPolicyByScope } from 'src/models/page-access-policy';
+import { deletePageLinkShare, readPageLinkShare } from 'src/models/page-link-share';
 import { readEveryoneRole } from 'src/models/role';
 import { readUserAuthorizationState } from 'src/models/user-authorization-state';
 import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
@@ -19,7 +19,7 @@ import {
   publishPolicy,
   resetNonRootPolicies,
 } from 'src/test/authorization-fixtures';
-import { createRecordingPorts } from 'src/test/authorization-operation-fixtures';
+import { createRecordingPorts, expireLease } from 'src/test/authorization-operation-fixtures';
 import { acceptingDispatcher, armOff, armOn, confirmationOf, planFor, randomTag, readyPage, runHierarchyCommand } from 'src/test/hierarchy-fixtures';
 import { crowi } from 'src/test/setup';
 import { resumeAccessChangeExecution } from './access-change-approval';
@@ -28,8 +28,10 @@ import { runRootPolicyEdit } from './admin-operations';
 import { type PageAccessPolicyAction, writePageAccessPolicyCommand } from './anchor-ops';
 import * as operationsModule from './authorization-operations';
 import { checkActor, DifferenceCollector } from './cutover-reconcile';
+import * as linkShareModule from './link-share';
 import * as mutationOperations from './mutation-operations';
 import { runClaimChangeOperation } from './mutation-operations';
+import { setPageAccessTransition } from './page-transition';
 import { previewRecoveryRepair } from './recovery-repair';
 import { openRecoveryMaintenance, runMaintenanceRecoveryRepair } from './recovery-repair-maintenance';
 
@@ -299,6 +301,122 @@ describe('retirement when a Page follows another policy', () => {
 
     expect(String((await pages().findOne({ _id: broken }))?.effectiveAccessPolicyId)).toBe(hexOf(root._id));
     expect(await holdsClaim(repaired._id, broken)).toBe(false);
+  });
+
+  it('a repair repoint stopped after its child succeeded, or left with claims it could not retire, retires them when it is resent', async () => {
+    const admin = await adminUser();
+    const root = await rootHead();
+    for (const stop of ['thrown', 'incomplete'] as const) {
+      const broken = await pageUnder(root, { path: `/ls-${randomTag()}/broken`, effectiveAccessPolicyId: newId(), accessGeneration: 4 });
+      const holder = await makeUser(crowi);
+      await claimPageFor(crowi, holder._id, broken);
+      await accessKeyFor(crowi, broken);
+      const command = { kind: 'repoint-page' as const, pageId: hexOf(broken), targetPolicyId: hexOf(root._id) };
+      const preview = await previewRecoveryRepair(crowi, command);
+      const key = nextKey();
+      const run = () => {
+        const capability = openRecoveryMaintenance({ maintenance: true, confirmQuiesced: true });
+        if (!capability) throw new Error('capability');
+        return runMaintenanceRecoveryRepair(
+          crowi,
+          { actorId: admin._id, idempotencyKey: key, dispatcher: acceptingDispatcher() },
+          { command, expected: preview.expected, confirmationDigest: preview.confirmationDigest, confirm: true },
+          capability,
+        );
+      };
+
+      // The child re-pointed the Page and finished; the run stopped, or its retirement answered that some were left.
+      const retire = jest.spyOn(linkShareModule, 'retireLinkClaims');
+      if (stop === 'thrown') {
+        retire.mockRejectedValueOnce(new Error('stopped'));
+        await expect(run()).rejects.toThrow('stopped');
+      } else {
+        retire.mockResolvedValueOnce({ kind: 'incomplete' });
+        expect(await run()).toMatchObject({ kind: 'result', result: { outcome: 'pending', code: 'AUTHORIZATION_INVALIDATION_PENDING' } });
+      }
+      retire.mockRestore();
+      expect({ stop, held: await holdsClaim(holder._id, broken) }).toEqual({ stop, held: true });
+      for (const row of await collectionOf('authorizationoperations').find({ state: 'pending' }).toArray()) {
+        await expireLease(collectionOf('authorizationoperations'), row._id as Types.ObjectId);
+      }
+
+      expect(await run()).toMatchObject({ kind: 'result', result: { outcome: 'repaired' } });
+      expect({ stop, held: await holdsClaim(holder._id, broken) }).toEqual({ stop, held: false });
+      expect(await readPageLinkShare(crowi, broken)).toBeNull();
+    }
+  });
+
+  it('an adoption that re-points a Page retires its claims', async () => {
+    const admin = await adminUser();
+    const root = await rootHead();
+    /** The adoption of the Page's marker, sent as one request: each call of the answer resends it. */
+    const adoption = async (pageId: Types.ObjectId) => {
+      const row = await pages().findOne({ _id: pageId });
+      const operationId = (row?.accessPolicyTransition as { operationId: Types.ObjectId }).operationId;
+      const command = { kind: 'adopt-marker' as const, pageId: hexOf(pageId), operationId: hexOf(operationId), targetPolicyId: hexOf(root._id) };
+      const preview = await previewRecoveryRepair(crowi, command);
+      const idempotencyKey = nextKey();
+      return () => {
+        const capability = openRecoveryMaintenance({ maintenance: true, confirmQuiesced: true });
+        if (!capability) throw new Error('capability');
+        return runMaintenanceRecoveryRepair(
+          crowi,
+          { actorId: admin._id, idempotencyKey, dispatcher: acceptingDispatcher() },
+          { command, expected: preview.expected, confirmationDigest: preview.confirmationDigest, confirm: true },
+          capability,
+        );
+      };
+    };
+    const adopt = async (pageId: Types.ObjectId) => (await adoption(pageId))();
+    const marked = async (label: string, pointer: Types.ObjectId = newId()) => {
+      const pageId = await pageUnder(root, { path: `/ls-${randomTag()}/${label}`, effectiveAccessPolicyId: pointer });
+      const holder = await makeUser(crowi);
+      await claimPageFor(crowi, holder._id, pageId);
+      await accessKeyFor(crowi, pageId);
+      const set = await setPageAccessTransition(crowi, { operationId: newId(), kind: 'pointer', targetDigest: 'f'.repeat(64), pageId });
+      if (set.kind !== 'set') throw new Error(`setup: marker ${set.kind}`);
+      return { pageId, holder: holder._id };
+    };
+
+    // The adoption itself moves the Page from the policy its claims were taken under to the root.
+    const moved = await marked('orphan');
+    expect(await adopt(moved.pageId)).toMatchObject({ kind: 'result', result: { outcome: 'repaired' } });
+    expect(String((await pages().findOne({ _id: moved.pageId }))?.effectiveAccessPolicyId)).toBe(hexOf(root._id));
+    expect(await holdsClaim(moved.holder, moved.pageId)).toBe(false);
+    expect(await readPageLinkShare(crowi, moved.pageId)).toBeNull();
+
+    // The abandoned operation had already written the new pointer: its marker still names the policy before it.
+    const written = await marked('written');
+    await pages().updateOne({ _id: written.pageId }, { $set: { effectiveAccessPolicyId: root._id } });
+    expect(await adopt(written.pageId)).toMatchObject({ kind: 'result', result: { outcome: 'repaired' } });
+    expect(await holdsClaim(written.holder, written.pageId)).toBe(false);
+    expect(await readPageLinkShare(crowi, written.pageId)).toBeNull();
+
+    // A marker whose sealed source does not name a policy proves nothing about the one before: the claims are retired.
+    const unnamed = await marked('unnamed', root._id);
+    await pages().updateOne({ _id: unnamed.pageId }, { $unset: { 'accessPolicyTransition.sourceDigestInputs.effectiveAccessPolicyId': '' } });
+    expect(await adopt(unnamed.pageId)).toMatchObject({ kind: 'result', result: { outcome: 'repaired' } });
+    expect(await holdsClaim(unnamed.holder, unnamed.pageId)).toBe(false);
+
+    // A retirement that left claims keeps the marker and the repair pending; the resend retires them and releases.
+    const left = await marked('left');
+    const resend = await adoption(left.pageId);
+    const retire = jest.spyOn(linkShareModule, 'retireLinkClaims').mockResolvedValueOnce({ kind: 'incomplete' });
+    expect(await resend()).toMatchObject({ kind: 'result', result: { outcome: 'pending', code: 'AUTHORIZATION_INVALIDATION_PENDING' } });
+    retire.mockRestore();
+    expect((await pages().findOne({ _id: left.pageId }))?.accessPolicyTransition).toBeTruthy();
+    for (const row of await collectionOf('authorizationoperations').find({ state: 'pending' }).toArray()) {
+      await expireLease(collectionOf('authorizationoperations'), row._id as Types.ObjectId);
+    }
+    expect(await resend()).toMatchObject({ kind: 'result', result: { outcome: 'repaired' } });
+    expect(await holdsClaim(left.holder, left.pageId)).toBe(false);
+    expect((await pages().findOne({ _id: left.pageId }))?.accessPolicyTransition ?? null).toBeNull();
+
+    // A Page that followed the root before and still does keeps its claims and its link.
+    const kept = await marked('kept', root._id);
+    expect(await adopt(kept.pageId)).toMatchObject({ kind: 'result', result: { outcome: 'repaired' } });
+    expect(await holdsClaim(kept.holder, kept.pageId)).toBe(true);
+    expect(await readPageLinkShare(crowi, kept.pageId)).not.toBeNull();
   });
 });
 
