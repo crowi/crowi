@@ -138,16 +138,16 @@ jobs:
             org.opencontainers.image.revision=${{ needs.resolve.outputs.sha }}
             org.crowi.variant=${{ matrix.variant }}
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-        with:
-          driver: docker-container
-
       - name: Log in to Docker Hub
         uses: docker/login-action@v4.8.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+        with:
+          driver: docker-container
 
       # Its own cache scope: sharing docker.yml's would let these amd64-only
       # builds evict the release builds' arm64 layers.

@@ -240,6 +240,13 @@ jobs:
             org.crowi.es.variant=${{ matrix.variant }}
             org.crowi.es.version=${{ steps.gate.outputs.es-version }}
 
+      - name: Log in to Docker Hub
+        if: steps.gate.outputs.build == 'true'
+        uses: docker/login-action@v4.8.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
       - name: Set up QEMU
         if: steps.gate.outputs.build == 'true'
         uses: docker/setup-qemu-action@v4
@@ -292,13 +299,6 @@ jobs:
             echo "$out" | grep -q '"token"' || { echo "::error::sudachi did not tokenize"; exit 1; }
           fi
           docker rm -f es-smoke
-
-      - name: Log in to Docker Hub
-        if: steps.gate.outputs.build == 'true'
-        uses: docker/login-action@v4.8.0
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Build and push (${{ matrix.variant }}, multi-arch)
         if: steps.gate.outputs.build == 'true'
