@@ -275,16 +275,16 @@ jobs:
             org.crowi.variant=${{ matrix.variant }}
             org.crowi.bundle=${{ steps.bundle.outputs.manifest }}
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-        with:
-          driver: docker-container
-
       - name: Log in to Docker Hub
         uses: docker/login-action@v4.8.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+        with:
+          driver: docker-container
 
       # `tags` is the bare image name: a push by digest takes no tag, and a dry
       # run loads the image as <image>:latest for the smoke test below.
@@ -392,16 +392,16 @@ jobs:
             org.opencontainers.image.revision=${{ steps.rev.outputs.sha }}
             org.crowi.variant=web
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-        with:
-          driver: docker-container
-
       - name: Log in to Docker Hub
         uses: docker/login-action@v4.8.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
+        with:
+          driver: docker-container
 
       - name: Build (web, linux/${{ matrix.arch }})
         id: build
@@ -502,14 +502,14 @@ jobs:
           pattern: digests-${{ matrix.variant }}-*
           merge-multiple: true
 
-      - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v4
-
       - name: Log in to Docker Hub
         uses: docker/login-action@v4.8.0
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v4
 
       - name: Create and push the manifest list (${{ matrix.variant }})
         working-directory: ${{ runner.temp }}/digests
