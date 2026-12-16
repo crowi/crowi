@@ -24,7 +24,7 @@
 # Single source for the pinned Redis engine image (feature-redis-8-upgrade
 # Phase 1). Keep in sync with ci.yml's `REDIS_IMAGE` — the one cross-file
 # sync point; the three services below alias this anchor.
-x-crowi-redis-image: &crowi-redis-image redis:8.8.0@sha256:234c902a2db49461a129e2d4aeff85b28cf20187ed274a67f6e50995fa713c7b
+x-crowi-redis-image: &crowi-redis-image mirror.gcr.io/library/redis:8.8.0@sha256:234c902a2db49461a129e2d4aeff85b28cf20187ed274a67f6e50995fa713c7b
 
 services:
   mongodb:

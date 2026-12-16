@@ -40,7 +40,7 @@ env:
   # the service definitions below use `*redis-image`, so this line is the
   # single copy in this file. Keep it in sync with docker-compose.yml's
   # `x-crowi-redis-image` (the one remaining cross-FILE sync point).
-  REDIS_IMAGE: &redis-image redis:8.8.0@sha256:234c902a2db49461a129e2d4aeff85b28cf20187ed274a67f6e50995fa713c7b
+  REDIS_IMAGE: &redis-image mirror.gcr.io/library/redis:8.8.0@sha256:234c902a2db49461a129e2d4aeff85b28cf20187ed274a67f6e50995fa713c7b
 
 jobs:
   # The tests run as parallel jobs split by package: @crowi/api's jest alone
@@ -81,7 +81,7 @@ jobs:
       # can alias the exact same service instead of drifting out of sync —
       # it spawns @crowi/api's jest directly and needs the identical mongo.
       mongo: &api-test-mongo-service
-        image: mongo:8.0.4
+        image: mirror.gcr.io/library/mongo:8.0.4
         ports:
           - 27017:27017
         # `--healthcheck` keeps the job from racing the mongo boot.
@@ -564,7 +564,7 @@ jobs:
       # ["/mailpit", "readyz"]`, so `--health-cmd` below just invokes that same
       # binary's own readiness check rather than inventing a new one.
       mailpit:
-        image: axllent/mailpit:latest
+        image: ghcr.io/axllent/mailpit:latest
         ports:
           - 1025:1025
           - 8025:8025
