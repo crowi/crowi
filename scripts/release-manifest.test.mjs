@@ -4,7 +4,7 @@ import { readFileSync, rmSync } from 'node:fs';
 import path from 'node:path';
 import { describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { buildManifest, checkManifest, computeReleasePlan, normalizeNpmInfo, releaseTagFor, selectPath, selectPathOf } from './release-manifest.mjs';
+import { buildManifest, checkManifest, computeReleasePlan, normalizeNpmInfo, readNpmInfo, releaseTagFor, selectPath, selectPathOf } from './release-manifest.mjs';
 import { REPO_ROOT, gitEnv } from './release-line-info.mjs';
 import { TRIO, addChangeset, cleanup, commitAll, git, initRepo, makeWorkspace, tmpDir, write } from './release-test-fixture.mjs';
 
@@ -351,6 +351,24 @@ describe('releaseTagFor (the copy of getReleaseTag)', () => {
     assert.deepEqual(normalizeNpmInfo('x', JSON.stringify({ versions: '1.0.0', 'dist-tags': { latest: '1.0.0' } })), { versions: ['1.0.0'], 'dist-tags': { latest: '1.0.0' } });
     assert.equal(normalizeNpmInfo('x', JSON.stringify({ error: { code: 'E404' } })), null);
     assert.throws(() => normalizeNpmInfo('x', 'not json'));
+  });
+
+  test('a published package with no latest dist-tag is read from the registry, not treated as broken or unpublished', () => {
+    const noLatest = { state: 'ok', tags: { bootstrap: '0.0.0-bootstrap.0' }, versions: { '0.0.0-bootstrap.0': { deprecated: null } } };
+    const calls = [];
+    const registry = (name) => {
+      calls.push(name);
+      return noLatest;
+    };
+    const expected = { versions: ['0.0.0-bootstrap.0'], 'dist-tags': { bootstrap: '0.0.0-bootstrap.0' } };
+    // pnpm info prints nothing (exit 0) when the default `latest` tag resolves to no version.
+    assert.deepEqual(readNpmInfo('thumbzone', { info: () => ({ ok: true, text: '' }), registry }), expected);
+    // ... or answers E404 for the missing `latest`, though the package exists.
+    assert.deepEqual(readNpmInfo('thumbzone', { info: () => ({ ok: false, text: 'npm error code E404' }), registry }), expected);
+    assert.deepEqual(calls, ['thumbzone', 'thumbzone']);
+    assert.equal(readNpmInfo('nope', { info: () => ({ ok: false, text: 'npm error code E404' }), registry: () => ({ state: 'missing' }) }), null, 'the registry confirms it is unpublished');
+    assert.throws(() => readNpmInfo('x', { info: () => ({ ok: true, text: '' }), registry: () => ({ state: 'error', error: 'HTTP 503' }) }), /HTTP 503/);
+    assert.deepEqual(readNpmInfo('x', { info: () => ({ ok: true, text: JSON.stringify({ versions: ['1.0.0'], 'dist-tags': { latest: '1.0.0' } }) }), registry: () => assert.fail('the registry is only a fallback') }), { versions: ['1.0.0'], 'dist-tags': { latest: '1.0.0' } });
   });
 });
 

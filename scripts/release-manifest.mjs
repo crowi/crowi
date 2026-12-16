@@ -107,17 +107,42 @@ export const computeReleasePlan = async (root) => {
 // ---------------------------------------------------------------------------
 // npm
 
-/** `pnpm info <name> --json` as `{ versions: string[], 'dist-tags': {} }`, or null when the package is unpublished (404). */
-export const readNpmInfo = (name, { cwd = REPO_ROOT } = {}) => {
-  let text;
+const runPnpmInfo = (name, cwd) => {
   try {
-    text = execFileSync('pnpm', ['info', name, '--json'], { cwd, env: gitEnv(), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 });
+    return { ok: true, text: execFileSync('pnpm', ['info', name, '--json'], { cwd, env: gitEnv(), encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 }) };
   } catch (err) {
-    const out = `${err.stdout ?? ''}${err.stderr ?? ''}`;
-    if (/E404|404 Not Found|is not in this registry/.test(out)) return null;
-    throw new ManifestInputError(`pnpm info ${name} failed: ${out.trim().slice(0, 300) || err.message}`);
+    return { ok: false, text: `${err.stdout ?? ''}${err.stderr ?? ''}`, message: err.message };
   }
-  return normalizeNpmInfo(name, text);
+};
+
+const NPM_DIST_TAGS = path.join(path.dirname(fileURLToPath(import.meta.url)), 'npm-dist-tags.mjs');
+
+/** npm-dist-tags.mjs's registry read, run to completion in a child so this reader stays synchronous. */
+const readRegistrySync = (name) => {
+  const script = `const { realRegistry, CALL_MS } = await import(${JSON.stringify(pathToFileURL(NPM_DIST_TAGS).href)}); process.stdout.write(JSON.stringify(await realRegistry(process.argv[1], CALL_MS)));`;
+  try {
+    return JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', script, name], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 64 * 1024 * 1024 }));
+  } catch (err) {
+    return { state: 'error', error: err.message };
+  }
+};
+
+/**
+ * `pnpm info <name> --json` as `{ versions: string[], 'dist-tags': {} }`, or null when the package is unpublished.
+ * `pnpm info` resolves the `latest` dist-tag, so a published package without one (a first release that only
+ * went out under `rc` or `bootstrap`) comes back empty or as E404. Both are re-read from the registry, which
+ * lists every version and dist-tag whether or not `latest` exists.
+ */
+export const readNpmInfo = (name, { cwd = REPO_ROOT, info = runPnpmInfo, registry = readRegistrySync } = {}) => {
+  const res = info(name, cwd);
+  if (res.ok && res.text.trim() !== '') return normalizeNpmInfo(name, res.text);
+  if (!res.ok && !/E404|404 Not Found|is not in this registry/.test(res.text)) {
+    throw new ManifestInputError(`pnpm info ${name} failed: ${res.text.trim().slice(0, 300) || res.message}`);
+  }
+  const doc = registry(name);
+  if (doc.state === 'missing') return null;
+  if (doc.state !== 'ok') throw new ManifestInputError(`the npm registry could not be read for ${name}: ${doc.error}`);
+  return { versions: Object.keys(doc.versions), 'dist-tags': doc.tags };
 };
 
 export const normalizeNpmInfo = (name, text) => {
