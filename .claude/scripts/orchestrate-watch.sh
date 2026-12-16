@@ -295,13 +295,21 @@ COMMITS
   key="daily:$today"
   has "$key" "$seen_backlog" || { emit "BACKLOG_REVIEW_DUE: daily $today"; seen_backlog="$seen_backlog $key"; remember backlog "$key"; }
   if [ ! -f "$ROOT/.feature-state/kickoff-chain.json" ]; then
+    # Only worktrees that exist count: a task file outlives its worktree once
+    # it is integrated, and a held worktree (crowiHold) is parked, not active.
     active=""
-    for f in "$TASKS"/*.json; do
-      [ -f "$f" ] || continue
-      case "$(jq -r '.status // empty' "$f" 2>/dev/null)" in
-        PLANNED | IN_PROGRESS | REVIEW | NEEDS_WORK | APPROVED | COMMITTED) active="$active $(basename "$f" .json)" ;;
+    while read -r wt; do
+      [ -n "$wt" ] && [ "$wt" != "$ROOT" ] || continue
+      id="$(basename "$wt")"; id="${id#crowi-}"
+      [ -f "$TASKS/$id.json" ] || continue
+      branch="$(git -C "$wt" symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
+      [ -n "$branch" ] && "${LINE_HELPER[@]}" held "$branch" && continue
+      case "$(jq -r '.status // empty' "$TASKS/$id.json" 2>/dev/null)" in
+        PLANNED | IN_PROGRESS | REVIEW | NEEDS_WORK | APPROVED | COMMITTED) active="$active $id" ;;
       esac
-    done
+    done <<WORKTREES
+$(git -C "$ROOT" worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p')
+WORKTREES
     n=0; for _ in $active; do n=$((n + 1)); done
     if [ "$n" -lt 2 ]; then
       key="slot:$(echo $active | tr ' ' '\n' | sort | paste -sd, -)"
