@@ -285,8 +285,12 @@ echo "$OUT" | grep -q '^BACKLOG_REVIEW_DUE: daily 2099-01-02$' \
   && ok "the next day brings the daily review again" \
   || fail "BACKLOG_REVIEW_DUE: daily 2099-01-02 should have been emitted: $OUT"
 status_json() { printf '{"status": "%s"}\n' "$2" >"$ROOT/.feature-state/tasks/$1.json"; }
+make_worktree busy-a 0
+make_worktree busy-b 0
 status_json busy-a IN_PROGRESS
 status_json busy-b REVIEW
+status_json gone-c IN_PROGRESS   # its worktree is gone (integrated): never counts
+status_json held-stale IN_PROGRESS # held on purpose: never counts
 OUT="$(ORCH_TODAY=2099-01-02 run_once)"
 echo "$OUT" | grep -q '^BACKLOG_REVIEW_DUE: slot-free' \
   && fail "slot-free was emitted with two active worktrees: $OUT" \
@@ -306,7 +310,7 @@ OUT="$(ORCH_TODAY=2099-01-02 run_once)"
 echo "$OUT" | grep -q '^BACKLOG_REVIEW_DUE: slot-free' \
   && fail "the same free slot was reported again" \
   || ok "the same free slot is reported once"
-rm "$ROOT/.feature-state/tasks/busy-a.json" "$ROOT/.feature-state/tasks/busy-b.json"
+rm "$ROOT/.feature-state/tasks/busy-a.json" "$ROOT/.feature-state/tasks/busy-b.json" "$ROOT/.feature-state/tasks/gone-c.json" "$ROOT/.feature-state/tasks/held-stale.json"
 
 echo
 echo "== $PASS passed, $FAIL failed =="
