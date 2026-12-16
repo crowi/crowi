@@ -9,7 +9,8 @@ description: |
   (E) 統合 signal の立っていない停滞 worktree を検知して報告する、
   (F) flake-report が起票した flaky-test issue の新規/更新を検知して報告する、
   (G) main の基盤 (skill・hook・workflow・lockfile) の変更を、まだ取り込んでいない worktree の role に知らせる、
-  の 7 系統を実行する。push しない・spec を自動削除しない・dirty な main に勝手に
+  (H) team wiki の backlog (/crowi/backlog/) を 1 日 1 回と実装の枠が空いたときに見て、着手するかを決める、
+  の 8 系統を実行する。push しない・spec を自動削除しない・dirty な main に勝手に
   commit しない・判断が要る dep の更新 (major など) を強行しない・詰まったら ping して待つ。
   キーワード: orchestrate, loop, watcher, integrate, groom, spec 整理, code-review, dependabot, security, 停滞, stalled, 統合漏れ, flaky, flake-report, flaky-test
 ---
@@ -49,6 +50,7 @@ event → 対応(各 lane の実行手順・鉄則は下記の従来定義のま
 | `REVIEW_THRESHOLD: <n> impl commits since <sha>` | C | `/crowi-review <sha>..main` → 完了後 `lastReviewedMainSha` を更新 |
 | `NEW_DEPENDABOT: #<n> <sev> <pkg>` | D | 確認を挟まず `/crowi-deps` を実行する (判断を仰ぐものだけ報告して止まる)。`knownDependabotAlerts` の更新は act 時 |
 | `NEW_FLAKY_ISSUE: #<n> <title>` / `UPDATED_FLAKY_ISSUE: #<n> <title>` | F | 報告のみ(fix は manager 判断で `/crowi-fix`)。`knownFlakyTestIssues` の更新は act 時 |
+| `BACKLOG_REVIEW_DUE: daily <date>` / `BACKLOG_REVIEW_DUE: slot-free (<n>/2 active)` | H | backlog を見て 1 件ごとに着手・判断を仰ぐ・まだ、を決める (下記 H) |
 | `MAIN_INFRA_CHANGED: <sha> [<areas>] -> <ids>` | G | 列挙された worktree の role に、そのラインの取り込みを頼む(下記 G。dev-2.1 の worktree は `<id>@dev-2.1` と出る) |
 
 B(spec groom)は分析仕事なので watch に含めない — 単発 `/crowi-orchestrate` で
@@ -337,6 +339,38 @@ worktree のセッションは、自分の checkout にある skill・hook・wor
 - 同じ worktree に複数の commit が続いたら 1 通にまとめる (commit を列挙する)。
 - worktree のセッションが動いていない (role が agmsg に居ない) ときは送らずに、報告にその id を書く。
 - worktree の作業そのものには割り込まない。取り込む時機は worktree 側が決める。
+
+## H. backlog の見直し (判断系)
+
+team wiki の `/crowi/backlog/YYYY/MM/DD/<name>` に溜まったアイデアは、放っておくと着手を考える場面が無い。manager が定期的に見て、取り掛かるかを決める (sotarok の決定)。
+
+### いつ見るか
+
+watch の `BACKLOG_REVIEW_DUE` が合図になる。
+
+- `daily <date>`: 1 日 1 回。
+- `slot-free (<n>/2 active)`: 実装の worktree が 2 本を下回り (数え方は crowi-kickoff の Step 3 と同じ task の status)、`kickoff-chain.json` も無くなったとき。同じ空き方では 1 回だけ出る。
+
+### 何を見るか
+
+1. `crowi -p crowi-team-wiki ls /crowi/backlog/` から年・月・日を下りて、ページを集める。
+2. `.feature-state/backlog-reviewed.json` (`{ "pages": { "<path>": { "revision": "<id>", "decision": "start|ask|later", "note": "<1 行>", "at": "<UTC>" } } }`) と突き合わせる。ページの今の revision は `crowi -p crowi-team-wiki get <path> --json` の `revisionId` で読む。
+3. 新しいページと、記録した revision から更新されたページだけを判断する。変わっていないページは読み直さない。
+4. 判断したら、そのページの revision・判断・1 行の理由を記録に書く (tmp+rename で atomic に)。
+
+### 1 件ごとに 3 つから選ぶ
+
+今の線 (2.0 は凍結。新機能は dev-2.1 以降。CLAUDE.md の「Release lines」節) と、公開のロードマップ (`apps/crowi-site/src/dictionaries/ja.json` の `roadmap.items`) に照らして選ぶ。
+
+- **着手 (`start`)**: planner に agmsg で spec 化を頼む。ページの path、狙う線、ロードマップのどの項目に当たるかを書く。kickoff は、承認済みの spec ができてから通常どおり行う。
+- **sotarok の判断が要る (`ask`)**: 何を決めるか・今どうなっているか・推奨とその理由を、1 回だけ中身つきで示す。同じページを毎日示し直さない (ページが更新されたときだけもう一度判断する)。
+- **まだ (`later`)**: 理由を 1 行で記録に残す。報告には件数だけを書く。
+
+### 鉄則
+
+- 承認済みの spec が無いまま kickoff しない。
+- 判断の結果は、着手と判断を仰ぐものだけを報告する。新しいページも更新されたページも無ければ、報告は書かない。
+- backlog のページそのものは書き換えない (アイデアの持ち主は sotarok と planner)。
 
 ## 出力
 

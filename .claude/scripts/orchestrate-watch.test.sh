@@ -270,6 +270,44 @@ else
   fail "a package.json change on main should be reported as deps: $OUT"
 fi
 
+# ---------------------------------------------------------------------------
+section "lane H: backlog review is due once a day and when a slot frees up"
+OUT="$(ORCH_TODAY=2099-01-01 run_once)"
+echo "$OUT" | grep -q '^BACKLOG_REVIEW_DUE: daily 2099-01-01$' \
+  && ok "the daily backlog review is due on a new day" \
+  || fail "BACKLOG_REVIEW_DUE: daily 2099-01-01 should have been emitted: $OUT"
+OUT="$(ORCH_TODAY=2099-01-01 run_once)"
+echo "$OUT" | grep -q '^BACKLOG_REVIEW_DUE: daily' \
+  && fail "the daily backlog review was emitted twice on the same day" \
+  || ok "the daily backlog review is emitted once per day"
+OUT="$(ORCH_TODAY=2099-01-02 run_once)"
+echo "$OUT" | grep -q '^BACKLOG_REVIEW_DUE: daily 2099-01-02$' \
+  && ok "the next day brings the daily review again" \
+  || fail "BACKLOG_REVIEW_DUE: daily 2099-01-02 should have been emitted: $OUT"
+status_json() { printf '{"status": "%s"}\n' "$2" >"$ROOT/.feature-state/tasks/$1.json"; }
+status_json busy-a IN_PROGRESS
+status_json busy-b REVIEW
+OUT="$(ORCH_TODAY=2099-01-02 run_once)"
+echo "$OUT" | grep -q '^BACKLOG_REVIEW_DUE: slot-free' \
+  && fail "slot-free was emitted with two active worktrees: $OUT" \
+  || ok "no slot-free while two implementation worktrees are active"
+status_json busy-b READY_TO_INTEGRATE
+echo '{"after": "busy-b", "then": ["next"]}' >"$ROOT/.feature-state/kickoff-chain.json"
+OUT="$(ORCH_TODAY=2099-01-02 run_once)"
+echo "$OUT" | grep -q '^BACKLOG_REVIEW_DUE: slot-free' \
+  && fail "slot-free was emitted while a kickoff chain is queued: $OUT" \
+  || ok "no slot-free while kickoff-chain.json is queued"
+rm "$ROOT/.feature-state/kickoff-chain.json"
+OUT="$(ORCH_TODAY=2099-01-02 run_once)"
+echo "$OUT" | grep -q '^BACKLOG_REVIEW_DUE: slot-free (1/2 active)$' \
+  && ok "slot-free is emitted when a slot frees up and no chain is queued" \
+  || fail "BACKLOG_REVIEW_DUE: slot-free (1/2 active) should have been emitted: $OUT"
+OUT="$(ORCH_TODAY=2099-01-02 run_once)"
+echo "$OUT" | grep -q '^BACKLOG_REVIEW_DUE: slot-free' \
+  && fail "the same free slot was reported again" \
+  || ok "the same free slot is reported once"
+rm "$ROOT/.feature-state/tasks/busy-a.json" "$ROOT/.feature-state/tasks/busy-b.json"
+
 echo
 echo "== $PASS passed, $FAIL failed =="
 [ "$FAIL" -eq 0 ]
