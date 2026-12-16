@@ -18,6 +18,9 @@
 #   UPDATED_FLAKY_ISSUE: #<num> <title>               (lane F — act: report only; fix is /crowi-fix)
 #   MAIN_INFRA_CHANGED: <sha> [<areas>] -> <ids>      (lane G — act: ask those worktree roles to merge their line;
 #                                                      an id on a line other than main is written <id>@<line>)
+#   BACKLOG_REVIEW_DUE: daily <YYYY-MM-DD>            (lane H — act: review the team wiki backlog)
+#   BACKLOG_REVIEW_DUE: slot-free (<n>/2 active)      (lane H — same; an implementation slot is free and
+#                                                      kickoff-chain.json is gone)
 #
 # The lane state files (.feature-state/orchestrate-state.json) are only READ
 # here; the model updates them when it acts on an event (keeps the existing
@@ -39,7 +42,8 @@
 #        umbrella features that legitimately span longer than the normal
 #        stall threshold),
 #        ORCH_DEP_EVERY (dependabot check every Nth pass, default 30),
-#        ORCH_FLAKE_EVERY (flaky-test issue check every Nth pass, default 30)
+#        ORCH_FLAKE_EVERY (flaky-test issue check every Nth pass, default 30),
+#        ORCH_TODAY (override today's local date for lane H; test-only)
 set -u
 
 # Resolves to the real repo root (two dirs up from this script) unless
@@ -60,7 +64,7 @@ case "${1:-}" in
   --until-event) UNTIL_EVENT=1 ;;
 esac
 
-seen_ready="" seen_stall="" seen_review="" seen_dep="" seen_flake="" infra_base=""
+seen_ready="" seen_stall="" seen_review="" seen_dep="" seen_flake="" seen_backlog="" infra_base=""
 flake_baseline_seeded=0
 has() { case " $2 " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
 
@@ -73,6 +77,7 @@ if [ -f "$SEEN_FILE" ]; then
       review) seen_review="$seen_review $key" ;;
       dep) seen_dep="$seen_dep $key" ;;
       flake) seen_flake="$seen_flake $key" ;;
+      backlog) seen_backlog="$seen_backlog $key" ;;
       flake-seeded) flake_baseline_seeded=1 ;;
       infra-base) infra_base="$key" ;;
     esac
@@ -277,6 +282,30 @@ WORKTREES
 $(git -C "$ROOT" rev-list --reverse "$infra_base..$mainhead" 2>/dev/null)
 COMMITS
       infra_base="$mainhead"; remember infra-base "$mainhead"
+    fi
+  fi
+
+  # ---- lane H: time to look at the team wiki backlog ----------------------
+  # Once a day, and whenever the set of active implementation worktrees drops
+  # below the two-worktree limit with no kickoff chain queued. The slot key is
+  # the sorted set of active task ids, so the same free state is reported
+  # once, not on every pass. Which backlog pages are new or changed is the
+  # model's job (.feature-state/backlog-reviewed.json); this only says when.
+  today="${ORCH_TODAY:-$(date +%F)}"
+  key="daily:$today"
+  has "$key" "$seen_backlog" || { emit "BACKLOG_REVIEW_DUE: daily $today"; seen_backlog="$seen_backlog $key"; remember backlog "$key"; }
+  if [ ! -f "$ROOT/.feature-state/kickoff-chain.json" ]; then
+    active=""
+    for f in "$TASKS"/*.json; do
+      [ -f "$f" ] || continue
+      case "$(jq -r '.status // empty' "$f" 2>/dev/null)" in
+        PLANNED | IN_PROGRESS | REVIEW | NEEDS_WORK | APPROVED | COMMITTED) active="$active $(basename "$f" .json)" ;;
+      esac
+    done
+    n=0; for _ in $active; do n=$((n + 1)); done
+    if [ "$n" -lt 2 ]; then
+      key="slot:$(echo $active | tr ' ' '\n' | sort | paste -sd, -)"
+      has "$key" "$seen_backlog" || { emit "BACKLOG_REVIEW_DUE: slot-free ($n/2 active)"; seen_backlog="$seen_backlog $key"; remember backlog "$key"; }
     fi
   fi
 
