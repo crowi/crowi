@@ -263,6 +263,47 @@ describe('sanitizeSvg — malicious vectors', () => {
   });
 });
 
+describe('sanitizeSvg — url() forms the pattern cannot parse fail closed', () => {
+  it.each([
+    `url('https://evil.example/a)b')`,
+    `url("https://evil.example/a'b")`,
+    `url(/* c */https://evil.example/x)`,
+    `image-set("https://evil.example/x.png" 1x)`,
+    `-webkit-image-set(url(https://evil.example/x.png) 1x)`,
+    `cross-fade(url(https://evil.example/x.png), red)`,
+    `url(/**/#grad)`,
+    `url(\u00a0#grad)`,
+  ])('drops a presentation attribute carrying %s', (value) => {
+    const out = expectOk(`<svg ${SVG_NS_ATTRS}><rect fill="${value.replace(/"/g, '&quot;')}" x="0" y="0" width="1" height="1"/></svg>`);
+    expect(out).not.toContain('evil.example');
+    expect(out).not.toContain('fill=');
+  });
+
+  it('does not keep a no-break space before # inside <style> url()', () => {
+    const out = expectOk(`<svg ${SVG_NS_ATTRS}><style>.a { fill: url(\u00a0#grad); }</style></svg>`);
+    expect(out).not.toMatch(/(^|[^-\w])url\(/);
+  });
+
+  it.each([
+    `.a { fill: url('https://evil.example/a)b'); }`,
+    `.a { fill: url("https://evil.example/a'b"); }`,
+    `.a { background: image-set("https://evil.example/x.png" 1x); }`,
+    `.a { background: -webkit-image-set("https://evil.example/x.png" 1x); }`,
+    `.a { background: image("https://evil.example/x.png"); }`,
+    `.a { background: cross-fade("https://evil.example/x.png", red); }`,
+    `.a { background: src("https://evil.example/x.png"); }`,
+  ])('leaves no loadable resource function in <style> text for %s', (css) => {
+    const out = expectOk(`<svg ${SVG_NS_ATTRS}><style>${css}</style></svg>`);
+    expect(out).not.toMatch(/(^|[^-\w])(url|image-set|-webkit-image-set|image|cross-fade|src)\(/i);
+  });
+
+  it('keeps local url(#id) references next to a neutralised one', () => {
+    const out = expectOk(`<svg ${SVG_NS_ATTRS}><style>.a { fill: url(#grad); stroke: url('https://evil.example/a)b'); }</style></svg>`);
+    expect(out).toContain('url(#grad)');
+    expect(out).not.toMatch(/[^-\w]url\('https/);
+  });
+});
+
 describe('sanitizeSvg — preserves legitimate content', () => {
   it('preserves local fragment references (#id) via use/xlink:href', () => {
     const out = expectOk(`<svg ${SVG_NS_ATTRS}><defs><marker id="arrow"/></defs><use xlink:href="#arrow"/></svg>`);
