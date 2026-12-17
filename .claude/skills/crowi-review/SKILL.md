@@ -169,6 +169,8 @@ crowi-orchestrate C と同じルール:
   `--full-auto` / `--dangerously-bypass-approvals-and-sandbox` は使わない)。
 - Codex に破壊的操作 (delete / force-push / reset) を渡さない。
 - HTML・CSS・ブラウザの JS の変更をレビューするときは、先に `modern-web-guidance` skill の手順で guide を引く (Codex に渡す prompt にも同じ指示を書く)。プロジェクトの方針や既存の共通部品と食い違うときはプロジェクトに従う。
+- 差分が動き (transition・animation・`@keyframes`・drag) を触るときは `~/.claude/skills/_shared/ui-motion.md` の「見つけたら直す」を、データを表示する画面 (一覧・カード・表・フォーム・ヘッダ) を触るときは `~/.claude/skills/_shared/ui-robustness.md` の「症状から原因を当てる」を観点に加える。Codex に渡す prompt にも、この 2 つの絶対パスと読む節を書く。web の共通部品の既定 (`components/ui/` の Radix + `tw-animate-css` の開閉、`sonner` の toast) があるところは、そちらが優先する。
+- 差分が `apps/apple` を触るときは `.claude/skills/_shared/apple-swift.md` を観点に加える (Codex の prompt にも書く)。
 - 修正は現在の作業ツリーに **順次** 適用 (並列 subagent で同一ツリーを編集しない)。
   ファンアウトが要るレベルなら worktree を切る運用 (整合は integrate-worktree) に回す。
 - main dirty 時は commit しない。push は常にユーザー指示待ち。
