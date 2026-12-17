@@ -475,6 +475,7 @@ migration skill と同じパターン (migration 側も将来同様に Workflow 
 - 新契約は `packages/api-contract/src/contracts/{feature}.ts` に追加、build 必須
   (`pnpm --filter @crowi/api-contract build`)
 - 新 UI は `packages/web/src/app/(auth or admin)/...` 配下、shadcn/ui + tanstack/react-query
+- `apps/apple` (iOS アプリ) を触る phase では、実装もレビューも `.claude/skills/_shared/apple-swift.md` に従う
 
 ## crowi-site ドキュメント更新
 

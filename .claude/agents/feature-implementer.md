@@ -134,6 +134,7 @@ errors を残したまま REVIEW に出すのは禁止。直すか、解決不�
 - 設定フォームは `createAdminSettingsHooks` factory を再利用 (該当時)
 - Tailwind v4 + shadcn/ui、Crowi テーマ変数を使う
 - HTML・CSS・ブラウザの JS を書く前に、`modern-web-guidance` skill の手順で guide を引く。プロジェクトの方針や既存の共通部品と食い違うときはプロジェクトに従う。
+- `apps/apple` を触るときは `.claude/skills/_shared/apple-swift.md` に従う。
 
 ### テスト (CI の時間予算)
 - CI は `.github/ci-budget.json` の時間予算で 15 分以内に保っている。テストを足すときは時間のコストも見る:

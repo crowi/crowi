@@ -303,6 +303,14 @@ login/logout/session 遷移のみ・検索・通知一覧表示・collab の疎�
   (`API_HTTP_PATHS` / `pickProxyTarget`)。ここが壊れると WS namespace を
   含む全 charter の疎通そのものが壊れる。
 
+### 画面の変更の種類で charter に足す確認
+
+対象の変更に当てはまるときだけ、交差した charter の操作に足す:
+
+- 開閉・遷移・toast・タブを持つ部品を変えた → `~/.claude/skills/_shared/ui-motion.md` の「途中で止める・逆にする」の確認操作。
+- データを表示する画面 (一覧・カード・表・フォーム・ヘッダ) を変えた → `~/.claude/skills/_shared/ui-robustness.md` の「現実の最悪データで確かめる」と「レイアウトのずれ」(操作の後のずれを含む)。値は §6.4 の fixture から流す。
+- どちらもスマホの幅 (emulate) でも見る。hover が残る・タップの遅れ・キーボードが出たときの崩れは emulate で出ないので、findings とは分けて「実機で確かめるもの」として報告する。
+
 ## §3. バジェットと incomplete / blocked の区別
 
 charter 単位のデフォルトバジェット:
