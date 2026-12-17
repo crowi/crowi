@@ -369,21 +369,14 @@ tmux list-panes -a -F '#{window_id}|#{pane_id}|#{pane_current_path}|#{pane_curre
   | awk -F'|' -v p="$WORKTREE_PATH" '$3 ~ "^"p"(/|$)"'
 ```
 
-各 pane を以下のルールで分類:
+各 pane を以下のルールで、上から順に分類する。Claude Code の `pane_current_command` は版によってバージョン文字列 (`2.1.346` など) か `claude` のどちらかで (2.1.351 以降は `claude`。古い session はバージョンのまま残るので両方が混ざる)、以下で「エージェント CLI」と書いたものはこの両方を指す (`grep -E '^([0-9]+\.[0-9]+\.[0-9]+|claude)$'`)。
 
-- **(a) 通常 process**: `pane_current_command` が `zsh` / `bash` / `vim` / `make` /
-  `mongosh` / `node` 等 → ユーザーの作業道具。**そのまま kill 候補**。
-- **(b) エージェント CLI session 作業中**: `pane_current_command` が `2.x.x` 形式 (Claude Code / Codex のバージョン)
-  かつ pane title 先頭が **`⠐⠴⠼⠦` などのブレイル文字** (進行中スピナー) →
-  **kill しない、Step 6.5 全体を中止**。
-- **(c) エージェント CLI session アイドル**: `2.x.x` かつ title 先頭が **`✳` (アスタリスク)** →
-  プロンプト待ちで安全に kill 可能。**そのまま kill 候補**。
+- **(b) 作業中の session**: pane title の先頭が **`⠐⠴⠼⠦` などのブレイル文字** (進行中スピナー) → `pane_current_command` が何であっても **kill しない、Step 6.5 全体を中止**。最初に判定する (command の形だけで分けると、`claude` と出る作業中の session を通常の process と読んで消す)。
+- **(c) エージェント CLI session アイドル**: `pane_current_command` がエージェント CLI (バージョン文字列か `claude`) かつ title 先頭が **`✳` (アスタリスク)** → プロンプト待ちで安全に kill 可能。**そのまま kill 候補**。
+- **(a) 通常 process**: `pane_current_command` が `zsh` / `bash` / `vim` / `make` / `mongosh` / `node` 等で、title がブレイル文字で始まらない → ユーザーの作業道具。**そのまま kill 候補**。
+- **どれにも当たらない pane** (エージェント CLI なのに title が `✳` でもブレイル文字でもない、など) → 消さずに Step 6.5 全体を中止し、pane の command と title を報告する。
 
 判定は `pane_current_command` と pane title だけで行い、`capture-pane` で見た入力欄の文字を理由に止めない。アイドルの Claude Code は、次に打ちそうな文 (「push して」など) を入力欄に薄い文字で出す。これは補完の候補で、ユーザーが打った未送信の入力ではない。閉じても失われる入力は無い。
-
-`pane_current_command` が `2.x.x` の判定は実用的な heuristic。エージェント CLI (Claude Code / Codex) のバージョン
-文字列が常に `<major>.<minor>.<patch>` で始まる前提に依存するので、将来検出が壊れたら
-title 文字 (`✳` vs ブレイル) のみで判定するように退避してよい。
 
 #### 実行
 
@@ -398,7 +391,7 @@ tmux list-panes -a -F '#{window_id}|#{pane_current_path}' \
     done
 ```
 
-(b) が 1 つでもあれば中止し、ユーザーに「window <id> で エージェント CLI session が作業中。
+(b) かどれにも当たらない pane が 1 つでもあれば中止し、ユーザーに「window <id> で エージェント CLI session が作業中。
 手動で確認してから閉じてください」と報告して Step 7 に進む。
 
 #### 想定外時の振る舞い
