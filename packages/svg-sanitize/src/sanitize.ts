@@ -477,11 +477,18 @@ function sanitizeStyleText(css: string): string {
   // and defeat the `@import` match below instead of merely hiding it.
   const withoutComments = css.replace(CSS_COMMENT_PATTERN, ' ');
   let out = cssUnescape(withoutComments);
-  out = out.replace(/@import\b[^;]*;?/gi, '');
+  // Renamed, not deleted: deleting a match joins the text around it, and `@im@import;port "x"` would become a new
+  // `@import`. An unknown at-rule is dropped by the browser.
+  out = out.replace(/@import\b/gi, '@blocked-rule');
   out = out.replace(URL_FUNC_PATTERN, (match) => (isLocalUrlFunc(match) ? match : 'none'));
   // Whatever resource function is left (an argument the pattern above cannot parse, or `image-set` and the like)
   // is renamed to an unknown function, which makes the browser drop the whole declaration.
-  return out.replace(RESOURCE_FUNC_PATTERN_GLOBAL, (match, offset: number) => (isLocalUrlFunc(out.slice(offset)) ? match : `blocked-${match}`));
+  out = out.replace(RESOURCE_FUNC_PATTERN_GLOBAL, (match, offset: number) => (isLocalUrlFunc(out.slice(offset)) ? match : `blocked-${match}`));
+  // The text above is decoded once and the browser decodes it again, so a backslash left in it (from `\\`) would
+  // start a new escape such as `u\72l(`. Write every remaining backslash as its own escape.
+  // A backslash before a newline is a line continuation inside a CSS string and stands for nothing, so it is dropped
+  // rather than escaped (escaping it would leave a raw newline that ends the string).
+  return out.replace(/\\(\r\n|[\n\r\f])/g, '').replace(/\\/g, '\\5c ');
 }
 
 /**

@@ -304,6 +304,34 @@ describe('sanitizeSvg — url() forms the pattern cannot parse fail closed', () 
   });
 });
 
+describe('sanitizeSvg — <style> text cannot be reassembled into a resource load', () => {
+  it.each([
+    ['an @import split around a removed one', `@im@import;port "https://evil.example/x.css";`],
+    ['an escaped backslash in front of an escaped url(', `.a{background:u\\\\72l(https://evil.example/p.png)}`],
+    ['an escaped backslash in front of an escaped @import', `@\\\\69mport "https://evil.example/x.css";`],
+  ])('leaves no live @import or url( for %s', (_name, css) => {
+    const out = expectOk(`<svg ${SVG_NS_ATTRS}><style>${css}</style></svg>`);
+    const style = out.match(/<style>([\s\S]*)<\/style>/)?.[1] ?? '';
+    const cssUnescapeOnce = (text: string) =>
+      text.replace(/\\([0-9a-fA-F]{1,6})\s?/g, (_m, hex: string) => String.fromCodePoint(Number.parseInt(hex, 16))).replace(/\\(.)/g, '$1');
+    const seenByBrowser = cssUnescapeOnce(style);
+    expect(seenByBrowser).not.toMatch(/@import/i);
+    expect(seenByBrowser).not.toMatch(/(^|[^-\w])url\(/i);
+  });
+});
+
+describe('sanitizeSvg — <style> hardening keeps benign CSS', () => {
+  it('leaves a font name that only starts with "@import" alone', () => {
+    const out = expectOk(`<svg ${SVG_NS_ATTRS}><style>.node { font-family: "@important", sans-serif; }</style></svg>`);
+    expect(out).toContain('"@important"');
+  });
+
+  it('keeps a string with a line continuation one valid string', () => {
+    const out = expectOk(`<svg ${SVG_NS_ATTRS}><style>.node::before { content: "first\\\nsecond"; }</style></svg>`);
+    expect(out).toContain('content: "firstsecond"');
+  });
+});
+
 describe('sanitizeSvg — preserves legitimate content', () => {
   it('preserves local fragment references (#id) via use/xlink:href', () => {
     const out = expectOk(`<svg ${SVG_NS_ATTRS}><defs><marker id="arrow"/></defs><use xlink:href="#arrow"/></svg>`);
