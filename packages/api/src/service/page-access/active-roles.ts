@@ -1,4 +1,4 @@
-import type { PrincipalNames } from '@crowi/api-contract';
+import { type PrincipalNames, UserPublicStatus } from '@crowi/api-contract';
 import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { objectIdHex } from 'src/models/page-access-canonical';
@@ -29,22 +29,32 @@ const boundIdsOf = (bindings: readonly BoundPrincipal[], principalType: 'role' |
   return [...ids].map((id) => new Types.ObjectId(id));
 };
 
-/** Name and username of each of `ids`, keyed by user id, active or not. A deleted user is left out. Never an email. */
-export async function readUserNames(crowi: Crowi, ids: readonly Types.ObjectId[]): Promise<PrincipalNames['userNames']> {
-  const users = await findUserNamesByIds(crowi, ids);
-  return Object.fromEntries(users.map((user) => [objectIdHex(user.id), { name: user.name, username: user.username }]));
+type NameOptions = { includeDeleted?: boolean };
+
+/**
+ * Name and username of each of `ids`, keyed by user id, active or not. A deleted user is a blank entry marked
+ * `deleted` (or left out when `includeDeleted` is false). Never an email.
+ */
+export async function readUserNames(crowi: Crowi, ids: readonly Types.ObjectId[], options: NameOptions = {}): Promise<PrincipalNames['userNames']> {
+  const users = await findUserNamesByIds(crowi, ids, options);
+  return Object.fromEntries(
+    users.map((user) => [
+      objectIdHex(user.id),
+      user.status === UserPublicStatus.DELETED ? { name: '', username: '', deleted: true as const } : { name: user.name, username: user.username },
+    ]),
+  );
 }
 
 /**
  * Names for the principals `principals` bind: the active Roles by display name (`everyone` and inactive or deleted
- * Roles left out), the users by name and username (a deleted user left out), and the `everyone` Role's id. `null` when
+ * Roles left out), the users by name and username (a deleted user blanked, or left out with `includeDeleted: false`), and the `everyone` Role's id. `null` when
  * there is no `everyone` Role to name.
  */
-export async function readPrincipalNames(crowi: Crowi, principals: readonly BoundPrincipal[]): Promise<PrincipalNames | null> {
+export async function readPrincipalNames(crowi: Crowi, principals: readonly BoundPrincipal[], options: NameOptions = {}): Promise<PrincipalNames | null> {
   const [everyone, roles, userNames] = await Promise.all([
     readEveryoneRole(crowi),
     readActiveRoleNames(crowi, boundIdsOf(principals, 'role')),
-    readUserNames(crowi, boundIdsOf(principals, 'user')),
+    readUserNames(crowi, boundIdsOf(principals, 'user'), options),
   ]);
   if (!everyone) return null;
   return { everyoneRoleId: objectIdHex(everyone._id), roleNames: Object.fromEntries(roles.map((role) => [role.id, role.name])), userNames };

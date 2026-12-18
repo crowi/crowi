@@ -45,7 +45,7 @@ import { readViewer } from 'src/service/page-authorization-read';
 import { authorizeCreateScope } from 'src/service/page-authorization-write';
 import { isArtifactBody } from 'src/service/page-body-write';
 import { deletePageWithMode } from 'src/service/page-history/deletion';
-import { isDraftHiddenFrom, isValidObjectId, toISOStringOrNull } from 'src/util/ts-rest-helpers';
+import { isDeletedUserStatus, isDraftHiddenFrom, isValidObjectId, toISOStringOrNull } from 'src/util/ts-rest-helpers';
 
 import type { CrowiHonoBindings } from '../app';
 import { applyScope } from '../middleware/require-scope';
@@ -151,9 +151,15 @@ export const registerDraftRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
             {
               error: 'path_taken_by_draft' as const,
               owner: owner
-                ? { id: owner._id.toString(), username: owner.username, displayName: owner.name }
+                ? isDeletedUserStatus(owner.status)
+                  ? { id: owner._id.toString(), username: '', displayName: '', deleted: true as const }
+                  : { id: owner._id.toString(), username: owner.username, displayName: owner.name }
                 : { id: '', username: 'unknown', displayName: 'unknown' },
-              message: owner ? `This page is being created by @${owner.username}.` : 'This page is being created by another user.',
+              message: owner
+                ? isDeletedUserStatus(owner.status)
+                  ? 'This page is being created by a deleted user.'
+                  : `This page is being created by @${owner.username}.`
+                : 'This page is being created by another user.',
             },
             409,
           );

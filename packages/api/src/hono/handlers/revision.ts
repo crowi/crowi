@@ -24,7 +24,7 @@
  *    one Page with the same 404 as a missing one, so a single
  *    authorization decision covers the whole answer.
  */
-import { getRevisionRoute, getRevisionsRoute, listRevisionsRoute } from '@crowi/api-contract';
+import { getRevisionRoute, getRevisionsRoute, listRevisionsRoute, type PageUser } from '@crowi/api-contract';
 import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 import { Types } from 'mongoose';
@@ -43,7 +43,7 @@ import { authorizeRevisionPage } from 'src/service/page-authorization-read';
 import type { UserDocument } from 'src/models/user';
 import { computeRevisionRenderArtifactsAsync, type PopulatedRevision, toRevisionResponse } from 'src/util/page-response';
 import { pickRenderedAstShape, varyOnAstVersion } from 'src/util/rendered-ast-negotiation';
-import { actorFromUser, isPopulatedUser, isValidObjectId, toISOStringOrNull, toPageUser } from 'src/util/ts-rest-helpers';
+import { actorFromUser, isValidObjectId, resolvePageUser, toISOStringOrNull } from 'src/util/ts-rest-helpers';
 
 import type { CrowiHonoBindings } from '../app';
 import { createJwtAuth } from '../middleware/auth';
@@ -82,12 +82,12 @@ const revisionToMetaResponse = (revision: RevisionDocument) => {
     savedBy?: unknown;
     contributors?: unknown[];
   };
-  const savedBy = isPopulatedUser(obj.savedBy) ? toPageUser(obj.savedBy) : undefined;
-  const contributors = Array.isArray(obj.contributors) ? obj.contributors.filter(isPopulatedUser).map(toPageUser) : undefined;
+  const savedBy = resolvePageUser(obj.savedBy) ?? undefined;
+  const contributors = Array.isArray(obj.contributors) ? obj.contributors.map(resolvePageUser).filter((u): u is PageUser => u !== null) : undefined;
   return {
     _id: revision._id.toString(),
     path: revision.path,
-    author: isPopulatedUser(obj.author) ? toPageUser(obj.author) : null,
+    author: resolvePageUser(obj.author),
     savedBy,
     // Omit `.contributors` entirely (not `[]`) when undefined so the
     // pre-RFC-0003 shape stays byte-identical.

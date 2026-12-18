@@ -20,7 +20,7 @@ import Debug from 'debug';
 import type Crowi from 'src/crowi';
 import type { ReadableBacklinkRow } from 'src/models/backlink';
 import { readViewer } from 'src/service/page-authorization-read';
-import { isPopulatedUser, isValidObjectId, loadGrantedPage, toISOStringOrNull, toStringId, toUserPublic } from 'src/util/ts-rest-helpers';
+import { isValidObjectId, loadGrantedPage, resolveUserPublic, toISOStringOrNull, toStringId } from 'src/util/ts-rest-helpers';
 
 import type { CrowiHonoBindings } from '../app';
 import { createJwtAuth } from '../middleware/auth';
@@ -36,7 +36,7 @@ const toBacklinkResponse = (row: ReadableBacklinkRow, pageId: string): BacklinkR
   fromPage: { _id: toStringId(row.fromPage._id), path: row.fromPage.path },
   fromRevision: {
     _id: toStringId(row.fromRevision._id),
-    author: isPopulatedUser(row.fromRevision.author) ? toUserPublic(row.fromRevision.author) : null,
+    author: resolveUserPublic(row.fromRevision.author),
   },
   updatedAt: toISOStringOrNull(row.updatedAt) ?? new Date(0).toISOString(),
 });

@@ -1516,7 +1516,10 @@ export default (crowi: Crowi) => {
     return finder
       .skip(offset)
       .limit(limit)
-      .populate([{ path: 'creator', model: 'User' }])
+      .populate([
+        { path: 'creator', model: 'User' },
+        { path: 'lastUpdateUser', model: 'User' },
+      ])
       .exec()
       .then((pages) => populateCanonicalRevisions(crowi, pages, { author: true, select: PAGE_LIST_REVISION_SELECT }));
   };
@@ -1908,7 +1911,7 @@ export default (crowi: Crowi) => {
     if (updaterIds.size > 0) {
       const User = crowi.model('User');
       const users: PopulatedUser[] = await User.find({ _id: { $in: Array.from(updaterIds).map((id) => new Types.ObjectId(id)) } })
-        .select('username name email image createdAt')
+        .select('username name email image createdAt status')
         .lean()
         .exec();
       for (const u of users) {

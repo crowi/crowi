@@ -1795,6 +1795,35 @@ describe('Routes /api attachments (Hono)', () => {
       });
     });
 
+    it('shows a deleted uploader as the blank deleted user and a suspended one as usual', async () => {
+      const User = crowi.model('User');
+      const [deleted, suspended] = await Promise.all([
+        createTestUser({ name: 'Attach Deleted', username: 'attachDeleted', email: 'attach-deleted@example.com' }),
+        createTestUser({ name: 'Attach Suspended', username: 'attachSuspended', email: 'attach-suspended@example.com' }),
+      ]);
+      const page = await createPageViaApi(accessToken, `${PATH_PREFIX}gone-uploaders`, '# g');
+      const upload = async (token: string) => {
+        const res = await request(app)
+          .post(`/api/pages/${page._id}/attachments`)
+          .set(authHeaders(token))
+          .attach('file', pngBuffer, { filename: 'pixel.png', contentType: 'image/png' });
+        expect(res.status).toBe(200);
+        return res.body.attachment._id as string;
+      };
+      const deletedId = await upload(deleted.accessToken);
+      const suspendedId = await upload(suspended.accessToken);
+      await User.collection.updateOne({ _id: deleted.user._id }, { $set: { status: User.STATUS_DELETED } });
+      await User.collection.updateOne({ _id: suspended.user._id }, { $set: { status: User.STATUS_SUSPENDED } });
+
+      const gone = await request(app).get(`/api/attachments/${deletedId}/meta`).set(authHeaders(accessToken));
+      const stopped = await request(app).get(`/api/attachments/${suspendedId}/meta`).set(authHeaders(accessToken));
+
+      expect(gone.status).toBe(200);
+      expect(gone.body.creator).toMatchObject({ _id: String(deleted.user._id), name: '', username: '', email: '', deleted: true });
+      expect(stopped.body.creator).toMatchObject({ _id: String(suspended.user._id), username: 'attachSuspended' });
+      expect(stopped.body.creator).not.toHaveProperty('deleted');
+    });
+
     describe('returns the attachment metadata for a viewer with grant', () => {
       it('P-1 のmetadata / usage / raw・original・download streamの認可と応答維持', async () => {
         const page = await createPageViaApi(accessToken, `${PATH_PREFIX}meta-ok`, '# m');

@@ -156,7 +156,7 @@ export default (crowi: Crowi) => {
     const authors =
       authorIds.length > 0
         ? ((await User.find({ _id: { $in: authorIds } })
-            .select({ username: 1, name: 1, image: 1 })
+            .select({ username: 1, name: 1, image: 1, status: 1 })
             .exec()) as UserDocument[])
         : [];
     const authorById = new Map(authors.map((author) => [String(author._id), author]));

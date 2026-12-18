@@ -200,6 +200,24 @@ describe('Routes /api/search (Hono)', () => {
       });
     });
 
+    it('keeps the creator and the deleted last updater apart: the updater is returned as the blank deleted user with its real id', async () => {
+      const User = crowi.model('User');
+      const gone = await createTestUser({ name: 'Search Gone', username: 'searchGone', email: 'search-gone@example.com' });
+      const page = await createPageViaApi(accessToken, `${PATH_PREFIX}hit-deleted-updater`, '# hit');
+      await crowi.model('Page').updateOne({ _id: page._id }, { $set: { lastUpdateUser: gone.user._id } });
+      await User.collection.updateOne({ _id: gone.user._id }, { $set: { status: User.STATUS_DELETED } });
+
+      const driver = buildMockDriver({ total: 1, hits: [{ id: page._id, path: page.path, snippet: 'hit', score: 1.0 }] });
+      await withMockDriver(driver, async () => {
+        const res = await search(accessToken, { q: 'hit' });
+
+        expect(res.status).toBe(200);
+        expect(res.body.data).toHaveLength(1);
+        expect(res.body.data[0].page.creator.username).toBe(username);
+        expect(res.body.data[0].page.lastUpdateUser).toMatchObject({ _id: String(gone.user._id), name: '', username: '', deleted: true });
+      });
+    });
+
     it('AC-SC-6: the nested Page surfaces the artifact hint (RFC-0020 §1)', async () => {
       const page = await createPageViaApi(accessToken, `${PATH_PREFIX}hit-artifact`, '<html></html>');
       const Page = crowi.model('Page');

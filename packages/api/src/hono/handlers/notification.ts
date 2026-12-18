@@ -43,7 +43,15 @@ import type { NotificationDocument } from 'src/models/notification';
 import type { PageDocument } from 'src/models/page';
 import { authorizePagesRead } from 'src/service/page-authorization-read';
 import { createNotificationsTokenUtil } from 'src/util/notifications-token';
-import { isValidObjectId, toISOStringOrNull, toStringId, toUserPublic } from 'src/util/ts-rest-helpers';
+import {
+  isDeletedUserStatus,
+  isPopulatedUserRef,
+  isValidObjectId,
+  type PopulatedUserRef,
+  toISOStringOrNull,
+  toStringId,
+  toUserPublic,
+} from 'src/util/ts-rest-helpers';
 import { credentialRefOf } from 'src/util/ws-credential';
 
 import type { CrowiHonoBindings } from '../app';
@@ -62,18 +70,6 @@ const invalidIdBody = () => ({
   error: { code: 'INVALID_REQUEST' as const, message: 'Invalid notification id' },
 });
 
-interface PopulatedUserLike {
-  _id: Types.ObjectId | string;
-  username?: string;
-  name?: string;
-  email?: string;
-  image?: string | null;
-  introduction?: string;
-  createdAt?: Date;
-  admin?: boolean;
-  status?: number;
-}
-
 interface PopulatedPageLike {
   _id: Types.ObjectId | string;
   path: string;
@@ -82,23 +78,24 @@ interface PopulatedPageLike {
 
 interface PopulatedActivityLike {
   _id: Types.ObjectId | string;
-  user?: PopulatedUserLike | Types.ObjectId | string | null;
+  user?: PopulatedUserRef | Types.ObjectId | string | null;
 }
 
 interface NotificationLike {
   _id: Types.ObjectId | string;
-  user: PopulatedUserLike | Types.ObjectId | string;
+  user: PopulatedUserRef | Types.ObjectId | string;
   targetModel: string;
   target: PopulatedPageLike | Types.ObjectId | string | null;
   action: string;
   status: string;
   activities?: (PopulatedActivityLike | Types.ObjectId | string)[];
-  actionUsers?: (PopulatedUserLike | Types.ObjectId | string)[];
+  actionUsers?: (PopulatedUserRef | Types.ObjectId | string)[];
   createdAt?: Date;
 }
 
-const isPopulatedUserLike = (value: unknown): value is PopulatedUserLike => {
-  return !!value && typeof value === 'object' && '_id' in value && 'username' in value && 'email' in value;
+const isPopulatedUserLike = (value: unknown): value is PopulatedUserRef => {
+  if (!isPopulatedUserRef(value)) return false;
+  return isDeletedUserStatus(value.status) || ('username' in value && 'email' in value);
 };
 
 const isPopulatedPage = (value: unknown): value is PopulatedPageLike => {
@@ -140,7 +137,7 @@ const readableTargetIds = async (crowi: Crowi, docs: readonly NotificationDocume
  * `activities[].user`. Duplicates are removed by user id.
  */
 const buildActionUsers = (notification: NotificationLike): UserPublic[] => {
-  const candidates: PopulatedUserLike[] = [];
+  const candidates: PopulatedUserRef[] = [];
 
   if (Array.isArray(notification.actionUsers)) {
     for (const u of notification.actionUsers) {

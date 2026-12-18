@@ -11,7 +11,8 @@ import {
   type StoredPageHistoryPayloadByKind,
 } from 'src/models/page-history-event';
 import type { RevisionDocument } from 'src/models/revision';
-import type { UserDocument, UserModel } from 'src/models/user';
+import type { UserDocument } from 'src/models/user';
+import { toPageUser } from 'src/util/ts-rest-helpers';
 import { requireRevisionReaderSnapshot, revisionReachabilityClause } from 'src/service/page-access/revision-reachability';
 import { loadRawPageVersionEvidence, PageEvidenceMalformedError, type PageVersionEvidence } from 'src/service/page-authorization-evaluator';
 import { resolveAccessPolicyChanges, resolveAccessPolicyTriggers, type StoredAccessPolicyChange } from './access-policy-change';
@@ -390,13 +391,13 @@ export async function readPageHistory(crowi: Crowi, options: ReadPageHistoryOpti
         .map(String),
     ),
   );
-  const actors = new Map<string, PageUser | null>();
+  const actors = new Map<string, PageUser>();
   if (actorIds.length > 0) {
     const users = (await User.find({ _id: { $in: actorIds } })
       .select('_id username name email image createdAt status')
       .lean()
       .exec()) as UserLean[];
-    for (const user of users) actors.set(String(user._id), toActor(user, User));
+    for (const user of users) actors.set(String(user._id), toPageUser(user));
   }
 
   const [access, triggers] = await Promise.all([
@@ -495,18 +496,5 @@ function contentRow(revision: RevisionLean, sequence: number | null): MergeRow {
     savedById: revision.savedBy === undefined ? undefined : (revision.savedBy ?? null),
     contributorIds: revision.contributors === undefined ? undefined : revision.contributors,
     sortKey: { sequence, kindRank: KIND_RANK_CONTENT, id, createdAt: createdAt.getTime() },
-  };
-}
-
-function toActor(user: UserLean, User: UserModel): PageUser | null {
-  if (user.status === User.STATUS_DELETED || user.status === User.STATUS_SUSPENDED) return null;
-  return {
-    _id: String(user._id),
-    id: String(user._id),
-    username: user.username,
-    name: user.name,
-    email: user.email,
-    image: user.image || null,
-    createdAt: (user.createdAt instanceof Date ? user.createdAt : new Date(user.createdAt)).toISOString(),
   };
 }

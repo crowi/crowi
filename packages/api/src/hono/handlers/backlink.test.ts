@@ -111,6 +111,26 @@ describe('Routes /api/backlinks (Hono)', () => {
       expect(() => new Date(b.updatedAt).toISOString()).not.toThrow();
     });
 
+    it('reports a deleted author as the blank deleted user through the limited author projection', async () => {
+      const author = await createTestUser({ name: 'Backlink Gone', username: 'honoBacklinkGone', email: 'hono-backlink-gone@example.com' });
+      const target = await createPageViaApi(accessToken, `${PATH_PREFIX}target-deleted-author`, '# target');
+      await createPageViaApi(author.accessToken, `${PATH_PREFIX}source-deleted-author`, `link: <${target.path}>`);
+      const before = await waitForBacklinkCount(target._id, 1, accessToken);
+      expect(before.body.backlinks[0].fromRevision.author).toMatchObject({ _id: String(author.user._id), username: 'honoBacklinkGone', status: 2 });
+      await crowi.model('User').collection.updateOne({ _id: author.user._id }, { $set: { status: crowi.model('User').STATUS_DELETED } });
+
+      const res = await waitForBacklinkCount(target._id, 1, accessToken);
+
+      expect(res.body.backlinks[0].fromRevision.author).toMatchObject({
+        _id: String(author.user._id),
+        name: '',
+        username: '',
+        email: '',
+        image: null,
+        deleted: true,
+      });
+    });
+
     it('hasNext is false when there are exactly `limit` records', async () => {
       const target = await createPageViaApi(accessToken, `${PATH_PREFIX}target-exact`, '# target');
       await Promise.all([

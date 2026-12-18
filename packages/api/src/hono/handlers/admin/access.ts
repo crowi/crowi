@@ -100,7 +100,7 @@ export const registerAdminAccessRoutes = <E extends OpenAPIHono<CrowiHonoBinding
           code = err.code;
         }
         // An unhealthy head names nothing, but stays addressable: its revision is what a replacement is published over.
-        const names = await readPrincipalNames(crowi, bindings ?? []);
+        const names = await readPrincipalNames(crowi, bindings ?? [], { includeDeleted: false });
         if (!names) return reply(c, errorBody('NOT_FOUND'), 404);
         const base = { policyId: objectIdHex(head._id), authorizationEpoch: head.authorizationEpoch, headRevision: head.headRevision, ...names };
         if (bindings) return reply(c, { health: 'healthy', ...base, bindings: [...bindings] }, 200);
@@ -143,7 +143,7 @@ export const registerAdminAccessRoutes = <E extends OpenAPIHono<CrowiHonoBinding
         const page = await readAuthorizationAuditEvents(crowi, { after, limit, ...(roleId ? { roleId } : {}) });
         const userIds = page.items.flatMap((entry) => [entry.actorId, ...(entry.target.userId ? [entry.target.userId] : [])]);
         const items = page.items.map(auditToWire);
-        const userNames = await readUserNames(crowi, userIds);
+        const userNames = await readUserNames(crowi, userIds, { includeDeleted: false });
         return reply(c, { items, next: page.next ? encodeAuthorizationAuditCursor(page.next) : null, userNames }, 200);
       }),
     )
