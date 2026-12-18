@@ -62,13 +62,7 @@ const commentToResponse = (comment: CommentDocument) => {
   // null union without re-typing the whole document.
   const obj = comment.toObject() as { creator?: unknown };
 
-  let creator: string | PageUser | null = null;
-  const populated = resolvePageUser(obj.creator);
-  if (populated) {
-    creator = populated;
-  } else if (obj.creator) {
-    creator = String(obj.creator);
-  }
+  const creator: string | PageUser | null = resolvePageUser(obj.creator) ?? (obj.creator ? String(obj.creator) : null);
 
   return {
     _id: comment._id.toString(),

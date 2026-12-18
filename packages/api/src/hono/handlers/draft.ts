@@ -147,19 +147,31 @@ export const registerDraftRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
             return c.json({ pageId: existing._id.toString() }, 201);
           }
           const owner = existing.creator ? ((await User.findById(existing.creator)) as UserDocument | null) : null;
+          if (!owner) {
+            return c.json(
+              {
+                error: 'path_taken_by_draft' as const,
+                owner: { id: '', username: 'unknown', displayName: 'unknown' },
+                message: 'This page is being created by another user.',
+              },
+              409,
+            );
+          }
+          if (isDeletedUserStatus(owner.status)) {
+            return c.json(
+              {
+                error: 'path_taken_by_draft' as const,
+                owner: { id: owner._id.toString(), username: '', displayName: '', deleted: true as const },
+                message: 'This page is being created by a deleted user.',
+              },
+              409,
+            );
+          }
           return c.json(
             {
               error: 'path_taken_by_draft' as const,
-              owner: owner
-                ? isDeletedUserStatus(owner.status)
-                  ? { id: owner._id.toString(), username: '', displayName: '', deleted: true as const }
-                  : { id: owner._id.toString(), username: owner.username, displayName: owner.name }
-                : { id: '', username: 'unknown', displayName: 'unknown' },
-              message: owner
-                ? isDeletedUserStatus(owner.status)
-                  ? 'This page is being created by a deleted user.'
-                  : `This page is being created by @${owner.username}.`
-                : 'This page is being created by another user.',
+              owner: { id: owner._id.toString(), username: owner.username, displayName: owner.name },
+              message: `This page is being created by @${owner.username}.`,
             },
             409,
           );
