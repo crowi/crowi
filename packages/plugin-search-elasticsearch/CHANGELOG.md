@@ -1,5 +1,13 @@
 # @crowi/plugin-search-elasticsearch
 
+## 0.1.0-rc.11
+
+### Patch Changes
+
+- 12b0f7c: Searching within a page tree on Elasticsearch or OpenSearch now matches the tree path literally. A tree path containing `*`, `?` or a backslash no longer returns pages from a different tree.
+- Updated dependencies [d80a331]
+  - @crowi/plugin-api@1.0.0-rc.14
+
 ## 0.1.0-rc.10
 
 ### Patch Changes

@@ -1,5 +1,11 @@
 # @crowi/plugin-api
 
+## 1.0.0-rc.14
+
+### Patch Changes
+
+- d80a331: SVG sanitization (diagrams and plugin images) now removes any external resource reference it cannot verify as a local `#id` fragment, including quoted `url(...)` values containing `)` or the other quote, and `image-set()`, `image()`, `cross-fade()` and `src()` in `<style>` text. `@import` written in pieces or behind escaped backslashes in `<style>` text is also neutralised.
+
 ## 1.0.0-rc.13
 
 ### Patch Changes
