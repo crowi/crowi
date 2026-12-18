@@ -286,3 +286,27 @@ describe('legacy/compareの他人一覧だけPUBLIC追加、modelはgrant条件�
     }
   });
 });
+
+describe('path prefix conditions match the path literally', () => {
+  const prefixRegexOf = (match: Record<string, unknown>): RegExp => {
+    const and = match.$and as Record<string, unknown>[];
+    const or = and[0].$or as { path: unknown }[];
+    return or[0].path as RegExp;
+  };
+  const viewer = { authority: 'model', readFilter: {} } as unknown as Parameters<typeof readStartWithPageListMatch>[1];
+
+  it.each([
+    ['startWithPageListMatch', (p: string) => startWithPageListMatch(p, idOf(1))],
+    ['readStartWithPageListMatch', (p: string) => readStartWithPageListMatch(p, viewer)],
+  ])('%s treats regex metacharacters in the path as plain characters', (_name, build) => {
+    const regex = prefixRegexOf(build('/a.c/'));
+    expect(regex.test('/a.c/child')).toBe(true);
+    expect(regex.test('/abc/child')).toBe(false);
+    expect(prefixRegexOf(build('/x|/')).test('/other')).toBe(false);
+  });
+
+  it('does not throw on a path that is not a valid regular expression', () => {
+    expect(() => readStartWithPageListMatch('/a(', viewer)).not.toThrow();
+    expect(prefixRegexOf(readStartWithPageListMatch('/a(', viewer)).test('/a(b')).toBe(true);
+  });
+});

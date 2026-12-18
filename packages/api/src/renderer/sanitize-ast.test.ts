@@ -330,6 +330,26 @@ describe('sanitizeAst — URL allow-list (§8)', () => {
     expect(urls).toEqual(['#', '#', 'https://ok.example', 'mailto:a@b.c', '/relative/path', '#frag']);
   });
 
+  it('link.url: a scheme split by characters a URL parser ignores still degrades to "#"', () => {
+    const mk = (url: string) => ({ type: 'link', url, children: [text('x')] });
+    const noisy = [
+      'java\tscript:alert(1)',
+      'java\nscript:alert(1)',
+      '\u0001javascript:alert(1)',
+      ' javascript:alert(1)',
+      '\t//evil.example/x',
+      '/\\evil.example/x',
+    ];
+    const envelope = sanitizeAst(root(para(...noisy.map(mk))));
+    const urls = (rootChildren(envelope)[0].children as AnyNode[]).map((n) => n.url);
+    expect(urls).toEqual(noisy.map(() => '#'));
+  });
+
+  it('image.url with a noisy javascript: scheme is replaced by the placeholder', () => {
+    const envelope = sanitizeAst(root(para({ type: 'image', url: 'java\tscript:alert(1)' })));
+    expect((rootChildren(envelope)[0].children as AnyNode[])[0].type).toBe('crowiPlaceholder');
+  });
+
   it('definition.url degrades to "#" the same way', () => {
     const envelope = sanitizeAst(root({ type: 'definition', identifier: 'ref', url: 'vbscript:evil' }));
     expect(rootChildren(envelope)[0].url).toBe('#');
@@ -349,6 +369,11 @@ describe('sanitizeAst — URL allow-list (§8)', () => {
       expect(node.type).toBe('crowiPlaceholder');
       expect(node.kind).toBe('validation-failed');
     }
+  });
+
+  it('crowiLinkCard.url rejects an http(s) URL a URL parser cannot read', () => {
+    const envelope = sanitizeAst(root(htmlWithSidecar('crowiLinkCard', cardSidecar(' https:// '))));
+    expect(rootChildren(envelope)[0].type).toBe('crowiPlaceholder');
   });
 
   it('crowiLinkCard.image.url violation drops just the image field (image-less card)', () => {

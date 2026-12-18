@@ -71,8 +71,9 @@ description: |
     `feature-project-local-config` 機能。未対応バイナリでは global の素 `claude` 起動に
     fall back = RC/name 無し)。`.gwrc` を編集すると direnv 式 trust hash が変わるので、
     次の `gw start` で trust 再承認プロンプトが出る(承認まで global 値に fall back)。
-  - なお claude は RC/name 付きでも `pane_current_command` は version 文字列(`2.x.x`)の
-    ままなので、Step 5 の pane 検出は不変。
+  - claude の `pane_current_command` は、Claude Code の版によってバージョン文字列(`2.1.346` など)か
+    `claude` のどちらかになる(2.1.351 以降は `claude`。古い session はバージョンのまま残るので両方が混ざる)。
+    RC/name 付きでも変わらない。Step 5 の pane 検出は両方を受ける。
 - hook 構成によってはさらに **右 pane に `pnpm dev` が自動分割起動**される
   (`split-window -d` — dev-portal の anchor 自動採番で port 衝突しない。
   `GW_NO_DEV=1 gw start <id>` でスキップ可)。このため**指示の投入先は
@@ -258,8 +259,10 @@ bash "$WT/.claude/scripts/task-state.sh" queue set-current "<id>"
 2. **claude の pane を特定して起動完了を待つ**: hook 構成によっては window に
    dev pane(右・`pnpm dev`)が併設されるため、**window 宛(= アクティブ pane 宛)の
    send-keys は使わない**。`tmux list-panes -t <window> -F '#{pane_id}|#{pane_current_command}'`
-   で `pane_current_command` がバージョン形式(`2.x.x`)の pane が現れるまで
-   2 秒間隔で poll(上限 60 秒)し、その **pane_id** を投入先にする。
+   で `pane_current_command` がバージョン形式(`2.1.346` など)か `claude` の pane が現れるまで
+   2 秒間隔で poll(上限 60 秒)し、その **pane_id** を投入先にする。判定は
+   `grep -E '\|([0-9]+\.[0-9]+\.[0-9]+|claude)$'` のように両方を受ける(片方だけにすると、
+   Claude Code の版によって起動した session を見つけられず止まる)。
 3. **モデルの切り替えは送らない**。実装モデルは Step 4 の `GW_CLAUDE_MODEL=sonnet`
    が起動フラグとして渡しているので、この段階での操作は不要。**`/model sonnet` を
    send-keys してはいけない** — Claude Code はその選択を `~/.claude/settings.json` の

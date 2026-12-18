@@ -1,5 +1,6 @@
 import type { Types } from 'mongoose';
 import type { PageViewer } from 'src/service/page-authorization-read';
+import { escapeRegExp } from 'src/util/regex';
 import { GRANT_OWNER, GRANT_PUBLIC, GRANT_RESTRICTED, GRANT_SPECIFIED } from './page-grants';
 
 /**
@@ -126,9 +127,13 @@ export function creatorPageListMatch(creatorId: Types.ObjectId | string, viewer:
   return match;
 }
 
-/** The path condition shared by both path listings: `^path`, plus the slash-less twin of a portal path. */
+/**
+ * The path condition shared by both path listings: pages whose path starts with `path` literally, plus the
+ * slash-less twin of a portal path. A page name may contain `.`, `(`, `|` and other regex metacharacters, so the
+ * path is escaped: unescaped, `/a.c/` would also take in `/abc/…`, and a request's path would run as a regex in the database.
+ */
 function startWithPathCondition(path: string): Record<string, string | RegExp>[] {
-  const pathCondition: Record<string, string | RegExp>[] = [{ path: new RegExp(`^${path}`) }];
+  const pathCondition: Record<string, string | RegExp>[] = [{ path: new RegExp(`^${escapeRegExp(path)}`) }];
   if (path.match(/\/$/) && path.length > 1) {
     pathCondition.push({ path: path.substring(0, path.length - 1) });
   }
@@ -141,9 +146,6 @@ function startWithPathCondition(path: string): Record<string, string | RegExp>[]
  * its `find()` from this when handed a viewer, and the route counts the same
  * match for `total`, so the listing and its count share one read filter.
  * Which statuses are listed (live, or trash too) is the viewer's lifecycle.
- *
- * `path` is matched unescaped (`new RegExp('^' + path)`), as the mutation-side
- * `startWithPageListMatch` does.
  *
  * `opt.excludeIds` folds a `_id: $nin` clause into the SAME match `find` and
  * `count` share, for the `portalPage` / `contentPage` ids `GET /pages/list`
@@ -164,8 +166,6 @@ export function readStartWithPageListMatch(path: string, viewer: PageViewer, opt
  * command (rename, subtree rename) enumerates as its input. Reading surfaces
  * use `readStartWithPageListMatch`; this one keeps its own rule so a mutation
  * never silently narrows the set of Pages it has to move.
- *
- * `path` is matched unescaped (`new RegExp('^' + path)`).
  */
 export function startWithPageListMatch(
   path: string,

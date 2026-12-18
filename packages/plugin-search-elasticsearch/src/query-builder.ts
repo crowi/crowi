@@ -120,11 +120,13 @@ const appendTypeFilter = (buckets: BoolBuckets, type: SearchPageType): void => {
   }
 };
 
+// A `prefix` query, not a `wildcard` one: a page path may contain `*`, `?` and backslashes, which a wildcard pattern reads
+// as syntax and would turn into a search of another subtree.
 const appendPathPrefix = (buckets: BoolBuckets, pathPrefix: string): void => {
   const trimmed = pathPrefix.endsWith('/') ? pathPrefix.slice(0, -1) : pathPrefix;
   buckets.filter.push({
-    wildcard: {
-      'path.raw': `${trimmed}/*`,
+    prefix: {
+      'path.raw': `${trimmed}/`,
     },
   });
 };

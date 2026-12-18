@@ -450,11 +450,26 @@ function tryProject(node: Record<string, unknown>, parentModel: AstChildModel, c
 // URL allow-list (§8).
 // ---------------------------------------------------------------------------
 
+/**
+ * The URL as a browser's URL parser reads it: leading and trailing C0 controls and spaces trimmed, tabs and newlines
+ * removed anywhere, and a backslash read as `/`. Classifying the raw value instead lets `java<TAB>script:` pass as a
+ * relative URL and `/<backslash>host` as a path.
+ */
+const C0_OR_SPACE_EDGE_RE = /^[\u0000-\u0020]+|[\u0000-\u0020]+$/g; // eslint-disable-line no-control-regex
+
+function urlAsParsed(url: string): string {
+  return url
+    .replace(C0_OR_SPACE_EDGE_RE, '')
+    .replace(/[\t\n\r]/g, '')
+    .replace(/\\/g, '/');
+}
+
 /** General rule: http(s) / mailto / relative / fragment-only. */
 function isAllowedGeneralUrl(url: string): boolean {
-  if (url === '' || url.startsWith('#')) return true;
-  if (url.startsWith('//')) return false; // protocol-relative
-  const match = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(url);
+  const parsed = urlAsParsed(url);
+  if (parsed === '' || parsed.startsWith('#')) return true;
+  if (parsed.startsWith('//')) return false; // protocol-relative
+  const match = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(parsed);
   if (!match) return true; // relative
   const scheme = match[1].toLowerCase();
   return scheme === 'http' || scheme === 'https' || scheme === 'mailto';
@@ -462,10 +477,8 @@ function isAllowedGeneralUrl(url: string): boolean {
 
 /** Card override (§8): http(s) absolute URLs only — mirrors the HTML side's `safeHref` / `isHttpUrl` gate. */
 function isHttpOnlyUrl(url: string): boolean {
-  const match = /^([a-zA-Z][a-zA-Z0-9+.-]*):/.exec(url);
-  if (!match) return false;
-  const scheme = match[1].toLowerCase();
-  return scheme === 'http' || scheme === 'https';
+  const parsed = URL.parse(url);
+  return parsed !== null && (parsed.protocol === 'http:' || parsed.protocol === 'https:');
 }
 
 interface CardFieldsLike {

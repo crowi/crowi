@@ -1,5 +1,12 @@
 # @crowi/web
 
+## 2.0.0-rc.40
+
+### Patch Changes
+
+- bb266bf: Updated Next.js to 16.5.2, which fixes vulnerabilities reported in Next.js (credential disclosure through Server Action redirect chains, denial of service in streaming Route Handler HEAD handling and in image optimization, cross-site scripting through cross-origin link prefetch, an authorization bypass in middleware through duplicate query parameters, and others).
+- @crowi/api-contract@2.0.0-rc.40
+
 ## 2.0.0-rc.39
 
 ### Patch Changes
