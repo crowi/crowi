@@ -6,8 +6,7 @@ description: Unfurl Crowi page links shared in Slack into rich previews
 Enabling `@crowi/plugin-slack` makes Crowi page URLs **unfurl** (render a
 rich preview) when shared in Slack. Pages that every signed-in user can read
 expand into a card with the title, excerpt, breadcrumb, and last-updated time;
-links to any other page, and to pages that do not exist, get one identical
-"restricted or does not exist" card. For [Artifact pages](../guide/artifacts), the card uses the page's `<title>` and shows its `<meta name="description">`, or the start of its visible text when there is none, in place of the excerpt. Unfurling is all the
+a URL for a folder with no page of its own (`/Weall/ideas` or `/Weall/ideas/`) expands into a card with the folder name, breadcrumb, and a count (capped at "More than 10") when pages that every signed-in user can read sit below it, at any depth; any other link gets one identical "No preview available for this link." card. For [Artifact pages](../guide/artifacts), the card uses the page's `<title>` and shows its `<meta name="description">`, or the start of its visible text when there is none, in place of the excerpt. Unfurling is all the
 Slack integration does today — it does not forward notifications to Slack.
 
 ## How it works
@@ -84,7 +83,7 @@ server restart**.
 ### 5. Verify
 
 Share the URL of a page that every signed-in user can read in a Slack channel. If it expands into a card with
-the title, excerpt, breadcrumb, and last-updated time, you're done.
+the title, excerpt, breadcrumb, and last-updated time, you're done. Sharing a folder URL with no page of its own gives a card with the folder name (`ideas/`), breadcrumb, and "N pages readable by everyone.". The card title links to the URL exactly as posted.
 
 ## Data-leakage guard
 
@@ -93,11 +92,10 @@ matters. The contents are gated as follows:
 
 - Only pages that **every signed-in user can read** get the rich card (title +
   excerpt + breadcrumb + updated-at).
-- Links to any other page (one with a narrower audience, a draft, a page in
-  the trash, and so on), and links to pages that do not exist, get the same
-  card: titled "🔒 Crowi page" with the text "This page is restricted or does
-  not exist." It carries no path, body, or updated-at, so it does not tell
-  whether the page exists.
+- A page at the exact path takes priority: a regular page, a portal, or an HTML page that everyone can read gets its own card.
+- Any other path (except one shaped like a page ID, `/<24 lowercase hex>`) is treated as a folder and its descendants are checked. Only pages that every signed-in user can read are counted (pages with a narrower audience, drafts, pages being renamed, and redirects are not). With one or more, the card is a folder card carrying only the folder name and breadcrumb taken from the posted URL and a count, never descendant titles, bodies, or paths. Counting stops at 10; 11 or more shows "More than 10 pages readable by everyone." The result does not depend on how many unreadable pages there are.
+- Every other link (a tree holding only restricted pages, a path with nothing under it, a page-ID-shaped path, and so on) gets the same card: titled "Crowi link" with the text "No preview available for this link." It carries no path, count, body, or updated-at, so it does not tell whether the page exists.
+- The card title links to the URL as posted. The card does not guarantee what the web app shows there: for example, a folder listing can be unavailable when a portal under it is not readable by the viewer.
 
 Crowi does not map a Slack user to a Crowi user, so an unfurl never takes
 the reader's own page permissions into account.
@@ -108,7 +106,8 @@ the reader's own page permissions into account.
 | ------- | ----- |
 | No unfurl appears | Is the Slack App installed in the workspace? Does the manifest's unfurl domain match this instance's host? |
 | Slack reports a verification error | Is `request_url` reachable from the internet (dev needs a tunnel)? Is the signing secret entered correctly? |
-| A "This page is restricted or does not exist." card appears | Working as intended — either not every signed-in user can read the page, or it does not exist |
+| A "No preview available for this link." card appears | Working as intended — no page every signed-in user can read exists at that path or below it. Links shaped like a page ID (`/<24 lowercase hex>`) are never treated as folders |
+| A folder card appears but the folder listing says it is unavailable | The card only says that pages readable by everyone exist below the folder; a portal that the viewer cannot read makes the listing unavailable |
 | Config changes don't take effect | `reconfigure` runs on save, so changes are normally live. Re-paste the bot token and save again |
 
 ## Related pages

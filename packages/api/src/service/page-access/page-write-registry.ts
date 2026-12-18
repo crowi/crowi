@@ -760,6 +760,7 @@ export const PAGE_WRITE_SITES: readonly PageWriteSite[] = [
       ['packages/plugin-search-mongo/src/driver.ts', "createMongoSearchDriver.model('Page')"],
       ['packages/plugin-search-opensearch/src/index.ts', "buildDriver.model('Page')"],
       ['packages/plugin-slack/src/events.ts', "resolvePage.model('Page')"],
+      ['packages/plugin-slack/src/events.ts', "resolveFolderCount.model('Page')"],
     ] as const
   ).map(
     ([file, symbol]): PageWriteSite => ({

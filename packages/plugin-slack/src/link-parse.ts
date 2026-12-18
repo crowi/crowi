@@ -100,6 +100,15 @@ export function isPageIdPath(path: string): boolean {
   return /^\/[0-9a-f]{24}$/i.test(path);
 }
 
+/**
+ * True when the web app would treat this path as a page ID and redirect to it:
+ * exactly one non-empty segment, lowercase 24-hex, with or without trailing slashes.
+ */
+export function isWebPageIdPath(path: string): boolean {
+  const segments = path.split('/').filter((segment) => segment !== '');
+  return segments.length === 1 && /^[0-9a-f]{24}$/.test(segments[0]);
+}
+
 /** Strip the leading slash to get the `_id` from an id-permalink path. */
 export function pageIdFromPath(path: string): string {
   return path.replace(/^\//, '');
