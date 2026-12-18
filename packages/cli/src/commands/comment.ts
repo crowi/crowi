@@ -4,7 +4,7 @@ import { resolveBody } from '../lib/body-input';
 import { authedFetch, CliError, EXIT } from '../lib/http';
 import { render } from '../lib/output';
 import { fetchCurrentPage } from '../lib/page-write';
-import { requireProfile, rethrowScopeHint } from './_shared';
+import { DELETED_USER_LABEL, requireProfile, rethrowScopeHint } from './_shared';
 
 /**
  * Lenient views of the comment responses (ListCommentsResponseSchema /
@@ -14,7 +14,7 @@ interface CommentView {
   _id?: string;
   comment?: string;
   createdAt?: string;
-  creator?: { username?: string; name?: string } | string | null;
+  creator?: { username?: string; name?: string; deleted?: true } | string | null;
 }
 interface ListCommentsResponse {
   comments?: CommentView[];
@@ -28,6 +28,7 @@ interface AddCommentResponse {
 function creatorName(creator: CommentView['creator']): string {
   if (!creator) return '(unknown)';
   if (typeof creator === 'string') return creator;
+  if (creator.deleted) return DELETED_USER_LABEL;
   return creator.username ?? creator.name ?? '(unknown)';
 }
 

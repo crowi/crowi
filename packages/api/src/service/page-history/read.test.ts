@@ -258,18 +258,36 @@ describe('service/page-history/read (RFC-0021 Phase 3)', () => {
   });
 
   describe('AC-11/AC-12: actors', () => {
-    test('AC-11: a departed actor is anonymised but the row survives', async () => {
+    test('AC-11: a suspended actor shows as usual, a deleted one as the blank deleted user, and a missing one as null', async () => {
       const page = await createReadyPage('/history-read/ac11');
       await addEvent(page, 'visibility_changed', { fromGrant: 1, toGrant: 2 }, other._id);
-      // Deletion tombstones username and email but keeps `name`, so resolving
-      // naively would keep publishing it here.
+      await addEvent(page, 'visibility_changed', { fromGrant: 2, toGrant: 1 }, new Types.ObjectId());
+      const readActors = async () => (await read(page)).entries.filter((e) => e.type === 'page_event').map((e) => e.actor);
+
+      // Legacy suspend wrote `-` into email; it must not reach the wire.
+      await User.updateOne({ _id: other._id }, { $set: { status: User.STATUS_SUSPENDED, email: '-' } });
+      const suspended = (await readActors()).find((actor) => actor?._id === String(other._id));
+      expect(suspended).toMatchObject({ _id: String(other._id), name: other.name, username: other.username, email: '' });
+      expect(suspended).not.toHaveProperty('deleted');
+
+      // Deletion tombstones username and email but keeps `name`, so resolving naively would keep publishing it.
       await User.updateOne({ _id: other._id }, { $set: { status: User.STATUS_DELETED } });
+      const actors = await readActors();
+      expect(actors.find((actor) => actor?._id === String(other._id))).toMatchObject({
+        _id: String(other._id),
+        name: '',
+        username: '',
+        email: '',
+        image: null,
+        deleted: true,
+      });
+      expect(actors.filter((actor) => actor === null)).toHaveLength(1);
 
-      const result = await read(page);
-
-      const event = result.entries.find((e) => e.type === 'page_event');
-      expect(event).toBeDefined();
-      expect(event.actor).toBeNull();
+      // A row without a stored status reads as ACTIVE, even through the lean read.
+      await User.collection.updateOne({ _id: other._id }, { $unset: { status: '' } });
+      const restored = (await readActors()).find((actor) => actor?._id === String(other._id));
+      expect(restored).toMatchObject({ name: other.name });
+      expect(restored).not.toHaveProperty('deleted');
     });
 
     test('AC-12: actors and content attribution resolve in one query, not one per row', async () => {

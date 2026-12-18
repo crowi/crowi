@@ -31,7 +31,7 @@ import { findReachableRevisionRef, findRevisionOwnerRef } from 'src/service/page
 import { authorizeRevisionPage } from 'src/service/page-authorization-read';
 import { authorizePageMutation } from 'src/service/page-authorization-write';
 import { autoWatchPage } from 'src/util/auto-watch';
-import { isPopulatedUser, isValidObjectId, loadGrantedPage, toISOStringOrNull, toPageUser } from 'src/util/ts-rest-helpers';
+import { isValidObjectId, loadGrantedPage, resolvePageUser, toISOStringOrNull } from 'src/util/ts-rest-helpers';
 
 import type { CrowiHonoBindings } from '../app';
 import { createJwtAuth } from '../middleware/auth';
@@ -63,8 +63,9 @@ const commentToResponse = (comment: CommentDocument) => {
   const obj = comment.toObject() as { creator?: unknown };
 
   let creator: string | PageUser | null = null;
-  if (isPopulatedUser(obj.creator)) {
-    creator = toPageUser(obj.creator);
+  const populated = resolvePageUser(obj.creator);
+  if (populated) {
+    creator = populated;
   } else if (obj.creator) {
     creator = String(obj.creator);
   }

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Page, PageListRow, PageUser, PageWithRevision, Revision } from '@crowi/api-contract';
-import { resolveDisplayUser } from './page-display-user';
+import { m } from '@paraglide/messages.js';
+import { displayUserHref, displayUserName, isDeletedDisplayUser, resolveDisplayUser } from './page-display-user';
 
 const ALICE: PageUser = { _id: 'u-alice', username: 'alice', name: 'Alice', email: 'alice@example.com', createdAt: '2026-01-01T00:00:00.000Z' };
 const BOB: PageUser = { _id: 'u-bob', username: 'bob', name: 'Bob', email: 'bob@example.com', createdAt: '2026-01-01T00:00:00.000Z' };
@@ -92,5 +93,37 @@ describe('resolveDisplayUser', () => {
     const row: PageListRow = { ...makePage({ lastUpdateUser: 'u-bob', creator: null }), revision };
     expect(resolveDisplayUser(row)).toEqual(CAROL);
     expect(resolveDisplayUser({ ...row, lastUpdateUser: BOB })).toEqual(BOB);
+  });
+});
+
+describe('deleted user display', () => {
+  const GONE: PageUser = {
+    _id: 'u-gone',
+    id: 'u-gone',
+    username: '',
+    name: '',
+    email: '',
+    image: null,
+    createdAt: '2026-01-01T00:00:00.000Z',
+    deleted: true as const,
+  };
+
+  it('labels a deleted user with the shared text and gives it no profile link', () => {
+    expect(displayUserName(GONE)).toBe(m['users.deleted_user']());
+    expect(displayUserHref(GONE)).toBeNull();
+    expect(isDeletedDisplayUser(GONE)).toBe(true);
+  });
+
+  it('keeps name, then username, then the fallback for everyone else, and links only users with a username', () => {
+    expect(displayUserName(ALICE)).toBe('Alice');
+    expect(displayUserName({ username: 'bare' })).toBe('bare');
+    expect(displayUserName({ name: '', username: '' }, '?')).toBe('?');
+    expect(displayUserHref(ALICE)).toBe('/user/alice');
+    expect(displayUserHref({ name: 'No Username' })).toBeNull();
+  });
+
+  it('treats a deleted last updater as resolved and does not fall through to the creator', () => {
+    const page = makePage({ creator: ALICE, lastUpdateUser: GONE });
+    expect(resolveDisplayUser(page)).toBe(GONE);
   });
 });

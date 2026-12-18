@@ -221,6 +221,35 @@ describe('Routes /api/pages/.../revisions (Hono)', () => {
       expect(legacyRev.savedBy).toBeUndefined();
       expect(legacyRev.contributors).toBeUndefined();
     });
+
+    it('shows a deleted author, saver and contributor as the blank deleted user and a missing contributor as absent', async () => {
+      const Page = crowi.model('Page');
+      const Revision = crowi.model('Revision');
+      const User = crowi.model('User');
+      const gone = await createTestUser({ name: 'Revision Gone', username: 'honoRevisionGone', email: 'hono-revision-gone@example.com' });
+      const { pageId } = await createTestPage(`${PATH_PREFIX}deleted-collab`, '# v1');
+      const page = await Page.findById(pageId);
+      await Revision.create({
+        path: page.path,
+        page: page._id,
+        body: '# v2 by gone',
+        format: 'markdown',
+        author: gone.user._id,
+        savedBy: gone.user._id,
+        contributors: [gone.user._id, new Types.ObjectId()],
+      });
+      await User.collection.updateOne({ _id: gone.user._id }, { $set: { status: User.STATUS_DELETED } });
+
+      const res = await request(app).get(`/api/pages/${pageId}/revisions`).set(authHeaders(accessToken));
+
+      expect(res.status).toBe(200);
+      const blank = { _id: String(gone.user._id), name: '', username: '', email: '', image: null, deleted: true };
+      const [rev] = res.body.revisions;
+      expect(rev.author).toMatchObject(blank);
+      expect(rev.savedBy).toMatchObject(blank);
+      expect(rev.contributors).toHaveLength(1);
+      expect(rev.contributors[0]).toMatchObject(blank);
+    });
   });
 
   describe('GET /api/pages/revisions/:id', () => {

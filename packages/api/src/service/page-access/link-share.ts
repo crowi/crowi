@@ -6,6 +6,7 @@
  * nonce leaves this module except as the key a manager asks for.
  */
 import { createHmac, timingSafeEqual } from 'node:crypto';
+import { UserPublicStatus } from '@crowi/api-contract';
 import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { appendAuthorizationAuditEvent } from 'src/models/authorization-audit-event';
@@ -114,7 +115,7 @@ const claimantRefusalOf = (access: LinkShareAccess): ClaimantRefusal | null => {
 };
 
 export type PageLinkClaimantsOutcome =
-  | { kind: 'ok'; claimantCount: number; claimants: { userId: string; username: string; name: string }[]; claimantsTruncated: boolean }
+  | { kind: 'ok'; claimantCount: number; claimants: { userId: string; username: string; name: string; deleted?: true }[]; claimantsTruncated: boolean }
   | ClaimantRefusal;
 
 export async function readPageLinkClaimants(crowi: Crowi, input: { pageId: Types.ObjectId; access: LinkShareAccess }): Promise<PageLinkClaimantsOutcome> {
@@ -130,8 +131,8 @@ export async function readPageLinkClaimants(crowi: Crowi, input: { pageId: Types
     crowi
       .model('User')
       .find({ _id: { $in: ids } })
-      .select('username name')
-      .lean<{ _id: Types.ObjectId; username?: string; name?: string }[]>()
+      .select('username name status')
+      .lean<{ _id: Types.ObjectId; username?: string; name?: string; status?: number }[]>()
       .exec(),
   );
   const names = new Map(rows.map((row) => [objectIdHex(row._id), row]));
@@ -141,6 +142,7 @@ export async function readPageLinkClaimants(crowi: Crowi, input: { pageId: Types
     claimants: ids.map((userId) => {
       const userHex = objectIdHex(userId);
       const user = names.get(userHex);
+      if (user?.status === UserPublicStatus.DELETED) return { userId: userHex, username: '', name: '', deleted: true as const };
       return { userId: userHex, username: user?.username ?? '', name: user?.name ?? '' };
     }),
     claimantsTruncated: claimantCount > CLAIMANT_LIST_MAX,

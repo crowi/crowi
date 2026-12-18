@@ -31,7 +31,7 @@ import type Crowi from 'src/crowi';
 import type { BookmarkDocument } from 'src/models/bookmark';
 import type { PageDocument } from 'src/models/page';
 import { populatePageRelationData } from 'src/util/page-response';
-import { isPopulatedUser, isValidObjectId, loadGrantedPage, toISOStringOrNull, toPageUser, toStringId } from 'src/util/ts-rest-helpers';
+import { isValidObjectId, loadGrantedPage, resolvePageUser, toISOStringOrNull, toStringId } from 'src/util/ts-rest-helpers';
 
 import type { CrowiHonoBindings } from '../app';
 import { createJwtAuth } from '../middleware/auth';
@@ -93,7 +93,7 @@ export const registerBookmarkRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>
             bookmark: {
               _id: toStringId(obj._id),
               page: obj.page ? toStringId(obj.page as Types.ObjectId) : null,
-              user: isPopulatedUser(obj.user) ? toPageUser(obj.user) : toStringId(obj.user as Types.ObjectId | string),
+              user: resolvePageUser(obj.user) ?? toStringId(obj.user as Types.ObjectId | string),
               createdAt: toISOStringOrNull(obj.createdAt) || new Date().toISOString(),
             },
           },

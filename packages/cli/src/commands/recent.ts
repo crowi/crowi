@@ -7,7 +7,7 @@ import { applyTemplate, renderRecords, resolveFormat } from '../lib/format';
 import { authedFetch, CliError, EXIT } from '../lib/http';
 import { normalisePath } from '../lib/page-ref';
 import { markNoSkewProbe } from '../lib/skew';
-import { requireProfile } from './_shared';
+import { DELETED_USER_LABEL, requireProfile } from './_shared';
 
 interface RecentOptions {
   prefix?: string;
@@ -71,7 +71,8 @@ function recentDisplayRow(page: RecentPage): RecentDisplayRow {
     updaterName = updater;
   } else if (updater !== null && typeof updater === 'object') {
     const record = updater as Record<string, unknown>;
-    updaterName = nonEmptyString(record.username) ?? nonEmptyString(record.name) ?? nonEmptyString(record._id) ?? '';
+    updaterName =
+      record.deleted === true ? DELETED_USER_LABEL : (nonEmptyString(record.username) ?? nonEmptyString(record.name) ?? nonEmptyString(record._id) ?? '');
   }
 
   return {

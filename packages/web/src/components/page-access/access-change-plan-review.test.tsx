@@ -776,6 +776,27 @@ describe('AccessChangePlanReview display sources', () => {
     expect(screen.getAllByText('Editors').length).toBeGreaterThan(0);
   });
 
+  it('names a deleted user by the shared label only, without a name or @username, and an unknown one by its id', async () => {
+    const GONE = 'c'.repeat(24);
+    const label = m['users.deleted_user']();
+    showing(
+      planOf({
+        details: {
+          ...detailsOf({
+            command: { kind: 'membership.add', roleId: ROLE, userId: GONE },
+            diff: { kind: 'membership', userId: GONE, roleId: ROLE, roleIds: { before: [], after: [ROLE] } },
+          }),
+          userNames: { [GONE]: { name: '', username: '', deleted: true } },
+        },
+      }),
+    );
+    mount();
+    expect(
+      await text(m['access_plan.target_user']({ name: label, id: GONE }) + ' / ' + m['access_plan.target_role']({ name: 'Editors', id: ROLE })),
+    ).toBeTruthy();
+    expect(screen.queryByText(/@/)).toBeNull();
+  });
+
   it('keeps the policy-user pair and the page-user pair apart for an admin', async () => {
     showing(
       planOf({

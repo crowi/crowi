@@ -8,6 +8,7 @@ import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 interface DraftConflictAlertProps {
   displayName: string;
   username: string;
+  deleted?: true;
 }
 
 /**
@@ -18,7 +19,16 @@ interface DraftConflictAlertProps {
  * after i18n segments because the linked text sits mid-sentence and the
  * word order differs across locales.
  */
-export function DraftConflictAlert({ displayName, username }: DraftConflictAlertProps) {
+export function DraftConflictAlert({ displayName, username, deleted }: DraftConflictAlertProps) {
+  if (deleted) {
+    return (
+      <Alert variant="destructive">
+        <AlertCircle className="h-4 w-4" />
+        <AlertTitle>{m['creating_pages.conflict_title']()}</AlertTitle>
+        <AlertDescription>{m['creating_pages.conflict_deleted_user']()}</AlertDescription>
+      </Alert>
+    );
+  }
   return (
     <Alert variant="destructive">
       <AlertCircle className="h-4 w-4" />

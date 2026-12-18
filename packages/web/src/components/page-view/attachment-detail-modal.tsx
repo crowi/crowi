@@ -7,6 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { UserAvatar } from '@/components/user-avatar';
 import { formatAbsoluteDateTime } from '@/lib/date-utils';
 import { getFileTypeIcon } from '@/lib/file-type-icon';
+import { displayUserName, isDeletedDisplayUser } from '@/lib/page-display-user';
 import { formatBytes, isImageFormat } from './attachment-list';
 import type { Attachment } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
@@ -113,9 +114,9 @@ export function AttachmentDetailModal({ attachment, open, onOpenChange, canDelet
             <MetaRow label={m['page.attachment_detail_meta_size']()}>{formatBytes(attachment.fileSize)}</MetaRow>
             <MetaRow label={m['page.attachment_detail_meta_uploader']()}>
               <span className="inline-flex items-center gap-2">
-                <UserAvatar user={{ username: creator.username, name: creator.name, image: creator.image }} size="sm" />
-                <span>{creator.name || creator.username}</span>
-                <span className="text-muted-foreground">@{creator.username}</span>
+                <UserAvatar user={{ username: creator.username, name: creator.name, image: creator.image, deleted: creator.deleted }} size="sm" />
+                <span>{displayUserName(creator)}</span>
+                {!isDeletedDisplayUser(creator) && <span className="text-muted-foreground">@{creator.username}</span>}
               </span>
             </MetaRow>
             <MetaRow label={m['page.attachment_detail_meta_uploaded_at']()}>{formatAbsoluteDateTime(attachment.createdAt)}</MetaRow>

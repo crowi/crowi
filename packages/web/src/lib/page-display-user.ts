@@ -1,4 +1,5 @@
 import type { Page, PageListRow, PageWithRevision, RevisionListRow } from '@crowi/api-contract';
+import { m } from '@paraglide/messages.js';
 
 // Detail pages and list rows share these fields; a list row's revision has no body.
 type DisplayUserSource = Pick<Page | PageWithRevision | PageListRow, 'creator' | 'lastUpdateUser'> & {
@@ -28,4 +29,23 @@ export function resolveDisplayUser(page: DisplayUserSource) {
   const revision = typeof page.revision === 'object' && page.revision ? page.revision : null;
   const author = revision?.author ?? null;
   return lastUpdateUser ?? creator ?? author;
+}
+
+/** The identity fields a user object carries on the wire; `deleted` marks a logically deleted account whose profile is blank. */
+export type DisplayIdentity = { name?: string | null; username?: string | null; image?: string | null; deleted?: true };
+
+export function isDeletedDisplayUser(user: DisplayIdentity | null | undefined): boolean {
+  return user?.deleted === true;
+}
+
+/** A deleted user shows the shared label only; every other user shows name, then username, then `fallback`. */
+export function displayUserName(user: DisplayIdentity, fallback = ''): string {
+  if (isDeletedDisplayUser(user)) return m['users.deleted_user']();
+  return user.name || user.username || fallback;
+}
+
+/** The profile link, only for a user that is not deleted and has a username. */
+export function displayUserHref(user: DisplayIdentity): string | null {
+  if (isDeletedDisplayUser(user) || !user.username) return null;
+  return `/user/${user.username}`;
 }

@@ -1995,6 +1995,16 @@ describe('Page', () => {
       await Page.deleteMany({ path: { $regex: '^/refilter' } });
     });
 
+    test('populates the creator and the last updater separately, each with its status', async () => {
+      const [page] = await Fixture.generate('Page', [
+        { path: '/refilter/two-users', grant: Page.GRANT_PUBLIC, creator: owner, lastUpdateUser: other, grantedUsers: [owner] },
+      ]);
+      const [found] = await Page.findListByPageIds([page._id], {});
+      expect(String(found.creator._id)).toBe(String(owner._id));
+      expect(String(found.lastUpdateUser._id)).toBe(String(other._id));
+      expect(found.lastUpdateUser.status).toBeDefined();
+    });
+
     test('without a viewerId, returns every id regardless of grant (back-compat, no filter applied)', async () => {
       const ids = [publicPage._id, ownerGrantedPage._id];
       const pages = await Page.findListByPageIds(ids, { limit: ids.length });

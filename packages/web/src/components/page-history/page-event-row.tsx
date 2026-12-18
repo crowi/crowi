@@ -10,6 +10,7 @@ import type {
 import { m } from '@paraglide/messages.js';
 
 import { GrantChip } from '@/components/grant-chip';
+import { PageDisplayUserBadge } from '@/components/page-display-user-badge';
 import { UserAvatar } from '@/components/user-avatar';
 import { formatDateTime, formatHistoryDate } from '@/lib/date-utils';
 import { grantLabel } from '@/lib/grant-label';
@@ -188,8 +189,7 @@ function eventDetail(event: PageHistoryEvent): EventDetail | null {
 }
 
 export function PageEventRow({ event, principalNames = NO_PRINCIPAL_NAMES }: PageEventRowProps) {
-  const actorName = event.actor?.name ?? m['page_history.unknown_user']();
-  const actor = event.actor ?? { name: actorName, username: 'unknown-user', image: null };
+  const unknownName = m['page_history.unknown_user']();
   const detail = eventDetail(event);
   const changes = event.kind === 'access_policy_changed' && event.accessPolicyChange ? accessChanges(event.accessPolicyChange, principalNames) : [];
 
@@ -200,8 +200,14 @@ export function PageEventRow({ event, principalNames = NO_PRINCIPAL_NAMES }: Pag
       <td className="px-3 py-2 text-center" />
       <td className="min-w-0 px-3 py-2">
         <div className="flex w-0 min-w-full items-center gap-2 whitespace-nowrap">
-          <UserAvatar user={actor} size="xs" />
-          <span className="shrink-0">{actorName}</span>
+          {event.actor ? (
+            <PageDisplayUserBadge user={event.actor} />
+          ) : (
+            <>
+              <UserAvatar user={{ name: unknownName, username: 'unknown-user', image: null }} size="xs" />
+              <span className="shrink-0">{unknownName}</span>
+            </>
+          )}
           <span className="shrink-0">{eventMessage(event)}</span>
           {event.subtree && (
             <span className="rounded-full border bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">{m['page_history.subtree_badge']()}</span>

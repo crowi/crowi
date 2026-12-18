@@ -2984,6 +2984,34 @@ describe('Routes /api/pages/seen + /pages/seen-users (Hono seen)', () => {
       expect(res.body.seenUsers).toHaveLength(1);
     });
 
+    it('lists only ACTIVE viewers in seenUsers while seenUsersCount stays the number of Seen rows, with or without limit', async () => {
+      const User = crowi.model('User');
+      const ownerHeaders = authHeaders(accessToken);
+      const [suspended, deleted] = await Promise.all([
+        createTestUser({ name: 'Seen Suspended', username: 'seenPageSuspended', email: 'seen-page-suspended@example.com' }),
+        createTestUser({ name: 'Seen Deleted', username: 'seenPageDeleted', email: 'seen-page-deleted@example.com' }),
+      ]);
+      const createRes = await request(app)
+        .post('/api/pages')
+        .set(ownerHeaders)
+        .send({ path: `${PATH_PREFIX}gone-viewers`, body: '# gone' });
+      expect(createRes.status).toBe(200);
+      const pageId = createRes.body.page._id;
+      const pageObjectId = new Types.ObjectId(pageId);
+      await Seen.add(pageObjectId, new Types.ObjectId(otherUserId));
+      await Seen.add(pageObjectId, suspended.user._id);
+      await Seen.add(pageObjectId, deleted.user._id);
+      await User.collection.updateOne({ _id: suspended.user._id }, { $set: { status: User.STATUS_SUSPENDED } });
+      await User.collection.updateOne({ _id: deleted.user._id }, { $set: { status: User.STATUS_DELETED } });
+
+      for (const query of [{ page_id: pageId }, { page_id: pageId, limit: 3 }]) {
+        const res = await request(app).get('/api/pages/seen-users').set(ownerHeaders).query(query);
+        expect(res.status).toBe(200);
+        expect(res.body.seenUsersCount).toBe(3);
+        expect(res.body.seenUsers.map((u: { _id: string }) => u._id)).toEqual([otherUserId]);
+      }
+    });
+
     // AC-5 — `limit` selects the first N rows in Seen `_id` ascending order
     // (D-1's deterministic default sort), NOT insertion/like order; the
     // FULL count is unaffected by `limit`; and the final wire order of the
@@ -6297,6 +6325,68 @@ describe('Routes /api/pages (Hono getPage — past revision / stale detection)',
 // render-artifact failure used to make a perfectly live page vanish for
 // every viewer reconciling their cache. This split routes anything other
 // than the genuine not-found/not-granted branches to 500 instead.
+describe('Routes /api/pages (Hono getPage / listPages — suspended and deleted users)', () => {
+  const PATH_PREFIX = '/hono-page-gone-users-test/';
+  let accessToken: string;
+  let unsetStatus: { _id: Types.ObjectId };
+  let deleted: { _id: Types.ObjectId };
+  let suspended: { _id: Types.ObjectId };
+
+  beforeAll(async () => {
+    ({ accessToken } = await createTestUser({ name: 'GoneUsers Viewer', username: 'goneUsersViewer', email: 'gone-users-viewer@example.com' }));
+    const [a, b, c] = await Promise.all([
+      createTestUser({ name: 'Gone Unset', username: 'goneUsersUnset', email: 'gone-users-unset@example.com' }),
+      createTestUser({ name: 'Gone Deleted', username: 'goneUsersDeleted', email: 'gone-users-deleted@example.com' }),
+      createTestUser({ name: 'Gone Suspended', username: 'goneUsersSuspended', email: 'gone-users-suspended@example.com' }),
+    ]);
+    unsetStatus = a.user;
+    deleted = b.user;
+    suspended = c.user;
+    const User = crowi.model('User');
+    await User.collection.updateOne({ _id: unsetStatus._id }, { $unset: { status: '' } });
+    await User.collection.updateOne({ _id: deleted._id }, { $set: { status: User.STATUS_DELETED } });
+    await User.collection.updateOne({ _id: suspended._id }, { $set: { status: User.STATUS_SUSPENDED } });
+  });
+
+  afterEach(() => cleanupPathPrefix(PATH_PREFIX));
+
+  const seed = async (slug: string, creator: { _id: Types.ObjectId }, updater: { _id: Types.ObjectId }) => {
+    const created = await createPageViaApi(accessToken, `${PATH_PREFIX}${slug}`, '# gone');
+    await crowi.model('Page').updateOne({ _id: created._id }, { $set: { creator: creator._id, lastUpdateUser: updater._id } });
+    return created as { _id: string; path: string };
+  };
+
+  it('shows a status-less creator normally, a suspended updater normally and a deleted updater as the blank deleted user (detail and list)', async () => {
+    const page = await seed('mixed', unsetStatus, deleted);
+    const blank = { _id: String(deleted._id), name: '', username: '', email: '', image: null, deleted: true };
+
+    const detail = await request(app).get('/api/pages').query({ path: page.path }).set(authHeaders(accessToken));
+    expect(detail.status).toBe(200);
+    expect(detail.body.page.creator).toMatchObject({ _id: String(unsetStatus._id), name: 'Gone Unset', username: 'goneUsersUnset' });
+    expect(detail.body.page.creator).not.toHaveProperty('deleted');
+    expect(detail.body.page.lastUpdateUser).toMatchObject(blank);
+
+    const list = await request(app)
+      .get('/api/pages/list')
+      .query({ path: `${PATH_PREFIX}` })
+      .set(authHeaders(accessToken));
+    expect(list.status).toBe(200);
+    const row = list.body.pages.find((p: { _id: string }) => p._id === page._id);
+    expect(row.creator).toMatchObject({ name: 'Gone Unset' });
+    expect(row.lastUpdateUser).toMatchObject(blank);
+  });
+
+  it('shows a suspended last updater as a normal user', async () => {
+    const page = await seed('suspended', unsetStatus, suspended);
+
+    const detail = await request(app).get('/api/pages').query({ path: page.path }).set(authHeaders(accessToken));
+
+    expect(detail.status).toBe(200);
+    expect(detail.body.page.lastUpdateUser).toMatchObject({ _id: String(suspended._id), name: 'Gone Suspended', username: 'goneUsersSuspended' });
+    expect(detail.body.page.lastUpdateUser).not.toHaveProperty('deleted');
+  });
+});
+
 describe('Routes /api/pages (Hono getPage — unknown-error 500 split, feature-live-page-sync-reconcile)', () => {
   const PATH_PREFIX = '/hono-page-get-500-split-test/';
   let accessToken: string;

@@ -1516,7 +1516,7 @@ describe('Routes /api/pages/{pageId}/access (Hono)', () => {
   });
 
   describe('policy GET の userNames は自身と解除先に bind された user の名前 (inactive を含む) だけ', () => {
-    it('names the users bound on the Page and on its removal target, a suspended one included, and no one deleted or unbound', async () => {
+    it('names the users bound on the Page and on its removal target, a suspended one included, a deleted one blanked, and no one unbound', async () => {
       const alice = await makeActor('unames');
       const outer = await makeActor('unames');
       const suspended = await makeActor('unames');
@@ -1529,7 +1529,7 @@ describe('Routes /api/pages/{pageId}/access (Hono)', () => {
         binding('user', deleted._id, 'read'),
       ]);
       await suspend(suspended._id);
-      // A deleted user keeps only a tombstone identity: it is left out rather than named by it.
+      // A deleted user keeps only a tombstone identity: it is named by the blank, marked form rather than by it.
       await collectionOf('users').updateOne({ _id: deleted._id }, { $set: { status: crowi.model('User').STATUS_DELETED } });
 
       const res = await policy(alice, inner.pageId);
@@ -1538,9 +1538,9 @@ describe('Routes /api/pages/{pageId}/access (Hono)', () => {
         [hexOf(alice._id)]: await userNameOf(alice._id),
         [hexOf(outer._id)]: await userNameOf(outer._id),
         [hexOf(suspended._id)]: await userNameOf(suspended._id),
+        [hexOf(deleted._id)]: { name: '', username: '', deleted: true },
       });
       expect(res.body.userNames).not.toHaveProperty(hexOf(unbound._id));
-      expect(res.body.userNames).not.toHaveProperty(hexOf(deleted._id));
       expect(JSON.stringify(res.body.userNames)).not.toContain('@example.com');
     });
   });
