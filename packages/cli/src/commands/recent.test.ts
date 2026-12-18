@@ -232,6 +232,23 @@ describe('recent', () => {
     await expect(run('recent')).rejects.toBeDefined();
   });
 
+  it('shows a deleted updater as (deleted user) in human and table output, and leaves json as sent', async () => {
+    const gone = { _id: 'u-gone', username: '', name: '', deleted: true };
+    const pages = [page({ _id: 'p1', path: '/a', lastUpdateUser: gone }), page({ _id: 'p2', path: '/b' })];
+    handler = (url) => (url.pathname.endsWith('/app/info') ? jsonResponse(200, {}) : jsonResponse(200, listBody(pages)));
+    await run('recent');
+    expect(out().split('\n').filter(Boolean)).toEqual(['/a\t2026-01-02T03:04:05.000Z\t(deleted user)\tp1', '/b\t2026-01-02T03:04:05.000Z\talice\tp2']);
+    expect(out()).not.toContain('u-gone');
+
+    stdout.mockClear();
+    await run('recent', '--format', 'table');
+    expect(out()).toContain('(deleted user)');
+
+    stdout.mockClear();
+    await run('recent', '--json');
+    expect(JSON.parse(out()).pages?.[0]?.lastUpdateUser ?? JSON.parse(out())[0]?.lastUpdateUser).toEqual(gone);
+  });
+
   it('renders four columns from updater not creator', async () => {
     const pages = [
       page({ _id: 'p1', path: '/a', creator: { username: 'creator' } }),
