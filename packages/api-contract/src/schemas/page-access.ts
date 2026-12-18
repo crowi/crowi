@@ -1,4 +1,5 @@
 import { z } from '@hono/zod-openapi';
+import { DeletedUserMarkerSchema } from './user-public';
 import { DestructiveReasonSchema, PageAccessBindingSchema, PrincipalNamesSchema, UpdateRootPolicyRequestSchema } from './admin/access';
 import { PageOperationsSchema } from './page-caller-access';
 import { ADMIN_AUTHORIZATION_ERROR_CODES, AdminRoleErrorSchema, ConfirmationDigestSchema, PagePermissionLevelSchema } from './admin/roles';
@@ -278,7 +279,7 @@ export type PageLinkShareKey = z.infer<typeof PageLinkShareKeySchema>;
 /** Who joined the Page through its link: the count, and up to 100 of them in `userId` order. */
 export const PageLinkClaimantsSchema = z.object({
   claimantCount: z.number().int(),
-  claimants: z.array(z.object({ userId: z.string(), username: z.string(), name: z.string() })),
+  claimants: z.array(z.object({ userId: z.string(), username: z.string(), name: z.string(), deleted: DeletedUserMarkerSchema })),
   claimantsTruncated: z.boolean(),
 });
 export type PageLinkClaimants = z.infer<typeof PageLinkClaimantsSchema>;

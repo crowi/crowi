@@ -14,6 +14,12 @@ export const UserPublicStatus = {
   INVITED: 5,
 } as const;
 
+/** Marker on a user object that stands for a logically deleted account; its profile fields are blank. Absent for every other user. */
+export const DeletedUserMarkerSchema = z.literal(true).optional();
+
+/** Blank (deleted) users carry an empty email, so the format check applies only to non-empty values. */
+export const UserEmailSchema = z.union([z.string().email(), z.literal('')]);
+
 const UserPublicStatusSchema = z.nativeEnum(UserPublicStatus);
 
 // Public user schema - minimal user information for public display
@@ -26,11 +32,12 @@ export const UserPublicSchema = z.object({
   id: z.string().optional(), // for compatibility (virtual field)
   username: z.string(),
   name: z.string(),
-  email: z.string().email(),
+  email: UserEmailSchema,
   image: z.string().nullable().optional(),
   introduction: z.string().optional(),
   createdAt: z.string(),
   admin: z.boolean().optional(),
   status: UserPublicStatusSchema.optional(),
+  deleted: DeletedUserMarkerSchema,
 });
 export type UserPublic = z.infer<typeof UserPublicSchema>;
