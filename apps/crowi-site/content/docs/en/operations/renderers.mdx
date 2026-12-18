@@ -13,7 +13,7 @@ Enabling one works like any other plugin: add it to the runner project's depende
 | ------ | --------------- | ------------------- | -------- |
 | `@crowi/plugin-renderer-katex` | `$inline$` and `$$display$$` maths | None | None |
 | `@crowi/plugin-renderer-plantuml` | ` ```plantuml ` blocks, via a PlantUML server | A PlantUML server | Server URL, output format |
-| `@crowi/plugin-renderer-mermaid` | ` ```mermaid ` blocks, rendered in-process | None | None |
+| `@crowi/plugin-renderer-mermaid` | ` ```mermaid ` blocks, rendered on the server | None | None |
 | `@crowi/plugin-renderer-crowi-legacy` | Crowi v1 syntax quirks (off by default) | None | None |
 
 ## PlantUML
@@ -22,7 +22,7 @@ This plugin needs an external PlantUML server, and you provide it: Crowi's compo
 
 Set the **server URL** and the **output format (`svg` or `png`)** in the plugin's settings in the admin panel. The default URL points at a compose-internal hostname and will not resolve as-is. If you run `plantuml/plantuml-server` on your development machine, it is `http://localhost:8080`.
 
-Rendered diagrams are cached for an hour and failures for five minutes. When a diagram rendered successfully before, it keeps showing even while the PlantUML server is down.
+Rendered diagrams are cached for an hour and failures for five minutes (an hour when the server answers that it found no diagram). When a diagram rendered successfully before, it keeps showing while the PlantUML server is down, for up to 24 hours after its last successful render.
 
 ## Mermaid
 
