@@ -404,7 +404,13 @@ async function runReview(doc, attempt) {
   // completeness for an RFC) of the deciding round get one frontier read.
   const decisive = REVIEW_ONLY || attempt === MAX
   const frontier = ESCALATE && decisive
-  const tierFor = (l) => (frontier && l.key === claudeCriticalLens.key ? 'astra' : reviewTier)
+  // `args.reviewTier` forces a tier for EVERY lens of EVERY round, overriding
+  // both the escalation and the frontier read above. Use it when the caller
+  // already knows the doc needs a specific tier — e.g. a /crowi-spec-review
+  // re-run after a structural rewrite, where round 1 IS the decisive round and
+  // waiting for attempt === MAX would just burn terra rounds on a doc that has
+  // already been through one pass.
+  const tierFor = (l) => A.reviewTier || (frontier && l.key === claudeCriticalLens.key ? 'astra' : reviewTier)
   const jobs = lenses.map((l) => () =>
     codexStage({
       label: `review_${l.key}_${attempt}`,
