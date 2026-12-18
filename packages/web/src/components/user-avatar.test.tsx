@@ -1,3 +1,4 @@
+import { m } from '@paraglide/messages.js';
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { avatarImageMockModule } from '@/lib/test-utils/mocks';
@@ -51,5 +52,19 @@ describe('UserAvatar — legacy attachment URL canonicalization (feature-api-v2-
     // since the BoringAvatar fallback SVG also carries `role="img"`.
     expect(container.querySelector('img')).toBeNull();
     expect(screen.getByLabelText('Carol')).toBeTruthy();
+  });
+});
+
+describe('UserAvatar — deleted users', () => {
+  it('draws the same avatar for every deleted user, requests no image and exposes no name', () => {
+    const first = render(<UserAvatar user={{ username: '', name: '', image: `/api/attachments/${HEX}`, deleted: true }} />);
+    const artOf = (root: HTMLElement) => root.querySelector('svg')?.innerHTML.replace(/_r_[a-z0-9]+_/g, 'id');
+    const firstArt = artOf(first.container);
+    expect(first.container.querySelector('img')).toBeNull();
+    expect(screen.getByLabelText(m['users.deleted_user']())).toBeTruthy();
+    first.unmount();
+    const second = render(<UserAvatar user={{ username: 'other-old-name', name: 'Other Old', image: null, deleted: true }} />);
+    expect(artOf(second.container)).toBe(firstArt);
+    expect(screen.queryByLabelText('Other Old')).toBeNull();
   });
 });

@@ -1,4 +1,5 @@
 import type { PageWithRevision, Revision } from '@crowi/api-contract';
+import { displayUserName } from '@/lib/page-display-user';
 
 /**
  * feature-live-page-sync-reconcile — pure comparison / merge helpers for
@@ -102,5 +103,5 @@ export function mergePageLevelFields(current: PageWithRevision, fetched: PageWit
  * renders the same fallback order.
  */
 export function pageUserDisplayName(user: PageWithRevision['lastUpdateUser'] | null | undefined): string {
-  return user?.name || user?.username || '';
+  return user ? displayUserName(user) : '';
 }

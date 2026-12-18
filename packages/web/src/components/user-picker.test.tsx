@@ -186,4 +186,11 @@ describe('useKnownUsers', () => {
     expect(result.current.resolve(BEN._id)).toEqual({ state: 'found', user: BEN });
     expect(userText(result.current.resolve(BEN._id), BEN._id)).toBe('Ben (@ben)');
   });
+
+  it('names a deleted user with the shared label alone, distinct from an unknown id', () => {
+    const named = { [ANN._id]: { name: '', username: '', deleted: true as const } };
+    const { result } = renderHook(() => useKnownUsers(named));
+    expect(userText(result.current.resolve(ANN._id), ANN._id)).toBe(m['users.deleted_user']());
+    expect(userText(result.current.resolve(BEN._id), BEN._id)).toBe(m['user_picker.unknown_user']({ id: BEN._id }));
+  });
 });

@@ -2,6 +2,7 @@ import type { Notification } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import { formatDistanceToNow } from './date-utils';
 import { isRedactedNotificationTarget } from './notification-href';
+import { displayUserName } from './page-display-user';
 import { pageDisplayName } from './page-path';
 
 export const formatRelativeTime = formatDistanceToNow;
@@ -15,7 +16,7 @@ export const formatRelativeTime = formatDistanceToNow;
 export function buildNotificationMessage(notification: Notification): string {
   const { actionUsers, target, action } = notification;
   const firstUser = actionUsers[0];
-  const user = firstUser ? firstUser.name || firstUser.username : m['notifications.unknown_user']();
+  const user = firstUser ? displayUserName(firstUser) : m['notifications.unknown_user']();
   // Show the page's short name (trailing path segment, date-run aware) like
   // the page list does — the full path overflowed the bell popover and hid
   // the action verb. Fall back to the raw path for the root page ('/').

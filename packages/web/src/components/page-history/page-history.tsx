@@ -10,8 +10,9 @@ import { Fragment, useMemo, useState } from 'react';
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
-import { UserAvatar } from '@/components/user-avatar';
+import { PageDisplayUserBadge } from '@/components/page-display-user-badge';
 import { formatDateTime, formatHistoryDate } from '@/lib/date-utils';
+import { displayUserName } from '@/lib/page-display-user';
 import { usePageHistory } from '@/lib/use-page-history';
 
 import { PageEventRow } from './page-event-row';
@@ -114,7 +115,7 @@ export function PageHistory({ pageId, pagePath }: PageHistoryProps) {
 
       {!isLoading && !isError && entries.length > 0 && (
         <section aria-label={m['page_history.timeline_label']()}>
-          <div className="rounded-md border overflow-hidden">
+          <div className="rounded-md border overflow-x-auto">
             <table className="w-full text-sm">
               <thead className="bg-muted/50 text-muted-foreground">
                 <tr>
@@ -161,7 +162,7 @@ export function PageHistory({ pageId, pagePath }: PageHistoryProps) {
                   const savedBy = entry.savedBy ?? entry.actor ?? null;
                   const allContributors = entry.contributors ?? [];
                   const contributors = savedBy ? allContributors.filter((contributor) => contributor._id !== savedBy._id) : allContributors;
-                  const contributorNames = listFormatter.format(contributors.map((contributor) => contributor.name));
+                  const contributorNames = listFormatter.format(contributors.map((contributor) => displayUserName(contributor)));
                   return (
                     <Fragment key={entry.id}>
                       {boundary}
@@ -189,18 +190,19 @@ export function PageHistory({ pageId, pagePath }: PageHistoryProps) {
                           />
                         </td>
                         <td className="px-3 py-2">
-                          {savedBy ? (
-                            <div className="flex items-center gap-2">
-                              <UserAvatar user={savedBy} size="sm" />
-                              <span className="truncate">{savedBy.name}</span>
-                              {(entry.editVia === 'oauth' || entry.editVia === 'pat') && <ApiEditChip />}
-                              {contributors.length > 0 && (
-                                <span className="text-muted-foreground ml-1 text-xs">{m['collab.history_with_others']({ names: contributorNames })}</span>
-                              )}
-                            </div>
-                          ) : (
-                            <span className="text-muted-foreground">{m['page_history.unknown_author']()}</span>
-                          )}
+                          <div className="flex items-center gap-2">
+                            {savedBy ? (
+                              <>
+                                <PageDisplayUserBadge user={savedBy} size="sm" />
+                                {(entry.editVia === 'oauth' || entry.editVia === 'pat') && <ApiEditChip />}
+                              </>
+                            ) : (
+                              <span className="text-muted-foreground">{m['page_history.unknown_author']()}</span>
+                            )}
+                            {contributors.length > 0 && (
+                              <span className="text-muted-foreground ml-1 text-xs">{m['collab.history_with_others']({ names: contributorNames })}</span>
+                            )}
+                          </div>
                         </td>
                         <td className="px-3 py-2">
                           <span title={formatDateTime(entry.occurredAt)}>{formatHistoryDate(entry.occurredAt)}</span>

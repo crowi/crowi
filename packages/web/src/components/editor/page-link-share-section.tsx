@@ -5,6 +5,7 @@ import { useId } from 'react';
 import { PageLinkShareUrl } from '@/components/page-link-share-url';
 import { Button } from '@/components/ui/button';
 import { buildPageInviteUrl } from '@/lib/build-page-share-url';
+import { displayUserName, isDeletedDisplayUser } from '@/lib/page-display-user';
 import { usePageLinkClaimants, usePageLinkShareKey, useRegeneratePageLinkShare, useRevokePageLinkClaim } from '@/lib/use-page-link-share';
 
 /** What the manager of a link-shared Page hands out, and who has joined with it. */
@@ -49,14 +50,19 @@ export function PageLinkShareSection({ pageId }: { pageId: string }) {
                 {list.claimants.map((claimant) => (
                   <li key={claimant.userId} className="flex items-center justify-between gap-2 px-3 py-1.5">
                     <span className="min-w-0 truncate">
-                      {claimant.name} <span className="text-muted-foreground">@{claimant.username}</span>
+                      {displayUserName(claimant)}
+                      {!isDeletedDisplayUser(claimant) && <span className="text-muted-foreground"> @{claimant.username}</span>}
                     </span>
                     <Button
                       type="button"
                       variant="ghost"
                       size="sm"
                       disabled={revoke.isPending}
-                      aria-label={m['edit.page_access.link_share_revoke_user']({ username: claimant.username })}
+                      aria-label={
+                        isDeletedDisplayUser(claimant)
+                          ? m['edit.page_access.link_share_revoke_deleted_user']()
+                          : m['edit.page_access.link_share_revoke_user']({ username: claimant.username })
+                      }
                       onClick={() => revoke.mutate(claimant.userId)}
                     >
                       {m['edit.page_access.link_share_revoke']()}
