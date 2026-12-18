@@ -147,11 +147,7 @@ async function unfurlSharedLinks(args: UnfurlSharedLinksArgs): Promise<void> {
   const unfurls: SlackUnfurls = {};
   for (const [url, path] of urlToPath) {
     const page = await resolvePage(ctx, path);
-    if (page) {
-      unfurls[url] = buildUnfurlAttachment(url, page, baseUrl);
-      continue;
-    }
-    unfurls[url] = await buildFallbackAttachment(ctx, { url, path, channel, messageTs });
+    unfurls[url] = page ? buildUnfurlAttachment(url, page, baseUrl) : await buildFallbackAttachment(ctx, { url, path, channel, messageTs });
   }
 
   await postUnfurls({ channel, ts: messageTs, unfurls });
@@ -189,7 +185,7 @@ interface PageLeanDoc {
   revision?: { body?: string | null; contentType?: string | null } | null;
 }
 
-export type FolderPageCandidate = Pick<PageLeanDoc, '_id' | 'path'>;
+type FolderPageCandidate = Pick<PageLeanDoc, '_id' | 'path'>;
 
 interface FolderPageQuery {
   select(fields: string): FolderPageQuery;
