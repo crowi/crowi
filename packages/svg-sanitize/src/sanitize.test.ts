@@ -263,6 +263,75 @@ describe('sanitizeSvg — malicious vectors', () => {
   });
 });
 
+describe('sanitizeSvg — url() forms the pattern cannot parse fail closed', () => {
+  it.each([
+    `url('https://evil.example/a)b')`,
+    `url("https://evil.example/a'b")`,
+    `url(/* c */https://evil.example/x)`,
+    `image-set("https://evil.example/x.png" 1x)`,
+    `-webkit-image-set(url(https://evil.example/x.png) 1x)`,
+    `cross-fade(url(https://evil.example/x.png), red)`,
+    `url(/**/#grad)`,
+    `url(\u00a0#grad)`,
+  ])('drops a presentation attribute carrying %s', (value) => {
+    const out = expectOk(`<svg ${SVG_NS_ATTRS}><rect fill="${value.replace(/"/g, '&quot;')}" x="0" y="0" width="1" height="1"/></svg>`);
+    expect(out).not.toContain('evil.example');
+    expect(out).not.toContain('fill=');
+  });
+
+  it('does not keep a no-break space before # inside <style> url()', () => {
+    const out = expectOk(`<svg ${SVG_NS_ATTRS}><style>.a { fill: url(\u00a0#grad); }</style></svg>`);
+    expect(out).not.toMatch(/(^|[^-\w])url\(/);
+  });
+
+  it.each([
+    `.a { fill: url('https://evil.example/a)b'); }`,
+    `.a { fill: url("https://evil.example/a'b"); }`,
+    `.a { background: image-set("https://evil.example/x.png" 1x); }`,
+    `.a { background: -webkit-image-set("https://evil.example/x.png" 1x); }`,
+    `.a { background: image("https://evil.example/x.png"); }`,
+    `.a { background: cross-fade("https://evil.example/x.png", red); }`,
+    `.a { background: src("https://evil.example/x.png"); }`,
+  ])('leaves no loadable resource function in <style> text for %s', (css) => {
+    const out = expectOk(`<svg ${SVG_NS_ATTRS}><style>${css}</style></svg>`);
+    expect(out).not.toMatch(/(^|[^-\w])(url|image-set|-webkit-image-set|image|cross-fade|src)\(/i);
+  });
+
+  it('keeps local url(#id) references next to a neutralised one', () => {
+    const out = expectOk(`<svg ${SVG_NS_ATTRS}><style>.a { fill: url(#grad); stroke: url('https://evil.example/a)b'); }</style></svg>`);
+    expect(out).toContain('url(#grad)');
+    expect(out).not.toMatch(/[^-\w]url\('https/);
+  });
+});
+
+describe('sanitizeSvg — <style> text cannot be reassembled into a resource load', () => {
+  it.each([
+    ['an @import split around a removed one', `@im@import;port "https://evil.example/x.css";`],
+    ['an escaped backslash in front of an escaped url(', `.a{background:u\\\\72l(https://evil.example/p.png)}`],
+    ['an escaped backslash in front of an escaped @import', `@\\\\69mport "https://evil.example/x.css";`],
+  ])('leaves no live @import or url( for %s', (_name, css) => {
+    const out = expectOk(`<svg ${SVG_NS_ATTRS}><style>${css}</style></svg>`);
+    const style = out.match(/<style>([\s\S]*)<\/style>/)?.[1] ?? '';
+    const cssUnescapeOnce = (text: string) =>
+      text.replace(/\\([0-9a-fA-F]{1,6})\s?/g, (_m, hex: string) => String.fromCodePoint(Number.parseInt(hex, 16))).replace(/\\(.)/g, '$1');
+    const seenByBrowser = cssUnescapeOnce(style);
+    expect(seenByBrowser).not.toMatch(/@import/i);
+    expect(seenByBrowser).not.toMatch(/(^|[^-\w])url\(/i);
+  });
+});
+
+describe('sanitizeSvg — <style> hardening keeps benign CSS', () => {
+  it('leaves a font name that only starts with "@import" alone', () => {
+    const out = expectOk(`<svg ${SVG_NS_ATTRS}><style>.node { font-family: "@important", sans-serif; }</style></svg>`);
+    expect(out).toContain('"@important"');
+  });
+
+  it('keeps a string with a line continuation one valid string', () => {
+    const out = expectOk(`<svg ${SVG_NS_ATTRS}><style>.node::before { content: "first\\\nsecond"; }</style></svg>`);
+    expect(out).toContain('content: "firstsecond"');
+  });
+});
+
 describe('sanitizeSvg — preserves legitimate content', () => {
   it('preserves local fragment references (#id) via use/xlink:href', () => {
     const out = expectOk(`<svg ${SVG_NS_ATTRS}><defs><marker id="arrow"/></defs><use xlink:href="#arrow"/></svg>`);
