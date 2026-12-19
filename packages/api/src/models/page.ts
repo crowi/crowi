@@ -1103,15 +1103,21 @@ export default (crowi: Crowi) => {
     const currentRevision = pageData.revision as unknown as RevisionDocument | Types.ObjectId | undefined;
     pageData.latestRevision = currentRevision instanceof Types.ObjectId ? currentRevision : currentRevision?._id;
 
-    await pageData.populate([
-      { path: 'lastUpdateUser', model: 'User' },
-      { path: 'creator', model: 'User' },
-    ]);
+    const populateUsers = () =>
+      pageData.populate([
+        { path: 'lastUpdateUser', model: 'User' },
+        { path: 'creator', model: 'User' },
+      ]);
     if (revision) {
+      await populateUsers();
       pageData.revision = revision as unknown as Types.ObjectId;
       return pageData;
     }
-    await populateCanonicalRevisions(crowi, [pageData], { author: true });
+    // The Revision read runs against a separate carrier so only the user populate writes to `pageData` while both are
+    // in flight; the result is assigned back once both have settled.
+    const carrier = { _id: pageData._id, revision: pageData.revision as unknown };
+    await Promise.all([populateUsers(), populateCanonicalRevisions(crowi, [carrier], { author: true })]);
+    pageData.revision = carrier.revision as Types.ObjectId;
     return pageData;
   };
 

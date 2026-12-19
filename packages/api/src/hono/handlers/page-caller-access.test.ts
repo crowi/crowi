@@ -5,6 +5,8 @@ import * as evaluator from 'src/service/page-authorization-evaluator';
 import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
 import * as readAdapter from 'src/service/page-authorization-read';
 import * as callerAccess from 'src/service/page-caller-access';
+import { normalizeReadPageEvidence } from 'src/models/page-read-evidence';
+import * as pageResponse from 'src/util/page-response';
 import * as loggerModule from 'src/util/logger';
 import { binding, collectionOf, publishPolicy, resetNonRootPolicies } from 'src/test/authorization-fixtures';
 import * as cutover from 'src/test/cutover-fixtures';
@@ -372,6 +374,42 @@ describe('caller access on page reads (GET /pages, /pages/list, /pages/children,
         expect(res.status).toBe(200);
         expect(res.body.page.revision.body).toBe('body');
         expect(res.body.page.access).toBeNull();
+      });
+    });
+
+    it('starts the access projection and the relation counts together on a detail read, and returns both', async () => {
+      const page = await anchored(`${PREFIX}doc`);
+      await asModel(async () => {
+        let started = 0;
+        let bothStarted!: () => void;
+        const together = new Promise<void>((resolve) => {
+          bothStarted = resolve;
+        });
+        const gate = async () => {
+          started += 1;
+          if (started === 2) bothStarted();
+          await together;
+        };
+        const project = readAdapter.readCallerAccessForPages;
+        const relate = pageResponse.populatePageRelationData;
+        jest.spyOn(readAdapter, 'readCallerAccessForPages').mockImplementation(async (...args) => {
+          await gate();
+          return project(...args);
+        });
+        jest.spyOn(pageResponse, 'populatePageRelationData').mockImplementation(async (...args) => {
+          await gate();
+          return relate(...args);
+        });
+        const Page = crowi.model('Page');
+        const evidenceOf = async () => normalizeReadPageEvidence((await Page.findById(page.id)) as unknown as Record<string, unknown>);
+        const before = await evidenceOf();
+        const res = await getById(page.id, reader.accessToken);
+        expect(res.status).toBe(200);
+        expect(started).toBe(2);
+        expect(before).not.toBeNull();
+        expect(await evidenceOf()).toEqual(before);
+        expect(res.body.page.access).toEqual(expect.objectContaining({ effectiveLevel: 'read' }));
+        expect(res.body.page).toEqual(expect.objectContaining({ likerCount: 0, seenUsersCount: 0, isLiked: false }));
       });
     });
 

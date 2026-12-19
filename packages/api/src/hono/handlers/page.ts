@@ -736,10 +736,12 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           }
 
           // Decided on the document the read returned (its captured evidence), never on the enriched copy.
-          const accessById = await readCallerAccessForPages(crowi, [page], user._id, callerCredentialOf(c));
+          // The relation counts write only likerCount / seenUsersCount / isLiked, which the access projection never reads.
+          const [accessById, enrichedPage] = await Promise.all([
+            readCallerAccessForPages(crowi, [page], user._id, callerCredentialOf(c)),
+            enrichOne(crowi, page, user),
+          ]);
           const access = accessById.get(page._id.toHexString()) ?? null;
-
-          const enrichedPage = await enrichOne(crowi, page, user);
           const pageResponse = pageToResponse(enrichedPage, { withMeta: true, withRenderedAst: true, access });
 
           // On-the-fly fallback for legacy revisions — one pipeline run
