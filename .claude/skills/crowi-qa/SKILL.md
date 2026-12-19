@@ -1059,9 +1059,12 @@ unset した上で `MONGO_URI=mongodb://localhost/crowi_qa_prod_<run-id>` だけ
 ```bash
 env -u MONGOLAB_URI -u MONGODB_URI -u MONGOHQ_URL \
   MONGO_URI="mongodb://localhost/crowi_qa_prod_<run-id>" \
+  SECRET_TOKEN="$(openssl rand -base64 32)" \
   NODE_ENV=production PORT=<apiPort> \
   node node_modules/@crowi/api/dist/app.js
 ```
+
+The production start reads no `.env`, and the api refuses to boot without `SECRET_TOKEN`, so the run generates a throwaway one (the instance and its DB are discarded at the end of the run).
 
 呼び出し元の環境で unset が信頼できない (サブシェル分離ができない、値の
 上書きを確認できない等) 場合は、実際にどの DB に繋がるか保証できないため
