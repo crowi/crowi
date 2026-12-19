@@ -88,18 +88,18 @@ describe('GET /api/pages: database reads per page view', () => {
     return cutover.withCutoverSnapshot(crowi, { mode: 'model' }, fn);
   };
 
-  // Total logical reads of one GET before the authorization change: 36 cold, 34 warm (model); 8 (legacy, frozen); 23 (compare).
-  it('model authority: each resolution reads 15 rows cold and 13 once its bindings are verified', async () => {
+  // Total logical reads of one GET before the snapshot is reused: 36 cold, 34 warm (model); 8 (legacy, frozen); 23 (compare).
+  it('model authority: the one resolution reads 15 rows cold and 13 once its bindings are verified', async () => {
     await asModel(async () => {
       for (const query of queries()) {
         clearVerifiedBindingsForTests(crowi);
         const cold = await measurePageRead(query);
         const warm = await measurePageRead(query);
         expect(cold.access).toMatchObject({ authorityMode: 'model', effectiveLevel: 'read' });
-        expect({ query, reads: cold.resolutions.map((r) => r.reads) }).toEqual({ query, reads: [15, 13] });
-        expect({ query, reads: warm.resolutions.map((r) => r.reads) }).toEqual({ query, reads: [13, 13] });
-        expect(cold.total).toBeLessThanOrEqual(36);
-        expect(warm.total).toBeLessThanOrEqual(34);
+        expect({ query, reads: cold.resolutions.map((r) => r.reads) }).toEqual({ query, reads: [15] });
+        expect({ query, reads: warm.resolutions.map((r) => r.reads) }).toEqual({ query, reads: [13] });
+        expect(cold.total).toBeLessThanOrEqual(23);
+        expect(warm.total).toBeLessThanOrEqual(21);
       }
     });
   });

@@ -362,7 +362,18 @@ describe('caller access on page reads (GET /pages, /pages/list, /pages/children,
       });
     });
 
-    it('returns the body with a null access when the page-scoped snapshot is unstable', async () => {
+    it('projects the access from the snapshot that authorized the body, with no second resolution', async () => {
+      const page = await anchored(`${PREFIX}doc`);
+      await asModel(async () => {
+        const resolve = jest.spyOn(evaluator, 'resolveModelAccessContext');
+        const res = await getById(page.id, reader.accessToken);
+        expect(res.status).toBe(200);
+        expect(res.body.page.access).toMatchObject({ authorityMode: 'model', effectiveLevel: 'read' });
+        expect(resolve).toHaveBeenCalledTimes(1);
+      });
+    });
+
+    it('returns the body with a null access when no snapshot is handed over and the fresh one is unstable', async () => {
       const page = await anchored(`${PREFIX}doc`);
       await asModel(async () => {
         const original = evaluator.resolveModelAccessContext;
@@ -370,6 +381,10 @@ describe('caller access on page reads (GET /pages, /pages/list, /pages/children,
           if (new Error().stack?.includes('readCallerAccessForPages')) return Promise.resolve({ kind: 'unstable' } as never);
           return original(...args);
         });
+        const project = readAdapter.readCallerAccessForPages;
+        jest
+          .spyOn(readAdapter, 'readCallerAccessForPages')
+          .mockImplementation((crowi, pages, actorId, credential, report) => project(crowi, pages, actorId, credential, report));
         const res = await getById(page.id, reader.accessToken);
         expect(res.status).toBe(200);
         expect(res.body.page.revision.body).toBe('body');

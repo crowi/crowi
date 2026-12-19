@@ -728,9 +728,14 @@ export async function resolveModelAccessContext(crowi: Crowi, actorId: Types.Obj
 }
 
 /** Public read fields of a handle that the facade mirrors onto its own opaque context. */
-export function describeModelHandle(handle: ModelAccessHandle): { actorId: Types.ObjectId; actorGeneration: number; authorityVersion: number } {
+export function describeModelHandle(handle: ModelAccessHandle): {
+  actorId: Types.ObjectId;
+  actorGeneration: number;
+  authorityMode: RequestAuthority['mode'];
+  authorityVersion: number;
+} {
   const data = dataOf(handle);
-  return { actorId: data.actorId, actorGeneration: data.actorGeneration, authorityVersion: data.authorityVersion };
+  return { actorId: data.actorId, actorGeneration: data.actorGeneration, authorityMode: data.authorityMode, authorityVersion: data.authorityVersion };
 }
 
 /** The actor's effective level under one policy: an exact user binding replaces everything, else the maximum over their Roles, `everyone` and — for a claimed Page — `linkClaimant`. */

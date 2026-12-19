@@ -10,7 +10,7 @@ import type { PageContentCommandId } from 'src/service/page-access/page-write-re
 import type { ProtectedWriteBaseEvidence } from 'src/service/page-access/protected-page-write';
 import { findReachableRevision, populateCanonicalRevisions } from 'src/service/page-access/revision-reachability';
 import type { AuthorizePageReadOptions, Decision } from 'src/service/page-authorization';
-import type { PageViewer } from 'src/service/page-authorization-read';
+import type { AuthorizedPageReadCapture, PageViewer } from 'src/service/page-authorization-read';
 import type { CommittedContentPointerWrite, PageContentWriteContext, PageCreationAuthority, TerminalPageWrite } from 'src/service/page-authorization-write';
 import { type ArtifactPreWriteAccepted, PageContentTypeConflictError } from 'src/service/page-body-write';
 import { allocateContentSequence } from 'src/service/page-history/content-sequence';
@@ -344,7 +344,7 @@ export type ReadStartWithListOption = StartWithListSort & { excludeIds?: Types.O
 export type StartWithListOption = StartWithListSort & { includeDeletedPage?: boolean; excludeIds?: Types.ObjectId[] };
 
 /** The read option only the direct read of one Page (`GET /pages`) passes; see `AuthorizePageReadOptions.deniedRead`. */
-export type DirectPageReadOptions = Pick<AuthorizePageReadOptions, 'deniedRead'>;
+export type DirectPageReadOptions = Pick<AuthorizePageReadOptions, 'deniedRead'> & { onAuthorized?: AuthorizedPageReadCapture };
 
 /** Options of `findChildSegments`: `projectAccess` resolves the caller's access to the output nodes' own leaf and portal ids (lowercase hex key; null is unknown). Absent, every node's access is null. */
 export interface ChildSegmentOptions {
@@ -1328,7 +1328,8 @@ export default (crowi: Crowi) => {
     opts: { reentry?: boolean } & DirectPageReadOptions = {},
   ): Promise<Decision> {
     const { authorizePageRead } = await loadReadAdapter();
-    return authorizePageRead(crowi, page, userData._id, 'read', { lifecycle: 'any', ...opts });
+    const { onAuthorized, ...decisionOpts } = opts;
+    return authorizePageRead(crowi, page, userData._id, 'read', { lifecycle: 'any', ...decisionOpts }, onAuthorized);
   }
 
   /** The by-id / by-path statics' error mapping: forbidden stays the grant error, anything else not allowed is not found. */
@@ -1429,7 +1430,8 @@ export default (crowi: Crowi) => {
     // `page` id, never the reusable path) and be reachable in that snapshot. Anything else is not found.
     if (revisionId && Types.ObjectId.isValid(revisionId)) {
       const { authorizeRevisionPage } = await loadReadAdapter();
-      const authorized = await authorizeRevisionPage(crowi, pageData._id, userData._id, 'read', { lifecycle: 'any', ...readOptions });
+      const { onAuthorized, ...decisionOpts } = readOptions;
+      const authorized = await authorizeRevisionPage(crowi, pageData._id, userData._id, 'read', { lifecycle: 'any', ...decisionOpts }, onAuthorized);
       if (authorized.decision !== 'allow') {
         throwUnlessAllowed(authorized.decision);
         throw pageNotFoundError();
