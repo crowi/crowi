@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
 import { createPageViaApi, updatePageViaApi, uploadAttachmentViaApi } from '../src/api';
 import { expect, test } from '../src/fixtures';
 import { EditorPage } from '../src/pages/editor-page';
@@ -81,6 +83,122 @@ test('an embedded image renders via the canonical URL, and the attachment detail
     const downloadLink = userAPage.getByRole('link', { name: DOWNLOAD_PATTERN });
     await expect(downloadLink).toBeVisible();
     await expect(downloadLink).toHaveAttribute('href', `${url}/original`);
+  });
+});
+
+/**
+ * feature-attachment-http-cache — through the web origin's `/api` rewrite (the
+ * same path the browser uses), a raw attachment response must stay
+ * revalidatable and byte-addressable, and must not be re-encoded on the way.
+ */
+test('attachment delivery through the web origin supports 304, HEAD and Range, and is never re-encoded', async ({ userAPage }) => {
+  test.setTimeout(60_000);
+
+  const token = `e2ecache${Date.now()}`;
+  const pageId = await createPageViaApi(userAPage.context(), { path: `/e2e/attachments/${token}`, body: `# cache ${token}\n` });
+  const png = await uploadAttachmentViaApi(userAPage.context(), { pageId, fileName: 'cache.png', contentType: 'image/png', data: PNG_1X1 });
+  // Highly compressible and over 2 KiB, so any gzip layer would change the bytes.
+  const text = Buffer.from('compressible text line\n'.repeat(200));
+  const txt = await uploadAttachmentViaApi(userAPage.context(), { pageId, fileName: 'cache.txt', contentType: 'text/plain', data: text });
+  const api = userAPage.request;
+
+  await test.step('PNG: 200 with a validator, 304 on revalidation, HEAD and a 2 byte range', async () => {
+    const full = await api.get(png.url);
+    expect(full.status()).toBe(200);
+    const etag = full.headers().etag;
+    expect(etag).toBeTruthy();
+    expect(full.headers()['cache-control']).toBe('private, no-cache, no-transform');
+    expect((await full.body()).equals(PNG_1X1)).toBe(true);
+
+    const revalidated = await api.get(png.url, { headers: { 'If-None-Match': etag } });
+    expect(revalidated.status()).toBe(304);
+    expect((await revalidated.body()).length).toBe(0);
+
+    const head = await api.head(png.url);
+    expect(head.status()).toBe(200);
+    expect(head.headers()['content-length']).toBe(String(PNG_1X1.length));
+
+    const ranged = await api.get(png.url, { headers: { Range: 'bytes=0-1' } });
+    expect(ranged.status()).toBe(206);
+    expect(ranged.headers()['content-range']).toBe(`bytes 0-1/${PNG_1X1.length}`);
+    expect((await ranged.body()).equals(PNG_1X1.subarray(0, 2))).toBe(true);
+  });
+
+  await test.step('text/plain: gzip is requested but the bytes and ETag are the stored representation', async () => {
+    const first = await api.get(`${txt.url}/original`, { headers: { 'Accept-Encoding': 'gzip' } });
+    expect(first.status()).toBe(200);
+    expect(first.headers()['content-encoding']).toBeUndefined();
+    expect(first.headers()['content-length']).toBe(String(text.length));
+    expect((await first.body()).equals(text)).toBe(true);
+    const again = await api.get(`${txt.url}/original`, { headers: { 'Accept-Encoding': 'gzip' } });
+    expect(again.headers().etag).toBe(first.headers().etag);
+  });
+});
+
+/** A short mono 8-bit PCM WAV the browser can always decode. */
+const buildWav = (seconds: number): Buffer => {
+  const sampleRate = 8000;
+  const samples = Buffer.alloc(sampleRate * seconds, 128);
+  for (let i = 0; i < samples.length; i += 1) samples[i] = 128 + Math.round(40 * Math.sin((2 * Math.PI * 440 * i) / sampleRate));
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0);
+  header.writeUInt32LE(36 + samples.length, 4);
+  header.write('WAVEfmt ', 8);
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(1, 22);
+  header.writeUInt32LE(sampleRate, 24);
+  header.writeUInt32LE(sampleRate, 28);
+  header.writeUInt16LE(1, 32);
+  header.writeUInt16LE(8, 34);
+  header.write('data', 36);
+  header.writeUInt32LE(samples.length, 40);
+  return Buffer.concat([header, samples]);
+};
+
+test('the attachment detail view plays and seeks WebM video and plays WAV audio, keeping the original download', async ({ userAPage }) => {
+  test.setTimeout(90_000);
+
+  const token = `e2emedia${Date.now()}`;
+  const pageId = await createPageViaApi(userAPage.context(), { path: `/e2e/attachments/${token}`, body: `# media ${token}\n` });
+  const webm = readFileSync(path.join(__dirname, 'fixtures', 'attachment-seek.webm'));
+  const video = await uploadAttachmentViaApi(userAPage.context(), { pageId, fileName: 'seek.webm', contentType: 'video/webm', data: webm });
+  const audio = await uploadAttachmentViaApi(userAPage.context(), { pageId, fileName: 'tone.wav', contentType: 'audio/wav', data: buildWav(2) });
+
+  await userAPage.goto(`/_attachments?pageId=${encodeURIComponent(pageId)}`);
+
+  await test.step('video: loads metadata, seeks to the middle and plays from there', async () => {
+    await userAPage.getByRole('button', { name: 'seek.webm' }).click();
+    const player = userAPage.locator('video');
+    await expect(player).toHaveAttribute('src', `${video.url}/original`);
+    await expect(userAPage.getByRole('link', { name: DOWNLOAD_PATTERN })).toHaveAttribute('href', `${video.url}/original`);
+    await expect.poll(() => player.evaluate((el: HTMLVideoElement) => el.readyState), { timeout: 15_000 }).toBeGreaterThanOrEqual(1);
+    await player.evaluate(
+      (el: HTMLVideoElement) =>
+        new Promise<void>((resolve) => {
+          el.addEventListener('seeked', () => resolve(), { once: true });
+          el.currentTime = 5;
+        }),
+    );
+    expect(await player.evaluate((el: HTMLVideoElement) => el.currentTime)).toBeGreaterThan(4);
+    await player.evaluate((el: HTMLVideoElement) => {
+      el.muted = true;
+      return el.play();
+    });
+    await expect.poll(() => player.evaluate((el: HTMLVideoElement) => el.currentTime), { timeout: 15_000 }).toBeGreaterThan(5.1);
+    await userAPage.keyboard.press('Escape');
+    await expect(player).toHaveCount(0);
+  });
+
+  await test.step('audio: plays through the native audio element', async () => {
+    await userAPage.getByRole('button', { name: 'tone.wav' }).click();
+    const player = userAPage.locator('audio');
+    await expect(player).toHaveAttribute('src', `${audio.url}/original`);
+    await player.evaluate((el: HTMLAudioElement) => {
+      el.muted = true;
+      return el.play();
+    });
+    await expect.poll(() => player.evaluate((el: HTMLAudioElement) => el.currentTime), { timeout: 15_000 }).toBeGreaterThan(0);
   });
 });
 
