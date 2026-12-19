@@ -647,14 +647,20 @@ describe('protected Page write gateway', () => {
       const other = await makeRole(crowi);
       const before = await actorStateModel.readUserAuthorizationState(crowi, actor._id);
 
-      const saves = ids.map(async (pageId) => {
+      const save = async (pageId: Types.ObjectId) => {
         const begun = await begin(pageId);
         const validation = await revalidate(pageId, begun);
         if (validation.kind !== 'ok') return validation.kind;
         await commitProtectedPageUpdate(crowi, { validation, command: 'push-revision', commandSet: contentSet(), write: rawUpdate as never });
         return 'saved';
-      });
+      };
+
+      // With nothing moving underneath them, all forty concurrent saves land: no cap turns any of them away.
+      expect(await Promise.all(ids.map(save))).toEqual(ids.map(() => 'saved'));
+
+      const saves = ids.map(save);
       // While the saves are in flight the actor generation and the policy head both advance, without waiting for any of them.
+      // Whether a given save read its snapshot before or after a move depends on timing, so each one may land or conflict.
       const actorMove = actorStateModel.compareAndSetRoleIds(crowi, {
         kind: 'add-only',
         operationId: newId(),
@@ -669,7 +675,6 @@ describe('protected Page write gateway', () => {
       // No coordination cap rejected any save: every attempt ended as saved or as a versioned conflict, never as busy or capacity.
       expect(outcomes).toHaveLength(40);
       for (const outcome of outcomes) expect(['saved', 'conflict']).toContain(outcome);
-      expect(outcomes.filter((outcome) => outcome === 'saved').length).toBeGreaterThan(0);
       expect(actorResult.kind).toBe('accepted');
       expect((await policyModel.readCurrentPolicy(crowi, head._id))?.authorizationEpoch).toBe(head.authorizationEpoch + 1);
 
