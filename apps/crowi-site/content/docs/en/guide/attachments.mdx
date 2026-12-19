@@ -94,6 +94,7 @@ so the same rule applies to attachments that are already stored.
 | SVG (`image/svg+xml`) | Displayed inline (with the sandbox described below) |
 | PDF (`application/pdf`) | Displayed inline in the browser's PDF viewer |
 | `text/plain` / `text/markdown` / `text/csv` | Displayed inline as plain text |
+| MP4 / WebM video, MP3 / WAV audio | Played inline by the browser's built-in player (with the sandbox) |
 | Everything else | Replaced with `application/octet-stream` and downloaded (`Content-Disposition: attachment`) |
 
 A type that is not on the allow-list — an HTML file, for example — is
@@ -107,6 +108,31 @@ embedded in the body.
 
 The response headers involved, and what to watch for when running behind a
 reverse proxy, are covered in [Deployment topologies](../operations/deployment).
+
+In the attachment detail view, MP4 / WebM video and MP3 / WAV audio play in the
+browser's built-in player (play, pause and seek). If the browser cannot play the
+codec, the view says so and you can fetch the original with the "Download" button.
+Other formats such as QuickTime (MOV) or Ogg are not played in the detail view and
+are downloaded instead.
+
+### Revalidation and byte ranges
+
+Attachment delivery (`/api/attachments/<id>`, `/original` and profile pictures)
+checks the viewer's permission on every request and returns an `ETag` that
+identifies the current version of the file. When a browser fetches the same file
+again it revalidates with that `ETag` and, if nothing changed, receives a
+body-less `304` and reuses its local copy. Because permission is checked every
+time, a request made after view access was revoked is judged against the current
+permission. A copy that was already transferred to a browser or saved to disk
+cannot be taken back.
+
+PDFs, video and audio, and resumed browser downloads use `Range` requests (`206`)
+to fetch only the bytes they need from the middle of a file.
+
+This works with local storage and AWS S3. With GCS storage, and with external
+storage plugins that do not support it, the whole file is delivered each time as
+before. See [Storage](../operations/storage) and
+[Deployment topologies](../operations/deployment) for the operating conditions.
 
 ### Display-optimized images
 
