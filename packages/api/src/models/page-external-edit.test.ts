@@ -49,15 +49,15 @@ describe('Page.updatePage — external edit invalidates collab state', () => {
     // External (REST / API) edit.
     await updatePageForTest(page, '# changed\n\nNEW EXTERNAL BODY', user, {});
 
-    page = await Page.findOne({ path: '/ext-edit-a' });
+    page = await Page.findOne({ path: '/ext-edit-a' }).select('+yjsState');
     if (!page) throw new Error('page missing after update');
 
     const newRevisionId = page.revision?.toString();
     expect(newRevisionId).not.toBe(originalRevisionId);
 
     // The stale Y.Doc snapshot is dropped so the next onLoadDocument rebuilds.
-    expect(page.yjsState ?? null).toBeNull();
-    expect(page.yjsCheckpointAt ?? null).toBeNull();
+    expect(page.yjsState).toBeNull();
+    expect(page.yjsCheckpointAt).toBeNull();
 
     // currentRevision tracks the new revision so the rebuild
     // (`currentRevision ?? revision`) seeds from the new body, not the old one.

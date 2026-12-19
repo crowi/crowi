@@ -211,6 +211,18 @@ Inviting, resetting a password and resending an invite need [mail to be configur
 | Delete | Physically remove an **INVITED** user (users who have ever activated cannot be deleted) |
 | View / unlink a federated identity | A row shows that provider's brand mark when the account is linked to an external provider, and the row menu can unlink it. If the target is an active user with no password, unlinking also mails them a password-reset link and signs them out (the unlink is refused unless both mail and `CLIENT_URL` are configured). Otherwise refused are **unlinking your own identity** and **an instance with password sign-in disabled** |
 
+### How suspended and deleted users appear
+
+Outside the admin panel, screens and the API show a user's past contributions (a page's creator and last updater, page history, comments, attachments, notifications and so on) according to the user's state.
+
+- A **suspended (SUSPENDED)** user appears like any other user, with the same name, avatar and profile link.
+- A **deleted** user appears as a neutral "Deleted user" with a fixed avatar. The name, username, email address, image and profile link are not shown. The content and the record of who contributed it stay.
+- Page bodies, comment bodies and mention text stay as written; a deleted user's username that appears in a body is not rewritten.
+- The admin panel's user management, roles and access screens still show the stored name, username, email address and state.
+- When an admin reactivates a deleted user, the stored profile is shown normally again.
+
+A screen that is already open does not change when the state changes; it follows the next time the page is loaded. When you upgrade the API, stop every replica and start the API and the web app together on the same version.
+
 ### Username format
 
 A username chosen during invite acceptance may contain only ASCII letters,

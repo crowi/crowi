@@ -392,3 +392,20 @@ describe('PageEventRow follow entries', () => {
     for (const key of follow) expect(enMessages).toHaveProperty([key]);
   });
 });
+
+describe('PageEventRow — deleted and unknown actors', () => {
+  it('shows a deleted actor as the shared label, distinct from an unknown one', () => {
+    renderEvent(eventRow({ actor: { ...actor('Gone'), name: '', username: '', email: '', deleted: true } }));
+    expect(screen.getByText(jaMessages['users.deleted_user'])).toBeVisible();
+    expect(screen.queryByText('Gone')).toBeNull();
+    cleanup();
+    renderEvent(eventRow({ actor: null }));
+    expect(screen.getByText(jaMessages['page_history.unknown_user'])).toBeVisible();
+    expect(screen.queryByText(jaMessages['users.deleted_user'])).toBeNull();
+  });
+
+  it('links an ordinary actor to its profile', () => {
+    renderEvent(eventRow({ actor: actor('Alice') }));
+    expect(screen.getByRole('link', { name: 'Alice' }).getAttribute('href')).toBe('/user/alice');
+  });
+});

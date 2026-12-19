@@ -411,7 +411,7 @@ describe('page list lean rows', () => {
     });
 
     it('keeps the stored yjsState intact', async () => {
-      const stored = await crowi.model('Page').findById(pageA._id).lean();
+      const stored = await crowi.model('Page').findById(pageA._id).select('+yjsState').lean();
       expect(Buffer.from(stored?.yjsState.buffer ?? stored?.yjsState).toString()).toBe(`yjs-${RUN}`);
     });
   });

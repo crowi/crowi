@@ -126,4 +126,5 @@ const plugin: CrowiPlugin = {
 export default plugin;
 
 export { SlackConfigSchema };
+export { resolveFolderCount } from './events';
 export type { SlackConfig, SlackPluginConfig };

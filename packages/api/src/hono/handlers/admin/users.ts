@@ -26,7 +26,7 @@ import { issueAdminPasswordResetLink } from 'src/service/password-reset-link';
 import { drainUserActivation } from 'src/services/auth-registration';
 import { createPager, MAX_PAGE_LIST } from 'src/util/admin-pager';
 import { isDuplicateKeyError } from 'src/util/map-duplicate-key-error';
-import { isValidObjectId, toUserPublic } from 'src/util/ts-rest-helpers';
+import { isValidObjectId, toAdminUserPublic } from 'src/util/ts-rest-helpers';
 
 import type { CrowiHonoBindings } from '../../app';
 import { createJwtAdminRequired } from '../../middleware/admin';
@@ -209,7 +209,7 @@ export const registerAdminUsersRoutes = <E extends OpenAPIHono<CrowiHonoBindings
         return c.json(
           {
             users: result.docs.map((doc) => ({
-              ...toUserPublic(doc),
+              ...toAdminUserPublic(doc),
               linkedProviders: providersByUserId.get(doc._id.toString()) ?? [],
               home: homeByUserId.get(doc._id.toString()) ?? { state: 'none' as const, code: null },
             })),
@@ -245,7 +245,7 @@ export const registerAdminUsersRoutes = <E extends OpenAPIHono<CrowiHonoBindings
       try {
         const { email } = c.req.valid('query');
         const users: UserDocument[] = await User.findUsersByPartOfEmail(email, {});
-        return c.json({ users: users.map(toUserPublic) }, 200);
+        return c.json({ users: users.map(toAdminUserPublic) }, 200);
       } catch (err) {
         debug('searchUsersByEmail error: %s', (err as Error).message);
         return c.json(INTERNAL_ERROR_BODY, 500);
@@ -289,7 +289,7 @@ export const registerAdminUsersRoutes = <E extends OpenAPIHono<CrowiHonoBindings
         // ever writes `name`, so it never collides on the unique email index.
         user.name = body.name;
         const updated = (await user.save()) as UserDocument;
-        return c.json({ user: toUserPublic(updated) }, 200);
+        return c.json({ user: toAdminUserPublic(updated) }, 200);
       } catch (err) {
         debug('editUser error: %s', (err as Error).message);
         return c.json(INTERNAL_ERROR_BODY, 500);
@@ -302,7 +302,7 @@ export const registerAdminUsersRoutes = <E extends OpenAPIHono<CrowiHonoBindings
         const user = (await User.findById(id)) as UserDocument | null;
         if (!user) return c.json(userNotFoundBody, 404);
         const updated = await promisifyMethod<UserDocument>((cb) => user.makeAdmin(cb));
-        return c.json({ user: toUserPublic(updated) }, 200);
+        return c.json({ user: toAdminUserPublic(updated) }, 200);
       } catch (err) {
         debug('makeAdmin error: %s', (err as Error).message);
         return c.json(INTERNAL_ERROR_BODY, 500);
@@ -315,7 +315,7 @@ export const registerAdminUsersRoutes = <E extends OpenAPIHono<CrowiHonoBindings
         const user = (await User.findById(id)) as UserDocument | null;
         if (!user) return c.json(userNotFoundBody, 404);
         const updated = await promisifyMethod<UserDocument>((cb) => user.removeFromAdmin(cb));
-        return c.json({ user: toUserPublic(updated) }, 200);
+        return c.json({ user: toAdminUserPublic(updated) }, 200);
       } catch (err) {
         debug('removeFromAdmin error: %s', (err as Error).message);
         return c.json(INTERNAL_ERROR_BODY, 500);
@@ -328,7 +328,7 @@ export const registerAdminUsersRoutes = <E extends OpenAPIHono<CrowiHonoBindings
         const user = (await User.findById(id)) as UserDocument | null;
         if (!user) return c.json(userNotFoundBody, 404);
         const updated = await promisifyMethod<UserDocument>((cb) => user.statusActivate(cb));
-        return c.json({ user: toUserPublic(updated) }, 200);
+        return c.json({ user: toAdminUserPublic(updated) }, 200);
       } catch (err) {
         debug('activateUser error: %s', (err as Error).message);
         return c.json(INTERNAL_ERROR_BODY, 500);
@@ -341,7 +341,7 @@ export const registerAdminUsersRoutes = <E extends OpenAPIHono<CrowiHonoBindings
         const user = (await User.findById(id)) as UserDocument | null;
         if (!user) return c.json(userNotFoundBody, 404);
         const updated = await promisifyMethod<UserDocument>((cb) => user.statusSuspend(cb));
-        return c.json({ user: toUserPublic(updated) }, 200);
+        return c.json({ user: toAdminUserPublic(updated) }, 200);
       } catch (err) {
         debug('suspendUser error: %s', (err as Error).message);
         return c.json(INTERNAL_ERROR_BODY, 500);
@@ -365,7 +365,7 @@ export const registerAdminUsersRoutes = <E extends OpenAPIHono<CrowiHonoBindings
         const outcome = await sendAdminResetLink(exists._id);
         if (outcome.kind === 'inactive') return c.json(notActiveResetConflictBody, 409);
         if (outcome.kind === 'mail-failed') return c.json(mailDeliveryFailedBody, 502);
-        return c.json({ user: toUserPublic(outcome.user) }, 200);
+        return c.json({ user: toAdminUserPublic(outcome.user) }, 200);
       } catch (err) {
         debug('resetPassword error: %s', (err as Error).message);
         return c.json(INTERNAL_ERROR_BODY, 500);
@@ -387,7 +387,7 @@ export const registerAdminUsersRoutes = <E extends OpenAPIHono<CrowiHonoBindings
         // as a 500 (the resend's whole purpose is delivery, so unlike the
         // batch invite a failure must not be swallowed here).
         await User.sendInvitationMail(user);
-        return c.json({ user: toUserPublic(user) }, 200);
+        return c.json({ user: toAdminUserPublic(user) }, 200);
       } catch (err) {
         debug('resendInvite error: %s', (err as Error).message);
         return c.json(INTERNAL_ERROR_BODY, 500);
@@ -423,7 +423,7 @@ export const registerAdminUsersRoutes = <E extends OpenAPIHono<CrowiHonoBindings
         }
 
         const updated = (await user.updateEmail(body.email)) as UserDocument;
-        return c.json({ user: toUserPublic(updated) }, 200);
+        return c.json({ user: toAdminUserPublic(updated) }, 200);
       } catch (err) {
         // The findUserByEmail pre-check can be raced; the unique index is the
         // final defence. Surface its E11000 as the same 409 conflict.
@@ -479,7 +479,7 @@ export const registerAdminUsersRoutes = <E extends OpenAPIHono<CrowiHonoBindings
         const passwordSetup = outcome === null || outcome.kind === 'inactive' ? null : outcome.kind;
         const current = outcome?.kind === 'mailed' ? outcome.user : user;
 
-        return c.json({ user: toUserPublic(current), passwordSetup }, 200);
+        return c.json({ user: toAdminUserPublic(current), passwordSetup }, 200);
       } catch (err) {
         debug('unlinkUserIdentity error: %s', (err as Error).message);
         return c.json(INTERNAL_ERROR_BODY, 500);

@@ -376,6 +376,15 @@ describe('CreatePageEditor (_edit?path=)', () => {
     expect(screen.getByRole('alert').textContent).toContain('alice');
   });
 
+  it('409 deleted owner: shows the deleted-user message with no profile link', async () => {
+    mutateRejectsWith(new DraftPathConflictError('taken', { id: 'gone', username: '', displayName: '', deleted: true }));
+    renderWithClient(<EditPageClient />);
+
+    await waitFor(() => expect(screen.getByRole('alert')).toBeDefined());
+    expect(screen.getByRole('alert').textContent).toContain(m['creating_pages.conflict_deleted_user']());
+    expect(screen.getByRole('alert').querySelector('a')).toBeNull();
+  });
+
   it('400: shows the server error message inline', async () => {
     mutateRejectsWith(new Error('A published page already exists at this path'));
     renderWithClient(<EditPageClient />);

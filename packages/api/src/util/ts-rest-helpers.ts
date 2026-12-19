@@ -1,5 +1,5 @@
 import type { PageUser, UserPublic } from '@crowi/api-contract';
-import { UserPublicStatus } from '@crowi/api-contract';
+import { UserEmailSchema, UserPublicStatus } from '@crowi/api-contract';
 import type { RenderActor } from '@crowi/plugin-api';
 import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
@@ -7,20 +7,33 @@ import type { PageDocument } from 'src/models/page';
 import { isDraftStatusHiddenFrom, pageCreatorId } from 'src/models/page-visibility';
 import type { UserDocument } from 'src/models/user';
 import { isValidObjectId } from './object-id';
-import { toISOStringOrNull, toPageUserResponse } from './response-fields';
+import { toISOStringOrNull } from './response-fields';
 
 /**
- * Shape of a populated User as it appears on Mongoose documents that have
- * `creator` / `lastUpdateUser` / `revision.author` populated.
+ * A User row as it appears after populate or a lean/select read. `status` is a required key (it may be
+ * `undefined`) so every fetch path has to decide whether to read it; a missing status means ACTIVE, the schema default.
  */
-export interface PopulatedUser {
-  _id: Types.ObjectId;
-  username: string;
-  name: string;
-  email: string;
+export interface PopulatedUserRef {
+  _id: Types.ObjectId | string;
+  username?: string;
+  name?: string;
+  email?: string;
   image?: string | null;
+  introduction?: string;
   createdAt?: Date;
+  admin?: boolean;
+  status: number | undefined;
 }
+
+/** Shape of a populated User as it appears on Mongoose documents that have `creator` / `lastUpdateUser` / `revision.author` populated. */
+export type PopulatedUser = PopulatedUserRef & { username: string; name: string; email: string };
+
+export type PopulatedUserPublic = PopulatedUserRef;
+
+export const isDeletedUserStatus = (status: number | undefined): boolean => status === UserPublicStatus.DELETED;
+
+/** Blank profile of a logically deleted user. Blank values cannot be mistaken for stored ones. */
+export const DELETED_USER_PROFILE = { name: '', username: '', email: '', image: null, introduction: '', deleted: true as const };
 
 export { toISOStringOrNull };
 
@@ -31,24 +44,26 @@ export const toStringId = (id: Types.ObjectId | string): string => {
 /** Build the `RenderActor` every authenticated call site passes to the renderer (feature-plugin-renderer-mermaid spec §6). */
 export const actorFromUser = (user: { _id: Types.ObjectId | string }): RenderActor => ({ kind: 'user', userId: toStringId(user._id) });
 
-export const toPageUser = (user: PopulatedUser): PageUser => toPageUserResponse({ ...user, id: user._id.toString() });
+/** A stored email that is not email-shaped (a legacy suspend wrote `-`) would fail the response schema, so it is blanked on the wire. */
+const publicEmail = (email: string | undefined): string => (email !== undefined && UserEmailSchema.safeParse(email).success ? email : '');
 
-/**
- * Looser shape than UserDocument: covers populated subdocuments where _id may
- * already be a string and most fields can be missing. Falls back gracefully so
- * the response payload always satisfies UserPublicSchema.
- */
-export interface PopulatedUserPublic {
-  _id: Types.ObjectId | string;
-  username?: string;
-  name?: string;
-  email?: string;
-  image?: string | null;
-  introduction?: string;
-  createdAt?: Date;
-  admin?: boolean;
-  status?: number;
-}
+export const toPageUser = (user: PopulatedUserRef): PageUser => {
+  const createdAt = toISOStringOrNull(user.createdAt) || new Date().toISOString();
+  const id = toStringId(user._id);
+  if (isDeletedUserStatus(user.status)) {
+    const { name, username, email, image, deleted } = DELETED_USER_PROFILE;
+    return { _id: id, id, name, username, email, image, createdAt, deleted };
+  }
+  return {
+    _id: id,
+    id,
+    username: user.username ?? '',
+    name: user.name ?? '',
+    email: publicEmail(user.email),
+    image: user.image || null,
+    createdAt,
+  };
+};
 
 type UserPublicStatusValue = (typeof UserPublicStatus)[keyof typeof UserPublicStatus];
 const KNOWN_USER_STATUSES = new Set<number>(Object.values(UserPublicStatus));
@@ -63,18 +78,38 @@ const toUserStatus = (status: number | undefined): UserPublicStatusValue | undef
   return status !== undefined && KNOWN_USER_STATUSES.has(status) ? (status as UserPublicStatusValue) : undefined;
 };
 
-export const toUserPublic = (user: UserDocument | PopulatedUserPublic): UserPublic => ({
+const toUserPublicWith = (user: UserDocument | PopulatedUserRef, email: (stored: string | undefined) => string): UserPublic => ({
   _id: toStringId(user._id),
   id: toStringId(user._id),
   username: user.username ?? '',
   name: user.name ?? '',
-  email: user.email ?? '',
+  email: email(user.email),
   image: user.image ?? null,
   introduction: user.introduction ?? '',
   createdAt: toISOStringOrNull(user.createdAt) ?? new Date().toISOString(),
   admin: user.admin ?? false,
   status: toUserStatus(user.status),
 });
+
+export const toUserPublic = (user: UserDocument | PopulatedUserRef): UserPublic => {
+  const base = toUserPublicWith(user, publicEmail);
+  return isDeletedUserStatus(user.status) ? { ...base, ...DELETED_USER_PROFILE } : base;
+};
+
+/** Admin screens show the stored identity of every account, deleted ones included, so nothing is blanked. */
+export const toAdminUserPublic = (user: UserDocument | PopulatedUserRef): UserPublic => toUserPublicWith(user, (stored) => stored ?? '');
+
+/** A deleted user, or a populated one with the profile a response needs, as a PageUser; `null` when the reference is not a populated User row. */
+export const resolvePageUser = (value: unknown): PageUser | null => {
+  if (!isPopulatedUserRef(value)) return null;
+  return isDeletedUserStatus(value.status) || isPopulatedUser(value) ? toPageUser(value) : null;
+};
+
+/** `resolvePageUser`'s counterpart for responses that carry a UserPublic. */
+export const resolveUserPublic = (value: unknown): UserPublic | null => {
+  if (!isPopulatedUserRef(value)) return null;
+  return isDeletedUserStatus(value.status) || isPopulatedUser(value) ? toUserPublic(value) : null;
+};
 
 export { isValidObjectId };
 
@@ -85,6 +120,13 @@ export { isValidObjectId };
  */
 export const isPopulatedUser = (value: unknown): value is PopulatedUser => {
   return !!value && typeof value === 'object' && '_id' in value && 'username' in value && 'email' in value;
+};
+
+/** "A User row was populated here" — deliberately ignores username/email so a deleted row that lost them still counts. */
+export const isPopulatedUserRef = (value: unknown): value is PopulatedUserRef => {
+  return (
+    !!value && typeof value === 'object' && '_id' in value && !(value instanceof Types.ObjectId) && (value as { _bsontype?: string })._bsontype !== 'ObjectId'
+  );
 };
 
 /**

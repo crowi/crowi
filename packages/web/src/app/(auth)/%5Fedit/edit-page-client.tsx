@@ -1522,7 +1522,7 @@ function CreatePageEditor({ path }: CreatePageEditorProps) {
             setError({ kind: 'message', text: m['edit.draft_own_conflict_unresolved']() });
             return;
           }
-          setError({ kind: 'conflict', displayName: err.owner.displayName, username: err.owner.username });
+          setError({ kind: 'conflict', displayName: err.owner.displayName, username: err.owner.username, deleted: err.owner.deleted });
           return;
         }
         if (err instanceof DraftCreationPendingError) {
@@ -1566,7 +1566,7 @@ function CreatePageEditor({ path }: CreatePageEditorProps) {
           </CardHeader>
           <CardContent className="space-y-3">
             {error.kind === 'conflict' ? (
-              <DraftConflictAlert displayName={error.displayName} username={error.username} />
+              <DraftConflictAlert displayName={error.displayName} username={error.username} deleted={error.deleted} />
             ) : error.kind === 'pending' ? (
               <ErrorAlert message={m['edit.creation_pending']()} />
             ) : (
@@ -1622,7 +1622,7 @@ function CreatePageEditor({ path }: CreatePageEditorProps) {
 
 /** Mutually exclusive failure states surfaced by the create flow. */
 type CreateDraftError =
-  | { kind: 'conflict'; displayName: string; username: string }
+  | { kind: 'conflict'; displayName: string; username: string; deleted?: true }
   | { kind: 'message'; text: string }
   | { kind: 'pending'; pageId: string }
   | { kind: 'refused'; pageId: string | null; text: string };

@@ -1,4 +1,5 @@
 import { z } from '@hono/zod-openapi';
+import { DeletedUserMarkerSchema } from './user-public';
 
 import { PageContentTypeSchema } from './page';
 
@@ -43,6 +44,7 @@ export const DraftConflictOwnerSchema = z.object({
   id: z.string(),
   username: z.string(),
   displayName: z.string(),
+  deleted: DeletedUserMarkerSchema,
 });
 export type DraftConflictOwner = z.infer<typeof DraftConflictOwnerSchema>;
 

@@ -2,11 +2,15 @@ import { Types } from 'mongoose';
 
 import type { RevisionDocument, RevisionModel } from 'src/models/revision';
 import { revisionReachabilityClauseFor } from 'src/service/page-access/revision-reachability';
-import { isPopulatedUser } from 'src/util/ts-rest-helpers';
+import { DELETED_USER_PROFILE, isDeletedUserStatus, isPopulatedUser, isPopulatedUserRef } from 'src/util/ts-rest-helpers';
 
 import type { RevisionListPage, RevisionListRow, RevisionListUser, RevisionListWindow, RevisionReadScope, RevisionRepository } from '../revision-repository';
 
 const toRevisionListUser = (value: unknown): RevisionListUser | undefined => {
+  if (isPopulatedUserRef(value) && isDeletedUserStatus(value.status)) {
+    const { name, username, email, image, deleted } = DELETED_USER_PROFILE;
+    return { id: value._id.toString(), username, name, email, image, createdAt: value.createdAt, deleted };
+  }
   if (!isPopulatedUser(value)) return undefined;
   return {
     id: value._id.toString(),

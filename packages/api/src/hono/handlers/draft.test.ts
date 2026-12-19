@@ -154,6 +154,20 @@ describe('Routes /api/pages/drafts (Hono draft)', () => {
       expect(bobRes.body.message).toContain('@draftAlice');
     });
 
+    it('names a deleted draft owner as the blank deleted user, with no stored profile in the owner or message', async () => {
+      const path = `${PATH_PREFIX}deleted-owner`;
+      const carol = await createTestUser({ name: 'Draft Carol', username: 'draftCarol', email: 'draft-carol@example.com' });
+      const carolRes = await request(app).post('/api/pages/drafts').set(authHeaders(carol.accessToken)).send({ path });
+      expect(carolRes.status).toBe(201);
+      await crowi.model('User').collection.updateOne({ _id: carol.user._id }, { $set: { status: crowi.model('User').STATUS_DELETED } });
+
+      const res = await request(app).post('/api/pages/drafts').set(authHeaders(bobToken)).send({ path });
+
+      expect(res.status).toBe(409);
+      expect(res.body.owner).toEqual({ id: String(carol.user._id), username: '', displayName: '', deleted: true });
+      expect(res.body.message).toBe('This page is being created by a deleted user.');
+    });
+
     it('returns the existing opaque occupied response instead of five hundred when a creator-less draft owns the requested path', async () => {
       const path = `${PATH_PREFIX}creatorless`;
       await crowi.model('Page').collection.insertOne({ path, status: 'draft', grant: 1, grantedUsers: [] });

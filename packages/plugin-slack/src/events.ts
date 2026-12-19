@@ -1,9 +1,17 @@
 import type { Context } from 'hono';
 import type { PluginContext } from '@crowi/plugin-api';
 import { verifySlackSignature } from './signature';
-import { type ResolvedPage, type SlackUnfurls, buildUnavailableAttachment, buildUnfurlAttachment } from './unfurl';
+import {
+  FOLDER_PAGE_COUNT_LIMIT,
+  type ResolvedPage,
+  type SlackUnfurlAttachment,
+  type SlackUnfurls,
+  buildFolderAttachment,
+  buildUnavailableAttachment,
+  buildUnfurlAttachment,
+} from './unfurl';
 import { postUnfurls } from './slack-client';
-import { extractPagePaths, isPageIdPath, pageIdFromPath } from './link-parse';
+import { extractPagePaths, isPageIdPath, isWebPageIdPath, pageIdFromPath } from './link-parse';
 
 /**
  * Plugin config shape the dispatcher reads at request time. `config()`
@@ -115,9 +123,11 @@ interface UnfurlSharedLinksArgs {
 }
 
 /**
- * Give every shared Crowi page link one of the two cards (rich, or the shared
- * unavailable one) and post them in a single `chat.unfurl` call. Runs
- * asynchronously after the handler has already ACKed.
+ * Give every shared Crowi link one card and post them in a single
+ * `chat.unfurl` call: the page card when the exact path is a page everyone may
+ * read, else the folder card when pages readable by everyone sit below the
+ * path, else the shared unavailable one. Runs asynchronously after the handler
+ * has already ACKed.
  */
 async function unfurlSharedLinks(args: UnfurlSharedLinksArgs): Promise<void> {
   const { ctx, baseUrl, channel, messageTs, links } = args;
@@ -137,10 +147,30 @@ async function unfurlSharedLinks(args: UnfurlSharedLinksArgs): Promise<void> {
   const unfurls: SlackUnfurls = {};
   for (const [url, path] of urlToPath) {
     const page = await resolvePage(ctx, path);
-    unfurls[url] = page ? buildUnfurlAttachment(url, page, baseUrl) : buildUnavailableAttachment(url);
+    unfurls[url] = page ? buildUnfurlAttachment(url, page, baseUrl) : await buildFallbackAttachment(ctx, { url, path, channel, messageTs });
   }
 
   await postUnfurls({ channel, ts: messageTs, unfurls });
+}
+
+async function buildFallbackAttachment(
+  ctx: PluginContext,
+  args: { url: string; path: string; channel: string; messageTs: string },
+): Promise<SlackUnfurlAttachment> {
+  const { url, path, channel, messageTs } = args;
+  // An ID-shaped path is a permalink for the web app, never a folder.
+  if (isPageIdPath(path) || isWebPageIdPath(path)) {
+    return buildUnavailableAttachment(url);
+  }
+  const folderPath = path.endsWith('/') ? path : `${path}/`;
+  try {
+    const count = await resolveFolderCount(ctx, folderPath);
+    return count > 0 ? buildFolderAttachment(url, folderPath, count) : buildUnavailableAttachment(url);
+  } catch {
+    // No candidate, path or error text: the log must not reveal what the scan saw.
+    ctx.log.warn('Slack folder unfurl lookup failed', { channel, messageTs });
+    return buildUnavailableAttachment(url);
+  }
 }
 
 /**
@@ -155,7 +185,18 @@ interface PageLeanDoc {
   revision?: { body?: string | null; contentType?: string | null } | null;
 }
 
+type FolderPageCandidate = Pick<PageLeanDoc, '_id' | 'path'>;
+
+interface FolderPageQuery {
+  select(fields: string): FolderPageQuery;
+  sort(order: { path: 1 }): FolderPageQuery;
+  limit(size: number): FolderPageQuery;
+  read(preference: 'primary'): FolderPageQuery;
+  lean(): Promise<FolderPageCandidate[]>;
+}
+
 interface PageModelLike {
+  find(filter: Record<string, unknown>): FolderPageQuery;
   findOne(filter: Record<string, unknown>): {
     populate(path: string): { lean(): Promise<PageLeanDoc | null> };
   };
@@ -187,4 +228,62 @@ export async function resolvePage(ctx: PluginContext, path: string): Promise<Res
     contentType: doc.revision?.contentType === 'artifact' ? 'artifact' : 'markdown',
     updatedAtMs: updatedAt ? updatedAt.getTime() : null,
   };
+}
+
+export const FOLDER_SCAN_BATCH_SIZE = 50;
+
+const REGEX_META = /[.*+?^${}()|[\]\\]/g;
+
+/**
+ * Count the pages below `folderPath` (which ends in `/`) that everyone may
+ * read, stopping once the count passes `FOLDER_PAGE_COUNT_LIMIT` (the return
+ * value is then `FOLDER_PAGE_COUNT_LIMIT + 1`).
+ *
+ * Walks the unique `path` index in ascending keyset batches read from the
+ * primary, so memory stays at one batch and the candidate set matches what the
+ * access check (also on the primary) sees. A page renamed between batches can
+ * be fetched twice; counting by ID keeps it once. A restricted page is skipped
+ * without ending the walk, so the result never depends on how many pages are
+ * hidden.
+ */
+export async function resolveFolderCount(ctx: PluginContext, folderPath: string): Promise<number> {
+  const Page = ctx.model('Page') as PageModelLike;
+  const prefix = `^${folderPath.replace(REGEX_META, '\\$&')}`;
+  const stop = FOLDER_PAGE_COUNT_LIMIT + 1;
+  const countedIds = new Set<string>();
+  let afterPath = folderPath;
+
+  for (;;) {
+    const rows = await Page.find({
+      path: { $regex: prefix, $gt: afterPath },
+      redirectTo: null,
+      status: { $in: [null, 'published'] },
+      accessPolicyTransition: null,
+      historyTransition: null,
+    })
+      .select('_id path')
+      .sort({ path: 1 })
+      .limit(FOLDER_SCAN_BATCH_SIZE)
+      .read('primary')
+      .lean();
+
+    for (const row of rows) {
+      const rest = row.path.slice(folderPath.length);
+      const id = row._id.toString();
+      if (rest.startsWith('/') || rest.includes('//') || countedIds.has(id)) {
+        continue;
+      }
+      if (await ctx.pageAccess.isReadableByEveryone(id)) {
+        countedIds.add(id);
+        if (countedIds.size >= stop) {
+          return stop;
+        }
+      }
+    }
+
+    if (rows.length < FOLDER_SCAN_BATCH_SIZE) {
+      return countedIds.size;
+    }
+    afterPath = rows[rows.length - 1].path;
+  }
 }

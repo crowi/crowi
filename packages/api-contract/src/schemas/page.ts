@@ -4,7 +4,7 @@ import { RevisionTypeSchema } from './collab';
 import { ApiErrorSchema } from './common';
 import { PageCallerAccessSchema } from './page-caller-access';
 import { RenderedAstArtifactKeySchema, RenderedAstValueSchema } from './rendered-ast';
-import { UserPublicSchema } from './user-public';
+import { DeletedUserMarkerSchema, UserEmailSchema, UserPublicSchema } from './user-public';
 
 // Page grant enum - matches Page model constants
 export const PageGrantSchema = z.enum(['1', '2', '3', '4']).transform((val) => Number(val));
@@ -50,9 +50,10 @@ export const PageUserSchema = z.object({
   id: z.string().optional(), // for compatibility
   username: z.string(),
   name: z.string(),
-  email: z.string().email(),
+  email: UserEmailSchema,
   image: z.string().nullable().optional(),
   createdAt: z.string(),
+  deleted: DeletedUserMarkerSchema,
 });
 export type PageUser = z.infer<typeof PageUserSchema>;
 

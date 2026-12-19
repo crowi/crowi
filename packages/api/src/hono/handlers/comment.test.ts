@@ -553,6 +553,40 @@ describe('Routes /api/comments (Hono)', () => {
       expect(await Comment.countDocuments({ _id: new Types.ObjectId(commentId) })).toBe(1);
     });
   });
+
+  describe('a comment by a suspended or deleted user', () => {
+    it('lists a suspended creator as usual and a deleted one (even without a username) as the blank deleted user, leaving the body as written', async () => {
+      const [suspendedUser, deletedUser] = await Promise.all([
+        createTestUser({ name: 'Suspended Commenter', username: 'honoCommentSuspended', email: 'hono-comment-suspended@example.com' }),
+        createTestUser({ name: 'Deleted Commenter', username: 'honoCommentDeleted', email: 'hono-comment-deleted@example.com' }),
+      ]);
+      const { pageId, revisionId } = await createTestPage(`${PATH_PREFIX}gone-commenters`);
+      for (const [who, text] of [
+        [suspendedUser, 'from suspended'],
+        [deletedUser, 'ping @honoCommentDeleted (Deleted Commenter)'],
+      ] as const) {
+        const added = await request(app)
+          .post('/api/comments')
+          .set(authHeaders(who.accessToken))
+          .send({ page_id: pageId, revision_id: revisionId, comment: text });
+        expect(added.status).toBe(200);
+      }
+      const users = crowi.model('User').collection;
+      await users.updateOne({ _id: suspendedUser.user._id }, { $set: { status: crowi.model('User').STATUS_SUSPENDED } });
+      await users.updateOne({ _id: deletedUser.user._id }, { $set: { status: crowi.model('User').STATUS_DELETED }, $unset: { username: '' } });
+
+      const res = await request(app).get('/api/comments').query({ page_id: pageId }).set(authHeaders(accessToken));
+
+      expect(res.status).toBe(200);
+      const byText = (text: string) => res.body.comments.find((c: { comment: string }) => c.comment === text);
+      const suspended = byText('from suspended');
+      expect(suspended.creator).toMatchObject({ _id: String(suspendedUser.user._id), name: 'Suspended Commenter', username: 'honoCommentSuspended' });
+      expect(suspended.creator).not.toHaveProperty('deleted');
+      const deleted = byText('ping @honoCommentDeleted (Deleted Commenter)');
+      expect(deleted.creator).toMatchObject({ _id: String(deletedUser.user._id), name: '', username: '', email: '', image: null, deleted: true });
+      expect(JSON.stringify(deleted.creator)).not.toContain('Deleted Commenter');
+    });
+  });
 });
 
 describe('Routes /api/comments — levels and reachable references (RFC-0026 mutation leaf)', () => {
