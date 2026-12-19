@@ -41,9 +41,10 @@ export default (crowi: Crowi) => {
   const BookmarkSchema = new Schema<BookmarkDocument, BookmarkModel>({
     page: { type: Schema.Types.ObjectId, ref: 'Page', index: true },
     user: { type: Schema.Types.ObjectId, ref: 'User', index: true },
-    createdAt: { type: Date, default: Date.now() },
+    createdAt: { type: Date, default: Date.now },
   });
   BookmarkSchema.index({ page: 1, user: 1 }, { unique: true });
+  BookmarkSchema.index({ user: 1, createdAt: -1 });
 
   /**
    * Populate each bookmark's Page and keep only the bookmarks whose Page `requestUser` may read — every status a
