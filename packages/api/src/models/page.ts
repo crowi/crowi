@@ -889,7 +889,7 @@ export default (crowi: Crowi) => {
       // RFC-0003: binary Y.Doc snapshot. Hocuspocus checkpoints into
       // this field (Phase 4); `onLoadDocument` (Phase 3) reads it.
       // `null` means "no live Yjs state — rebuild from `body`".
-      yjsState: { type: Buffer, default: null },
+      yjsState: { type: Buffer, default: null, select: false },
       // RFC-0003: timestamp anchor for the most recent `yjsState`
       // checkpoint. Driven by the compaction loop (Phase 4).
       yjsCheckpointAt: { type: Date, default: null },
@@ -2721,8 +2721,11 @@ export type RawPageRow = Readonly<Record<string, unknown>> & { readonly [rawPage
  * and reconstructing presence afterwards would lose the very distinction this exists for.
  * A driver failure surfaces as the redacted operational error and is never retried on a secondary.
  */
-export async function readRawPageRowForAuthorization(crowi: Crowi, pageId: Types.ObjectId): Promise<RawPageRow | null> {
-  const row = await guarded('page', () => crowi.model('Page').collection.findOne({ _id: pageId }, { readPreference: 'primary' }));
+export async function readRawPageRowForAuthorization(crowi: Crowi, pageId: Types.ObjectId, opt: { collabState?: boolean } = {}): Promise<RawPageRow | null> {
+  // The collaborative-editing state can reach megabytes and only the realtime editor reads it, so every other caller
+  // (each page view and each attachment served) leaves it on the server.
+  const projection = opt.collabState ? undefined : { yjsState: 0 };
+  const row = await guarded('page', () => crowi.model('Page').collection.findOne({ _id: pageId }, { readPreference: 'primary', projection }));
   return (row ?? null) as RawPageRow | null;
 }
 

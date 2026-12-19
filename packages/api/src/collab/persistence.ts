@@ -225,7 +225,7 @@ const readEvidenceRow = async (
   crowi: Crowi,
   pageId: Types.ObjectId,
 ): Promise<{ row: Record<string, unknown>; evidence: Readonly<PageVersionEvidence> } | null | 'malformed'> => {
-  const row = (await readRawPageRowForAuthorization(crowi, pageId)) as Record<string, unknown> | null;
+  const row = (await readRawPageRowForAuthorization(crowi, pageId, { collabState: true })) as Record<string, unknown> | null;
   if (!row) return null;
   try {
     return { row, evidence: buildRawPageWriteSnapshot(row).evidence };

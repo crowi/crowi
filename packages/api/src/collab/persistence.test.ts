@@ -185,9 +185,9 @@ describe('collab persistence adapter', () => {
       const models = await import('src/models/page');
       const read = models.readRawPageRowForAuthorization;
       let reads = 0;
-      jest.spyOn(models, 'readRawPageRowForAuthorization').mockImplementation(async (c, id) => {
+      jest.spyOn(models, 'readRawPageRowForAuthorization').mockImplementation(async (c, id, opt) => {
         reads += 1;
-        const row = await read(c, id);
+        const row = await read(c, id, opt);
         if (reads === 1) await pages().updateOne({ _id: pageId }, { $set: { grant: 4 } });
         return row;
       });

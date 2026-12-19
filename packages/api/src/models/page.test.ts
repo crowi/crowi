@@ -304,7 +304,7 @@ describe('Page', () => {
       // Phase 1 only adds the schema fields; the Phase 5 save flow
       // writes them. Until then a freshly-created page must surface
       // them as `null` so callers can branch on "no live state yet".
-      const page = await Page.findOne({ path: '/grant/public' });
+      const page = await Page.findOne({ path: '/grant/public' }).select('+yjsState');
       expect(page.currentRevision).toBeNull();
       expect(page.yjsState).toBeNull();
       expect(page.yjsCheckpointAt).toBeNull();
@@ -317,7 +317,7 @@ describe('Page', () => {
       page.yjsCheckpointAt = new Date('2026-05-14T00:00:00Z');
       await page.save();
 
-      const reloaded = await Page.findById(page._id);
+      const reloaded = await Page.findById(page._id).select('+yjsState');
       const asBuffer = Buffer.isBuffer(reloaded.yjsState) ? reloaded.yjsState : Buffer.from((reloaded.yjsState as any).buffer);
       expect(asBuffer.equals(snapshot)).toBe(true);
       expect(reloaded.yjsCheckpointAt?.toISOString()).toBe('2026-05-14T00:00:00.000Z');
@@ -1418,13 +1418,13 @@ describe('Page', () => {
       }
     });
 
-    test('the shared finders keep yjsState when no projection is passed', async () => {
+    test('the shared finders leave yjsState out when no projection is passed', async () => {
       const [byStart] = await Page.findListByStartWith('/lean-model/', author, { limit: 0 });
       const [child] = await Page.findChildrenByPath('/lean-model', await viewerOf(author), {});
       const [byIds] = await Page.findListByPageIds([byStart._id], { limit: 100 });
       for (const page of [byStart, child, byIds]) {
-        expect(page.isSelected('yjsState')).toBe(true);
-        expect(page.yjsState.toString()).toBe('lean-yjs');
+        expect(page.isSelected('yjsState')).toBe(false);
+        expect(page.yjsState).toBeUndefined();
       }
     });
 
