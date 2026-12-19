@@ -158,3 +158,14 @@ describe('PageListItem — trash row actions under page-level permissions (RFC-0
     expect(screen.getByRole('dialog')).toBeTruthy();
   });
 });
+
+describe('PageListItem — deleted author', () => {
+  it('shows the deleted label at every width, keeps the row link, and hides the old profile', () => {
+    const gone = { _id: 'u-gone', username: '', name: '', email: '', image: null, createdAt: '2026-01-01T00:00:00.000Z', deleted: true as const };
+    const { container } = render(<PageListItem page={makePage({ path: '/docs/a/b', creator: gone, lastUpdateUser: null })} />);
+    const label = screen.getByText(m['users.deleted_user']());
+    expect(label.closest('span')?.className).not.toContain('hidden');
+    expect(container.querySelector('a')?.getAttribute('href')).toBe('/docs/a/b');
+    expect(container.querySelectorAll('a a')).toHaveLength(0);
+  });
+});

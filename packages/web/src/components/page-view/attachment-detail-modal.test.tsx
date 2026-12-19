@@ -62,6 +62,15 @@ describe('AttachmentDetailModal', () => {
     expect(fallbackLink?.getAttribute('href')).toBe('/api/attachments/att-2/original');
   });
 
+  it('shows a deleted uploader as the shared label with no @username', () => {
+    const deletedUploader = makeAttachment({
+      creator: { _id: 'u9', username: '', name: '', email: '', image: null, createdAt: '2026-01-01T00:00:00.000Z', deleted: true },
+    });
+    render(<AttachmentDetailModal attachment={deletedUploader} open onOpenChange={() => {}} canDelete onDelete={noopDelete} isDeleting={false} />);
+    expect(screen.getByText(m['users.deleted_user']())).toBeTruthy();
+    expect(screen.queryByText(/^@/)).toBeNull();
+  });
+
   it('shows a file-type icon and no preview for other file types', () => {
     const zip = makeAttachment({ fileName: 'data.zip', originalName: 'data.zip', fileFormat: 'application/zip' });
     render(<AttachmentDetailModal attachment={zip} open onOpenChange={() => {}} canDelete onDelete={noopDelete} isDeleting={false} />);

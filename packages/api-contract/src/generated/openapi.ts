@@ -2593,10 +2593,11 @@ export interface paths {
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     } | null;
                                     createdAt: string;
                                     rendererVersion?: string;
@@ -2608,20 +2609,22 @@ export interface paths {
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     } | null;
                                     contributors?: (string | {
                                         _id: string;
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     })[];
                                     message?: string;
                                     /** @enum {string} */
@@ -2639,20 +2642,22 @@ export interface paths {
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 } | null;
                                 lastUpdateUser?: string | {
                                     _id: string;
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 } | null;
                                 /** @default 0 */
                                 commentCount: number;
@@ -4179,14 +4184,15 @@ export interface paths {
                                 id?: string;
                                 username: string;
                                 name: string;
-                                /** Format: email */
-                                email: string;
+                                email: string | "";
                                 image?: string | null;
                                 introduction?: string;
                                 createdAt: string;
                                 admin?: boolean;
                                 /** @enum {integer} */
                                 status?: 1 | 2 | 3 | 4 | 5;
+                                /** @enum {boolean} */
+                                deleted?: true;
                             };
                             createdPagesCount: number;
                             bookmarksCount: number;
@@ -4205,10 +4211,11 @@ export interface paths {
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     } | null;
                                     createdAt: string;
                                     rendererVersion?: string;
@@ -4220,20 +4227,22 @@ export interface paths {
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     } | null;
                                     contributors?: (string | {
                                         _id: string;
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     })[];
                                     message?: string;
                                     /** @enum {string} */
@@ -4251,20 +4260,22 @@ export interface paths {
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 } | null;
                                 lastUpdateUser?: string | {
                                     _id: string;
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 } | null;
                                 /** @default 0 */
                                 commentCount: number;
@@ -4314,10 +4325,11 @@ export interface paths {
                                             id?: string;
                                             username: string;
                                             name: string;
-                                            /** Format: email */
-                                            email: string;
+                                            email: string | "";
                                             image?: string | null;
                                             createdAt: string;
+                                            /** @enum {boolean} */
+                                            deleted?: true;
                                         } | null;
                                         createdAt: string;
                                         rendererVersion?: string;
@@ -4329,20 +4341,22 @@ export interface paths {
                                             id?: string;
                                             username: string;
                                             name: string;
-                                            /** Format: email */
-                                            email: string;
+                                            email: string | "";
                                             image?: string | null;
                                             createdAt: string;
+                                            /** @enum {boolean} */
+                                            deleted?: true;
                                         } | null;
                                         contributors?: (string | {
                                             _id: string;
                                             id?: string;
                                             username: string;
                                             name: string;
-                                            /** Format: email */
-                                            email: string;
+                                            email: string | "";
                                             image?: string | null;
                                             createdAt: string;
+                                            /** @enum {boolean} */
+                                            deleted?: true;
                                         })[];
                                         message?: string;
                                         /** @enum {string} */
@@ -4360,20 +4374,22 @@ export interface paths {
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     } | null;
                                     lastUpdateUser?: string | {
                                         _id: string;
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     } | null;
                                     /** @default 0 */
                                     commentCount: number;
@@ -4413,14 +4429,15 @@ export interface paths {
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     introduction?: string;
                                     createdAt: string;
                                     admin?: boolean;
                                     /** @enum {integer} */
                                     status?: 1 | 2 | 3 | 4 | 5;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 };
                                 createdAt: string;
                             }[];
@@ -4548,10 +4565,11 @@ export interface paths {
                                             id?: string;
                                             username: string;
                                             name: string;
-                                            /** Format: email */
-                                            email: string;
+                                            email: string | "";
                                             image?: string | null;
                                             createdAt: string;
+                                            /** @enum {boolean} */
+                                            deleted?: true;
                                         } | null;
                                         createdAt: string;
                                         rendererVersion?: string;
@@ -4563,20 +4581,22 @@ export interface paths {
                                             id?: string;
                                             username: string;
                                             name: string;
-                                            /** Format: email */
-                                            email: string;
+                                            email: string | "";
                                             image?: string | null;
                                             createdAt: string;
+                                            /** @enum {boolean} */
+                                            deleted?: true;
                                         } | null;
                                         contributors?: (string | {
                                             _id: string;
                                             id?: string;
                                             username: string;
                                             name: string;
-                                            /** Format: email */
-                                            email: string;
+                                            email: string | "";
                                             image?: string | null;
                                             createdAt: string;
+                                            /** @enum {boolean} */
+                                            deleted?: true;
                                         })[];
                                         message?: string;
                                         /** @enum {string} */
@@ -4594,20 +4614,22 @@ export interface paths {
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     } | null;
                                     lastUpdateUser?: string | {
                                         _id: string;
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     } | null;
                                     /** @default 0 */
                                     commentCount: number;
@@ -4647,14 +4669,15 @@ export interface paths {
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     introduction?: string;
                                     createdAt: string;
                                     admin?: boolean;
                                     /** @enum {integer} */
                                     status?: 1 | 2 | 3 | 4 | 5;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 };
                                 createdAt: string;
                             }[];
@@ -4786,10 +4809,11 @@ export interface paths {
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     } | null;
                                     createdAt: string;
                                     rendererVersion?: string;
@@ -4801,20 +4825,22 @@ export interface paths {
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     } | null;
                                     contributors?: (string | {
                                         _id: string;
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     })[];
                                     message?: string;
                                     /** @enum {string} */
@@ -4832,20 +4858,22 @@ export interface paths {
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 } | null;
                                 lastUpdateUser?: string | {
                                     _id: string;
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 } | null;
                                 /** @default 0 */
                                 commentCount: number;
@@ -5008,10 +5036,11 @@ export interface paths {
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     } | null;
                                     createdAt: string;
                                     rendererVersion?: string;
@@ -5023,20 +5052,22 @@ export interface paths {
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     } | null;
                                     contributors?: (string | {
                                         _id: string;
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     })[];
                                     message?: string;
                                     /** @enum {string} */
@@ -5054,20 +5085,22 @@ export interface paths {
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 } | null;
                                 lastUpdateUser?: string | {
                                     _id: string;
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 } | null;
                                 /** @default 0 */
                                 commentCount: number;
@@ -5329,14 +5362,15 @@ export interface paths {
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     introduction?: string;
                                     createdAt: string;
                                     admin?: boolean;
                                     /** @enum {integer} */
                                     status?: 1 | 2 | 3 | 4 | 5;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 };
                                 createdAt: string;
                             } | null;
@@ -5432,10 +5466,11 @@ export interface paths {
                                             id?: string;
                                             username: string;
                                             name: string;
-                                            /** Format: email */
-                                            email: string;
+                                            email: string | "";
                                             image?: string | null;
                                             createdAt: string;
+                                            /** @enum {boolean} */
+                                            deleted?: true;
                                         } | null;
                                         createdAt: string;
                                         rendererVersion?: string;
@@ -5447,20 +5482,22 @@ export interface paths {
                                             id?: string;
                                             username: string;
                                             name: string;
-                                            /** Format: email */
-                                            email: string;
+                                            email: string | "";
                                             image?: string | null;
                                             createdAt: string;
+                                            /** @enum {boolean} */
+                                            deleted?: true;
                                         } | null;
                                         contributors?: (string | {
                                             _id: string;
                                             id?: string;
                                             username: string;
                                             name: string;
-                                            /** Format: email */
-                                            email: string;
+                                            email: string | "";
                                             image?: string | null;
                                             createdAt: string;
+                                            /** @enum {boolean} */
+                                            deleted?: true;
                                         })[];
                                         message?: string;
                                         /** @enum {string} */
@@ -5478,20 +5515,22 @@ export interface paths {
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     } | null;
                                     lastUpdateUser?: string | {
                                         _id: string;
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     } | null;
                                     /** @default 0 */
                                     commentCount: number;
@@ -5531,14 +5570,15 @@ export interface paths {
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     introduction?: string;
                                     createdAt: string;
                                     admin?: boolean;
                                     /** @enum {integer} */
                                     status?: 1 | 2 | 3 | 4 | 5;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 };
                                 createdAt: string;
                             } | null;
@@ -5720,10 +5760,11 @@ export interface paths {
                                             id?: string;
                                             username: string;
                                             name: string;
-                                            /** Format: email */
-                                            email: string;
+                                            email: string | "";
                                             image?: string | null;
                                             createdAt: string;
+                                            /** @enum {boolean} */
+                                            deleted?: true;
                                         } | null;
                                         createdAt: string;
                                         rendererVersion?: string;
@@ -5735,20 +5776,22 @@ export interface paths {
                                             id?: string;
                                             username: string;
                                             name: string;
-                                            /** Format: email */
-                                            email: string;
+                                            email: string | "";
                                             image?: string | null;
                                             createdAt: string;
+                                            /** @enum {boolean} */
+                                            deleted?: true;
                                         } | null;
                                         contributors?: (string | {
                                             _id: string;
                                             id?: string;
                                             username: string;
                                             name: string;
-                                            /** Format: email */
-                                            email: string;
+                                            email: string | "";
                                             image?: string | null;
                                             createdAt: string;
+                                            /** @enum {boolean} */
+                                            deleted?: true;
                                         })[];
                                         message?: string;
                                         /** @enum {string} */
@@ -5766,20 +5809,22 @@ export interface paths {
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     } | null;
                                     lastUpdateUser?: string | {
                                         _id: string;
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     } | null;
                                     /** @default 0 */
                                     commentCount: number;
@@ -5819,14 +5864,15 @@ export interface paths {
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     introduction?: string;
                                     createdAt: string;
                                     admin?: boolean;
                                     /** @enum {integer} */
                                     status?: 1 | 2 | 3 | 4 | 5;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 };
                                 createdAt: string;
                             }[];
@@ -5924,14 +5970,15 @@ export interface paths {
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         introduction?: string;
                                         createdAt: string;
                                         admin?: boolean;
                                         /** @enum {integer} */
                                         status?: 1 | 2 | 3 | 4 | 5;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     } | null;
                                 };
                                 updatedAt: string;
@@ -6124,10 +6171,11 @@ export interface paths {
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 } | null;
                                 revision: string;
                                 comment: string;
@@ -6223,10 +6271,11 @@ export interface paths {
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 } | null;
                                 revision: string;
                                 comment: string;
@@ -6425,30 +6474,33 @@ export interface paths {
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 } | null;
                                 savedBy?: {
                                     _id: string;
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 } | null;
                                 contributors?: {
                                     _id: string;
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 }[];
                                 /** @enum {string} */
                                 editVia?: "web" | "oauth" | "pat";
@@ -6559,10 +6611,11 @@ export interface paths {
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 } | null;
                                 createdAt: string;
                                 meta?: {
@@ -6594,20 +6647,22 @@ export interface paths {
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 } | null;
                                 contributors?: (string | {
                                     _id: string;
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 })[];
                                 message?: string;
                                 /** @enum {string} */
@@ -6713,10 +6768,11 @@ export interface paths {
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 } | null;
                                 createdAt: string;
                                 meta?: {
@@ -6748,20 +6804,22 @@ export interface paths {
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 } | null;
                                 contributors?: (string | {
                                     _id: string;
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 })[];
                                 message?: string;
                                 /** @enum {string} */
@@ -6993,10 +7051,11 @@ export interface paths {
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     } | null;
                                     createdAt: string;
                                     meta?: {
@@ -7028,20 +7087,22 @@ export interface paths {
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     } | null;
                                     contributors?: (string | {
                                         _id: string;
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     })[];
                                     message?: string;
                                     /** @enum {string} */
@@ -7059,20 +7120,22 @@ export interface paths {
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 } | null;
                                 lastUpdateUser?: {
                                     _id: string;
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 } | null;
                                 /** @default 0 */
                                 commentCount: number;
@@ -7218,10 +7281,11 @@ export interface paths {
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     } | null;
                                     createdAt: string;
                                     meta?: {
@@ -7253,20 +7317,22 @@ export interface paths {
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     } | null;
                                     contributors?: (string | {
                                         _id: string;
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     })[];
                                     message?: string;
                                     /** @enum {string} */
@@ -7284,20 +7350,22 @@ export interface paths {
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 } | null;
                                 lastUpdateUser?: string | {
                                     _id: string;
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 } | null;
                                 /** @default 0 */
                                 commentCount: number;
@@ -7560,10 +7628,11 @@ export interface paths {
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     } | null;
                                     createdAt: string;
                                     meta?: {
@@ -7595,20 +7664,22 @@ export interface paths {
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     } | null;
                                     contributors?: (string | {
                                         _id: string;
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     })[];
                                     message?: string;
                                     /** @enum {string} */
@@ -7626,20 +7697,22 @@ export interface paths {
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 } | null;
                                 lastUpdateUser?: string | {
                                     _id: string;
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 } | null;
                                 /** @default 0 */
                                 commentCount: number;
@@ -7845,10 +7918,11 @@ export interface paths {
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     } | null;
                                     createdAt: string;
                                     meta?: {
@@ -7880,20 +7954,22 @@ export interface paths {
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     } | null;
                                     contributors?: (string | {
                                         _id: string;
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     })[];
                                     message?: string;
                                     /** @enum {string} */
@@ -7911,20 +7987,22 @@ export interface paths {
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 } | null;
                                 lastUpdateUser?: string | {
                                     _id: string;
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 } | null;
                                 /** @default 0 */
                                 commentCount: number;
@@ -8426,10 +8504,11 @@ export interface paths {
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     } | null;
                                     createdAt: string;
                                     rendererVersion?: string;
@@ -8441,20 +8520,22 @@ export interface paths {
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     } | null;
                                     contributors?: (string | {
                                         _id: string;
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     })[];
                                     message?: string;
                                     /** @enum {string} */
@@ -8472,20 +8553,22 @@ export interface paths {
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 } | null;
                                 lastUpdateUser?: string | {
                                     _id: string;
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 } | null;
                                 /** @default 0 */
                                 commentCount: number;
@@ -8539,10 +8622,11 @@ export interface paths {
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     } | null;
                                     createdAt: string;
                                     meta?: {
@@ -8574,20 +8658,22 @@ export interface paths {
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     } | null;
                                     contributors?: (string | {
                                         _id: string;
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     })[];
                                     message?: string;
                                     /** @enum {string} */
@@ -8605,20 +8691,22 @@ export interface paths {
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 } | null;
                                 lastUpdateUser?: string | {
                                     _id: string;
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 } | null;
                                 /** @default 0 */
                                 commentCount: number;
@@ -8667,10 +8755,11 @@ export interface paths {
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     } | null;
                                     createdAt: string;
                                     meta?: {
@@ -8702,20 +8791,22 @@ export interface paths {
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     } | null;
                                     contributors?: (string | {
                                         _id: string;
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     })[];
                                     message?: string;
                                     /** @enum {string} */
@@ -8733,20 +8824,22 @@ export interface paths {
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 } | null;
                                 lastUpdateUser?: string | {
                                     _id: string;
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 } | null;
                                 /** @default 0 */
                                 commentCount: number;
@@ -8911,10 +9004,11 @@ export interface paths {
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 } | null;
                                 /** @description The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it. */
                                 pageAccess: {
@@ -9270,10 +9364,11 @@ export interface paths {
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     } | null;
                                     createdAt: string;
                                     meta?: {
@@ -9305,20 +9400,22 @@ export interface paths {
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     } | null;
                                     contributors?: (string | {
                                         _id: string;
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     })[];
                                     message?: string;
                                     /** @enum {string} */
@@ -9336,20 +9433,22 @@ export interface paths {
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 } | null;
                                 lastUpdateUser?: string | {
                                     _id: string;
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 } | null;
                                 /** @default 0 */
                                 commentCount: number;
@@ -9489,14 +9588,15 @@ export interface paths {
                                 id?: string;
                                 username: string;
                                 name: string;
-                                /** Format: email */
-                                email: string;
+                                email: string | "";
                                 image?: string | null;
                                 introduction?: string;
                                 createdAt: string;
                                 admin?: boolean;
                                 /** @enum {integer} */
                                 status?: 1 | 2 | 3 | 4 | 5;
+                                /** @enum {boolean} */
+                                deleted?: true;
                             }[];
                             seenUsersCount: number;
                         };
@@ -9590,14 +9690,15 @@ export interface paths {
                                 id?: string;
                                 username: string;
                                 name: string;
-                                /** Format: email */
-                                email: string;
+                                email: string | "";
                                 image?: string | null;
                                 introduction?: string;
                                 createdAt: string;
                                 admin?: boolean;
                                 /** @enum {integer} */
                                 status?: 1 | 2 | 3 | 4 | 5;
+                                /** @enum {boolean} */
+                                deleted?: true;
                             }[];
                             seenUsersCount: number;
                         };
@@ -9707,10 +9808,11 @@ export interface paths {
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     } | null;
                                     createdAt: string;
                                     meta?: {
@@ -9742,20 +9844,22 @@ export interface paths {
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     } | null;
                                     contributors?: (string | {
                                         _id: string;
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     })[];
                                     message?: string;
                                     /** @enum {string} */
@@ -9773,20 +9877,22 @@ export interface paths {
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 } | null;
                                 lastUpdateUser?: string | {
                                     _id: string;
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 } | null;
                                 /** @default 0 */
                                 commentCount: number;
@@ -9926,10 +10032,11 @@ export interface paths {
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     } | null;
                                     createdAt: string;
                                     meta?: {
@@ -9961,20 +10068,22 @@ export interface paths {
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     } | null;
                                     contributors?: (string | {
                                         _id: string;
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     })[];
                                     message?: string;
                                     /** @enum {string} */
@@ -9992,20 +10101,22 @@ export interface paths {
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 } | null;
                                 lastUpdateUser?: string | {
                                     _id: string;
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 } | null;
                                 /** @default 0 */
                                 commentCount: number;
@@ -10146,10 +10257,11 @@ export interface paths {
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     } | null;
                                     createdAt: string;
                                     meta?: {
@@ -10181,20 +10293,22 @@ export interface paths {
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     } | null;
                                     contributors?: (string | {
                                         _id: string;
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     })[];
                                     message?: string;
                                     /** @enum {string} */
@@ -10212,20 +10326,22 @@ export interface paths {
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 } | null;
                                 lastUpdateUser?: {
                                     _id: string;
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 } | null;
                                 /** @default 0 */
                                 commentCount: number;
@@ -10600,10 +10716,11 @@ export interface paths {
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     } | null;
                                     createdAt: string;
                                     meta?: {
@@ -10635,20 +10752,22 @@ export interface paths {
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     } | null;
                                     contributors?: (string | {
                                         _id: string;
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     })[];
                                     message?: string;
                                     /** @enum {string} */
@@ -10666,20 +10785,22 @@ export interface paths {
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 } | null;
                                 lastUpdateUser?: string | {
                                     _id: string;
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 } | null;
                                 /** @default 0 */
                                 commentCount: number;
@@ -10959,10 +11080,11 @@ export interface paths {
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     } | null;
                                     createdAt: string;
                                     meta?: {
@@ -10994,20 +11116,22 @@ export interface paths {
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     } | null;
                                     contributors?: (string | {
                                         _id: string;
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     })[];
                                     message?: string;
                                     /** @enum {string} */
@@ -11025,20 +11149,22 @@ export interface paths {
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 } | null;
                                 lastUpdateUser?: string | {
                                     _id: string;
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 } | null;
                                 /** @default 0 */
                                 commentCount: number;
@@ -11865,10 +11991,11 @@ export interface paths {
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     } | null;
                                     createdAt: string;
                                     meta?: {
@@ -11900,20 +12027,22 @@ export interface paths {
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     } | null;
                                     contributors?: (string | {
                                         _id: string;
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     })[];
                                     message?: string;
                                     /** @enum {string} */
@@ -11931,20 +12060,22 @@ export interface paths {
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 } | null;
                                 lastUpdateUser?: string | {
                                     _id: string;
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     createdAt: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 } | null;
                                 /** @default 0 */
                                 commentCount: number;
@@ -12811,6 +12942,8 @@ export interface paths {
                                 userId: string;
                                 username: string;
                                 name: string;
+                                /** @enum {boolean} */
+                                deleted?: true;
                             }[];
                             claimantsTruncated: boolean;
                         };
@@ -13374,6 +13507,8 @@ export interface paths {
                                 [key: string]: {
                                     name: string;
                                     username: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 };
                             };
                         } | {
@@ -13399,6 +13534,8 @@ export interface paths {
                                 [key: string]: {
                                     name: string;
                                     username: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 };
                             };
                             expectedRevision: string | null;
@@ -16364,6 +16501,8 @@ export interface paths {
                                 [key: string]: {
                                     name: string;
                                     username: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 };
                             };
                             previewDigest: string;
@@ -17475,6 +17614,8 @@ export interface paths {
                                     [key: string]: {
                                         name: string;
                                         username: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     };
                                 };
                             } | null;
@@ -17731,6 +17872,8 @@ export interface paths {
                                     [key: string]: {
                                         name: string;
                                         username: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     };
                                 };
                             } | null;
@@ -18784,6 +18927,8 @@ export interface paths {
                                     [key: string]: {
                                         name: string;
                                         username: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     };
                                 };
                             } | null;
@@ -19771,6 +19916,8 @@ export interface paths {
                                     [key: string]: {
                                         name: string;
                                         username: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     };
                                 };
                             } | null;
@@ -20027,6 +20174,8 @@ export interface paths {
                                     [key: string]: {
                                         name: string;
                                         username: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     };
                                 };
                             } | null;
@@ -20932,6 +21081,8 @@ export interface paths {
                                 [key: string]: {
                                     name: string;
                                     username: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 };
                             };
                             requiredAcknowledgements: ("scope-expands" | "scope-contracts" | "approver-loses-manage" | "proposer-loses-manage" | "inheritance-changes")[];
@@ -22001,6 +22152,8 @@ export interface paths {
                                     [key: string]: {
                                         name: string;
                                         username: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     };
                                 };
                             } | null;
@@ -22257,6 +22410,8 @@ export interface paths {
                                     [key: string]: {
                                         name: string;
                                         username: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     };
                                 };
                             } | null;
@@ -23316,6 +23471,8 @@ export interface paths {
                                     [key: string]: {
                                         name: string;
                                         username: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     };
                                 };
                             } | null;
@@ -23572,6 +23729,8 @@ export interface paths {
                                     [key: string]: {
                                         name: string;
                                         username: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     };
                                 };
                             } | null;
@@ -25264,6 +25423,8 @@ export interface paths {
                                 [key: string]: {
                                     name: string;
                                     username: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 };
                             };
                             previewDigest: string;
@@ -26328,6 +26489,8 @@ export interface paths {
                                     [key: string]: {
                                         name: string;
                                         username: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     };
                                 };
                             } | null;
@@ -26584,6 +26747,8 @@ export interface paths {
                                     [key: string]: {
                                         name: string;
                                         username: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     };
                                 };
                             } | null;
@@ -28257,6 +28422,8 @@ export interface paths {
                                 id: string;
                                 username: string;
                                 displayName: string;
+                                /** @enum {boolean} */
+                                deleted?: true;
                             };
                             message: string;
                         } | components["schemas"]["PageCreationConflictError"] | components["schemas"]["AuthorizationFrozenError"];
@@ -28579,14 +28746,15 @@ export interface paths {
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     introduction?: string;
                                     createdAt: string;
                                     admin?: boolean;
                                     /** @enum {integer} */
                                     status?: 1 | 2 | 3 | 4 | 5;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 };
                                 filePath: string;
                                 fileName: string;
@@ -28607,14 +28775,15 @@ export interface paths {
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         introduction?: string;
                                         createdAt: string;
                                         admin?: boolean;
                                         /** @enum {integer} */
                                         status?: 1 | 2 | 3 | 4 | 5;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     };
                                     filePath: string;
                                     fileName: string;
@@ -28634,14 +28803,15 @@ export interface paths {
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         introduction?: string;
                                         createdAt: string;
                                         admin?: boolean;
                                         /** @enum {integer} */
                                         status?: 1 | 2 | 3 | 4 | 5;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     };
                                 }[];
                             }[];
@@ -28756,14 +28926,15 @@ export interface paths {
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     introduction?: string;
                                     createdAt: string;
                                     admin?: boolean;
                                     /** @enum {integer} */
                                     status?: 1 | 2 | 3 | 4 | 5;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 };
                                 filePath: string;
                                 fileName: string;
@@ -28881,14 +29052,15 @@ export interface paths {
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     introduction?: string;
                                     createdAt: string;
                                     admin?: boolean;
                                     /** @enum {integer} */
                                     status?: 1 | 2 | 3 | 4 | 5;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 };
                                 filePath: string;
                                 fileName: string;
@@ -29228,14 +29400,15 @@ export interface paths {
                                 id?: string;
                                 username: string;
                                 name: string;
-                                /** Format: email */
-                                email: string;
+                                email: string | "";
                                 image?: string | null;
                                 introduction?: string;
                                 createdAt: string;
                                 admin?: boolean;
                                 /** @enum {integer} */
                                 status?: 1 | 2 | 3 | 4 | 5;
+                                /** @enum {boolean} */
+                                deleted?: true;
                             };
                             filePath: string;
                             fileName: string;
@@ -30009,10 +30182,11 @@ export interface paths {
                                             id?: string;
                                             username: string;
                                             name: string;
-                                            /** Format: email */
-                                            email: string;
+                                            email: string | "";
                                             image?: string | null;
                                             createdAt: string;
+                                            /** @enum {boolean} */
+                                            deleted?: true;
                                         } | null;
                                         createdAt: string;
                                         rendererVersion?: string;
@@ -30024,20 +30198,22 @@ export interface paths {
                                             id?: string;
                                             username: string;
                                             name: string;
-                                            /** Format: email */
-                                            email: string;
+                                            email: string | "";
                                             image?: string | null;
                                             createdAt: string;
+                                            /** @enum {boolean} */
+                                            deleted?: true;
                                         } | null;
                                         contributors?: (string | {
                                             _id: string;
                                             id?: string;
                                             username: string;
                                             name: string;
-                                            /** Format: email */
-                                            email: string;
+                                            email: string | "";
                                             image?: string | null;
                                             createdAt: string;
+                                            /** @enum {boolean} */
+                                            deleted?: true;
                                         })[];
                                         message?: string;
                                         /** @enum {string} */
@@ -30055,20 +30231,22 @@ export interface paths {
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     } | null;
                                     lastUpdateUser?: string | {
                                         _id: string;
                                         id?: string;
                                         username: string;
                                         name: string;
-                                        /** Format: email */
-                                        email: string;
+                                        email: string | "";
                                         image?: string | null;
                                         createdAt: string;
+                                        /** @enum {boolean} */
+                                        deleted?: true;
                                     } | null;
                                     /** @default 0 */
                                     commentCount: number;
@@ -33533,14 +33711,15 @@ export interface paths {
                                 id?: string;
                                 username: string;
                                 name: string;
-                                /** Format: email */
-                                email: string;
+                                email: string | "";
                                 image?: string | null;
                                 introduction?: string;
                                 createdAt: string;
                                 admin?: boolean;
                                 /** @enum {integer} */
                                 status?: 1 | 2 | 3 | 4 | 5;
+                                /** @enum {boolean} */
+                                deleted?: true;
                                 linkedProviders: string[];
                                 home: {
                                     /** @enum {string} */
@@ -33810,14 +33989,15 @@ export interface paths {
                                 id?: string;
                                 username: string;
                                 name: string;
-                                /** Format: email */
-                                email: string;
+                                email: string | "";
                                 image?: string | null;
                                 introduction?: string;
                                 createdAt: string;
                                 admin?: boolean;
                                 /** @enum {integer} */
                                 status?: 1 | 2 | 3 | 4 | 5;
+                                /** @enum {boolean} */
+                                deleted?: true;
                             }[];
                         };
                     };
@@ -34193,14 +34373,15 @@ export interface paths {
                                 id?: string;
                                 username: string;
                                 name: string;
-                                /** Format: email */
-                                email: string;
+                                email: string | "";
                                 image?: string | null;
                                 introduction?: string;
                                 createdAt: string;
                                 admin?: boolean;
                                 /** @enum {integer} */
                                 status?: 1 | 2 | 3 | 4 | 5;
+                                /** @enum {boolean} */
+                                deleted?: true;
                             };
                         };
                     };
@@ -34327,14 +34508,15 @@ export interface paths {
                                 id?: string;
                                 username: string;
                                 name: string;
-                                /** Format: email */
-                                email: string;
+                                email: string | "";
                                 image?: string | null;
                                 introduction?: string;
                                 createdAt: string;
                                 admin?: boolean;
                                 /** @enum {integer} */
                                 status?: 1 | 2 | 3 | 4 | 5;
+                                /** @enum {boolean} */
+                                deleted?: true;
                             };
                         };
                     };
@@ -34452,14 +34634,15 @@ export interface paths {
                                 id?: string;
                                 username: string;
                                 name: string;
-                                /** Format: email */
-                                email: string;
+                                email: string | "";
                                 image?: string | null;
                                 introduction?: string;
                                 createdAt: string;
                                 admin?: boolean;
                                 /** @enum {integer} */
                                 status?: 1 | 2 | 3 | 4 | 5;
+                                /** @enum {boolean} */
+                                deleted?: true;
                             };
                         };
                     };
@@ -34589,14 +34772,15 @@ export interface paths {
                                 id?: string;
                                 username: string;
                                 name: string;
-                                /** Format: email */
-                                email: string;
+                                email: string | "";
                                 image?: string | null;
                                 introduction?: string;
                                 createdAt: string;
                                 admin?: boolean;
                                 /** @enum {integer} */
                                 status?: 1 | 2 | 3 | 4 | 5;
+                                /** @enum {boolean} */
+                                deleted?: true;
                             };
                         };
                     };
@@ -34728,14 +34912,15 @@ export interface paths {
                                 id?: string;
                                 username: string;
                                 name: string;
-                                /** Format: email */
-                                email: string;
+                                email: string | "";
                                 image?: string | null;
                                 introduction?: string;
                                 createdAt: string;
                                 admin?: boolean;
                                 /** @enum {integer} */
                                 status?: 1 | 2 | 3 | 4 | 5;
+                                /** @enum {boolean} */
+                                deleted?: true;
                             };
                         };
                     };
@@ -34871,14 +35056,15 @@ export interface paths {
                                 id?: string;
                                 username: string;
                                 name: string;
-                                /** Format: email */
-                                email: string;
+                                email: string | "";
                                 image?: string | null;
                                 introduction?: string;
                                 createdAt: string;
                                 admin?: boolean;
                                 /** @enum {integer} */
                                 status?: 1 | 2 | 3 | 4 | 5;
+                                /** @enum {boolean} */
+                                deleted?: true;
                             };
                         };
                     };
@@ -35058,14 +35244,15 @@ export interface paths {
                                 id?: string;
                                 username: string;
                                 name: string;
-                                /** Format: email */
-                                email: string;
+                                email: string | "";
                                 image?: string | null;
                                 introduction?: string;
                                 createdAt: string;
                                 admin?: boolean;
                                 /** @enum {integer} */
                                 status?: 1 | 2 | 3 | 4 | 5;
+                                /** @enum {boolean} */
+                                deleted?: true;
                             };
                         };
                     };
@@ -35224,14 +35411,15 @@ export interface paths {
                                 id?: string;
                                 username: string;
                                 name: string;
-                                /** Format: email */
-                                email: string;
+                                email: string | "";
                                 image?: string | null;
                                 introduction?: string;
                                 createdAt: string;
                                 admin?: boolean;
                                 /** @enum {integer} */
                                 status?: 1 | 2 | 3 | 4 | 5;
+                                /** @enum {boolean} */
+                                deleted?: true;
                             };
                         };
                     };
@@ -35387,14 +35575,15 @@ export interface paths {
                                 id?: string;
                                 username: string;
                                 name: string;
-                                /** Format: email */
-                                email: string;
+                                email: string | "";
                                 image?: string | null;
                                 introduction?: string;
                                 createdAt: string;
                                 admin?: boolean;
                                 /** @enum {integer} */
                                 status?: 1 | 2 | 3 | 4 | 5;
+                                /** @enum {boolean} */
+                                deleted?: true;
                             };
                             /** @enum {string|null} */
                             passwordSetup: "mailed" | "mail-failed" | null;
@@ -39727,6 +39916,8 @@ export interface paths {
                                 [key: string]: {
                                     name: string;
                                     username: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 };
                             };
                         } | {
@@ -39745,6 +39936,8 @@ export interface paths {
                                 [key: string]: {
                                     name: string;
                                     username: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 };
                             };
                         };
@@ -40195,6 +40388,8 @@ export interface paths {
                                 [key: string]: {
                                     name: string;
                                     username: string;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 };
                             };
                         };
@@ -41364,14 +41559,15 @@ export interface paths {
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     introduction?: string;
                                     createdAt: string;
                                     admin?: boolean;
                                     /** @enum {integer} */
                                     status?: 1 | 2 | 3 | 4 | 5;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 }[];
                                 createdAt: string;
                             }[];
@@ -41690,14 +41886,15 @@ export interface paths {
                                     id?: string;
                                     username: string;
                                     name: string;
-                                    /** Format: email */
-                                    email: string;
+                                    email: string | "";
                                     image?: string | null;
                                     introduction?: string;
                                     createdAt: string;
                                     admin?: boolean;
                                     /** @enum {integer} */
                                     status?: 1 | 2 | 3 | 4 | 5;
+                                    /** @enum {boolean} */
+                                    deleted?: true;
                                 }[];
                                 createdAt: string;
                             };
@@ -42041,24 +42238,26 @@ export interface components {
             id?: string;
             username: string;
             name: string;
-            /** Format: email */
-            email: string;
+            email: string | "";
             image?: string | null;
             introduction?: string;
             createdAt: string;
             admin?: boolean;
             /** @enum {integer} */
             status?: 1 | 2 | 3 | 4 | 5;
+            /** @enum {boolean} */
+            deleted?: true;
         };
         PageUser: {
             _id: string;
             id?: string;
             username: string;
             name: string;
-            /** Format: email */
-            email: string;
+            email: string | "";
             image?: string | null;
             createdAt: string;
+            /** @enum {boolean} */
+            deleted?: true;
         };
         Page: {
             _id: string;
@@ -42074,10 +42273,11 @@ export interface components {
                     id?: string;
                     username: string;
                     name: string;
-                    /** Format: email */
-                    email: string;
+                    email: string | "";
                     image?: string | null;
                     createdAt: string;
+                    /** @enum {boolean} */
+                    deleted?: true;
                 } | null;
                 createdAt: string;
                 meta?: {
@@ -42109,20 +42309,22 @@ export interface components {
                     id?: string;
                     username: string;
                     name: string;
-                    /** Format: email */
-                    email: string;
+                    email: string | "";
                     image?: string | null;
                     createdAt: string;
+                    /** @enum {boolean} */
+                    deleted?: true;
                 } | null;
                 contributors?: (string | {
                     _id: string;
                     id?: string;
                     username: string;
                     name: string;
-                    /** Format: email */
-                    email: string;
+                    email: string | "";
                     image?: string | null;
                     createdAt: string;
+                    /** @enum {boolean} */
+                    deleted?: true;
                 })[];
                 message?: string;
                 /** @enum {string} */
@@ -42140,20 +42342,22 @@ export interface components {
                 id?: string;
                 username: string;
                 name: string;
-                /** Format: email */
-                email: string;
+                email: string | "";
                 image?: string | null;
                 createdAt: string;
+                /** @enum {boolean} */
+                deleted?: true;
             } | null;
             lastUpdateUser?: string | {
                 _id: string;
                 id?: string;
                 username: string;
                 name: string;
-                /** Format: email */
-                email: string;
+                email: string | "";
                 image?: string | null;
                 createdAt: string;
+                /** @enum {boolean} */
+                deleted?: true;
             } | null;
             /** @default 0 */
             commentCount: number;
@@ -42212,10 +42416,11 @@ export interface components {
                     id?: string;
                     username: string;
                     name: string;
-                    /** Format: email */
-                    email: string;
+                    email: string | "";
                     image?: string | null;
                     createdAt: string;
+                    /** @enum {boolean} */
+                    deleted?: true;
                 } | null;
                 createdAt: string;
                 meta?: {
@@ -42247,20 +42452,22 @@ export interface components {
                     id?: string;
                     username: string;
                     name: string;
-                    /** Format: email */
-                    email: string;
+                    email: string | "";
                     image?: string | null;
                     createdAt: string;
+                    /** @enum {boolean} */
+                    deleted?: true;
                 } | null;
                 contributors?: (string | {
                     _id: string;
                     id?: string;
                     username: string;
                     name: string;
-                    /** Format: email */
-                    email: string;
+                    email: string | "";
                     image?: string | null;
                     createdAt: string;
+                    /** @enum {boolean} */
+                    deleted?: true;
                 })[];
                 message?: string;
                 /** @enum {string} */
@@ -42278,20 +42485,22 @@ export interface components {
                 id?: string;
                 username: string;
                 name: string;
-                /** Format: email */
-                email: string;
+                email: string | "";
                 image?: string | null;
                 createdAt: string;
+                /** @enum {boolean} */
+                deleted?: true;
             } | null;
             lastUpdateUser?: {
                 _id: string;
                 id?: string;
                 username: string;
                 name: string;
-                /** Format: email */
-                email: string;
+                email: string | "";
                 image?: string | null;
                 createdAt: string;
+                /** @enum {boolean} */
+                deleted?: true;
             } | null;
             /** @default 0 */
             commentCount: number;
@@ -42337,10 +42546,11 @@ export interface components {
                 id?: string;
                 username: string;
                 name: string;
-                /** Format: email */
-                email: string;
+                email: string | "";
                 image?: string | null;
                 createdAt: string;
+                /** @enum {boolean} */
+                deleted?: true;
             } | null;
             createdAt: string;
             meta?: {
@@ -42372,20 +42582,22 @@ export interface components {
                 id?: string;
                 username: string;
                 name: string;
-                /** Format: email */
-                email: string;
+                email: string | "";
                 image?: string | null;
                 createdAt: string;
+                /** @enum {boolean} */
+                deleted?: true;
             } | null;
             contributors?: (string | {
                 _id: string;
                 id?: string;
                 username: string;
                 name: string;
-                /** Format: email */
-                email: string;
+                email: string | "";
                 image?: string | null;
                 createdAt: string;
+                /** @enum {boolean} */
+                deleted?: true;
             })[];
             message?: string;
             /** @enum {string} */
@@ -42466,10 +42678,11 @@ export interface components {
                         id?: string;
                         username: string;
                         name: string;
-                        /** Format: email */
-                        email: string;
+                        email: string | "";
                         image?: string | null;
                         createdAt: string;
+                        /** @enum {boolean} */
+                        deleted?: true;
                     } | null;
                     createdAt: string;
                     rendererVersion?: string;
@@ -42481,20 +42694,22 @@ export interface components {
                         id?: string;
                         username: string;
                         name: string;
-                        /** Format: email */
-                        email: string;
+                        email: string | "";
                         image?: string | null;
                         createdAt: string;
+                        /** @enum {boolean} */
+                        deleted?: true;
                     } | null;
                     contributors?: (string | {
                         _id: string;
                         id?: string;
                         username: string;
                         name: string;
-                        /** Format: email */
-                        email: string;
+                        email: string | "";
                         image?: string | null;
                         createdAt: string;
+                        /** @enum {boolean} */
+                        deleted?: true;
                     })[];
                     message?: string;
                     /** @enum {string} */
@@ -42512,20 +42727,22 @@ export interface components {
                     id?: string;
                     username: string;
                     name: string;
-                    /** Format: email */
-                    email: string;
+                    email: string | "";
                     image?: string | null;
                     createdAt: string;
+                    /** @enum {boolean} */
+                    deleted?: true;
                 } | null;
                 lastUpdateUser?: string | {
                     _id: string;
                     id?: string;
                     username: string;
                     name: string;
-                    /** Format: email */
-                    email: string;
+                    email: string | "";
                     image?: string | null;
                     createdAt: string;
+                    /** @enum {boolean} */
+                    deleted?: true;
                 } | null;
                 /** @default 0 */
                 commentCount: number;
@@ -42579,10 +42796,11 @@ export interface components {
                         id?: string;
                         username: string;
                         name: string;
-                        /** Format: email */
-                        email: string;
+                        email: string | "";
                         image?: string | null;
                         createdAt: string;
+                        /** @enum {boolean} */
+                        deleted?: true;
                     } | null;
                     createdAt: string;
                     meta?: {
@@ -42614,20 +42832,22 @@ export interface components {
                         id?: string;
                         username: string;
                         name: string;
-                        /** Format: email */
-                        email: string;
+                        email: string | "";
                         image?: string | null;
                         createdAt: string;
+                        /** @enum {boolean} */
+                        deleted?: true;
                     } | null;
                     contributors?: (string | {
                         _id: string;
                         id?: string;
                         username: string;
                         name: string;
-                        /** Format: email */
-                        email: string;
+                        email: string | "";
                         image?: string | null;
                         createdAt: string;
+                        /** @enum {boolean} */
+                        deleted?: true;
                     })[];
                     message?: string;
                     /** @enum {string} */
@@ -42645,20 +42865,22 @@ export interface components {
                     id?: string;
                     username: string;
                     name: string;
-                    /** Format: email */
-                    email: string;
+                    email: string | "";
                     image?: string | null;
                     createdAt: string;
+                    /** @enum {boolean} */
+                    deleted?: true;
                 } | null;
                 lastUpdateUser?: string | {
                     _id: string;
                     id?: string;
                     username: string;
                     name: string;
-                    /** Format: email */
-                    email: string;
+                    email: string | "";
                     image?: string | null;
                     createdAt: string;
+                    /** @enum {boolean} */
+                    deleted?: true;
                 } | null;
                 /** @default 0 */
                 commentCount: number;
@@ -42707,10 +42929,11 @@ export interface components {
                         id?: string;
                         username: string;
                         name: string;
-                        /** Format: email */
-                        email: string;
+                        email: string | "";
                         image?: string | null;
                         createdAt: string;
+                        /** @enum {boolean} */
+                        deleted?: true;
                     } | null;
                     createdAt: string;
                     meta?: {
@@ -42742,20 +42965,22 @@ export interface components {
                         id?: string;
                         username: string;
                         name: string;
-                        /** Format: email */
-                        email: string;
+                        email: string | "";
                         image?: string | null;
                         createdAt: string;
+                        /** @enum {boolean} */
+                        deleted?: true;
                     } | null;
                     contributors?: (string | {
                         _id: string;
                         id?: string;
                         username: string;
                         name: string;
-                        /** Format: email */
-                        email: string;
+                        email: string | "";
                         image?: string | null;
                         createdAt: string;
+                        /** @enum {boolean} */
+                        deleted?: true;
                     })[];
                     message?: string;
                     /** @enum {string} */
@@ -42773,20 +42998,22 @@ export interface components {
                     id?: string;
                     username: string;
                     name: string;
-                    /** Format: email */
-                    email: string;
+                    email: string | "";
                     image?: string | null;
                     createdAt: string;
+                    /** @enum {boolean} */
+                    deleted?: true;
                 } | null;
                 lastUpdateUser?: string | {
                     _id: string;
                     id?: string;
                     username: string;
                     name: string;
-                    /** Format: email */
-                    email: string;
+                    email: string | "";
                     image?: string | null;
                     createdAt: string;
+                    /** @enum {boolean} */
+                    deleted?: true;
                 } | null;
                 /** @default 0 */
                 commentCount: number;
@@ -42841,10 +43068,11 @@ export interface components {
                         id?: string;
                         username: string;
                         name: string;
-                        /** Format: email */
-                        email: string;
+                        email: string | "";
                         image?: string | null;
                         createdAt: string;
+                        /** @enum {boolean} */
+                        deleted?: true;
                     } | null;
                     createdAt: string;
                     meta?: {
@@ -42876,20 +43104,22 @@ export interface components {
                         id?: string;
                         username: string;
                         name: string;
-                        /** Format: email */
-                        email: string;
+                        email: string | "";
                         image?: string | null;
                         createdAt: string;
+                        /** @enum {boolean} */
+                        deleted?: true;
                     } | null;
                     contributors?: (string | {
                         _id: string;
                         id?: string;
                         username: string;
                         name: string;
-                        /** Format: email */
-                        email: string;
+                        email: string | "";
                         image?: string | null;
                         createdAt: string;
+                        /** @enum {boolean} */
+                        deleted?: true;
                     })[];
                     message?: string;
                     /** @enum {string} */
@@ -42907,20 +43137,22 @@ export interface components {
                     id?: string;
                     username: string;
                     name: string;
-                    /** Format: email */
-                    email: string;
+                    email: string | "";
                     image?: string | null;
                     createdAt: string;
+                    /** @enum {boolean} */
+                    deleted?: true;
                 } | null;
                 lastUpdateUser?: {
                     _id: string;
                     id?: string;
                     username: string;
                     name: string;
-                    /** Format: email */
-                    email: string;
+                    email: string | "";
                     image?: string | null;
                     createdAt: string;
+                    /** @enum {boolean} */
+                    deleted?: true;
                 } | null;
                 /** @default 0 */
                 commentCount: number;
@@ -42994,14 +43226,15 @@ export interface components {
                 id?: string;
                 username: string;
                 name: string;
-                /** Format: email */
-                email: string;
+                email: string | "";
                 image?: string | null;
                 introduction?: string;
                 createdAt: string;
                 admin?: boolean;
                 /** @enum {integer} */
                 status?: 1 | 2 | 3 | 4 | 5;
+                /** @enum {boolean} */
+                deleted?: true;
             }[];
             seenUsersCount: number;
         };
@@ -43019,10 +43252,11 @@ export interface components {
                         id?: string;
                         username: string;
                         name: string;
-                        /** Format: email */
-                        email: string;
+                        email: string | "";
                         image?: string | null;
                         createdAt: string;
+                        /** @enum {boolean} */
+                        deleted?: true;
                     } | null;
                     createdAt: string;
                     rendererVersion?: string;
@@ -43034,20 +43268,22 @@ export interface components {
                         id?: string;
                         username: string;
                         name: string;
-                        /** Format: email */
-                        email: string;
+                        email: string | "";
                         image?: string | null;
                         createdAt: string;
+                        /** @enum {boolean} */
+                        deleted?: true;
                     } | null;
                     contributors?: (string | {
                         _id: string;
                         id?: string;
                         username: string;
                         name: string;
-                        /** Format: email */
-                        email: string;
+                        email: string | "";
                         image?: string | null;
                         createdAt: string;
+                        /** @enum {boolean} */
+                        deleted?: true;
                     })[];
                     message?: string;
                     /** @enum {string} */
@@ -43065,20 +43301,22 @@ export interface components {
                     id?: string;
                     username: string;
                     name: string;
-                    /** Format: email */
-                    email: string;
+                    email: string | "";
                     image?: string | null;
                     createdAt: string;
+                    /** @enum {boolean} */
+                    deleted?: true;
                 } | null;
                 lastUpdateUser?: string | {
                     _id: string;
                     id?: string;
                     username: string;
                     name: string;
-                    /** Format: email */
-                    email: string;
+                    email: string | "";
                     image?: string | null;
                     createdAt: string;
+                    /** @enum {boolean} */
+                    deleted?: true;
                 } | null;
                 /** @default 0 */
                 commentCount: number;
@@ -43122,14 +43360,15 @@ export interface components {
                 id?: string;
                 username: string;
                 name: string;
-                /** Format: email */
-                email: string;
+                email: string | "";
                 image?: string | null;
                 introduction?: string;
                 createdAt: string;
                 admin?: boolean;
                 /** @enum {integer} */
                 status?: 1 | 2 | 3 | 4 | 5;
+                /** @enum {boolean} */
+                deleted?: true;
             };
             filePath: string;
             fileName: string;
@@ -43149,14 +43388,15 @@ export interface components {
                 id?: string;
                 username: string;
                 name: string;
-                /** Format: email */
-                email: string;
+                email: string | "";
                 image?: string | null;
                 introduction?: string;
                 createdAt: string;
                 admin?: boolean;
                 /** @enum {integer} */
                 status?: 1 | 2 | 3 | 4 | 5;
+                /** @enum {boolean} */
+                deleted?: true;
             };
             filePath: string;
             fileName: string;
@@ -43176,14 +43416,15 @@ export interface components {
                     id?: string;
                     username: string;
                     name: string;
-                    /** Format: email */
-                    email: string;
+                    email: string | "";
                     image?: string | null;
                     introduction?: string;
                     createdAt: string;
                     admin?: boolean;
                     /** @enum {integer} */
                     status?: 1 | 2 | 3 | 4 | 5;
+                    /** @enum {boolean} */
+                    deleted?: true;
                 };
                 filePath: string;
                 fileName: string;
@@ -43205,14 +43446,15 @@ export interface components {
                     id?: string;
                     username: string;
                     name: string;
-                    /** Format: email */
-                    email: string;
+                    email: string | "";
                     image?: string | null;
                     introduction?: string;
                     createdAt: string;
                     admin?: boolean;
                     /** @enum {integer} */
                     status?: 1 | 2 | 3 | 4 | 5;
+                    /** @enum {boolean} */
+                    deleted?: true;
                 };
                 filePath: string;
                 fileName: string;
@@ -43232,14 +43474,15 @@ export interface components {
                     id?: string;
                     username: string;
                     name: string;
-                    /** Format: email */
-                    email: string;
+                    email: string | "";
                     image?: string | null;
                     introduction?: string;
                     createdAt: string;
                     admin?: boolean;
                     /** @enum {integer} */
                     status?: 1 | 2 | 3 | 4 | 5;
+                    /** @enum {boolean} */
+                    deleted?: true;
                 };
             }[];
         };
@@ -43253,14 +43496,15 @@ export interface components {
                     id?: string;
                     username: string;
                     name: string;
-                    /** Format: email */
-                    email: string;
+                    email: string | "";
                     image?: string | null;
                     introduction?: string;
                     createdAt: string;
                     admin?: boolean;
                     /** @enum {integer} */
                     status?: 1 | 2 | 3 | 4 | 5;
+                    /** @enum {boolean} */
+                    deleted?: true;
                 };
                 filePath: string;
                 fileName: string;
@@ -43281,14 +43525,15 @@ export interface components {
                         id?: string;
                         username: string;
                         name: string;
-                        /** Format: email */
-                        email: string;
+                        email: string | "";
                         image?: string | null;
                         introduction?: string;
                         createdAt: string;
                         admin?: boolean;
                         /** @enum {integer} */
                         status?: 1 | 2 | 3 | 4 | 5;
+                        /** @enum {boolean} */
+                        deleted?: true;
                     };
                     filePath: string;
                     fileName: string;
@@ -43308,14 +43553,15 @@ export interface components {
                         id?: string;
                         username: string;
                         name: string;
-                        /** Format: email */
-                        email: string;
+                        email: string | "";
                         image?: string | null;
                         introduction?: string;
                         createdAt: string;
                         admin?: boolean;
                         /** @enum {integer} */
                         status?: 1 | 2 | 3 | 4 | 5;
+                        /** @enum {boolean} */
+                        deleted?: true;
                     };
                 }[];
             }[];
@@ -43355,6 +43601,8 @@ export interface components {
                 id: string;
                 username: string;
                 displayName: string;
+                /** @enum {boolean} */
+                deleted?: true;
             };
             message: string;
         };
@@ -43426,14 +43674,15 @@ export interface components {
                 id?: string;
                 username: string;
                 name: string;
-                /** Format: email */
-                email: string;
+                email: string | "";
                 image?: string | null;
                 introduction?: string;
                 createdAt: string;
                 admin?: boolean;
                 /** @enum {integer} */
                 status?: 1 | 2 | 3 | 4 | 5;
+                /** @enum {boolean} */
+                deleted?: true;
             };
         };
         ListAdminUsersRequest: {
@@ -43450,14 +43699,15 @@ export interface components {
                 id?: string;
                 username: string;
                 name: string;
-                /** Format: email */
-                email: string;
+                email: string | "";
                 image?: string | null;
                 introduction?: string;
                 createdAt: string;
                 admin?: boolean;
                 /** @enum {integer} */
                 status?: 1 | 2 | 3 | 4 | 5;
+                /** @enum {boolean} */
+                deleted?: true;
                 linkedProviders: string[];
                 home: {
                     /** @enum {string} */
@@ -43485,14 +43735,15 @@ export interface components {
                 id?: string;
                 username: string;
                 name: string;
-                /** Format: email */
-                email: string;
+                email: string | "";
                 image?: string | null;
                 introduction?: string;
                 createdAt: string;
                 admin?: boolean;
                 /** @enum {integer} */
                 status?: 1 | 2 | 3 | 4 | 5;
+                /** @enum {boolean} */
+                deleted?: true;
             }[];
         };
         InviteUsersRequest: {
@@ -43537,14 +43788,15 @@ export interface components {
                 id?: string;
                 username: string;
                 name: string;
-                /** Format: email */
-                email: string;
+                email: string | "";
                 image?: string | null;
                 introduction?: string;
                 createdAt: string;
                 admin?: boolean;
                 /** @enum {integer} */
                 status?: 1 | 2 | 3 | 4 | 5;
+                /** @enum {boolean} */
+                deleted?: true;
             };
         };
         UpdateAdminUserEmailRequest: {
@@ -43943,6 +44195,8 @@ export interface components {
                 [key: string]: {
                     name: string;
                     username: string;
+                    /** @enum {boolean} */
+                    deleted?: true;
                 };
             };
         } | {
@@ -43961,6 +44215,8 @@ export interface components {
                 [key: string]: {
                     name: string;
                     username: string;
+                    /** @enum {boolean} */
+                    deleted?: true;
                 };
             };
         };
@@ -44508,6 +44764,8 @@ export interface components {
                 [key: string]: {
                     name: string;
                     username: string;
+                    /** @enum {boolean} */
+                    deleted?: true;
                 };
             };
         } | {
@@ -44533,6 +44791,8 @@ export interface components {
                 [key: string]: {
                     name: string;
                     username: string;
+                    /** @enum {boolean} */
+                    deleted?: true;
                 };
             };
             expectedRevision: string | null;
@@ -45039,6 +45299,8 @@ export interface components {
                 [key: string]: {
                     name: string;
                     username: string;
+                    /** @enum {boolean} */
+                    deleted?: true;
                 };
             };
             previewDigest: string;
@@ -45287,6 +45549,8 @@ export interface components {
                     [key: string]: {
                         name: string;
                         username: string;
+                        /** @enum {boolean} */
+                        deleted?: true;
                     };
                 };
             } | null;
@@ -45527,6 +45791,8 @@ export interface components {
                 [key: string]: {
                     name: string;
                     username: string;
+                    /** @enum {boolean} */
+                    deleted?: true;
                 };
             };
             requiredAcknowledgements: ("scope-expands" | "scope-contracts" | "approver-loses-manage" | "proposer-loses-manage" | "inheritance-changes")[];
@@ -45562,6 +45828,8 @@ export interface components {
                     [key: string]: {
                         name: string;
                         username: string;
+                        /** @enum {boolean} */
+                        deleted?: true;
                     };
                 };
             };
@@ -45578,10 +45846,11 @@ export interface components {
                 id?: string;
                 username: string;
                 name: string;
-                /** Format: email */
-                email: string;
+                email: string | "";
                 image?: string | null;
                 createdAt: string;
+                /** @enum {boolean} */
+                deleted?: true;
             } | null;
             /**
              * @description discriminator enum property added by openapi-typescript
@@ -45594,20 +45863,22 @@ export interface components {
                 id?: string;
                 username: string;
                 name: string;
-                /** Format: email */
-                email: string;
+                email: string | "";
                 image?: string | null;
                 createdAt: string;
+                /** @enum {boolean} */
+                deleted?: true;
             } | null;
             contributors?: {
                 _id: string;
                 id?: string;
                 username: string;
                 name: string;
-                /** Format: email */
-                email: string;
+                email: string | "";
                 image?: string | null;
                 createdAt: string;
+                /** @enum {boolean} */
+                deleted?: true;
             }[];
             /** @enum {string} */
             editVia?: "web" | "oauth" | "pat";
@@ -45624,10 +45895,11 @@ export interface components {
                 id?: string;
                 username: string;
                 name: string;
-                /** Format: email */
-                email: string;
+                email: string | "";
                 image?: string | null;
                 createdAt: string;
+                /** @enum {boolean} */
+                deleted?: true;
             } | null;
             /**
              * @description discriminator enum property added by openapi-typescript

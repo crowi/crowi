@@ -100,6 +100,18 @@ describe('PageHistory merged timeline', () => {
     expect(revisionAuthor.closest('tr')).not.toBe(eventActor.closest('tr'));
   });
 
+  it('shows contributors, deleted ones by the shared label, even when the saver is unknown', () => {
+    const gone: PageUser = { ...baseUser('gone-id', 'Gone'), name: '', username: '', email: '', deleted: true };
+    mockHistory([baseContentRow({ id: 'content-1', revisionId: 'rev-1', savedBy: null, contributors: [gone, baseUser('alice-id', 'Alice')] })]);
+
+    render(createElement(PageHistory, { pageId: 'page-1', pagePath: '/some/page' }), { wrapper: makeWrapper() });
+
+    expect(screen.getByText(m['page_history.unknown_author']())).toBeDefined();
+    const names = new Intl.ListFormat('ja', { style: 'long', type: 'conjunction' }).format([m['users.deleted_user'](), 'Alice']);
+    expect(screen.getByText(m['collab.history_with_others']({ names }))).toBeDefined();
+    expect(screen.getByRole('radio', { name: m['page_history.select_from']({ revision: 'rev-1'.slice(-8) }) })).toBeDefined();
+  });
+
   it('renders metadata events without a subtree badge when no subtree operation exists', () => {
     mockHistory([
       baseEventRow({ id: 'rename-event', kind: 'page_renamed', actor: null }),

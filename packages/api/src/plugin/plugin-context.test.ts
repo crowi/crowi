@@ -322,7 +322,10 @@ describe('isReadableByEveryoneがlegacyはPUBLIC/live、modelはeveryone READ、
         effectiveAccessPolicyId: head._id,
       });
     };
-    const ownerShared = await anchored('owner-shared', 4, [fixtures.binding('role', everyone, 'read'), fixtures.binding('user', creator._id, 'manage')]);
+    const ownerShared = await anchored('public-closed/owner-shared', 4, [
+      fixtures.binding('role', everyone, 'read'),
+      fixtures.binding('user', creator._id, 'manage'),
+    ]);
     const publicClosed = await anchored('public-closed', 1, [fixtures.binding('user', creator._id, 'manage')]);
     const excluded = await fixtures.makeUser(crowi);
     // An exact user binding overrides the user's Roles, so `none` for one user means not everyone may read.
@@ -346,6 +349,16 @@ describe('isReadableByEveryoneがlegacyはPUBLIC/live、modelはeveryone READ、
       effectiveAccessPolicyId: root?._id,
       accessPolicyTransition: { operationId: fixtures.newId() },
     });
+    // Rows written before `status` existed carry no such field; the draft and renaming rows share the same policy.
+    const unsetStatus = await fixtures.insertRawPage({ path: `${PREFIX}/unset-status`, grant: 1, redirectTo: null, effectiveAccessPolicyId: root?._id });
+    const draft = await fixtures.insertRawPage({ path: `${PREFIX}/draft`, grant: 1, status: 'draft', redirectTo: null, effectiveAccessPolicyId: root?._id });
+    const renaming = await fixtures.insertRawPage({
+      path: `${PREFIX}/renaming`,
+      grant: 1,
+      status: 'renaming',
+      redirectTo: null,
+      effectiveAccessPolicyId: root?._id,
+    });
     const unpointed = await fixtures.insertRawPage({ path: `${PREFIX}/unpointed`, grant: 1, status: 'published', redirectTo: null });
     const trashed = await fixtures.insertRawPage({
       path: `/trash${PREFIX}/t`,
@@ -357,10 +370,9 @@ describe('isReadableByEveryoneがlegacyはPUBLIC/live、modelはeveryone READ、
     const read = async () =>
       Object.fromEntries(
         await Promise.all(
-          Object.entries({ ownerShared, publicClosed, everyoneButOne, publicRoot, marked, unpointed, trashed }).map(async ([name, id]) => [
-            name,
-            await ctx.pageAccess.isReadableByEveryone(String(id)),
-          ]),
+          Object.entries({ ownerShared, publicClosed, everyoneButOne, publicRoot, marked, unsetStatus, draft, renaming, unpointed, trashed }).map(
+            async ([name, id]) => [name, await ctx.pageAccess.isReadableByEveryone(String(id))],
+          ),
         ),
       );
 
@@ -370,6 +382,9 @@ describe('isReadableByEveryoneがlegacyはPUBLIC/live、modelはeveryone READ、
       everyoneButOne: true,
       publicRoot: true,
       marked: false,
+      unsetStatus: true,
+      draft: false,
+      renaming: false,
       unpointed: true,
       trashed: false,
     });
@@ -380,6 +395,9 @@ describe('isReadableByEveryoneがlegacyはPUBLIC/live、modelはeveryone READ、
       everyoneButOne: false,
       publicRoot: true,
       marked: false,
+      unsetStatus: true,
+      draft: false,
+      renaming: false,
       unpointed: false,
       trashed: false,
     });

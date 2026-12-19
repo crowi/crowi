@@ -18,7 +18,7 @@ import type { UserDocument } from 'src/models/user';
 import { coreLogger } from 'src/renderer';
 import { hasPendingRenderMarker, redispatchPendingCodeBlocks } from 'src/renderer/core';
 import { RENDERER_PIPELINE_VERSION } from 'src/renderer/version';
-import { isPopulatedUser, type PopulatedUser, toISOStringOrNull, toPageUser, toStringId } from './ts-rest-helpers';
+import { type PopulatedUser, resolvePageUser, toISOStringOrNull, toPageUser, toStringId } from './ts-rest-helpers';
 
 /**
  * Shape of a populated `revision` field as it appears on Mongoose documents
@@ -422,8 +422,8 @@ const pageCommonFields = (page: EnrichedPage) => {
       redirectTo: pageObj.redirectTo || null,
       status: (pageObj.status as 'wip' | 'published' | 'deleted' | 'deprecated' | 'draft') || undefined,
       grant: pageObj.grant,
-      creator: pageObj.creator && isPopulatedUser(pageObj.creator) ? toPageUser(pageObj.creator) : null,
-      lastUpdateUser: pageObj.lastUpdateUser && isPopulatedUser(pageObj.lastUpdateUser) ? toPageUser(pageObj.lastUpdateUser) : null,
+      creator: resolvePageUser(pageObj.creator),
+      lastUpdateUser: resolvePageUser(pageObj.lastUpdateUser),
       commentCount: pageObj.commentCount || 0,
       extended: pageObj.extended,
       createdAt: toISOStringOrNull(pageObj.createdAt) || EPOCH_ISO,

@@ -52,17 +52,39 @@ export const EXCERPT_MAX_CHARS = 1000;
 const SOURCE_SCAN_CHARS = EXCERPT_MAX_CHARS * 4;
 
 /**
- * The card for a link that gets no rich preview: not everyone may read the
- * page, or there is no such page.
+ * The card for a link that gets no preview: no card could be built for the
+ * posted URL (no such page, not readable by everyone, or no folder to show).
  *
- * It takes the posted URL and nothing about a page on purpose, so the two
- * cases cannot differ (RFC-0013 §8, RFC-0026 §6).
+ * It takes the posted URL and nothing about a page on purpose, so the cases
+ * cannot differ (RFC-0013 §8, RFC-0026 §6).
  */
 export function buildUnavailableAttachment(url: string): SlackUnfurlAttachment {
   return {
-    title: '🔒 Crowi page',
+    title: 'Crowi link',
     title_link: url,
-    text: 'This page is restricted or does not exist.',
+    text: 'No preview available for this link.',
+  };
+}
+
+/** Folder card counts stop here; a larger number is shown as "More than N". */
+export const FOLDER_PAGE_COUNT_LIMIT = 10;
+
+/**
+ * The card for a link to a folder (a path with no page of its own) that has
+ * pages readable by everyone below it. Carries only the folder name taken from
+ * the posted URL and a count capped at `FOLDER_PAGE_COUNT_LIMIT + 1`, so it
+ * reveals nothing about the pages themselves. `readableCount` must be 1 or more.
+ */
+export function buildFolderAttachment(url: string, folderPath: string, readableCount: number): SlackUnfurlAttachment {
+  const text =
+    readableCount > FOLDER_PAGE_COUNT_LIMIT
+      ? `More than ${FOLDER_PAGE_COUNT_LIMIT} pages readable by everyone.`
+      : `${readableCount} ${readableCount === 1 ? 'page' : 'pages'} readable by everyone.`;
+  return {
+    title: escapeSlackText(`${pageTitle(folderPath)}/`),
+    title_link: url,
+    footer: escapeSlackText(pageBreadcrumb(folderPath)),
+    text,
   };
 }
 

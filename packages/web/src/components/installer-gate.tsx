@@ -3,15 +3,13 @@
 import { Loader2 } from 'lucide-react';
 import { usePathname, useRouter } from 'next/navigation';
 import { useEffect, useSyncExternalStore } from 'react';
-import { useInstallerStatus } from '@/lib/use-installer-status';
+import { INSTALLED_FLAG, useInstallerStatus } from '@/lib/use-installer-status';
 
 // Once an instance is installed it can never be uninstalled, so we cache
 // that fact per-origin and skip the gate on every subsequent load. The cache
 // is read through useSyncExternalStore so the server snapshot ("unknown")
 // drives the hydration render and the client snapshot only takes over
 // afterwards — preserving SSR ↔ hydration parity without setState-in-effect.
-const INSTALLED_FLAG = 'crowi:installed';
-
 const subscribeInstalledFlag = () => () => {};
 const getInstalledFlag = () => localStorage.getItem(INSTALLED_FLAG) === '1';
 const getInstalledFlagServer = () => false;

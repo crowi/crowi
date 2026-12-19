@@ -45,7 +45,7 @@ import { readViewer } from 'src/service/page-authorization-read';
 import { authorizeCreateScope } from 'src/service/page-authorization-write';
 import { isArtifactBody } from 'src/service/page-body-write';
 import { deletePageWithMode } from 'src/service/page-history/deletion';
-import { isDraftHiddenFrom, isValidObjectId, toISOStringOrNull } from 'src/util/ts-rest-helpers';
+import { isDeletedUserStatus, isDraftHiddenFrom, isValidObjectId, toISOStringOrNull } from 'src/util/ts-rest-helpers';
 
 import type { CrowiHonoBindings } from '../app';
 import { applyScope } from '../middleware/require-scope';
@@ -147,13 +147,31 @@ export const registerDraftRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(ap
             return c.json({ pageId: existing._id.toString() }, 201);
           }
           const owner = existing.creator ? ((await User.findById(existing.creator)) as UserDocument | null) : null;
+          if (!owner) {
+            return c.json(
+              {
+                error: 'path_taken_by_draft' as const,
+                owner: { id: '', username: 'unknown', displayName: 'unknown' },
+                message: 'This page is being created by another user.',
+              },
+              409,
+            );
+          }
+          if (isDeletedUserStatus(owner.status)) {
+            return c.json(
+              {
+                error: 'path_taken_by_draft' as const,
+                owner: { id: owner._id.toString(), username: '', displayName: '', deleted: true as const },
+                message: 'This page is being created by a deleted user.',
+              },
+              409,
+            );
+          }
           return c.json(
             {
               error: 'path_taken_by_draft' as const,
-              owner: owner
-                ? { id: owner._id.toString(), username: owner.username, displayName: owner.name }
-                : { id: '', username: 'unknown', displayName: 'unknown' },
-              message: owner ? `This page is being created by @${owner.username}.` : 'This page is being created by another user.',
+              owner: { id: owner._id.toString(), username: owner.username, displayName: owner.name },
+              message: `This page is being created by @${owner.username}.`,
             },
             409,
           );

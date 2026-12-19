@@ -51,4 +51,9 @@ describe('page access labels', () => {
       `${m['edit.page_access.principal_user']()} ${m['user_picker.unknown_user']({ id: 'u2' })}`,
     );
   });
+
+  it('reads a deleted user binding as the shared label alone', () => {
+    const names = { ...NO_PRINCIPAL_NAMES, userNames: { u1: { name: '', username: '', deleted: true as const } } };
+    expect(principalLabel({ principalType: 'user', principalId: 'u1' }, names)).toBe(`${m['edit.page_access.principal_user']()} ${m['users.deleted_user']()}`);
+  });
 });

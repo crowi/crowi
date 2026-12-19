@@ -229,6 +229,21 @@ describe('renderAccessChangeResult', () => {
     expect(out()).toContain(`roles after: Editors (${ROLE}), ${id(50)}`);
   });
 
+  it('names a deleted user as "deleted user (<id>)" without an empty name or @', () => {
+    renderAccessChangeResult({
+      surface: 'status',
+      body: plan({
+        details: evaluation({
+          diff: { kind: 'membership', userId: USER, roleId: ROLE, roleIds: { before: [], after: [ROLE] } },
+          userNames: { [USER]: { name: '', username: '', deleted: true } },
+        }),
+      }),
+      globals,
+    });
+    expect(out()).toContain(`membership user deleted user (${USER}) in role`);
+    expect(out()).not.toContain('(@)');
+  });
+
   it('shows the operationFailureCode and the approver-loses-manage note, and no re-propose advice for recovery-closed', () => {
     renderAccessChangeResult({
       surface: 'apply',

@@ -9,7 +9,7 @@ import type { BookmarkDocument } from 'src/models/bookmark';
 import type { PageDocument } from 'src/models/page';
 import type { UserDocument } from 'src/models/user';
 import { type EnrichedPage, type PageLike, pageToListRowResponse, populatePageRelationData } from 'src/util/page-response';
-import { type PopulatedUser, isPopulatedUser, toISOStringOrNull, toPageUser, toStringId } from 'src/util/ts-rest-helpers';
+import { type PopulatedUser, resolvePageUser, toISOStringOrNull, toStringId } from 'src/util/ts-rest-helpers';
 
 export interface BookmarkLike {
   _id: Types.ObjectId | string;
@@ -37,7 +37,7 @@ const bookmarkBase = (bookmark: BookmarkDocument | BookmarkLike) => {
     typeof (bookmark as BookmarkDocument).toObject === 'function' ? (bookmark as BookmarkDocument).toObject() : (bookmark as BookmarkLike);
   return {
     _id: toStringId(obj._id),
-    user: isPopulatedUser(obj.user) ? toPageUser(obj.user) : toStringId(obj.user as Types.ObjectId | string),
+    user: resolvePageUser(obj.user) ?? toStringId(obj.user as Types.ObjectId | string),
     createdAt: toISOStringOrNull(obj.createdAt) || new Date().toISOString(),
   };
 };

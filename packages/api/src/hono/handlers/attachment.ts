@@ -102,10 +102,10 @@ import { isPopulatedRevision } from 'src/util/page-response';
 import { createRateLimiter } from 'src/util/rate-limit';
 import { resolveRedisKeyspaceIfEnabled } from 'src/util/redis-keyspace';
 import {
-  isPopulatedUser,
   isValidObjectId,
   loadGrantedPage,
   type PopulatedUserPublic,
+  resolveUserPublic,
   toISOStringOrNull,
   toStringId,
   toUserPublic,
@@ -357,12 +357,12 @@ export const attachmentToResponse = (attachment: AttachmentDocument, inUse: bool
   };
 
   const creator = obj.creator;
-  const creatorPublic = isPopulatedUser(creator)
-    ? toUserPublic(creator)
-    : // Fallback when creator is unpopulated (shouldn't happen on our
-      // paths because list / add both populate, but the schema requires
-      // the public shape so synthesize the minimum surface).
-      toUserPublic({ _id: creator ? toStringId(creator as Types.ObjectId | string) : '' });
+  const creatorPublic =
+    resolveUserPublic(creator) ??
+    // Fallback when creator is unpopulated (shouldn't happen on our
+    // paths because list / add both populate, but the schema requires
+    // the public shape so synthesize the minimum surface).
+    toUserPublic({ _id: creator ? toStringId(creator as Types.ObjectId | string) : '', status: undefined });
 
   return {
     _id: toStringId(obj._id as Types.ObjectId | string),
@@ -638,9 +638,8 @@ export const registerAttachmentRoutes = <E extends OpenAPIHono<CrowiHonoBindings
               referencingRevisions: refs.map((r) => ({
                 revisionId: r.revisionId,
                 createdAt: r.createdAt,
-                author: isPopulatedUser(r.author)
-                  ? toUserPublic(r.author)
-                  : toUserPublic({ _id: r.author ? toStringId(r.author as Types.ObjectId | string) : '' }),
+                author:
+                  resolveUserPublic(r.author) ?? toUserPublic({ _id: r.author ? toStringId(r.author as Types.ObjectId | string) : '', status: undefined }),
               })),
             });
           }

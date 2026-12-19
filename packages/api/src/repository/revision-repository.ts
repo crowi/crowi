@@ -5,6 +5,8 @@ export type RevisionListUser = Readonly<{
   email: string | null;
   image?: string | null;
   createdAt?: Date | string | null;
+  /** Set only for a logically deleted user, whose profile fields are already blank. */
+  deleted?: true;
 }>;
 
 export type RevisionListRow = Readonly<{

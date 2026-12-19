@@ -12,9 +12,11 @@ export type PageUserSource = Readonly<{
   email: string | null;
   image?: string | null;
   createdAt?: Date | string | null;
+  deleted?: true;
 }>;
 
-export type PageUserResponse<T extends PageUserSource> = Omit<PageUser, 'username' | 'name' | 'email'> & Pick<T, 'username' | 'name' | 'email'>;
+export type PageUserResponse<T extends PageUserSource> = Omit<PageUser, 'username' | 'name' | 'email' | 'deleted'> &
+  Pick<T, 'username' | 'name' | 'email'> & { deleted?: true };
 
 /**
  * `username` / `name` / `email` are copied as stored (never defaulted); `name` is left off entirely when the
@@ -30,6 +32,7 @@ export const toPageUserResponse = <T extends PageUserSource>(user: T): PageUserR
     email,
     image: user.image || null,
     createdAt: toISOStringOrNull(user.createdAt) || new Date().toISOString(),
+    ...(user.deleted ? { deleted: true as const } : {}),
   };
   return response as unknown as PageUserResponse<T>;
 };

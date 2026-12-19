@@ -1,5 +1,16 @@
 # @crowi/api
 
+## 2.0.0-rc.41
+
+### Patch Changes
+
+- 5576d5c: The rendered page tree returned to API clients and the iOS app no longer lets a link or image keep a `javascript:` URL hidden behind a tab, a newline or a leading control character, and no longer treats a backslash-prefixed host as a relative link. Such links are replaced with `#`, as other disallowed links already were. The web app was not affected.
+- d55c9fa: Page listings and moving a page together with its descendants now match the page path literally. A path containing `.`, `(`, `|` or other regular-expression characters no longer takes in pages outside that path, and a malformed path no longer fails the request with a server error.
+- d80a331: SVG sanitization (diagrams and plugin images) now removes any external resource reference it cannot verify as a local `#id` fragment, including quoted `url(...)` values containing `)` or the other quote, and `image-set()`, `image()`, `cross-fade()` and `src()` in `<style>` text. `@import` written in pieces or behind escaped backslashes in `<style>` text is also neutralised.
+- Updated dependencies [d80a331]
+  - @crowi/plugin-api@1.0.0-rc.14
+  - @crowi/api-contract@2.0.0-rc.41
+
 ## 2.0.0-rc.40
 
 ### Patch Changes

@@ -304,7 +304,7 @@ describe('Page', () => {
       // Phase 1 only adds the schema fields; the Phase 5 save flow
       // writes them. Until then a freshly-created page must surface
       // them as `null` so callers can branch on "no live state yet".
-      const page = await Page.findOne({ path: '/grant/public' });
+      const page = await Page.findOne({ path: '/grant/public' }).select('+yjsState');
       expect(page.currentRevision).toBeNull();
       expect(page.yjsState).toBeNull();
       expect(page.yjsCheckpointAt).toBeNull();
@@ -317,7 +317,7 @@ describe('Page', () => {
       page.yjsCheckpointAt = new Date('2026-05-14T00:00:00Z');
       await page.save();
 
-      const reloaded = await Page.findById(page._id);
+      const reloaded = await Page.findById(page._id).select('+yjsState');
       const asBuffer = Buffer.isBuffer(reloaded.yjsState) ? reloaded.yjsState : Buffer.from((reloaded.yjsState as any).buffer);
       expect(asBuffer.equals(snapshot)).toBe(true);
       expect(reloaded.yjsCheckpointAt?.toISOString()).toBe('2026-05-14T00:00:00.000Z');
@@ -1418,13 +1418,13 @@ describe('Page', () => {
       }
     });
 
-    test('the shared finders keep yjsState when no projection is passed', async () => {
+    test('the shared finders leave yjsState out when no projection is passed', async () => {
       const [byStart] = await Page.findListByStartWith('/lean-model/', author, { limit: 0 });
       const [child] = await Page.findChildrenByPath('/lean-model', await viewerOf(author), {});
       const [byIds] = await Page.findListByPageIds([byStart._id], { limit: 100 });
       for (const page of [byStart, child, byIds]) {
-        expect(page.isSelected('yjsState')).toBe(true);
-        expect(page.yjsState.toString()).toBe('lean-yjs');
+        expect(page.isSelected('yjsState')).toBe(false);
+        expect(page.yjsState).toBeUndefined();
       }
     });
 
@@ -1994,6 +1994,16 @@ describe('Page', () => {
 
     afterEach(async () => {
       await Page.deleteMany({ path: { $regex: '^/refilter' } });
+    });
+
+    test('populates the creator and the last updater separately, each with its status', async () => {
+      const [page] = await Fixture.generate('Page', [
+        { path: '/refilter/two-users', grant: Page.GRANT_PUBLIC, creator: owner, lastUpdateUser: other, grantedUsers: [owner] },
+      ]);
+      const [found] = await Page.findListByPageIds([page._id], {});
+      expect(String(found.creator._id)).toBe(String(owner._id));
+      expect(String(found.lastUpdateUser._id)).toBe(String(other._id));
+      expect(found.lastUpdateUser.status).toBeDefined();
     });
 
     test('without a viewerId, returns every id regardless of grant (back-compat, no filter applied)', async () => {

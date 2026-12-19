@@ -6,6 +6,7 @@ import { type ConfigRow, restoreCrowiConfig, snapshotCrowiConfig } from 'src/tes
 import { app, crowi, Fixture } from 'src/test/setup';
 import { authHeaders } from 'src/test/test-helpers';
 import { createJwtUtil } from 'src/util/jwt';
+import { toPageUser } from 'src/util/ts-rest-helpers';
 import { createMailTokenUtil } from 'src/util/mail-token';
 import request from 'supertest';
 
@@ -1315,5 +1316,30 @@ describe('user home state (RFC-0026 S-2, AC-17)', () => {
     } finally {
       await PersonalAccessToken.deleteMany({ userId: homeAdmin._id });
     }
+  });
+});
+
+describe('Routes /api/admin/users (Hono) — deleted accounts are not anonymised for admins', () => {
+  it('lists a deleted user with its stored identity and status 4, and a re-activation restores the normal display', async () => {
+    await clearUsers();
+    const admin = await createTestUser({ name: 'Anon Admin', username: 'anonAdmin', email: 'anon-admin@example.com', admin: true });
+    const gone = await createPlainUser({ name: 'Gone Person', username: 'gonePerson', email: 'gone-person@example.com' });
+    const User = crowi.model('User');
+    const stored = { username: `deleted-${gone._id}`, email: `deleted-${gone._id}@deleted.invalid` };
+    await User.collection.updateOne({ _id: gone._id }, { $set: { status: User.STATUS_DELETED, ...stored } });
+
+    const res = await request(app).get('/api/admin/users').query({ q: 'Gone Person' }).set(authHeaders(admin.accessToken));
+
+    expect(res.status).toBe(200);
+    const row = res.body.users.find((u: { _id: string }) => u._id === String(gone._id));
+    expect(row).toMatchObject({ name: 'Gone Person', ...stored, status: 4 });
+    expect(row).not.toHaveProperty('deleted');
+
+    // The stored profile is untouched by the read, and a re-activation shows it again on the general surfaces.
+    expect(await User.collection.findOne({ _id: gone._id })).toMatchObject({ name: 'Gone Person', ...stored, status: User.STATUS_DELETED });
+    await User.collection.updateOne({ _id: gone._id }, { $set: { status: User.STATUS_ACTIVE } });
+    expect(toPageUser((await User.findById(gone._id).lean()) as never)).toMatchObject({ name: 'Gone Person', ...stored });
+    expect(toPageUser((await User.findById(gone._id).lean()) as never)).not.toHaveProperty('deleted');
+    await clearUsers();
   });
 });

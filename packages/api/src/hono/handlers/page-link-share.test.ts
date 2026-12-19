@@ -247,6 +247,25 @@ describe('/api/pages/{pageId}/access/link-share', () => {
     expect(rows.map((row) => [String(row.actorId), String(row.target.userId), row.detail])).toEqual([[String(manager._id), String(outsider._id), 'revoked']]);
   });
 
+  it('lists a deleted claimant as the blank deleted user and still revokes them by id', async () => {
+    await armOn('model');
+    const pageId = await anchored(true);
+    expect((await claim(outsider, pageId, await keyOf(pageId))).status).toBe(200);
+    await collectionOf('users').updateOne({ _id: outsider._id }, { $set: { status: crowi.model('User').STATUS_DELETED } });
+
+    try {
+      expect((await claimants(manager, pageId)).body).toEqual({
+        claimantCount: 1,
+        claimants: [{ userId: String(outsider._id), username: '', name: '', deleted: true }],
+        claimantsTruncated: false,
+      });
+      expect((await revoke(manager, pageId, outsider._id)).body).toEqual({ revoked: true });
+      expect((await claimants(manager, pageId)).body.claimantCount).toBe(0);
+    } finally {
+      await collectionOf('users').updateOne({ _id: outsider._id }, { $set: { status: crowi.model('User').STATUS_ACTIVE } });
+    }
+  });
+
   it('legacy authority needs the key and a grant change deletes the share record', async () => {
     for (const arm of ['off', 'on'] as const) {
       if (arm === 'on') await armOn('legacy');

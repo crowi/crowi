@@ -100,6 +100,9 @@ Caddy forwards the WebSocket `Upgrade` automatically and provisions TLS for you:
 
 ```
 wiki.example.com {
+	# Compress text responses (API JSON, HTML, JS, CSS)
+	encode zstd gzip
+
 	# HTTP API + attachments + OAuth/well-known metadata → api
 	# The api serves both OAuth metadata documents
 	# (`oauth-authorization-server` and RFC 9728 `oauth-protected-resource`),
@@ -127,6 +130,11 @@ wiki.example.com {
 ### nginx (Upgrade headers are manual)
 
 ```nginx
+# Compress text responses (API JSON, HTML, JS, CSS)
+gzip on;
+gzip_types application/json application/javascript text/css text/plain image/svg+xml;
+gzip_min_length 1024;
+
 location /api/         { proxy_pass http://api:3000; }
 location /files/       { proxy_pass http://api:3000; }
 location /.well-known/ { proxy_pass http://api:3000; }  # OAuth discovery, the MCP metadata (/.well-known/oauth-protected-resource and its /api/mcp form), etc.

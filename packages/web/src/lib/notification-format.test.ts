@@ -19,3 +19,15 @@ describe('buildNotificationMessage', () => {
     }
   });
 });
+
+describe('buildNotificationMessage — deleted actors', () => {
+  const gone = { _id: 'u-gone', username: '', name: '', email: '', createdAt: '2026-05-01T00:00:00.000Z', deleted: true as const };
+
+  it('names a deleted first actor with the shared label, alone and among others', () => {
+    const alone = buildNotificationMessage(makeNotification({ actionUsers: [gone] }));
+    expect(alone).toContain(m['users.deleted_user']());
+    const several = buildNotificationMessage(makeNotification({ actionUsers: [gone, { ...gone, _id: 'u-gone-2' }] }));
+    expect(several).toContain(m['users.deleted_user']());
+    expect(several).toContain('1');
+  });
+});

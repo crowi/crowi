@@ -1,3 +1,4 @@
+import { m } from '@paraglide/messages.js';
 import { cleanup, render, screen } from '@testing-library/react';
 import type { ComponentProps } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -39,5 +40,21 @@ describe('PageDisplayUserBadge — legacy attachment URL canonicalization (featu
     // UserAvatar's BoringAvatar fallback SVG also carries `role="img"`.
     const { container } = render(<PageDisplayUserBadge user={makeUser(null)} />);
     expect(container.querySelector('img')).toBeNull();
+  });
+});
+
+describe('PageDisplayUserBadge — deleted and suspended users', () => {
+  it('shows a deleted user as the plain shared label with no link and no stored profile', () => {
+    const { container } = render(
+      <PageDisplayUserBadge user={{ _id: 'u-gone', username: '', name: '', email: '', image: null, createdAt: '2026-01-01T00:00:00.000Z', deleted: true }} />,
+    );
+    expect(screen.getByText(m['users.deleted_user']())).toBeTruthy();
+    expect(container.querySelector('a')).toBeNull();
+    expect(screen.getByLabelText(m['users.deleted_user']())).toBeTruthy();
+  });
+
+  it('links an ordinary (including suspended) user to the profile', () => {
+    render(<PageDisplayUserBadge user={makeUser(null)} />);
+    expect(screen.getByRole('link', { name: 'Alice' }).getAttribute('href')).toBe('/user/alice');
   });
 });

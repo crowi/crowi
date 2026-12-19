@@ -15,6 +15,7 @@ import {
 import { Button } from '@/components/ui/button';
 import { linkClaimRetirementCopy } from '@/lib/link-claim-retirement-copy';
 import { levelLabel, principalTypeLabel } from '@/lib/page-access-labels';
+import { displayUserName, isDeletedDisplayUser } from '@/lib/page-display-user';
 import { type LastResult, type ReviewDisplay, useAccessChangePlanRunner } from '@/lib/use-access-change-plans';
 import { useAuth } from '@/lib/use-auth';
 
@@ -90,7 +91,8 @@ const roleLabel = (id: string, names: Names): string => {
 
 const userLabel = (id: string, names: Names): string => {
   const user = names.userNames[id];
-  return user ? `${user.name || user.username} (@${user.username})` : m['access_plan.no_name']({ id });
+  if (user && isDeletedDisplayUser(user)) return displayUserName(user);
+  return user ? `${displayUserName(user)} (@${user.username})` : m['access_plan.no_name']({ id });
 };
 
 const principalText = (binding: { principalType: string; principalId: string }, names: Names): string => {

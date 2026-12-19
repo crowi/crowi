@@ -166,7 +166,9 @@ function roleLabel(id: string, ev: Evaluation): string {
 
 function userLabel(id: string, ev: Evaluation): string {
   const user = ev.userNames[id];
-  return user === undefined ? id : `${user.name} (@${user.username}) (${id})`;
+  if (user === undefined) return id;
+  if (user.deleted) return `deleted user (${id})`;
+  return `${user.name} (@${user.username}) (${id})`;
 }
 
 function principalLabel(type: string, id: string, ev: Evaluation): string {

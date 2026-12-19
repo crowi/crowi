@@ -891,7 +891,7 @@ export default (crowi: Crowi) => {
       // RFC-0003: binary Y.Doc snapshot. Hocuspocus checkpoints into
       // this field (Phase 4); `onLoadDocument` (Phase 3) reads it.
       // `null` means "no live Yjs state — rebuild from `body`".
-      yjsState: { type: Buffer, default: null },
+      yjsState: { type: Buffer, default: null, select: false },
       // RFC-0003: timestamp anchor for the most recent `yjsState`
       // checkpoint. Driven by the compaction loop (Phase 4).
       yjsCheckpointAt: { type: Date, default: null },
@@ -957,6 +957,8 @@ export default (crowi: Crowi) => {
   // sorted by `createdAt` desc. Without it the listing scans a single-field
   // index then sorts in memory.
   pageSchema.index({ creator: 1, status: 1, createdAt: -1 });
+  // The page list's default order: without it a listing of the root sorts every page in memory.
+  pageSchema.index({ updatedAt: -1 });
   // RFC-0026: resolve "which Pages sit under this policy" and "which Pages sit
   // under this authorization path" without a collection scan.
   pageSchema.index({ effectiveAccessPolicyId: 1, status: 1 });
@@ -1518,7 +1520,10 @@ export default (crowi: Crowi) => {
     return finder
       .skip(offset)
       .limit(limit)
-      .populate([{ path: 'creator', model: 'User' }])
+      .populate([
+        { path: 'creator', model: 'User' },
+        { path: 'lastUpdateUser', model: 'User' },
+      ])
       .exec()
       .then((pages) => populateCanonicalRevisions(crowi, pages, { author: true, select: PAGE_LIST_REVISION_SELECT }));
   };
@@ -1910,7 +1915,7 @@ export default (crowi: Crowi) => {
     if (updaterIds.size > 0) {
       const User = crowi.model('User');
       const users: PopulatedUser[] = await User.find({ _id: { $in: Array.from(updaterIds).map((id) => new Types.ObjectId(id)) } })
-        .select('username name email image createdAt')
+        .select('username name email image createdAt status')
         .lean()
         .exec();
       for (const u of users) {
@@ -2724,8 +2729,11 @@ export type RawPageRow = Readonly<Record<string, unknown>> & { readonly [rawPage
  * and reconstructing presence afterwards would lose the very distinction this exists for.
  * A driver failure surfaces as the redacted operational error and is never retried on a secondary.
  */
-export async function readRawPageRowForAuthorization(crowi: Crowi, pageId: Types.ObjectId): Promise<RawPageRow | null> {
-  const row = await guarded('page', () => crowi.model('Page').collection.findOne({ _id: pageId }, { readPreference: 'primary' }));
+export async function readRawPageRowForAuthorization(crowi: Crowi, pageId: Types.ObjectId, opt: { collabState?: boolean } = {}): Promise<RawPageRow | null> {
+  // The collaborative-editing state can reach megabytes and only the realtime editor reads it, so every other caller
+  // (each page view and each attachment served) leaves it on the server.
+  const projection = opt.collabState ? undefined : { yjsState: 0 };
+  const row = await guarded('page', () => crowi.model('Page').collection.findOne({ _id: pageId }, { readPreference: 'primary', projection }));
   return (row ?? null) as RawPageRow | null;
 }
 
@@ -2746,6 +2754,7 @@ export async function ensurePageIndexes(_crowi: Crowi): Promise<void> {
     { key: { creator: 1 } },
     { key: { lastUpdateUser: 1 } },
     { key: { creator: 1, status: 1, createdAt: -1 } },
+    { key: { updatedAt: -1 } },
     { key: { effectiveAccessPolicyId: 1, status: 1 } },
     { key: { authorizationPath: 1, status: 1 } },
     { key: { 'accessPolicyTransition.operationId': 1, _id: 1 }, partialFilterExpression: { 'accessPolicyTransition.operationId': { $exists: true } } },
