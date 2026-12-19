@@ -54,6 +54,7 @@
 import { createRoute, z } from '@hono/zod-openapi';
 import {
   AddAttachmentResponseSchema,
+  ArtifactMimeInvalidErrorSchema,
   AttachmentErrorSchema,
   AttachmentUploadUrlErrorSchema,
   BeginAttachmentUploadRequestSchema,
@@ -69,6 +70,12 @@ import {
 } from '../schemas/attachment';
 import { AuthenticationRequiredErrorSchema, InternalServerErrorSchema, ValidationErrorSchema } from '../schemas/common';
 import { InsufficientScopeErrorSchema } from '../schemas/oauth';
+import { ArtifactWriteRejectionSchema } from '../schemas/page';
+
+const ARTIFACT_UPLOAD_REJECTION_RESPONSE = {
+  description: 'The artifact upload was refused: ingest rule violation, HTML artifact delivery not configured, or over the artifact size limit',
+  content: { 'application/json': { schema: ArtifactWriteRejectionSchema } },
+};
 
 const PageIdPathParamsSchema = z.object({
   pageId: z.string().openapi({ description: 'Page id (24-char hex ObjectId)', example: '507f1f77bcf86cd799439011' }),
@@ -87,6 +94,7 @@ const AttachmentIdPathParamsSchema = z.object({
  */
 const AddAttachmentBodySchema = z.object({
   file: z.any().openapi({ type: 'string', format: 'binary' }).optional(),
+  artifact: z.string().optional().openapi({ description: '`true` uploads an HTML file as an artifact that can be embedded in a page' }),
 });
 
 // No `intent` field: the MIME allow-list and the size cap are both
@@ -148,8 +156,8 @@ export const addAttachmentRoute = createRoute({
       content: { 'application/json': { schema: AddAttachmentResponseSchema } },
     },
     400: {
-      description: 'Missing file / invalid page id',
-      content: { 'application/json': { schema: AttachmentErrorSchema } },
+      description: 'Missing file / invalid page id / `artifact` declared for a file that is not HTML (`ARTIFACT_MIME_INVALID`)',
+      content: { 'application/json': { schema: z.union([AttachmentErrorSchema, ArtifactMimeInvalidErrorSchema]) } },
     },
     401: {
       description: 'Authentication required',
@@ -167,6 +175,7 @@ export const addAttachmentRoute = createRoute({
       description: 'MIME type not in the unified upload allow-list (feature-attachment-upload-policy)',
       content: { 'application/json': { schema: AttachmentErrorSchema } },
     },
+    422: ARTIFACT_UPLOAD_REJECTION_RESPONSE,
     500: {
       description: 'Upload / storage failure',
       content: { 'application/json': { schema: AttachmentErrorSchema } },
@@ -377,7 +386,8 @@ export const beginAttachmentUploadRoute = createRoute({
       content: { 'application/json': { schema: BeginAttachmentUploadResponseSchema } },
     },
     400: {
-      description: 'Invalid page id (`INVALID_PAGE_ID`) or invalid request body (`VALIDATION_ERROR`)',
+      description:
+        'Invalid page id (`INVALID_PAGE_ID`), invalid request body (`VALIDATION_ERROR`), or `artifact` declared for a file that is not HTML (`ARTIFACT_MIME_INVALID`)',
       content: { 'application/json': { schema: z.union([AttachmentUploadUrlErrorSchema, ValidationErrorSchema]) } },
     },
     401: {
@@ -400,6 +410,7 @@ export const beginAttachmentUploadRoute = createRoute({
       description: 'MIME type not in the upload allow-list (`DISALLOWED_MIME`)',
       content: { 'application/json': { schema: AttachmentUploadUrlErrorSchema } },
     },
+    422: ARTIFACT_UPLOAD_REJECTION_RESPONSE,
     500: {
       description: 'Internal server error',
       content: { 'application/json': { schema: InternalServerErrorSchema } },
@@ -469,6 +480,7 @@ export const putAttachmentUploadRoute = createRoute({
       description: 'The signed MIME type is no longer in the upload allow-list (`DISALLOWED_MIME`)',
       content: { 'application/json': { schema: AttachmentUploadUrlErrorSchema } },
     },
+    422: ARTIFACT_UPLOAD_REJECTION_RESPONSE,
     429: {
       description: 'Per-user rate limit exceeded',
       content: { 'application/json': { schema: UploadAttachmentErrorSchema } },

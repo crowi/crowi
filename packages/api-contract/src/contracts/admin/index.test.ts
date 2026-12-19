@@ -21,6 +21,7 @@ import {
   ResumeRecoveryRepairRequestSchema,
 } from '../../schemas/admin/access';
 import { adminAccessRoutes } from './access';
+import { adminAiIntegrationsRoutes } from './ai-integrations';
 import { adminAppRoutes } from './app';
 import { adminArtifactRoutes } from './artifact';
 import { adminAuthRoutes } from './auth';
@@ -34,6 +35,7 @@ import { adminUsersRoutes } from './users';
 
 const allAdminRoutes = [
   ...Object.entries(adminAccessRoutes),
+  ...Object.entries(adminAiIntegrationsRoutes),
   ...Object.entries(adminAppRoutes),
   ...Object.entries(adminArtifactRoutes),
   ...Object.entries(adminAuthRoutes),

@@ -12,7 +12,15 @@ import request from 'supertest';
 
 import { createHonoApp } from '../app';
 import { createJwtAdminRequired } from './admin';
-import { AUTH_REQUIRED_BODY, createAuthDeps, createJwtAuth, HEADER_TOKEN_KINDS_STANDARD, resolveCredential } from './auth';
+import {
+  AUDIENCE_POLICY_FORBID,
+  AUTH_REQUIRED_BODY,
+  createAttachmentAuth,
+  createAuthDeps,
+  createJwtAuth,
+  HEADER_TOKEN_KINDS_STANDARD,
+  resolveCredential,
+} from './auth';
 import { honoOnError } from './error-handler';
 
 /**
@@ -211,7 +219,11 @@ describe('feature-auth-cookie-fallback-scope — cookie fallback scope', () => {
     app.use(
       '/cookie-eligible/*',
       createMiddleware(async (c, next) => {
-        const result = await resolveCredential(c, deps, { cookieEligible: true, headerTokenKinds: HEADER_TOKEN_KINDS_STANDARD });
+        const result = await resolveCredential(c, deps, {
+          cookieEligible: true,
+          headerTokenKinds: HEADER_TOKEN_KINDS_STANDARD,
+          audience: AUDIENCE_POLICY_FORBID,
+        });
         if (!result.ok) {
           return c.json(result.status === 401 ? AUTH_REQUIRED_BODY : result.body, result.status);
         }
@@ -382,5 +394,59 @@ describe('feature-auth-cookie-fallback-scope — cookie fallback scope', () => {
       const headerRes = await pluginApp.request('/plugins/cookie-scope-test-plugin/probe', { headers: { Authorization: `Bearer ${accessToken}` } });
       expect(headerRes.status).toBe(200);
     });
+  });
+});
+
+/**
+ * RFC-0022 §6.4 — REST boundaries reject an `oauth_access` token that carries
+ * `aud`. Tokens are signed directly with issuer `crowi` because `verifyToken`
+ * pins the issuer: only that shape reaches the explicit `aud` check.
+ */
+describe('audience-bound oauth_access is rejected at REST boundaries', () => {
+  const USER_EMAIL = 'audience-forbid-user@example.com';
+  let user: Awaited<ReturnType<typeof createTestUser>>['user'];
+  let webToken: string;
+  let app: Hono;
+  let jwtUtil: ReturnType<typeof createJwtUtil>;
+
+  const sign = (claims: Record<string, unknown>, issuer = 'crowi') =>
+    jwt.sign({ userId: user._id.toString(), type: 'oauth_access', scope: 'pages:read', client_id: 'crowi-cli', ...claims }, resolveSignedTokenSecret(), {
+      expiresIn: 600,
+      issuer,
+    });
+
+  beforeAll(async () => {
+    jwtUtil = createJwtUtil(crowi);
+    const u = await createTestUser({ name: 'Audience Forbid', username: 'audienceForbid', email: USER_EMAIL });
+    user = u.user;
+    webToken = u.accessToken;
+
+    app = new Hono();
+    app.onError(honoOnError);
+    app.use('/jwt/*', createJwtAuth(crowi));
+    app.get('/jwt/ok', (c) => c.json({ ok: true }));
+    app.use('/attachment/*', createAttachmentAuth(crowi));
+    app.get('/attachment/ok', (c) => c.json({ ok: true }));
+  });
+
+  afterAll(async () => {
+    await crowi.model('User').deleteMany({ email: USER_EMAIL });
+  });
+
+  it.each(['/jwt/ok', '/attachment/ok'])('%s: 401 for iss=crowi + aud, 401 for a real bound token, 200 without aud and for a web session', async (path) => {
+    const withAud = sign({ aud: 'https://wiki.example.com/api/mcp', family_id: 'fam-1' });
+    expect((await app.request(path, { headers: { Authorization: `Bearer ${withAud}` } })).status).toBe(401);
+
+    const bound = jwtUtil.signOauthAccessToken({
+      user,
+      scopes: ['pages:read'],
+      clientId: 'crowi-cli',
+      binding: { issuer: 'https://wiki.example.com', audience: 'https://wiki.example.com/api/mcp', familyId: 'fam-1' },
+    });
+    expect((await app.request(path, { headers: { Authorization: `Bearer ${bound}` } })).status).toBe(401);
+
+    const plain = jwtUtil.signOauthAccessToken({ user, scopes: ['pages:read'], clientId: 'crowi-cli' });
+    expect((await app.request(path, { headers: { Authorization: `Bearer ${plain}` } })).status).toBe(200);
+    expect((await app.request(path, { headers: { Authorization: `Bearer ${webToken}` } })).status).toBe(200);
   });
 });

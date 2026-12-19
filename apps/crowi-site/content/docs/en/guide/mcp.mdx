@@ -9,9 +9,14 @@ Crowi ships with an **MCP (Model Context Protocol) server** built in. Any MCP-ca
 
 The endpoint is `/api/mcp` on the same address you open the wiki with, for example `https://wiki.example.com/api/mcp`.
 
+There are two ways to connect.
+
+- Claude Code, Codex CLI and similar clients connect with a **personal access token** (steps 1 and 2 below).
+- ChatGPT and Claude.ai connect over **OAuth** (see [Connecting from ChatGPT or Claude.ai over OAuth](#connecting-from-chatgpt-or-claudeai-over-oauth)).
+
 ## 1. Create a token
 
-MCP authenticates with a **personal access token**. Issue one following [Account and security](./account-security).
+To connect with a personal access token, issue one following [Account and security](./account-security).
 
 Most MCP tools use three scopes. `pages:read` allows search, reading, history, backlinks and page listings; `pages:write` allows creating, updating, renaming, deleting and restoring; `attachments:write` allows adding attachments. Reading Roles and proposing permission changes need further scopes of their own (see [Proposing permission changes](#proposing-permission-changes)); the full catalog is on [HTTP API](../reference/api).
 
@@ -32,11 +37,50 @@ claude mcp add --transport http crowi https://wiki.example.com/api/mcp \
 
 Once connected, the client sees the `crowi_*` tools and the AI can call them on your behalf.
 
+### The wiki's page-organization guidelines
+
+When it connects, the AI receives the wiki's page-organization guidelines (where and under what names pages are created) as set by the administrators. Administrators edit them under "Page guidelines" in the admin panel; a wiki that has not been edited sends a built-in default. The AI can re-read them any time with the `crowi_get_wiki_guidelines` tool. The guidelines are advice for the AI: the server does not validate or reject page names or locations.
+
+They are sent once, when the client connects (`initialize`). If an administrator changes them, a client that is already connected keeps the old text until it runs `initialize` again. The tool and `crowi guidelines` in the CLI always return the current text.
+
+## Connecting from ChatGPT or Claude.ai over OAuth
+
+The custom connectors of ChatGPT and Claude.ai connect over OAuth, without issuing a token. This works only on a wiki whose administrator has enabled such connections (see [AI integrations](../operations/ai-integrations)).
+
+1. On the service's screen for adding a custom connector, enter the MCP URL. Use the URL shown on the administrator's AI integrations screen (of the form `https://wiki.example.com/api/mcp`) exactly, with no trailing `/`. On a wiki whose address has a path (such as `https://example.com/wiki`), OAuth connections cannot be used.
+2. Crowi's sign-in and consent screens open. For a service used for the first time you may see "Waiting for an administrator's approval"; after it is approved, start again from the service.
+3. Check what the consent screen says, choose the permission and allow the connection.
+
+On the consent screen, check these points.
+
+- The app's name and host (`chatgpt.com` for ChatGPT, `claude.ai` for Claude.ai)
+- The "MCP URL" it connects to
+- That "Signed in as" is the account you mean to use
+
+<Callout type="warn">
+  If you allow it, the content of the wiki may be sent to the external service. If you allow read and write, the app creates and changes Crowi pages as you. **Do not allow it unless you started the connection from that service yourself.**
+</Callout>
+
+Under "Permission to grant" you pick "Read only" or "Read and write" (read and write is preselected). When the administrator has limited external connections to read only, the choice is fixed to read only, and existing connections can no longer write either. Raising the limit again does not widen existing connections: when you need to write, connect again from the service and pick read and write. A tool you lack permission for just returns an error; there is no prompt to grant more on the spot.
+
+An external connection can read and write pages. To add attachments or propose permission changes, connect with a personal access token.
+
+To disconnect, revoke the connection under "Authorized apps" in [Account and security](./account-security). It stops from the next request.
+
+Clients that redirect to your own computer (loopback), such as Claude Code, cannot use this OAuth connection. Connect them with a personal access token.
+
 ## Available tools
 
 The tools, and the scope each one needs, are listed on [HTTP API](../reference/api). The reading tools work under `pages:read` and the writing tools under `pages:write`. Adding an attachment needs `attachments:write`.
 
+A long markdown page does not have to be read whole. `crowi_get_toc` returns only the page's headings, each with an `anchor_id`, and `crowi_get_section` takes one of those anchors and returns just that section: the heading and everything under it up to the next heading of the same or a higher level. Neither works on an artifact (HTML) page; they answer `PAGE_CONTENT_TYPE_UNSUPPORTED`. The same is available from the command line as `crowi toc` and `crowi section`.
+
 `crowi_update_page` takes the revision the client read along with the update. If someone else saved the page in the meantime the call fails as a conflict, and the AI re-reads the page and tries again.
+
+Writing to a page someone is editing in the browser does not reload their screen. The AI's change appears in their editor, and what they have typed but not saved stays. A successful write saves the whole text being edited as one revision, so the body in the result may include their unsaved input. The AI can base its next edit on the returned body or continue from the body it sent; neither removes that input.
+
+- If the AI's change overlaps their unsaved edits on the same line (or the line next to it), nothing is written and the call fails with 409 `PAGE_LIVE_EDIT_CONFLICT`. Read the page again and retry.
+- If the change reached the editor but the revision could not be saved, the call fails with 503 `PAGE_LIVE_WRITE_NOT_SAVED`. Call again with the same arguments; the change is not applied twice.
 
 ### Checking what you can do on a page
 
@@ -88,6 +132,8 @@ curl --fail-with-body -X PUT --data-binary @photo.png '<upload_url>'
 - The size limit and the allowed file types are the same as for attaching from the browser ([Attachments](./attachments)).
 - `upload_url` is bound to one page and one file name and size, and stops working after 10 minutes. It is not single-use: sending to the same URL again after a success adds another copy of the attachment. Anyone holding the URL can create that attachment repeatedly until it expires, so do not share it.
 
+To embed HTML in the text of a page, pass `artifact: true` in step 1 (the type must be `text/html`, up to 256 KiB, or the administrator's artifact size limit if that is smaller). The PUT in step 2 validates the HTML and answers 422 when it fails; fix the HTML using `ruleId`, `reason` and `target` from the response. On success, put the returned `markdown` into the body in step 3 as its own paragraph, and the HTML runs at that position. See [Artifact pages](./artifacts) for how it is displayed.
+
 ### Writing an artifact page
 
 `crowi_create_page` / `crowi_update_page` accept an optional `content_type` field, `'markdown'` or `'artifact'`. Omit it and the server falls back to its own default: `crowi_create_page` makes a markdown page, `crowi_update_page` keeps the page's current kind — an update call that omits `content_type` never turns an artifact page back into markdown. Set it to `'artifact'` and `body` must be a single self-contained HTML document: no external `<script>` / `<link>` / `<img>` / module references, and no relative resource paths — embed any binary asset as a `data:` URI. Links to other wiki pages are the one exception: an HTML `a` / `area` `href` may be a page path relative to the artifact's own page (`/team/guide`, `./guide`, `../guide#section`, `guide`). A literal `%` in a page name is written `%25` in the `href` (`100%25done` resolves to the page `100%done`; `100%done` is rejected). See the [CLI artifact guide](./cli#linking-from-an-artifact-to-a-wiki-page) for the details of how links are written and behave. The kind is never inferred from the body's content, so declare it explicitly whenever you mean an artifact.
@@ -133,7 +179,7 @@ An AI can propose a permission change but cannot finalize one. MCP creates and s
 | `crowi_get_access_change_plan` | Read the state of a proposal | Same |
 | `crowi_apply_access_change_plan` | Request execution of an approved proposal | Same |
 
-The three new scopes (`page-access:propose` / `roles:read` / `roles:propose`) are not part of existing tokens or of the `read` / `write` umbrellas. MCP connects only with a personal access token, so add the scopes you need (`page-access:propose` and `pages:read` for page proposals, `roles:propose` and `roles:read` for Role and membership proposals) to the scopes you already use for MCP, issue a personal access token, and replace the Authorization set in your MCP client with that token. That is how you re-authorize.
+The three new scopes (`page-access:propose` / `roles:read` / `roles:propose`) are not part of existing tokens or of the `read` / `write` umbrellas. External connections such as ChatGPT and Claude.ai are not given these permission-proposal scopes. Use a personal access token: add the scopes you need (`page-access:propose` and `pages:read` for page proposals, `roles:propose` and `roles:read` for Role and membership proposals) to the scopes you already use for MCP, issue a personal access token, and replace the Authorization set in your MCP client with that token. That is how you re-authorize.
 
 `idempotencyKey` of `crowi_propose_access_change` is required: before calling, the AI makes up a URL-safe key of 16 to 128 characters and keeps it. If the response is lost, call again with the same key and the same arguments and the original stored proposal comes back. A response with `replay` true is the proposal stored under that key whatever its state, so track that proposal. If it is waiting, a person approves it; if it is executing, completed or failed, read the result with the get tool or `crowi_apply_access_change_plan`. If it was rejected, a person declined it, so do not submit the same change again. A new proposal is a separate action with a different key.
 
@@ -172,5 +218,6 @@ The reasons for a refusal are in `error.details.blockers` of `structuredContent`
 
 - [Account and security](./account-security) — managing and revoking tokens
 - [CLI (command line)](./cli) — using the same token from the command line
+- [AI integrations](../operations/ai-integrations) — setting up OAuth connections (administrators)
 - [Search](./search) — how search works on the wiki side
 - [HTTP API](../reference/api) — the scope and MCP tool tables

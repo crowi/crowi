@@ -18,9 +18,13 @@ import type { Context, Next } from 'hono';
 import { requestId } from 'hono/request-id';
 import type Crowi from 'src/crowi';
 import { attachMcp } from '../mcp/attach';
+import { createDispatchAuthMiddleware } from '../mcp/dispatch';
 import { createPluginContext } from '../plugin/plugin-context';
 import { makePluginRouterScope } from '../plugin/registries';
+import { createMongooseRevisionRepository } from '../repository/mongoose/revision-repository';
 import { createFederatedHandoffStore } from '../service/federated-handoff';
+import { requireRevisionReaderSnapshot } from '../service/page-access/revision-reachability';
+import { createRevisionListService } from '../service/revision-list';
 import { createAuthRegistrationTerminal } from '../services/auth-registration';
 import { resolveRedisKeyspaceIfEnabled } from '../util/redis-keyspace';
 import { createHonoApp, createJwtAuth } from './app';
@@ -29,6 +33,7 @@ import { registerActivationRoutes } from './handlers/activation';
 import { createAdminAuthorizationDispatcher } from '../service/page-access/admin-operations';
 import { registerAdminAccessRoutes } from './handlers/admin/access';
 import { registerAdminAppRoutes } from './handlers/admin/app';
+import { registerAdminAiIntegrationsRoutes } from './handlers/admin/ai-integrations';
 import { registerAdminArtifactRoutes } from './handlers/admin/artifact';
 import { registerAdminAuthRoutes } from './handlers/admin/auth';
 import { registerAdminMailRoutes } from './handlers/admin/mail';
@@ -41,17 +46,20 @@ import { registerAccessRoleRoutes } from './handlers/access-roles';
 import { registerAdminRolesRoutes } from './handlers/admin/roles';
 import { registerAdminSearchRoutes } from './handlers/admin/search';
 import { registerAdminSecurityRoutes } from './handlers/admin/security';
+import { registerAdminWikiGuidelinesRoutes } from './handlers/admin/wiki-guidelines';
 import { registerAdminStorageRoutes } from './handlers/admin/storage';
 import { registerAdminUsersRoutes } from './handlers/admin/users';
 import { registerAdminCryptoRoutes } from './handlers/admin-crypto';
 import { registerAppRoutes } from './handlers/app';
 import { registerArtifactRoutes } from './handlers/artifact';
+import { registerEmbeddedArtifactRoutes } from './handlers/artifact-embedded';
 import { registerArtifactStreamRoutes } from './handlers/artifact-stream';
 import { registerAttachmentRoutes } from './handlers/attachment';
 import { registerAttachmentStreamRoutes } from './handlers/attachment-stream';
 import { registerAttachmentUploadUrlRoutes } from './handlers/attachment-upload-url';
 import { registerAutocompleteRoutes } from './handlers/autocomplete';
 import { registerBacklinkRoutes } from './handlers/backlink';
+import { registerWikiGuidelinesRoutes } from './handlers/wiki-guidelines';
 import { registerBookmarkRoutes } from './handlers/bookmark';
 import { registerCommentRoutes } from './handlers/comment';
 import { registerDraftRoutes } from './handlers/draft';
@@ -70,6 +78,7 @@ import { registerPageAccessRoutes } from './handlers/page-access';
 import { registerPageCollabRoutes } from './handlers/page-collab';
 import { registerPageHistoryRoutes } from './handlers/page-history';
 import { registerPagePreviewRoutes } from './handlers/page-preview';
+import { registerPageSectionRoutes } from './handlers/page-section';
 import { registerPasswordResetRoutes } from './handlers/password-reset';
 import { registerPresenceRoutes } from './handlers/presence';
 import { registerRevisionRoutes } from './handlers/revision';
@@ -81,6 +90,7 @@ import { createAstNegotiation } from './middleware/ast-negotiation';
 import { createCors } from './middleware/cors';
 import { createRequestScope, REQUEST_ID_HEADER } from './middleware/request-scope';
 import { createSecurityHeaders } from './middleware/security-headers';
+import { createPageRevisionReadAuthorizer } from './revision-list-authorizer';
 
 export type { CrowiHonoBindings } from './app';
 export { createHonoApp, createJwtAdminRequired, createJwtAuth, defaultHook, honoOnError } from './app';
@@ -183,6 +193,9 @@ export const buildHonoApp = (crowi: Crowi) => {
   // prefix) so the 4 `renderedAst` emitting handlers all see it without
   // any double-install-on-the-same-prefix hazard.
   base.use('*', createAstNegotiation());
+  // MCP tool dispatch hands its already-authenticated caller to `createJwtAuth`
+  // through this; it must run before any route auth (plugin routes included).
+  base.use('*', createDispatchAuthMiddleware());
   // RFC-0013 Phase 0 — mount plugin-contributed HTTP routes. Each loaded
   // plugin's `registerRoutes(scope, ctx)` is called here (NOT at boot-time
   // activation, where the Hono app does not exist yet) with a per-plugin
@@ -243,21 +256,26 @@ export const buildHonoApp = (crowi: Crowi) => {
   // RFC-0010 Phase 3/4 — OAuth authorization-server endpoints. `/oauth/token`,
   // `/oauth/revoke`, `/.well-known/oauth-authorization-server`,
   // `/oauth/device/authorize` and `GET /oauth/device` are public;
-  // `/oauth/authorize`, `/oauth/authorize/deny` and `/oauth/device/verify` install their own per-path
+  // `/oauth/authorize/context`, `/oauth/authorize`, `/oauth/authorize/deny` and `/oauth/device/verify` install their own per-path
   // `createJwtAuth` (no prefix overlap with any other handler's broad apply,
   // so they are self-contained).
   const withOAuth = registerOAuthRoutes(withOAuthSession, crowi);
   const withUser = registerUserRoutes(withOAuth, crowi);
   const withBookmark = registerBookmarkRoutes(withUser, crowi);
   const withBacklink = registerBacklinkRoutes(withBookmark, crowi);
-  const withComment = registerCommentRoutes(withBacklink, crowi);
+  const withWikiGuidelines = registerWikiGuidelinesRoutes(withBacklink, crowi);
+  const withComment = registerCommentRoutes(withWikiGuidelines, crowi);
   // Revision MUST register before page / page-preview / pageCollab /
   // presence: it owns the `app.use('/pages/*', createJwtAuth(crowi))`
   // broad apply, and the downstream `/pages/*` handlers rely on that
   // already-installed middleware (Hono does not dedupe middleware by
   // reference — re-installing would cost a second JWT verify +
   // User.findById per request).
-  const withRevision = registerRevisionRoutes(withComment, crowi);
+  const listRevisions = createRevisionListService({
+    authorizer: createPageRevisionReadAuthorizer(crowi),
+    revisions: createMongooseRevisionRepository(crowi.model('Revision'), () => requireRevisionReaderSnapshot(crowi)),
+  });
+  const withRevision = registerRevisionRoutes(withComment, crowi, listRevisions);
   // RFC-0021 Phase 3 — registered between revision and page so it reuses the
   // `/pages/*` auth apply revision installs, and so its `{pageId}/history` path
   // is matched before the bare `/pages` CRUD routes.
@@ -266,13 +284,15 @@ export const buildHonoApp = (crowi: Crowi) => {
   // A Page's access policy rides on the same `/pages/*` JWT apply.
   const withPageAccess = registerPageAccessRoutes(withPage, crowi);
   const withPagePreview = registerPagePreviewRoutes(withPageAccess, crowi);
+  // `/pages/section` is one fixed segment, so no `/pages/{id}` route can shadow it.
+  const withPageSection = registerPageSectionRoutes(withPagePreview, crowi);
   // pageCollab (RFC-0003 wsToken) + presence (RFC-0005 token + likers)
   // both attach `/pages/{id}/<suffix>` endpoints under the shared
   // jwtAuth apply. presence depends on the same prefix as pageCollab
   // so we keep them grouped; their relative order is irrelevant to
   // routing (Hono dispatches by method+path) but mirrors the spec
   // chain in `packages/api-contract/src/client.ts`.
-  const withPageCollab = registerPageCollabRoutes(withPagePreview, crowi);
+  const withPageCollab = registerPageCollabRoutes(withPageSection, crowi);
   const withPresence = registerPresenceRoutes(withPageCollab, crowi);
   // Batch 6 — draft / autocomplete / attachment (RFC-0004). draft +
   // `/pages/autocomplete` ride on the revision-owned `/pages/*` jwtAuth
@@ -309,11 +329,12 @@ export const buildHonoApp = (crowi: Crowi) => {
   // to inherit the /pages/* JWT middleware.
   const withArtifact = registerArtifactRoutes(withAttachmentUpload, crowi);
   registerArtifactStreamRoutes(withArtifact, crowi);
+  const withEmbeddedArtifact = registerEmbeddedArtifactRoutes(withArtifact, crowi);
   // Batch 7 — search. Singleton literal path `/search` (OUTSIDE the
   // revision-owned `/pages/*` apply). The handler installs jwtAuth on
   // the literal path itself, same single-route install pattern as
   // `/users/autocomplete`. No rate limit.
-  const withSearch = registerSearchRoutes(withArtifact, crowi);
+  const withSearch = registerSearchRoutes(withEmbeddedArtifact, crowi);
   // Batch 8 — adminCrypto. Two literal paths under `/admin/crypto/*`,
   // admin-only (first time `createJwtAdminRequired` lands on Hono).
   const withAdminCrypto = registerAdminCryptoRoutes(withSearch, crowi);
@@ -327,7 +348,9 @@ export const buildHonoApp = (crowi: Crowi) => {
   const withAdminApp = registerAdminAppRoutes(withPageDeletion, crowi);
   const withAdminAuth = registerAdminAuthRoutes(withAdminApp, crowi);
   const withAdminSecurity = registerAdminSecurityRoutes(withAdminAuth, crowi);
-  const withAdminMail = registerAdminMailRoutes(withAdminSecurity, crowi);
+  const withAdminWikiGuidelines = registerAdminWikiGuidelinesRoutes(withAdminSecurity, crowi);
+  const withAdminAiIntegrations = registerAdminAiIntegrationsRoutes(withAdminWikiGuidelines, crowi);
+  const withAdminMail = registerAdminMailRoutes(withAdminAiIntegrations, crowi);
   const withAdminStorage = registerAdminStorageRoutes(withAdminMail, crowi);
   const withAdminSearch = registerAdminSearchRoutes(withAdminStorage, crowi);
   const withAdminUsers = registerAdminUsersRoutes(withAdminSearch, crowi);
@@ -356,11 +379,11 @@ export const buildHonoApp = (crowi: Crowi) => {
   // WS upgrade), so it is attached here alongside the other handler
   // registration rather than in the post-`buildServer` WS-attach phase.
   // It mounts `app.all('/mcp', …)` under `createMcpAuth(crowi)`
-  // (feature-auth-cookie-fallback-scope — PAT Bearer only, no cookie, no
-  // web-session or unbound `oauth_access` Bearer; see `mcp/auth.ts`) + a
-  // per-user rate limit; each tool dispatches in-process to the existing
-  // scoped routes (`honoApp.request`). `/mcp` is JSON-RPC, not a REST
-  // contract, so it is intentionally NOT added to the OpenAPI document.
+  // (feature-auth-cookie-fallback-scope — no cookie, no web-session Bearer;
+  // see `mcp/auth.ts`) + a per-user rate limit; each tool dispatches
+  // in-process to the existing scoped routes (`honoApp.request`). `/mcp` is
+  // JSON-RPC, not a REST contract, so it is intentionally NOT added to the
+  // OpenAPI document.
   // `attachMcp` mutates the underlying Hono instance (it does not extend
   // the typed openapi chain), so it is called for its side-effect.
   attachMcp(withNotification, crowi);

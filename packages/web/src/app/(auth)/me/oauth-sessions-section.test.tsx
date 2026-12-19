@@ -1,4 +1,5 @@
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { m } from '@paraglide/messages.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Hooks are mocked so this stays a pure component test; Paraglide messages are the real compiled output (aliased in vitest.config.ts), so assertions match the rendered copy — same technique as `linked-accounts-section.test.tsx`.
@@ -23,6 +24,10 @@ const SESSION = {
   authorizedAt: '2026-01-01T00:00:00.000Z',
   lastRefreshedAt: '2026-01-05T00:00:00.000Z',
   expiresAt: '2026-01-05T01:00:00.000Z',
+  resource: null,
+  external: false,
+  clientHost: null,
+  clientStatus: 'active',
 };
 
 beforeEach(() => {
@@ -130,5 +135,35 @@ describe('OAuthSessionsSection', () => {
     expect(
       screen.getByText(/通常のトークン更新中は同じアプリの行が一時的に複数表示されることがありますが、再読み込みすると 1 行に収束します。/),
     ).toBeInTheDocument();
+  });
+
+  it('marks external and unusable connections and keeps revoke', () => {
+    const external = {
+      ...SESSION,
+      id: 's2',
+      clientId: 'https://chatgpt.com/oauth/client.json',
+      clientName: 'ChatGPT',
+      external: true,
+      clientHost: 'chatgpt.com',
+      resource: 'https://wiki.example.com/api/mcp',
+    };
+    const revoked = { ...external, id: 's3', clientName: 'Revoked app', clientStatus: 'revoked' };
+    const unknown = { ...SESSION, id: 's4', clientName: 'gone-client', clientStatus: 'unknown' };
+    useOAuthSessions.mockReturnValue({ data: { oauthSessions: [SESSION, external, revoked, unknown] }, isLoading: false, error: null });
+    render(<OAuthSessionsSection />);
+
+    const [seededRow, externalRow, revokedRow, unknownRow] = screen.getAllByRole('listitem').map((row) => within(row));
+    const badge = m['me.oauth_sessions.external_badge']();
+    expect(seededRow.queryByText(badge)).not.toBeInTheDocument();
+    expect(seededRow.queryByText(/使えません/)).not.toBeInTheDocument();
+    expect(externalRow.getByText(badge)).toBeInTheDocument();
+    expect(externalRow.getByText(/: chatgpt\.com$/)).toBeInTheDocument();
+    expect(externalRow.getByText(/https:\/\/wiki\.example\.com\/api\/mcp/)).toBeInTheDocument();
+    expect(externalRow.queryByText(/使えません/)).not.toBeInTheDocument();
+    expect(revokedRow.getByText(m['me.oauth_sessions.unusable_revoked']())).toBeInTheDocument();
+    expect(unknownRow.getByText(m['me.oauth_sessions.unusable_unknown']())).toBeInTheDocument();
+    for (const row of [revokedRow, unknownRow]) expect(row.getByRole('button', { name: '失効' })).toBeEnabled();
+    // Each row's only control is revoke: there is no way to raise a connection's access here.
+    expect(screen.getAllByRole('button')).toHaveLength(4);
   });
 });

@@ -1434,6 +1434,61 @@ describe('Page', () => {
       const populated = await Page.populatePageData(full, null);
       expect(populated.revision.body).toBe('full body text');
     });
+
+    test('populatePageData returns the same document with users and canonical revision, reading them concurrently', async () => {
+      const [page] = await Page.findListByCreator(author, {}, await viewerOf(author));
+      const full = await Page.findPageById(page._id);
+      const pointer = String(full.revision._id ?? full.revision);
+      const User = crowi.model('User');
+      const Revision = crowi.model('Revision');
+      const pending = { users: 0, revisions: 0, overlap: false };
+      const wrap = (model, key, method) => {
+        const original = model[method].bind(model);
+        return jest.spyOn(model, method).mockImplementation(((...args) => {
+          const query = original(...args);
+          const exec = query.exec.bind(query);
+          query.exec = async () => {
+            pending[key] += 1;
+            if (pending.users > 0 && pending.revisions > 0) pending.overlap = true;
+            await new Promise((resolve) => setImmediate(resolve));
+            try {
+              return await exec();
+            } finally {
+              pending[key] -= 1;
+            }
+          };
+          return query;
+        }) as never);
+      };
+      const spies = [wrap(User, 'users', 'find'), wrap(Revision, 'revisions', 'find')];
+      let populated;
+      try {
+        populated = await Page.populatePageData(full, null);
+      } finally {
+        for (const spy of spies) spy.mockRestore();
+      }
+      expect(populated).toBe(full);
+      expect(String(populated.latestRevision)).toBe(pointer);
+      expect(String(populated.revision._id)).toBe(pointer);
+      expect(String(populated.revision.author._id)).toBe(String(author._id));
+      expect(String(populated.creator._id)).toBe(String(author._id));
+      expect(pending.overlap).toBe(true);
+    });
+
+    test('populatePageData with an explicit revision reads no canonical revision', async () => {
+      const [page] = await Page.findListByCreator(author, {}, await viewerOf(author));
+      const full = await Page.findPageById(page._id);
+      const explicit = full.revision;
+      const target = await Page.findOne({ _id: page._id });
+      const find = jest.spyOn(crowi.model('Revision'), 'find');
+      try {
+        const populated = await Page.populatePageData(target, explicit);
+        expect(populated.revision).toBe(explicit);
+        expect(find).not.toHaveBeenCalled();
+      } finally {
+        find.mockRestore();
+      }
+    });
   });
 
   describe('findSubpagesByUserNamespace (feature-user-page-subpages-tab)', () => {
@@ -1654,6 +1709,7 @@ describe('Page', () => {
           'format',
           'historyOperationId',
           'historySequence',
+          'liveWriteBase',
           'message',
           'meta',
           'page',

@@ -67,6 +67,12 @@ A replica that fails either check has not switched yet. On rollback, run the sam
 
 Joining an "anyone with the link" page now needs the share URL with its key. People who already joined are not affected. Someone who received an earlier URL without a key and has not joined yet cannot join with it and needs the new URL from someone who manages the page. On a wiki that has switched to page permissions, rebuilding the search index (`crowi-admin rebuild search`) after the upgrade is recommended.
 
+### The release that added OAuth connections for external MCP clients
+
+ChatGPT and Claude.ai can now connect over OAuth (see [AI integrations](./ai-integrations)). When upgrading to this release, stop every api replica and then start the new version; do not replace them one at a time. Replace web and api together, on the same version: if an old web and a new api are mixed, allowing on the authorization screen fails. Follow the same procedure for replacements made after external connections are enabled.
+
+Existing OAuth client records are migrated automatically at boot, with nothing extra for the operator to do. External connections are off by default, so upgrading alone does not open the wiki to them.
+
 ### A release that bumps the renderer version
 
 Rendered page output is stored on the revision and reused only when the renderer version that produced it matches the running one exactly. After a bump, older pages are re-rendered on every read and the result is not stored. Rebuild the stored output once, **immediately after** deploying.

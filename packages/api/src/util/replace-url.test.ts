@@ -119,7 +119,7 @@ describe('util/replace-url — runReplaceUrl (persistence)', () => {
       for (const name of ['update', 'create']) crowi.event('Page').on(name, listener);
       const invalidatePages = jest.fn(async () => undefined);
       const previous = crowi.collabAttachment;
-      crowi.collabAttachment = { invalidatePages, shutdown: async () => undefined };
+      crowi.collabAttachment = { invalidatePages, shutdown: async () => undefined, writeLive: async () => ({ kind: 'not-live' as const }) };
       const evictions = crowi.renderer ? jest.spyOn(crowi.renderer.cache, 'invalidatePage') : null;
       const Notification = crowi.model('Notification');
       const notificationsBefore = await Notification.countDocuments({});

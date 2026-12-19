@@ -10,8 +10,11 @@
 import { BeginAttachmentUploadRequestSchema } from '@crowi/api-contract';
 import { z } from 'zod';
 
+import { EMBEDDED_ARTIFACT_MAX_BYTES } from 'src/artifact/constants';
+
 import { okResult } from '../result';
 import type { ToolDescriptor } from '../server';
+import { ARTIFACT_HTML_RULES_NOTE } from './artifact-note';
 
 /**
  * Every value here is produced by the server (URL, expiry, limit, fixed
@@ -34,8 +37,11 @@ export const mapBeginUploadResult = (body: unknown) => {
 export const attachmentTools: ToolDescriptor[] = [
   {
     name: 'crowi_begin_attachment_upload',
-    description:
+    description: [
       "Start attaching a file to a wiki page. This call only issues a temporary upload URL; nothing is saved until you HTTP PUT the file's raw bytes to the returned upload_url (no Authorization header; send the raw file bytes, not multipart or form data; Content-Length must equal the size_bytes you declared; the URL is valid for 10 minutes and is not single-use, so do not PUT again after it succeeds; if the PUT ends in a connection reset, treat it as rejected and start over with a new upload URL). The PUT response contains markdown: pass it to crowi_update_page (with the revision_id from crowi_get_page) to place the file in the page body. Requires a PAT with the attachments:write scope.",
+      `To embed HTML inside a page's Markdown, pass artifact: true and PUT an HTML file: a fragment or a complete document, at most ${EMBEDDED_ARTIFACT_MAX_BYTES / 1024} KiB (or the administrator's artifact size limit when that is smaller). The HTML is checked once on upload; a rule violation makes the PUT answer 422 ARTIFACT_WRITE_REJECTED (ruleId, reason, target). Write the markdown from the response into the page body as its own paragraph and it is shown there as a sandboxed frame, titled by the link text.`,
+      `The artifact rules are the same as for an artifact page: ${ARTIFACT_HTML_RULES_NOTE}`,
+    ].join(' '),
     method: 'POST',
     path: '/pages/{page_id}/attachment-uploads',
     schema: {

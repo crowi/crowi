@@ -329,7 +329,7 @@ export function createCollabPersistenceAdapter(crowi: Crowi): CollabPersistenceA
    * snapshot's reachability (the staging clause is dropped only with the arm off). No later read replaces the
    * evidence; a missing, foreign, orphan or malformed-stage row is `null`.
    */
-  async function readCanonicalRevision(page: CollabPageSnapshot): Promise<Readonly<{ body: string; createdAt: Date }> | null> {
+  async function readCanonicalRevision(page: CollabPageSnapshot): ReturnType<CollabPersistencePort['readCanonicalRevision']> {
     const state = snapshots.get(page);
     if (!state) throw new CollabHandleError();
     const evidence = state.evidence;
@@ -343,10 +343,20 @@ export function createCollabPersistenceAdapter(crowi: Crowi): CollabPersistenceA
       ? { $and: [{ _id: canonical, page: evidence.pageId }, revisionReachabilityClause(evidence)] }
       : { _id: canonical, page: evidence.pageId };
     const row = (await guarded('revision', () =>
-      Revision.collection.findOne(filter, { projection: { body: 1, createdAt: 1, authorizationStage: 1 }, readPreference: 'primary' }),
-    )) as { body?: unknown; createdAt?: unknown; authorizationStage?: unknown } | null;
+      Revision.collection.findOne(filter, {
+        projection: { body: 1, createdAt: 1, authorizationStage: 1, liveWriteBase: 1, savedBy: 1, editVia: 1 },
+        readPreference: 'primary',
+      }),
+    )) as { body?: unknown; createdAt?: unknown; authorizationStage?: unknown; liveWriteBase?: unknown; savedBy?: unknown; editVia?: unknown } | null;
     if (!row || typeof row.body !== 'string' || revisionStageOf(row).kind === 'corrupt') return null;
-    return { body: row.body, createdAt: row.createdAt instanceof Date ? new Date(row.createdAt.getTime()) : new Date(0) };
+    const editVia = row.editVia === 'web' || row.editVia === 'oauth' || row.editVia === 'pat' ? row.editVia : undefined;
+    return {
+      body: row.body,
+      createdAt: row.createdAt instanceof Date ? new Date(row.createdAt.getTime()) : new Date(0),
+      ...(typeof row.liveWriteBase === 'string' ? { liveWriteBase: row.liveWriteBase } : {}),
+      ...(isObjectId(row.savedBy) ? { savedBy: row.savedBy.toHexString() } : {}),
+      ...(editVia ? { editVia } : {}),
+    };
   }
 
   async function readJournal(pageId: string): Promise<readonly CollabJournalRow[]> {
@@ -458,10 +468,7 @@ export function createCollabPersistenceAdapter(crowi: Crowi): CollabPersistenceA
     }
   }
 
-  async function prepareRevision(
-    attempt: CollabSaveAttempt,
-    input: Readonly<{ message?: string; contributors: readonly string[] }>,
-  ): Promise<CollabPrepareResult> {
+  async function prepareRevision(attempt: CollabSaveAttempt, input: Parameters<CollabPersistencePort['prepareRevision']>[1]): Promise<CollabPrepareResult> {
     const save = saveOf(attempt);
     if (save.candidate) throw new CollabHandleError();
     const contributors = input.contributors.filter((id) => Types.ObjectId.isValid(id)).map((id) => new Types.ObjectId(id));
@@ -479,6 +486,8 @@ export function createCollabPersistenceAdapter(crowi: Crowi): CollabPersistenceA
           type: 'snapshot',
           parentRevisionId: canonicalOf(save.evidence),
           contentType: 'markdown',
+          editVia: input.editVia,
+          liveWriteBase: input.liveWriteBase,
         },
       );
     } catch {

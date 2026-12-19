@@ -48,6 +48,41 @@ const PAGE_READ_GUARD_SELECTORS = [
   `AssignmentExpression${pageModelCall('right')}[left.name!='Page']`,
 ].map((selector) => ({ selector, message: PAGE_READ_GUARD_MESSAGE }));
 
+// The revision-list slice keeps its dependency direction by file: each path may import only the listed modules
+// (a negated whole-match regex over the import source), and the escape hatches that would bypass an import
+// (require, dynamic import, `import x = require()`, `typeof import()`) are refused. The `no-restricted-syntax`
+// array restates the guards of the broader blocks above because a config object REPLACES that rule's array.
+const importAllowList = (allowed, why) => ({
+  patterns: [
+    {
+      regex: `^(?!(?:${allowed.map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})$)`,
+      message: `${why} may only import: ${allowed.length > 0 ? allowed.join(', ') : 'nothing'}.`,
+    },
+  ],
+});
+const IMPORT_ESCAPE_SELECTORS = [
+  { selector: "CallExpression[callee.name='require']", message: 'Use a static import from the allowed list; require() bypasses the dependency guard.' },
+  { selector: 'ImportExpression', message: 'Use a static import from the allowed list; dynamic import() bypasses the dependency guard.' },
+  { selector: 'TSImportEqualsDeclaration', message: 'Use a static import from the allowed list; `import x = require()` bypasses the dependency guard.' },
+  { selector: 'TSImportType', message: 'Use a static import from the allowed list; `typeof import()` bypasses the dependency guard.' },
+];
+// A source that is allowed only as a type: the whole declaration must be `import type` / `export type`, so a
+// side-effect import, a plain import or a runtime re-export of it is refused.
+const typeOnlySelectors = (sources) =>
+  sources.flatMap((source) => [
+    { selector: `ImportDeclaration[source.value='${source}'][importKind!='type']`, message: `${source} may be imported with \`import type\` only.` },
+    { selector: `ExportNamedDeclaration[source.value='${source}'][exportKind!='type']`, message: `${source} may be re-exported with \`export type\` only.` },
+    { selector: `ExportAllDeclaration[source.value='${source}'][exportKind!='type']`, message: `${source} may be re-exported with \`export type\` only.` },
+  ]);
+const revisionListDependencyGuard = (files, allowed, why, typeOnly = []) => ({
+  files,
+  ignores: ['**/*.test.ts'],
+  rules: {
+    'no-restricted-imports': ['error', importAllowList([...allowed, ...typeOnly], why)],
+    'no-restricted-syntax': ['error', DUPLICATE_GUARD_SELECTOR, ...PAGE_READ_GUARD_SELECTORS, ...IMPORT_ESCAPE_SELECTORS, ...typeOnlySelectors(typeOnly)],
+  },
+});
+
 export default defineConfig([
   globalIgnores([
     'dist/**',
@@ -156,6 +191,23 @@ export default defineConfig([
       'no-restricted-syntax': ['error', DUPLICATE_GUARD_SELECTOR, ...PAGE_READ_GUARD_SELECTORS],
     },
   },
+  revisionListDependencyGuard(
+    ['src/hono/handlers/revision-list.ts'],
+    ['@crowi/api-contract', 'debug', './_helpers/errors', 'src/service/revision-list', 'src/util/object-id', 'src/util/response-fields'],
+    'The revision list handler',
+    ['src/repository/revision-repository'],
+  ),
+  revisionListDependencyGuard(
+    ['src/service/revision-list.ts'],
+    [],
+    'The revision list service',
+    ['src/repository/revision-repository', 'src/service/page-revision-read-authorizer'],
+  ),
+  revisionListDependencyGuard(['src/service/page-revision-read-authorizer.ts'], [], 'The page revision read authorizer type', ['src/repository/revision-repository']),
+  revisionListDependencyGuard(['src/repository/revision-repository.ts'], [], 'The revision repository type'),
+  revisionListDependencyGuard(['src/test/revision-list-repository-contract.ts'], [], 'The revision list repository contract', ['src/repository/revision-repository']),
+  revisionListDependencyGuard(['src/util/object-id.ts'], [], 'The object id helper'),
+  revisionListDependencyGuard(['src/util/response-fields.ts'], ['@crowi/api-contract'], 'The response field helper'),
   // T: ordinary test files only (`src/test/**` carved back out — matches
   // the eslintrc override's `excludedFiles`). Ordered AFTER D and matching
   // the same files D does, so — per flat config's same-rule-replace
@@ -203,6 +255,41 @@ export default defineConfig([
             'Do not destructure connect/createConnection off mongoose (e.g. `const { connect } = mongoose`) in a test file — the harness (test/setup.ts) already provides a connection.',
         },
         DUPLICATE_GUARD_SELECTOR,
+      ],
+    },
+  },
+  // The revision list service unit test runs without a database, so it is held to the same import list as the
+  // service plus the shared contract. Ordered AFTER T (which matches it too) and without T's `**/*.test.ts` ignore,
+  // so it restates T's selectors.
+  {
+    files: ['src/service/revision-list.unit.test.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        importAllowList(
+          ['./revision-list', 'src/test/revision-list-repository-contract', 'src/repository/revision-repository', 'src/service/page-revision-read-authorizer'],
+          'The revision list service unit test',
+        ),
+      ],
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector: "CallExpression[callee.type='MemberExpression'][callee.object.name='mongoose'][callee.property.name=/^(connect|createConnection)$/]",
+          message: 'Do not call mongoose.connect()/mongoose.createConnection() in a test file — the harness (test/setup.ts) already provides a connection.',
+        },
+        {
+          selector: "CallExpression[callee.type='MemberExpression'][callee.object.name='MongoMemoryServer'][callee.property.name='create']",
+          message:
+            'Do not call MongoMemoryServer.create() in a test file — the harness (crowi-environment.js) already falls back to it when no docker Mongo is reachable.',
+        },
+        {
+          selector: "VariableDeclarator[init.name='mongoose'] > ObjectPattern > Property[key.name=/^(connect|createConnection)$/]",
+          message:
+            'Do not destructure connect/createConnection off mongoose (e.g. `const { connect } = mongoose`) in a test file — the harness (test/setup.ts) already provides a connection.',
+        },
+        DUPLICATE_GUARD_SELECTOR,
+        ...IMPORT_ESCAPE_SELECTORS,
+        ...typeOnlySelectors(['src/repository/revision-repository', 'src/service/page-revision-read-authorizer']),
       ],
     },
   },

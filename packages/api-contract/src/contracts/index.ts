@@ -17,6 +17,7 @@ export * from './oauth';
 export * from './user';
 export * from './bookmark';
 export * from './backlink';
+export * from './wiki-guidelines';
 export * from './comment';
 export * from './revision';
 export * from './notification';

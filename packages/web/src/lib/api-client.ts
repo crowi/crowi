@@ -167,7 +167,6 @@ const PUBLIC_PATHS = [
   '/oauth/revoke',
   '/oauth/device',
   '/oauth/device/authorize',
-  '/oauth/client-info',
   '/.well-known/oauth-authorization-server',
 ] as const;
 

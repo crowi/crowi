@@ -646,6 +646,10 @@ This is a deliberately stark policy — admin direct edits are rare
 and intentional. Tools that do bulk edits (e.g. `crowi-admin
 wikilink-migrate` from RFC-0002) MUST follow this contract.
 
+A full-body write through the API into a document that is live in the
+handling process is the exception: it is merged into the document (see
+Supplement G3).
+
 ### Y.Doc corruption
 
 If Hocuspocus's `onLoadDocument` fails to decode `Page.yjsState`,
@@ -1038,6 +1042,39 @@ are untouched (the winner already owns them); the loser's just-created
 today). Best-effort, the loser's trigger user is `$addToSet`-ed into the
 winner revision's `contributors` (a metadata-only failure must not fail the
 save-ok).
+
+### G3 — live write of a full-body update (merge into the live document)
+
+**Problem.** `PUT /pages` (REST, MCP, CLI) sends a whole body. Under "DB wins,
+Y.Doc rebuilds" even a one-line fix by an agent discards whatever people editing
+the page had not saved.
+
+**Design.** When the document is live in the api process that handles the
+write, the writer's change is merged into it and the document is then saved
+once, as if a collaborator had pressed save. The Revision's body is the live
+text, so it includes unsaved typing, and the epoch does not advance.
+
+- The merge is three-way: base (the revision the writer read), theirs (the body
+  it sent) and ours (the live text). Only `base -> theirs` is applied, as
+  character edits. Line changes that overlap or touch unsaved ones are a
+  conflict, detected before the document is edited (a CRDT never reports one).
+- "DB wins, Y.Doc rebuilds" does not apply to such a write. It still applies to
+  direct database edits, bulk tools, and every write that is not live.
+- G1's rule against replacing a live `Y.Doc` with an external body stands: the
+  document is never replaced, only the difference from the base is applied, and
+  where that difference meets unsaved edits nothing is applied at all.
+- A write is live only when the document is loaded in this process and its base
+  and epoch match the page, the page is Markdown and the body is not empty, and
+  the writer may edit. Otherwise the write takes the ordinary path (G1).
+- Failures: a stale `revision_id` (409 `PAGE_REVISION_ERROR`); an overlap with
+  unsaved edits (409 `PAGE_LIVE_EDIT_CONFLICT`, nothing changed); a save that
+  lost to another write after the merge (409 `PAGE_REVISION_ERROR`); a save that
+  failed transiently after the merge (503 `PAGE_LIVE_WRITE_NOT_SAVED`, safe to
+  send again).
+- When the saved body differs from what the writer sent, the sent body is kept
+  on the Revision (`liveWriteBase`). The same writer's next write is merged
+  against it, so input it never read is not taken for a deletion.
+- A document on another replica only is not reachable, as in G1.
 
 ### Out of scope — multi-instance / out-of-process (known limitation)
 

@@ -1,0 +1,81 @@
+import type { AiIntegrationPolicy } from '@crowi/api-contract';
+import { m } from '@paraglide/messages.js';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+const { mutateAsync, RequestError } = vi.hoisted(() => ({
+  mutateAsync: vi.fn(),
+  RequestError: class extends Error {
+    constructor(
+      readonly status: number,
+      readonly fieldErrors: Record<string, string[]> = {},
+    ) {
+      super('refused');
+    }
+  },
+}));
+vi.mock('@/lib/use-admin-ai-integrations', () => ({
+  AiIntegrationRequestError: RequestError,
+  useUpdateAdminAiIntegrationPolicy: () => ({ mutateAsync, isPending: false }),
+}));
+
+import { AiIntegrationEndpoints } from './integration-endpoints';
+import { AiIntegrationPolicyForm } from './policy-form';
+
+const POLICY: AiIntegrationPolicy = { enabled: false, allowedHosts: [], scopeCap: 'read_write' };
+
+const hosts = () => screen.getByRole('textbox', { name: m['admin.ai_integrations.hosts_label']() });
+const save = () => fireEvent.click(screen.getByRole('button', { name: m['admin.common.submit']() }));
+
+beforeEach(() => {
+  Element.prototype.scrollIntoView ??= vi.fn();
+  Element.prototype.hasPointerCapture ??= vi.fn(() => false);
+  Element.prototype.releasePointerCapture ??= vi.fn();
+  mutateAsync.mockReset();
+  mutateAsync.mockImplementation(async (policy: AiIntegrationPolicy) => ({ policy, endpoints: null }));
+});
+afterEach(cleanup);
+
+describe('AiIntegrationPolicyForm', () => {
+  it('sends the whole policy and announces server field errors', async () => {
+    render(<AiIntegrationPolicyForm policy={POLICY} />);
+    fireEvent.change(hosts(), { target: { value: '  chatgpt.com \r\n\n claude.ai\n   \n' } });
+    expect(hosts()).not.toHaveAttribute('aria-invalid');
+
+    fireEvent.keyDown(screen.getByRole('combobox', { name: m['admin.ai_integrations.scope_cap_label']() }), { key: 'ArrowDown' });
+    expect(screen.getAllByRole('option').map((option) => option.textContent)).toEqual([
+      m['admin.ai_integrations.scope_cap_read'](),
+      m['admin.ai_integrations.scope_cap_read_write'](),
+    ]);
+    fireEvent.keyDown(screen.getByRole('option', { name: m['admin.ai_integrations.scope_cap_read']() }), { key: 'Enter' });
+
+    save();
+    expect(mutateAsync).toHaveBeenCalledWith({ enabled: false, allowedHosts: ['chatgpt.com', 'claude.ai'], scopeCap: 'read' });
+    expect(await screen.findByRole('status')).toHaveTextContent(m['admin.ai_integrations.saved']());
+
+    mutateAsync.mockRejectedValueOnce(new RequestError(400, { allowedHosts: ['invalid'] }));
+    fireEvent.change(hosts(), { target: { value: '*.example.com' } });
+    expect(hosts()).not.toHaveAttribute('aria-invalid');
+    const describedBefore = hosts().getAttribute('aria-describedby');
+    save();
+
+    const message = await screen.findByText(m['admin.ai_integrations.error_allowed_hosts']());
+    expect(hosts()).toHaveAttribute('aria-invalid', 'true');
+    expect(describedBefore?.split(' ')).not.toContain(message.id);
+    expect(hosts().getAttribute('aria-describedby')?.split(' ')).toContain(message.id);
+    await waitFor(() => expect(hosts()).toHaveFocus());
+    expect(screen.getByRole('alert')).toHaveTextContent(m['admin.common.field_errors_summary']());
+    expect(screen.queryByRole('status')).not.toBeInTheDocument();
+
+    mutateAsync.mockRejectedValueOnce(new RequestError(500));
+    save();
+    expect(await screen.findByText(m['admin.ai_integrations.save_failed']())).toBeInTheDocument();
+    expect(screen.getByRole('alert')).toHaveTextContent(m['admin.ai_integrations.save_failed']());
+  });
+
+  it('warns instead of showing URLs when the endpoints cannot be built', () => {
+    const { container } = render(<AiIntegrationEndpoints endpoints={null} />);
+    expect(screen.getByRole('alert')).toHaveTextContent(m['admin.ai_integrations.endpoints_unavailable']());
+    expect(container.querySelector('code')).toBeNull();
+  });
+});

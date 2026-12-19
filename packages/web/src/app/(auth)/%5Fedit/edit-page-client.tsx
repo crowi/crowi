@@ -262,6 +262,8 @@ function EditorShell({
   // when this user had unsaved edits in it. Read through refs: the capture runs synchronously inside the provider
   // teardown, before any React state from this render could be trusted.
   const realtimeDirtyRef = useRef(false);
+  // Embedded artifacts are attachments of a saved page, so the create flow's preview shows them as links.
+  const embeddedArtifactPage = pageId ? { pageId, pagePath } : undefined;
   // A body-save problem wins over a visibility problem; the grant error is shown only while the body has nothing to say.
   const shownFeedback: Feedback | null = feedback ?? (grantControl?.error != null ? { kind: 'error', message: grantControl.error } : null);
   const captureRef = useRef<(pageId: string, text: string) => { kept: boolean }>(captureRecoveryBeforeDispose);
@@ -896,7 +898,7 @@ function EditorShell({
             // would fire the handler twice for one broadcast.
             onForceReload={handleForceReload}
           />
-          <PreviewPane source={body} scrollRef={widePreviewScrollRef} active={isWide} />
+          <PreviewPane source={body} scrollRef={widePreviewScrollRef} active={isWide} embeddedArtifactPage={embeddedArtifactPage} />
         </div>
         <Tabs value={narrowTab} onValueChange={(v) => setNarrowTab(v as 'editor' | 'preview')} className="flex h-full min-h-0 flex-col md:hidden">
           <TabsList className="w-full shrink-0">
@@ -920,7 +922,7 @@ function EditorShell({
             />
           </TabsContent>
           <TabsContent value="preview" forceMount className="mt-2 min-h-0 flex-1 data-[state=inactive]:hidden">
-            <PreviewPane source={body} active={!isWide && narrowTab === 'preview'} />
+            <PreviewPane source={body} active={!isWide && narrowTab === 'preview'} embeddedArtifactPage={embeddedArtifactPage} />
           </TabsContent>
         </Tabs>
       </main>
@@ -1125,9 +1127,11 @@ function PreviewPane({
   source,
   active = true,
   scrollRef,
+  embeddedArtifactPage,
 }: {
   source: string;
   active?: boolean;
+  embeddedArtifactPage?: { pageId: string; pagePath: string };
   /**
    * Forwarded to the scroll container so `useScrollSync` can attach
    * a `scroll` listener and walk `[data-source-line]` markers
@@ -1142,7 +1146,7 @@ function PreviewPane({
     // `scroll-auto` overrides the global `<html class="scroll-smooth">`
     // for the same reason as the editor side — see the EditorPane note.
     <div ref={scrollRef} className="border-input bg-background h-full min-h-0 scroll-auto overflow-auto rounded-md border p-4">
-      <MarkdownPreview source={source} active={active} linkCardEnabled={linkCardEnabled} />
+      <MarkdownPreview source={source} active={active} linkCardEnabled={linkCardEnabled} embeddedArtifactPage={embeddedArtifactPage} />
     </div>
   );
 }

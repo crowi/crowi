@@ -78,6 +78,8 @@ URL は次の 3 つに分けて考えます。
                                 └────────┘    └────────┘
 ```
 
+本番は HTTPS で配信してください。localhost 以外を平文の HTTP で配信すると、ChatGPT や Claude.ai などの外部のクライアント、CLI、iOS アプリの認可が通りません。
+
 web コンテナでは `NEXT_PUBLIC_API_URL` / `NEXT_PUBLIC_COLLAB_URL` を未設定のままに
 します。ブラウザは相対 HTTP パスを使い、WS URL は `window.location` から導出するので、
 イメージに api 固有の情報は焼き込まれません。
@@ -88,12 +90,20 @@ Caddy は WebSocket の `Upgrade` を自動で通し、TLS も自動取得しま
 
 ```
 wiki.example.com {
-	# テキストの応答 (API の JSON・HTML・JS・CSS) を圧縮する
-	encode zstd gzip
+	# テキストの応答 (API の JSON・HTML・JS・CSS) を圧縮する。添付の raw 配信
+	# (`/api/attachments/<id>`・`<id>/original`・`by-key/*` の GET/HEAD) は
+	# 圧縮しない(ETag と byte range が、ブラウザに届かない bytes を指してしまうため)
+	@compressible not {
+		method GET HEAD
+		path_regexp ^/api/attachments/([0-9a-fA-F]{24}(/original)?|by-key/.+)$
+	}
+	encode @compressible zstd gzip
 
 	# HTTP API + 添付 + OAuth/well-known メタデータ → api
-	# `/.well-known/*` は OAuth discovery(`oauth-authorization-server`)専用に
-	# 絞らず広く振っている。web は standalone build 時にこのパスを絶対 URL で
+	# OAuth の 2 つのメタデータ(`oauth-authorization-server` と RFC 9728 の
+	# `oauth-protected-resource`)は api が返し、MCP 用の
+	# `/.well-known/oauth-protected-resource/api/mcp` にも api が答えるので、`/.well-known/*` 全体を
+	# api に振る。web は standalone build 時にこのパスを絶対 URL で
 	# rewrite できない(web 内蔵 proxy の宛先が build 時に固定される)ため、前段 proxy が
 	# api に直送する必要がある。ACME challenge(`/.well-known/acme-challenge/*`)
 	# は Caddy の TLS 自動化が reverse_proxy より前の内部ハンドラで処理するため
@@ -114,14 +124,19 @@ wiki.example.com {
 ### nginx(Upgrade ヘッダは手動)
 
 ```nginx
-# テキストの応答 (API の JSON・HTML・JS・CSS) を圧縮する
+# テキストの応答 (API の JSON・HTML・JS・CSS) を圧縮する。添付の raw 配信は下の
+# location で圧縮しない(ETag と byte range を壊さないため)
 gzip on;
 gzip_types application/json application/javascript text/css text/plain image/svg+xml;
 gzip_min_length 1024;
 
+location ~ "^/api/attachments/([0-9a-fA-F]{24}(/original)?|by-key/.+)$" {
+  gzip off;
+  proxy_pass http://api:3000;
+}
 location /api/         { proxy_pass http://api:3000; }
 location /files/       { proxy_pass http://api:3000; }
-location /.well-known/ { proxy_pass http://api:3000; }  # OAuth discovery 等
+location /.well-known/ { proxy_pass http://api:3000; }  # OAuth discovery と MCP の資料 (/.well-known/oauth-protected-resource と /api/mcp 版) 等
 
 # realtime WebSocket — Upgrade ヘッダの透過が必須
 # 末尾の (/|$) で素の `/collab`(セグメントなし)も拾う
@@ -135,6 +150,15 @@ location ~ ^/(collab|presence|notifications)(/|$) {
 
 location / { proxy_pass http://web:3000; }
 ```
+
+添付の raw 配信(`/api/attachments/<id>`・`<id>/original`・`by-key/*`)の応答は
+`Cache-Control: private, no-cache, no-transform` と `ETag` を持ち、`Range` に対応します。
+ブラウザは毎回 api に再検証し、変わっていなければ本文なしの `304` を受け取ります。
+前段 proxy は `ETag`・`Range`・`If-None-Match`・`If-Range` をそのまま api に渡し、
+`206`・`304`・`Content-Range` をそのまま返してください。これらの応答を圧縮・変換せず、
+共有キャッシュにも保存しないでください(権限の確認は毎回 api が行います)。
+proxy が byte range をキャッシュする構成にする場合は、`private` を尊重し、
+`Authorization` と Cookie を含むリクエストを共有キャッシュの対象にしないでください。
 
 <Callout type="warn">
   3 つの realtime namespace(`/collab`・`/presence`・`/notifications`)は
@@ -216,6 +240,10 @@ MCP の `crowi_begin_attachment_upload` が発行する URL には、ファイ�
 web と api が別オリジン(例: web = `https://wiki.example.com`、api =
 `https://api.example.com`)で、前段に単一 proxy を置かない場合、対応は部分的です。
 Crowi では (A) を推奨します。
+
+<Callout type="warn">
+  **web と api を別の site (登録できるドメインが違う配置。例: `wiki.example.com` と `api.example.net`) に置くと、認可の画面での許可と取り消しが常に失敗します。** ChatGPT や Claude.ai だけでなく、CLI と iOS アプリのサインインも使えません。認可を始めたブラウザに結びつける cookie が、別の site への request には送られないためです。同じ site の中で origin を分けた配置 (例: `wiki.example.com` と `api.example.com`) では使えます。詳しくは [AI 連携](./ai-integrations) を参照してください。
+</Callout>
 
 動くのはブラウザの HTTP API 呼び出しです。web コンテナにブラウザ向けの api URL を起動時に
 設定します。実行時の設定なので再ビルドは不要です。

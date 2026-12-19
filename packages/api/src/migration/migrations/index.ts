@@ -4,6 +4,7 @@ import { enableModelAuthority, enablePageMarkerProducers, enableRevisionStaging 
 import { authorizationBackfill, authorizationCompare, authorizationCutover, authorizationFreeze, authorizationPrepareCutover } from './authorization-cutover';
 import { collabLifecycleVersion } from './collab-lifecycle-version';
 import { filesUrlToAttachments } from './files-url-to-attachments';
+import { oauthClientSourceStatus } from './oauth-client-source-status';
 import { oauthTokenFamilyId } from './oauth-token-family-id';
 import { pageLikerSeenUsersToRelations } from './page-liker-seenusers-to-relations';
 import { pageStatusDefault } from './page-status-default';
@@ -45,4 +46,5 @@ export const allMigrations: MigrationDefinition[] = [
   authorizationPrepareCutover, // feature-rbac cutover (preflight, explicit --id only)
   authorizationCutover, // feature-rbac cutover (preflight, explicit --id only)
   activityUniqueIndexRekey, // feature-activity-index-rekey (boot)
+  oauthClientSourceStatus, // feature-mcp-oauth-client-records (boot) — source / status on existing OAuth clients
 ];

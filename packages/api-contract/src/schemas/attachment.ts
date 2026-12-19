@@ -106,6 +106,8 @@ export type AttachmentUsageResponse = z.infer<typeof AttachmentUsageResponseSche
 export const AddAttachmentResponseSchema = z.object({
   attachment: AttachmentSchema,
   url: z.string(),
+  /** Present only for an `artifact` upload: the line that embeds it when written as its own paragraph. */
+  markdown: z.string().optional(),
 });
 export type AddAttachmentResponse = z.infer<typeof AddAttachmentResponseSchema>;
 
@@ -141,6 +143,15 @@ export const AttachmentErrorSchema = z.object({
   }),
 });
 export type AttachmentError = z.infer<typeof AttachmentErrorSchema>;
+
+/** `artifact` was declared for a file that is not `text/html`. Kept out of `AttachmentErrorCodeSchema`, which other routes share. */
+export const ArtifactMimeInvalidErrorSchema = z.object({
+  error: z.object({
+    code: z.literal('ARTIFACT_MIME_INVALID'),
+    message: z.string(),
+  }),
+});
+export type ArtifactMimeInvalidError = z.infer<typeof ArtifactMimeInvalidErrorSchema>;
 
 /**
  * RFC-0004 Phase 6 — `POST /api/attachments/upload`.
@@ -324,6 +335,10 @@ export const BeginAttachmentUploadRequestSchema = z.object({
     .describe('The file name to store, including its extension (e.g. photo.png).'),
   mime_type: z.string().min(1).max(255).optional().describe('The MIME type of the file. Omit to infer it from the filename extension.'),
   size_bytes: z.number().int().min(1).describe('The exact byte size of the file you will PUT.'),
+  artifact: z
+    .boolean()
+    .optional()
+    .describe('Upload an HTML file as an artifact: it is checked and normalized on upload so it can be embedded in a page as a sandboxed frame.'),
 });
 export type BeginAttachmentUploadRequest = z.infer<typeof BeginAttachmentUploadRequestSchema>;
 
@@ -349,6 +364,7 @@ export const AttachmentUploadTokenPayloadSchema = z.object({
   filename: z.string(),
   mime: z.string(),
   size: z.number().int().positive(),
+  artifact: z.literal(true).optional(),
   // iat / exp are injected and verified by the JWT layer.
   iat: z.number().optional(),
   exp: z.number().optional(),
@@ -393,6 +409,7 @@ export const AttachmentUploadUrlErrorCodeSchema = z.enum([
   'SIZE_MISMATCH',
   'EMPTY_BODY',
   'PUBLIC_ORIGIN_UNSET',
+  'ARTIFACT_MIME_INVALID',
 ]);
 export type AttachmentUploadUrlErrorCode = z.infer<typeof AttachmentUploadUrlErrorCodeSchema>;
 

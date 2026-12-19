@@ -10,7 +10,7 @@ import type { PageContentCommandId } from 'src/service/page-access/page-write-re
 import type { ProtectedWriteBaseEvidence } from 'src/service/page-access/protected-page-write';
 import { findReachableRevision, populateCanonicalRevisions } from 'src/service/page-access/revision-reachability';
 import type { AuthorizePageReadOptions, Decision } from 'src/service/page-authorization';
-import type { PageViewer } from 'src/service/page-authorization-read';
+import type { AuthorizedPageReadCapture, PageViewer } from 'src/service/page-authorization-read';
 import type { CommittedContentPointerWrite, PageContentWriteContext, PageCreationAuthority, TerminalPageWrite } from 'src/service/page-authorization-write';
 import { type ArtifactPreWriteAccepted, PageContentTypeConflictError } from 'src/service/page-body-write';
 import { allocateContentSequence } from 'src/service/page-history/content-sequence';
@@ -286,6 +286,8 @@ export interface UpdatePageOptions {
   preserveTimestamps?: boolean;
   /** Required (with a body equal to the one stored) when the context's kind is artifact; see `PushRevisionOptions`. */
   artifactPreWrite?: ArtifactPreWriteAccepted;
+  /** The body the writer sent, when the one stored was merged from it; see `RevisionDocument.liveWriteBase`. */
+  liveWriteBase?: string;
 }
 
 /** Options for `Page.createPage`. `creation` says whose creation it is; nothing else may stand in for it. */
@@ -342,7 +344,7 @@ export type ReadStartWithListOption = StartWithListSort & { excludeIds?: Types.O
 export type StartWithListOption = StartWithListSort & { includeDeletedPage?: boolean; excludeIds?: Types.ObjectId[] };
 
 /** The read option only the direct read of one Page (`GET /pages`) passes; see `AuthorizePageReadOptions.deniedRead`. */
-export type DirectPageReadOptions = Pick<AuthorizePageReadOptions, 'deniedRead'>;
+export type DirectPageReadOptions = Pick<AuthorizePageReadOptions, 'deniedRead'> & { onAuthorized?: AuthorizedPageReadCapture };
 
 /** Options of `findChildSegments`: `projectAccess` resolves the caller's access to the output nodes' own leaf and portal ids (lowercase hex key; null is unknown). Absent, every node's access is null. */
 export interface ChildSegmentOptions {
@@ -1101,15 +1103,21 @@ export default (crowi: Crowi) => {
     const currentRevision = pageData.revision as unknown as RevisionDocument | Types.ObjectId | undefined;
     pageData.latestRevision = currentRevision instanceof Types.ObjectId ? currentRevision : currentRevision?._id;
 
-    await pageData.populate([
-      { path: 'lastUpdateUser', model: 'User' },
-      { path: 'creator', model: 'User' },
-    ]);
+    const populateUsers = () =>
+      pageData.populate([
+        { path: 'lastUpdateUser', model: 'User' },
+        { path: 'creator', model: 'User' },
+      ]);
     if (revision) {
+      await populateUsers();
       pageData.revision = revision as unknown as Types.ObjectId;
       return pageData;
     }
-    await populateCanonicalRevisions(crowi, [pageData], { author: true });
+    // The Revision read runs against a separate carrier so only the user populate writes to `pageData` while both are
+    // in flight; the result is assigned back once both have settled.
+    const carrier = { _id: pageData._id, revision: pageData.revision as unknown };
+    await Promise.all([populateUsers(), populateCanonicalRevisions(crowi, [carrier], { author: true })]);
+    pageData.revision = carrier.revision as Types.ObjectId;
     return pageData;
   };
 
@@ -1320,7 +1328,8 @@ export default (crowi: Crowi) => {
     opts: { reentry?: boolean } & DirectPageReadOptions = {},
   ): Promise<Decision> {
     const { authorizePageRead } = await loadReadAdapter();
-    return authorizePageRead(crowi, page, userData._id, 'read', { lifecycle: 'any', ...opts });
+    const { onAuthorized, ...decisionOpts } = opts;
+    return authorizePageRead(crowi, page, userData._id, 'read', { lifecycle: 'any', ...decisionOpts }, onAuthorized);
   }
 
   /** The by-id / by-path statics' error mapping: forbidden stays the grant error, anything else not allowed is not found. */
@@ -1421,7 +1430,8 @@ export default (crowi: Crowi) => {
     // `page` id, never the reusable path) and be reachable in that snapshot. Anything else is not found.
     if (revisionId && Types.ObjectId.isValid(revisionId)) {
       const { authorizeRevisionPage } = await loadReadAdapter();
-      const authorized = await authorizeRevisionPage(crowi, pageData._id, userData._id, 'read', { lifecycle: 'any', ...readOptions });
+      const { onAuthorized, ...decisionOpts } = readOptions;
+      const authorized = await authorizeRevisionPage(crowi, pageData._id, userData._id, 'read', { lifecycle: 'any', ...decisionOpts }, onAuthorized);
       if (authorized.decision !== 'allow') {
         throwUnlessAllowed(authorized.decision);
         throw pageNotFoundError();
@@ -2419,7 +2429,13 @@ export default (crowi: Crowi) => {
       { _id: page.pageId, path: page.path, revision: page.revision, contentType: context.contentType } as PrepareRevisionPage,
       body,
       user,
-      { editVia: options.editVia as PrepareRevisionOptions['editVia'], contentType: context.contentType, artifactPreWrite: options.artifactPreWrite },
+      {
+        editVia: options.editVia as PrepareRevisionOptions['editVia'],
+        contentType: context.contentType,
+        artifactPreWrite: options.artifactPreWrite,
+        // `savedBy` is how the writer is recognised on its next write.
+        ...(options.liveWriteBase === undefined ? {} : { liveWriteBase: options.liveWriteBase, savedBy: user._id }),
+      },
     );
     const committed = await Page.pushRevision(context, newRevision, {
       preserveTimestamps: options.preserveTimestamps,

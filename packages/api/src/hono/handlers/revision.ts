@@ -2,7 +2,10 @@
  * RFC-0006 Phase 4 Batch 3 — `revision` resource Hono port.
  *
  * Replaces `packages/api/src/routes/ts-rest/revision.ts`. Three endpoints,
- * all behind `createJwtAuth(crowi)` applied broadly to `/pages/*`:
+ * all behind `createJwtAuth(crowi)` applied broadly to `/pages/*`. This file
+ * owns the shared JWT / scope registration and the by-ids / detail handlers;
+ * the list endpoint's work lives in `revision-list.ts` behind the injected
+ * `listRevisions` service:
  *
  *   GET /pages/:page_id/revisions   — list page revisions (meta only)
  *   GET /pages/revisions            — fetch many revisions by ids
@@ -15,41 +18,33 @@
  *    reference, so Batch 4's `register*PageRoutes` must NOT re-install
  *    `createJwtAuth(crowi)` on the same prefix — re-installing would
  *    run JWT verify + `User.findById` twice per `/pages/...` request.
- *  - List endpoint populates `author` + `savedBy` + `contributors` in
- *    a single round-trip (chained `.populate()` calls collapse to one
- *    `$lookup` stage).
  *  - `getRevision` performs the on-the-fly meta / renderedAst fallback
  *    for legacy revisions via `computeRevisionRenderArtifactsAsync`.
  *  - `getRevisions` (list-by-ids) answers ids that do not all belong to
  *    one Page with the same 404 as a missing one, so a single
  *    authorization decision covers the whole answer.
  */
-import { getRevisionRoute, getRevisionsRoute, listRevisionsRoute, type PageUser } from '@crowi/api-contract';
+import { getRevisionRoute, getRevisionsRoute, type ListRevisionsResponse, listRevisionsRoute } from '@crowi/api-contract';
 import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 import { Types } from 'mongoose';
 
 import type Crowi from 'src/crowi';
 import type { RevisionDocument, RevisionMetaContent } from 'src/models/revision';
-import {
-  findReachableRevision,
-  findReachableRevisions,
-  findRevisionOwnerRef,
-  findRevisionOwnerRefs,
-  requireRevisionReaderSnapshot,
-  revisionReachabilityClause,
-} from 'src/service/page-access/revision-reachability';
+import { findReachableRevision, findReachableRevisions, findRevisionOwnerRef, findRevisionOwnerRefs } from 'src/service/page-access/revision-reachability';
 import { authorizeRevisionPage } from 'src/service/page-authorization-read';
+import type { ListRevisions } from 'src/service/revision-list';
 import type { UserDocument } from 'src/models/user';
 import { computeRevisionRenderArtifactsAsync, type PopulatedRevision, toRevisionResponse } from 'src/util/page-response';
 import { pickRenderedAstShape, varyOnAstVersion } from 'src/util/rendered-ast-negotiation';
-import { actorFromUser, isValidObjectId, resolvePageUser, toISOStringOrNull } from 'src/util/ts-rest-helpers';
+import { actorFromUser, isValidObjectId } from 'src/util/ts-rest-helpers';
 
 import type { CrowiHonoBindings } from '../app';
 import { createJwtAuth } from '../middleware/auth';
 import { applyScope } from '../middleware/require-scope';
 
 import { invalidRequestBody, PAGE_NOT_FOUND_BODY } from './_helpers/errors';
+import { handleRevisionList, type RevisionListHttpResult, revisionListFailure } from './revision-list';
 
 const debug = Debug('crowi:hono:handlers:revision');
 
@@ -69,42 +64,7 @@ type FullRevisionResponse = ReturnType<typeof toRevisionResponse> & {
 const revisionToFullResponse = (revision: RevisionDocument, options: { withMeta?: boolean; withRenderedAst?: boolean } = {}): FullRevisionResponse =>
   toRevisionResponse(revision.toObject() as PopulatedRevision, options) as FullRevisionResponse;
 
-/**
- * Convert a Revision document to the lightweight meta shape (no body).
- *
- * Phase 8 (RFC-0003): surface `savedBy` + `contributors` for collab-flow
- * checkpoints; v1.x revisions get neither field so pre-RFC-0003 clients
- * keep the old wire shape byte-for-byte.
- */
-const revisionToMetaResponse = (revision: RevisionDocument) => {
-  const obj = revision.toObject() as {
-    author?: unknown;
-    savedBy?: unknown;
-    contributors?: unknown[];
-  };
-  const savedBy = resolvePageUser(obj.savedBy) ?? undefined;
-  const contributors = Array.isArray(obj.contributors) ? obj.contributors.map(resolvePageUser).filter((u): u is PageUser => u !== null) : undefined;
-  return {
-    _id: revision._id.toString(),
-    path: revision.path,
-    author: resolvePageUser(obj.author),
-    savedBy,
-    // Omit `.contributors` entirely (not `[]`) when undefined so the
-    // pre-RFC-0003 shape stays byte-identical.
-    ...(contributors !== undefined ? { contributors } : {}),
-    // RFC-0010 — edit channel for the history "app" chip; omitted when
-    // absent (pre-RFC-0010 / collab / web) to keep the legacy shape.
-    ...(revision.editVia !== undefined ? { editVia: revision.editVia } : {}),
-    createdAt: toISOStringOrNull(revision.createdAt) ?? new Date(0).toISOString(),
-    // RFC-0020 §1 — this Revision's own kind; missing (legacy row)
-    // normalizes to 'markdown'.
-    contentType: revision.contentType ?? 'markdown',
-  };
-};
-
-export const registerRevisionRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
-  const Revision = crowi.model('Revision');
-
+export const registerRevisionRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi, listRevisions: ListRevisions) => {
   /**
    * R-A1: authorize the Page that owns the named Revision(s) and hand back the evidence that was authorized.
    * A Revision reader's owner is decided at `read` over every lifecycle a reader reaches; anything but allow is
@@ -130,58 +90,20 @@ export const registerRevisionRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>
         const user = c.get('user');
         const { page_id } = c.req.valid('param');
         const { limit, offset } = c.req.valid('query');
+        const actorId = user._id.toString();
 
-        debug('listRevisions called with:', { page_id, limit, offset, userId: user._id });
-
-        if (!isValidObjectId(page_id)) {
-          return c.json(invalidRequestBody('Invalid page_id'), 400);
-        }
+        // `c.json` serializes on the spot, so it stays inside the try: a serialization failure maps to the same 400.
+        const send = (result: RevisionListHttpResult) =>
+          result.status === 200
+            ? c.json(result.body as ListRevisionsResponse, 200)
+            : result.status === 404
+              ? c.json(result.body, 404)
+              : c.json(result.body, 400);
 
         try {
-          const authorized = await authorizeOwner(new Types.ObjectId(page_id), user);
-          if (authorized.decision !== 'allow') {
-            return c.json(PAGE_NOT_FOUND_BODY, 404);
-          }
-
-          // R-C: the listing query itself carries reachability, so a staged candidate that did not win never
-          // takes a slot in the page, the count or `hasNext`. DC-5: keyed by the immutable `page` id of the
-          // evidence that was authorized. One round-trip: chained .populate() calls collapse to a single
-          // `$lookup` stage. fetch +1 to derive hasNext.
-          requireRevisionReaderSnapshot(crowi);
-          const allRevisions = await Revision.find({ $and: [{ page: authorized.evidence.pageId }, revisionReachabilityClause(authorized.evidence)] })
-            .select('_id path author savedBy contributors editVia createdAt contentType')
-            .sort({ createdAt: -1, _id: -1 })
-            .read('primary')
-            .skip(offset)
-            .limit(limit + 1)
-            .populate('author')
-            .populate('savedBy')
-            .populate('contributors')
-            .exec();
-
-          const hasNext = allRevisions.length > limit;
-          const sliced = hasNext ? allRevisions.slice(0, limit) : allRevisions;
-
-          return c.json(
-            {
-              revisions: sliced.map(revisionToMetaResponse),
-              pager: {
-                prev: offset > 0 ? Math.max(0, offset - limit) : null,
-                next: hasNext ? offset + limit : null,
-                offset,
-              },
-            },
-            200,
-          );
+          return send(await handleRevisionList({ pageId: page_id, actorId, limit, offset }, listRevisions));
         } catch (err) {
-          const error = err as Error;
-          debug('Error listing revisions:', error.message);
-
-          if (error.message === 'Page not found' || error.message === 'Page is not granted for the user') {
-            return c.json(PAGE_NOT_FOUND_BODY, 404);
-          }
-
-          return c.json(invalidRequestBody(error.message || 'Failed to list revisions'), 400);
+          return send(revisionListFailure(err));
         }
       })
       // `/pages/revisions` (list-by-ids) MUST register BEFORE

@@ -44,6 +44,7 @@ import {
   type AuthorizePageReadOptions,
   type Decision,
   getPageAuthorizationService,
+  modelHandleOfContext,
   type PageDecisionOptions,
   type ReadViewerOptions,
 } from './page-authorization';
@@ -131,6 +132,12 @@ function legacyReadFilter(
 }
 
 /**
+ * Receives the model snapshot (null under legacy authority) that authorized a read, synchronously and only on allow.
+ * It lets the same request project the caller's operations from that snapshot instead of resolving a second one.
+ */
+export type AuthorizedPageReadCapture = (handle: ModelAccessHandle | null) => void;
+
+/**
  * Point read of one Page. Under legacy authority the caller's snapshot decides for itself — a redirect stub
  * included, and its target is never loaded — with no database access at all. Under model authority a redirect
  * stub is revealed only when the stub and its target both authorize. An unresolvable actor or an unstable
@@ -142,12 +149,15 @@ export async function authorizePageRead(
   actorId: Types.ObjectId,
   level: PagePermissionLevel = 'read',
   opts?: AuthorizePageReadOptions,
+  onAuthorized?: AuthorizedPageReadCapture,
 ): Promise<Decision> {
   const service = getPageAuthorizationService(crowi);
   const resolved = await service.resolveAccessContext(actorId, { kind: 'page', pageIds: [page._id] });
   if (resolved.kind !== 'ok') return 'deny-hidden';
   const decisionOpts: PageDecisionOptions = { ...opts, ...readEntryFor(level) };
-  return service.decide(page, resolved.context, level, decisionOpts);
+  const decision = await service.decide(page, resolved.context, level, decisionOpts);
+  if (decision === 'allow' && level === 'read') onAuthorized?.(modelHandleOfContext(crowi, resolved.context));
+  return decision;
 }
 
 export type AuthorizedRevisionPage = { decision: 'allow'; evidence: Readonly<PageVersionEvidence> } | { decision: Exclude<Decision, 'allow'> };
@@ -165,6 +175,7 @@ export async function authorizeRevisionPage(
   actorId: Types.ObjectId,
   level: PagePermissionLevel = 'read',
   opts?: AuthorizePageReadOptions,
+  onAuthorized?: AuthorizedPageReadCapture,
 ): Promise<AuthorizedRevisionPage> {
   let loaded: PageVersionEvidence | null;
   try {
@@ -180,6 +191,7 @@ export async function authorizeRevisionPage(
   const resolved = await service.resolveAccessContext(actorId, { kind: 'page', pageIds: [evidence.pageId] });
   if (resolved.kind !== 'ok') return { decision: 'deny-hidden' };
   const decision = await service.decideRevisionPage(evidence, resolved.context, level, { ...opts, ...readEntryFor(level) });
+  if (decision === 'allow' && level === 'read') onAuthorized?.(modelHandleOfContext(crowi, resolved.context));
   return decision === 'allow' ? { decision, evidence } : { decision };
 }
 
@@ -541,6 +553,22 @@ export async function projectViewerCallerAccess(
   return result;
 }
 
+/**
+ * Whether the snapshot that authorized this Page's read may also decide the caller's operations on it: the same actor,
+ * a model snapshot of the authority in force now, resting on the very evidence the Page was read with. Anything
+ * else is resolved afresh.
+ */
+function reuseApplies(reuse: ModelAccessHandle, actorId: Types.ObjectId, authorityVersion: number, page: PageDocument): boolean {
+  try {
+    const facts = describeModelHandle(reuse);
+    if (!facts.actorId.equals(actorId) || facts.authorityMode !== 'model' || facts.authorityVersion !== authorityVersion) return false;
+    const evidence = evidenceOfPage(page);
+    return evidence !== null && modelHandleRestsOnEvidence(reuse, evidence.pageId, evidence);
+  } catch {
+    return false;
+  }
+}
+
 const LEVELS_BELOW_MANAGE_DESCENDING: readonly PagePermissionLevel[] = ['manage', 'edit', 'comment'];
 
 /**
@@ -555,6 +583,7 @@ export async function readCallerAccessForPages(
   actorId: Types.ObjectId,
   credential: CallerAccessCredential,
   report: CallerAccessNullReporter = createCallerAccessNullReporter(),
+  reuse?: ModelAccessHandle,
 ): Promise<CallerAccessMap> {
   const ids = pages.map(idOf).filter((id): id is string => id !== null);
   const result = nullMap(ids);
@@ -574,16 +603,21 @@ export async function readCallerAccessForPages(
   if (real.length === 0) return result;
 
   let handle: ModelAccessHandle;
-  try {
-    const resolved = await resolveModelAccessContext(crowi, actorId, { kind: 'page', pageIds: real.map((page) => page._id) });
-    if (resolved.kind !== 'ok') {
-      report(resolved.kind === 'denied' ? 'actor-unavailable' : 'snapshot-unstable');
+  const only = real.length === 1 ? real[0] : undefined;
+  if (reuse && only && reuseApplies(reuse, actorId, authorityVersion, only)) {
+    handle = reuse;
+  } else {
+    try {
+      const resolved = await resolveModelAccessContext(crowi, actorId, { kind: 'page', pageIds: real.map((page) => page._id) });
+      if (resolved.kind !== 'ok') {
+        report(resolved.kind === 'denied' ? 'actor-unavailable' : 'snapshot-unstable');
+        return result;
+      }
+      handle = resolved.handle;
+    } catch (err) {
+      report('context-failed', err);
       return result;
     }
-    handle = resolved.handle;
-  } catch (err) {
-    report('context-failed', err);
-    return result;
   }
 
   for (const page of real) {

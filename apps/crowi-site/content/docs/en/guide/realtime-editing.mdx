@@ -177,6 +177,8 @@ modified externally. Please reload."**
 - Trying to keep editing after dismissing the dialog will most
   likely fail to save. Reload the page.
 
+When an AI tool, the API or the CLI rewrites the page, this dialog normally does not appear: the change flows into your editor and what you have not saved stays. A write that overlaps your unsaved edits fails on their side. You still get the dialog in some cases, such as an HTML page, or a deployment with several servers where your editing session is on a different one.
+
 ## Revision history view
 
 The page's **History** tab lists every saved checkpoint in a

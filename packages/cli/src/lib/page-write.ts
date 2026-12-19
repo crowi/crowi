@@ -182,5 +182,7 @@ export const pendingCreationMessage = (pageId: string): string =>
 
 /** Whether a thrown error is a 409 optimistic-lock conflict from `PUT /pages`. */
 export function isRevisionConflict(err: unknown): boolean {
-  return err instanceof CliError && (err.status === 409 || err.apiCode === 'PAGE_REVISION_ERROR');
+  // The other 409: the change overlaps someone's unsaved typing, which re-reading and overwriting cannot get past.
+  if (!(err instanceof CliError) || err.apiCode === 'PAGE_LIVE_EDIT_CONFLICT') return false;
+  return err.status === 409 || err.apiCode === 'PAGE_REVISION_ERROR';
 }

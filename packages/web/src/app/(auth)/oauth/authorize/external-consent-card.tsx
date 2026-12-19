@@ -1,0 +1,131 @@
+'use client';
+
+import { useId, useState } from 'react';
+import { ShieldCheck, TriangleAlert } from 'lucide-react';
+import type { AuthorizeContextResponse } from '@crowi/api-contract';
+import { m } from '@paraglide/messages.js';
+import { Alert, AlertDescription } from '@/components/ui/alert';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+
+type ScopeChoice = NonNullable<AuthorizeContextResponse['scopeChoice']>;
+type Choice = ScopeChoice['preselect'];
+
+const CHOICE_SCOPE = { read: 'pages:read', read_write: 'pages:read pages:write' } as const;
+
+export interface ExternalConsentCardProps {
+  clientName: string;
+  metadataHost: string;
+  redirectTarget: string;
+  resource: string | null;
+  account: AuthorizeContextResponse['account'];
+  scopeChoice: ScopeChoice;
+  error: string | null;
+  isSubmitting: boolean;
+  disabled: boolean;
+  onApprove: (scope: (typeof CHOICE_SCOPE)[Choice]) => void;
+  onDeny: () => void;
+}
+
+/**
+ * Consent for an external (client ID metadata document) client. Everything shown
+ * was verified by the server and is rendered as text only.
+ */
+export function ExternalConsentCard({
+  clientName,
+  metadataHost,
+  redirectTarget,
+  resource,
+  account,
+  scopeChoice,
+  error,
+  isSubmitting,
+  disabled,
+  onApprove,
+  onDeny,
+}: ExternalConsentCardProps) {
+  const [choice, setChoice] = useState<Choice>(scopeChoice.preselect);
+  const id = useId();
+  const choiceLabel = (value: Choice) => (value === 'read' ? m['oauth.consent.external_choice_read']() : m['oauth.consent.external_choice_read_write']());
+  // A single `read_write` choice means the app holds no read permission at all.
+  const fixedLabel = choice === 'read' ? choiceLabel(choice) : m['oauth.consent.external_choice_write_only']();
+
+  const details = [
+    { term: m['oauth.consent.external_redirect_label'](), value: redirectTarget },
+    ...(resource === null ? [] : [{ term: m['oauth.consent.external_resource_label'](), value: resource }]),
+    { term: m['oauth.consent.external_account_label'](), value: `${account.name} (@${account.username})` },
+  ];
+
+  return (
+    <Card className="w-full max-w-md">
+      <CardHeader>
+        <span className="w-fit rounded-full border px-2 py-0.5 text-xs font-medium">{m['oauth.consent.external_badge']()}</span>
+        <div className="flex items-center gap-2">
+          <ShieldCheck className="size-5 shrink-0 text-[var(--crowi-primary)]" />
+          <CardTitle className="break-words [overflow-wrap:anywhere]">{m['oauth.consent.external_title']({ name: clientName })}</CardTitle>
+        </div>
+        <CardDescription className="break-all">{metadataHost}</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        {error && (
+          <Alert variant="destructive">
+            <AlertDescription>{error}</AlertDescription>
+          </Alert>
+        )}
+
+        <dl className="divide-y rounded-md border text-sm">
+          {details.map(({ term, value }) => (
+            <div key={term} className="px-3 py-2">
+              <dt className="text-muted-foreground">{term}</dt>
+              <dd className="break-all">{value}</dd>
+            </div>
+          ))}
+        </dl>
+
+        {scopeChoice.options.length > 1 ? (
+          <fieldset className="space-y-2" disabled={disabled || isSubmitting}>
+            <legend className="mb-2 text-sm font-medium">{m['oauth.consent.external_permission_legend']()}</legend>
+            {scopeChoice.options.map((value) => (
+              <div key={value} className="flex items-center gap-2 text-sm">
+                <input
+                  type="radio"
+                  id={`${id}-${value}`}
+                  name={`${id}-permission`}
+                  value={value}
+                  className="accent-primary size-4 shrink-0"
+                  checked={choice === value}
+                  onChange={() => setChoice(value)}
+                />
+                <label htmlFor={`${id}-${value}`}>{choiceLabel(value)}</label>
+              </div>
+            ))}
+          </fieldset>
+        ) : (
+          <div className="space-y-1 text-sm">
+            <p className="font-medium">{m['oauth.consent.external_permission_legend']()}</p>
+            <p>{fixedLabel}</p>
+          </div>
+        )}
+
+        <div className="space-y-2 text-sm text-muted-foreground">
+          <p>{m['oauth.consent.external_disclosure_content']({ name: clientName, host: metadataHost })}</p>
+          <p>{m['oauth.consent.external_disclosure_write']({ name: clientName })}</p>
+        </div>
+
+        <Alert variant="destructive">
+          <TriangleAlert />
+          <AlertDescription className="font-medium">{m['oauth.consent.external_warning']()}</AlertDescription>
+        </Alert>
+
+        <div className="flex justify-end gap-2 pt-2">
+          <Button type="button" variant="outline" onClick={onDeny} disabled={disabled || isSubmitting}>
+            {m['oauth.consent.deny']()}
+          </Button>
+          <Button type="button" onClick={() => onApprove(CHOICE_SCOPE[choice])} disabled={disabled || isSubmitting}>
+            {m['oauth.consent.approve']()}
+          </Button>
+        </div>
+      </CardContent>
+    </Card>
+  );
+}

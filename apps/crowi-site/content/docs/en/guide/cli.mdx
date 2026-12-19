@@ -234,6 +234,8 @@ page changed while you were editing, the write **aborts by default** with exit
 code `5` (conflict) — it never silently clobbers. Re-run with `--force` to
 overwrite the newer revision.
 
+A write to a page someone is editing in the browser is applied without reloading their screen, and their unsaved input stays. If your change overlaps their unsaved edits, though, nothing is written and the command exits with code `5`. `--force` cannot overwrite this conflict: wait a little for their edit to be saved and run the command again, or make a smaller change.
+
 ### Downloading attachments
 
 `attach list <path-or-id>` prints the attachment id at the start of each row. Pass that id to `attach download` to get the bytes.
@@ -261,6 +263,12 @@ upload rejected: video.mkv has type application/octet-stream, which this server 
 ```
 
 The policy is cached on the profile for ten minutes, so this is not a round trip on every invocation. **A server old enough not to have the endpoint** answers `404`, and the CLI falls back to its bundled extension table — you lose the pre-flight check, nothing else.
+
+Add `--artifact` to embed HTML in the text of a page. The file must be `text/html` (anything else is rejected locally), and the server validates it by the artifact rules. On success the command prints the line to paste into the page body in place of the URL; put it in the body as its own paragraph and the HTML runs there. When validation rejects the file, the command exits `6` and shows the `ruleId`, the reason and the target.
+
+```bash
+crowi attach add /team/report chart.html --artifact
+```
 
 ## Proposing permission changes
 

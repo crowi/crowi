@@ -23,6 +23,7 @@ describe('runOAuthClientSeed', () => {
   it('seeds the crowi-cli public client with issuable scopes + loopback redirects', async () => {
     await runOAuthClientSeed(crowi);
     const client = await OAuthClient().findByClientId('crowi-cli');
+    expect(client).toMatchObject({ source: 'seeded', status: 'active' });
     expect(client).not.toBeNull();
     expect(client?.type).toBe('public');
     expect(client?.secretHash).toBeNull();
@@ -47,6 +48,7 @@ describe('runOAuthClientSeed', () => {
   it('seeds the crowi-ios public, trusted, first-party client with a custom-scheme redirect', async () => {
     await runOAuthClientSeed(crowi);
     const client = await OAuthClient().findByClientId('crowi-ios');
+    expect(client).toMatchObject({ source: 'seeded', status: 'active' });
     expect(client).not.toBeNull();
     expect(client?.type).toBe('public');
     expect(client?.secretHash).toBeNull();
@@ -107,6 +109,8 @@ describe('runOAuthClientSeed', () => {
         allowedScopes,
         firstParty: true,
         trusted: false,
+        source: 'seeded',
+        status: 'active',
       });
 
     it('adds the three scopes to a row that has exactly the 14 earlier scopes, once', async () => {

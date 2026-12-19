@@ -64,6 +64,7 @@ export function OAuthSessionsSection() {
         <p>{m['me.oauth_sessions.last_refreshed_help']()}</p>
         <p>{m['me.oauth_sessions.access_token_ttl_notice']()}</p>
         <p>{m['me.oauth_sessions.rotation_notice']()}</p>
+        <p>{m['me.oauth_sessions.scope_change_help']()}</p>
       </div>
 
       {deleteError && (
@@ -82,7 +83,20 @@ export function OAuthSessionsSection() {
                 <div className="flex items-center gap-2">
                   <Globe className="size-4 shrink-0 text-muted-foreground" />
                   <span className="font-medium truncate">{session.clientName}</span>
+                  {session.external && <span className="shrink-0 rounded border px-1.5 py-0.5 text-xs">{m['me.oauth_sessions.external_badge']()}</span>}
                 </div>
+                {session.clientHost !== null && (
+                  <p className="text-xs text-muted-foreground break-all">
+                    {m['me.oauth_sessions.client_host']()}: {session.clientHost}
+                  </p>
+                )}
+                {session.resource !== null && (
+                  <p className="text-xs text-muted-foreground break-all">
+                    {m['me.oauth_sessions.resource']()}: {session.resource}
+                  </p>
+                )}
+                {session.clientStatus === 'revoked' && <p className="text-sm text-destructive">{m['me.oauth_sessions.unusable_revoked']()}</p>}
+                {session.clientStatus === 'unknown' && <p className="text-sm text-destructive">{m['me.oauth_sessions.unusable_unknown']()}</p>}
                 <div className="flex flex-wrap items-center gap-1">
                   <span className="text-xs text-muted-foreground">{m['me.oauth_sessions.scopes']()}:</span>
                   {session.scopes.map((scope) => (

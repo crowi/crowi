@@ -12,9 +12,11 @@ import { getActivationSnapshot } from './activation-snapshot';
  * candidate therefore never shows up anywhere — list, body, artifact, comment reference — and a candidate that
  * becomes canonical only in a later snapshot is not returned to a reader authorized on an earlier one.
  *
- * Every query here pins `page` to the evidence's Page and reads the primary. Nothing here reads the Page or
- * builds evidence: the caller passes the evidence its authorization returned, and an id-only lookup does not
- * exist. Body and metadata are read only after the owner was authorized.
+ * Every query here pins `page` to the authorized Page and reads the primary. Nothing here reads the Page or
+ * builds evidence: the caller passes the evidence its authorization returned (or, for the revision list, the
+ * Page id and canonical pointers its authorizer took from that evidence, which the Mongoose repository turns
+ * into ObjectIds for `revisionReachabilityClauseFor`), and an id-only lookup does not exist. Body and metadata are
+ * read only after the owner was authorized.
  *
  * Every reader here runs under the boot-time activation snapshot the writers use, and refuses before its first
  * query when that snapshot is not loaded — a process that skipped the boot step neither reads nor writes Revisions.
@@ -42,20 +44,24 @@ export function revisionStageOf(row: { authorizationStage?: unknown }): { kind: 
   return { kind: 'ok', stage: stage as RevisionStageShape };
 }
 
-/** The query clause of reachability, to be combined with `page: evidence.pageId`. */
-export function revisionReachabilityClause(evidence: Readonly<PageVersionEvidence>): Record<string, unknown> {
-  const canonical = canonicalPointers(evidence);
+/** The query clause of reachability, to be combined with `page: pageId`. */
+export function revisionReachabilityClauseFor(pageId: Types.ObjectId, canonical: readonly Types.ObjectId[]): Record<string, unknown> {
   return {
     $or: [
       { authorizationStage: { $exists: false } },
       {
         _id: { $in: canonical },
         'authorizationStage.id': { $type: 'objectId' },
-        'authorizationStage.pageId': evidence.pageId,
+        'authorizationStage.pageId': pageId,
         'authorizationStage.accessVectorDigest': { $type: 'string' },
       },
     ],
   };
+}
+
+/** The query clause of reachability, to be combined with `page: evidence.pageId`. */
+export function revisionReachabilityClause(evidence: Readonly<PageVersionEvidence>): Record<string, unknown> {
+  return revisionReachabilityClauseFor(evidence.pageId, canonicalPointers(evidence));
 }
 
 /**

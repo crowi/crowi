@@ -6,6 +6,8 @@ import type Crowi from 'src/crowi';
 import type { PageDocument } from 'src/models/page';
 import { isDraftStatusHiddenFrom, pageCreatorId } from 'src/models/page-visibility';
 import type { UserDocument } from 'src/models/user';
+import { isValidObjectId } from './object-id';
+import { toISOStringOrNull } from './response-fields';
 
 /**
  * A User row as it appears after populate or a lean/select read. `status` is a required key (it may be
@@ -33,10 +35,7 @@ export const isDeletedUserStatus = (status: number | undefined): boolean => stat
 /** Blank profile of a logically deleted user. Blank values cannot be mistaken for stored ones. */
 export const DELETED_USER_PROFILE = { name: '', username: '', email: '', image: null, introduction: '', deleted: true as const };
 
-export const toISOStringOrNull = (date: Date | undefined | null): string | null => {
-  if (!date) return null;
-  return date instanceof Date ? date.toISOString() : String(date);
-};
+export { toISOStringOrNull };
 
 export const toStringId = (id: Types.ObjectId | string): string => {
   return typeof id === 'string' ? id : id.toString();
@@ -112,12 +111,7 @@ export const resolveUserPublic = (value: unknown): UserPublic | null => {
   return isDeletedUserStatus(value.status) || isPopulatedUser(value) ? toUserPublic(value) : null;
 };
 
-/**
- * Strict 24-character hex string check for Mongo ObjectId.
- * `Types.ObjectId.isValid()` accepts 12-byte buffers and other formats; we
- * only accept the canonical hex string used in URLs and request bodies.
- */
-export const isValidObjectId = (id: string | undefined | null): id is string => typeof id === 'string' && /^[0-9a-f]{24}$/.test(id);
+export { isValidObjectId };
 
 /**
  * Heuristic for "this is a populated user document, not just an ObjectId".

@@ -49,6 +49,14 @@ export const MintArtifactUrlResponseSchema = z.object({
 });
 export type MintArtifactUrlResponse = z.infer<typeof MintArtifactUrlResponseSchema>;
 
+// Lowercase only, so the id signed into a token is byte-identical to the one the delivery path compares against.
+export const MintEmbeddedArtifactUrlRequestSchema = z
+  .object({
+    attachmentId: z.string().regex(/^[0-9a-f]{24}$/),
+  })
+  .strict();
+export type MintEmbeddedArtifactUrlRequest = z.infer<typeof MintEmbeddedArtifactUrlRequestSchema>;
+
 // Separate error union from ingest rejections; delivery failures
 // need their own client-facing distinction.
 const ArtifactUrlErrorReasonSchema = z.enum(['NOT_AN_ARTIFACT', 'ARTIFACT_DELIVERY_NOT_CONFIGURED']);

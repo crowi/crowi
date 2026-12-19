@@ -133,6 +133,94 @@ export function captureQueries(): { records: QueryRecord[]; restore: () => void 
   return { records, restore: () => spy.mockRestore() };
 }
 
+export interface ReadBarrier {
+  /** Resolves once `expected` matching queries are held at the same time; rejects if that takes more than three seconds. */
+  entered: Promise<void>;
+  /** Lets every held query (and any later one) run. */
+  release: () => void;
+  /** Releases, waits for every query that started to finish and removes the spy. */
+  restore: () => Promise<void>;
+  /** The most queries of any model that were in flight at one moment. */
+  maxPending: number;
+  /** Every query's start and end, in the order they happened. */
+  events: { record: QueryRecord; phase: 'start' | 'end' }[];
+}
+
+/**
+ * Hold the first `expected` queries matching `predicate` just before they reach the database, so a test can see which
+ * other reads were started while they were pending. Later matching queries (a retry, the verification pass) run as usual.
+ */
+export function captureReadBarrier(predicate: (record: QueryRecord) => boolean, expected: number): ReadBarrier {
+  const events: ReadBarrier['events'] = [];
+  const inFlight = new Set<Promise<unknown>>();
+  let pending = 0;
+  let held = 0;
+  let opened = false;
+  let open!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    open = () => {
+      opened = true;
+      resolve();
+    };
+  });
+  let reached!: () => void;
+  let fail!: (error: Error) => void;
+  const entered = new Promise<void>((resolve, reject) => {
+    reached = resolve;
+    fail = reject;
+  });
+  const timer = setTimeout(() => fail(new Error(`read barrier: fewer than ${expected} matching queries were pending after 3s (${held} held)`)), 3000);
+  entered.then(
+    () => clearTimeout(timer),
+    () => undefined,
+  );
+
+  const barrier: ReadBarrier = {
+    entered,
+    release: open,
+    maxPending: 0,
+    events,
+    restore: async () => {
+      open();
+      clearTimeout(timer);
+      await Promise.allSettled([...inFlight]);
+      spy.mockRestore();
+    },
+  };
+  const original = mongoose.Query.prototype.exec;
+  const spy = jest.spyOn(mongoose.Query.prototype, 'exec').mockImplementation(function (this: mongoose.Query<unknown, unknown>, ...args: unknown[]) {
+    const self = this as unknown as { op: string; model: { modelName: string }; _fields: unknown };
+    const record: QueryRecord = {
+      op: self.op,
+      model: self.model.modelName,
+      filter: this.getFilter() as Record<string, unknown>,
+      options: this.getOptions() as Record<string, unknown>,
+      fields: self._fields,
+    };
+    events.push({ record, phase: 'start' });
+    pending++;
+    barrier.maxPending = Math.max(barrier.maxPending, pending);
+    const hold = !opened && held < expected && predicate(record);
+    if (hold && ++held === expected) reached();
+    const run = (async () => {
+      try {
+        if (hold) await gate;
+        return await (original as (...a: unknown[]) => Promise<unknown>).apply(this, args);
+      } finally {
+        pending--;
+        events.push({ record, phase: 'end' });
+      }
+    })();
+    inFlight.add(run);
+    run.then(
+      () => inFlight.delete(run),
+      () => inFlight.delete(run),
+    );
+    return run;
+  } as never);
+  return barrier;
+}
+
 export const readPreferenceMode = (record: QueryRecord): string | undefined => (record.options.readPreference as { mode?: string } | undefined)?.mode;
 
 export interface NativeCall {
