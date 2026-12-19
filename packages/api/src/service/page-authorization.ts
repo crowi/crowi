@@ -259,6 +259,16 @@ interface ContextRecord {
 /** Private state behind each public context: the opaque handle and the scope, unreachable from the context object. */
 const contexts = new WeakMap<object, ContextRecord>();
 
+/**
+ * The model handle behind a context this service created for `crowi`: null for a legacy context, which holds none.
+ * Internal: lets a read adapter hand the snapshot that authorized a Page to a later projection in the same request.
+ */
+export function modelHandleOfContext(crowi: Crowi, context: AccessContext): ModelAccessHandle | null {
+  const record = contexts.get(context);
+  if (!record || record.crowi !== crowi) throw new ForeignAccessContextError();
+  return record.handle;
+}
+
 function createAccessContext(record: ContextRecord, fields: { actorGeneration: number; authorityVersion: number; scope: AccessScope }): AccessContext {
   const scope: AccessScope =
     fields.scope.kind === 'page' ? Object.freeze({ kind: 'page', pageIds: Object.freeze([...fields.scope.pageIds]) }) : Object.freeze({ kind: 'query' });

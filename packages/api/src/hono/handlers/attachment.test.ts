@@ -1162,6 +1162,21 @@ describe('Routes /api attachments (Hono)', () => {
       });
     });
 
+    it('decides each image request on the current authorization, so a later request sees a revoked grant', async () => {
+      const page = await createPageViaApi(accessToken, `${PATH_PREFIX}original-grant-revoked`, '# shared');
+      const upload = await request(app)
+        .post(`/api/pages/${page._id}/attachments`)
+        .set(authHeaders(accessToken))
+        .attach('file', pngBuffer, { filename: 'pixel.png', contentType: 'image/png' });
+      expect(upload.status).toBe(200);
+      const id = upload.body.attachment._id;
+      const fetchOriginal = () => request(app).get(`/api/attachments/${id}/original`).set(authHeaders(otherAccessToken)).buffer(true).parse(bufferParser);
+
+      expect((await fetchOriginal()).body.equals(fileNotFoundImage)).toBe(false);
+      await crowi.model('Page').updateOne({ _id: page._id }, { $set: { grant: 4 /* GRANT_OWNER */ } });
+      expect((await fetchOriginal()).body.equals(fileNotFoundImage)).toBe(true);
+    });
+
     it('serves the placeholder when the backing original file is missing (local ENOENT)', async () => {
       const page = await createPageViaApi(accessToken, `${PATH_PREFIX}original-enoent`, '# oe');
       const upload = await request(app)
