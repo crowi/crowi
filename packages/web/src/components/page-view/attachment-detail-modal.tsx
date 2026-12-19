@@ -1,6 +1,6 @@
 'use client';
 
-import { createElement } from 'react';
+import { createElement, useState } from 'react';
 import { Download, Loader2, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
@@ -45,12 +45,42 @@ function FileTypeIconView({ mime, fileName, className }: { mime: string; fileNam
   return createElement(getFileTypeIcon(mime, fileName), { className, 'aria-hidden': 'true' });
 }
 
+/** The formats the detail view plays with native controls; mirrors the types delivered inline by the attachment route. */
+const MEDIA_ELEMENT_BY_FORMAT: Record<string, 'video' | 'audio'> = {
+  'video/mp4': 'video',
+  'video/webm': 'video',
+  'audio/mpeg': 'audio',
+  'audio/wav': 'audio',
+};
+
+function mediaElementFor(fileFormat: string): 'video' | 'audio' | null {
+  return MEDIA_ELEMENT_BY_FORMAT[fileFormat.split(';')[0].trim().toLowerCase()] ?? null;
+}
+
+/** Native video / audio player for an attachment; falls back to the file-type icon when the browser cannot play it. Keyed by the caller so a different attachment starts fresh. */
+function AttachmentMediaPreview({ kind, src, name, fileFormat }: { kind: 'video' | 'audio'; src: string; name: string; fileFormat: string }) {
+  const [failed, setFailed] = useState(false);
+  if (failed) {
+    return (
+      <div className="flex flex-col items-center gap-3 py-12 text-muted-foreground">
+        <FileTypeIconView mime={fileFormat} fileName={name} className="h-20 w-20" />
+        <p className="text-sm">{m['page.attachment_detail_preview_unavailable']()}</p>
+      </div>
+    );
+  }
+  if (kind === 'video') {
+    return <video src={src} controls preload="metadata" playsInline aria-label={name} onError={() => setFailed(true)} className="max-h-full max-w-full" />;
+  }
+  return <audio src={src} controls preload="metadata" aria-label={name} onError={() => setFailed(true)} className="w-full max-w-xl" />;
+}
+
 /**
  * Near-full-screen attachment detail modal opened from `AttachmentList`.
  *
  * Three preview modes by `fileFormat`:
  *   - image (`image/*`): the file enlarged with `object-contain`.
  *   - PDF (`application/pdf`): an `<iframe>` embed with a download fallback.
+ *   - MP4 / WebM video and MP3 / WAV audio: native player controls.
  *   - other: the file-type icon only — no inline preview (PDF-only embed
  *     is an explicit scope decision, see the feature spec).
  *
@@ -71,6 +101,7 @@ export function AttachmentDetailModal({ attachment, open, onOpenChange, canDelet
   const name = attachment.originalName || attachment.fileName;
   const isImage = isImageFormat(attachment.fileFormat);
   const isPdf = attachment.fileFormat === 'application/pdf';
+  const mediaKind = mediaElementFor(attachment.fileFormat);
   const creator = attachment.creator;
 
   const handleDelete = async () => {
@@ -99,6 +130,14 @@ export function AttachmentDetailModal({ attachment, open, onOpenChange, canDelet
                 {m['page.attachment_detail_pdf_fallback']()}
               </a>
             </iframe>
+          ) : mediaKind ? (
+            <AttachmentMediaPreview
+              key={`${attachment._id}:${attachment.originalUrl}`}
+              kind={mediaKind}
+              src={attachment.originalUrl}
+              name={name}
+              fileFormat={attachment.fileFormat}
+            />
           ) : (
             <div className="flex flex-col items-center gap-3 py-12 text-muted-foreground">
               <FileTypeIconView mime={attachment.fileFormat} fileName={name} className="h-20 w-20" />
