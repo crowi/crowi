@@ -1,5 +1,15 @@
 # @crowi/api
 
+## 2.0.0-rc.42
+
+### Patch Changes
+
+- 5d4733e: Suspended users' past contributions now show their usual name and avatar in page history and everywhere else, and deleted users' contributions show as "Deleted user" with a neutral avatar and no name, email, image or profile link outside the admin screens.
+- 7c2b260: Bookmarks now record the time they were made, so "My bookmarks" lists them newest first instead of in the order of the server's last restart. The notification list, the unread notification count, the bookmark list and the newest-first page list are now served from database indexes instead of sorting every row in memory.
+- 6e732af: Opening a page and serving its attachments no longer load the page's stored realtime-editing state, which can reach several megabytes; only the realtime editor reads it.
+- Updated dependencies [5d4733e]
+  - @crowi/api-contract@2.0.0-rc.42
+
 ## 2.0.0-rc.41
 
 ### Patch Changes

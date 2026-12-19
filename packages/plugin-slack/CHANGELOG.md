@@ -1,5 +1,11 @@
 # @crowi/plugin-slack
 
+## 0.1.0-rc.11
+
+### Patch Changes
+
+- 797d849: Slack link previews now show how many pages in a folder every signed-in user can read, up to 10, and use neutral wording when no preview is available.
+
 ## 0.1.0-rc.10
 
 ### Patch Changes
