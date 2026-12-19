@@ -123,7 +123,7 @@ import {
   requireRevisionReaderSnapshot,
   revisionReachabilityClause,
 } from 'src/service/page-access/revision-reachability';
-import { type PageVersionEvidence, readRequestAuthority } from 'src/service/page-authorization-evaluator';
+import { type ModelAccessHandle, type PageVersionEvidence, readRequestAuthority } from 'src/service/page-authorization-evaluator';
 import {
   authorizePageRead,
   createCallerAccessNullReporter,
@@ -722,13 +722,16 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
 
         try {
           let page: PageDocument | null = null;
+          // The snapshot that authorized the body also decides the operation flags below, so the request resolves one.
+          const capture: { handle?: ModelAccessHandle } = {};
+          const directRead = { ...DIRECT_READ, onAuthorized: (handle: ModelAccessHandle | null) => void (capture.handle = handle ?? undefined) };
 
           // page_id takes precedence over path (legacy controller order). A live Page the caller may not read
           // answers 403: it occupies its path whether or not it is shown, so this read cannot hide it.
           if (page_id) {
-            page = await Page.findPageByIdAndGrantedUser(page_id, user, DIRECT_READ);
+            page = await Page.findPageByIdAndGrantedUser(page_id, user, directRead);
           } else if (path) {
-            page = await Page.findPage(path, user, revision_id || null, false, DIRECT_READ);
+            page = await Page.findPage(path, user, revision_id || null, false, directRead);
           }
 
           if (!page) {
@@ -736,10 +739,12 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           }
 
           // Decided on the document the read returned (its captured evidence), never on the enriched copy.
-          const accessById = await readCallerAccessForPages(crowi, [page], user._id, callerCredentialOf(c));
+          // The relation counts write only likerCount / seenUsersCount / isLiked, which the access projection never reads.
+          const [accessById, enrichedPage] = await Promise.all([
+            readCallerAccessForPages(crowi, [page], user._id, callerCredentialOf(c), undefined, capture.handle),
+            enrichOne(crowi, page, user),
+          ]);
           const access = accessById.get(page._id.toHexString()) ?? null;
-
-          const enrichedPage = await enrichOne(crowi, page, user);
           const pageResponse = pageToResponse(enrichedPage, { withMeta: true, withRenderedAst: true, access });
 
           // On-the-fly fallback for legacy revisions — one pipeline run
