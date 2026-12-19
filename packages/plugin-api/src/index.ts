@@ -61,7 +61,7 @@ export type {
   SearchQueryViewer,
   SearchRegistry,
 } from './registries/search';
-export type { StorageDriver, StoragePutMeta, StoragePutResult, StorageRegistry } from './registries/storage';
+export type { StorageByteRange, StorageDriver, StoragePutMeta, StoragePutResult, StorageReadSnapshot, StorageRegistry } from './registries/storage';
 export type {
   AdmissionControlConfig,
   AuthContext,

@@ -42,6 +42,27 @@ description: CrowiPlugin / PluginContext / 拡張ポイント / スキーママ�
 | `registerHooks` | コアのイベントバスへのリスナ |
 | `registerRoutes` | `/api/plugins/<name>/...` 配下の HTTP ルート |
 
+### ストレージの条件付き取得と部分取得 (`openRead`)
+
+`StorageDriver` は任意で `openRead(key)` を実装できます。現在の実体の版・サイズを固定した
+`StorageReadSnapshot` (`size`・`version`・`read(range?)`・`close()`) を返し、`StorageByteRange`
+(`start`・`end` はどちらも含む) で範囲を指定できます。これがあると、コアは `304`・`HEAD`・
+`Range` (`206`) を本文を読まずに / 必要なバイトだけで返せます。
+
+- `version` は不透明な空でない文字列で、そのドライバが向けられうる**すべての保存先**
+  (接続先・root path・bucket・prefix) と key の中で一意でなければなりません。保存先や key が違う
+  実体や、同じ実体でも bytes が違う実体に同じ値を返してはいけません。同じ実体を開き直したら同じ値に
+  してください。ドライバの登録名はコアが加えるので含める必要はなく、認証情報は含めないでください。
+- `read` は 1 つの snapshot につき 1 回までで、その版の全体、または指定した閉区間だけを返します。
+  版が変わった・範囲を守れないときは `code: 'STORAGE_READ_VERSION_MISMATCH'` の `Error` で reject
+  してください。コアは同じ候補を従来の `get` による全体配信に切り替えます。
+- `close` は冪等で、`read` を呼ばなかったときも呼ばれます。未消費のストリームや FD も解放してください。
+- 版・サイズ・範囲の読み出しを保証できないときは `null` を返してください。`openRead` を実装しない、
+  または `null` を返すドライバは、従来どおり `get` による全体配信になります。全体を取得してから
+  範囲を切り出す実装は避けてください。
+- 欠損は `get` と同じ missing エラー (`ENOENT` / `NoSuchKey`) で表します。期限・中断・エラーの扱いは
+  各ドライバの `get` と同じです。
+
 `adminPlacement.section` を省略した場合、セクションは登録した拡張の種類から導出されます。どれにも解決しなかったときは「設定」グループに出ます。
 
 `adminPlacement.section` に指定できる値は `settings` / `shared` / `storage` / `mail` / `notification` / `auth` / `search` / `renderer` / `platform` です。

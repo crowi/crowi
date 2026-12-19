@@ -841,7 +841,7 @@ describe('Routes /api attachments (Hono)', () => {
       // deterministic; `finally` restores the spy.
       const driver = crowi.getPlugins().active.storage;
       if (!driver) throw new Error('storage driver missing in test env');
-      const getSpy = jest.spyOn(driver, 'get').mockImplementation(() => {
+      const getSpy = jest.spyOn(driver, 'openRead').mockImplementation(() => {
         const err = Object.assign(new Error('The specified key does not exist.'), {
           name: 'NoSuchKey',
           $metadata: { httpStatusCode: 404 },
@@ -1058,8 +1058,8 @@ describe('Routes /api attachments (Hono)', () => {
         // otherwise delegated to the original implementation.
         const driver = crowi.getPlugins().active.storage;
         if (!driver) throw new Error('storage driver missing in test env');
-        const originalGet = driver.get.bind(driver);
-        const getSpy = jest.spyOn(driver, 'get').mockImplementation((key: string) => {
+        const originalGet = driver.openRead!.bind(driver);
+        const getSpy = jest.spyOn(driver, 'openRead').mockImplementation((key: string) => {
           if (key === derivativeFilePath) {
             const err = Object.assign(new Error('The specified key does not exist.'), {
               name: 'NoSuchKey',
