@@ -430,10 +430,29 @@ async function loadScopePages(crowi: Crowi, scope: AccessScope, claimPageIds: re
   if (scope.kind !== 'page') return { pages: await loadPagesById(crowi, claimPageIds), redirectTargets: new Map() };
 
   const pages = await loadPagesById(crowi, scope.pageIds);
+  return { pages, redirectTargets: await loadPagesByPath(crowi, redirectPathsOf(pages)) };
+}
+
+/** The distinct paths the stubs among `pages` redirect to. */
+function redirectPathsOf(pages: ReadonlyMap<string, PageEntry>): string[] {
   const paths = new Set<string>();
   for (const entry of pages.values()) if (entry.kind === 'ok' && entry.evidence.redirectTo !== null) paths.add(entry.evidence.redirectTo);
-  return { pages, redirectTargets: await loadPagesByPath(crowi, [...paths]) };
+  return [...paths];
 }
+
+/** A read that has finished, either way: starting it never leaves a rejection nobody observes. */
+type Settled<T> = { ok: true; value: T } | { ok: false; error: unknown };
+
+const settle = <T>(read: Promise<T>): Promise<Settled<T>> =>
+  read.then(
+    (value): Settled<T> => ({ ok: true, value }),
+    (error: unknown): Settled<T> => ({ ok: false, error }),
+  );
+
+const take = <T>(result: Settled<T>): T => {
+  if (!result.ok) throw result.error;
+  return result.value;
+};
 
 const byKey = <T>([a]: [string, T], [b]: [string, T]): number => (a < b ? -1 : 1);
 
@@ -513,24 +532,33 @@ interface GatherInput {
   withGrants: boolean;
 }
 
-/** One pass over every version owner. `withGrants: false` is the cheap re-read: tuples only, since a head tuple pins its immutable grants. */
+/**
+ * One pass over every version owner. `withGrants: false` is the cheap re-read: tuples only, since a head tuple pins its immutable grants.
+ * Independent reads run together; each group is awaited until every read in it settled, and the first failure in declaration
+ * order is rethrown, so the error never depends on which read finished first.
+ */
 async function gather(input: GatherInput): Promise<HandleData | 'inactive'> {
   const { crowi, actorId, scope } = input;
   // The authority is a version owner like every other input: it is read here, not carried in from the caller,
   // so a change between two passes shows up in the fingerprint.
   const authority = readRequestAuthority(crowi);
-  if (!(await readActiveUserPrimary(crowi, actorId))) return 'inactive';
 
-  const everyone = await readEveryoneRole(crowi);
+  const [activeR, everyoneR, stateR, pagesR] = await Promise.all([
+    settle(readActiveUserPrimary(crowi, actorId)),
+    settle(readEveryoneRole(crowi)),
+    settle(readUserAuthorizationState(crowi, actorId)),
+    scope.kind === 'page' ? settle(loadPagesById(crowi, scope.pageIds)) : undefined,
+  ]);
+  if (!take(activeR)) return 'inactive';
+  const everyone = take(everyoneR);
+  const state: UserAuthorizationSnapshot = take(stateR);
+  const pageRows = pagesR ? take(pagesR) : null;
   const broken = !everyone || everyone.membership !== 'implicit-all' || !everyone.protected || everyone.normalizedName !== 'everyone';
-  const state: UserAuthorizationSnapshot = await readUserAuthorizationState(crowi, actorId);
 
-  const activeRoleHexes = new Set((await readAllActiveRoles(crowi, state.roleIds)).map((role) => hex(role._id)));
-  const roleHexes = new Set(activeRoleHexes);
-  if (everyone && !broken) roleHexes.add(hex(everyone._id));
   const claimHexes = new Set(state.claims.map((c) => hex(c.pageId)));
 
   let scopePages: ScopePages;
+  let activeRoleHexes: Set<string>;
   const policies = new Map<string, PolicyEntry>();
   let directPolicyHexes: string[] = [];
   const claimPairs: { pageHex: string; policyHex: string }[] = [];
@@ -540,16 +568,53 @@ async function gather(input: GatherInput): Promise<HandleData | 'inactive'> {
     if (entry?.kind === 'ok' && entry.evidence.effectiveAccessPolicyId)
       policyIdsToLoad.set(hex(entry.evidence.effectiveAccessPolicyId), entry.evidence.effectiveAccessPolicyId);
   };
+  const rolesOf = (roles: readonly { _id: Types.ObjectId }[]) => new Set(roles.map((role) => hex(role._id)));
+  const withEveryone = (active: ReadonlySet<string>) => {
+    const all = new Set(active);
+    if (everyone && !broken) all.add(hex(everyone._id));
+    return all;
+  };
 
   let scopeData: HandleData['scope'];
-  if (scope.kind === 'page') {
+  let roleHexes: Set<string>;
+  if (scope.kind === 'page' && pageRows) {
     const ids = scope.pageIds;
     scopeData = { kind: 'page', ids, hexes: new Set(ids.map(hex)) };
-    scopePages = await loadScopePages(crowi, scope, []);
-    for (const entry of scopePages.pages.values()) collectPolicy(entry);
-    for (const entry of scopePages.redirectTargets.values()) collectPolicy(entry);
+    for (const entry of pageRows.values()) collectPolicy(entry);
+
+    // A single Page's own policy does not wait for the Roles or the redirect read; with several Pages the policies are
+    // read one at a time, as before, so the number of reads in flight never grows with the input.
+    const parallelPolicies = ids.length === 1;
+    const started = new Map<string, Promise<Settled<PolicyEntry>>>();
+    const startPolicy = (key: string, id: Types.ObjectId) => {
+      if (!started.has(key)) started.set(key, settle(loadPolicyEntry(crowi, id, input.withGrants)));
+    };
+    const rolesS = settle(readAllActiveRoles(crowi, state.roleIds));
+    const redirectS = settle(loadPagesByPath(crowi, redirectPathsOf(pageRows)));
+    if (parallelPolicies) for (const [key, id] of policyIdsToLoad) startPolicy(key, id);
+
+    const redirectR = await redirectS;
+    let redirectTargets = new Map<string, PageEntry>();
+    if (redirectR.ok) {
+      redirectTargets = redirectR.value;
+      for (const entry of redirectTargets.values()) collectPolicy(entry);
+      if (parallelPolicies) for (const [key, id] of policyIdsToLoad) startPolicy(key, id);
+    }
+    const [rolesR, ...policyRs] = await Promise.all([rolesS, ...started.values()]);
+    activeRoleHexes = rolesOf(take(rolesR));
+    take(redirectR);
+    for (const policyR of policyRs) take(policyR);
+    if (parallelPolicies) {
+      for (const key of policyIdsToLoad.keys()) policies.set(key, take(await (started.get(key) as Promise<Settled<PolicyEntry>>)));
+    } else {
+      for (const [key, id] of policyIdsToLoad) policies.set(key, await loadPolicyEntry(crowi, id, input.withGrants));
+    }
+    scopePages = { pages: pageRows, redirectTargets };
+    roleHexes = withEveryone(activeRoleHexes);
   } else {
     scopeData = { kind: 'query' };
+    activeRoleHexes = rolesOf(await readAllActiveRoles(crowi, state.roleIds));
+    roleHexes = withEveryone(activeRoleHexes);
     const principalKeys = [
       principalKeyOf({ principalType: 'user', principalId: hex(actorId) }),
       ...[...roleHexes].map((principalId) => principalKeyOf({ principalType: 'role', principalId })),
@@ -578,10 +643,10 @@ async function gather(input: GatherInput): Promise<HandleData | 'inactive'> {
       collectPolicy(entry);
     }
     claimPairs.sort((a, b) => (a.pageHex < b.pageHex ? -1 : a.pageHex > b.pageHex ? 1 : a.policyHex < b.policyHex ? -1 : a.policyHex > b.policyHex ? 1 : 0));
-  }
 
-  for (const [key, id] of policyIdsToLoad) {
-    if (!policies.has(key)) policies.set(key, await loadPolicyEntry(crowi, id, input.withGrants));
+    for (const [key, id] of policyIdsToLoad) {
+      if (!policies.has(key)) policies.set(key, await loadPolicyEntry(crowi, id, input.withGrants));
+    }
   }
 
   const fingerprint = JSON.stringify([
