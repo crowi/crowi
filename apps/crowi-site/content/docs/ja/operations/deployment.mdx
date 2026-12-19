@@ -88,6 +88,9 @@ Caddy は WebSocket の `Upgrade` を自動で通し、TLS も自動取得しま
 
 ```
 wiki.example.com {
+	# テキストの応答 (API の JSON・HTML・JS・CSS) を圧縮する
+	encode zstd gzip
+
 	# HTTP API + 添付 + OAuth/well-known メタデータ → api
 	# `/.well-known/*` は OAuth discovery(`oauth-authorization-server`)専用に
 	# 絞らず広く振っている。web は standalone build 時にこのパスを絶対 URL で
@@ -111,6 +114,11 @@ wiki.example.com {
 ### nginx(Upgrade ヘッダは手動)
 
 ```nginx
+# テキストの応答 (API の JSON・HTML・JS・CSS) を圧縮する
+gzip on;
+gzip_types application/json application/javascript text/css text/plain image/svg+xml;
+gzip_min_length 1024;
+
 location /api/         { proxy_pass http://api:3000; }
 location /files/       { proxy_pass http://api:3000; }
 location /.well-known/ { proxy_pass http://api:3000; }  # OAuth discovery 等

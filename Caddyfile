@@ -8,6 +8,11 @@
 #
 # Caddy forwards the WebSocket `Upgrade` automatically — no extra config needed.
 :80 {
+	# Compress text responses (API JSON, HTML, JS, CSS). Responses that the
+	# upstream already encoded (Next.js gzips its own) and WebSocket upgrades
+	# pass through unchanged.
+	encode zstd gzip
+
 	# HTTP API + attachments + OAuth/well-known metadata → api. `/.well-known/*`
 	# is intentionally broad (not just oauth-authorization-server) so future
 	# OAuth metadata (e.g. RFC 9728 oauth-protected-resource) is covered
