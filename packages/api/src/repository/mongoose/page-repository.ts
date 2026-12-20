@@ -8,9 +8,9 @@ import type { ListAccessTarget } from 'src/service/page-list-read-authorizer';
 import type { PageListReadScope } from 'src/service/page-list-read-scope';
 import type { PageViewTarget } from 'src/service/page-read-authorizer';
 import { PAGE_LIST_PAGE_SELECT } from 'src/util/page-list-projection';
-import { toPageListRowSource, toPageViewRowSource } from 'src/util/page-response';
+import { toPageListRowSource, toPageMutationRowSource, toPageViewRowSource } from 'src/util/page-response';
 
-import type { PageListOptions, PageListResult, PageRepository, PageViewReadEvidence, PortalCandidate } from '../page-repository';
+import type { PageListOptions, PageListResult, PageMutationReadEvidence, PageRepository, PageViewReadEvidence, PortalCandidate } from '../page-repository';
 
 /** What one view authorization decided, kept for the reads that follow it: the Page row and Revision it allowed, who for, and the access snapshot it was decided under. */
 export type PageViewReadRecord = {
@@ -55,9 +55,31 @@ export type MongoosePageListStorage = Readonly<{
   getRowPage: (row: ListAccessTarget, scope: PageListReadScope) => PageDocument | undefined;
 }>;
 
+/**
+ * Joins the authorizer that allows a like or unlike with the response that follows it: the Page it allowed is found
+ * again only by the very scope it issued. A scope from another request, another factory or a copy is refused.
+ */
+export type MongoosePageMutationStorage = Readonly<{
+  remember: (scope: PageMutationReadEvidence, page: PageDocument) => void;
+  get: (scope: PageMutationReadEvidence) => PageDocument;
+}>;
+
 export const createMongoosePageRepository = (
   pages: PageModel,
-): PageRepository & { viewStorage: MongoosePageViewStorage; listStorage: MongoosePageListStorage } => {
+): PageRepository & { viewStorage: MongoosePageViewStorage; listStorage: MongoosePageListStorage; mutationStorage: MongoosePageMutationStorage } => {
+  const mutationPages = new WeakMap<PageMutationReadEvidence, PageDocument>();
+  const mutationStorage: MongoosePageMutationStorage = {
+    remember: (scope, page) => {
+      if (mutationPages.has(scope)) throw new Error('A page mutation scope is already bound to a Page');
+      mutationPages.set(scope, page);
+    },
+    get: (scope) => {
+      const page = mutationPages.get(scope);
+      if (!page) throw new Error('Unknown page mutation scope');
+      return page;
+    },
+  };
+
   const records = new WeakMap<PageViewReadEvidence, PageViewReadRecord>();
   const viewStorage: MongoosePageViewStorage = {
     locate: (target) =>
@@ -119,6 +141,15 @@ export const createMongoosePageRepository = (
   return {
     viewStorage,
     listStorage,
+    mutationStorage,
+    // Primary-pinned: a secondary could still show a Page that was just deleted.
+    existsForRelationWrite: async (pageId) =>
+      (await pages
+        .countDocuments({ _id: new Types.ObjectId(pageId) })
+        .read('primary')
+        .exec()) > 0,
+    // The Page the authorization allowed is populated again as it stands; it is neither read nor authorized anew.
+    readMutationResponse: async (scope) => toPageMutationRowSource(await pages.populatePageData(mutationStorage.get(scope), null)),
     findView: async (scope) => {
       const record = viewStorage.get(scope);
       const page = await pages.completeLocatedPageRead(record.authorized);

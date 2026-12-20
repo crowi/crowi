@@ -10,4 +10,7 @@ export const createMongooseWatcherRepository = (watcher: WatcherModel): WatcherR
     const row = await watcher.findByUserIdAndTargetId(new Types.ObjectId(userId), new Types.ObjectId(pageId));
     return row ? row.isWatching() : false;
   },
+  setWatching: async ({ pageId, userId, watching }) => {
+    await watcher.watchByPageId(new Types.ObjectId(userId), new Types.ObjectId(pageId), watching ? watcher.STATUS_WATCH : watcher.STATUS_IGNORE);
+  },
 });

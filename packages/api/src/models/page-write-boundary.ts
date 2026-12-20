@@ -59,6 +59,11 @@ export interface InstallPageWriteBoundaryOptions {
  * Function-valued members of the Page model that only read: the Mongoose read surface and the Page
  * statics that look things up or compute a name. Anything callable that is on neither this list nor the
  * sanctioned-command list is refused while the boundary is closed.
+ *
+ * A like, an unlike and a watch change write the Like, Watcher and Activity collections, never the Page collection, so
+ * they have no entry in the sanctioned commands. What they need of the Page model is on this list: the by-id
+ * authorized read (`findPageByIdAndGrantedUser` and its `locatePageForRead` / `authorizeLocatedPageRead` /
+ * `completeLocatedPageRead` steps), the primary existence count, and `populatePageData`.
  */
 export const PAGE_MODEL_READ_STATICS: ReadonlySet<string> = new Set([
   // Mongoose reads and non-writing helpers

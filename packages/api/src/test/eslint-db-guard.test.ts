@@ -239,6 +239,17 @@ const PAGE_VIEW_PATHS = [
   ['service', 'page-view.unit.test.ts'],
   ['hono', 'handlers', 'page-view.unit.test.ts'],
 ].map((segments) => path.join(API_ROOT, 'src', ...segments));
+const PAGE_RELATION_WRITE_PATHS = [
+  ['service', 'page-like.ts'],
+  ['service', 'page-watch-write.ts'],
+  ['util', 'page-mutation-response.ts'],
+  ['hono', 'handlers', 'page-relations-write.ts'],
+  ['hono', 'handlers', 'page.ts'],
+  ['hono', 'handlers', 'user.ts'],
+  ['service', 'page-relations-write.unit.test.ts'],
+  ['hono', 'handlers', 'page-relations-write.unit.test.ts'],
+  ['service', 'page-relations-write.test-d.ts'],
+].map((segments) => path.join(API_ROOT, 'src', ...segments));
 const MEMBER_LIST_REPOSITORY_PATH = path.join(API_ROOT, 'src', 'repository', 'member-list-repository.ts');
 const MEMBER_LIST_SERVICE_PATH = path.join(API_ROOT, 'src', 'service', 'member-list.ts');
 const MEMBER_LIST_HANDLER_PATH = path.join(HANDLERS_DIR, 'member-list.ts');
@@ -296,6 +307,7 @@ const WARMUP_PATHS = [
   RESPONSE_FIELDS_PATH,
   ...PAGE_LIST_PATHS,
   ...PAGE_VIEW_PATHS,
+  ...PAGE_RELATION_WRITE_PATHS,
   path.join(API_ROOT, 'src', 'test', '__eslint-warmup-fixture__.ts'),
 ];
 
@@ -1470,6 +1482,112 @@ describe('read layer dependency guard — user page screen and creator list (pac
     for (const file of [PROFILE_UNIT, CREATOR_UNIT, PROFILE_HANDLER_UNIT]) {
       expect((await guard("import { crowi } from 'src/test/setup';\nexport const c = crowi;\n", file)).length).toBeGreaterThan(0);
       expect((await guard('mongoose.connect(uri);\n', file)).length).toBeGreaterThan(0);
+    }
+  });
+});
+
+describe('read layer dependency guard — page like and watch writes (packages/api/eslint.config.mjs)', () => {
+  const guard = async (code: string, filePath: string) =>
+    (await lintAt(code, filePath)).filter((m) => m.ruleId === 'no-restricted-imports' || m.ruleId === 'no-restricted-syntax');
+  const at = (...segments: string[]) => path.join(API_ROOT, 'src', ...segments);
+
+  const SERVICE = at('service', 'page-like.ts');
+  const WATCH = at('service', 'page-watch-write.ts');
+  const RESPONSE = at('util', 'page-mutation-response.ts');
+  const HANDLER = at('hono', 'handlers', 'page-relations-write.ts');
+  const SERVICE_UNIT = at('service', 'page-relations-write.unit.test.ts');
+  const HANDLER_UNIT = at('hono', 'handlers', 'page-relations-write.unit.test.ts');
+  const TYPE_TEST = at('service', 'page-relations-write.test-d.ts');
+  const PAGE_ROUTES = at('hono', 'handlers', 'page.ts');
+  const COMMENT_ROUTES = at('hono', 'handlers', 'comment.ts');
+  const USER_ROUTES = at('hono', 'handlers', 'user.ts');
+  const RELATION_GUARD = 'page-like / watch-status services';
+  const relationMessages = (messages: LintMessage[]) => messages.filter((m) => m.message.includes(RELATION_GUARD));
+
+  const ALLOWED: ReadonlyArray<[string, string, string]> = [
+    [SERVICE, 'debug', 'value'],
+    [SERVICE, 'src/service/page-read-authorizer', 'value'],
+    [SERVICE, 'src/service/page-list-relations', 'value'],
+    [SERVICE, 'src/repository/page-repository', 'type'],
+    [SERVICE, 'src/repository/like-repository', 'type'],
+    [SERVICE, 'src/repository/seen-repository', 'type'],
+    [SERVICE, 'src/repository/activity-repository', 'type'],
+    [WATCH, 'src/service/page-read-authorizer', 'value'],
+    [WATCH, 'src/repository/watcher-repository', 'type'],
+    [WATCH, 'src/service/page-relations-read', 'type'],
+    [RESPONSE, 'src/util/page-list-response', 'value'],
+    [RESPONSE, 'src/util/page-view-response', 'value'],
+    [RESPONSE, 'src/service/page-like', 'type'],
+    [HANDLER, './_helpers/related-page-read', 'value'],
+    [HANDLER, 'src/util/page-mutation-response', 'value'],
+    [HANDLER, 'src/service/page-like', 'type'],
+    [HANDLER, 'src/service/page-watch-write', 'type'],
+    [SERVICE_UNIT, './page-like', 'value'],
+    [SERVICE_UNIT, 'src/test/page-relations-repository-contract', 'value'],
+    [HANDLER_UNIT, './page-relations-write', 'value'],
+    [TYPE_TEST, 'src/service/page-like', 'type'],
+  ];
+
+  it.each(ALLOWED)('lets %s import %s (%s)', async (file, source, kind) => {
+    const code = kind === 'type' ? `import type { X } from '${source}';\nexport type T = X;\n` : `import { x } from '${source}';\nexport const v = x;\n`;
+    expect(await guard(code, file)).toHaveLength(0);
+  });
+
+  it.each(ALLOWED.filter(([, , kind]) => kind === 'type'))('refuses %s importing %s at runtime', async (file, source) => {
+    expect((await guard(`import { x } from '${source}';\nexport const v = x;\n`, file)).length).toBeGreaterThan(0);
+  });
+
+  it.each([SERVICE, WATCH, RESPONSE, HANDLER, SERVICE_UNIT, HANDLER_UNIT, TYPE_TEST])('refuses models, adapters, Crowi and events in %s', async (file) => {
+    for (const code of [
+      "import { Types } from 'mongoose';\nexport const t = Types;\n",
+      "import type { ActivityModel } from 'src/models/activity';\nexport type T = ActivityModel;\n",
+      "import { createMongooseLikeRepository } from 'src/repository/mongoose/like-repository';\nexport const r = createMongooseLikeRepository;\n",
+      "import type Crowi from 'src/crowi';\nexport type T = Crowi;\n",
+      "import { EventEmitter } from 'node:events';\nexport const e = EventEmitter;\n",
+      "export const load = () => import('mongoose');\n",
+    ]) {
+      expect((await guard(code, file)).length).toBeGreaterThan(0);
+    }
+  });
+
+  it('keeps the unit tests database-free', async () => {
+    for (const file of [SERVICE_UNIT, HANDLER_UNIT]) {
+      expect((await guard("import { crowi } from 'src/test/setup';\nexport const c = crowi;\n", file)).length).toBeGreaterThan(0);
+      expect((await guard('mongoose.connect(uri);\n', file)).length).toBeGreaterThan(0);
+    }
+  });
+
+  it('refuses the relation models and their statics in the page route registration, and keeps its other guards', async () => {
+    for (const code of [
+      "const Like = crowi.model('Like');\n",
+      "const w = crowi.model('Watcher');\n",
+      "void (crowi.model('Activity') as unknown as X);\n",
+      'void Activity.createByPageLike(page, user);\n',
+      'void Activity.removeByPageUnlike(page, user);\n',
+      'void Activity.createLikeForService(a, b);\n',
+      'void Activity.startWatcherFanOut(a);\n',
+      'void Like.add(a, b);\n',
+      'void Watcher.watchByPageId(a, b, c);\n',
+    ]) {
+      expect(relationMessages(await lintAt(code, PAGE_ROUTES)).length).toBeGreaterThan(0);
+    }
+    expect(duplicateGuardMessages(await lintAt('void client.duplicate();\n', PAGE_ROUTES)).length).toBeGreaterThan(0);
+    expect(pageReadGuardMessages(await lintAt('void page.isGrantedFor(user);\n', PAGE_ROUTES))).toHaveLength(1);
+    expect(pageReadGuardMessages(await lintAt("const Page = crowi.model('Page');\nvoid Page.findById(id);\n", PAGE_ROUTES)).length).toBeGreaterThan(0);
+  });
+
+  it('lets the comment and user routes keep their own use of the relation models', async () => {
+    const watcher = "const Watcher = crowi.model('Watcher');\nvoid autoWatchPage(Watcher, user, page);\n";
+    const like = "const Like = crowi.model('Like');\nvoid Like.countByUserId(id);\n";
+    expect(relationMessages(await lintAt(watcher, COMMENT_ROUTES))).toEqual([]);
+    expect(relationMessages(await lintAt(like, USER_ROUTES))).toEqual([]);
+    expect(relationMessages(await lintAt(watcher, PAGE_ROUTES)).length).toBeGreaterThan(0);
+  });
+
+  it('keeps the real comment and user route files free of lint errors', async () => {
+    for (const file of [COMMENT_ROUTES, USER_ROUTES, PAGE_ROUTES]) {
+      const [result] = await eslint.lintText(readFileSync(file, 'utf8'), { filePath: file });
+      expect(result.messages.filter((m) => m.severity === 2)).toEqual([]);
     }
   });
 });

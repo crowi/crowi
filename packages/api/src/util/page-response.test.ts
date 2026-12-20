@@ -8,6 +8,7 @@ import { renderFallbackCard } from 'src/renderer/core/link-card/render-card';
 import { RENDERER_PIPELINE_VERSION } from 'src/renderer/version';
 import { crowi } from 'src/test/setup';
 import { createPageViaApi, createTestUser } from 'src/test/test-helpers';
+import { toPageMutationResponse } from './page-mutation-response';
 import { toPageViewResponse } from './page-view-response';
 import { pickRenderedAstShape } from './rendered-ast-negotiation';
 import {
@@ -21,6 +22,7 @@ import {
   pageToListRowResponse,
   pageToResponse,
   populatePageRelationData,
+  toPageMutationRowSource,
   toPageViewRowSource,
   toRevisionResponse,
 } from './page-response';
@@ -1258,5 +1260,46 @@ describe('toPageViewRowSource — the same page JSON as the document mapper', ()
     const bare = Object.assign(unpopulated as NonNullable<typeof unpopulated>, { likerCount: 0, seenUsersCount: 0, isLiked: false }) as unknown as EnrichedPage;
     expect(viewJson(unpopulated as NonNullable<typeof unpopulated>)).toEqual(documentJson(bare));
     expect(viewJson(unpopulated as NonNullable<typeof unpopulated>)).not.toHaveProperty('revision');
+  });
+});
+
+describe('toPageMutationRowSource — the default page JSON of the document mapper', () => {
+  const relations = { likerCount: 3, seenUsersCount: 2, isLiked: true };
+  const mutationJson = (page: Parameters<typeof toPageMutationRowSource>[0]) =>
+    JSON.parse(JSON.stringify(toPageMutationResponse({ kind: 'ok', row: toPageMutationRowSource(page), relations })));
+  const documentJson = (page: EnrichedPage) => JSON.parse(JSON.stringify(pageToResponse(page)));
+  const enrich = (page: object) => Object.assign(page, relations) as unknown as EnrichedPage;
+
+  it('is equal for a populated page, carries the revision body and no meta, AST or access', async () => {
+    const { user, accessToken } = await createTestUser({ name: 'pmr', username: `pmr-${Date.now()}`, email: `pmr-${Date.now()}@example.test` });
+    const created = await createPageViaApi(accessToken, `/user/${user.username}/pmr`, '# Head\n\ntext [[Link]]');
+    const page = await crowi.model('Page').findPageByIdAndGrantedUser(created._id, user);
+    const json = mutationJson(page);
+    expect(json).toEqual(documentJson(enrich(page)));
+    expect(json.revision.body).toContain('text');
+    for (const key of ['meta', 'renderedAst', 'rendererVersion']) expect(json.revision).not.toHaveProperty(key);
+    expect(json).not.toHaveProperty('access');
+    expect(PageWithRevisionSchema.safeParse(json).success).toBe(true);
+  });
+
+  it('is equal when the creator is a deleted user, when the revision is gone and for a legacy page without dates', async () => {
+    const { user, accessToken } = await createTestUser({ name: 'pmr2', username: `pmr2-${Date.now()}`, email: `pmr2-${Date.now()}@example.test` });
+    const created = await createPageViaApi(accessToken, `/user/${user.username}/pmr2`, 'text');
+    const Page = crowi.model('Page');
+    const page = await Page.findPageByIdAndGrantedUser(created._id, user);
+    (page.creator as unknown as { status: number }).status = 4;
+    expect(mutationJson(page)).toEqual(documentJson(enrich(page)));
+    expect(mutationJson(page).creator).toMatchObject({ deleted: true });
+
+    const unpopulated = (await Page.findOne({ _id: created._id })) as NonNullable<Awaited<ReturnType<typeof Page.findOne>>>;
+    expect(mutationJson(unpopulated)).toEqual(documentJson(enrich(unpopulated)));
+    expect(mutationJson(unpopulated)).not.toHaveProperty('revision');
+
+    // Dates missing from the stored row fall back to the epoch, as the document mapper does.
+    const bare = (await Page.findOne({ _id: created._id })) as NonNullable<typeof unpopulated>;
+    bare.set('createdAt', undefined);
+    bare.set('updatedAt', undefined);
+    expect(mutationJson(bare)).toEqual(documentJson(enrich(bare)));
+    expect(mutationJson(bare).createdAt).toBe(new Date(0).toISOString());
   });
 });

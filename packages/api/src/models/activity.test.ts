@@ -391,6 +391,71 @@ describe('Activity', function () {
     });
   });
 
+  describe('.createLikeForService / .startWatcherFanOut', () => {
+    const creatorId = new ObjectId();
+    const watcherId = new ObjectId();
+    const likerId = new ObjectId();
+    const PATH_PREFIX = '/activity-like-for-service-test/';
+    let Notification;
+    let pageId: mongoose.Types.ObjectId;
+
+    const likeNotifications = () => Notification.find({ target: pageId, action: 'LIKE' }).lean();
+
+    beforeAll(async () => {
+      Notification = crowi.model('Notification');
+      await User.deleteMany({ _id: { $in: [creatorId, watcherId, likerId] } });
+      await Fixture.generate(
+        'User',
+        [creatorId, watcherId, likerId].map((_id) => ({ _id, email: faker.internet.email(), status: User.STATUS_ACTIVE })),
+      );
+    });
+
+    beforeEach(async () => {
+      pageId = new ObjectId();
+      await Fixture.generate('Page', [{ _id: pageId, path: `${PATH_PREFIX}${pageId}`, grant: Page.GRANT_PUBLIC, creator: creatorId }]);
+      await Watcher.watchByPageId(watcherId, pageId, Watcher.STATUS_WATCH);
+    });
+
+    afterEach(async () => {
+      await crowi.drainSideEffects();
+      await Promise.all([
+        Watcher.deleteMany({ target: pageId }),
+        Activity.deleteMany({ target: pageId }),
+        Notification.deleteMany({ target: pageId }),
+        Page.deleteMany({ path: { $regex: `^${PATH_PREFIX}` } }),
+      ]);
+    });
+
+    it('saves a LIKE whose target is already the page id and starts no notifications by itself', async () => {
+      const activity = await Activity.createLikeForService(pageId, likerId);
+      await crowi.drainSideEffects();
+
+      expect(activity.target).toBeInstanceOf(ObjectId);
+      expect(activity.$locals.skipServiceLikeFanOut).toBeUndefined();
+      expect(await Activity.countDocuments({ target: pageId, action: 'LIKE', user: likerId })).toBe(1);
+      expect(await likeNotifications()).toEqual([]);
+    });
+
+    it('notifies the watchers once startWatcherFanOut is called, and a later save of the Document fans out again by the hook', async () => {
+      const activity = await Activity.createLikeForService(pageId, likerId);
+      Activity.startWatcherFanOut(activity);
+      await crowi.drainSideEffects();
+      expect((await likeNotifications()).map((n) => String(n.user))).toEqual([String(watcherId)]);
+
+      // The suppression was for that one save only.
+      const spy = jest.spyOn(Activity, 'startWatcherFanOut');
+      await activity.save();
+      expect(spy).not.toHaveBeenCalled();
+      spy.mockRestore();
+    });
+
+    it('keeps the hook fan-out for a LIKE saved the ordinary way', async () => {
+      await Activity.createByParameters({ user: likerId, targetModel: 'Page', target: pageId, action: 'LIKE' });
+      await crowi.drainSideEffects();
+      expect((await likeNotifications()).map((n) => String(n.user))).toEqual([String(watcherId)]);
+    });
+  });
+
   // RFC-0002 Phase 8: createByPageMention + MENTION skip-fan-out guard.
   describe('.createByPageMention (RFC-0002 Phase 8)', () => {
     const authorId = new ObjectId();

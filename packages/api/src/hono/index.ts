@@ -114,6 +114,9 @@ import { createRequestScope, REQUEST_ID_HEADER } from './middleware/request-scop
 import { createSecurityHeaders } from './middleware/security-headers';
 import { createPageListAccessAuthorizer, createPageListReadAuthorizer } from './page-list-read-authorizer';
 import { createPageReadAuthorizer } from './page-read-authorizer';
+import { createPageLikeEffects } from './page-like-effects';
+import { createPageLikeService } from 'src/service/page-like';
+import { createWatchStatusWriteService } from 'src/service/page-watch-write';
 import { createPageRevisionReadAuthorizer } from './revision-list-authorizer';
 
 export type { CrowiHonoBindings } from './app';
@@ -289,6 +292,8 @@ export const buildHonoApp = (crowi: Crowi) => {
   const userRepository = createMongooseUserRepository(crowi.model('User'));
   const likeRepository = createMongooseLikeRepository(crowi.model('Like'));
   const seenRepository = createMongooseSeenRepository(crowi.model('Seen'));
+  const watcherRepository = createMongooseWatcherRepository(crowi.model('Watcher'));
+  const activityRepository = createMongooseActivityRepository(crowi.model('Activity'));
   const pageRepository = createMongoosePageRepository(crowi.model('Page'));
   const pageListReadAuthorizer = createPageListReadAuthorizer(crowi);
   const commentRepository = createMongooseCommentRepository(crowi.model('Comment'));
@@ -318,17 +323,17 @@ export const buildHonoApp = (crowi: Crowi) => {
   const withWikiGuidelines = registerWikiGuidelinesRoutes(withBacklink, crowi);
   // The reads below are built once, before the first register call that takes them (comment registers ahead of
   // page and presence).
-  const pageReadAuthorizers = createPageReadAuthorizer(crowi, pageRepository.viewStorage);
+  const pageReadAuthorizers = createPageReadAuthorizer(crowi, pageRepository.viewStorage, pageRepository.mutationStorage);
   const pageReadAuthorizer = pageReadAuthorizers.authorizeRelated;
   const listSeenUsers = createSeenUsersLister({ users: userRepository });
   const pageRelationReads = {
     getSeenUsers: createSeenUsersService({ authorizer: pageReadAuthorizer, seen: seenRepository, listSeenUsers }),
     listSeenUsers,
-    getWatchStatus: createWatchStatusService({ authorizer: pageReadAuthorizer, watchers: createMongooseWatcherRepository(crowi.model('Watcher')) }),
+    getWatchStatus: createWatchStatusService({ authorizer: pageReadAuthorizer, watchers: watcherRepository }),
     getLikers: createLikersService({
       authorizer: pageReadAuthorizer,
       likes: likeRepository,
-      activities: createMongooseActivityRepository(crowi.model('Activity')),
+      activities: activityRepository,
       users: userRepository,
     }),
     listPageComments: createPageCommentsService({ authorizer: pageReadAuthorizer, comments: commentRepository }),
@@ -382,13 +387,29 @@ export const buildHonoApp = (crowi: Crowi) => {
     likes: likeRepository,
     seen: seenRepository,
   });
-  const withPage = registerPageRoutes(withPageHistory, crowi, {
-    ...pageRelationReads,
-    getPageView,
-    recordRecentlyViewedPage,
-    listPagesByPath,
-    listPagesByCreator,
-  });
+  const writes = {
+    setPageLike: createPageLikeService({
+      authorizer: pageReadAuthorizers.authorizeMutation,
+      pages: pageRepository,
+      likes: likeRepository,
+      seen: seenRepository,
+      activities: activityRepository,
+      ...createPageLikeEffects(crowi, activityRepository.activityStorage),
+    }),
+    setWatchStatus: createWatchStatusWriteService({ authorizer: pageReadAuthorizer, watchers: watcherRepository }),
+  };
+  const withPage = registerPageRoutes(
+    withPageHistory,
+    crowi,
+    {
+      ...pageRelationReads,
+      getPageView,
+      recordRecentlyViewedPage,
+      listPagesByPath,
+      listPagesByCreator,
+    },
+    writes,
+  );
   // A Page's access policy rides on the same `/pages/*` JWT apply.
   const withPageAccess = registerPageAccessRoutes(withPage, crowi);
   const withPagePreview = registerPagePreviewRoutes(withPageAccess, crowi);

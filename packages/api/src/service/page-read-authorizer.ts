@@ -42,20 +42,35 @@ export const classifyPageReadError = (error: unknown): 'hidden' | 'forbidden' | 
 
 export type RelatedPageReadGate = Readonly<{ kind: 'hidden' }> | Readonly<{ kind: 'allowed'; pageId: string }>;
 
+/** The scope a relation write (like, unlike) is authorized under: the Page it allowed, for that write only. */
+export type PageMutationReadScope = AuthorizedPageRead & Readonly<{ purpose: 'relation-write' }>;
+
 /**
- * The one gate every related read (viewers, watch state, likers, comments) goes through. Hidden, forbidden and a
- * failed authorization all answer the same "not found", as `loadGrantedPage` did. Only the authorizer await is
- * caught: a failure after authorization must reach the route's own error handling.
+ * The one authorizer await shared by every related read and write. Hidden, forbidden and a failed authorization all
+ * answer hidden; only the authorizer await is caught, so a failure after authorization reaches the route's own error
+ * handling. An allowed result is returned as it is: a scope is never rebuilt.
  */
-export const authorizeRelatedPageRead = async (
-  authorizer: PageReadAuthorizer,
+export const authorizeRelatedPageScope = async <T extends AuthorizedPageRead>(
+  authorizer: PageReadAuthorizer<T>,
   input: Pick<PageReadInput, 'pageId' | 'actorId'>,
-): Promise<RelatedPageReadGate> => {
-  let result: Awaited<ReturnType<PageReadAuthorizer>>;
+): Promise<Readonly<{ kind: 'hidden' }> | (Readonly<{ kind: 'allowed' }> & T)> => {
+  let result: PageReadResult<T>;
   try {
     result = await authorizer({ pageId: input.pageId, actorId: input.actorId });
   } catch {
     return { kind: 'hidden' };
   }
-  return result.kind === 'allowed' ? { kind: 'allowed', pageId: result.pageId } : { kind: 'hidden' };
+  return result.kind === 'allowed' ? result : { kind: 'hidden' };
+};
+
+/**
+ * The one gate every related read (viewers, watch state, likers, comments) goes through. Hidden, forbidden and a
+ * failed authorization all answer the same "not found", as `loadGrantedPage` did.
+ */
+export const authorizeRelatedPageRead = async (
+  authorizer: PageReadAuthorizer,
+  input: Pick<PageReadInput, 'pageId' | 'actorId'>,
+): Promise<RelatedPageReadGate> => {
+  const gate = await authorizeRelatedPageScope(authorizer, input);
+  return gate.kind === 'allowed' ? { kind: 'allowed', pageId: gate.pageId } : { kind: 'hidden' };
 };
