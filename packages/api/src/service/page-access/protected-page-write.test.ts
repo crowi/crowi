@@ -1347,7 +1347,24 @@ describe('protected Page write gateway', () => {
         });
     });
 
-    it('serves detail and byIds through the reachable helpers and removes the evidence-free lookups', () => {
+    it('serves detail and byIds through the repository and preserves the reachable helpers', () => {
+      const ADAPTER = 'packages/api/src/repository/mongoose/revision-repository.ts';
+      for (const key of [`${ADAPTER}#readReachableRevision:findOne`, `${ADAPTER}#readReachableRevisions:find`]) {
+        expect(REVISION_STAGING_ENTRY(key)).toMatchObject({
+          class: 'A',
+          family: 'revision-detail-byids',
+          ownerLeaf: PHASE3,
+          landed: true,
+          expected: 'expected-present',
+        });
+      }
+      expect(REVISION_STAGING_ENTRY(`${ADAPTER}#readRevisionOwnerPageId:native-find`)).toMatchObject({
+        class: 'D',
+        family: 'revision-owner-ref',
+        ownerLeaf: PHASE3,
+        landed: true,
+        expected: 'expected-present',
+      });
       for (const key of [
         'packages/api/src/service/page-access/revision-reachability.ts#findReachableRevision:findOne',
         'packages/api/src/service/page-access/revision-reachability.ts#findReachableRevisions:find',

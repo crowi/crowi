@@ -274,7 +274,7 @@ describe('Page write and Revision read registry gate', () => {
     expect(assertRevisionReadRegistryBijection(revisionScan, REVISION_READ_SITES)).toEqual({ extra: [], missing: [], tombstoned: [], mismatches: [] });
   });
 
-  describe('revision list adapter typed arguments', () => {
+  describe('revision repository adapter typed arguments', () => {
     const ADAPTER = 'packages/api/src/repository/mongoose/revision-repository.ts';
     const MODEL_DECL = `
       export interface RevisionModel { find(filter: unknown): { exec(): Promise<unknown[]> } }
@@ -291,6 +291,25 @@ describe('Page write and Revision read registry gate', () => {
     `;
     const keysOf = (files: Record<string, string>) =>
       scanRevisionFixture({ 'packages/api/src/models/revision.ts': MODEL_DECL, ...files }).discovered.map((site) => site.key);
+
+    it('classifies the three detail queries of the adapter and the list successor', () => {
+      const discovered = revisionScan.discovered.map((site) => site.key);
+      expect(discovered).toEqual(
+        expect.arrayContaining([
+          `${ADAPTER}#readRevisionOwnerPageId:native-find`,
+          `${ADAPTER}#readReachableRevision:findOne`,
+          `${ADAPTER}#readReachableRevisions:find`,
+        ]),
+      );
+      for (const key of [
+        `${ADAPTER}#readRevisionOwnerPageId:native-find`,
+        `${ADAPTER}#readReachableRevision:findOne`,
+        `${ADAPTER}#readReachableRevisions:find`,
+      ]) {
+        expect(REVISION_READ_SITES.find((site) => site.key === key)).toMatchObject({ expected: 'expected-present', landed: true });
+      }
+      expect(discovered).not.toContain('packages/api/src/hono/handlers/revision.ts#registerRevisionRoutes:findOne');
+    });
 
     it('classifies the typed parameters of the adapter file and nothing else', () => {
       const found = keysOf({ [ADAPTER]: adapterSource(), 'packages/api/src/hono/index.ts': hono });
@@ -356,6 +375,36 @@ describe('Page write and Revision read registry gate', () => {
       expect(inputType.getStringIndexType()).toBeUndefined();
       expect(inputType.getNumberIndexType()).toBeUndefined();
       expect(checker.typeToString(checker.getTypeAtLocation(listRevisions))).toBe('ListRevisions');
+    });
+
+    it('keeps detail and batch handlers on plain inputs and injected functions', () => {
+      const checker = program.getTypeChecker();
+      const source = program.getSourceFile(path.join(REPO_ROOT, 'packages/api/src/hono/handlers/revision-detail.ts'));
+      expect(source).toBeDefined();
+      const declarations = new Map<string, ts.FunctionLikeDeclaration>();
+      source!.forEachChild((node) => {
+        if (!tsApi.isVariableStatement(node)) return;
+        for (const item of node.declarationList.declarations) {
+          if (tsApi.isIdentifier(item.name) && item.initializer && tsApi.isArrowFunction(item.initializer)) declarations.set(item.name.text, item.initializer);
+        }
+      });
+      const describeParams = (name: string) => {
+        const declaration = declarations.get(name);
+        expect(declaration).toBeDefined();
+        return declaration!.parameters.map((parameter) => {
+          const type = checker.getTypeAtLocation(parameter);
+          const props = type.getProperties();
+          return props.length > 0 && !type.getCallSignatures().length
+            ? Object.fromEntries(props.map((prop) => [prop.name, checker.typeToString(checker.getTypeOfSymbolAtLocation(prop, parameter))]))
+            : checker.typeToString(type);
+        });
+      };
+      expect(describeParams('handleRevisionDetail')).toEqual([
+        { id: 'string', actorId: 'string', astVersion: 'number | undefined' },
+        'GetRevision',
+        'PickRenderedAstShape',
+      ]);
+      expect(describeParams('handleRevisionsByIds')).toEqual([{ ids: 'string', actorId: 'string' }, 'GetRevisionsByIds']);
     });
   });
 

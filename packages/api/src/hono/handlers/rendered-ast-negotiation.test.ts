@@ -2,6 +2,7 @@ import { CURRENT_AST_VERSION } from '@crowi/api-contract';
 import { RENDERER_PIPELINE_VERSION } from 'src/renderer/version';
 import { app } from 'src/test/setup';
 import { authHeaders, createPageViaApi, createTestUser } from 'src/test/test-helpers';
+import { Types } from 'mongoose';
 import request from 'supertest';
 
 /**
@@ -93,6 +94,36 @@ describe('renderedAst content negotiation (RFC-0023 §9)', () => {
       expect(envelope.astVersion).toBe(CURRENT_AST_VERSION);
       expect(envelope.root.type).toBe('root');
       expect(v1.body.revision.renderedAstArtifactKey).toBe(RENDERER_PIPELINE_VERSION);
+    });
+
+    it('keeps unsupported versions, missing AST and batch negotiation behavior', async () => {
+      const single = (version?: string) => {
+        const req = request(app).get(`/api/pages/revisions/${revisionId}`).set(authHeaders(accessToken));
+        return version === undefined ? req : req.set(AST_HEADER, version);
+      };
+      const unsupported = await single('99');
+      expect(unsupported.body.revision.renderedAst.type).toBe('root');
+      expect(unsupported.body.revision.renderedAst.astVersion).toBeUndefined();
+      expect(unsupported.headers.vary).toContain(AST_HEADER);
+
+      const { crowi } = await import('src/test/setup');
+      const Revision = crowi.model('Revision');
+      const page = await createPageViaApi(accessToken, '/ast-nego/no-ast', 'plain');
+      const noAstRes = await request(app).get('/api/pages').query({ page_id: page._id }).set(authHeaders(accessToken));
+      const noAstId = noAstRes.body.page.revision._id;
+      await Revision.collection.updateOne({ _id: new Types.ObjectId(noAstId) }, { $unset: { renderedAst: '' } });
+      const missing = await request(app).get(`/api/pages/revisions/${noAstId}`).set(authHeaders(accessToken)).set(AST_HEADER, '1');
+      expect(missing.status).toBe(200);
+      // A revision with no stored AST is rendered on demand, so the declarant still gets the envelope.
+      expect(missing.body.revision.renderedAst.astVersion).toBe(CURRENT_AST_VERSION);
+      expect(missing.headers.vary).toContain(AST_HEADER);
+
+      // A batch carries the body projection only: no meta, AST, artifact key or AST Vary.
+      const batch = await request(app).get('/api/pages/revisions').query({ ids: revisionId }).set(authHeaders(accessToken)).set(AST_HEADER, '1');
+      expect(batch.status).toBe(200);
+      const [row] = batch.body.revisions;
+      for (const key of ['renderedAst', 'renderedAstArtifactKey', 'meta']) expect(row[key]).toBeUndefined();
+      expect(batch.headers.vary ?? '').not.toContain(AST_HEADER);
     });
   });
 

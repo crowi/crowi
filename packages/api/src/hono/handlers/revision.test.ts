@@ -2,7 +2,7 @@ import { Types } from 'mongoose';
 import request from 'supertest';
 
 import { app, crowi } from 'src/test/setup';
-import { captureNativeCalls } from 'src/test/authorization-fixtures';
+import { captureNativeCalls, captureQueries } from 'src/test/authorization-fixtures';
 import { authHeaders, createTestUser } from 'src/test/test-helpers';
 import { createJwtUtil } from 'src/util/jwt';
 
@@ -732,8 +732,7 @@ describe('Routes /api/pages/.../revisions — reachable reads (RFC-0026 mutation
           if (afterAuthorize) pageReadsAfter += 1;
           return realLoad(c, id);
         });
-        const reachability = await import('src/service/page-access/revision-reachability');
-        const reachable = jest.spyOn(reachability, 'findReachableRevision');
+        const queries = captureQueries();
         jest.spyOn(pageAuthorizationRead, 'authorizeRevisionPage').mockImplementation(async (...args) => {
           const result = await real(...args);
           await pages.updateOne({ _id: pageId }, { $set: { revision: r3, currentRevision: r3, grant: 4, grantedUsers: [], creator: new Types.ObjectId() } });
@@ -747,8 +746,13 @@ describe('Routes /api/pages/.../revisions — reachable reads (RFC-0026 mutation
         expect(allowed.status).toBe(200);
         expect(allowed.body.revision.body).toBe('two');
         expect(pageReadsAfter).toBe(0);
-        const authorized = (await (pageAuthorizationRead.authorizeRevisionPage as jest.Mock).mock.results.at(-1)?.value) as { evidence: unknown };
-        expect(reachable.mock.calls.at(-1)?.[2]).toBe(authorized.evidence);
+        // The body read carries the authorized Page and its two canonical pointers (r2 at that time), not the moved ones.
+        const bodyRead = queries.records.filter((record) => record.model === 'Revision' && record.op === 'findOne').at(-1);
+        const bodyFilter = JSON.stringify(bodyRead?.filter);
+        expect(bodyFilter).toContain(String(pageId));
+        expect(bodyFilter).toContain(String(r2));
+        expect(bodyFilter).not.toContain(String(r3));
+        queries.restore();
         jest.restoreAllMocks();
         evaluator.setRequestAuthorityForTests(crowi, null);
         await pages.deleteOne({ _id: pageId });
@@ -1012,5 +1016,176 @@ describe('Routes /api/pages/:page_id/revisions — list contract (Hono)', () => 
     expect(second.status).toBe(400);
     expect(second.body.error.code).toBe('INVALID_REQUEST');
     await revisions.deleteOne({ page: pageId, _id: null } as never);
+  });
+});
+
+describe('Routes /api/pages/revisions — detail and by-ids contract (Hono)', () => {
+  const PATH_PREFIX = '/hono-revision-detail-contract/';
+  let ownerToken: string;
+  let owner: { _id: Types.ObjectId };
+
+  beforeAll(async () => {
+    const created = await createTestUser({ name: 'Detail Owner', username: 'revisionDetailOwner', email: 'revision-detail-owner@example.com' });
+    owner = created.user;
+    ownerToken = created.accessToken;
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await cleanupPathPrefix(PATH_PREFIX);
+  });
+
+  const at = (seconds: number) => new Date(Date.UTC(2026, 0, 1, 0, 0, seconds));
+  const get = (url: string, token = ownerToken) => request(app).get(url).set(authHeaders(token));
+
+  /** A readable public page whose revisions are inserted through the driver so absent fields stay absent. */
+  const seedPage = async (name: string, rows: Array<Record<string, unknown>>) => {
+    const pageId = new Types.ObjectId();
+    const path = `${PATH_PREFIX}${name}`;
+    const ids = rows.map(() => new Types.ObjectId());
+    await crowi
+      .model('Revision')
+      .collection.insertMany(rows.map((row, index) => ({ _id: ids[index], page: pageId, path, body: `body ${index}`, createdAt: at(index + 1), ...row })));
+    await crowi.model('Page').collection.insertOne({
+      _id: pageId,
+      path,
+      status: 'published',
+      grant: 1,
+      redirectTo: null,
+      creator: owner._id,
+      grantedUsers: [owner._id],
+      revision: ids[ids.length - 1],
+      currentRevision: ids[ids.length - 1],
+    });
+    return { pageId, ids };
+  };
+
+  it('keeps detail and by-ids scope and validation semantics', async () => {
+    const { ids } = await seedPage('scope', [{ author: owner._id }, { author: owner._id }]);
+    const user = await crowi.model('User').findById(owner._id);
+    const jwt = createJwtUtil(crowi);
+    const narrow = jwt.signOauthAccessToken({ user: user!, scopes: ['attachments:read'], clientId: 'crowi-cli' });
+    for (const url of [`/api/pages/revisions/${ids[0]}`, `/api/pages/revisions?ids=nope`, `/api/pages/revisions?ids=${Array(11).fill(ids[0]).join(',')}`]) {
+      const denied = await get(url, narrow);
+      expect({ url, status: denied.status }).toEqual({ url, status: 403 });
+      expect(denied.body.error.code).toBe('INSUFFICIENT_SCOPE');
+    }
+
+    const same = String(ids[0]);
+    const trimmed = await get(`/api/pages/revisions?ids=${encodeURIComponent(` ${same} ,, ${ids[1]} `)}`);
+    expect(trimmed.status).toBe(200);
+    expect(trimmed.body.revisions.map((row: { _id: string }) => row._id)).toEqual([String(ids[1]), same]);
+    expect((await get(`/api/pages/revisions?ids=${same.toUpperCase()}`)).body.error.message).toBe('ids contains an invalid revision id');
+    expect((await get(`/api/pages/revisions/${same.toUpperCase()}`)).body.error.message).toBe('Invalid revision id');
+    expect((await get('/api/pages/revisions?ids=%20,%20')).body.error.message).toBe('ids is required');
+    // The limit counts entries before deduplication: ten copies of one id pass, eleven do not.
+    expect((await get(`/api/pages/revisions?ids=${Array(10).fill(same).join(',')}`)).status).toBe(200);
+    const eleven = await get(`/api/pages/revisions?ids=${Array(11).fill(same).join(',')}`);
+    expect(eleven.status).toBe(400);
+    expect(eleven.body.error.message).toBe('ids must contain at most 10 entries');
+    expect((await get('/api/pages/revisions')).status).toBe(400);
+  });
+
+  it('deduplicates by id and keeps newest-first ordering with ties', async () => {
+    const { ids } = await seedPage('ties', [{ createdAt: at(5) }, { createdAt: at(5) }, { createdAt: at(1) }]);
+    const res = await get(`/api/pages/revisions?ids=${[ids[2], ids[0], ids[1], ids[0]].join(',')}`);
+    expect(res.status).toBe(200);
+    const tied = [String(ids[0]), String(ids[1])].sort().reverse();
+    expect(res.body.revisions.map((row: { _id: string }) => row._id)).toEqual([...tied, String(ids[2])]);
+  });
+
+  it('answers missing or mixed ids atomically', async () => {
+    const a = await seedPage('mixed-a', [{ author: owner._id }]);
+    const b = await seedPage('mixed-b', [{ author: owner._id }]);
+    const expected = { error: { code: 'PAGE_NOT_FOUND', message: 'Page not found' } };
+    for (const ids of [
+      [a.ids[0], b.ids[0]],
+      [a.ids[0], new Types.ObjectId()],
+    ]) {
+      const res = await get(`/api/pages/revisions?ids=${ids.join(',')}`);
+      expect(res.status).toBe(404);
+      expect(res.body).toEqual(expected);
+    }
+    expect((await get(`/api/pages/revisions?ids=${a.ids[0]}`)).status).toBe(200);
+  });
+
+  it('keeps full response shape for legacy and deleted authors', async () => {
+    const User = crowi.model('User');
+    const deleted = await User.collection.insertOne({
+      username: 'revdel',
+      name: 'Gone',
+      email: 'gone@example.com',
+      status: 4,
+      createdAt: at(0),
+    } as never);
+    const missing = new Types.ObjectId();
+    const { ids } = await seedPage('shapes', [
+      { author: owner._id, editVia: 'web', contentType: 'markdown', format: 'markdown' },
+      { author: deleted.insertedId },
+      { author: missing, editVia: null },
+      { contentType: null, format: undefined },
+    ]);
+    try {
+      const batch = await get(`/api/pages/revisions?ids=${ids.join(',')}`);
+      expect(batch.status).toBe(200);
+      const byId = new Map<string, Record<string, unknown>>(batch.body.revisions.map((row: { _id: string }) => [row._id, row]));
+      const [plain, gone, orphan, bare] = ids.map((id) => byId.get(String(id))!);
+      expect(plain).toMatchObject({ editVia: 'web', contentType: 'markdown', format: 'markdown', author: { username: 'revisionDetailOwner' } });
+      expect(gone.author).toMatchObject({ _id: String(deleted.insertedId), username: '', name: '', email: '', image: null, deleted: true });
+      expect(orphan.author).toBeNull();
+      expect(orphan.editVia).toBeNull();
+      expect(bare).toMatchObject({ author: null, contentType: 'markdown', format: 'markdown' });
+      expect('editVia' in bare).toBe(false);
+      for (const row of batch.body.revisions) {
+        expect(Object.keys(row).sort()).toEqual(
+          ['_id', 'author', 'body', 'contentType', 'createdAt', 'format', 'path', ...('editVia' in row ? ['editVia'] : [])].sort(),
+        );
+      }
+      // Every field the batch carries is carried identically by the single read, which only adds meta / AST.
+      for (const id of ids) {
+        const single = await get(`/api/pages/revisions/${id}`);
+        expect(single.status).toBe(200);
+        expect(single.body.revision).toMatchObject(byId.get(String(id))!);
+      }
+    } finally {
+      await User.collection.deleteOne({ _id: deleted.insertedId });
+    }
+  });
+
+  it('maps detail and batch failures including serialization to their existing 400', async () => {
+    const { ids } = await seedPage('failures', [{ author: owner._id }]);
+    const renderer = jest.spyOn(crowi, 'getRenderer').mockImplementation(() => {
+      throw new Error('render exploded');
+    });
+    const rendered = await get(`/api/pages/revisions/${ids[0]}`);
+    renderer.mockRestore();
+    expect(rendered.status).toBe(400);
+    expect(rendered.body.error).toMatchObject({ code: 'INVALID_REQUEST', message: 'render exploded' });
+
+    const real = JSON.stringify;
+    const failOn = (key: string) =>
+      jest.spyOn(JSON, 'stringify').mockImplementation(((value: unknown, ...rest: unknown[]) => {
+        if (value && typeof value === 'object' && key in value) throw new Error('serialize failed');
+        return (real as (...args: unknown[]) => string)(value, ...rest);
+      }) as typeof JSON.stringify);
+    const spy = failOn('revisions');
+    const batch = await get(`/api/pages/revisions?ids=${ids[0]}`);
+    spy.mockRestore();
+    expect(batch.status).toBe(400);
+    expect(batch.body.error).toMatchObject({ code: 'INVALID_REQUEST', message: 'serialize failed' });
+    const spy2 = failOn('revision');
+    const single = await get(`/api/pages/revisions/${ids[0]}`);
+    spy2.mockRestore();
+    expect(single.status).toBe(400);
+    expect(single.body.error).toMatchObject({ code: 'INVALID_REQUEST', message: 'serialize failed' });
+
+    const empty = jest.spyOn(crowi.model('Revision'), 'find').mockImplementation((() => {
+      throw new Error('');
+    }) as never);
+    const fallback = await get(`/api/pages/revisions?ids=${ids[0]}`);
+    empty.mockRestore();
+    expect(fallback.status).toBe(400);
+    // The driver failure is sanitized by the repository, never echoed.
+    expect(fallback.body.error.message).not.toContain('mongo');
   });
 });
