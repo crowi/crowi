@@ -78,13 +78,17 @@ phases:
 2. `## やること (ユーザー視点)` (`## User-visible behavior`)
 3. `## やらないこと (out of scope)` (`## Out of scope`)
 4. `## 設計の主な判断` (`## Key design decisions`)
-5. `## 実装マップ (implementation map)` (`## Implementation map`)
-6. `## 処理・データフロー (control / data flow)` (`## Control / data flow`)
-7. `## 契約・不変条件 (contracts / invariants)` (`## Contracts / invariants`)
-8. `## 受け入れ基準 (acceptance criteria)` (`## Acceptance criteria`)
-9. `## テスト計画 (test plan)` (`## Test plan`)
-10. `## 実装順序 (implementation order)` (`## Implementation order`)
-11. `## 未確定事項 (open questions)` (`## Open questions`)
+5. `## 処理・データフロー (control / data flow)` (`## Control / data flow`)
+6. `## 契約・不変条件 (contracts / invariants)` (`## Contracts / invariants`)
+7. `## 受け入れ基準 (acceptance criteria)` (`## Acceptance criteria`)
+8. `## テスト計画 (test plan)` (`## Test plan`)
+9. `## 実装順序 (implementation order)` (`## Implementation order`)
+10. `## 未確定事項 (open questions)` (`## Open questions`)
+11. `## 実装マップ (implementation map)` (`## Implementation map`)
+
+実装マップを最後に置くのは、読む人が処理・データフロー・契約・受け入れ基準を先に確かめられるようにするため。validator は節の順番を見ないので、実装マップを前に置いた既存の spec もそのまま通る。
+
+実装マップと処理・データフローのうち先に出た節から spec の末尾までに、決め残し (大文字の語の `TBD` / `TODO`、「実装時に決める」「実装時に判断」「実装時に検討」) を書かない。validator が止める。除外されるのは `## 未確定事項` の本文だけで、そこでは既定を付けた問い (`→ 既定:`) として残してよい。
 
 ## やらないこと
 
@@ -226,7 +230,9 @@ AC には stable ID を付ける。
 | AC-1 | `src/export/export.test.ts` | 10万件を複数バッチで出力する | integration |
 ```
 
-各行の Test file / Case / Level は空欄にしない。Test file は repo-relative path にする(新設予定なら spec 作成時点で未存在でもよい)。
+各行の Test file / Case / Level は空欄にしない。Test file は repo-relative path にする。まだ無いファイル (この spec で新設するテスト) は、実装マップに `status: new` の Change として書く。宣言の無い未存在のファイルを指すと validator が止める (`--structure-only` では見ない)。
+
+Test file は test runner が集める場所になければならない。runner ごとに集めるファイルの glob は `.claude/dev-cycle.json` の `testCollect` に書いてあり、validator はどの glob にも一致しない Test file を止める。Level が `gate` / `review` / `manual` の行はソース・文書・人の確認を指すので対象外。runner が集める場所の外に置く新しいテスト (新しい package とその runner、または `packages/api-contract` や `test:scripts:sh` のようにファイルを 1 つずつ script に並べる runner) は、そのテストを囲む package の `package.json` を実装マップの Change に書けば通る。ファイルを script に並べる runner は `testCollect` が `script:<package.json>#<script>` でその script を指しているので、script に足せばそのまま集める対象になる。新しい package の runner は、そのテストを着地させる変更で `testCollect` に glob を足す (`.claude/skills/_shared/tests/test-collect.test.mjs` が、test script のある package に glob が無いときと、追跡しているテストファイルが集められないときに落ちる)。`.claude/dev-cycle.json` が無い checkout では検査できないので、`WARN` を 1 回出すだけにする。
 
 正常系・異常系・認証認可のうち該当するケースを列挙する。プロジェクト固有の critical-flow 表がある場合は e2e 対象もここで確定する。
 

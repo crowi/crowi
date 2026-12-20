@@ -10,10 +10,7 @@ for the full design and the
 [plugin development guide](https://crowi.wiki/en/docs/develop/plugins-developing)
 for a walkthrough.
 
-> **Alpha notice**: Crowi v2 is under active alpha development and this
-> package is at `0.x`. The API stability guarantee (working across every
-> v2 minor) takes effect once it reaches `2.x`; the contract may still
-> change during the alpha period.
+> **Stability**: `@crowi/plugin-api` is versioned together with Crowi: Crowi 2.0.0 ships `@crowi/plugin-api@2.0.0`, Crowi 2.1.0 ships `2.1.0`, and so on. The API stability guarantee starts at `2.0.0`. Pre-release versions and extension points documented as not yet stable (such as `registerHooks`) are not covered. Within `2.x` the contract only grows: a plugin that works on a Crowi 2.x release keeps working on every later 2.x release. A plugin that uses an API added in Crowi 2.y declares that floor in its peer dependency (for example `"@crowi/plugin-api": "^2.1.0"`). Breaking changes to the contract come only with Crowi 3.0.
 
 ## Minimal plugin
 

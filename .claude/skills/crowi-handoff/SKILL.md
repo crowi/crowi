@@ -130,6 +130,16 @@ role が登録されていない(kickoff 経由でない・手動起動)場合�
 名前を使うとき `actas-claim.sh` が `status=held owner=<sid>` で弾いて人間に見せるので、
 残骸は取り違えではなく明示的な衝突として現れる(自動回収はしない)。
 
+### Step 5.6: 役割の記録を手放す
+
+crowi-kickoff の指示や role skill が `session-recovery.mjs claim` で役割を記録していれば、ここで手放す。続きは HANDOFF を読む次のセッションが、自分で記録し直す。
+
+```bash
+node .claude/scripts/session-recovery.mjs release
+```
+
+記録が無ければ `released: false` が返るだけなので、無条件に実行してよい。失敗しても handoff は失敗させず、報告に 1 行書く。
+
 ### Step 6: 報告
 
 HANDOFF path / memory 書けたか / 通知したか / agmsg role を drop したか /

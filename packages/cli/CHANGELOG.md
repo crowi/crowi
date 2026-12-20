@@ -1,5 +1,13 @@
 # @crowi/cli
 
+## 1.0.0-rc.13
+
+### Patch Changes
+
+- 5d4733e: Suspended users' past contributions now show their usual name and avatar in page history and everywhere else, and deleted users' contributions show as "Deleted user" with a neutral avatar and no name, email, image or profile link outside the admin screens.
+- Updated dependencies [5d4733e]
+  - @crowi/api-contract@2.0.0-rc.42
+
 ## 1.0.0-rc.12
 
 ### Patch Changes

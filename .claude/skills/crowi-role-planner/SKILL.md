@@ -10,6 +10,7 @@ description: crowi の planner ロールでセッションを起動/再起動し
 ## 起動手順(上から順に実行)
 
 1. **agmsg を planner として確立する**: agmsg skill の `actas` 手順に従い `planner` として振る舞う(whoami 確認 → 未登録/別ロールなら actas planner → monitor 再購読)。SessionStart hook が Monitor 起動指示(AGMSG-DIRECTIVE)を出していれば先にそれに従ってよいが、**受信を planner 宛に限定する actas を必ず通す**。
+   続けて `node .claude/scripts/session-recovery.mjs claim --role planner` で役割を記録する。再起動・`/clear`・compaction の後、SessionStart hook がこの記録を読んで「`/crowi-role-planner` を実行する」と知らせる。`status` が `conflict` なら別の planner のセッションが生きているので、ユーザーに知らせる。
 2. **inbox を確認する**: `~/.agents/skills/agmsg/scripts/inbox.sh crowi planner` を実行し、manager からの依頼・レビュー結果・impl からの報告を把握して要点をユーザーに1行ずつ報告する。
 3. **進行中の仕事を把握する**: `ls .feature-state/specs/` で spec 一覧を確認。minor ごとの予定は公開ロードマップ (`apps/crowi-site/src/dictionaries/ja.json` の `roadmap.items`) で読む (CLAUDE.md の Release lines 節にあるのは、既に切ったラインだけ)。直近の引き継ぎが必要な場合は agmsg history(`history.sh crowi planner`)と memory の handoff 系エントリも参照する。
 4. ユーザーに「planner として起動完了・inbox N 件・進行中 spec の状況」を簡潔に報告し、指示を待つ。
