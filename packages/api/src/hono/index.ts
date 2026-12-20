@@ -25,6 +25,7 @@ import { createMongooseActivityRepository } from '../repository/mongoose/activit
 import { createMongooseCommentRepository } from '../repository/mongoose/comment-repository';
 import { createMongooseLikeRepository } from '../repository/mongoose/like-repository';
 import { createMongooseMemberListRepository } from '../repository/mongoose/member-list-repository';
+import { createMongoosePageRepository } from '../repository/mongoose/page-repository';
 import { createMongooseRevisionRepository } from '../repository/mongoose/revision-repository';
 import { createMongooseSeenRepository } from '../repository/mongoose/seen-repository';
 import { createMongooseUserRepository } from '../repository/mongoose/user-repository';
@@ -37,6 +38,7 @@ import { createPageCommentsService } from '../service/page-comments-read';
 import { createLikersService, createSeenUsersLister, createSeenUsersService, createWatchStatusService } from '../service/page-relations-read';
 import { createRevisionDetailService, createRevisionsByIdsService } from '../service/revision-detail';
 import { createRevisionListService } from '../service/revision-list';
+import { createUserPageListServices } from '../service/user-page-list';
 import type { ComputeRevisionRenderArtifacts } from '../service/revision-render-artifacts';
 import { createAuthRegistrationTerminal } from '../services/auth-registration';
 import { computeRevisionRenderArtifactsAsync } from '../util/page-response';
@@ -107,6 +109,7 @@ import { createAstNegotiation } from './middleware/ast-negotiation';
 import { createCors } from './middleware/cors';
 import { createRequestScope, REQUEST_ID_HEADER } from './middleware/request-scope';
 import { createSecurityHeaders } from './middleware/security-headers';
+import { createPageListReadAuthorizer } from './page-list-read-authorizer';
 import { createPageReadAuthorizer } from './page-read-authorizer';
 import { createPageRevisionReadAuthorizer } from './revision-list-authorizer';
 
@@ -282,7 +285,19 @@ export const buildHonoApp = (crowi: Crowi) => {
   // `createJwtAuth` (no prefix overlap with any other handler's broad apply,
   // so they are self-contained).
   const withOAuth = registerOAuthRoutes(withOAuthSession, crowi);
-  const withUser = registerUserRoutes(withOAuth, crowi);
+  // The repositories below are built once, before the first register call that takes them, and shared by the user page
+  // lists and the page relation reads.
+  const userRepository = createMongooseUserRepository(crowi.model('User'));
+  const likeRepository = createMongooseLikeRepository(crowi.model('Like'));
+  const seenRepository = createMongooseSeenRepository(crowi.model('Seen'));
+  const userPageListServices = createUserPageListServices({
+    users: userRepository,
+    authorizer: createPageListReadAuthorizer(crowi),
+    pages: createMongoosePageRepository(crowi.model('Page')),
+    likes: likeRepository,
+    seen: seenRepository,
+  });
+  const withUser = registerUserRoutes(withOAuth, crowi, userPageListServices);
   const listMembers = createMemberListService({ members: createMongooseMemberListRepository(crowi.model('User')) });
   const withMemberList = registerMemberListRoutes(withUser, crowi, listMembers);
   const withBookmark = registerBookmarkRoutes(withMemberList, crowi);
@@ -291,15 +306,14 @@ export const buildHonoApp = (crowi: Crowi) => {
   // The reads below are built once, before the first register call that takes them (comment registers ahead of
   // page and presence).
   const pageReadAuthorizer = createPageReadAuthorizer(crowi);
-  const userRepository = createMongooseUserRepository(crowi.model('User'));
   const listSeenUsers = createSeenUsersLister({ users: userRepository });
   const pageRelationReads = {
-    getSeenUsers: createSeenUsersService({ authorizer: pageReadAuthorizer, seen: createMongooseSeenRepository(crowi.model('Seen')), listSeenUsers }),
+    getSeenUsers: createSeenUsersService({ authorizer: pageReadAuthorizer, seen: seenRepository, listSeenUsers }),
     listSeenUsers,
     getWatchStatus: createWatchStatusService({ authorizer: pageReadAuthorizer, watchers: createMongooseWatcherRepository(crowi.model('Watcher')) }),
     getLikers: createLikersService({
       authorizer: pageReadAuthorizer,
-      likes: createMongooseLikeRepository(crowi.model('Like')),
+      likes: likeRepository,
       activities: createMongooseActivityRepository(crowi.model('Activity')),
       users: userRepository,
     }),

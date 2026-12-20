@@ -222,7 +222,7 @@ export default defineConfig([
   // H: production handlers. It overlaps D and comes after it, so it has to
   // restate `DUPLICATE_GUARD_SELECTOR` or handlers would lose that guard.
   {
-    files: ['src/hono/handlers/**/*.ts', 'src/hono/page-read-authorizer.ts'],
+    files: ['src/hono/handlers/**/*.ts', 'src/hono/page-read-authorizer.ts', 'src/hono/page-list-read-authorizer.ts'],
     ignores: ['**/*.test.ts'],
     rules: {
       'no-restricted-syntax': ['error', DUPLICATE_GUARD_SELECTOR, ...PAGE_READ_GUARD_SELECTORS],
@@ -373,6 +373,51 @@ export default defineConfig([
       'src/repository/comment-repository',
     ],
   ),
+  readLayerDependencyGuard(['src/service/page-list-read-scope.ts'], [], 'The page list read scope'),
+  readLayerDependencyGuard(['src/service/page-list-read-authorizer.ts'], [], 'The page list read authorizer port', ['src/service/page-list-read-scope']),
+  readLayerDependencyGuard(['src/repository/page-repository.ts'], [], 'The page repository type', ['src/service/page-list-read-scope', 'src/repository/revision-repository']),
+  readLayerDependencyGuard(
+    ['src/service/page-list-relations.ts'],
+    [],
+    'The page list relations service',
+    ['src/repository/page-repository', 'src/repository/like-repository', 'src/repository/seen-repository'],
+  ),
+  readLayerDependencyGuard(
+    ['src/service/user-page-list.ts'],
+    ['@crowi/api-contract', 'src/service/page-list-relations'],
+    'The user page list service',
+    [
+      'src/repository/page-repository',
+      'src/repository/user-repository',
+      'src/repository/like-repository',
+      'src/repository/seen-repository',
+      'src/service/page-list-read-authorizer',
+    ],
+  ),
+  readLayerDependencyGuard(
+    ['src/util/page-list-response.ts'],
+    ['src/util/response-fields', 'src/util/revision-response'],
+    'The page list response projection',
+    ['@crowi/api-contract', 'src/repository/page-repository', 'src/service/page-list-relations'],
+  ),
+  readLayerDependencyGuard(
+    ['src/hono/handlers/user-page-list.ts'],
+    ['src/util/page-list-response'],
+    'The user page list handler',
+    ['@crowi/api-contract', 'src/service/user-page-list'],
+  ),
+  readLayerDependencyGuard(
+    ['src/test/page-list-repository-contract.ts'],
+    ['src/test/revision-list-repository-contract'],
+    'The page list repository contract',
+    [
+      'src/service/page-list-read-scope',
+      'src/repository/page-repository',
+      'src/repository/user-repository',
+      'src/repository/like-repository',
+      'src/repository/seen-repository',
+    ],
+  ),
   // T: ordinary test files only (`src/test/**` carved back out — matches
   // the eslintrc override's `excludedFiles`). Ordered AFTER D and matching
   // the same files D does, so — per flat config's same-rule-replace
@@ -477,5 +522,24 @@ export default defineConfig([
     ['./comment-response', 'src/util/response-fields'],
     'The comment response unit test',
     ['src/repository/comment-repository'],
+  ),
+  readLayerUnitTestDependencyGuard(
+    ['src/service/user-page-list.unit.test.ts'],
+    ['./user-page-list', 'src/service/page-list-relations', 'src/test/page-list-repository-contract'],
+    'The user page list service unit test',
+    [
+      'src/service/page-list-read-scope',
+      'src/service/page-list-read-authorizer',
+      'src/repository/page-repository',
+      'src/repository/user-repository',
+      'src/repository/like-repository',
+      'src/repository/seen-repository',
+    ],
+  ),
+  readLayerUnitTestDependencyGuard(
+    ['src/hono/handlers/user-page-list.unit.test.ts'],
+    ['./user-page-list', 'src/util/page-list-response'],
+    'The user page list handler unit test',
+    ['src/service/user-page-list', 'src/repository/page-repository', 'src/service/page-list-relations'],
   ),
 ]);

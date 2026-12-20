@@ -193,7 +193,7 @@ export function pageRelationsFixture(): PageRelationsFixture {
 
 const sortBy = <T>(rows: readonly T[], key: (row: T) => string): T[] => [...rows].sort((a, b) => key(a).localeCompare(key(b)));
 
-export function createInMemorySeenRepository(fixture: PageRelationsFixture): SeenRepository {
+export function createInMemorySeenRepository(fixture: PageRelationsFixture): Pick<SeenRepository, 'listUserIdsByPageId'> {
   return {
     listUserIdsByPageId: async (pageId) =>
       sortBy(
@@ -203,7 +203,7 @@ export function createInMemorySeenRepository(fixture: PageRelationsFixture): See
   };
 }
 
-export function createInMemoryLikeRepository(fixture: PageRelationsFixture): LikeRepository {
+export function createInMemoryLikeRepository(fixture: PageRelationsFixture): Pick<LikeRepository, 'listByPageId'> {
   return {
     listByPageId: async (pageId) => fixture.likes.filter((row) => row.page === pageId).map((row) => ({ userId: row.user, createdAt: row.createdAt ?? null })),
   };
@@ -215,7 +215,7 @@ export function createInMemoryWatcherRepository(fixture: PageRelationsFixture): 
   };
 }
 
-export function createInMemoryUserRepository(fixture: PageRelationsFixture): UserRepository {
+export function createInMemoryUserRepository(fixture: PageRelationsFixture): Pick<UserRepository, 'findActiveByIds'> {
   return {
     findActiveByIds: async (ids) =>
       fixture.userRows
@@ -299,7 +299,7 @@ const withHarness = <R>(
   });
 };
 
-export function describeSeenRepositoryContract(name: string, makeHarness: Maker<SeenRepository>): void {
+export function describeSeenRepositoryContract(name: string, makeHarness: Maker<Pick<SeenRepository, 'listUserIdsByPageId'>>): void {
   withHarness(name, 'seen', makeHarness, (get) => {
     it('lists every user id of the page in ascending row order, active or not', async () => {
       const { fixture, repository } = get();
@@ -316,7 +316,7 @@ export function describeSeenRepositoryContract(name: string, makeHarness: Maker<
 const byUser = (rows: readonly (LikeRow | PageLikeActivityRow)[]) =>
   sortBy(rows, (row) => `${row.userId}-${row.createdAt === null ? '' : row.createdAt.toISOString()}`);
 
-export function describeLikeRepositoryContract(name: string, makeHarness: Maker<LikeRepository>): void {
+export function describeLikeRepositoryContract(name: string, makeHarness: Maker<Pick<LikeRepository, 'listByPageId'>>): void {
   withHarness(name, 'like', makeHarness, (get) => {
     it('lists every like of the page with its own time, or null when it has none', async () => {
       const { fixture, repository } = get();
@@ -358,7 +358,7 @@ export function describeWatcherRepositoryContract(name: string, makeHarness: Mak
   });
 }
 
-export function describeUserRepositoryContract(name: string, makeHarness: Maker<UserRepository>): void {
+export function describeUserRepositoryContract(name: string, makeHarness: Maker<Pick<UserRepository, 'findActiveByIds'>>): void {
   withHarness(name, 'user', makeHarness, (get) => {
     it('returns only active users, newest first, and ignores ids with no row', async () => {
       const { fixture, repository } = get();

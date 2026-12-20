@@ -72,8 +72,14 @@ export const toAdminUserPublic = (user: UserDocument | PopulatedUserRef): UserPu
 
 /** A deleted user, or a populated one with the profile a response needs, as a PageUser; `null` when the reference is not a populated User row. */
 export const resolvePageUser = (value: unknown): PageUser | null => {
+  const source = resolvePageUserSource(value);
+  return source ? toNormalizedPageUser(source) : null;
+};
+
+/** `resolvePageUser`'s decision (what counts as a populated User) with the user left as plain values, not yet a response. */
+export const resolvePageUserSource = (value: unknown): NormalizedPageUserSource | null => {
   if (!isPopulatedUserRef(value)) return null;
-  return isDeletedUserStatus(value.status) || isPopulatedUser(value) ? toPageUser(value) : null;
+  return isDeletedUserStatus(value.status) || isPopulatedUser(value) ? toPlainPageUserSource(value) : null;
 };
 
 /** `resolvePageUser`'s counterpart for responses that carry a UserPublic. */

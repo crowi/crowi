@@ -144,6 +144,20 @@ describe('page-visibility', () => {
           expect(pageCollab).toContain('probeCollabAccess(crowi');
           expect(pageCollab).not.toMatch(/\.isCreator\(|isGrantedFor\(/);
 
+          // The user page lists delegate to the list service: no viewer, static or relation read in the routes.
+          const userRoutes = stripComments(read('hono/handlers/user.ts'));
+          const pagesRoute = sliceBetween(userRoutes, /getUserPagesRoute, async/, /getUserSubpagesRoute, async/);
+          const subpagesRoute = sliceBetween(userRoutes, /getUserSubpagesRoute, async/, /$^/);
+          for (const [name, route] of [
+            ['pages', pagesRoute],
+            ['subpages', subpagesRoute],
+          ] as const) {
+            expect({ name, delegates: route.includes('handleUserPageList(') }).toEqual({ name, delegates: true });
+            for (const forbidden of ['readViewer(', 'findListByCreator(', 'findSubpagesByUserNamespace(', 'populatePageRelationData(']) {
+              expect({ name, forbidden, present: route.includes(forbidden) }).toEqual({ name, forbidden, present: false });
+            }
+          }
+
           // The sites this leaf leaves alone keep delegating to the helper with no direct creator check on a draft.
           for (const [file, helper] of [
             ['hono/handlers/search.ts', 'isDraftHiddenFrom('],
