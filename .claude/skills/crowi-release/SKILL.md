@@ -200,7 +200,7 @@ node scripts/release-rehearsal.mjs --line dev-2.1
 3. release の gate は `mode: exit` を通し、manifest が `2.0.0-rc.N` → `2.0.0` (prerelease の package はすべて stable) を通して Version PR を作る。job summary で固定 3 つが `2.0.0` であることを確かめる。
 4. Version PR の merge (GO) で publish。npm は `latest`、配布版は `v2.0.0`、GitHub Release は `--latest`、Docker は `2.0.0` と `latest`。
 5. verify。wiki は `## v2.0.x` の節を作って行を足す。
-6. Docker の image が出たのを確かめてから、site の `:rc` の参照 (`apps/crowi-site/public/compose.yaml`、`install-docker.mdx`・`aws-lightsail.mdx`・`realtime-collab.mdx` の ja / en) をすべて `latest` に替える 1 commit を作り、`install-docker.mdx` に「`rc` は次の minor の最初の RC が出るまで、最後に出た 2.0 の RC を指す」と書く (`scripts/release-tags.mjs` は stable の公開で `latest` だけを動かす)。image より先にこの commit を push しない (site は main の push で deploy される)。`node scripts/check-site-image-tags.mjs` が通るまで 2.0.0 のリリースを終わったと扱わない。
+6. Docker の image が出たのを確かめてから、site の `:rc` の参照 (`apps/crowi-site/public/compose.yaml`、`install-docker.mdx`・`aws-lightsail.mdx`・`realtime-collab.mdx` の ja / en、README の Docker images 節) をすべて `latest` に替える 1 commit を作り (README の節の説明文と冒頭の prerelease の注意書き、`SECURITY.md` の Supported versions も stable の案内に書き直す)、`install-docker.mdx` に「`rc` は次の minor の最初の RC が出るまで、最後に出た 2.0 の RC を指す」と書く (`scripts/release-tags.mjs` は stable の公開で `latest` だけを動かす)。image より先にこの commit を push しない (site は main の push で deploy される)。`node scripts/check-site-image-tags.mjs` が通るまで 2.0.0 のリリースを終わったと扱わない。
    同じ 1 commit で、次も確認する。
    - [ ] 辞書 (`apps/crowi-site/src/dictionaries/{ja,en}.json`) の `release.announce` と、`roadmap` の 2.0 の `statusLabel` を stable の文言に替える。
    - [ ] `operations/install-docker.mdx` (ja / en) の冒頭の Callout から RC の告知の文だけを外す。同じ Callout にある更新前のバックアップの案内と、更新手順への導線は残す。23 行目のタグの説明は、`latest` と固定の版のタグ (例は `2.0.0`) の説明に書き直し、本番では版を固定する案内は残す。

@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-// Lists the references to the moving `rc` Docker tag that the site still gives
-// to users (`crowi/crowi:rc`, `crowi/crowi-web:rc` and their `-slim` forms) in
-// the quick-start compose file and the docs.
+// Lists the references to the moving `rc` Docker tag that the site and the
+// README still give to users (`crowi/crowi:rc`, `crowi/crowi-web:rc` and their
+// `-slim` forms) in the quick-start compose file, the docs and the README's pull
+// commands.
 //
 // Before 2.0.0 an `rc` image is the right thing to point users at. After it,
 // `latest` is 2.0.0 and `rc` means the next minor's release candidate, so those
@@ -19,6 +20,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const SCAN_DIRS = ['apps/crowi-site/public', 'apps/crowi-site/content/docs'];
+const SCAN_FILES = ['README.md'];
 const RC_IMAGE_REF = /\bcrowi\/crowi(?:-web)?:rc(?:-slim)?(?![\w.-])/g;
 
 const filesUnder = (dir) => {
@@ -31,19 +33,19 @@ const filesUnder = (dir) => {
   return out;
 };
 
-/** `{ file, line, ref }` for every rc image reference under the site's public files and docs. */
+/** `{ file, line, ref }` for every rc image reference under the site's public files, the docs and the README. */
 export const findRcImageRefs = (root) => {
   const found = [];
-  for (const rel of SCAN_DIRS) {
-    const dir = path.join(root, rel);
-    if (!existsSync(dir)) continue;
-    for (const file of filesUnder(dir)) {
-      readFileSync(file, 'utf8')
-        .split('\n')
-        .forEach((text, i) => {
-          for (const match of text.matchAll(RC_IMAGE_REF)) found.push({ file: path.relative(root, file), line: i + 1, ref: match[0] });
-        });
-    }
+  const files = [
+    ...SCAN_DIRS.map((rel) => path.join(root, rel)).flatMap((dir) => (existsSync(dir) ? filesUnder(dir) : [])),
+    ...SCAN_FILES.map((rel) => path.join(root, rel)).filter((file) => existsSync(file)),
+  ];
+  for (const file of files) {
+    readFileSync(file, 'utf8')
+      .split('\n')
+      .forEach((text, i) => {
+        for (const match of text.matchAll(RC_IMAGE_REF)) found.push({ file: path.relative(root, file), line: i + 1, ref: match[0] });
+      });
   }
   return found;
 };
