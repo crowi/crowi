@@ -19,7 +19,7 @@
  *    runs independently of this handler; we do not duplicate that
  *    work.
  */
-import { addCommentRoute, deleteCommentRoute, listCommentsRoute, PAGE_OPERATION_REQUIREMENTS, type PageUser } from '@crowi/api-contract';
+import { addCommentRoute, deleteCommentRoute, listCommentsRoute, PAGE_OPERATION_REQUIREMENTS } from '@crowi/api-contract';
 import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 import { Types } from 'mongoose';
@@ -27,21 +27,23 @@ import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import type { CommentDocument } from 'src/models/comment';
 import type { PageDocument } from 'src/models/page';
+import { toCommentRow } from 'src/repository/mongoose/comment-repository';
 import { findReachableRevisionRef, findRevisionOwnerRef } from 'src/service/page-access/revision-reachability';
 import { authorizeRevisionPage } from 'src/service/page-authorization-read';
 import { authorizePageMutation } from 'src/service/page-authorization-write';
+import type { ListPageComments } from 'src/service/page-comments-read';
 import { autoWatchPage } from 'src/util/auto-watch';
-import { isValidObjectId, loadGrantedPage, resolvePageUser, toISOStringOrNull } from 'src/util/ts-rest-helpers';
+import { COMMENT_POSITION_DEFAULT, toCommentResponse } from 'src/util/comment-response';
+import { isValidObjectId } from 'src/util/ts-rest-helpers';
 
 import type { CrowiHonoBindings } from '../app';
 import { createJwtAuth } from '../middleware/auth';
 import { applyScope } from '../middleware/require-scope';
 
 import { invalidRequestBody, PAGE_NOT_FOUND_BODY } from './_helpers/errors';
+import { handlePageComments } from './page-comments';
 
 const debug = Debug('crowi:hono:handlers:comment');
-
-const COMMENT_POSITION_DEFAULT = -1;
 
 const PAGE_NOT_GRANTED_BODY = {
   error: { code: 'PAGE_NOT_GRANTED' as const, message: 'Page is not granted for the user' as const },
@@ -51,31 +53,14 @@ const COMMENT_NOT_FOUND_BODY = {
   error: { code: 'COMMENT_NOT_FOUND' as const, message: 'Comment not found' as const },
 };
 
-/**
- * Convert a Comment document (with optionally populated creator) into
- * the API response shape. Mirrors the ts-rest helper so the response
- * payload is byte-identical.
- */
-const commentToResponse = (comment: CommentDocument) => {
-  // The toObject result mixes Mongoose dynamic shapes; we narrow only the
-  // fields used below and treat creator as a populated user / objectId /
-  // null union without re-typing the whole document.
-  const obj = comment.toObject() as { creator?: unknown };
+/** A Comment document (creator populated) as the API response; `POST` and the revision branch still read the document directly. */
+const commentToResponse = (comment: CommentDocument) => toCommentResponse(toCommentRow(comment));
 
-  const creator: string | PageUser | null = resolvePageUser(obj.creator) ?? (obj.creator ? String(obj.creator) : null);
-
-  return {
-    _id: comment._id.toString(),
-    page: comment.page.toString(),
-    creator,
-    revision: comment.revision.toString(),
-    comment: comment.comment,
-    commentPosition: typeof comment.commentPosition === 'number' ? comment.commentPosition : COMMENT_POSITION_DEFAULT,
-    createdAt: toISOStringOrNull(comment.createdAt) ?? new Date(0).toISOString(),
-  };
-};
-
-export const registerCommentRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerCommentRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(
+  app: E,
+  crowi: Crowi,
+  reads: Readonly<{ listPageComments: ListPageComments }>,
+) => {
   const Comment = crowi.model('Comment');
   const Page = crowi.model('Page');
   const Watcher = crowi.model('Watcher');
@@ -100,7 +85,6 @@ export const registerCommentRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(
       }
 
       try {
-        let comments: CommentDocument[];
         if (revision_id) {
           if (!isValidObjectId(revision_id)) {
             return c.json(invalidRequestBody('Invalid revision_id'), 400);
@@ -125,21 +109,14 @@ export const registerCommentRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(
           ) {
             return c.json(PAGE_NOT_FOUND_BODY, 404);
           }
-          comments = await Comment.getCommentsByRevisionId(revisionId);
-        } else {
-          if (!isValidObjectId(page_id!)) {
-            return c.json(invalidRequestBody('Invalid page_id'), 400);
-          }
-          // Same boundary keyed on page_id. Every refusal collapses to 404 so
-          // neither a draft's nor a private page's existence is leaked.
-          const loaded = await loadGrantedPage(Page, page_id!, user);
-          if ('error' in loaded) {
-            return c.json(PAGE_NOT_FOUND_BODY, 404);
-          }
-          comments = await Comment.getCommentsByPageId(new Types.ObjectId(page_id!));
+          const comments = await Comment.getCommentsByRevisionId(revisionId);
+          return c.json({ comments: comments.map(commentToResponse) }, 200);
         }
-
-        return c.json({ comments: comments.map(commentToResponse) }, 200);
+        // Every refusal collapses to 404 so neither a draft's nor a private page's existence is leaked.
+        const result = await handlePageComments({ pageId: page_id!, actorId: user._id.toString() }, reads.listPageComments);
+        if (result.status === 400) return c.json(result.body, 400);
+        if (result.status === 404) return c.json(result.body, 404);
+        return c.json(result.body, 200);
       } catch (err) {
         const error = err as Error;
         debug('Error listing comments:', error.message);

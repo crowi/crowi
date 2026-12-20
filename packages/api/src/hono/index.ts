@@ -21,11 +21,19 @@ import { attachMcp } from '../mcp/attach';
 import { createDispatchAuthMiddleware } from '../mcp/dispatch';
 import { createPluginContext } from '../plugin/plugin-context';
 import { makePluginRouterScope } from '../plugin/registries';
+import { createMongooseActivityRepository } from '../repository/mongoose/activity-repository';
+import { createMongooseCommentRepository } from '../repository/mongoose/comment-repository';
+import { createMongooseLikeRepository } from '../repository/mongoose/like-repository';
 import { createMongooseMemberListRepository } from '../repository/mongoose/member-list-repository';
 import { createMongooseRevisionRepository } from '../repository/mongoose/revision-repository';
+import { createMongooseSeenRepository } from '../repository/mongoose/seen-repository';
+import { createMongooseUserRepository } from '../repository/mongoose/user-repository';
+import { createMongooseWatcherRepository } from '../repository/mongoose/watcher-repository';
 import { createFederatedHandoffStore } from '../service/federated-handoff';
 import { createMemberListService } from '../service/member-list';
 import { requireRevisionReaderSnapshot } from '../service/page-access/revision-reachability';
+import { createPageCommentsService } from '../service/page-comments-read';
+import { createLikersService, createSeenUsersLister, createSeenUsersService, createWatchStatusService } from '../service/page-relations-read';
 import { createRevisionDetailService, createRevisionsByIdsService } from '../service/revision-detail';
 import { createRevisionListService } from '../service/revision-list';
 import type { ComputeRevisionRenderArtifacts } from '../service/revision-render-artifacts';
@@ -96,6 +104,7 @@ import { createAstNegotiation } from './middleware/ast-negotiation';
 import { createCors } from './middleware/cors';
 import { createRequestScope, REQUEST_ID_HEADER } from './middleware/request-scope';
 import { createSecurityHeaders } from './middleware/security-headers';
+import { createPageReadAuthorizer } from './page-read-authorizer';
 import { createPageRevisionReadAuthorizer } from './revision-list-authorizer';
 
 export type { CrowiHonoBindings } from './app';
@@ -272,7 +281,24 @@ export const buildHonoApp = (crowi: Crowi) => {
   const withBookmark = registerBookmarkRoutes(withMemberList, crowi);
   const withBacklink = registerBacklinkRoutes(withBookmark, crowi);
   const withWikiGuidelines = registerWikiGuidelinesRoutes(withBacklink, crowi);
-  const withComment = registerCommentRoutes(withWikiGuidelines, crowi);
+  // The reads below are built once, before the first register call that takes them (comment registers ahead of
+  // page and presence).
+  const pageReadAuthorizer = createPageReadAuthorizer(crowi);
+  const userRepository = createMongooseUserRepository(crowi.model('User'));
+  const listSeenUsers = createSeenUsersLister({ users: userRepository });
+  const pageRelationReads = {
+    getSeenUsers: createSeenUsersService({ authorizer: pageReadAuthorizer, seen: createMongooseSeenRepository(crowi.model('Seen')), listSeenUsers }),
+    listSeenUsers,
+    getWatchStatus: createWatchStatusService({ authorizer: pageReadAuthorizer, watchers: createMongooseWatcherRepository(crowi.model('Watcher')) }),
+    getLikers: createLikersService({
+      authorizer: pageReadAuthorizer,
+      likes: createMongooseLikeRepository(crowi.model('Like')),
+      activities: createMongooseActivityRepository(crowi.model('Activity')),
+      users: userRepository,
+    }),
+    listPageComments: createPageCommentsService({ authorizer: pageReadAuthorizer, comments: createMongooseCommentRepository(crowi.model('Comment')) }),
+  };
+  const withComment = registerCommentRoutes(withWikiGuidelines, crowi, { listPageComments: pageRelationReads.listPageComments });
   // Revision MUST register before page / page-preview / pageCollab /
   // presence: it owns the `app.use('/pages/*', createJwtAuth(crowi))`
   // broad apply, and the downstream `/pages/*` handlers rely on that
@@ -292,7 +318,7 @@ export const buildHonoApp = (crowi: Crowi) => {
   // `/pages/*` auth apply revision installs, and so its `{pageId}/history` path
   // is matched before the bare `/pages` CRUD routes.
   const withPageHistory = registerPageHistoryRoutes(withRevision, crowi);
-  const withPage = registerPageRoutes(withPageHistory, crowi);
+  const withPage = registerPageRoutes(withPageHistory, crowi, pageRelationReads);
   // A Page's access policy rides on the same `/pages/*` JWT apply.
   const withPageAccess = registerPageAccessRoutes(withPage, crowi);
   const withPagePreview = registerPagePreviewRoutes(withPageAccess, crowi);
@@ -305,7 +331,7 @@ export const buildHonoApp = (crowi: Crowi) => {
   // routing (Hono dispatches by method+path) but mirrors the spec
   // chain in `packages/api-contract/src/client.ts`.
   const withPageCollab = registerPageCollabRoutes(withPageSection, crowi);
-  const withPresence = registerPresenceRoutes(withPageCollab, crowi);
+  const withPresence = registerPresenceRoutes(withPageCollab, crowi, { getLikers: pageRelationReads.getLikers });
   // Batch 6 — draft / autocomplete / attachment (RFC-0004). draft +
   // `/pages/autocomplete` ride on the revision-owned `/pages/*` jwtAuth
   // apply (same dedupe-avoidance rationale as page / page-preview /

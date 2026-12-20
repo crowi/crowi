@@ -1,0 +1,16 @@
+export type UserProfileRow = Readonly<{
+  id: string;
+  username?: string | null;
+  name?: string | null;
+  email?: string | null;
+  image?: string | null;
+  introduction?: string | null;
+  createdAt?: Date | string | null;
+  admin?: boolean | null;
+  status?: number;
+}>;
+
+export type UserRepository = Readonly<{
+  /** Only active users among `ids`, newest `createdAt` first (the order of equal times is undefined). */
+  findActiveByIds: (ids: readonly string[]) => Promise<readonly UserProfileRow[]>;
+}>;

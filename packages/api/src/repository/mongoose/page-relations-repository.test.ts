@@ -1,0 +1,146 @@
+import { Types } from 'mongoose';
+
+import { captureQueries, readPreferenceMode } from 'src/test/authorization-fixtures';
+import {
+  describeActivityRepositoryContract,
+  describeLikeRepositoryContract,
+  describeSeenRepositoryContract,
+  describeUserRepositoryContract,
+  describeWatcherRepositoryContract,
+  type PageRelationsFixture,
+  pageRelationsFixture,
+  type RepositoryHarness,
+} from 'src/test/page-relations-repository-contract';
+import { crowi } from 'src/test/setup';
+
+import { createMongooseActivityRepository } from './activity-repository';
+import { createMongooseLikeRepository } from './like-repository';
+import { createMongooseSeenRepository } from './seen-repository';
+import { createMongooseUserRepository } from './user-repository';
+import { createMongooseWatcherRepository } from './watcher-repository';
+
+const HEX_ID = /^[0-9a-f]{24}$/;
+const ID_FIELDS = new Set(['_id', 'page', 'user', 'target']);
+// A contract id becomes an ObjectId at the storage boundary, in the id-valued fields only.
+const nativeRow = (row: object): Record<string, unknown> =>
+  Object.fromEntries(
+    Object.entries(row).map(([key, value]) => [key, ID_FIELDS.has(key) && typeof value === 'string' && HEX_ID.test(value) ? new Types.ObjectId(value) : value]),
+  );
+
+const ids = (list: readonly string[]) => list.map((id) => new Types.ObjectId(id));
+
+const seed = async (fixture: PageRelationsFixture): Promise<void> => {
+  await cleanup(fixture);
+  await crowi.model('User').collection.insertMany(fixture.userRows.map(nativeRow) as never);
+  await crowi.model('Seen').collection.insertMany(fixture.seen.map(nativeRow) as never);
+  await crowi.model('Like').collection.insertMany(fixture.likes.map(nativeRow) as never);
+  await crowi.model('Watcher').collection.insertMany(fixture.watchers.map(nativeRow) as never);
+  await crowi.model('Activity').collection.insertMany(fixture.activities.map(nativeRow) as never);
+};
+
+const cleanup = async (fixture: PageRelationsFixture): Promise<void> => {
+  await Promise.all([
+    crowi.model('User').collection.deleteMany({ _id: { $in: ids(fixture.ids.users) } } as never),
+    crowi.model('Seen').collection.deleteMany({ _id: { $in: ids(fixture.ids.seen) } } as never),
+    crowi.model('Like').collection.deleteMany({ _id: { $in: ids(fixture.ids.likes) } } as never),
+    crowi.model('Watcher').collection.deleteMany({ _id: { $in: ids(fixture.ids.watchers) } } as never),
+    crowi.model('Activity').collection.deleteMany({ _id: { $in: ids(fixture.ids.activities) } } as never),
+  ]);
+};
+
+const harness =
+  <R>(make: () => R) =>
+  async (fixture: PageRelationsFixture): Promise<RepositoryHarness<R>> => {
+    await seed(fixture);
+    return { repository: make(), cleanup: () => cleanup(fixture) };
+  };
+
+describeSeenRepositoryContract(
+  'mongoose',
+  harness(() => createMongooseSeenRepository(crowi.model('Seen'))),
+);
+describeLikeRepositoryContract(
+  'mongoose',
+  harness(() => createMongooseLikeRepository(crowi.model('Like'))),
+);
+describeWatcherRepositoryContract(
+  'mongoose',
+  harness(() => createMongooseWatcherRepository(crowi.model('Watcher'))),
+);
+describeUserRepositoryContract(
+  'mongoose',
+  harness(() => createMongooseUserRepository(crowi.model('User'))),
+);
+describeActivityRepositoryContract(
+  'mongoose',
+  harness(() => createMongooseActivityRepository(crowi.model('Activity'))),
+);
+
+describe('mongoose page relation query shapes', () => {
+  let data: PageRelationsFixture;
+
+  beforeAll(async () => {
+    data = pageRelationsFixture();
+    await seed(data);
+  });
+  afterAll(() => cleanup(data));
+
+  const recorded = async (run: () => Promise<unknown>, model: string) => {
+    const capture = captureQueries();
+    try {
+      await run();
+    } finally {
+      capture.restore();
+    }
+    return capture.records.filter((record) => record.model === model);
+  };
+
+  it('reads the seen rows of one page in ascending id order on the default read preference', async () => {
+    const [query, ...rest] = await recorded(() => createMongooseSeenRepository(crowi.model('Seen')).listUserIdsByPageId(data.pages.seen), 'Seen');
+    expect(rest).toEqual([]);
+    expect(query.op).toBe('find');
+    expect(query.filter).toEqual({ page: new Types.ObjectId(data.pages.seen) });
+    expect(query.options.sort).toEqual({ _id: 1 });
+    expect(readPreferenceMode(query)).toBeUndefined();
+  });
+
+  it('matches the watcher by user and target ObjectIds in one findOne', async () => {
+    const [query, ...rest] = await recorded(
+      () => createMongooseWatcherRepository(crowi.model('Watcher')).isWatching({ pageId: data.pages.watch, userId: data.users.first }),
+      'Watcher',
+    );
+    expect(rest).toEqual([]);
+    expect(query.op).toBe('findOne');
+    expect(query.filter).toEqual({ user: new Types.ObjectId(data.users.first), target: new Types.ObjectId(data.pages.watch) });
+  });
+
+  it('asks users for active rows only, newest first, with ObjectId ids', async () => {
+    const User = crowi.model('User');
+    const [query, ...rest] = await recorded(() => createMongooseUserRepository(User).findActiveByIds([data.users.first, data.users.second]), 'User');
+    expect(rest).toEqual([]);
+    expect(query.filter).toEqual({ _id: { $in: ids([data.users.first, data.users.second]) }, status: User.STATUS_ACTIVE });
+    expect(query.options.sort).toEqual({ createdAt: -1 });
+  });
+
+  it('asks activities once for the page like rows of the given users and selects only user and createdAt', async () => {
+    const [query, ...rest] = await recorded(
+      () => createMongooseActivityRepository(crowi.model('Activity')).listPageLikeTimestamps(data.pages.like, [data.users.second, data.users.third]),
+      'Activity',
+    );
+    expect(rest).toEqual([]);
+    expect(query.filter).toEqual({
+      target: new Types.ObjectId(data.pages.like),
+      targetModel: 'Page',
+      action: 'LIKE',
+      user: { $in: ids([data.users.second, data.users.third]) },
+    });
+    expect(query.fields).toEqual({ user: 1, createdAt: 1 });
+    expect(readPreferenceMode(query)).toBeUndefined();
+  });
+
+  it('reads the likes of one page once', async () => {
+    const [query, ...rest] = await recorded(() => createMongooseLikeRepository(crowi.model('Like')).listByPageId(data.pages.like), 'Like');
+    expect(rest).toEqual([]);
+    expect(query.filter).toEqual({ page: new Types.ObjectId(data.pages.like) });
+  });
+});

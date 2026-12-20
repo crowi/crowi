@@ -92,7 +92,6 @@ import {
 } from 'src/models/page';
 import type { PageHistoryOperationDocument } from 'src/models/page-history-operation';
 import { DECISION_PAGE_FIELDS } from 'src/models/page-read-evidence';
-import type { SeenDocument } from 'src/models/seen';
 import type { UserDocument } from 'src/models/user';
 import { getActivationSnapshot } from 'src/service/page-access/activation-snapshot';
 import { createAdminAuthorizationDispatcher } from 'src/service/page-access/admin-operations';
@@ -149,6 +148,7 @@ import {
   resolvePageHistoryOperation,
 } from 'src/service/page-history/operation';
 import { toPageHistoryEventSource } from 'src/service/page-history/page-event-command';
+import type { GetSeenUsers, GetWatchStatus, ListSeenUsers } from 'src/service/page-relations-read';
 import { PAGE_LIST_PAGE_SELECT, PAGE_LIST_REVISION_SELECT } from 'src/util/page-list-projection';
 import {
   computeRevisionRenderArtifactsAsync,
@@ -164,7 +164,7 @@ import { createRateLimiter } from 'src/util/rate-limit';
 import { resolveRedisKeyspaceIfEnabled } from 'src/util/redis-keyspace';
 import { escapeRegExp } from 'src/util/regex';
 import { pickRenderedAstShape, varyOnAstVersion } from 'src/util/rendered-ast-negotiation';
-import { actorFromUser, isValidObjectId, loadGrantedPage, toUserPublic } from 'src/util/ts-rest-helpers';
+import { actorFromUser, isValidObjectId, loadGrantedPage } from 'src/util/ts-rest-helpers';
 
 import type { CrowiHonoBindings } from '../app';
 import { withRateLimit } from '../middleware/rate-limit';
@@ -174,6 +174,7 @@ import { callerCredentialOf } from './_helpers/caller-credential';
 import { DIRECT_READ, INTERNAL_ERROR_BODY, INVALID_PAGE_ID_BODY, PAGE_NOT_FOUND_BODY, PAGE_WRITE_NOT_GRANTED_BODY } from './_helpers/errors';
 import { creationCancelledBody, creationConflictBody, creationPendingBody, creationReceiptBody } from './page-creation-responses';
 import { answerOutcome, answerRefusal, hierarchyConflictBody, PAGE_NOT_GRANTED_BODY, sendHierarchyAnswer } from './page-hierarchy-responses';
+import { handleSeenUsers, handleWatchStatus, toSeenUsersBody } from './page-relations-read';
 
 const debug = Debug('crowi:hono:handlers:page');
 
@@ -469,7 +470,11 @@ function classifyArtifactModelError(err: unknown, action: string): ArtifactModel
   return undefined;
 }
 
-export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(
+  app: E,
+  crowi: Crowi,
+  reads: Readonly<{ getSeenUsers: GetSeenUsers; listSeenUsers: ListSeenUsers; getWatchStatus: GetWatchStatus }>,
+) => {
   const Page = crowi.model('Page');
   const User = crowi.model('User');
   const Watcher = crowi.model('Watcher');
@@ -684,30 +689,6 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
     message: () => 'Too many link-access requests. Try again shortly.',
   });
   app.use('/pages/link-access', linkAccessRateLimitMiddleware);
-
-  /**
-   * Build the seen-users response from Seen relation rows (D-1). `seenRows`
-   * must already be the FULL unbounded set for the page — `seenUsersCount`
-   * is this array's length, never a separate (possibly `limit`-shrunk)
-   * count query. `limit`, when given, slices the already `_id`-ascending
-   * rows (`Seen.findByPageId`'s default sort) BEFORE populating — the
-   * final wire order is then whatever `User.findUsersByIds` returns
-   * (`createdAt` desc, active-only), independent of the Seen row order.
-   */
-  const buildSeenUsersResponse = async (seenRows: SeenDocument[], limit?: number) => {
-    const seenUsersCount = seenRows.length;
-
-    if (seenUsersCount === 0) {
-      return { seenUsers: [] as UserPublic[], seenUsersCount };
-    }
-
-    const rowsToFetch = limit !== undefined ? seenRows.slice(0, limit) : seenRows;
-    const populated = (await User.findUsersByIds(rowsToFetch.map((row) => row.user))) as UserDocument[];
-    return {
-      seenUsers: populated.map(toUserPublic),
-      seenUsersCount,
-    };
-  };
 
   return (
     app
@@ -1469,7 +1450,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
         // made — primary-pinned, unlike the separate GET /pages/seen-users
         // request (F-1).
         const seenRows = await Seen.findByPageId(loaded.page._id, { readPreference: 'primary' });
-        return c.json(await buildSeenUsersResponse(seenRows), 200);
+        return c.json(toSeenUsersBody(await reads.listSeenUsers({ userIds: seenRows.map((row) => row.user.toString()) })), 200);
       })
       // --------------------------------------------------------------
       // GET /pages/seen-users — getSeenUsers
@@ -1480,16 +1461,10 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
 
         debug('getSeenUsers called with:', { page_id, limit, userId: user._id });
 
-        if (!isValidObjectId(page_id)) {
-          return c.json(INVALID_PAGE_ID_BODY, 400);
-        }
-        const loaded = await loadGrantedPage(Page, page_id, user);
-        if ('error' in loaded) {
-          return c.json(PAGE_NOT_FOUND_BODY, 404);
-        }
-
-        const seenRows = await Seen.findByPageId(loaded.page._id);
-        return c.json(await buildSeenUsersResponse(seenRows, limit), 200);
+        const result = await handleSeenUsers({ pageId: page_id, actorId: user._id.toString(), limit }, reads.getSeenUsers);
+        if (result.status === 400) return c.json(result.body, 400);
+        if (result.status === 404) return c.json(result.body, 404);
+        return c.json(result.body, 200);
       })
       // --------------------------------------------------------------
       // POST /pages/like — likePage (D-1 atomic upsert via Like.add)
@@ -1632,20 +1607,10 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
 
         debug('getWatchStatus called with:', { page_id, userId: user._id });
 
-        if (!isValidObjectId(page_id)) {
-          return c.json(INVALID_PAGE_ID_BODY, 400);
-        }
-        const loaded = await loadGrantedPage(Page, page_id, user);
-        if ('error' in loaded) {
-          return c.json(PAGE_NOT_FOUND_BODY, 404);
-        }
-
-        // feature-watch-autosubscribe — watch state is now exactly the
-        // presence of a WATCH watcher row. Participation auto-creates one
-        // (events/page.ts + comment handler), so the previous derive-from-
-        // getNotificationTargetUsers fallback is no longer needed.
-        const watcher = await Watcher.findByUserIdAndTargetId(user._id, loaded.page._id);
-        return c.json({ watching: watcher ? watcher.isWatching() : false }, 200);
+        const result = await handleWatchStatus({ pageId: page_id, actorId: user._id.toString() }, reads.getWatchStatus);
+        if (result.status === 400) return c.json(result.body, 400);
+        if (result.status === 404) return c.json(result.body, 404);
+        return c.json(result.body, 200);
       })
       // --------------------------------------------------------------
       // PUT /pages/watch — setWatchStatus (2-state: WATCH / IGNORE)
