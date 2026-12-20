@@ -14,9 +14,37 @@
 // Glob syntax: `**` crosses directories (`**/` also matches zero directories),
 // `*` and `?` stay inside one path segment, `{a,b}` alternates, `[...]` is a
 // character class.
+//
+// An entry `script:<dir>/package.json#<script>` stands for the test files that
+// script names one by one (`tsx --test a.test.ts b.test.ts`, `for f in a.test.sh
+// ...`), read from that package.json at check time, so a runner that lists its
+// files is never copied into the manifest and cannot drift from it.
 
 import { readFileSync, realpathSync } from 'node:fs';
+import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
+const SCRIPT_ENTRY = /^script:(.+)#([^#]+)$/;
+const LISTED_TEST_FILE = /^[\w./@-]+\.(test|spec)\.[a-z]+$/;
+
+// expandScriptEntries(entries, repoRoot): the entries with every `script:`
+// entry replaced by the files its script lists (repo-relative). Throws when
+// the package.json or the script is missing.
+export function expandScriptEntries(entries, repoRoot) {
+  return entries.flatMap((entry) => {
+    const m = SCRIPT_ENTRY.exec(entry);
+    if (!m) return [entry];
+    const [, manifest, name] = m;
+    const pkg = JSON.parse(readFileSync(path.join(repoRoot, manifest), 'utf8'));
+    const script = pkg.scripts?.[name];
+    if (typeof script !== 'string') throw new Error(`${manifest} has no script ${name}`);
+    const dir = path.posix.dirname(manifest);
+    return script
+      .split(/[\s;]+/)
+      .filter((token) => LISTED_TEST_FILE.test(token))
+      .map((token) => path.posix.normalize(dir === '.' ? token : `${dir}/${token}`));
+  });
+}
 
 export function globToRegExp(glob) {
   let out = '';
@@ -103,9 +131,11 @@ function main(argv) {
   }
   let missed;
   try {
-    missed = uncollected(globs, files);
+    // The manifest lives at <repo>/.claude/dev-cycle.json.
+    const repoRoot = path.dirname(path.dirname(path.resolve(manifestPath)));
+    missed = uncollected(expandScriptEntries(globs, repoRoot), files);
   } catch (globError) {
-    process.stderr.write(`${manifestPath} testCollect has a glob that cannot be compiled (${globError.message})\n`);
+    process.stderr.write(`${manifestPath} testCollect cannot be used (${globError.message})\n`);
     process.exit(2);
   }
   if (missed.length) process.stdout.write(`${missed.join('\n')}\n`);

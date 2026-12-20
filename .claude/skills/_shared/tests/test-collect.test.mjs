@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { globToRegExp, readTestCollect, uncollected } from '../test-collect.mjs';
+import { expandScriptEntries, globToRegExp, readTestCollect, uncollected } from '../test-collect.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const script = path.join(here, '..', 'test-collect.mjs');
@@ -64,6 +64,17 @@ describe('test-collect CLI', () => {
       writeFileSync(manifest, '{"testCollect": "src"}');
       assert.equal(run(manifest, 'src/a.test.ts').status, 2);
       assert.equal(run(path.join(dir, 'absent.json'), 'src/a.test.ts').status, 3);
+      const pkgDir = path.join(dir, 'pkg');
+      mkdirSync(pkgDir);
+      writeFileSync(path.join(pkgDir, 'package.json'), JSON.stringify({ scripts: { test: 'tsx --test src/a.test.ts src/b.test.ts' } }));
+      const claudeDir = path.join(dir, '.claude');
+      mkdirSync(claudeDir);
+      const nested = path.join(claudeDir, 'dev-cycle.json');
+      writeFileSync(nested, JSON.stringify({ testCollect: ['script:pkg/package.json#test'] }));
+      assert.equal(run(nested, 'pkg/src/b.test.ts').status, 0);
+      assert.equal(run(nested, 'pkg/src/c.test.ts').stdout, 'pkg/src/c.test.ts\n');
+      writeFileSync(nested, JSON.stringify({ testCollect: ['script:pkg/package.json#missing'] }));
+      assert.equal(run(nested, 'pkg/src/b.test.ts').status, 2);
       writeFileSync(manifest, JSON.stringify({ testCollect: ['src/{a,b'] }));
       const broken = run(manifest, 'src/a.test.ts');
       assert.equal(broken.status, 2);
@@ -74,24 +85,22 @@ describe('test-collect CLI', () => {
   });
 });
 
-// The manifest copies each runner's include patterns. These keep the copy in
-// step with the runner configs it was taken from.
+// The manifest copies each runner's include patterns (a runner that lists its
+// files one by one is referenced through a `script:` entry instead). These keep
+// the copy in step with the runner configs it was taken from.
 describe('.claude/dev-cycle.json testCollect matches the runners', () => {
-  it('lists exactly the shell suites that test:scripts:sh runs', () => {
-    const listed = rootScripts['test:scripts:sh'].match(/for f in (.*?); do/)[1].split(/\s+/).sort();
-    const inManifest = globs.filter((g) => g.endsWith('.test.sh')).sort();
-    assert.deepEqual(inManifest, listed);
-  });
+  const expanded = expandScriptEntries(globs, repoRoot);
 
-  it('lists exactly the files the api-contract test script runs', () => {
+  it('expands the script entries to exactly the files those scripts run', () => {
+    const sh = rootScripts['test:scripts:sh'].match(/for f in (.*?); do/)[1].split(/\s+/).sort();
+    assert.deepEqual(expanded.filter((g) => g.endsWith('.test.sh')).sort(), sh);
     const pkg = JSON.parse(readFileSync(path.join(repoRoot, 'packages/api-contract/package.json'), 'utf8'));
     const listed = pkg.scripts.test
       .replace(/^tsx --test /, '')
       .split(/\s+/)
       .map((f) => `packages/api-contract/${f}`)
       .sort();
-    const inManifest = globs.filter((g) => g.startsWith('packages/api-contract/')).sort();
-    assert.deepEqual(inManifest, listed);
+    assert.deepEqual(expanded.filter((g) => g.startsWith('packages/api-contract/')).sort(), listed);
   });
 
   it('collects the node --test globs of test:scripts', () => {
@@ -99,7 +108,8 @@ describe('.claude/dev-cycle.json testCollect matches the runners', () => {
     for (const g of listed) assert.ok(globs.includes(g), `${g} is missing from testCollect`);
   });
 
-  it('has a glob for every workspace package that has a test script, and none for a package that has not', () => {
+  it('has an entry for every workspace package that has a test script, and none for a package that has not', () => {
+    const targets = globs.map((g) => g.replace(/^script:/, ''));
     for (const parent of ['packages', 'apps']) {
       for (const name of readdirSync(path.join(repoRoot, parent))) {
         const pj = path.join(repoRoot, parent, name, 'package.json');
@@ -107,8 +117,8 @@ describe('.claude/dev-cycle.json testCollect matches the runners', () => {
         const scripts = JSON.parse(readFileSync(pj, 'utf8')).scripts ?? {};
         const hasTest = Boolean(scripts.test || scripts.e2e);
         const prefix = `${parent}/${name}/`;
-        const covered = globs.some((g) => g.startsWith(prefix) && !g.startsWith(`${prefix}scripts/`));
-        assert.equal(covered, hasTest, `${prefix}: test script ${hasTest ? 'present' : 'absent'} but testCollect ${covered ? 'has' : 'has no'} glob`);
+        const covered = targets.some((g) => g.startsWith(prefix) && !g.startsWith(`${prefix}scripts/`));
+        assert.equal(covered, hasTest, `${prefix}: test script ${hasTest ? 'present' : 'absent'} but testCollect ${covered ? 'has' : 'has no'} entry`);
       }
     }
   });
@@ -116,6 +126,6 @@ describe('.claude/dev-cycle.json testCollect matches the runners', () => {
   it('collects every tracked file that matches a runner pattern', () => {
     const tracked = execFileSync('git', ['ls-files'], { cwd: repoRoot, encoding: 'utf8' }).split('\n').filter(Boolean);
     const testLike = tracked.filter((f) => /\.test\.(ts|tsx|mjs|sh)$/.test(f) || /^packages\/e2e\/tests\/.*\.(spec|setup)\.ts$/.test(f));
-    assert.deepEqual(uncollected(globs, testLike), []);
+    assert.deepEqual(uncollected(expanded, testLike), []);
   });
 });
