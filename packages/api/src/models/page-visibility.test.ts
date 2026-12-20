@@ -144,6 +144,20 @@ describe('page-visibility', () => {
             delegates: true,
             reads: false,
           });
+          // The sidebar and the page-name completion are one call into their services: no Page read, authorization or access projection in the route.
+          const childrenBranch = sliceBetween(pageRoutes, /listPageChildrenRoute, async/, /createPageRoute, async/);
+          expect({
+            delegates: childrenBranch.includes('handlePageChildren(') && childrenBranch.includes('reads.listPageChildren'),
+            direct: /Page\.find|crowi\.model\(|readViewer\(|authorizePageRead\(|projectViewerCallerAccess\(|findChildSegments|DECISION_PAGE_FIELDS/.test(
+              childrenBranch,
+            ),
+          }).toEqual({ delegates: true, direct: false });
+          const autocompleteRoutes = stripComments(read('hono/handlers/autocomplete.ts'));
+          const completionBranch = sliceBetween(autocompleteRoutes, /autocompletePagesRoute, async/, /$^/);
+          expect({
+            delegates: completionBranch.includes('handlePageAutocomplete(') && completionBranch.includes('autocompletePages'),
+            direct: /Page\.find|model\('Page'\)|readViewer\(|authorizePageRead\(|scoreCandidate\(/.test(completionBranch),
+          }).toEqual({ delegates: true, direct: false });
           const deleteBranch = sliceBetween(comment, /deleteCommentRoute, async/, /Comment\.findOne\(/);
           expect(deleteBranch).toContain('Page.findPageByIdAndGrantedUser(page_id, user)');
           expect(comment).not.toMatch(/isGrantedFor\(|isDraftHiddenFrom\(/);

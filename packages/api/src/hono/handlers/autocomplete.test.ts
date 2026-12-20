@@ -1,6 +1,8 @@
 import { mongo, Types } from 'mongoose';
 import { Server } from 'node:http';
+import * as readAdapter from 'src/service/page-authorization-read';
 import { app, crowi } from 'src/test/setup';
+import { createJwtUtil } from 'src/util/jwt';
 import { authHeaders, createTestUser } from 'src/test/test-helpers';
 import request from 'supertest';
 
@@ -30,6 +32,7 @@ describe('Routes /api/{users,pages}/autocomplete (Hono autocomplete)', () => {
   });
 
   afterEach(async () => {
+    jest.restoreAllMocks();
     const Page = crowi.model('Page');
     await Page.deleteMany({ path: { $regex: `^${PATH_PREFIX}` } });
   });
@@ -207,53 +210,143 @@ describe('Routes /api/{users,pages}/autocomplete (Hono autocomplete)', () => {
     });
   });
 
-  describe('rate limiting', () => {
-    it('returns 429 with Retry-After once the per-user budget is exceeded', async () => {
-      // Budget is 60 req/min/user. A fresh user gets a clean window.
-      const { accessToken } = await createTestUser({
-        name: 'Rate Limited',
-        username: 'acRateLimitedUser',
-        email: 'ac-ratelimit@example.com',
-      });
+  describe('GET /api/pages/autocomplete: contract', () => {
+    let token: string;
+    let userId: string;
 
-      // The limiter uses a fixed 60s window (`floor(now / windowMs)`).
-      // Firing exactly 61 sequential requests is flaky: a slow CI run
-      // can straddle a window boundary mid-burst, resetting the count
-      // before it ever exceeds the budget. Fire 2*budget+1 requests
-      // concurrently instead — the burst spans at most two windows, so
-      // by pigeonhole one window receives >60 hits and returns 429,
-      // wherever the boundary falls.
-      //
-      // Batching (size 50, not all 121 at once) is a SEPARATE concern from
-      // `app` being a shared listening server (`src/test/setup.ts` —
-      // feature-test-harness-shared-server): even against one shared
-      // server, each `request(app)` call still opens its OWN TCP
-      // connection (superagent doesn't pool/keep-alive), so firing all 121
-      // fully concurrently would still open 121 simultaneous sockets
-      // against that one server. The batch size bounds CONCURRENT sockets,
-      // independent of whether there's one server or many — it stays even
-      // though this test no longer stands up its own local `http.Server`
-      // (via `createServer(...)` + `.listen(0)`) the way this file used to,
-      // specifically to route around the per-request-listen behavior a
-      // bare `RequestListener` triggers — see `app`'s doc comment in
-      // `src/test/setup.ts` for why that workaround is no longer needed.
-      const TOTAL_REQUESTS = 121;
-      const BATCH_SIZE = 50;
-      const fire = () => request(app).get('/api/users/autocomplete').set(authHeaders(accessToken)).query({ q: 'ac' });
-      const responses: Awaited<ReturnType<typeof fire>>[] = [];
-      for (let i = 0; i < TOTAL_REQUESTS; i += BATCH_SIZE) {
-        const batchSize = Math.min(BATCH_SIZE, TOTAL_REQUESTS - i);
-        const batch = await Promise.all(Array.from({ length: batchSize }, fire));
-        responses.push(...batch);
+    beforeAll(async () => {
+      const seeded = await createTestUser({ name: 'Autocomplete Range', username: 'acRangeUser', email: 'ac-range@example.com' });
+      token = seeded.accessToken;
+      userId = seeded.user._id.toString();
+    });
+
+    const get = (bearer: string | null, query: Record<string, unknown>) => {
+      const req = request(app).get('/api/pages/autocomplete').query(query);
+      return bearer === null ? req : req.set(authHeaders(bearer));
+    };
+    const insert = (slug: string, fields: Record<string, unknown> = {}) =>
+      crowi.model('Page').collection.insertOne({ path: `${PATH_PREFIX}${slug}`, status: 'published', grant: 1, redirectTo: null, ...fields });
+
+    it('requires a token, and an OAuth token needs pages:read', async () => {
+      expect((await get(null, { q: 'ac' })).status).toBe(401);
+      const util = createJwtUtil(crowi);
+      const user = { _id: new Types.ObjectId(userId), email: 'ac-range@example.com' };
+      expect((await get(util.signOauthAccessToken({ user, scopes: ['attachments:read'], clientId: 'crowi-cli' }), { q: 'ac' })).status).toBe(403);
+      await insert('oauth-visible');
+      const allowed = await get(util.signOauthAccessToken({ user, scopes: ['pages:read'], clientId: 'crowi-cli' }), { q: 'oauth-visible' });
+      expect(allowed.status).toBe(200);
+      expect(allowed.body.results.map((r: { label: string }) => r.label)).toEqual([`${PATH_PREFIX}oauth-visible`]);
+    });
+
+    it('validates the query: 1 to 128 characters, a limit of 1 to 25 and a known anchor', async () => {
+      for (const query of [
+        { q: '' },
+        { q: 'x'.repeat(129) },
+        { q: 'a', limit: 0 },
+        { q: 'a', limit: 26 },
+        { q: 'a', limit: 1.5 },
+        { q: 'a', anchor: 'suffix' },
+        {},
+      ]) {
+        expect({ query, status: (await get(token, query)).status }).toEqual({ query, status: 400 });
       }
-      expect(responses.every((res) => res.status === 200 || res.status === 429)).toBe(true);
+      for (const query of [{ q: 'x'.repeat(128) }, { q: 'a', limit: 1 }, { q: 'a', limit: 25 }, { q: 'a', anchor: 'prefix' }]) {
+        expect({ query, status: (await get(token, query)).status }).toEqual({ query, status: 200 });
+      }
+    });
 
-      const limited = responses.find((res) => res.status === 429);
-      expect(limited).toBeDefined();
-      expect(limited?.body.error).toBe('rate_limited');
-      expect(typeof limited?.body.retryAfterSeconds).toBe('number');
-      expect(limited?.headers['retry-after']).toBeDefined();
-    }, 15_000);
+    it('returns 10 results by default, honours a smaller limit, and answers 200 with an empty list when nothing readable matches', async () => {
+      for (let i = 0; i < 12; i++) await insert(`dflt-${String(i).padStart(2, '0')}`);
+      expect((await get(token, { q: 'dflt-' })).body.results).toHaveLength(10);
+      expect((await get(token, { q: 'dflt-', limit: 3 })).body.results).toHaveLength(3);
+      const none = await get(token, { q: 'nothing-readable-matches-this' });
+      expect([none.status, none.body]).toEqual([200, { results: [] }]);
+    });
+
+    it('answers the shared 500 body and header when the scope or the candidate query fails, not an empty list', async () => {
+      jest.spyOn(readAdapter, 'readPageListScope').mockRejectedValueOnce(new Error('SECRET-SCOPE'));
+      const scope = await get(token, { q: 'ac' });
+      expect(scope.status).toBe(500);
+      expect(scope.body).toEqual({ error: { code: 'INTERNAL_ERROR', message: 'Internal server error' } });
+      expect(scope.headers['x-content-type-options']).toBe('nosniff');
+      expect(JSON.stringify(scope.body)).not.toContain('SECRET');
+
+      const Page = crowi.model('Page');
+      const find = Page.find.bind(Page);
+      const failing = jest.spyOn(Page, 'find').mockImplementation(((filter: Record<string, unknown>, ...rest: unknown[]) => {
+        if (filter && filter.path instanceof RegExp && '$and' in filter) throw new Error('SECRET-QUERY');
+        return (find as (...args: unknown[]) => unknown)(filter, ...rest);
+      }) as never);
+      try {
+        const candidates = await get(token, { q: 'ac' });
+        expect(candidates.status).toBe(500);
+        expect(candidates.body).toEqual({ error: { code: 'INTERNAL_ERROR', message: 'Internal server error' } });
+        expect(candidates.headers['x-content-type-options']).toBe('nosniff');
+      } finally {
+        failing.mockRestore();
+      }
+    });
+
+    it('writes modifiedAt as before from whatever the row stored, and never reads the stored time of a candidate the limit cut', async () => {
+      await insert('ac17-iso', { updatedAt: '2026-02-03T04:05:06.000Z' });
+      await insert('ac17-plain', { updatedAt: 'tuesday' });
+      await insert('ac17-missing');
+      await insert('ac17-empty', { updatedAt: '' });
+      const modified = async (slug: string) => {
+        const res = await get(token, { q: `${PATH_PREFIX}${slug}`, anchor: 'prefix' });
+        expect(res.status).toBe(200);
+        return res.body.results.map((r: { modifiedAt: string | null }) => r.modifiedAt);
+      };
+      expect(await modified('ac17-iso')).toEqual(['2026-02-03T04:05:06.000Z']);
+      expect(await modified('ac17-plain')).toEqual(['tuesday']);
+      expect(await modified('ac17-missing')).toEqual([null]);
+      expect(await modified('ac17-empty')).toEqual([null]);
+
+      // Cut by the limit: its stored time is an object nothing can turn into a date.
+      await insert('uniq-ac17-top', { updatedAt: new Date('2026-01-01T00:00:00Z') });
+      await insert('deep/x-uniq-ac17-cut-y', { updatedAt: { weird: true } });
+      const cut = await get(token, { q: 'uniq-ac17', limit: 1 });
+      expect(cut.status).toBe(200);
+      expect(cut.body.results.map((r: { label: string; modifiedAt: string }) => [r.label, r.modifiedAt])).toEqual([
+        [`${PATH_PREFIX}uniq-ac17-top`, '2026-01-01T00:00:00.000Z'],
+      ]);
+    });
+  });
+
+  describe('rate limiting', () => {
+    it('shares one fixed 60-request window between both routes, counts a refused or invalid request too, and answers 429 with its envelope', async () => {
+      const { user, accessToken } = await createTestUser({ name: 'Rate Limited', username: 'acRateLimitedUser', email: 'ac-ratelimit@example.com' });
+      const noPagesScope = createJwtUtil(crowi).signOauthAccessToken({ user, scopes: ['attachments:read'], clientId: 'crowi-cli' });
+      // The limiter keys on the window `floor(now / 60s)`; with the clock held, every request below falls in one window.
+      const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now());
+      try {
+        const page = (token: string, query: Record<string, unknown> = { q: 'ac' }) =>
+          request(app).get('/api/pages/autocomplete').set(authHeaders(token)).query(query);
+        const users = (token: string) => request(app).get('/api/users/autocomplete').set(authHeaders(token)).query({ q: 'ac' });
+
+        // A request the scope or the validation refuses still counts against the budget (2 of 60).
+        expect((await page(noPagesScope)).status).toBe(403);
+        expect((await page(accessToken, { q: '' })).status).toBe(400);
+        for (let i = 0; i < 29; i++) {
+          expect((await page(accessToken)).status).toBe(200);
+          expect((await users(accessToken)).status).toBe(200);
+        }
+        const limitedPage = await page(accessToken);
+        const limitedUsers = await users(accessToken);
+        expect([limitedPage.status, limitedUsers.status]).toEqual([429, 429]);
+        for (const limited of [limitedPage, limitedUsers]) {
+          expect(limited.body).toEqual({ error: 'rate_limited', message: expect.any(String), retryAfterSeconds: expect.any(Number) });
+          expect(limited.headers['retry-after']).toBeDefined();
+        }
+        // The same actor's refused and invalid requests are limited too, before the scope or the validation answers.
+        expect((await page(noPagesScope)).status).toBe(429);
+        expect((await page(accessToken, { q: '' })).status).toBe(429);
+        // No token is no budget: authentication answers first.
+        expect((await request(app).get('/api/pages/autocomplete').query({ q: 'ac' })).status).toBe(401);
+      } finally {
+        clock.mockRestore();
+      }
+    });
 
     it('counts the budget per-user (a second user is unaffected)', async () => {
       // aliceId is referenced to keep the per-user nature explicit.

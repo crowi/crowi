@@ -1,5 +1,5 @@
 import type { RevisionDetailAuthor, RevisionDetailRow } from 'src/repository/revision-repository';
-import type { ListPagesSort } from '@crowi/api-contract';
+import type { ListPagesSort, PageContentType } from '@crowi/api-contract';
 
 import type { PageListReadScope } from 'src/service/page-list-read-scope';
 import type { PageMutationReadScope, PageViewReadScope } from 'src/service/page-read-authorizer';
@@ -72,6 +72,26 @@ export type PageListOptions = SortedPageListWindow & Readonly<{ excludeIds: read
 /** The portal Page a listing found, and which Revision of it the listing shows. An opaque reference to one request's reads, never an input to build. */
 export type PortalCandidate = Readonly<{ id: string; revisionKind: 'canonical' | 'historical' }>;
 
+/**
+ * One Page under a sidebar folder, as plain values. `storedUpdatedAt` and `storedUpdaterRef` are what the stored row
+ * held, uninterpreted (legacy rows may hold any value): only the grouping helpers and the response mapper read them.
+ */
+export type PageChildDescendantRow = Readonly<{
+  id: string;
+  path: string;
+  status: string | null;
+  contentType: PageContentType | null;
+  storedUpdatedAt: unknown;
+  storedUpdaterRef: unknown;
+}>;
+export type PageAutocompleteAnchor = 'substring' | 'prefix';
+/** A Page whose path matched a completion query; `storedUpdatedAt` is the stored value, uninterpreted. */
+export type PageAutocompleteCandidate = Readonly<{
+  id: string;
+  path: string;
+  storedUpdatedAt: unknown;
+}>;
+
 export type PageRepository = Readonly<{
   /** Pages `creatorId` created that `scope` may read, newest `createdAt` first. `total` counts the same set. */
   listByCreator: (creatorId: string, scope: PageListReadScope, window: PageListWindow) => Promise<PageListResult>;
@@ -87,6 +107,10 @@ export type PageRepository = Readonly<{
   existsForRelationWrite: (pageId: string) => Promise<boolean>;
   /** The Page `scope` allowed, populated again, as the plain values a like or unlike responds with. */
   readMutationResponse: (scope: PageMutationReadEvidence) => Promise<PageMutationRow>;
+  /** Every Page `scope` may read (live only) whose path starts with `prefix`, literally and case-sensitively, the prefix itself included, in the database's own order. */
+  listChildDescendants: (prefix: string, scope: PageListReadScope) => Promise<readonly PageChildDescendantRow[]>;
+  /** Up to 200 Pages `scope` may read (live only) whose path contains `q` (or starts with it for `prefix`), literally and case-insensitively, in the database's own order. */
+  findAutocompleteCandidates: (q: string, anchor: PageAutocompleteAnchor, scope: PageListReadScope) => Promise<readonly PageAutocompleteCandidate[]>;
   /** The portal Page at exactly `path` that the any-lifecycle `scope` lists, or null. `revisionId` names an earlier version to show. */
   locatePortal: (path: string, revisionId: string | null, scope: PageListReadScope) => Promise<PortalCandidate | null>;
   /** Completes a candidate whose revision, if historical, was authorized: the Page with the Revision to show, or null when that version is not reachable. */

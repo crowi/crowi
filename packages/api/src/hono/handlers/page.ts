@@ -37,7 +37,6 @@ import {
   listPagesRoute,
   movePagePreviewRoute,
   PAGE_OPERATION_REQUIREMENTS,
-  type PageCallerAccess,
   type PageContentType,
   PageGrantEnum,
   renamePageRoute,
@@ -83,7 +82,6 @@ import {
   STATUS_PUBLISHED,
 } from 'src/models/page';
 import type { PageHistoryOperationDocument } from 'src/models/page-history-operation';
-import { DECISION_PAGE_FIELDS } from 'src/models/page-read-evidence';
 import type { UserDocument } from 'src/models/user';
 import { getActivationSnapshot } from 'src/service/page-access/activation-snapshot';
 import { createAdminAuthorizationDispatcher } from 'src/service/page-access/admin-operations';
@@ -113,7 +111,6 @@ import {
 import { runLegacyVisibilityOperation } from 'src/service/page-access/mutation-operations';
 import { findReachableRevision, requireRevisionReaderSnapshot, revisionReachabilityClause } from 'src/service/page-access/revision-reachability';
 import { type PageVersionEvidence, readRequestAuthority } from 'src/service/page-authorization-evaluator';
-import { createCallerAccessNullReporter, projectViewerCallerAccess, readViewer } from 'src/service/page-authorization-read';
 import { authorizeCreateScope, authorizePageMutation, userPageCreation, withPageWriteAuthorization } from 'src/service/page-authorization-write';
 import { type ArtifactPreWriteAccepted, validatedStoredContentType } from 'src/service/page-body-write';
 import { renamePageCommand } from 'src/service/page-history/commands/rename';
@@ -132,6 +129,7 @@ import { classifyPageReadError } from 'src/service/page-read-authorizer';
 import type { SetPageLike } from 'src/service/page-like';
 import type { GetSeenUsers, GetWatchStatus, ListSeenUsers } from 'src/service/page-relations-read';
 import type { ListPagesByCreator } from 'src/service/creator-page-list';
+import type { ListPageChildren } from 'src/service/page-children';
 import type { SetWatchStatus } from 'src/service/page-watch-write';
 import { type ListPagesByPath, selectPageListMode } from 'src/service/page-list';
 import type { GetPageView, RecordRecentlyViewedPage } from 'src/service/page-view';
@@ -151,6 +149,7 @@ import { callerCredentialOf } from './_helpers/caller-credential';
 import { INTERNAL_ERROR_BODY, INVALID_PAGE_ID_BODY, PAGE_NOT_FOUND_BODY, PAGE_NOT_GRANTED_BODY, PAGE_WRITE_NOT_GRANTED_BODY } from './_helpers/errors';
 import { creationCancelledBody, creationConflictBody, creationPendingBody, creationReceiptBody } from './page-creation-responses';
 import { answerOutcome, answerRefusal, hierarchyConflictBody, sendHierarchyAnswer } from './page-hierarchy-responses';
+import { handlePageChildren } from './page-children';
 import { handleCreatorPageList, handlePageList, validateListPagesQuery } from './page-list';
 import { handleSeenUsers, handleWatchStatus, toSeenUsersBody } from './page-relations-read';
 import { handlePageLike, handleWatchStatusWrite } from './page-relations-write';
@@ -459,6 +458,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(
     recordRecentlyViewedPage: RecordRecentlyViewedPage;
     listPagesByPath: ListPagesByPath;
     listPagesByCreator: ListPagesByCreator;
+    listPageChildren: ListPageChildren;
   }>,
   writes: Readonly<{ setPageLike: SetPageLike; setWatchStatus: SetWatchStatus }>,
 ) => {
@@ -773,29 +773,15 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(
         const { path, depth } = c.req.valid('query');
         debug('listPageChildren called with:', { path, depth, userId: user._id });
         try {
-          const viewer = await readViewer(crowi, user._id, 'read', { lifecycle: 'live' });
-          const credential = callerCredentialOf(c);
-          const report = createCallerAccessNullReporter();
-          // Never rejects: a failure here nulls the output nodes' access and must not reach the scan catch below.
-          const projectAccess = async (pageIds: readonly Types.ObjectId[]): Promise<ReadonlyMap<string, PageCallerAccess | null>> => {
-            try {
-              const rows = await Page.find({ _id: { $in: pageIds }, $and: [viewer.readFilter] })
-                .select(DECISION_PAGE_FIELDS)
-                .lean<Record<string, unknown>[]>()
-                .exec();
-              const projected = await projectViewerCallerAccess(crowi, viewer, rows, credential, report);
-              return new Map(pageIds.map((id) => [id.toHexString(), projected.get(id.toHexString()) ?? null]));
-            } catch (err) {
-              report('reread-failed', err);
-              return new Map(pageIds.map((id) => [id.toHexString(), null]));
-            }
-          };
-          const children = await Page.findChildSegments(path, viewer, depth, { projectAccess });
-          return c.json({ children }, 200);
-        } catch (err) {
-          // Mirror listPages: a scan error collapses to an empty tree
-          // rather than 500 — the sidebar is non-critical chrome.
-          debug('Error listing page children:', (err as Error).message);
+          const body = await handlePageChildren(
+            { actorId: user._id.toHexString(), path, depth: depth === 2 ? 2 : 1, credential: callerCredentialOf(c) },
+            reads.listPageChildren,
+          );
+          return c.json(body, 200);
+        } catch {
+          // Mirror listPages: a failure collapses to an empty tree rather than 500, the sidebar being non-critical chrome.
+          // Fixed text only: the exception may carry query or page data.
+          debug('Error listing page children');
           return c.json({ children: [] }, 200);
         }
       })

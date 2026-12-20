@@ -1,6 +1,6 @@
 import { Types } from 'mongoose';
 
-import { pageListScopeToViewer } from 'src/models/page-list-read-filter';
+import { buildPageListReadFilter, pageListScopeToViewer } from 'src/models/page-list-read-filter';
 import { creatorPageListMatch, readStartWithPageListMatch } from 'src/models/page-visibility';
 import type { AuthorizedLocatedPageRead, LocatedPageRead, PageDocument, PageModel } from 'src/models/page';
 import type { ModelAccessHandle } from 'src/service/page-authorization-evaluator';
@@ -9,8 +9,18 @@ import type { PageListReadScope } from 'src/service/page-list-read-scope';
 import type { PageViewTarget } from 'src/service/page-read-authorizer';
 import { PAGE_LIST_PAGE_SELECT } from 'src/util/page-list-projection';
 import { toPageListRowSource, toPageMutationRowSource, toPageViewRowSource } from 'src/util/page-response';
+import { escapeRegExp } from 'src/util/regex';
+import { toStringId } from 'src/util/ts-rest-helpers';
 
-import type { PageListOptions, PageListResult, PageMutationReadEvidence, PageRepository, PageViewReadEvidence, PortalCandidate } from '../page-repository';
+import type {
+  PageChildDescendantRow,
+  PageListOptions,
+  PageListResult,
+  PageMutationReadEvidence,
+  PageRepository,
+  PageViewReadEvidence,
+  PortalCandidate,
+} from '../page-repository';
 
 /** What one view authorization decided, kept for the reads that follow it: the Page row and Revision it allowed, who for, and the access snapshot it was decided under. */
 export type PageViewReadRecord = {
@@ -53,6 +63,8 @@ export type MongoosePageListStorage = Readonly<{
   getCandidate: (candidate: PortalCandidate, scope: PageListReadScope) => PortalReadRecord;
   rememberAuthorized: (candidate: PortalCandidate, scope: PageListReadScope, authorized: AuthorizedLocatedPageRead) => void;
   getRowPage: (row: ListAccessTarget, scope: PageListReadScope) => PageDocument | undefined;
+  /** The Page id a sidebar scan returned `row` for, under the very scope it was read with; undefined for any other object or scope. */
+  getChildRowId: (row: PageChildDescendantRow, scope: PageListReadScope) => string | undefined;
 }>;
 
 /**
@@ -104,7 +116,12 @@ export const createMongoosePageRepository = (
     if (!record || record.scope !== scope) throw new Error('Unknown portal candidate');
     return record;
   };
+  const childRowEvidence = new WeakMap<PageChildDescendantRow, { scope: PageListReadScope; id: string }>();
   const listStorage: MongoosePageListStorage = {
+    getChildRowId: (row, scope) => {
+      const evidence = childRowEvidence.get(row);
+      return evidence && evidence.scope === scope ? evidence.id : undefined;
+    },
     getCandidate: portalRecordOf,
     rememberAuthorized: (candidate, scope, authorized) => {
       const record = portalRecordOf(candidate, scope);
@@ -192,6 +209,38 @@ export const createMongoosePageRepository = (
         ...(prefix !== undefined ? { prefix } : {}),
       });
       return toListResult(scope, rawPages, total);
+    },
+    // Only the readable rows leave, as stored values: no group, count or access is decided here.
+    listChildDescendants: async (prefix, scope) => {
+      if (scope.lifecycle !== 'live') throw new Error('a child scan reads live pages only');
+      const found = await pages
+        .find({ path: new RegExp(`^${escapeRegExp(prefix)}`), $and: [buildPageListReadFilter(scope)] })
+        .select('_id path status updatedAt lastUpdateUser contentType')
+        .lean()
+        .exec();
+      return found.map((doc) => {
+        const id = toStringId(doc._id);
+        const row: PageChildDescendantRow = Object.freeze({
+          id,
+          path: doc.path,
+          status: doc.status ?? null,
+          contentType: doc.contentType ?? null,
+          storedUpdatedAt: doc.updatedAt,
+          storedUpdaterRef: doc.lastUpdateUser,
+        });
+        childRowEvidence.set(row, { scope, id });
+        return row;
+      });
+    },
+    findAutocompleteCandidates: async (q, anchor, scope) => {
+      if (scope.lifecycle !== 'live') throw new Error('a completion reads live pages only');
+      const found = await pages
+        .find({ path: new RegExp(`${anchor === 'prefix' ? '^' : ''}${escapeRegExp(q)}`, 'i'), $and: [buildPageListReadFilter(scope)] })
+        .select('_id path updatedAt')
+        .limit(200)
+        .lean()
+        .exec();
+      return found.map((doc) => Object.freeze({ id: toStringId(doc._id), path: doc.path, storedUpdatedAt: doc.updatedAt }));
     },
     locatePortal: async (path, revisionId, scope) => {
       const found = await pages.locateListPortalForRead(path, revisionId, scope);

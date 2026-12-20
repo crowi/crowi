@@ -522,4 +522,226 @@ describe('GET /api/pages: database reads per page view', () => {
       }
     });
   });
+  describe('GET /api/pages/children and /api/pages/autocomplete: database reads per sidebar and completion request', () => {
+    const SMALL = '/children-read-cost-small';
+    const BIG = '/children-read-cost-big';
+    const SOLO = '/children-read-cost-solo';
+    const FOLDERS = 10;
+
+    beforeAll(async () => {
+      const role = await makeRole(crowi);
+      await joinRole(crowi, role, reader.user._id);
+      const head = await publishPolicy(crowi, [binding('role', role, 'read'), binding('user', creator.user._id, 'manage')], {
+        kind: 'page',
+        anchorPageId: new Types.ObjectId(),
+      });
+      const folder = async (root: string, name: string) => {
+        await hierarchy.readyPage(`${root}/${name}`, creator.user, { head });
+        await hierarchy.readyPage(`${root}/${name}/`, creator.user, { head });
+        await hierarchy.readyPage(`${root}/${name}/child`, creator.user, { head });
+        await hierarchy.readyPage(`${root}/${name}/child/deep`, creator.user, { head });
+      };
+      await folder(SMALL, 'folder-00');
+      for (let i = 0; i < FOLDERS; i++) await folder(BIG, `folder-${String(i).padStart(2, '0')}`);
+      // Only a deeper descendant: the node has no leaf and no portal of its own, so no access is projected.
+      await hierarchy.readyPage(`${SOLO}/only/deep`, creator.user, { head });
+    });
+
+    afterAll(async () => {
+      await collectionOf('pages').deleteMany({ path: { $regex: '^/children-read-cost' } });
+    });
+
+    async function measureGet(url: string, query: Record<string, unknown>) {
+      const capture = captureQueries();
+      const resolutions = { query: 0, page: 0 };
+      const realResolve = evaluator.resolveModelAccessContext;
+      jest.spyOn(evaluator, 'resolveModelAccessContext').mockImplementation(async (...args) => {
+        resolutions[args[2].kind] += 1;
+        return realResolve(...args);
+      });
+      let revalidations = 0;
+      const realRevalidate = evaluator.revalidateModelQueryHandle;
+      jest.spyOn(evaluator, 'revalidateModelQueryHandle').mockImplementation(async (...args) => {
+        revalidations += 1;
+        return realRevalidate(...args);
+      });
+      const realAggregate = mongoose.Aggregate.prototype.exec;
+      let aggregates = 0;
+      jest.spyOn(mongoose.Aggregate.prototype, 'exec').mockImplementation(function (this: unknown, ...args: unknown[]) {
+        aggregates += 1;
+        return (realAggregate as (...a: unknown[]) => unknown).apply(this, args) as never;
+      } as never);
+      try {
+        const res = await request(app).get(url).query(query).set(authHeaders(reader.accessToken));
+        expect(res.status).toBe(200);
+        const byModelOp: Record<string, number> = {};
+        for (const r of capture.records) byModelOp[`${r.model}.${r.op}`] = (byModelOp[`${r.model}.${r.op}`] ?? 0) + 1;
+        return { body: res.body, resolutions, revalidations, aggregates, total: capture.records.length, byModelOp };
+      } finally {
+        jest.restoreAllMocks();
+        capture.restore();
+      }
+    }
+
+    type Budget = { cold: number; warm: number; query: number; page: number; revalidations: number; aggregates: number };
+    type Scenario = { name: string; url: string; query: Record<string, unknown>; check: (body: Record<string, unknown>) => void };
+    const childrenOf = (body: Record<string, unknown>) =>
+      body.children as { path: string; count: number; pageAccess: unknown; portalAccess: unknown; updater: unknown }[];
+    const resultsOf = (body: Record<string, unknown>) => body.results as { label: string }[];
+    const scenarios: Scenario[] = [
+      {
+        name: 'children depth 1, 1 folder',
+        url: '/api/pages/children',
+        query: { path: SMALL, depth: 1 },
+        check: (body) => expect(childrenOf(body).map((c) => c.path)).toEqual([`${SMALL}/folder-00/`]),
+      },
+      {
+        name: 'children depth 1, 10 folders',
+        url: '/api/pages/children',
+        query: { path: BIG, depth: 1 },
+        check: (body) => expect(childrenOf(body)).toHaveLength(FOLDERS),
+      },
+      {
+        name: 'children depth 2, 1 folder',
+        url: '/api/pages/children',
+        query: { path: SMALL, depth: 2 },
+        check: (body) => expect(childrenOf(body).map((c) => c.path)).toEqual([`${SMALL}/folder-00/`, `${SMALL}/folder-00/child/`]),
+      },
+      {
+        name: 'children depth 2, 10 folders',
+        url: '/api/pages/children',
+        query: { path: BIG, depth: 2 },
+        check: (body) => expect(childrenOf(body)).toHaveLength(FOLDERS * 2),
+      },
+      {
+        name: 'children without own leaf or portal',
+        url: '/api/pages/children',
+        query: { path: SOLO, depth: 1 },
+        check: (body) => expect(childrenOf(body)).toEqual([expect.objectContaining({ path: `${SOLO}/only/`, pageAccess: null, portalAccess: null })]),
+      },
+      {
+        name: 'children of an empty prefix',
+        url: '/api/pages/children',
+        query: { path: '/children-read-cost-none', depth: 1 },
+        check: (body) => expect(childrenOf(body)).toEqual([]),
+      },
+      {
+        name: 'autocomplete limit 1',
+        url: '/api/pages/autocomplete',
+        query: { q: `${BIG}/folder`, anchor: 'prefix', limit: 1 },
+        check: (body) => expect(resultsOf(body)).toHaveLength(1),
+      },
+      {
+        name: 'autocomplete limit 10',
+        url: '/api/pages/autocomplete',
+        query: { q: `${BIG}/folder`, anchor: 'prefix', limit: 10 },
+        check: (body) => expect(resultsOf(body)).toHaveLength(10),
+      },
+      {
+        name: 'autocomplete without a match',
+        url: '/api/pages/autocomplete',
+        query: { q: '/children-read-cost-nothing-here', anchor: 'prefix', limit: 10 },
+        check: (body) => expect(resultsOf(body)).toEqual([]),
+      },
+    ];
+
+    // Recorded on the routes before they moved behind their services: the most one GET may cost, in logical reads
+    // (cold after the bindings are cleared, then warm), model resolutions by scope kind, query-handle revalidations and aggregates.
+    const CHILDREN_BUDGETS: Record<string, Record<string, Budget>> = {
+      model: {
+        'children depth 1, 1 folder': { cold: 21, warm: 19, query: 1, page: 0, revalidations: 1, aggregates: 0 },
+        'children depth 1, 10 folders': { cold: 21, warm: 19, query: 1, page: 0, revalidations: 1, aggregates: 0 },
+        'children depth 2, 1 folder': { cold: 21, warm: 19, query: 1, page: 0, revalidations: 1, aggregates: 0 },
+        'children depth 2, 10 folders': { cold: 21, warm: 19, query: 1, page: 0, revalidations: 1, aggregates: 0 },
+        'children without own leaf or portal': { cold: 15, warm: 13, query: 1, page: 0, revalidations: 0, aggregates: 0 },
+        'children of an empty prefix': { cold: 14, warm: 12, query: 1, page: 0, revalidations: 0, aggregates: 0 },
+      },
+      legacy: {
+        'children depth 1, 1 folder': { cold: 4, warm: 4, query: 0, page: 0, revalidations: 0, aggregates: 0 },
+        'children depth 1, 10 folders': { cold: 4, warm: 4, query: 0, page: 0, revalidations: 0, aggregates: 0 },
+        'children depth 2, 1 folder': { cold: 4, warm: 4, query: 0, page: 0, revalidations: 0, aggregates: 0 },
+        'children depth 2, 10 folders': { cold: 4, warm: 4, query: 0, page: 0, revalidations: 0, aggregates: 0 },
+        'children without own leaf or portal': { cold: 3, warm: 3, query: 0, page: 0, revalidations: 0, aggregates: 0 },
+        'children of an empty prefix': { cold: 2, warm: 2, query: 0, page: 0, revalidations: 0, aggregates: 0 },
+      },
+      frozen: {
+        'children depth 1, 1 folder': { cold: 4, warm: 4, query: 0, page: 0, revalidations: 0, aggregates: 0 },
+        'children depth 1, 10 folders': { cold: 4, warm: 4, query: 0, page: 0, revalidations: 0, aggregates: 0 },
+        'children depth 2, 1 folder': { cold: 4, warm: 4, query: 0, page: 0, revalidations: 0, aggregates: 0 },
+        'children depth 2, 10 folders': { cold: 4, warm: 4, query: 0, page: 0, revalidations: 0, aggregates: 0 },
+        'children without own leaf or portal': { cold: 3, warm: 3, query: 0, page: 0, revalidations: 0, aggregates: 0 },
+        'children of an empty prefix': { cold: 2, warm: 2, query: 0, page: 0, revalidations: 0, aggregates: 0 },
+      },
+      compare: {
+        'children depth 1, 1 folder': { cold: 20, warm: 18, query: 1, page: 0, revalidations: 0, aggregates: 0 },
+        'children depth 1, 10 folders': { cold: 20, warm: 18, query: 1, page: 0, revalidations: 0, aggregates: 0 },
+        'children depth 2, 1 folder': { cold: 20, warm: 18, query: 1, page: 0, revalidations: 0, aggregates: 0 },
+        'children depth 2, 10 folders': { cold: 20, warm: 18, query: 1, page: 0, revalidations: 0, aggregates: 0 },
+        'children without own leaf or portal': { cold: 19, warm: 17, query: 1, page: 0, revalidations: 0, aggregates: 0 },
+        'children of an empty prefix': { cold: 18, warm: 16, query: 1, page: 0, revalidations: 0, aggregates: 0 },
+      },
+    };
+    const AUTOCOMPLETE_BUDGETS: Record<string, Record<string, Budget>> = {
+      model: {
+        'autocomplete limit 1': { cold: 14, warm: 12, query: 1, page: 0, revalidations: 0, aggregates: 0 },
+        'autocomplete limit 10': { cold: 14, warm: 12, query: 1, page: 0, revalidations: 0, aggregates: 0 },
+        'autocomplete without a match': { cold: 14, warm: 12, query: 1, page: 0, revalidations: 0, aggregates: 0 },
+      },
+      legacy: {
+        'autocomplete limit 1': { cold: 2, warm: 2, query: 0, page: 0, revalidations: 0, aggregates: 0 },
+        'autocomplete limit 10': { cold: 2, warm: 2, query: 0, page: 0, revalidations: 0, aggregates: 0 },
+        'autocomplete without a match': { cold: 2, warm: 2, query: 0, page: 0, revalidations: 0, aggregates: 0 },
+      },
+      frozen: {
+        'autocomplete limit 1': { cold: 2, warm: 2, query: 0, page: 0, revalidations: 0, aggregates: 0 },
+        'autocomplete limit 10': { cold: 2, warm: 2, query: 0, page: 0, revalidations: 0, aggregates: 0 },
+        'autocomplete without a match': { cold: 2, warm: 2, query: 0, page: 0, revalidations: 0, aggregates: 0 },
+      },
+      compare: {
+        'autocomplete limit 1': { cold: 18, warm: 16, query: 1, page: 0, revalidations: 0, aggregates: 0 },
+        'autocomplete limit 10': { cold: 18, warm: 16, query: 1, page: 0, revalidations: 0, aggregates: 0 },
+        'autocomplete without a match': { cold: 18, warm: 16, query: 1, page: 0, revalidations: 0, aggregates: 0 },
+      },
+    };
+    const BASELINE: Record<string, Record<string, Budget>> = Object.fromEntries(
+      Object.keys(CHILDREN_BUDGETS).map((mode) => [mode, { ...CHILDREN_BUDGETS[mode], ...AUTOCOMPLETE_BUDGETS[mode] }]),
+    );
+
+    it.each(['model', 'legacy', 'frozen', 'compare'] as const)('%s authority: children and autocomplete stay within the recorded reads', async (mode) => {
+      const run = async () => {
+        const seen: Record<string, Awaited<ReturnType<typeof measureGet>>> = {};
+        for (const scenario of scenarios) {
+          clearVerifiedBindingsForTests(crowi);
+          const cold = await measureGet(scenario.url, scenario.query);
+          const warm = await measureGet(scenario.url, scenario.query);
+          scenario.check(cold.body);
+          seen[scenario.name] = cold;
+          const record: Budget = {
+            cold: cold.total,
+            warm: warm.total,
+            query: cold.resolutions.query,
+            page: cold.resolutions.page,
+            revalidations: cold.revalidations,
+            aggregates: cold.aggregates,
+          };
+          if (process.env.PRINT_BASELINE) console.log(`BASELINE ${mode} | ${scenario.name} | ${JSON.stringify(record)} | ${JSON.stringify(cold.byModelOp)}`);
+          else {
+            const budget = BASELINE[mode]?.[scenario.name];
+            expect(budget).toBeDefined();
+            for (const key of Object.keys(record) as (keyof Budget)[])
+              expect({ scenario: scenario.name, key, value: record[key] <= budget[key] }).toEqual({ scenario: scenario.name, key, value: true });
+          }
+        }
+        // Row, folder and candidate counts must not move any read count: the batch reads are one query each.
+        for (const [one, many] of [
+          ['children depth 1, 1 folder', 'children depth 1, 10 folders'],
+          ['children depth 2, 1 folder', 'children depth 2, 10 folders'],
+          ['autocomplete limit 1', 'autocomplete limit 10'],
+        ] as const)
+          expect({ pair: one, byModelOp: seen[many].byModelOp }).toEqual({ pair: one, byModelOp: seen[one].byModelOp });
+      };
+      if (mode === 'model') await asModel(run);
+      else await cutover.withCutoverSnapshot(crowi, { mode }, run);
+    });
+  });
 });
