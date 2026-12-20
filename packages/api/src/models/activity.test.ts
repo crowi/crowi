@@ -305,6 +305,90 @@ describe('Activity', function () {
     });
   });
 
+  // The like handler passes the loaded Page document and the request user; `target` is a Mixed path, so a document
+  // there is never cast to its id for the watcher lookup or the unlike query.
+  describe('.createByPageLike / .removeByPageUnlike', () => {
+    const creatorId = new ObjectId();
+    const watcherId = new ObjectId();
+    const ignorerId = new ObjectId();
+    const likerId = new ObjectId();
+    const userIds = [creatorId, watcherId, ignorerId, likerId];
+    const PATH_PREFIX = '/activity-like-notification-test/';
+    let Notification;
+    let pageId: mongoose.Types.ObjectId;
+    let page;
+    let liker;
+
+    const likeNotifications = () => Notification.find({ target: pageId, action: 'LIKE' }).lean();
+
+    beforeAll(async () => {
+      Notification = crowi.model('Notification');
+      await User.deleteMany({ _id: { $in: userIds } });
+      await Fixture.generate(
+        'User',
+        userIds.map((_id) => ({ _id, email: faker.internet.email(), status: User.STATUS_ACTIVE })),
+      );
+    });
+
+    beforeEach(async () => {
+      pageId = new ObjectId();
+      await Fixture.generate('Page', [{ _id: pageId, path: `${PATH_PREFIX}${pageId}`, grant: Page.GRANT_PUBLIC, creator: creatorId }]);
+      await Watcher.watchByPageId(watcherId, pageId, Watcher.STATUS_WATCH);
+      await Watcher.watchByPageId(ignorerId, pageId, Watcher.STATUS_IGNORE);
+      await Watcher.watchByPageId(likerId, pageId, Watcher.STATUS_WATCH);
+      page = await Page.findById(pageId);
+      liker = await User.findById(likerId);
+    });
+
+    afterEach(async () => {
+      await crowi.drainSideEffects();
+      await Promise.all([
+        Watcher.deleteMany({ target: pageId }),
+        Activity.deleteMany({ target: pageId }),
+        Notification.deleteMany({ target: pageId }),
+        Page.deleteMany({ path: { $regex: `^${PATH_PREFIX}` } }),
+      ]);
+    });
+
+    afterAll(async () => {
+      await User.deleteMany({ _id: { $in: userIds } });
+    });
+
+    it('records the like against the page id and notifies the watchers, not the liker or an ignorer', async () => {
+      const activity = await Activity.createByPageLike(page, liker);
+      await crowi.drainSideEffects();
+
+      expect(String(activity.target)).toBe(String(pageId));
+      expect((await likeNotifications()).map((n) => String(n.user))).toEqual([String(watcherId)]);
+    });
+
+    it('removes the like activity and its notification reference on unlike', async () => {
+      await Activity.createByPageLike(page, liker);
+      await crowi.drainSideEffects();
+      await Activity.removeByPageUnlike(page, liker);
+      await crowi.drainSideEffects();
+
+      expect(await Activity.countDocuments({ target: pageId, action: 'LIKE' })).toBe(0);
+      expect(await likeNotifications()).toEqual([]);
+    });
+
+    it('drops every matching like activity from the notifications on unlike, including ones left by earlier likes', async () => {
+      // An earlier like whose unlike never matched leaves its activity, still referenced by the watcher's notification.
+      const stale = await Activity.createByParameters({ user: likerId, targetModel: 'Page', target: pageId, action: 'LIKE' });
+      await crowi.drainSideEffects();
+      await Activity.createByPageLike(page, liker);
+      await crowi.drainSideEffects();
+
+      await Activity.removeByPageUnlike(page, liker);
+      await crowi.drainSideEffects();
+
+      expect(await Activity.countDocuments({ target: pageId, action: 'LIKE' })).toBe(0);
+      const remaining = await likeNotifications();
+      expect(remaining.flatMap((n) => n.activities.map(String))).not.toContain(String(stale._id));
+      expect(remaining).toEqual([]);
+    });
+  });
+
   // RFC-0002 Phase 8: createByPageMention + MENTION skip-fan-out guard.
   describe('.createByPageMention (RFC-0002 Phase 8)', () => {
     const authorId = new ObjectId();

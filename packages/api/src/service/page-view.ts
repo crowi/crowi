@@ -29,6 +29,28 @@ export type PageViewDependencies = PageListRelationDependencies &
     computeRenderArtifacts: ComputeRevisionRenderArtifacts;
   }>;
 
+/**
+ * The render artifacts of the Revision a row shows. The selected Revision's own kind decides what renders, never the
+ * Page's contentType: only a Markdown Revision with its render source is rendered; an artifact (or a missing) Revision has none.
+ */
+export const computePageViewArtifacts = async (
+  compute: ComputeRevisionRenderArtifacts,
+  row: PageViewRow,
+  actorId: string,
+): Promise<RevisionRenderArtifacts | null> => {
+  const { revision, renderSource } = row;
+  return revision && renderSource && (renderSource.contentType ?? 'markdown') === 'markdown'
+    ? compute({
+        storedMeta: renderSource.meta,
+        storedAst: renderSource.renderedAst,
+        body: renderSource.body,
+        actor: { kind: 'user', userId: actorId },
+        storedRendererVersion: renderSource.rendererVersion,
+        pageId: row.id,
+      })
+    : null;
+};
+
 /** Records that `actorId` looked at `pageId`. Never part of what a view answers. */
 export type RecordRecentlyViewedPage = (actorId: string, pageId: string) => Promise<void>;
 
@@ -47,18 +69,6 @@ export const createPageViewService =
 
     const [access, relationsOf] = await Promise.all([deps.readCallerAccess(scope, credential), readPageRelationCounts(deps, [row.id], actorId)]);
 
-    // The selected Revision's own kind decides what renders, never the Page's contentType.
-    const { revision, renderSource } = row;
-    const artifacts =
-      revision && renderSource && (renderSource.contentType ?? 'markdown') === 'markdown'
-        ? await deps.computeRenderArtifacts({
-            storedMeta: renderSource.meta,
-            storedAst: renderSource.renderedAst,
-            body: renderSource.body,
-            actor: { kind: 'user', userId: actorId },
-            storedRendererVersion: renderSource.rendererVersion,
-            pageId: row.id,
-          })
-        : null;
+    const artifacts = await computePageViewArtifacts(deps.computeRenderArtifacts, row, actorId);
     return { kind: 'ok', row, relations: relationsOf(row.id), access, artifacts };
   };

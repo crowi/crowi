@@ -1,4 +1,5 @@
 import type { MemberListPage, MemberListRepository } from 'src/repository/member-list-repository';
+import { pagerByTotal } from 'src/util/pagination';
 
 export type MemberListInput = Readonly<{
   q?: string;
@@ -21,10 +22,6 @@ export const createMemberListService =
     return {
       rows,
       total,
-      pager: {
-        prev: offset > 0 ? Math.max(0, offset - limit) : null,
-        next: offset + limit < total ? offset + limit : null,
-        offset,
-      },
+      pager: pagerByTotal({ offset, limit, total }),
     };
   };

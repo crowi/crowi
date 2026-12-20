@@ -482,6 +482,17 @@ describe('caller access on page reads (GET /pages, /pages/list, /pages/children,
       });
     });
 
+    it('answers a fixed 500 when the projection function itself rejects, which its contract rules out and no adapter hides', async () => {
+      await anchored(`${PREFIX}doc`);
+      await asModel(async () => {
+        jest.spyOn(readAdapter, 'projectViewerCallerAccess').mockRejectedValue(new Error('secret projection failure'));
+        const res = await request(app).get('/api/pages/list').query({ path: PREFIX }).set(authHeaders(reader.accessToken));
+        expect(res.status).toBe(500);
+        expect(res.body).toEqual({ error: { code: 'INTERNAL_ERROR', message: 'Internal server error' } });
+        expect(JSON.stringify(res.body)).not.toContain('secret');
+      });
+    });
+
     it('is null while the cutover compares or is frozen, which still decide with the earlier visibility', async () => {
       const page = await anchored(`${PREFIX}doc`);
       await helpers.enableArmsForTest('model-authority');

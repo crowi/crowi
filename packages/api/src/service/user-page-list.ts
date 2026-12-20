@@ -3,6 +3,7 @@ import type { PageListResult, PageRepository } from 'src/repository/page-reposit
 import type { UserRepository } from 'src/repository/user-repository';
 import type { PageListReadAuthorizer } from 'src/service/page-list-read-authorizer';
 import { type EnrichedPageListRow, enrichPageListRows, type PageListRelationDependencies } from 'src/service/page-list-relations';
+import { pagerByTotal } from 'src/util/pagination';
 
 type PageListScope = Parameters<PageRepository['listByCreator']>[1];
 
@@ -54,7 +55,7 @@ export const createUserPageListServices = (deps: UserPageListDependencies): User
         kind: 'ok',
         rows: enriched,
         total,
-        pager: { prev: offset > 0 ? Math.max(0, offset - limit) : null, next: offset + limit < total ? offset + limit : null, offset },
+        pager: pagerByTotal({ offset, limit, total }),
       };
     };
 

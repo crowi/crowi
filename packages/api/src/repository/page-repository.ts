@@ -1,4 +1,6 @@
 import type { RevisionDetailAuthor, RevisionDetailRow } from 'src/repository/revision-repository';
+import type { ListPagesSort } from '@crowi/api-contract';
+
 import type { PageListReadScope } from 'src/service/page-list-read-scope';
 import type { PageViewReadScope } from 'src/service/page-read-authorizer';
 
@@ -49,6 +51,12 @@ export type PageViewRow = Readonly<
   }
 >;
 
+/** A list window with the order the listing runs in. */
+export type SortedPageListWindow = PageListWindow & Readonly<{ sort: ListPagesSort; order: 'asc' | 'desc' }>;
+export type PageListOptions = SortedPageListWindow & Readonly<{ excludeIds: readonly string[] }>;
+/** The portal Page a listing found, and which Revision of it the listing shows. An opaque reference to one request's reads, never an input to build. */
+export type PortalCandidate = Readonly<{ id: string; revisionKind: 'canonical' | 'historical' }>;
+
 export type PageRepository = Readonly<{
   /** Pages `creatorId` created that `scope` may read, newest `createdAt` first. `total` counts the same set. */
   listByCreator: (creatorId: string, scope: PageListReadScope, window: PageListWindow) => Promise<PageListResult>;
@@ -56,4 +64,14 @@ export type PageRepository = Readonly<{
   listSubpagesByUserNamespace: (prefix: string, scope: PageListReadScope, window: PageListWindow) => Promise<PageListResult>;
   /** The Page `scope` allowed, with its selected Revision and users. Null when the version named is not reachable. */
   findView: (scope: PageViewReadEvidence) => Promise<PageViewRow | null>;
+  /** Pages whose path starts with `path` (literally, case-sensitive; a trailing `/` also takes the slash-less twin) that `scope` may read, less `excludeIds`. `total` counts the same set. */
+  listByPath: (path: string, scope: PageListReadScope, options: PageListOptions) => Promise<PageListResult>;
+  /** Every readable Page `scope` allows, less `excludeIds`, narrowed to a literal case-sensitive path prefix when one is given. `total` counts the same set. */
+  listReadable: (prefix: string | undefined, scope: PageListReadScope, options: PageListOptions) => Promise<PageListResult>;
+  /** The portal Page at exactly `path` that the any-lifecycle `scope` lists, or null. `revisionId` names an earlier version to show. */
+  locatePortal: (path: string, revisionId: string | null, scope: PageListReadScope) => Promise<PortalCandidate | null>;
+  /** Completes a candidate whose revision, if historical, was authorized: the Page with the Revision to show, or null when that version is not reachable. */
+  completePortal: (candidate: PortalCandidate, scope: PageListReadScope) => Promise<PortalCandidate | null>;
+  /** The completed candidate's Page as plain values. */
+  readPortalRow: (candidate: PortalCandidate, scope: PageListReadScope) => Promise<PageViewRow>;
 }>;

@@ -210,6 +210,13 @@ const PAGE_LIST_PATHS = [
   ['service', 'user-page-list.unit.test.ts'],
   ['hono', 'handlers', 'user-page-list.unit.test.ts'],
   ['hono', 'page-list-read-authorizer.ts'],
+  ['util', 'pagination.ts'],
+  ['util', 'pagination.unit.test.ts'],
+  ['service', 'page-list.ts'],
+  ['service', 'page-list.unit.test.ts'],
+  ['hono', 'handlers', 'page-list.ts'],
+  ['hono', 'handlers', 'page-list.unit.test.ts'],
+  ['hono', 'handlers', 'page-list.test-d.ts'],
 ].map((segments) => path.join(API_ROOT, 'src', ...segments));
 const PAGE_VIEW_PATHS = [
   ['service', 'page-view.ts'],
@@ -441,7 +448,7 @@ describe('read layer dependency guard — member list (packages/api/eslint.confi
   const serviceType = ['src/service/member-list', 'ListMembers'] as const;
   const ENTRIES: ReadonlyArray<Entry> = [
     { file: MEMBER_LIST_REPOSITORY_PATH, value: [], typeOnly: [] },
-    { file: MEMBER_LIST_SERVICE_PATH, value: [], typeOnly: [portType] },
+    { file: MEMBER_LIST_SERVICE_PATH, value: [['src/util/pagination', 'pagerByTotal']], typeOnly: [portType] },
     { file: MEMBER_LIST_HANDLER_PATH, value: [], typeOnly: [['@crowi/api-contract', 'ListUsersRequest'], serviceType] },
     {
       file: MEMBER_LIST_ROUTE_PATH,
@@ -578,6 +585,15 @@ describe('read layer dependency guard — revision list (packages/api/eslint.con
     const code =
       "import type { Context } from 'hono';\nimport type { CrowiHonoBindings } from '../app';\nexport type U = Context<CrowiHonoBindings>['var']['user'];\n";
     expect((await guard(code, REVISION_LIST_HANDLER_PATH)).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('keeps the pagination helper and its unit test dependency-free', async () => {
+    const pagination = path.join(API_ROOT, 'src', 'util', 'pagination.ts');
+    const paginationTest = path.join(API_ROOT, 'src', 'util', 'pagination.unit.test.ts');
+    expect((await guard("import { Types } from 'mongoose';\nexport const t = Types;\n", pagination)).length).toBeGreaterThan(0);
+    expect((await guard("import { pagerByTotal } from 'src/util/pagination';\nexport const p = pagerByTotal;\n", REVISION_LIST_SERVICE_PATH)).length).toBe(0);
+    expect(await guard("import { pagerByTotal } from './pagination';\nexport const p = pagerByTotal;\n", paginationTest)).toHaveLength(0);
+    expect((await guard("import { connect } from 'mongoose';\nexport const c = connect;\n", paginationTest)).length).toBeGreaterThan(0);
   });
 
   it('keeps the service, the object id helper and the response field helper on their own lists', async () => {
@@ -968,7 +984,7 @@ describe('read layer dependency guard — page view (packages/api/eslint.config.
   });
 
   it('refuses the raw Page read statics in a handler, and keeps the comment routes off the repository adapters', async () => {
-    for (const name of ['locatePageForRead', 'authorizeLocatedPageRead', 'completeLocatedPageRead']) {
+    for (const name of ['locatePageForRead', 'authorizeLocatedPageRead', 'completeLocatedPageRead', 'findReadableList', 'locateListPortalForRead']) {
       expect(pageReadGuardMessages(await lintAt(`const Page = crowi.model('Page');\nvoid Page.${name}(x);\n`, HANDLER)).length).toBeGreaterThan(0);
     }
     expect(
@@ -1193,5 +1209,120 @@ describe('page read chokepoint guard (packages/api/eslint.config.mjs)', () => {
         .flatMap((line, index) => (isForbiddenSuppression(line) ? [`${file}:${index + 1}: ${line.trim()}`] : [])),
     );
     expect(violations).toEqual([]);
+  });
+});
+
+describe('read layer dependency guard — path lists (packages/api/eslint.config.mjs)', () => {
+  const guard = async (code: string, filePath: string) =>
+    (await lintAt(code, filePath)).filter((m) => m.ruleId === 'no-restricted-imports' || m.ruleId === 'no-restricted-syntax');
+  const at = (...segments: string[]) => path.join(API_ROOT, 'src', ...segments);
+
+  const PORT = at('service', 'page-list-read-authorizer.ts');
+  const REPOSITORY = at('repository', 'page-repository.ts');
+  const SERVICE = at('service', 'page-list.ts');
+  const HANDLER = at('hono', 'handlers', 'page-list.ts');
+  const SERVICE_UNIT = at('service', 'page-list.unit.test.ts');
+  const HANDLER_UNIT = at('hono', 'handlers', 'page-list.unit.test.ts');
+  const TYPE_TEST = at('hono', 'handlers', 'page-list.test-d.ts');
+  const ALL = [SERVICE, HANDLER, SERVICE_UNIT, HANDLER_UNIT, TYPE_TEST];
+
+  const ALLOWED: ReadonlyArray<[string, string, 'value' | 'type']> = [
+    [PORT, '@crowi/api-contract', 'type'],
+    [PORT, 'src/repository/page-repository', 'type'],
+    [PORT, 'src/service/page-caller-access', 'type'],
+    [REPOSITORY, '@crowi/api-contract', 'type'],
+    [SERVICE, 'src/service/page-list-relations', 'value'],
+    [SERVICE, 'src/service/page-view', 'value'],
+    [SERVICE, 'src/util/pagination', 'value'],
+    [SERVICE, '@crowi/api-contract', 'type'],
+    [SERVICE, 'src/repository/page-repository', 'type'],
+    [SERVICE, 'src/service/page-list-read-scope', 'type'],
+    [SERVICE, 'src/service/page-list-read-authorizer', 'type'],
+    [SERVICE, 'src/service/page-caller-access', 'type'],
+    [SERVICE, 'src/service/revision-render-artifacts', 'type'],
+    [HANDLER, '@crowi/api-contract', 'value'],
+    [HANDLER, 'src/util/page-list-response', 'value'],
+    [HANDLER, 'src/util/page-view-response', 'value'],
+    [HANDLER, 'src/service/page-list', 'type'],
+    [HANDLER, 'src/util/rendered-ast-value', 'type'],
+    [SERVICE_UNIT, './page-list', 'value'],
+    [SERVICE_UNIT, 'src/test/page-list-repository-contract', 'value'],
+    [SERVICE_UNIT, 'src/service/page-view', 'type'],
+    [SERVICE_UNIT, 'src/repository/page-repository', 'type'],
+    [HANDLER_UNIT, './page-list', 'value'],
+    [HANDLER_UNIT, 'src/service/page-list', 'type'],
+    [HANDLER_UNIT, 'src/util/rendered-ast-value', 'type'],
+    [TYPE_TEST, 'src/service/page-list', 'type'],
+    [TYPE_TEST, 'src/repository/page-repository', 'type'],
+    [TYPE_TEST, 'src/util/pagination', 'type'],
+    [TYPE_TEST, './page-list', 'type'],
+  ];
+
+  it.each(ALLOWED)('lets %s import %s (%s)', async (file, source, kind) => {
+    const code = kind === 'type' ? `import type { X } from '${source}';\nexport type T = X;\n` : `import { x } from '${source}';\nexport const v = x;\n`;
+    expect(await guard(code, file)).toHaveLength(0);
+  });
+
+  it.each(ALLOWED.filter(([file, , kind]) => kind === 'type' && file !== SERVICE_UNIT))('refuses %s importing %s at runtime', async (file, source) => {
+    expect((await guard(`import { x } from '${source}';\nexport const v = x;\n`, file)).length).toBeGreaterThan(0);
+  });
+
+  it.each(ALL)('refuses mongoose, models, Crowi, adapters, Hono contexts and import escapes in %s', async (file) => {
+    for (const code of [
+      "import { Types } from 'mongoose';\nexport const t = Types;\n",
+      "import type { PageModel } from 'src/models/page';\nexport type T = PageModel;\n",
+      "import type Crowi from 'src/crowi';\nexport type T = Crowi;\n",
+      "import { createMongoosePageRepository } from 'src/repository/mongoose/page-repository';\nexport const r = createMongoosePageRepository;\n",
+      "import { createPageListAccessAuthorizer } from 'src/hono/page-list-read-authorizer';\nexport const r = createPageListAccessAuthorizer;\n",
+      "import { buildPageListReadFilter } from 'src/models/page-list-read-filter';\nexport const f = buildPageListReadFilter;\n",
+      "import type { Context } from 'hono';\nexport type T = Context;\n",
+      "const m = require('mongoose');\nexport const v = m;\n",
+      "export const load = () => import('mongoose');\n",
+      "export type T = typeof import('mongoose');\n",
+    ]) {
+      expect((await guard(code, file)).length).toBeGreaterThan(0);
+    }
+  });
+
+  it('refuses a raw Page read in the pure files and keeps the unit tests database-free', async () => {
+    for (const file of [SERVICE, HANDLER]) {
+      expect(pageReadGuardMessages(await lintAt("const Page = crowi.model('Page');\nvoid Page.findReadableList(v, o);\n", file)).length).toBeGreaterThan(0);
+    }
+    for (const file of [SERVICE_UNIT, HANDLER_UNIT]) {
+      expect((await guard("import { crowi } from 'src/test/setup';\nexport const c = crowi;\n", file)).length).toBeGreaterThan(0);
+      expect((await guard('mongoose.connect(uri);\n', file)).length).toBeGreaterThan(0);
+    }
+  });
+
+  describe('the two reasoned exceptions of the concrete access authorizer', () => {
+    const AUTHORIZER = at('hono', 'page-list-read-authorizer.ts');
+    const AUTHORIZE_REASON =
+      '// eslint-disable-next-line no-restricted-syntax -- the historical portal revision is authorized for the exact candidate the list scope just located; only a boolean leaves this adapter';
+    const OCCUPANCY_REASON = '// eslint-disable-next-line no-restricted-syntax -- decided by authorizePageRead right below; only a boolean leaves this helper';
+
+    it('flags the raw reads without a suppression and passes them with the stated one', async () => {
+      const bound = (statement: string) => `const Page = crowi.model('Page');\n${statement}\n`;
+      for (const statement of ['void Page.findOne({ path });', 'void Page.authorizeLocatedPageRead(located, actor, {});']) {
+        expect(pageReadGuardMessages(await lintAt(bound(statement), AUTHORIZER)).length).toBeGreaterThan(0);
+        expect(pageReadGuardMessages(await lintAt(bound(statement), at('hono', 'handlers', 'page.ts'))).length).toBeGreaterThan(0);
+      }
+      expect(pageReadGuardMessages(await lintAt(bound(`${AUTHORIZE_REASON}\nvoid Page.authorizeLocatedPageRead(located, actor, {});`), AUTHORIZER))).toEqual(
+        [],
+      );
+      expect(pageReadGuardMessages(await lintAt(bound(`${OCCUPANCY_REASON}\nvoid Page.findOne({ path });`), AUTHORIZER))).toEqual([]);
+    });
+
+    it('has the exceptions on exactly those two lines of the real source, and nowhere else', () => {
+      const lines = readFileSync(AUTHORIZER, 'utf8').split('\n');
+      const suppressed = lines.flatMap((line, index) =>
+        line.includes('eslint-disable') ? [{ comment: line.trim(), next: lines[index + 1]?.trim() ?? '' }] : [],
+      );
+      expect(suppressed).toHaveLength(2);
+      expect(suppressed[0].comment).toBe(AUTHORIZE_REASON);
+      expect(suppressed[0].next).toContain('Page.authorizeLocatedPageRead(');
+      expect(suppressed[1].comment).toBe(OCCUPANCY_REASON);
+      expect(suppressed[1].next).toContain('Page.findOne(');
+      expect(readFileSync(path.join(HANDLERS_DIR, 'page.ts'), 'utf8')).not.toContain('decided by authorizePageRead right below');
+    });
   });
 });

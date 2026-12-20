@@ -7430,17 +7430,27 @@ describe('Routes /api/pages/list — read surfaces (RFC-0026)', () => {
     describe('D-5: resolves one viewer for the listing and count, and a second only where a portal is shown', () => {
       it('D-5 表のcreator / root / path分岐とexcludeIds', async () => {
         const readAdapter = await import('src/service/page-authorization-read');
-        const resolve = jest.spyOn(readAdapter, 'readViewer');
+        const scopes = jest.spyOn(readAdapter, 'readPageListScope');
+        const viewers = jest.spyOn(readAdapter, 'readViewer');
         const callsFor = async (query: Record<string, string | number | boolean>) => {
-          resolve.mockClear();
+          scopes.mockClear();
+          viewers.mockClear();
           expect((await list(query)).status).toBe(200);
-          return resolve.mock.calls.map((call) => call[3]);
+          return { scopes: scopes.mock.calls.map((call) => call[2]), viewers: viewers.mock.calls.map((call) => call[3]) };
         };
-        expect(await callsFor({ path: `${PATH_PREFIX}d5-views/` })).toEqual([{ lifecycle: 'live' }, { lifecycle: 'any' }]);
-        expect(await callsFor({ path: '/' })).toEqual([{ lifecycle: 'live' }, { lifecycle: 'any' }]);
-        expect(await callsFor({ path: `/trash${PATH_PREFIX}` })).toEqual([{ lifecycle: 'any' }]);
-        expect(await callsFor({ user: String(userId) })).toEqual([{ lifecycle: 'live' }]);
-        expect(await callsFor({ include_deleted: true })).toEqual([{ lifecycle: 'any' }]);
+        // A path or the root issues the listing's scope, then derives the portal's from that very scope object.
+        const portalShown = async (query: Record<string, string | number | boolean>) => {
+          const calls = await callsFor(query);
+          expect(calls).toEqual({ scopes: ['live', 'any'], viewers: [] });
+          expect(scopes.mock.calls[0][3]).toBeUndefined();
+          expect(scopes.mock.calls[1][3]).toBe(await scopes.mock.results[0].value);
+        };
+        await portalShown({ path: `${PATH_PREFIX}d5-views/` });
+        await portalShown({ path: '/' });
+        expect(await callsFor({ path: `/trash${PATH_PREFIX}` })).toEqual({ scopes: ['any'], viewers: [] });
+        expect(await callsFor({ include_deleted: true })).toEqual({ scopes: ['any'], viewers: [] });
+        // The creator listing keeps its own viewer resolution.
+        expect(await callsFor({ user: String(userId) })).toEqual({ scopes: [], viewers: [{ lifecycle: 'live' }] });
       });
     });
 
@@ -7520,7 +7530,7 @@ describe('Routes /api/pages/list — read surfaces (RFC-0026)', () => {
           expect(occupancyFails.status).toBe(200);
           expect(occupancyFails.body.portalPathOccupied).toBe(false);
 
-          jest.spyOn(readAdapter, 'readViewer').mockRejectedValueOnce(new Error('authorization down'));
+          jest.spyOn(readAdapter, 'readPageListScope').mockRejectedValueOnce(new Error('authorization down'));
           // A failure of the whole listing is an internal error, never an empty listing that could read as "free".
           const listingFails = await list({ path: stubPath });
           expect(listingFails.status).toBe(500);
@@ -7555,6 +7565,138 @@ describe('Routes /api/pages/list — read surfaces (RFC-0026)', () => {
           expect(await Page.collection.findOne({ path: oldPortal })).toEqual(stubBefore);
         });
       });
+    });
+  });
+
+  describe('the portal and the content Page follow the listing, not a second point decision', () => {
+    it('canonical portal and stripped content follow the list filter when the point decision would deny', async () => {
+      const portal = await createPageViaApi(accessToken, `${PATH_PREFIX}pd/`, '# portal');
+      await createPageViaApi(accessToken, `${PATH_PREFIX}pd/child`, '# child');
+      const content = await createPageViaApi(accessToken, `${PATH_PREFIX}pdc`, '# content');
+      await createPageViaApi(accessToken, `${PATH_PREFIX}pdc/child`, '# child');
+      const readAdapter = await import('src/service/page-authorization-read');
+      const real = readAdapter.authorizePageRead;
+      const refused = new Set([portal._id, content._id]);
+      const pointDecision = jest
+        .spyOn(readAdapter, 'authorizePageRead')
+        .mockImplementation(async (c, page, ...rest) => (refused.has(String(page._id)) ? 'deny-hidden' : real(c, page, ...rest)));
+      const authorizeLocated = jest.spyOn(Page, 'authorizeLocatedPageRead');
+
+      const withPortal = await list({ path: `${PATH_PREFIX}pd/` });
+      expect(withPortal.body.portalPage?._id).toBe(portal._id);
+      expect(paths(withPortal)).toEqual([`${PATH_PREFIX}pd/child`]);
+      expect(withPortal.body.total).toBe(1);
+      const withContent = await list({ path: `${PATH_PREFIX}pdc/` });
+      expect(withContent.body.contentPage?._id).toBe(content._id);
+      expect(paths(withContent)).toEqual([`${PATH_PREFIX}pdc/child`]);
+      expect(withContent.body.total).toBe(1);
+      // Neither the point read of a located Page nor the replaced point decision decided what the list showed.
+      expect(authorizeLocated).not.toHaveBeenCalled();
+      expect(pointDecision.mock.calls.filter(([, page]) => refused.has(String((page as { _id: unknown })._id)))).toEqual([]);
+    });
+
+    it('asks the revision authorization for an earlier version, and reads no version once it refuses', async () => {
+      const created = await createPageViaApi(accessToken, `${PATH_PREFIX}rv/`, 'first');
+      const updated = await request(app)
+        .put('/api/pages')
+        .set(authHeaders(accessToken))
+        .send({ page_id: created._id, body: 'second', revision_id: created.revision._id });
+      expect(updated.status).toBe(200);
+      const readAdapter = await import('src/service/page-authorization-read');
+      const reachability = await import('src/service/page-access/revision-reachability');
+      const authorizeRevision = jest.spyOn(readAdapter, 'authorizeRevisionPage');
+      const reachable = jest.spyOn(reachability, 'findReachableRevision');
+      const authorizeLocated = jest.spyOn(Page, 'authorizeLocatedPageRead');
+
+      const earlier = await list({ path: `${PATH_PREFIX}rv/`, revision_id: created.revision._id });
+      expect(earlier.body.portalPage?.revision?.body).toBe('first');
+      expect(authorizeLocated).toHaveBeenCalledTimes(1);
+      expect(authorizeRevision).toHaveBeenCalledTimes(1);
+      const current = await list({ path: `${PATH_PREFIX}rv/` });
+      expect(current.body.portalPage?.revision?.body).toBe('second');
+      expect(authorizeLocated).toHaveBeenCalledTimes(1);
+      // An id that is no ObjectId shows the current version, as it always did.
+      expect((await list({ path: `${PATH_PREFIX}rv/`, revision_id: 'not-an-id' })).body.portalPage?.revision?.body).toBe('second');
+
+      reachable.mockClear();
+      authorizeRevision.mockResolvedValueOnce({ decision: 'deny-hidden' });
+      const refusedRevision = await list({ path: `${PATH_PREFIX}rv/`, revision_id: created.revision._id });
+      expect(refusedRevision.status).toBe(200);
+      expect(refusedRevision.body.portalPage).toBeNull();
+      expect(reachable).not.toHaveBeenCalled();
+    });
+
+    it('answers every listing of a closed Page model: the root, a path with its portal and content page, and a literal prefix', async () => {
+      const { getPageWriteBoundaryMode, setPageWriteBoundaryMode } = await import('src/models/page-write-boundary');
+      await createPageViaApi(accessToken, `${PATH_PREFIX}cm/`, '# portal');
+      await createPageViaApi(accessToken, `${PATH_PREFIX}cm/child`, '# child');
+      await createPageViaApi(accessToken, `${PATH_PREFIX}cmc`, '# content');
+      await createPageViaApi(accessToken, `${PATH_PREFIX}cmc/child`, '# child');
+      const before = getPageWriteBoundaryMode(crowi);
+      try {
+        setPageWriteBoundaryMode(crowi, 'closed');
+        const withPortal = await list({ path: `${PATH_PREFIX}cm/` });
+        expect(withPortal.status).toBe(200);
+        expect(withPortal.body.portalPage?.revision?.body).toBe('# portal');
+        expect(paths(withPortal)).toEqual([`${PATH_PREFIX}cm/child`]);
+        const withContent = await list({ path: `${PATH_PREFIX}cmc/` });
+        expect(withContent.body.contentPage?.path).toBe(`${PATH_PREFIX}cmc`);
+        const root = await list({ path: '/', limit: 5 });
+        expect(root.status).toBe(200);
+        const prefixed = await list({ path_prefix: `${PATH_PREFIX}cm/` });
+        expect(prefixed.status).toBe(200);
+        expect(paths(prefixed)).toEqual(expect.arrayContaining([`${PATH_PREFIX}cm/`, `${PATH_PREFIX}cm/child`]));
+        expect(prefixed.body.appliedPathPrefix).toBe(`${PATH_PREFIX}cm/`);
+      } finally {
+        setPageWriteBoundaryMode(crowi, before);
+      }
+    });
+
+    it('lists everything for limit=0 on a path and on the root, as before', async () => {
+      const base = `${PATH_PREFIX}lz/`;
+      for (const name of ['a', 'b', 'c']) await createPageViaApi(accessToken, `${base}${name}`, `# ${name}`);
+      const pathAll = await list({ path: base, limit: 0 });
+      expect(paths(pathAll)).toEqual(expect.arrayContaining([`${base}a`, `${base}b`, `${base}c`]));
+      expect(pathAll.body.total).toBe(3);
+      expect(pathAll.body.pager.next).toBeNull();
+      const rootAll = await list({ path: '/', limit: 0 });
+      expect(rootAll.status).toBe(200);
+      expect(rootAll.body.pages.length).toBe(rootAll.body.total);
+    });
+  });
+
+  describe('a failure after the portal was chosen fails the whole listing', () => {
+    it('is a fixed 500 when the row of the portal or of the content page cannot be made, with no fallback, list or count', async () => {
+      await createPageViaApi(accessToken, `${PATH_PREFIX}rf/`, '# portal');
+      await createPageViaApi(accessToken, `${PATH_PREFIX}rf/child`, '# child');
+      await createPageViaApi(accessToken, `${PATH_PREFIX}rfc`, '# content');
+      await createPageViaApi(accessToken, `${PATH_PREFIX}rfc/child`, '# child');
+      const pageResponseModule = await import('src/util/page-response');
+      const find = jest.spyOn(Page, 'find');
+      const count = jest.spyOn(Page, 'countDocuments');
+      for (const path of [`${PATH_PREFIX}rf/`, `${PATH_PREFIX}rfc/`]) {
+        find.mockClear();
+        count.mockClear();
+        jest.spyOn(pageResponseModule, 'toPageViewRowSource').mockImplementationOnce(() => {
+          throw new Error('secret row failure');
+        });
+        const res = await list({ path });
+        expect(res.status).toBe(500);
+        expect(res.body).toEqual({ error: { code: 'INTERNAL_ERROR', message: 'Internal server error' } });
+        expect(JSON.stringify(res.body)).not.toContain('secret');
+        expect(find).not.toHaveBeenCalled();
+        expect(count).not.toHaveBeenCalled();
+      }
+    });
+
+    it('is a fixed 500 when the portal cannot be rendered, and the same listing works again afterwards', async () => {
+      await createPageViaApi(accessToken, `${PATH_PREFIX}rr/`, '# portal');
+      const pageResponseModule = await import('src/util/page-response');
+      jest.spyOn(pageResponseModule, 'computeRevisionRenderArtifactsAsync').mockRejectedValueOnce(new Error('renderer down'));
+      const failed = await list({ path: `${PATH_PREFIX}rr/` });
+      expect(failed.status).toBe(500);
+      expect(failed.body.error.code).toBe('INTERNAL_ERROR');
+      expect((await list({ path: `${PATH_PREFIX}rr/` })).status).toBe(200);
     });
   });
 
