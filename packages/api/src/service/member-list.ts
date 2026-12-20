@@ -1,5 +1,5 @@
 import type { MemberListPage, MemberListRepository } from 'src/repository/member-list-repository';
-import { pagerByTotal } from 'src/util/pagination';
+import { type Pagination, pagerByTotal } from 'src/util/pagination';
 
 export type MemberListInput = Readonly<{
   q?: string;
@@ -9,7 +9,7 @@ export type MemberListInput = Readonly<{
 
 export type MemberListResult = MemberListPage &
   Readonly<{
-    pager: Readonly<{ prev: number | null; next: number | null; offset: number }>;
+    pager: Pagination;
   }>;
 
 export type ListMembers = (input: MemberListInput) => Promise<MemberListResult>;

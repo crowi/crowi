@@ -57,6 +57,21 @@ describe('mongoose comment repository', () => {
     expect(capture.records.filter((record) => record.model === 'User')).toHaveLength(1);
   });
 
+  it('counts the comments of one creator with a countDocuments on their ObjectId', async () => {
+    const capture = captureQueries();
+    let count: number;
+    try {
+      count = await createMongooseCommentRepository(crowi.model('Comment')).countByCreatorId(fixture.users.first);
+    } finally {
+      capture.restore();
+    }
+    expect(count).toBe(2);
+    const comments = capture.records.filter((record) => record.model === 'Comment');
+    expect(comments).toHaveLength(1);
+    expect(comments[0].op).toBe('countDocuments');
+    expect(comments[0].filter).toEqual({ creator: new Types.ObjectId(fixture.users.first) });
+  });
+
   it('returns plain values only: no ObjectId or document anywhere in a row', async () => {
     const rows = await createMongooseCommentRepository(crowi.model('Comment')).listByPageId(fixture.pages.comment);
     const walk = (value: unknown): void => {

@@ -286,4 +286,240 @@ describe('GET /api/pages: database reads per page view', () => {
       else await cutover.withCutoverSnapshot(crowi, { mode }, run);
     });
   });
+  describe('GET /api/user/:username and GET /api/pages/list?user=: database reads per profile and creator listing', () => {
+    const ROOT = '/screen-read-cost';
+    const ROWS = 10;
+    let target: Seeded;
+    let empty: Seeded;
+    let trashedId: string;
+
+    beforeAll(async () => {
+      target = await createTestUser({ name: 'SC Target', username: 'screenCostTarget', email: 'screen-cost-target@example.com' });
+      empty = await createTestUser({ name: 'SC Empty', username: 'screenCostEmpty', email: 'screen-cost-empty@example.com' });
+      const role = await makeRole(crowi);
+      await joinRole(crowi, role, reader.user._id);
+      const head = await publishPolicy(crowi, [binding('role', role, 'read'), binding('user', target.user._id, 'manage')], {
+        kind: 'page',
+        anchorPageId: new Types.ObjectId(),
+      });
+      const pages: Awaited<ReturnType<typeof hierarchy.readyPage>>[] = [];
+      for (let i = 0; i < ROWS; i++) pages.push(await hierarchy.readyPage(`${ROOT}/page-${String(i).padStart(2, '0')}`, target.user, { head }));
+      const trashed = await hierarchy.readyPage(`/trash${ROOT}/trashed`, target.user, { head, status: 'deleted' });
+      trashedId = String(trashed._id);
+      // The owner's bookmarks overlap the newest created pages, so both recent lists carry the same Page.
+      const Bookmark = crowi.model('Bookmark');
+      await Bookmark.add(pages[ROWS - 1], target.user);
+      await Bookmark.add(pages[ROWS - 2], target.user);
+      await crowi.model('Like').add(pages[0]._id, target.user._id);
+      await crowi.model('Like').add(pages[0]._id, reader.user._id);
+    });
+
+    afterAll(async () => {
+      await collectionOf('pages').deleteMany({ path: { $regex: `^(/trash)?${ROOT}` } });
+      await collectionOf('bookmarks').deleteMany({ user: target.user._id });
+      await collectionOf('likes').deleteMany({ user: { $in: [target.user._id, reader.user._id] } });
+    });
+
+    async function measure(url: string, query: Record<string, unknown>, status: number) {
+      const capture = captureQueries();
+      const resolutions = { query: 0, page: 0 };
+      const realResolve = evaluator.resolveModelAccessContext;
+      jest.spyOn(evaluator, 'resolveModelAccessContext').mockImplementation(async (...args) => {
+        resolutions[args[2].kind] += 1;
+        return realResolve(...args);
+      });
+      let revalidations = 0;
+      const realRevalidate = evaluator.revalidateModelQueryHandle;
+      jest.spyOn(evaluator, 'revalidateModelQueryHandle').mockImplementation(async (...args) => {
+        revalidations += 1;
+        return realRevalidate(...args);
+      });
+      const realAggregate = mongoose.Aggregate.prototype.exec;
+      const aggregates = { likeTotal: 0, relation: 0, other: 0 };
+      jest.spyOn(mongoose.Aggregate.prototype, 'exec').mockImplementation(function (this: mongoose.Aggregate<unknown>, ...args: unknown[]) {
+        const pipeline = this.pipeline() as Record<string, unknown>[];
+        const kind = pipeline.some((stage) => '$lookup' in stage) ? 'likeTotal' : pipeline.some((stage) => '$group' in stage) ? 'relation' : 'other';
+        aggregates[kind] += 1;
+        return (realAggregate as (...a: unknown[]) => unknown).apply(this, args) as never;
+      } as never);
+      try {
+        const res = await request(app).get(url).query(query).set(authHeaders(reader.accessToken));
+        expect(res.status).toBe(status);
+        const byModelOp: Record<string, number> = {};
+        for (const r of capture.records) byModelOp[`${r.model}.${r.op}`] = (byModelOp[`${r.model}.${r.op}`] ?? 0) + 1;
+        const aggregateTotal = aggregates.likeTotal + aggregates.relation + aggregates.other;
+        return { body: res.body, resolutions, revalidations, aggregates, aggregateTotal, queries: capture.records.length, byModelOp };
+      } finally {
+        jest.restoreAllMocks();
+        capture.restore();
+      }
+    }
+
+    type Observed = Awaited<ReturnType<typeof measure>>;
+    type Scenario = { name: string; url: string; query: Record<string, unknown>; status: number; check: (observed: Observed) => void };
+    const idOf = (user: Seeded) => String(user.user._id);
+    const scenarios = (): Scenario[] => [
+      {
+        name: 'profile with recent pages and bookmarks',
+        url: `/api/user/${target.user.username}`,
+        query: {},
+        status: 200,
+        check: ({ body }) => {
+          expect(body.recentPages).toHaveLength(ROWS);
+          expect(body.recentBookmarks).toHaveLength(2);
+          expect(body.createdPagesCount).toBe(ROWS);
+          expect(body.likesCount).toBe(1);
+          expect(body.recentPages.find((row: { _id: string }) => row._id === body.recentBookmarks[0].page._id).isLiked).toBeDefined();
+        },
+      },
+      {
+        name: 'profile with nothing recent',
+        url: `/api/user/${empty.user.username}`,
+        query: {},
+        status: 200,
+        check: ({ body }) => {
+          expect(body.recentPages).toEqual([]);
+          expect(body.recentBookmarks).toEqual([]);
+        },
+      },
+      { name: 'unknown profile', url: '/api/user/no-such-screen-cost-user', query: {}, status: 404, check: () => undefined },
+      {
+        name: 'creator list of 1 row',
+        url: '/api/pages/list',
+        query: { user: idOf(target), limit: 1 },
+        status: 200,
+        check: ({ body }) => {
+          expect(body.pages).toHaveLength(1);
+          expect(body.total).toBe(ROWS);
+        },
+      },
+      {
+        name: 'creator list of 10 rows',
+        url: '/api/pages/list',
+        query: { user: idOf(target), limit: ROWS },
+        status: 200,
+        check: ({ body }) => {
+          expect(body.pages).toHaveLength(ROWS);
+          expect(body.total).toBe(ROWS);
+        },
+      },
+      {
+        name: 'creator list with include_deleted',
+        url: '/api/pages/list',
+        query: { user: idOf(target), limit: ROWS, include_deleted: true },
+        status: 200,
+        check: ({ body }) => {
+          expect(body.pages.length).toBeGreaterThanOrEqual(1);
+          expect(body.total).toBe(ROWS);
+          expect(body.pages.map((row: { _id: string }) => row._id)).not.toContain(trashedId);
+        },
+      },
+      {
+        name: 'creator list of an empty set',
+        url: '/api/pages/list',
+        query: { user: idOf(empty), limit: ROWS },
+        status: 200,
+        check: ({ body }) => expect(body.pages).toEqual([]),
+      },
+      {
+        name: 'creator list of an unknown user',
+        url: '/api/pages/list',
+        query: { user: String(new Types.ObjectId()), limit: ROWS },
+        status: 200,
+        check: ({ body }) => expect(body.total).toBe(0),
+      },
+    ];
+
+    // Recorded before the profile and creator branches moved behind their services: the most one GET may cost.
+    // Mode keys: model (cold), legacy, frozen, compare. `queries` counts logical reads, `aggregate` the aggregates run.
+    type Budget = { queries: number; aggregate: number; likeTotal: number; relation: number; query: number; page: number; revalidations: number };
+    const BASELINE: Record<string, Record<string, Budget>> = {
+      model: {
+        'profile with recent pages and bookmarks': { queries: 43, aggregate: 3, likeTotal: 1, relation: 2, query: 1, page: 1, revalidations: 0 },
+        'profile with nothing recent': { queries: 20, aggregate: 1, likeTotal: 1, relation: 0, query: 1, page: 0, revalidations: 0 },
+        'unknown profile': { queries: 2, aggregate: 0, likeTotal: 0, relation: 0, query: 0, page: 0, revalidations: 0 },
+        'creator list of 1 row': { queries: 26, aggregate: 2, likeTotal: 0, relation: 2, query: 1, page: 0, revalidations: 1 },
+        'creator list of 10 rows': { queries: 26, aggregate: 2, likeTotal: 0, relation: 2, query: 1, page: 0, revalidations: 1 },
+        'creator list with include_deleted': { queries: 26, aggregate: 2, likeTotal: 0, relation: 2, query: 1, page: 0, revalidations: 1 },
+        'creator list of an empty set': { queries: 16, aggregate: 0, likeTotal: 0, relation: 0, query: 1, page: 0, revalidations: 0 },
+        'creator list of an unknown user': { queries: 14, aggregate: 0, likeTotal: 0, relation: 0, query: 1, page: 0, revalidations: 0 },
+      },
+      legacy: {
+        'profile with recent pages and bookmarks': { queries: 18, aggregate: 3, likeTotal: 1, relation: 2, query: 0, page: 0, revalidations: 0 },
+        'profile with nothing recent': { queries: 8, aggregate: 1, likeTotal: 1, relation: 0, query: 0, page: 0, revalidations: 0 },
+        'unknown profile': { queries: 2, aggregate: 0, likeTotal: 0, relation: 0, query: 0, page: 0, revalidations: 0 },
+        'creator list of 1 row': { queries: 9, aggregate: 2, likeTotal: 0, relation: 2, query: 0, page: 0, revalidations: 0 },
+        'creator list of 10 rows': { queries: 9, aggregate: 2, likeTotal: 0, relation: 2, query: 0, page: 0, revalidations: 0 },
+        'creator list with include_deleted': { queries: 9, aggregate: 2, likeTotal: 0, relation: 2, query: 0, page: 0, revalidations: 0 },
+        'creator list of an empty set': { queries: 4, aggregate: 0, likeTotal: 0, relation: 0, query: 0, page: 0, revalidations: 0 },
+        'creator list of an unknown user': { queries: 2, aggregate: 0, likeTotal: 0, relation: 0, query: 0, page: 0, revalidations: 0 },
+      },
+      frozen: {
+        'profile with recent pages and bookmarks': { queries: 18, aggregate: 3, likeTotal: 1, relation: 2, query: 0, page: 0, revalidations: 0 },
+        'profile with nothing recent': { queries: 8, aggregate: 1, likeTotal: 1, relation: 0, query: 0, page: 0, revalidations: 0 },
+        'unknown profile': { queries: 2, aggregate: 0, likeTotal: 0, relation: 0, query: 0, page: 0, revalidations: 0 },
+        'creator list of 1 row': { queries: 9, aggregate: 2, likeTotal: 0, relation: 2, query: 0, page: 0, revalidations: 0 },
+        'creator list of 10 rows': { queries: 9, aggregate: 2, likeTotal: 0, relation: 2, query: 0, page: 0, revalidations: 0 },
+        'creator list with include_deleted': { queries: 9, aggregate: 2, likeTotal: 0, relation: 2, query: 0, page: 0, revalidations: 0 },
+        'creator list of an empty set': { queries: 4, aggregate: 0, likeTotal: 0, relation: 0, query: 0, page: 0, revalidations: 0 },
+        'creator list of an unknown user': { queries: 2, aggregate: 0, likeTotal: 0, relation: 0, query: 0, page: 0, revalidations: 0 },
+      },
+      compare: {
+        'profile with recent pages and bookmarks': { queries: 47, aggregate: 3, likeTotal: 1, relation: 2, query: 1, page: 1, revalidations: 0 },
+        'profile with nothing recent': { queries: 24, aggregate: 1, likeTotal: 1, relation: 0, query: 1, page: 0, revalidations: 0 },
+        'unknown profile': { queries: 2, aggregate: 0, likeTotal: 0, relation: 0, query: 0, page: 0, revalidations: 0 },
+        'creator list of 1 row': { queries: 25, aggregate: 2, likeTotal: 0, relation: 2, query: 1, page: 0, revalidations: 0 },
+        'creator list of 10 rows': { queries: 25, aggregate: 2, likeTotal: 0, relation: 2, query: 1, page: 0, revalidations: 0 },
+        'creator list with include_deleted': { queries: 25, aggregate: 2, likeTotal: 0, relation: 2, query: 1, page: 0, revalidations: 0 },
+        'creator list of an empty set': { queries: 20, aggregate: 0, likeTotal: 0, relation: 0, query: 1, page: 0, revalidations: 0 },
+        'creator list of an unknown user': { queries: 18, aggregate: 0, likeTotal: 0, relation: 0, query: 1, page: 0, revalidations: 0 },
+      },
+    };
+
+    it.each(['model', 'legacy', 'frozen', 'compare'] as const)('%s authority: profile and creator listings stay within the recorded reads', async (mode) => {
+      const run = async () => {
+        for (const scenario of scenarios()) {
+          clearVerifiedBindingsForTests(crowi);
+          const observed = await measure(scenario.url, scenario.query, scenario.status);
+          scenario.check(observed);
+          if (mode === 'model' && scenario.name === 'creator list with include_deleted') expect(observed.revalidations).toBeGreaterThanOrEqual(1);
+          const budget = BASELINE[mode]?.[scenario.name];
+          const record = {
+            queries: observed.queries,
+            aggregate: observed.aggregateTotal,
+            likeTotal: observed.aggregates.likeTotal,
+            relation: observed.aggregates.relation,
+            query: observed.resolutions.query,
+            page: observed.resolutions.page,
+            revalidations: observed.revalidations,
+          };
+          if (process.env.PRINT_BASELINE)
+            console.log(`BASELINE ${mode} | ${scenario.name} | ${JSON.stringify(record)} | ${JSON.stringify(observed.byModelOp)}`);
+          else {
+            expect(budget).toBeDefined();
+            expect(observed.aggregates.other).toBe(0);
+            for (const key of Object.keys(record) as (keyof Budget)[])
+              expect({ scenario: scenario.name, key, value: record[key] <= budget[key] }).toEqual({ scenario: scenario.name, key, value: true });
+          }
+        }
+      };
+      if (mode === 'model') await asModel(run);
+      else await cutover.withCutoverSnapshot(crowi, { mode }, run);
+    });
+
+    it('model authority with the Page model closed: the same responses', async () => {
+      const before = getPageWriteBoundaryMode(crowi);
+      try {
+        await asModel(async () => {
+          setPageWriteBoundaryMode(crowi, 'closed');
+          for (const scenario of scenarios()) {
+            const observed = await measure(scenario.url, scenario.query, scenario.status);
+            scenario.check(observed);
+          }
+        });
+      } finally {
+        setPageWriteBoundaryMode(crowi, before);
+      }
+    });
+  });
 });

@@ -217,6 +217,17 @@ const PAGE_LIST_PATHS = [
   ['hono', 'handlers', 'page-list.ts'],
   ['hono', 'handlers', 'page-list.unit.test.ts'],
   ['hono', 'handlers', 'page-list.test-d.ts'],
+  ['service', 'user-profile-status.ts'],
+  ['repository', 'bookmark-repository.ts'],
+  ['service', 'legacy-profile-bookmark-reader.ts'],
+  ['service', 'user-page.ts'],
+  ['service', 'creator-page-list.ts'],
+  ['util', 'bookmark-list-response.ts'],
+  ['hono', 'handlers', 'user-page.ts'],
+  ['service', 'user-page.unit.test.ts'],
+  ['service', 'creator-page-list.unit.test.ts'],
+  ['hono', 'handlers', 'user-page.unit.test.ts'],
+  ['hono', 'handlers', 'user-page-screen.test-d.ts'],
 ].map((segments) => path.join(API_ROOT, 'src', ...segments));
 const PAGE_VIEW_PATHS = [
   ['service', 'page-view.ts'],
@@ -1021,13 +1032,15 @@ describe('read layer dependency guard — page list scope and user page lists (p
     [RELATIONS, 'src/repository/page-repository', 'type'],
     [RELATIONS, 'src/repository/like-repository', 'type'],
     [RELATIONS, 'src/repository/seen-repository', 'type'],
-    [SERVICE, '@crowi/api-contract', 'value'],
+    [SERVICE, 'src/service/user-profile-status', 'value'],
     [SERVICE, 'src/service/page-list-relations', 'value'],
+    [SERVICE, 'src/service/page-list-read-authorizer', 'value'],
+    [SERVICE, 'src/util/pagination', 'value'],
     [SERVICE, 'src/repository/page-repository', 'type'],
     [SERVICE, 'src/repository/user-repository', 'type'],
     [SERVICE, 'src/repository/like-repository', 'type'],
     [SERVICE, 'src/repository/seen-repository', 'type'],
-    [SERVICE, 'src/service/page-list-read-authorizer', 'type'],
+    [SERVICE, 'src/service/page-list-read-scope', 'type'],
     [RESPONSE, 'src/util/response-fields', 'value'],
     [RESPONSE, 'src/util/revision-response', 'value'],
     [RESPONSE, '@crowi/api-contract', 'type'],
@@ -1118,6 +1131,7 @@ describe('page read chokepoint guard (packages/api/eslint.config.mjs)', () => {
     'findUnfurlablePages',
     'findUnfurlablePagesByIds',
     'findUnfurlablePagesByPaths',
+    'findListByCreator',
   ];
 
   it.each(RAW_STATICS)('flags Page.%s in a production handler', async (method) => {
@@ -1237,13 +1251,14 @@ describe('read layer dependency guard — path lists (packages/api/eslint.config
     [SERVICE, '@crowi/api-contract', 'type'],
     [SERVICE, 'src/repository/page-repository', 'type'],
     [SERVICE, 'src/service/page-list-read-scope', 'type'],
-    [SERVICE, 'src/service/page-list-read-authorizer', 'type'],
+    [SERVICE, 'src/service/page-list-read-authorizer', 'value'],
     [SERVICE, 'src/service/page-caller-access', 'type'],
     [SERVICE, 'src/service/revision-render-artifacts', 'type'],
     [HANDLER, '@crowi/api-contract', 'value'],
     [HANDLER, 'src/util/page-list-response', 'value'],
     [HANDLER, 'src/util/page-view-response', 'value'],
     [HANDLER, 'src/service/page-list', 'type'],
+    [HANDLER, 'src/service/creator-page-list', 'type'],
     [HANDLER, 'src/util/rendered-ast-value', 'type'],
     [SERVICE_UNIT, './page-list', 'value'],
     [SERVICE_UNIT, 'src/test/page-list-repository-contract', 'value'],
@@ -1324,5 +1339,137 @@ describe('read layer dependency guard — path lists (packages/api/eslint.config
       expect(suppressed[1].next).toContain('Page.findOne(');
       expect(readFileSync(path.join(HANDLERS_DIR, 'page.ts'), 'utf8')).not.toContain('decided by authorizePageRead right below');
     });
+  });
+});
+
+describe('read layer dependency guard — user page screen and creator list (packages/api/eslint.config.mjs)', () => {
+  const guard = async (code: string, filePath: string) =>
+    (await lintAt(code, filePath)).filter((m) => m.ruleId === 'no-restricted-imports' || m.ruleId === 'no-restricted-syntax');
+  const at = (...segments: string[]) => path.join(API_ROOT, 'src', ...segments);
+
+  const STATUS = at('service', 'user-profile-status.ts');
+  const BOOKMARK_PORT = at('repository', 'bookmark-repository.ts');
+  const READER_PORT = at('service', 'legacy-profile-bookmark-reader.ts');
+  const PROFILE = at('service', 'user-page.ts');
+  const CREATOR = at('service', 'creator-page-list.ts');
+  const BOOKMARK_RESPONSE = at('util', 'bookmark-list-response.ts');
+  const PROFILE_HANDLER = at('hono', 'handlers', 'user-page.ts');
+  const PROFILE_UNIT = at('service', 'user-page.unit.test.ts');
+  const CREATOR_UNIT = at('service', 'creator-page-list.unit.test.ts');
+  const PROFILE_HANDLER_UNIT = at('hono', 'handlers', 'user-page.unit.test.ts');
+  const TYPE_TEST = at('hono', 'handlers', 'user-page-screen.test-d.ts');
+  const ALL = [
+    STATUS,
+    BOOKMARK_PORT,
+    READER_PORT,
+    PROFILE,
+    CREATOR,
+    BOOKMARK_RESPONSE,
+    PROFILE_HANDLER,
+    PROFILE_UNIT,
+    CREATOR_UNIT,
+    PROFILE_HANDLER_UNIT,
+    TYPE_TEST,
+  ];
+
+  const ALLOWED: ReadonlyArray<[string, string, 'value' | 'type']> = [
+    [STATUS, '@crowi/api-contract', 'value'],
+    [BOOKMARK_PORT, 'src/util/response-fields', 'type'],
+    [READER_PORT, 'src/repository/bookmark-repository', 'type'],
+    [READER_PORT, 'src/repository/page-repository', 'type'],
+    [PROFILE, 'src/service/user-profile-status', 'value'],
+    [PROFILE, 'src/service/page-list-relations', 'value'],
+    [PROFILE, 'src/service/page-list-read-authorizer', 'value'],
+    [PROFILE, 'src/repository/user-repository', 'type'],
+    [PROFILE, 'src/repository/page-repository', 'type'],
+    [PROFILE, 'src/repository/bookmark-repository', 'type'],
+    [PROFILE, 'src/repository/like-repository', 'type'],
+    [PROFILE, 'src/repository/comment-repository', 'type'],
+    [PROFILE, 'src/service/legacy-profile-bookmark-reader', 'type'],
+    [CREATOR, 'src/service/page-list-relations', 'value'],
+    [CREATOR, 'src/service/page-list-read-authorizer', 'value'],
+    [CREATOR, 'src/util/pagination', 'value'],
+    [CREATOR, 'src/repository/user-repository', 'type'],
+    [CREATOR, 'src/repository/page-repository', 'type'],
+    [CREATOR, 'src/service/page-list-read-scope', 'type'],
+    [CREATOR, 'src/service/page-caller-access', 'type'],
+    [CREATOR, 'src/service/page-list', 'type'],
+    [BOOKMARK_RESPONSE, 'src/util/response-fields', 'value'],
+    [BOOKMARK_RESPONSE, '@crowi/api-contract', 'type'],
+    [BOOKMARK_RESPONSE, 'src/repository/bookmark-repository', 'type'],
+    [PROFILE_HANDLER, './user-page-list', 'value'],
+    [PROFILE_HANDLER, 'src/util/user-public-response', 'value'],
+    [PROFILE_HANDLER, 'src/util/page-list-response', 'value'],
+    [PROFILE_HANDLER, 'src/util/bookmark-list-response', 'value'],
+    [PROFILE_HANDLER, '@crowi/api-contract', 'type'],
+    [PROFILE_HANDLER, 'src/service/user-page', 'type'],
+    [PROFILE_UNIT, './user-page', 'value'],
+    [PROFILE_UNIT, 'src/service/user-profile-status', 'value'],
+    [PROFILE_UNIT, 'src/test/page-list-repository-contract', 'value'],
+    [PROFILE_UNIT, 'src/service/legacy-profile-bookmark-reader', 'type'],
+    [PROFILE_UNIT, 'src/repository/bookmark-repository', 'type'],
+    [CREATOR_UNIT, './creator-page-list', 'value'],
+    [CREATOR_UNIT, 'src/test/page-list-repository-contract', 'value'],
+    [CREATOR_UNIT, 'src/service/page-caller-access', 'type'],
+    [PROFILE_HANDLER_UNIT, './user-page', 'value'],
+    [PROFILE_HANDLER_UNIT, './user-page-list', 'value'],
+    [PROFILE_HANDLER_UNIT, 'src/util/bookmark-list-response', 'value'],
+    [PROFILE_HANDLER_UNIT, 'src/service/user-page', 'type'],
+    [TYPE_TEST, './user-page', 'type'],
+    [TYPE_TEST, './page-list', 'type'],
+    [TYPE_TEST, 'src/service/user-page', 'type'],
+    [TYPE_TEST, 'src/service/creator-page-list', 'type'],
+    [TYPE_TEST, 'src/service/legacy-profile-bookmark-reader', 'type'],
+    [TYPE_TEST, 'src/repository/bookmark-repository', 'type'],
+    [TYPE_TEST, 'mongoose', 'type'],
+  ];
+
+  it.each(ALLOWED)('lets %s import %s (%s)', async (file, source, kind) => {
+    const code = kind === 'type' ? `import type { X } from '${source}';\nexport type T = X;\n` : `import { x } from '${source}';\nexport const v = x;\n`;
+    expect(await guard(code, file)).toHaveLength(0);
+  });
+
+  it.each(
+    ALLOWED.filter(([file, , kind]) => kind === 'type' && ![PROFILE_UNIT, CREATOR_UNIT].includes(file)),
+  )('refuses %s importing %s at runtime', async (file, source) => {
+    expect((await guard(`import { x } from '${source}';\nexport const v = x;\n`, file)).length).toBeGreaterThan(0);
+  });
+
+  it('keeps the type test to type-only imports of both HTTP handlers, with no runtime re-export', async () => {
+    for (const source of ['./user-page', './page-list']) {
+      expect((await guard(`export { x } from '${source}';\n`, TYPE_TEST)).length).toBeGreaterThan(0);
+      expect((await guard(`export type { X } from '${source}';\n`, TYPE_TEST)).length).toBe(0);
+    }
+    expect((await guard("import type { X } from './user-page-list';\nexport type T = X;\n", TYPE_TEST)).length).toBeGreaterThan(0);
+  });
+
+  it.each(ALL.filter((file) => file !== TYPE_TEST))('refuses mongoose, models, Crowi, adapters, Hono contexts and import escapes in %s', async (file) => {
+    for (const code of [
+      "import { Types } from 'mongoose';\nexport const t = Types;\n",
+      "import type { PageModel } from 'src/models/page';\nexport type T = PageModel;\n",
+      "import type Crowi from 'src/crowi';\nexport type T = Crowi;\n",
+      "import { createMongooseLegacyProfileBookmarkReader } from 'src/repository/mongoose/legacy-profile-bookmark-reader';\nexport const r = createMongooseLegacyProfileBookmarkReader;\n",
+      "import type { Context } from 'hono';\nexport type T = Context;\n",
+      "const m = require('mongoose');\nexport const v = m;\n",
+      "export const load = () => import('mongoose');\n",
+      "export type T = typeof import('mongoose');\n",
+    ]) {
+      expect((await guard(code, file)).length).toBeGreaterThan(0);
+    }
+  });
+
+  it('refuses a raw Page.findListByCreator in a production handler and in the pure files', async () => {
+    for (const file of [PROFILE, CREATOR, PROFILE_HANDLER, at('hono', 'handlers', 'user.ts'), at('hono', 'handlers', 'page.ts')]) {
+      expect(
+        pageReadGuardMessages(await lintAt("const Page = crowi.model('Page');\nvoid Page.findListByCreator(user, o, viewer);\n", file)).length,
+      ).toBeGreaterThan(0);
+    }
+  });
+
+  it('keeps the unit tests database-free', async () => {
+    for (const file of [PROFILE_UNIT, CREATOR_UNIT, PROFILE_HANDLER_UNIT]) {
+      expect((await guard("import { crowi } from 'src/test/setup';\nexport const c = crowi;\n", file)).length).toBeGreaterThan(0);
+      expect((await guard('mongoose.connect(uri);\n', file)).length).toBeGreaterThan(0);
+    }
   });
 });

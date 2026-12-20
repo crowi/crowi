@@ -75,7 +75,6 @@ import { guarded } from 'src/models/authorization-model-support';
 import { readAuthorizationOperationByIdentity } from 'src/models/authorization-operation';
 import {
   type CreatePageOptions,
-  creatorPageListMatch,
   isTransitionalPageStatus,
   PageContentTypeConflictError,
   type PageDocument,
@@ -131,11 +130,10 @@ import {
 import { toPageHistoryEventSource } from 'src/service/page-history/page-event-command';
 import { classifyPageReadError } from 'src/service/page-read-authorizer';
 import type { GetSeenUsers, GetWatchStatus, ListSeenUsers } from 'src/service/page-relations-read';
+import type { ListPagesByCreator } from 'src/service/creator-page-list';
 import { type ListPagesByPath, selectPageListMode } from 'src/service/page-list';
 import type { GetPageView, RecordRecentlyViewedPage } from 'src/service/page-view';
-import { pagerByFullPage } from 'src/util/pagination';
-import { PAGE_LIST_PAGE_SELECT } from 'src/util/page-list-projection';
-import { type EnrichedPage, pageToListRowResponse, pageToResponse, populatePageRelationData } from 'src/util/page-response';
+import { type EnrichedPage, pageToResponse, populatePageRelationData } from 'src/util/page-response';
 import { indexPageInSearchById } from 'src/util/page-search-index';
 import { createRateLimiter } from 'src/util/rate-limit';
 import { resolveRedisKeyspaceIfEnabled } from 'src/util/redis-keyspace';
@@ -151,15 +149,13 @@ import { callerCredentialOf } from './_helpers/caller-credential';
 import { INTERNAL_ERROR_BODY, INVALID_PAGE_ID_BODY, PAGE_NOT_FOUND_BODY, PAGE_NOT_GRANTED_BODY, PAGE_WRITE_NOT_GRANTED_BODY } from './_helpers/errors';
 import { creationCancelledBody, creationConflictBody, creationPendingBody, creationReceiptBody } from './page-creation-responses';
 import { answerOutcome, answerRefusal, hierarchyConflictBody, sendHierarchyAnswer } from './page-hierarchy-responses';
-import { handlePageList, validateListPagesQuery } from './page-list';
+import { handleCreatorPageList, handlePageList, validateListPagesQuery } from './page-list';
 import { handleSeenUsers, handleWatchStatus, toSeenUsersBody } from './page-relations-read';
 import { finishPageViewResponse, handlePageView } from './page-view';
 
 const debug = Debug('crowi:hono:handlers:page');
 
 const VALID_GRANTS: number[] = Object.values(PageGrantEnum);
-
-const EMPTY_ACCESS: ReadonlyMap<string, PageCallerAccess | null> = new Map();
 
 const PAGE_LINK_SHARE_UNAVAILABLE_BODY = {
   error: { code: 'PAGE_LINK_SHARE_UNAVAILABLE' as const, message: 'This shared link is no longer available' as const },
@@ -459,10 +455,10 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(
     getPageView: GetPageView;
     recordRecentlyViewedPage: RecordRecentlyViewedPage;
     listPagesByPath: ListPagesByPath;
+    listPagesByCreator: ListPagesByCreator;
   }>,
 ) => {
   const Page = crowi.model('Page');
-  const User = crowi.model('User');
   const Watcher = crowi.model('Watcher');
   const Like = crowi.model('Like');
   const Seen = crowi.model('Seen');
@@ -749,45 +745,19 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(
             return c.json(body, 200);
           }
 
-          // List pages by creator (the profile surface has no sort control, so the listing keeps its createdAt-desc
-          // order; `find` and `count` share `creatorPageListMatch` and run in parallel).
-          const listViewer = await readViewer(crowi, user._id, 'read', { lifecycle: selection.lifecycle });
-          const targetUser = await User.findById(selection.userId);
-          if (!targetUser) {
-            return c.json(
-              {
-                pages: [],
-                pager: { prev: null, next: null, offset: 0 },
-                portalPage: null,
-                total: 0,
-                portalPathOccupied: false,
-              },
-              200,
-            );
-          }
-          const [rawPages, total] = await Promise.all([
-            Page.findListByCreator(targetUser, { limit, offset, select: PAGE_LIST_PAGE_SELECT }, listViewer),
-            Page.countDocuments(creatorPageListMatch(targetUser._id, listViewer)),
-          ]);
-          const pages = (await Page.populate(rawPages, [{ path: 'creator' }, { path: 'lastUpdateUser' }])) as unknown as PageDocument[];
-          const enrichedPages = await populatePageRelationData(crowi, pages, user);
-          const access =
-            pages.length > 0
-              ? await projectViewerCallerAccess(crowi, listViewer, pages, callerCredentialOf(c), createCallerAccessNullReporter())
-              : EMPTY_ACCESS;
-          const pageResponses = enrichedPages.map((page, i) => pageToListRowResponse(page, access.get(pages[i]._id.toHexString()) ?? null));
-          varyOnAstVersion(c);
-          return c.json(
+          // The profile surface has no sort control, so a creator listing keeps its createdAt-desc order.
+          const result = await handleCreatorPageList(
             {
-              pages: pageResponses,
-              pager: pagerByFullPage({ offset, limit, length: pages.length }),
-              portalPage: null,
-              contentPage: null,
-              total,
-              portalPathOccupied: false,
+              actorId: user._id.toHexString(),
+              userId: selection.userId,
+              lifecycle: selection.lifecycle,
+              window: { limit, offset },
+              credential: callerCredentialOf(c),
             },
-            200,
+            reads.listPagesByCreator,
           );
+          if (result.kind === 'ok') varyOnAstVersion(c);
+          return c.json(result.body, 200);
         } catch {
           // Fixed text only: the exception may carry query or page data.
           debug('Error listing pages');

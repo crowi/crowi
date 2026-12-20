@@ -360,13 +360,12 @@ describe('path prefix conditions match the path literally', () => {
 });
 
 describe('the path list route and the shared pager arithmetic (source gates)', () => {
-  it('keeps every non-creator list read behind the list service: the route holds no find, count, portal read or projection', () => {
+  it('keeps every list read behind a list service: the route holds no find, count, portal read or projection', () => {
     const pageRoutes = stripComments(read('hono/handlers/page.ts'));
     const route = sliceBetween(pageRoutes, /\.openapi\(listPagesRoute, async/, /listPageChildrenRoute, async/);
-    // The creator listing is the one branch still read here; everything before it is the service call.
-    const nonCreator = route.slice(0, route.search(/const listViewer = /));
-    expect(nonCreator).toContain('handlePageList(');
-    expect(nonCreator).not.toMatch(
+    expect(route).toContain('handlePageList(');
+    expect(route).toContain('handleCreatorPageList(');
+    expect(route).not.toMatch(
       /Page\.(find|findOne|countDocuments|populate|findPortalPage|findReadableList)|readViewer\(|projectViewerCallerAccess\(|populatePageRelationData\(/,
     );
     expect(pageRoutes).not.toContain('findPortalPage');
@@ -374,9 +373,19 @@ describe('the path list route and the shared pager arithmetic (source gates)', (
     expect(pageRoutes).not.toContain('computeRevisionRenderArtifactsAsync(');
   });
 
+  it('keeps the profile route behind the profile service: no direct find, count, authorization or enrichment', () => {
+    const userRoutes = stripComments(read('hono/handlers/user.ts'));
+    const route = sliceBetween(userRoutes, /\.openapi\(getUserPageRoute, async/, /getUserBookmarksRoute, async/);
+    expect(route).toContain('handleUserPage(');
+    expect(route).not.toMatch(
+      /(Page|User|Bookmark|Like|Comment)\.(find|findOne|countDocuments|populate|countByUserId|findListByCreator|findByUserId|findUserByUsername)|readViewer\(|populatePageRelationData\(/,
+    );
+  });
+
   it('computes every pager through the helpers: no inline offset arithmetic is left in any list', () => {
     const sites: Array<[string, string, RegExp | null]> = [
-      ['hono/handlers/page.ts', 'listPagesRoute', /pagerByFullPage\(/],
+      ['service/creator-page-list.ts', 'createCreatorPageListService', /pagerByFullPage\(/],
+      ['service/creator-page-list.ts', 'createCreatorPageListService', /pagerFromHasNext\(/],
       ['hono/handlers/user.ts', 'registerUserRoutes', /pagerByTotal\(/],
       ['service/user-page-list.ts', 'createUserPageListServices', /pagerByTotal\(/],
       ['hono/handlers/bookmark.ts', 'registerBookmarkRoutes', /pagerByTotal\(/],

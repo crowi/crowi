@@ -1,9 +1,10 @@
 import type { ListPagesRequest, RenderedAstValue } from '@crowi/api-contract';
 
+import type { CreatorPageListResult } from 'src/service/creator-page-list';
 import type { ListPagesByPath, PathListDetail, PathListInput, PathListResult } from 'src/service/page-list';
 import type { PickRenderedAstShape } from 'src/util/rendered-ast-value';
 
-import { handlePageList, toPageListResponse, validateListPagesQuery } from './page-list';
+import { handleCreatorPageList, handlePageList, toCreatorPageListResponse, toPageListResponse, validateListPagesQuery } from './page-list';
 
 const query = (rest: Partial<ListPagesRequest> = {}): ListPagesRequest => ({
   limit: 50,
@@ -218,5 +219,87 @@ describe('handlePageList', () => {
     await expect(
       handlePageList(input, async () => result({ portalPage: detail({ artifacts: { meta: {}, renderedAst: {}, renderedAstArtifactKey: 'k' } }) }), 1, boom),
     ).rejects.toThrow('pick failed');
+  });
+});
+
+describe('handleCreatorPageList', () => {
+  const creatorInput = {
+    actorId: 'a'.repeat(24),
+    userId: 'b'.repeat(24),
+    lifecycle: 'live',
+    window: { limit: 5, offset: 0 },
+    credential: { kind: 'web', scopes: new Set(['pages:read']) },
+  } as const;
+  const author = {
+    id: 'c'.repeat(24),
+    username: 'alice',
+    name: 'Alice',
+    email: 'alice@example.test',
+    image: null,
+    createdAt: new Date('2026-01-01T00:00:00Z'),
+    status: 2,
+  };
+  const row = {
+    id: 'd'.repeat(24),
+    path: '/user/alice/a',
+    creator: author,
+    lastUpdateUser: null,
+    commentCount: 0,
+    createdAt: new Date('2026-01-02T00:00:00Z'),
+  };
+  const relations = { likerCount: 1, seenUsersCount: 2, isLiked: false };
+
+  it('answers an unknown user with exactly the empty page, no contentPage key, and the pager the service gave', () => {
+    const pager = { prev: null, next: null, offset: 0 };
+    expect(toCreatorPageListResponse({ kind: 'user-not-found', pager })).toEqual({
+      kind: 'user-not-found',
+      body: { pages: [], pager, portalPage: null, total: 0, portalPathOccupied: false },
+    });
+    expect(Object.keys(toCreatorPageListResponse({ kind: 'user-not-found', pager }).body).sort()).toEqual([
+      'pager',
+      'pages',
+      'portalPage',
+      'portalPathOccupied',
+      'total',
+    ]);
+  });
+
+  it('answers a user with nothing to list as an ok empty page that carries contentPage: null, which is not the unknown-user body', () => {
+    const empty = toCreatorPageListResponse({ kind: 'ok', rows: [], total: 0, pager: { prev: null, next: null, offset: 0 } });
+    expect(empty.kind).toBe('ok');
+    expect(empty.body).toEqual({
+      pages: [],
+      pager: { prev: null, next: null, offset: 0 },
+      portalPage: null,
+      contentPage: null,
+      total: 0,
+      portalPathOccupied: false,
+    });
+  });
+
+  it('projects every row with its access, a value or null, and its relations, and adds no applied prefix', () => {
+    const access = { authorityMode: 'model', accountLevel: 'read', effectiveLevel: 'read', operations: {} };
+    const result = toCreatorPageListResponse({
+      kind: 'ok',
+      rows: [
+        { row, relations, access: access as never },
+        { row: { ...row, id: 'e'.repeat(24) }, relations, access: null },
+      ],
+      total: 7,
+      pager: { prev: null, next: 2, offset: 0 },
+    });
+    expect(result.body.pages).toHaveLength(2);
+    expect(result.body.pages[0].access).toEqual(access);
+    expect(Object.hasOwn(result.body.pages[1], 'access')).toBe(true);
+    expect(result.body.pages[1].access).toBeNull();
+    expect(result.body).toMatchObject({ total: 7, pager: { prev: null, next: 2, offset: 0 }, portalPage: null, contentPage: null, portalPathOccupied: false });
+    expect(Object.hasOwn(result.body, 'appliedPathPrefix')).toBe(false);
+  });
+
+  it('passes the input to the service unchanged and lets a failure reach the route', async () => {
+    const list = jest.fn(async (): Promise<CreatorPageListResult> => ({ kind: 'ok', rows: [], total: 0, pager: { prev: null, next: null, offset: 0 } }));
+    expect((await handleCreatorPageList(creatorInput, list)).kind).toBe('ok');
+    expect(list).toHaveBeenCalledWith(creatorInput);
+    await expect(handleCreatorPageList(creatorInput, async () => Promise.reject(new Error('service down')))).rejects.toThrow('service down');
   });
 });

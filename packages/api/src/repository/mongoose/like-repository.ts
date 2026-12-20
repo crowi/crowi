@@ -10,5 +10,6 @@ export const createMongooseLikeRepository = (like: LikeModel): LikeRepository =>
   // Unlike `listByPageId` above (the connection's default preference), the list responses read these from the primary so a
   // like or unlike the same client just made is already counted.
   countByPageIds: (pageIds) => like.getCountsByPageIds([...pageIds], { readPreference: 'primary' }),
+  countByUserId: async (userId) => like.countByUserId(new Types.ObjectId(userId)),
   findLikedPageIds: (pageIds, actorId) => like.getLikedPageIdsByUser([...pageIds], new Types.ObjectId(actorId), { readPreference: 'primary' }),
 });

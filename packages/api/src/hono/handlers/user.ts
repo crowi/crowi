@@ -31,38 +31,29 @@ import Debug from 'debug';
 
 import type Crowi from 'src/crowi';
 import type { BookmarkDocument } from 'src/models/bookmark';
-import { creatorPageListMatch, type PageDocument } from 'src/models/page';
-import { readViewer } from 'src/service/page-authorization-read';
+import type { GetUserPage } from 'src/service/user-page';
 import type { UserPageListServices } from 'src/service/user-page-list';
-import { PAGE_LIST_PAGE_SELECT } from 'src/util/page-list-projection';
-import { type EnrichedPage, pageToListRowResponse, populatePageRelationData } from 'src/util/page-response';
+import { isViewableUserStatus } from 'src/service/user-profile-status';
 import { pagerByTotal } from 'src/util/pagination';
-import { toStringId, toUserPublic } from 'src/util/ts-rest-helpers';
 
 import type { CrowiHonoBindings } from '../app';
 import { createJwtAuth } from '../middleware/auth';
 import { applyScope } from '../middleware/require-scope';
 
-import { bookmarksToListRows, bookmarksToResponseList } from './_helpers/bookmark-response';
+import { bookmarksToResponseList } from './_helpers/bookmark-response';
 import { INTERNAL_ERROR_BODY } from './_helpers/errors';
+import { handleUserPage } from './user-page';
 import { handleUserPageList, USER_NOT_FOUND_BODY } from './user-page-list';
 
 const debug = Debug('crowi:hono:handlers:user');
 
-export const registerUserRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi, services: UserPageListServices) => {
+export const registerUserRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(
+  app: E,
+  crowi: Crowi,
+  services: UserPageListServices & Readonly<{ getUserPage: GetUserPage }>,
+) => {
   const User = crowi.model('User');
-  const Page = crowi.model('Page');
   const Bookmark = crowi.model('Bookmark');
-  const Comment = crowi.model('Comment');
-  const Like = crowi.model('Like');
-
-  // A user page stays reachable for ACTIVE and SUSPENDED accounts. A suspended
-  // user is gone, but the pages they authored remain visible (they show up in
-  // the page tree under /user/<username>/...), so 404-ing only their profile is
-  // a broken link rather than real privacy. DELETED accounts are tombstoned
-  // (renamed `deleted-<id>`, so the original username 404s anyway) and
-  // INVITED / REGISTERED placeholders never had a real profile — all stay hidden.
-  const isViewableUserStatus = (status: number): boolean => status === User.STATUS_ACTIVE || status === User.STATUS_SUSPENDED;
 
   // Every `/user/*` endpoint requires auth. Apply the middleware
   // broadly so each route below sees `c.get('user')` populated. The
@@ -96,62 +87,8 @@ export const registerUserRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
       debug('getUserPage called with:', { username, currentUserId: currentUser._id });
 
       try {
-        const targetUser = await User.findUserByUsername(username);
-        if (!targetUser || !isViewableUserStatus(targetUser.status)) {
-          return c.json(USER_NOT_FOUND_BODY, 404);
-        }
-
-        // Four independent counts, all resolved via DB-side countDocuments
-        // on an indexed field — run them in parallel (feature-profile-
-        // stats-and-page-total, matching the established
-        // findSubpagesByUserNamespace / ListUsersResponseSchema.total
-        // convention). `likesCount` / `commentsCount` are the target
-        // user's OWN actions (pages they liked, comments they wrote) —
-        // NOT activity their own pages received — so neither is filtered
-        // by the current viewer's grants (see spec §プロフィール統計の主語).
-        // D-6 — `likesCount` counts `likes` relation rows whose Page still
-        // exists (existence-filtered aggregate), not a raw row count: a
-        // best-effort post-delete Like cleanup failure must not inflate
-        // this number with an orphaned row.
-        const viewer = await readViewer(crowi, currentUser._id, 'read', { lifecycle: 'live' });
-        const [createdPagesCount, bookmarksCount, likesCount, commentsCount] = await Promise.all([
-          Page.countDocuments(creatorPageListMatch(targetUser._id, viewer)),
-          Bookmark.countDocuments({ user: targetUser._id }),
-          Like.countByUserId(targetUser._id),
-          Comment.countDocuments({ creator: targetUser._id }),
-        ]);
-
-        const recentPagesRaw = await Page.findListByCreator(targetUser, { limit: 10, offset: 0, select: PAGE_LIST_PAGE_SELECT }, viewer);
-        const recentPages = (await Page.populate(recentPagesRaw, [{ path: 'creator' }, { path: 'lastUpdateUser' }])) as unknown as PageDocument[];
-
-        const bookmarkResult = await Bookmark.findByUserId(targetUser._id, { limit: 10, offset: 0 }, currentUser);
-        const recentBookmarks = (bookmarkResult.data as BookmarkDocument[]).filter((bookmark) => bookmark.page);
-
-        // D-2/F-2 — `recentPages` and `recentBookmarks[].page` can each
-        // hold a DIFFERENT object for the SAME underlying page (populated
-        // independently by `findListByCreator` vs `Bookmark.findByUserId`).
-        // Both arrays are concatenated into ONE enrichment call — the
-        // viewer here is `currentUser` (the profile VIEWER), never
-        // `targetUser` (the profile OWNER) — and every element (including
-        // both objects for a shared page) is enriched, then matched back
-        // by page id via a Map (never by array position/zip — see D-2).
-        const recentBookmarkPages = recentBookmarks.map((bookmark) => bookmark.page as PageDocument);
-        const enrichedTargets = await populatePageRelationData(crowi, [...recentPages, ...recentBookmarkPages], currentUser);
-        const enrichedRecentPages = enrichedTargets.slice(0, recentPages.length);
-        const enrichedByPageId = new Map<string, EnrichedPage>(enrichedTargets.map((page) => [toStringId(page._id), page]));
-
-        return c.json(
-          {
-            user: toUserPublic(targetUser),
-            createdPagesCount,
-            bookmarksCount,
-            likesCount,
-            commentsCount,
-            recentPages: enrichedRecentPages.map((page) => pageToListRowResponse(page)),
-            recentBookmarks: bookmarksToListRows(recentBookmarks, enrichedByPageId),
-          },
-          200,
-        );
+        const result = await handleUserPage({ username, actorId: currentUser._id.toHexString() }, services.getUserPage);
+        return result.status === 200 ? c.json(result.body, 200) : c.json(result.body, 404);
       } catch (err) {
         const error = err as Error;
         debug('Error fetching user page:', error.message, error.stack);

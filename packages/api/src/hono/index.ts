@@ -22,7 +22,9 @@ import { createDispatchAuthMiddleware } from '../mcp/dispatch';
 import { createPluginContext } from '../plugin/plugin-context';
 import { makePluginRouterScope } from '../plugin/registries';
 import { createMongooseActivityRepository } from '../repository/mongoose/activity-repository';
+import { createMongooseBookmarkRepository } from '../repository/mongoose/bookmark-repository';
 import { createMongooseCommentRepository, toCommentRow } from '../repository/mongoose/comment-repository';
+import { createMongooseLegacyProfileBookmarkReader } from '../repository/mongoose/legacy-profile-bookmark-reader';
 import { createMongooseLikeRepository } from '../repository/mongoose/like-repository';
 import { createMongooseMemberListRepository } from '../repository/mongoose/member-list-repository';
 import { createMongoosePageRepository } from '../repository/mongoose/page-repository';
@@ -30,6 +32,7 @@ import { createMongooseRevisionRepository } from '../repository/mongoose/revisio
 import { createMongooseSeenRepository } from '../repository/mongoose/seen-repository';
 import { createMongooseUserRepository } from '../repository/mongoose/user-repository';
 import { createMongooseWatcherRepository } from '../repository/mongoose/watcher-repository';
+import { createCreatorPageListService } from '../service/creator-page-list';
 import { createFederatedHandoffStore } from '../service/federated-handoff';
 import { createMemberListService } from '../service/member-list';
 import { requireRevisionReaderSnapshot } from '../service/page-access/revision-reachability';
@@ -39,6 +42,7 @@ import { createPathListService } from '../service/page-list';
 import { createPageViewService, type RecordRecentlyViewedPage } from '../service/page-view';
 import { createRevisionDetailService, createRevisionsByIdsService } from '../service/revision-detail';
 import { createRevisionListService } from '../service/revision-list';
+import { createUserPageService } from '../service/user-page';
 import { createUserPageListServices } from '../service/user-page-list';
 import type { ComputeRevisionRenderArtifacts } from '../service/revision-render-artifacts';
 import { createAuthRegistrationTerminal } from '../services/auth-registration';
@@ -287,6 +291,8 @@ export const buildHonoApp = (crowi: Crowi) => {
   const seenRepository = createMongooseSeenRepository(crowi.model('Seen'));
   const pageRepository = createMongoosePageRepository(crowi.model('Page'));
   const pageListReadAuthorizer = createPageListReadAuthorizer(crowi);
+  const commentRepository = createMongooseCommentRepository(crowi.model('Comment'));
+  const bookmarkModel = crowi.model('Bookmark');
   const userPageListServices = createUserPageListServices({
     users: userRepository,
     authorizer: pageListReadAuthorizer,
@@ -294,7 +300,17 @@ export const buildHonoApp = (crowi: Crowi) => {
     likes: likeRepository,
     seen: seenRepository,
   });
-  const withUser = registerUserRoutes(withOAuth, crowi, userPageListServices);
+  const getUserPage = createUserPageService({
+    users: userRepository,
+    authorizer: pageListReadAuthorizer,
+    pages: pageRepository,
+    bookmarks: createMongooseBookmarkRepository(bookmarkModel),
+    likes: likeRepository,
+    comments: commentRepository,
+    seen: seenRepository,
+    recentBookmarks: createMongooseLegacyProfileBookmarkReader(bookmarkModel),
+  });
+  const withUser = registerUserRoutes(withOAuth, crowi, { ...userPageListServices, getUserPage });
   const listMembers = createMemberListService({ members: createMongooseMemberListRepository(crowi.model('User')) });
   const withMemberList = registerMemberListRoutes(withUser, crowi, listMembers);
   const withBookmark = registerBookmarkRoutes(withMemberList, crowi);
@@ -315,7 +331,7 @@ export const buildHonoApp = (crowi: Crowi) => {
       activities: createMongooseActivityRepository(crowi.model('Activity')),
       users: userRepository,
     }),
-    listPageComments: createPageCommentsService({ authorizer: pageReadAuthorizer, comments: createMongooseCommentRepository(crowi.model('Comment')) }),
+    listPageComments: createPageCommentsService({ authorizer: pageReadAuthorizer, comments: commentRepository }),
   };
   const withComment = registerCommentRoutes(withWikiGuidelines, crowi, { listPageComments: pageRelationReads.listPageComments, toCommentRow });
   // Revision MUST register before page / page-preview / pageCollab /
@@ -349,15 +365,30 @@ export const buildHonoApp = (crowi: Crowi) => {
   const recordRecentlyViewedPage: RecordRecentlyViewedPage = async (actorId, pageId) => {
     await crowi.lru.add(actorId, pageId);
   };
+  const pageListAccessAuthorizer = createPageListAccessAuthorizer(crowi, pageRepository.listStorage);
   const listPagesByPath = createPathListService({
     authorizer: pageListReadAuthorizer,
-    access: createPageListAccessAuthorizer(crowi, pageRepository.listStorage),
+    access: pageListAccessAuthorizer,
     pages: pageRepository,
     likes: likeRepository,
     seen: seenRepository,
     computeRenderArtifacts,
   });
-  const withPage = registerPageRoutes(withPageHistory, crowi, { ...pageRelationReads, getPageView, recordRecentlyViewedPage, listPagesByPath });
+  const listPagesByCreator = createCreatorPageListService({
+    users: userRepository,
+    authorizer: pageListReadAuthorizer,
+    pages: pageRepository,
+    access: pageListAccessAuthorizer,
+    likes: likeRepository,
+    seen: seenRepository,
+  });
+  const withPage = registerPageRoutes(withPageHistory, crowi, {
+    ...pageRelationReads,
+    getPageView,
+    recordRecentlyViewedPage,
+    listPagesByPath,
+    listPagesByCreator,
+  });
   // A Page's access policy rides on the same `/pages/*` JWT apply.
   const withPageAccess = registerPageAccessRoutes(withPage, crowi);
   const withPagePreview = registerPagePreviewRoutes(withPageAccess, crowi);

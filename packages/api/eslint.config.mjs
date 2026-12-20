@@ -36,7 +36,7 @@ const wrappedPageModelCall = (prefix) => `[${prefix}.type=${TS_WRAPPER}]${pageMo
 
 const PAGE_READ_GUARD_SELECTORS = [
   // Statics that take no viewer.
-  "CallExpression[callee.type='MemberExpression'][callee.object.name='Page'][callee.property.name=/^(findById|findOne|findPageById|findPageByPath|findPagesByIds|isExistById|isExistByPath|exists|findExistingTwin|findUpdatedList|getStreamOfFindAll|findUnfurlablePages|findUnfurlablePagesByIds|findUnfurlablePagesByPaths|locatePageForRead|authorizeLocatedPageRead|completeLocatedPageRead|findReadableList|locateListPortalForRead)$/]",
+  "CallExpression[callee.type='MemberExpression'][callee.object.name='Page'][callee.property.name=/^(findById|findOne|findPageById|findPageByPath|findPagesByIds|isExistById|isExistByPath|exists|findExistingTwin|findUpdatedList|getStreamOfFindAll|findUnfurlablePages|findUnfurlablePagesByIds|findUnfurlablePagesByPaths|locatePageForRead|authorizeLocatedPageRead|completeLocatedPageRead|findReadableList|locateListPortalForRead|findListByCreator)$/]",
   "CallExpression[callee.type='MemberExpression'][callee.property.name='isGrantedFor']",
   // A call on an unbound model escapes the `Page.<static>` selector above, so every such call is refused.
   `CallExpression[callee.type='MemberExpression']${pageModelCall('callee.object')}`,
@@ -367,6 +367,7 @@ export default defineConfig([
     ['src/test/revision-list-repository-contract'],
     'The page relations repository contract',
     [
+      'src/repository/bookmark-repository',
       'src/repository/seen-repository',
       'src/repository/like-repository',
       'src/repository/watcher-repository',
@@ -390,13 +391,12 @@ export default defineConfig([
   ),
   readLayerDependencyGuard(
     ['src/service/page-list.ts'],
-    ['src/service/page-list-relations', 'src/service/page-view', 'src/util/pagination'],
+    ['src/service/page-list-relations', 'src/service/page-view', 'src/service/page-list-read-authorizer', 'src/util/pagination'],
     'The path list service',
     [
       '@crowi/api-contract',
       'src/repository/page-repository',
       'src/service/page-list-read-scope',
-      'src/service/page-list-read-authorizer',
       'src/service/page-caller-access',
       'src/service/revision-render-artifacts',
     ],
@@ -405,7 +405,7 @@ export default defineConfig([
     ['src/hono/handlers/page-list.ts'],
     ['@crowi/api-contract', 'src/util/page-list-response', 'src/util/page-view-response'],
     'The path list handler',
-    ['src/service/page-list', 'src/util/rendered-ast-value'],
+    ['src/service/page-list', 'src/service/creator-page-list', 'src/util/rendered-ast-value'],
   ),
   readLayerDependencyGuard(
     ['src/service/page-list-relations.ts'],
@@ -415,14 +415,75 @@ export default defineConfig([
   ),
   readLayerDependencyGuard(
     ['src/service/user-page-list.ts'],
-    ['@crowi/api-contract', 'src/service/page-list-relations', 'src/util/pagination'],
+    ['src/service/user-profile-status', 'src/service/page-list-relations', 'src/service/page-list-read-authorizer', 'src/util/pagination'],
     'The user page list service',
     [
       'src/repository/page-repository',
       'src/repository/user-repository',
       'src/repository/like-repository',
       'src/repository/seen-repository',
-      'src/service/page-list-read-authorizer',
+      'src/service/page-list-read-scope',
+    ],
+  ),
+  readLayerDependencyGuard(['src/service/user-profile-status.ts'], ['@crowi/api-contract'], 'The user profile status predicate'),
+  readLayerDependencyGuard(['src/repository/bookmark-repository.ts'], [], 'The bookmark repository type', ['src/util/response-fields']),
+  readLayerDependencyGuard(
+    ['src/service/legacy-profile-bookmark-reader.ts'],
+    [],
+    'The legacy profile bookmark reader port',
+    ['src/repository/bookmark-repository', 'src/repository/page-repository'],
+  ),
+  readLayerDependencyGuard(
+    ['src/service/user-page.ts'],
+    ['src/service/user-profile-status', 'src/service/page-list-relations', 'src/service/page-list-read-authorizer'],
+    'The user page service',
+    [
+      'src/repository/user-repository',
+      'src/repository/page-repository',
+      'src/repository/bookmark-repository',
+      'src/repository/like-repository',
+      'src/repository/comment-repository',
+      'src/service/legacy-profile-bookmark-reader',
+    ],
+  ),
+  readLayerDependencyGuard(
+    ['src/service/creator-page-list.ts'],
+    ['src/service/page-list-relations', 'src/service/page-list-read-authorizer', 'src/util/pagination'],
+    'The creator page list service',
+    [
+      'src/repository/user-repository',
+      'src/repository/page-repository',
+      'src/service/page-list-read-scope',
+      'src/service/page-caller-access',
+      'src/service/page-list',
+    ],
+  ),
+  readLayerDependencyGuard(
+    ['src/util/bookmark-list-response.ts'],
+    ['src/util/response-fields'],
+    'The bookmark list response projection',
+    ['@crowi/api-contract', 'src/repository/bookmark-repository'],
+  ),
+  readLayerDependencyGuard(
+    ['src/hono/handlers/user-page.ts'],
+    ['./user-page-list', 'src/util/user-public-response', 'src/util/page-list-response', 'src/util/bookmark-list-response'],
+    'The user page handler',
+    ['@crowi/api-contract', 'src/service/user-page'],
+  ),
+  readLayerDependencyGuard(
+    ['src/hono/handlers/user-page-screen.test-d.ts'],
+    [],
+    'The user page screen type test',
+    [
+      './user-page',
+      './page-list',
+      '@crowi/api-contract',
+      'src/service/user-page',
+      'src/service/creator-page-list',
+      'src/service/legacy-profile-bookmark-reader',
+      'src/repository/page-repository',
+      'src/repository/bookmark-repository',
+      'mongoose',
     ],
   ),
   readLayerDependencyGuard(
@@ -611,6 +672,40 @@ export default defineConfig([
     ],
   ),
   readLayerUnitTestDependencyGuard(
+    ['src/service/user-page.unit.test.ts'],
+    ['./user-page', 'src/service/user-profile-status', 'src/test/page-list-repository-contract'],
+    'The user page service unit test',
+    [
+      'src/service/page-list-read-scope',
+      'src/service/page-list-read-authorizer',
+      'src/service/legacy-profile-bookmark-reader',
+      'src/repository/page-repository',
+      'src/repository/user-repository',
+      'src/repository/bookmark-repository',
+      'src/repository/like-repository',
+      'src/repository/comment-repository',
+    ],
+  ),
+  readLayerUnitTestDependencyGuard(
+    ['src/service/creator-page-list.unit.test.ts'],
+    ['./creator-page-list', 'src/test/page-list-repository-contract'],
+    'The creator page list service unit test',
+    [
+      'src/service/page-list-read-scope',
+      'src/service/page-list-read-authorizer',
+      'src/service/page-caller-access',
+      'src/repository/page-repository',
+      'src/repository/user-repository',
+      '@crowi/api-contract',
+    ],
+  ),
+  readLayerUnitTestDependencyGuard(
+    ['src/hono/handlers/user-page.unit.test.ts'],
+    ['./user-page', './user-page-list', 'src/util/page-list-response', 'src/util/user-public-response', 'src/util/bookmark-list-response'],
+    'The user page handler unit test',
+    ['src/service/user-page', 'src/repository/page-repository', 'src/repository/bookmark-repository', 'src/service/page-list-relations'],
+  ),
+  readLayerUnitTestDependencyGuard(
     ['src/hono/handlers/user-page-list.unit.test.ts'],
     ['./user-page-list', 'src/util/page-list-response'],
     'The user page list handler unit test',
@@ -652,7 +747,7 @@ export default defineConfig([
     ['src/hono/handlers/page-list.unit.test.ts'],
     ['./page-list'],
     'The path list handler unit test',
-    ['@crowi/api-contract', 'src/service/page-list', 'src/util/rendered-ast-value'],
+    ['@crowi/api-contract', 'src/service/page-list', 'src/service/creator-page-list', 'src/util/rendered-ast-value'],
   ),
   readLayerUnitTestDependencyGuard(
     ['src/hono/handlers/page-view.unit.test.ts'],

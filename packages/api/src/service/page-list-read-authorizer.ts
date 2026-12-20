@@ -25,3 +25,16 @@ export type PageListAccessAuthorizer = Readonly<{
   /** The caller's access to each batch's rows, one map per batch in order, decided on the snapshot each batch's scope came from. */
   projectCallerAccess: (batches: readonly ListAccessBatch[], credential: CallerAccessCredential) => Promise<readonly ListAccessMap[]>;
 }>;
+
+/**
+ * Issues a scope through `authorizer` and checks it is the one asked for. `sameRequestAs` is passed only when given.
+ * A refusal of the authorizer propagates.
+ */
+export const issuePageListScope = async (
+  authorizer: PageListReadAuthorizer,
+  input: Readonly<{ actorId: string; lifecycle: PageListLifecycle; sameRequestAs?: PageListReadScope }>,
+): Promise<PageListReadScope> => {
+  const scope = await authorizer(input);
+  if (scope.actorId !== input.actorId || scope.lifecycle !== input.lifecycle) throw new Error('the list scope was issued for another actor or lifecycle');
+  return scope;
+};

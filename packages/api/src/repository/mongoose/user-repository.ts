@@ -22,4 +22,8 @@ export const createMongooseUserRepository = (users: UserModel): UserRepository =
     const user = await users.findUserByUsername(username);
     return user ? toUserProfileRow(user) : null;
   },
+  findById: async (id) => {
+    const user = await users.findById(id);
+    return user ? toUserProfileRow(user) : null;
+  },
 });

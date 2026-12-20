@@ -653,4 +653,108 @@ describe('caller access on page reads (GET /pages, /pages/list, /pages/children,
       registries.active.search = original;
     }
   }
+  describe('a listing by creator (GET /pages/list?user=)', () => {
+    const byCreator = (token: string, query: Record<string, string | boolean> = {}) =>
+      request(app)
+        .get('/api/pages/list')
+        .query({ user: String(creator.user._id), ...query })
+        .set(authHeaders(token));
+    const idsOf = (res: request.Response) => (res.body.pages as { _id: string }[]).map((row) => row._id).sort();
+
+    it('states the access of every readable row, reports no failure, and tells each credential its own', async () => {
+      const doc = await anchored(`${PREFIX}doc`);
+      const other = await anchored(`${PREFIX}other`);
+      await asModel(async () => {
+        const warn = jest.fn();
+        jest.spyOn(loggerModule, 'createLogger').mockImplementation(() => ({ warn, info: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+        const res = await byCreator(reader.accessToken);
+        expect(res.status).toBe(200);
+        const rows = (res.body.pages as { _id: string; access: PageCallerAccess | null }[]).filter((row) => [doc.id, other.id].includes(row._id));
+        expect(rows).toHaveLength(2);
+        for (const row of rows) {
+          expect(row.access).not.toBeNull();
+          expect(row.access).toMatchObject({ authorityMode: 'model', accountLevel: 'read', effectiveLevel: 'read' });
+        }
+        expect(warn.mock.calls.map(([, data]) => (data as { code: string }).code)).not.toContain('evidence-malformed');
+
+        // The same row for a manager's read-only token: the account may manage, the credential may only read.
+        const narrowed = await byCreator(await pat(manager, ['pages:read']));
+        const row = (narrowed.body.pages as { _id: string; access: PageCallerAccess }[]).find((candidate) => candidate._id === doc.id);
+        expect(row?.access).toMatchObject({ accountLevel: 'manage', effectiveLevel: 'read', operations: ops('readContent') });
+      });
+    });
+
+    it('with include_deleted lists the readable published Page and leaves the trashed one out, with the access of the one it returns', async () => {
+      const published = await anchored(`${PREFIX}published`);
+      const trashed = await anchored(`/trash${PREFIX}trashed`, levels(), { status: 'deleted' });
+      await asModel(async () => {
+        const revalidate = jest.spyOn(evaluator, 'revalidateModelQueryHandle');
+        const res = await byCreator(reader.accessToken, { include_deleted: true });
+        expect(res.status).toBe(200);
+        const mine = (res.body.pages as { _id: string; access: unknown }[]).filter((row) => [published.id, trashed.id].includes(row._id));
+        expect(mine.length).toBeGreaterThanOrEqual(1);
+        expect(mine.map((row) => row._id)).toEqual([published.id]);
+        expect(mine[0].access).not.toBeNull();
+        expect(res.body.total).toBe(res.body.pages.length);
+        expect(revalidate).toHaveBeenCalled();
+      });
+    });
+
+    it('nulls every row when the snapshot moved, keeping the rows and the total', async () => {
+      await anchored(`${PREFIX}doc`);
+      await anchored(`${PREFIX}other`);
+      await asModel(async () => {
+        const before = await byCreator(reader.accessToken);
+        jest.spyOn(evaluator, 'revalidateModelQueryHandle').mockResolvedValue('moved');
+        const after = await byCreator(reader.accessToken);
+        expect(after.status).toBe(200);
+        expect(after.body.total).toBe(before.body.total);
+        expect(idsOf(after)).toEqual(idsOf(before));
+        expect(after.body.pages.every((row: { access: unknown }) => row.access === null)).toBe(true);
+      });
+    });
+
+    it('nulls only the row whose evidence or projection fails, keeping the others and the counts', async () => {
+      const doc = await anchored(`${PREFIX}doc`);
+      const other = await anchored(`${PREFIX}other`);
+      await asModel(async () => {
+        const original = evaluator.describeModelQueryPageAccess;
+        jest
+          .spyOn(evaluator, 'describeModelQueryPageAccess')
+          .mockImplementation((handle, evidence, path, lifecycle) =>
+            String(evidence.pageId) === doc.id ? { kind: 'invalid-read' } : original(handle, evidence, path, lifecycle),
+          );
+        const res = await byCreator(reader.accessToken);
+        expect(res.status).toBe(200);
+        const byId = Object.fromEntries(res.body.pages.map((row: { _id: string; access: unknown }) => [row._id, row.access]));
+        expect(byId[doc.id]).toBeNull();
+        expect(byId[other.id]).toMatchObject({ accountLevel: 'read' });
+        expect(res.body.total).toBe(res.body.pages.length);
+      });
+    });
+
+    it('is null for every row while the cutover is on the earlier authority, compares or is frozen', async () => {
+      await anchored(`${PREFIX}doc`);
+      await helpers.enableArmsForTest('model-authority');
+      for (const mode of ['legacy', 'compare', 'frozen'] as const) {
+        await cutover.withCutoverSnapshot(crowi, { mode }, async () => {
+          const res = await byCreator(reader.accessToken);
+          expect({ mode, status: res.status }).toEqual({ mode, status: 200 });
+          expect(res.body.pages.length).toBeGreaterThan(0);
+          expect({ mode, accesses: [...new Set(res.body.pages.map((row: { access: unknown }) => row.access))] }).toEqual({ mode, accesses: [null] });
+        });
+      }
+    });
+
+    it('answers a fixed 500 when the projection itself rejects', async () => {
+      await anchored(`${PREFIX}doc`);
+      await asModel(async () => {
+        jest.spyOn(readAdapter, 'projectViewerCallerAccess').mockRejectedValue(new Error('secret projection failure'));
+        const res = await byCreator(reader.accessToken);
+        expect(res.status).toBe(500);
+        expect(res.body).toEqual({ error: { code: 'INTERNAL_ERROR', message: 'Internal server error' } });
+        expect(JSON.stringify(res.body)).not.toContain('secret');
+      });
+    });
+  });
 });

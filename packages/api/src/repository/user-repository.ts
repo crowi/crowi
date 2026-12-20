@@ -15,4 +15,6 @@ export type UserRepository = Readonly<{
   findActiveByIds: (ids: readonly string[]) => Promise<readonly UserProfileRow[]>;
   /** The row whose username is exactly `username`, whatever its status, or null. */
   findByUsername: (username: string) => Promise<UserProfileRow | null>;
+  /** The row with the id `id`, whatever its status, or null. An id that is not an ObjectId rejects. */
+  findById: (id: string) => Promise<UserProfileRow | null>;
 }>;

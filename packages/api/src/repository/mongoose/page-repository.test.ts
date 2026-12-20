@@ -380,6 +380,20 @@ describe('mongoose page repository path lists on stored data', () => {
     expect(readable.rows.every((row) => row.revision && !('body' in row.revision))).toBe(true);
   });
 
+  it('binds each row of a creator listing to the scope it was read under, by the identity of the row', async () => {
+    const { user, accessToken, repository, base, scopeOf } = await setup('plr-creator');
+    for (const name of ['a', 'b']) await createPageViaApi(accessToken, `${base}/${name}`, `body of ${name}`);
+    const scope = await scopeOf('live');
+    const { rows, total } = await repository.listByCreator(user._id.toHexString(), scope, { limit: 10, offset: 0 });
+    expect(total).toBe(2);
+    expect(rows).toHaveLength(2);
+    for (const row of rows) {
+      expect(repository.listStorage.getRowPage(row, scope)?._id.toHexString()).toBe(row.id);
+      expect(repository.listStorage.getRowPage({ ...row }, scope)).toBeUndefined();
+      expect(repository.listStorage.getRowPage(row, await scopeOf('live'))).toBeUndefined();
+    }
+  });
+
   it('reads the same number of rows from the database for one row and for many', async () => {
     const { accessToken, repository, base, scopeOf } = await setup('plr-cost');
     const costOf = async (limit: number) => {

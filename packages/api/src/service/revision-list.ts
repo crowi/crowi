@@ -1,6 +1,6 @@
 import type { RevisionListRow, RevisionRepository } from 'src/repository/revision-repository';
 import type { PageRevisionReadAuthorizer } from 'src/service/page-revision-read-authorizer';
-import { pagerFromHasNext } from 'src/util/pagination';
+import { type Pagination, pagerFromHasNext } from 'src/util/pagination';
 
 export type RevisionListInput = Readonly<{ pageId: string; actorId: string; limit: number; offset: number }>;
 
@@ -9,7 +9,7 @@ export type RevisionListResult =
   | {
       kind: 'ok';
       rows: readonly RevisionListRow[];
-      pager: Readonly<{ prev: number | null; next: number | null; offset: number }>;
+      pager: Pagination;
     };
 
 export type ListRevisions = (input: RevisionListInput) => Promise<RevisionListResult>;

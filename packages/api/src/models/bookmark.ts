@@ -12,19 +12,15 @@ export interface BookmarkDocument extends Document {
   createdAt: Date;
 }
 export interface BookmarkModel extends Model<BookmarkDocument> {
-  populatePage(bookmarks: BookmarkDocument[], requestUser: UserDocument, opts?: { publicOnly?: boolean }): Promise<BookmarkDocument[]>;
+  populatePage(bookmarks: BookmarkDocument[], requestUser: Pick<UserDocument, '_id'>, opts?: { publicOnly?: boolean }): Promise<BookmarkDocument[]>;
   findByPageIdAndUserId(pageId: Types.ObjectId, userId: Types.ObjectId): Promise<BookmarkDocument | null>;
   findByUserId(
     userId: Types.ObjectId,
-    option: any,
-    requestUser: UserDocument,
+    option: { limit?: number; offset?: number },
+    requestUser: Pick<UserDocument, '_id'>,
   ): Promise<{
-    meta: {
-      total: any;
-      limit: any;
-      offset: any;
-    };
-    data: any;
+    meta: { total: number; limit: number; offset: number };
+    data: BookmarkDocument[];
   }>;
   countByPageId(pageId: Types.ObjectId): Promise<number>;
   getCountsByPageIds(pageIds: Types.ObjectId[]): Promise<Map<string, number>>;
@@ -51,7 +47,11 @@ export default (crowi: Crowi) => {
    * reader can reach (trash included), a foreign draft and a redirect stub never. A bookmark whose Page is gone is
    * dropped before anything is decided. `publicOnly` further keeps public Pages only.
    */
-  BookmarkSchema.statics.populatePage = async function (bookmarks: BookmarkDocument[], requestUser: UserDocument, opts: { publicOnly?: boolean } = {}) {
+  BookmarkSchema.statics.populatePage = async function (
+    bookmarks: BookmarkDocument[],
+    requestUser: Pick<UserDocument, '_id'>,
+    opts: { publicOnly?: boolean } = {},
+  ) {
     const populatedBookmarks = await Bookmark.populate(bookmarks, {
       path: 'page',
       select: PAGE_LIST_PAGE_SELECT,
@@ -89,7 +89,7 @@ export default (crowi: Crowi) => {
    * the stored bookmark rows, not the readable ones — paging runs over the rows, and a page of results may come
    * back shorter than `limit`.
    */
-  BookmarkSchema.statics.findByUserId = async function (userId, option, requestUser: UserDocument) {
+  BookmarkSchema.statics.findByUserId = async function (userId, option: { limit?: number; offset?: number }, requestUser: Pick<UserDocument, '_id'>) {
     const limit = option.limit || 50;
     const offset = option.offset || 0;
 

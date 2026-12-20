@@ -5,6 +5,7 @@ import type Crowi from 'src/crowi';
 import type { PageDocument } from 'src/models/page';
 import { isDraftStatusHiddenFrom, pageCreatorId } from 'src/models/page-visibility';
 import type { UserDocument } from 'src/models/user';
+import type { BookmarkListMetadata } from 'src/repository/bookmark-repository';
 import { isValidObjectId } from './object-id';
 import { DELETED_USER_PROFILE, isDeletedUserStatus, type NormalizedPageUserSource, toISOStringOrNull, toNormalizedPageUser } from './response-fields';
 import { buildUserPublicResponse, toUserPublicResponse, type UserPublicSource } from './user-public-response';
@@ -80,6 +81,19 @@ export const resolvePageUser = (value: unknown): PageUser | null => {
 export const resolvePageUserSource = (value: unknown): NormalizedPageUserSource | null => {
   if (!isPopulatedUserRef(value)) return null;
   return isDeletedUserStatus(value.status) || isPopulatedUser(value) ? toPlainPageUserSource(value) : null;
+};
+
+/**
+ * A stored bookmark's `_id`, user and time as plain values. A populated user stays a user; any other value is kept as
+ * the string reference the stored id would have been (a value that cannot be turned into one throws).
+ */
+export const toBookmarkListMetadata = (source: Readonly<{ _id: Types.ObjectId | string; user: unknown; createdAt?: Date | null }>): BookmarkListMetadata => {
+  const user = resolvePageUserSource(source.user);
+  return {
+    id: toStringId(source._id),
+    user: user ? { kind: 'user', user } : { kind: 'reference', value: toStringId(source.user as Types.ObjectId | string) },
+    createdAt: source.createdAt instanceof Date ? source.createdAt : null,
+  };
 };
 
 /** `resolvePageUser`'s counterpart for responses that carry a UserPublic. */
