@@ -6,11 +6,13 @@ import type { WatcherRepository } from 'src/repository/watcher-repository';
 import { authorizeRelatedPageRead, type PageReadAuthorizer, type PageReadResult } from 'src/service/page-read-authorizer';
 import {
   createInMemoryActivityRepository,
+  createInMemoryBookmarkRepository,
   createInMemoryLikeRepository,
   createInMemorySeenRepository,
   createInMemoryUserRepository,
   createInMemoryWatcherRepository,
   describeActivityRepositoryContract,
+  describeBookmarkRepositoryContract,
   describeLikeRepositoryContract,
   describeSeenRepositoryContract,
   describeUserRepositoryContract,
@@ -251,3 +253,4 @@ describeLikeRepositoryContract('in-memory fake', async (fixture) => ({ repositor
 describeWatcherRepositoryContract('in-memory fake', async (fixture) => ({ repository: createInMemoryWatcherRepository(fixture), cleanup: async () => {} }));
 describeUserRepositoryContract('in-memory fake', async (fixture) => ({ repository: createInMemoryUserRepository(fixture), cleanup: async () => {} }));
 describeActivityRepositoryContract('in-memory fake', async (fixture) => ({ repository: createInMemoryActivityRepository(fixture), cleanup: async () => {} }));
+describeBookmarkRepositoryContract('in-memory fake', async (fixture) => ({ repository: createInMemoryBookmarkRepository(fixture), cleanup: async () => {} }));

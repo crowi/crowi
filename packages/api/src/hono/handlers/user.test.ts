@@ -556,6 +556,75 @@ describe('Routes /api/user (Hono)', () => {
     });
   });
 
+  describe('GET /user/:username — reach, failures and the bookmark window', () => {
+    const getProfile = (username: string, token = viewerToken) => request(app).get(`/api/user/${username}`).set('Authorization', `Bearer ${token}`);
+
+    it('answers 404 USER_NOT_FOUND for an unknown, a registered, an invited and a deleted user, and shows a suspended one', async () => {
+      expect((await getProfile('no-such-user')).body.error).toEqual({ code: 'USER_NOT_FOUND', message: 'User not found' });
+      const original = targetUser.status;
+      try {
+        for (const [status, expected] of [
+          [User().STATUS_REGISTERED, 404],
+          [User().STATUS_INVITED, 404],
+          [User().STATUS_DELETED, 404],
+          [User().STATUS_SUSPENDED, 200],
+        ] as const) {
+          targetUser.status = status;
+          await targetUser.save();
+          expect({ status, answered: (await getProfile(TARGET_USERNAME)).status }).toEqual({ status, answered: expected });
+        }
+      } finally {
+        targetUser.status = original;
+        await targetUser.save();
+      }
+    });
+
+    it('counts every stored bookmark but lists only the newest ten readable ones, once each', async () => {
+      const ids = Array.from({ length: 11 }, () => new Types.ObjectId());
+      await crowi
+        .model('Bookmark')
+        .collection.insertMany(ids.map((page, i) => ({ page, user: targetUser._id, createdAt: new Date(Date.now() + 60_000 + i) })) as never);
+      try {
+        const res = await getProfile(TARGET_USERNAME);
+        expect(res.status).toBe(200);
+        expect(res.body.bookmarksCount).toBeGreaterThanOrEqual(12);
+        // The ten newest stored rows name pages that do not exist, so nothing is listed and nothing fills the gap.
+        expect(res.body.recentBookmarks).toEqual([]);
+      } finally {
+        await crowi.model('Bookmark').collection.deleteMany({ page: { $in: ids } } as never);
+      }
+    });
+
+    it.each([
+      ['a count', () => jest.spyOn(crowi.model('Comment'), 'countDocuments')],
+      ['the like total', () => jest.spyOn(crowi.model('Like'), 'countByUserId')],
+      ['the recent bookmarks', () => jest.spyOn(Bookmark(), 'findByUserId')],
+      ['the relation counts', () => jest.spyOn(crowi.model('Like'), 'getCountsByPageIds')],
+      ['the created pages', () => jest.spyOn(Page(), 'findListByCreator')],
+    ] as const)('answers a fixed 500 without a partial body when %s fails', async (_name, spy) => {
+      const failing = (spy() as jest.SpyInstance).mockRejectedValueOnce(new Error('secret failure'));
+      try {
+        const res = await getProfile(TARGET_USERNAME);
+        expect(res.status).toBe(500);
+        expect(res.body).toEqual({ error: { code: 'INTERNAL_ERROR', message: expect.any(String) } });
+        expect(JSON.stringify(res.body)).not.toContain('secret');
+      } finally {
+        failing.mockRestore();
+      }
+    });
+
+    it('requires both profile:read and pages:read', async () => {
+      const sign = (scopes: string[]) => createJwtUtil(crowi).signOauthAccessToken({ user: targetUser, scopes, clientId: 'crowi-cli' });
+      expect((await getProfile(TARGET_USERNAME, sign(['profile:read']))).status).toBe(403);
+      expect((await getProfile(TARGET_USERNAME, sign(['pages:read']))).status).toBe(403);
+      expect((await getProfile(TARGET_USERNAME, sign(['profile:read', 'pages:read']))).status).toBe(200);
+    });
+
+    it('answers 401 without a token', async () => {
+      expect((await request(app).get(`/api/user/${TARGET_USERNAME}`)).status).toBe(401);
+    });
+  });
+
   describe('GET /user/:username/subpages', () => {
     const SUBPAGES_USERNAME = 'user-subpages-owner';
     const SUBPAGES_EMAIL = 'user-subpages-owner@example.com';

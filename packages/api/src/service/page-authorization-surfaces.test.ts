@@ -145,6 +145,17 @@ describe('read surfaces through one authorization facade (RFC-0026 read surfaces
         });
       });
 
+      describe('keeps the creator list read behind the Page repository adapter', () => {
+        it('calls findListByCreator in production only from that adapter', () => {
+          const sites: string[] = [];
+          for (const file of productionFiles()) {
+            const source = stripComments(fs.readFileSync(file, 'utf8'));
+            if (/\.findListByCreator\(/.test(source)) sites.push(path.relative(SRC, file));
+          }
+          expect(sites).toEqual(['repository/mongoose/page-repository.ts']);
+        });
+      });
+
       describe('lets only the mutation-side member enumerations use the user overload of findListByStartWith', () => {
         it('D-8のproduction呼び出し厳密inventoryとR-1のimport方向・normalizer再export同一性', () => {
           const sites: string[] = [];
