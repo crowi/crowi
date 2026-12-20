@@ -372,8 +372,10 @@ describe('Activity', function () {
       expect(await likeNotifications()).toEqual([]);
     });
 
-    it('drops every matching like activity from the notifications on unlike, including ones left by earlier likes', async () => {
-      // An earlier like whose unlike never matched leaves its activity, still referenced by the watcher's notification.
+    it('drops every matching like activity from the notifications on unlike, not only the first', async () => {
+      // Two LIKE rows for the same user and page (both referenced by the watcher's notification) must both leave it.
+      // Likes recorded before the target held the page id stored a copy of the page instead; those rows matched no
+      // watcher, created no notification and match no query, so they are left alone.
       const stale = await Activity.createByParameters({ user: likerId, targetModel: 'Page', target: pageId, action: 'LIKE' });
       await crowi.drainSideEffects();
       await Activity.createByPageLike(page, liker);
