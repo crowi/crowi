@@ -25,6 +25,7 @@
 #   task-state.sh task replace-unsafe <id> <new-json-path> --reason "<why>"
 #   task-state.sh queue set-current <id|null>
 #   task-state.sh queue get
+#   task-state.sh slots [-C <repo>]
 #   task-state.sh --help
 #
 # See --help for the full field allowlist, protected fields, invariants, and
@@ -630,6 +631,91 @@ cmd_queue() {
 }
 
 # ============================================================================
+# slots — implementation worktrees running against the limit
+# ============================================================================
+
+# At most this many implementation worktrees run at once: crowi's test runs
+# take enough CPU and memory that too many at once slow the machine and make
+# tests fail from load. How many a machine can hold depends on the machine, so
+# DEV_MAX_PARALLEL sets it; without it the limit is 2.
+SLOT_DEFAULT_LIMIT=2
+SLOTS_FULL_EXIT=3
+
+# A worktree takes a slot from planning until it is ready to integrate.
+# PARTIALLY_COMMITTED stops in the worktree for a decision and resumes there,
+# so it still holds its slot. READY_TO_INTEGRATE waits for the main session and
+# INTEGRATED is done; neither runs tests any more.
+SLOT_ACTIVE_STATUSES=" PLANNED IN_PROGRESS REVIEW NEEDS_WORK APPROVED COMMITTED PARTIALLY_COMMITTED "
+
+cmd_slots() {
+  local repo="$ROOT"
+  if [ "${1:-}" = "-C" ]; then
+    [ "$#" -ge 2 ] || usage_err "slots [-C <repo>]"
+    repo="$2"
+    shift 2
+  fi
+  [ "$#" -eq 0 ] || usage_err "slots [-C <repo>]"
+
+  local SLOT_LIMIT="${DEV_MAX_PARALLEL:-$SLOT_DEFAULT_LIMIT}"
+  [[ "$SLOT_LIMIT" =~ ^[1-9][0-9]{0,2}$ ]] ||
+    usage_err "slots: DEV_MAX_PARALLEL must be a positive integer up to 999, got '$SLOT_LIMIT'"
+
+  local listing main_root tasks_dir line_helper
+  listing="$(git -C "$repo" worktree list --porcelain 2>/dev/null)" ||
+    die "slots: cannot list the worktrees of $repo"
+  main_root="$(printf '%s\n' "$listing" | sed -n '1s/^worktree //p')"
+  [ -n "$main_root" ] || die "slots: no main worktree found for $repo"
+  if [ -n "${TASK_STATE_STATE_DIR:-}" ]; then
+    tasks_dir="$TASK_STATE_STATE_DIR/tasks"
+  else
+    tasks_dir="$main_root/.feature-state/tasks"
+  fi
+  line_helper="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/release-line.sh"
+
+  local active="" wt branch id status
+  while IFS=$'\t' read -r wt branch; do
+    [ -n "$wt" ] && [ "$wt" != "$main_root" ] || continue
+    id="$(basename "$wt")"
+    case "$id" in crowi-*) id="${id#crowi-}" ;; *) continue ;; esac
+    # A detached worktree has no branch to ask about; it is counted.
+    if [ -n "$branch" ]; then
+      # A release line's own checkout is where work is integrated, not an
+      # implementation.
+      bash "$line_helper" -C "$repo" is-line "$branch" && continue
+      # Parked on purpose until a release: it runs nothing meanwhile.
+      bash "$line_helper" -C "$repo" held "$branch" && continue
+    fi
+    # A worktree whose directory is gone (prunable) runs nothing.
+    [ -d "$wt" ] || continue
+    status=""
+    if [ -f "$tasks_dir/$id.json" ]; then
+      status="$(jq -r '.status // empty' "$tasks_dir/$id.json" 2>/dev/null)" || status=""
+    fi
+    # No readable status: a worktree just kicked off has no task file until
+    # its pipeline writes one, and it already runs. Counting it (and an
+    # unreadable one) keeps one more worktree than the limit from starting meanwhile.
+    if [ -z "$status" ] || [[ "$SLOT_ACTIVE_STATUSES" == *" $status "* ]]; then
+      active="$active $id"
+    fi
+  done < <(printf '%s\n' "$listing" | awk '
+    /^worktree / { if (wt != "") print wt "\t" br; wt = substr($0, 10); br = "" }
+    /^branch refs\/heads\// { br = substr($0, 19) }
+    END { if (wt != "") print wt "\t" br }
+  ')
+
+  local n=0 a
+  for a in $active; do n=$((n + 1)); done
+  if [ "$n" -ge "$SLOT_LIMIT" ]; then
+    echo "FULL $n/$SLOT_LIMIT"
+  else
+    echo "FREE $n/$SLOT_LIMIT"
+  fi
+  for a in $active; do echo "$a"; done
+  if [ "$n" -ge "$SLOT_LIMIT" ]; then exit "$SLOTS_FULL_EXIT"; fi
+  exit 0
+}
+
+# ============================================================================
 # help
 # ============================================================================
 
@@ -773,10 +859,26 @@ LOCKING
   writers to the SAME task/queue file within one process tree; it is not a
   cross-worktree lock (worktrees normally touch different task ids).
 
+SLOTS
+  slots [-C <repo>]
+    How many implementation worktrees are running, against the limit.
+    First line "FREE <n>/<limit>" or "FULL <n>/<limit>", then one task id per line.
+    The limit is DEV_MAX_PARALLEL (a positive integer up to 999), 2 when it is
+    unset or empty.
+    Counted: every crowi-<id> worktree other than main whose task is
+    PLANNED / IN_PROGRESS / REVIEW / NEEDS_WORK / APPROVED / COMMITTED /
+    PARTIALLY_COMMITTED, or that has no readable task status (a worktree just
+    kicked off has no task file yet). Not counted: READY_TO_INTEGRATE and
+    INTEGRATED, a release line's own checkout (release-line.sh is-line), and
+    a branch parked with crowiHold (release-line.sh held). -C points at
+    another repository (tests); tasks are read from its main worktree's
+    .feature-state unless TASK_STATE_STATE_DIR is set.
+
 EXIT CODES
-  0  success
+  0  success (slots: a slot is free)
   1  operation failed (invariant violation, not found, corrupt file, lock busy)
   2  usage error (missing/invalid arguments, unknown subcommand)
+  3  slots: every slot is taken
 
 TESTING
   bash .claude/scripts/task-state.test.sh
@@ -805,7 +907,8 @@ main() {
     -h | --help | help | "") print_help ;;
     task) shift; cmd_task "$@" ;;
     queue) shift; cmd_queue "$@" ;;
-    *) usage_err "unknown command: $cmd (want 'task', 'queue', or --help)" ;;
+    slots) shift; cmd_slots "$@" ;;
+    *) usage_err "unknown command: $cmd (want 'task', 'queue', 'slots', or --help)" ;;
   esac
 }
 

@@ -237,6 +237,16 @@ role が登録されていない (kickoff 経由でない・手動起動) 場合
 何もしないので、無条件に実行してよい。失敗しても signal は既に立っているので
 **completion 自体は失敗させない** — 報告に 1 行残して進む。
 
+### Step 3.6: 役割の記録を手放す (drop の後)
+
+crowi-kickoff の指示でこのセッションが `session-recovery.mjs claim --role implementer` を記録していれば、仕事は終わったので手放す。残すと、再起動の後に SessionStart hook が終わった task の続け方を知らせてしまう。
+
+```bash
+node .claude/scripts/session-recovery.mjs release
+```
+
+記録が無ければ `released: false` が返るだけなので、無条件に実行してよい。失敗しても signal は既に立っているので completion は失敗させず、報告に 1 行書く。
+
 ### Step 4: 報告
 
 ```

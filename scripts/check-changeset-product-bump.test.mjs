@@ -82,7 +82,7 @@ test('the guarded set is every public package plus the runner closure, minus ign
   assert.deepEqual([...guarded].sort(), ['@crowi/cli', '@crowi/collab', '@crowi/plugin-api', '@crowi/plugin-mermaid']);
 });
 
-test('in this repo, every plugin the full image ships and @crowi/cli are guarded, the product group is not', () => {
+test('in this repo, every plugin the full image ships (outside the product group, which holds the plugin SDK) and @crowi/cli are guarded, the product group is not', () => {
   const config = JSON.parse(readFileSync(new URL('../.changeset/config.json', import.meta.url), 'utf8'));
   const guarded = releasedOutsideProduct({
     workspace: indexWorkspacePackages(),
@@ -90,7 +90,7 @@ test('in this repo, every plugin the full image ships and @crowi/cli are guarded
     ignore: config.ignore ?? [],
     product: productGroup(config),
   });
-  for (const name of [...runnerSeeds('full').filter((n) => n.startsWith('@crowi/plugin-')), '@crowi/cli']) {
+  for (const name of [...runnerSeeds('full').filter((n) => n.startsWith('@crowi/plugin-') && !productGroup(config).includes(n)), '@crowi/cli']) {
     assert.equal(guarded.has(name), true, name);
   }
   for (const name of [...productGroup(config), ...(config.ignore ?? []), '@crowi/e2e']) {

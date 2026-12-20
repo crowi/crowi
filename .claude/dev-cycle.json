@@ -1,0 +1,30 @@
+{
+  "testCollect": [
+    "packages/api/common/**/*.test.ts",
+    "packages/api/src/**/*.test.ts",
+    "packages/admin-cli/src/**/*.test.ts",
+    "packages/cli/src/**/*.test.ts",
+    "packages/collab/src/**/*.test.ts",
+    "packages/plugin-api/src/**/*.test.ts",
+    "packages/plugin-google/src/**/*.test.ts",
+    "packages/plugin-renderer-crowi-legacy/src/**/*.test.ts",
+    "packages/plugin-renderer-katex/src/**/*.test.ts",
+    "packages/plugin-renderer-mermaid/src/**/*.test.ts",
+    "packages/plugin-renderer-plantuml/src/**/*.test.ts",
+    "packages/plugin-search-elasticsearch/src/**/*.test.ts",
+    "packages/plugin-search-mongo/src/**/*.test.ts",
+    "packages/plugin-search-opensearch/src/**/*.test.ts",
+    "packages/plugin-slack/src/**/*.test.ts",
+    "packages/runner/src/**/*.test.ts",
+    "packages/svg-sanitize/src/**/*.test.ts",
+    "script:packages/api-contract/package.json#test",
+    "packages/web/src/**/*.test.{ts,tsx}",
+    "packages/e2e/tests/**/*.spec.ts*",
+    "packages/e2e/tests/**/*.setup.ts*",
+    "scripts/*.test.mjs",
+    "packages/*/scripts/*.test.mjs",
+    ".claude/scripts/*.test.mjs",
+    ".claude/skills/*/tests/*.test.mjs",
+    "script:package.json#test:scripts:sh"
+  ]
+}

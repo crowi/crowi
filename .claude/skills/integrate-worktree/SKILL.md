@@ -369,14 +369,16 @@ tmux list-panes -a -F '#{window_id}|#{pane_id}|#{pane_current_path}|#{pane_curre
   | awk -F'|' -v p="$WORKTREE_PATH" '$3 ~ "^"p"(/|$)"'
 ```
 
+判定の対象は、上で見つかった window に**含まれる全 pane** にする (worktree の外へ cd した pane も、window ごと消えるので見る): `tmux list-panes -t <window_id> -F '#{pane_id}|#{pane_current_command}|#{pane_title}'`。
+
 各 pane を以下のルールで、上から順に分類する。Claude Code の `pane_current_command` は版によってバージョン文字列 (`2.1.346` など) か `claude` のどちらかで (2.1.351 以降は `claude`。古い session はバージョンのまま残るので両方が混ざる)、以下で「エージェント CLI」と書いたものはこの両方を指す (`grep -E '^([0-9]+\.[0-9]+\.[0-9]+|claude)$'`)。
 
-- **(b) 作業中の session**: pane title の先頭が **`⠐⠴⠼⠦` などのブレイル文字** (進行中スピナー) → `pane_current_command` が何であっても **kill しない、Step 6.5 全体を中止**。最初に判定する (command の形だけで分けると、`claude` と出る作業中の session を通常の process と読んで消す)。
-- **(c) エージェント CLI session アイドル**: `pane_current_command` がエージェント CLI (バージョン文字列か `claude`) かつ title 先頭が **`✳` (アスタリスク)** → プロンプト待ちで安全に kill 可能。**そのまま kill 候補**。
-- **(a) 通常 process**: `pane_current_command` が `zsh` / `bash` / `vim` / `make` / `mongosh` / `node` 等で、title がブレイル文字で始まらない → ユーザーの作業道具。**そのまま kill 候補**。
-- **どれにも当たらない pane** (エージェント CLI なのに title が `✳` でもブレイル文字でもない、など) → 消さずに Step 6.5 全体を中止し、pane の command と title を報告する。
-
-判定は `pane_current_command` と pane title だけで行い、`capture-pane` で見た入力欄の文字を理由に止めない。アイドルの Claude Code は、次に打ちそうな文 (「push して」など) を入力欄に薄い文字で出す。これは補完の候補で、ユーザーが打った未送信の入力ではない。閉じても失われる入力は無い。
+- **(0) 画面を読めない pane**: `tmux capture-pane -p -e -t <pane_id>` が失敗した → 消さずに Step 6.5 全体を中止し、「画面を読めない」と pane の command と title を報告する。最初に判定する。
+- **(b) 作業中の session**: 画面に **`esc to interrupt`** がある、許可や選択を求める画面 (選択肢の一覧) が出ている、または pane title の先頭が **`⠐⠴⠼⠦` などのブレイル文字** (進行中スピナー) → `pane_current_command` が何であっても **kill しない、Step 6.5 全体を中止**し、「作業中」と報告する。主の判定は画面で、title は補助にとどめる (Claude Code 2.1.353 では作業中でも title が `✳` や文字のままのことがあり、title だけでは作業中の session をアイドルと読んで消す)。
+- **(d) 未送信の入力が残る pane**: 画面の入力欄から薄い表示 (`ESC[2m` から `ESC[0m` / `ESC[22m` まで、灰色の `ESC[38;5;240m` から `ESC[0m` / `ESC[39m` まで) を除いて文字が残る → 消さずに Step 6.5 全体を中止し、「未送信の入力あり」と報告する。薄い表示はアイドルの Claude Code が出す補完の候補 (「push して」など) で、ユーザーが打った文ではないので、それだけなら止めない。
+- **(c) エージェント CLI session アイドル**: `pane_current_command` がエージェント CLI で、(0)(b)(d) のどれにも当たらない → プロンプト待ちで安全に kill 可能。**そのまま kill 候補**。title が `✳` かどうかはアイドルの根拠にしない。
+- **(a) 通常 process**: `pane_current_command` が `zsh` / `bash` / `vim` / `make` / `mongosh` / `node` 等で、(0)(b) に当たらない → ユーザーの作業道具。**そのまま kill 候補**。
+- **どれにも当たらない pane** → 消さずに Step 6.5 全体を中止し、「状態不明」と pane の command と title を報告する。
 
 #### 実行
 
@@ -391,8 +393,7 @@ tmux list-panes -a -F '#{window_id}|#{pane_current_path}' \
     done
 ```
 
-(b) かどれにも当たらない pane が 1 つでもあれば中止し、ユーザーに「window <id> で エージェント CLI session が作業中。
-手動で確認してから閉じてください」と報告して Step 7 に進む。
+(a) と (c) 以外の pane が 1 つでもあれば中止し、ユーザーに「window <id> の pane <id> が <作業中 / 未送信の入力あり / 画面を読めない / 状態不明>。手動で確認してから閉じてください」と報告して Step 7 に進む。
 
 #### 想定外時の振る舞い
 

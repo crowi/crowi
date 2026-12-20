@@ -149,7 +149,7 @@ each npm package's version.
 
 - **Every publishing release gets a new distribution version.** Even a plugin-only patch release cuts a new distribution version and a new image, to avoid the immutable-tag violation of "the same tag, different contents".
 - **In pre mode it is numbered as max existing `v2.0.0-<channel>.*` git tag + 1** (`v2.0.0-rc.0`, `v2.0.0-rc.1`, …). It advances regardless of whether any npm package bumped.
-- **Once stable it equals the product version**: the version of `@crowi/api` / `@crowi/web` / `@crowi/api-contract`, which the changesets `fixed` group keeps in step (`v2.0.0`, `v2.0.1`, …). Changesets does not carry a plugin (or `@crowi/cli`) bump over to `@crowi/api`, so a change to any published package or any package bundled in the image must bump `@crowi/api` too. The pre-commit and pre-push hooks, CI on pull requests and the release workflow reject pending changesets that do not, and the release workflow refuses to publish when the tag for the current product version already exists.
+- **Once stable it equals the product version**: the version of `@crowi/api` / `@crowi/web` / `@crowi/api-contract` / `@crowi/plugin-api`, which the changesets `fixed` group keeps in step (`v2.0.0`, `v2.0.1`, …). Changesets does not carry a plugin (or `@crowi/cli`) bump over to `@crowi/api`, so a change to any published package or any package bundled in the image must bump `@crowi/api` too. The pre-commit and pre-push hooks, CI on pull requests and the release workflow reject pending changesets that do not, and the release workflow refuses to publish when the tag for the current product version already exists.
 - **Tag rules**:
   - Immutable: `crowi/crowi:2.0.0` (full) / `:2.0.0-slim` (slim).
   - Moving: `:latest` / `:latest-slim` (point to the latest stable release).
@@ -163,7 +163,7 @@ each npm package's version.
 
 To fix just one plugin (for example a dependency security update):
 
-1. **Write a changeset for that plugin** (pick the package in `pnpm changeset add`). Once stable, also bump `@crowi/api` by `patch` in the same changeset; the `fixed` group bumps `@crowi/web` / `@crowi/api-contract` with it. In pre mode the plugin alone is enough.
+1. **Write a changeset for that plugin** (pick the package in `pnpm changeset add`). Once stable, also bump `@crowi/api` by `patch` in the same changeset; the `fixed` group bumps `@crowi/web` / `@crowi/api-contract` / `@crowi/plugin-api` with it. In pre mode the plugin alone is enough.
 2. Internal dependencies are bumped in consumers via
    `updateInternalDependencies: patch` (e.g. an `@crowi/plugin-aws` update →
    `@crowi/plugin-storage-aws-s3` / `@crowi/plugin-mail-aws-ses` get a patch too).

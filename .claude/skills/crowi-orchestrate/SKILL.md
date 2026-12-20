@@ -50,7 +50,7 @@ event → 対応(各 lane の実行手順・鉄則は下記の従来定義のま
 | `REVIEW_THRESHOLD: <n> impl commits since <sha>` | C | `/crowi-review <sha>..main` → 完了後 `lastReviewedMainSha` を更新 |
 | `NEW_DEPENDABOT: #<n> <sev> <pkg>` | D | 確認を挟まず `/crowi-deps` を実行する (判断を仰ぐものだけ報告して止まる)。`knownDependabotAlerts` の更新は act 時 |
 | `NEW_FLAKY_ISSUE: #<n> <title>` / `UPDATED_FLAKY_ISSUE: #<n> <title>` | F | 報告のみ(fix は manager 判断で `/crowi-fix`)。`knownFlakyTestIssues` の更新は act 時 |
-| `BACKLOG_REVIEW_DUE: daily <date>` / `BACKLOG_REVIEW_DUE: slot-free (<n>/2 active)` | H | backlog を見て 1 件ごとに着手・判断を仰ぐ・まだ、を決める (下記 H) |
+| `BACKLOG_REVIEW_DUE: daily <date>` / `BACKLOG_REVIEW_DUE: slot-free (<n>/<上限> active)` | H | backlog を見て 1 件ごとに着手・判断を仰ぐ・まだ、を決める (下記 H) |
 | `MAIN_INFRA_CHANGED: <sha> [<areas>] -> <ids>` | G | 列挙された worktree の role に、そのラインの取り込みを頼む(下記 G。dev-2.1 の worktree は `<id>@dev-2.1` と出る) |
 
 B(spec groom)は分析仕事なので watch に含めない — 単発 `/crowi-orchestrate` で
@@ -349,7 +349,7 @@ team wiki の `/crowi/backlog/YYYY/MM/DD/<name>` に溜まったアイデアは�
 watch の `BACKLOG_REVIEW_DUE` が合図になる。
 
 - `daily <date>`: 1 日 1 回。
-- `slot-free (<n>/2 active)`: 実装の worktree が 2 本を下回り (数え方は crowi-kickoff の Step 3 と同じ task の status)、`kickoff-chain.json` も無くなったとき。同じ空き方では 1 回だけ出る。
+- `slot-free (<n>/<上限> active)`: 実装の worktree が上限 (`DEV_MAX_PARALLEL`、未設定なら 2) を下回り (数えるのは crowi-kickoff の Step 3 と同じ `task-state.sh slots`)、`kickoff-chain.json` も無くなったとき。同じ空き方では 1 回だけ出る。
 
 ### 何を見るか
 

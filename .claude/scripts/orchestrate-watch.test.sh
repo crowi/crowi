@@ -12,6 +12,9 @@
 # ORCH_ROOT (a test-only override — see the script's header) — never touches
 # the real repo's worktrees or .feature-state/.
 set -u
+# The machine running the tests may set its own implementation limit; lane H
+# cases below pin the default unless they set it themselves.
+unset DEV_MAX_PARALLEL
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=.claude/scripts/git-test-env.sh
@@ -285,8 +288,10 @@ echo "$OUT" | grep -q '^BACKLOG_REVIEW_DUE: daily 2099-01-02$' \
   && ok "the next day brings the daily review again" \
   || fail "BACKLOG_REVIEW_DUE: daily 2099-01-02 should have been emitted: $OUT"
 status_json() { printf '{"status": "%s"}\n' "$2" >"$ROOT/.feature-state/tasks/$1.json"; }
-make_worktree busy-a 0
-make_worktree busy-b 0
+# Implementation worktrees live at crowi-<id>; the worktrees made by the
+# earlier lanes have other names and are not counted.
+make_worktree crowi-busy-a 0
+make_worktree crowi-busy-b 0
 status_json busy-a IN_PROGRESS
 status_json busy-b REVIEW
 status_json gone-c IN_PROGRESS   # its worktree is gone (integrated): never counts
@@ -295,6 +300,14 @@ OUT="$(ORCH_TODAY=2099-01-02 run_once)"
 echo "$OUT" | grep -q '^BACKLOG_REVIEW_DUE: slot-free' \
   && fail "slot-free was emitted with two active worktrees: $OUT" \
   || ok "no slot-free while two implementation worktrees are active"
+OUT="$(DEV_MAX_PARALLEL=abc ORCH_TODAY=2099-01-02 run_once)"
+echo "$OUT" | grep -q '^BACKLOG_REVIEW_DUE: slot-free' \
+  && fail "slot-free was emitted although the limit could not be read: $OUT" \
+  || ok "an invalid DEV_MAX_PARALLEL fails the count and emits no slot-free"
+OUT="$(DEV_MAX_PARALLEL=3 ORCH_TODAY=2099-01-02 run_once)"
+echo "$OUT" | grep -q '^BACKLOG_REVIEW_DUE: slot-free (2/3 active)$' \
+  && ok "DEV_MAX_PARALLEL raises the limit lane H compares against" \
+  || fail "BACKLOG_REVIEW_DUE: slot-free (2/3 active) should have been emitted under DEV_MAX_PARALLEL=3: $OUT"
 status_json busy-b READY_TO_INTEGRATE
 echo '{"after": "busy-b", "then": ["next"]}' >"$ROOT/.feature-state/kickoff-chain.json"
 OUT="$(ORCH_TODAY=2099-01-02 run_once)"
@@ -310,6 +323,12 @@ OUT="$(ORCH_TODAY=2099-01-02 run_once)"
 echo "$OUT" | grep -q '^BACKLOG_REVIEW_DUE: slot-free' \
   && fail "the same free slot was reported again" \
   || ok "the same free slot is reported once"
+status_json busy-a READY_TO_INTEGRATE
+make_worktree crowi-fresh 0   # just kicked off: no task file yet
+OUT="$(ORCH_TODAY=2099-01-02 run_once)"
+echo "$OUT" | grep -q '^BACKLOG_REVIEW_DUE: slot-free (1/2 active)$' \
+  && ok "a worktree without a task file takes a slot" \
+  || fail "BACKLOG_REVIEW_DUE: slot-free (1/2 active) should count the worktree without a task file: $OUT"
 rm "$ROOT/.feature-state/tasks/busy-a.json" "$ROOT/.feature-state/tasks/busy-b.json" "$ROOT/.feature-state/tasks/gone-c.json" "$ROOT/.feature-state/tasks/held-stale.json"
 
 echo

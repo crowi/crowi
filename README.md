@@ -14,9 +14,9 @@
 > [!CAUTION]
 > **Crowi v2 — codename *Reignite* — is in active prerelease.**
 >
-> - **Alpha** prereleases are published and support an in-place upgrade from a
+> - **Release candidates** are published and support an in-place upgrade from a
 >   v1 MongoDB. There is no *stable* v2 yet, so the API / config surface can
->   still change between alphas — pin a specific version from the
+>   still change between RCs — pin a specific version from the
 >   [releases](https://github.com/crowi/crowi/releases) and read the notes. For
 >   a real deployment use a published release, not this branch's HEAD.
 > - Crowi v1.x is deprecated and unmaintained.
@@ -169,10 +169,10 @@ more.
 
 ## Docker images
 
-Published on Docker Hub. Alpha prereleases carry a moving **`alpha`** channel
-tag that always points at the newest alpha (the `latest` tag is reserved for a
-future stable release), so you can follow the channel without chasing version
-numbers — or pin an exact `2.0.0-alpha.N` tag for a reproducible deploy.
+Published on Docker Hub. Release candidates carry a moving **`rc`** channel
+tag that always points at the newest RC (the `latest` tag is reserved for the
+stable release), so you can follow the channel without chasing version
+numbers — or pin an exact `2.0.0-rc.N` tag for a reproducible deploy.
 
 | Image | Contents |
 | --- | --- |
@@ -181,9 +181,9 @@ numbers — or pin an exact `2.0.0-alpha.N` tag for a reproducible deploy.
 | [`crowi/crowi-web`](https://hub.docker.com/r/crowi/crowi-web) | Next.js frontend renderer |
 
 ```bash
-docker pull crowi/crowi:alpha        # full api / runner (newest alpha)
-docker pull crowi/crowi:alpha-slim   # slim variant
-docker pull crowi/crowi-web:alpha    # web frontend
+docker pull crowi/crowi:rc        # full api / runner (newest RC)
+docker pull crowi/crowi:rc-slim   # slim variant
+docker pull crowi/crowi-web:rc    # web frontend
 ```
 
 See the

@@ -164,7 +164,11 @@ planner fallback で実装できるが、安価なモデルへ設計判断を残
 - `.feature-state/tasks/<id>.json` が存在し status が
   `PLANNED / IN_PROGRESS / REVIEW / NEEDS_WORK / READY_TO_INTEGRATE` なら中止(進行中 or 統合待ち)。
   `COMMITTED` / `INTEGRATED` の化石なら警告つきで続行可(再着手のケース)。
-- **同時に動く実装の worktree は 2 本まで** (sotarok の決定。crowi のテストは CPU とメモリを大きく使い、並べるとマシンが重くなり、負荷で落ちるテストも増える)。数えるのは、tasks の status が `PLANNED / IN_PROGRESS / REVIEW / NEEDS_WORK / APPROVED / COMMITTED` の worktree (取り込み待ちの `READY_TO_INTEGRATE` と、待機の印 `crowiHold` を付けた worktree は数えない)。2 本に達していたら、worktree を作らずに `kickoff-chain.json` の待ち行列に足し、空いたら integrate-worktree の Step 9 で順に着手する。planner から何本届いても、同時に起動しない。
+- **同時に動く実装の worktree は環境変数 `DEV_MAX_PARALLEL` の本数まで (未設定なら 2 本)** (sotarok の決定。crowi のテストは CPU とメモリを大きく使い、並べすぎるとマシンが重くなり、負荷で落ちるテストも増える。何本まで耐えるかはマシンによるので、マシンごとに環境変数で決める)。数えるのは `bash .claude/scripts/task-state.sh slots` で、手で数えない。1 行目が `FREE <n>/<上限>` か `FULL <n>/<上限>`、続く行が数えた task id で、満杯なら exit 3 になる (数え方の正本は `task-state.sh --help` の SLOTS)。task がまだ無い worktree (kickoff した直後で、パイプラインが task を書く前) と task が読めない worktree も数え、取り込み待ちの `READY_TO_INTEGRATE`・リリースラインの checkout・待機の印 `crowiHold` を付けた worktree は数えない。exit 3 なら worktree を作らずに `kickoff-chain.json` の待ち行列に足し、空いたら integrate-worktree の Step 9 で順に着手する。exit 0・3 以外は数えられていないので、着手せずに報告する。planner から何本届いても、同時に起動しない。
+
+```bash
+bash .claude/scripts/task-state.sh slots   # FREE 1/4 → 着手してよい / FULL 4/4 (exit 3) → 待ち行列へ
+```
 
 ### Step 3.5: main を origin と揃える (取り込みと送信)
 
@@ -289,7 +293,7 @@ printf '%s\n' "/agmsg actas <id>" > <scratch>/kickoff-actas.txt
 
 ```bash
 cat > <scratch>/kickoff-instruction.txt <<'MSG'
-crowi-kickoff からの指示です。まず `~/.agents/skills/agmsg/scripts/actas-claim.sh "$(pwd)" claude-code <id> "$CLAUDE_CODE_SESSION_ID"` を実行し、出力に delivery=native があれば agmsg の新着はそのまま届くので、何も起動しないでください。無いときだけ ~/.dotfiles/bin/agmsg-wait <id> を Bash の run_in_background: true・timeout: 2147483647 で起動してください (Monitor は使わない。新着で終了したら対応する前に同じコマンドで起動し直す)。次に /crowi-feature <id> を実行してください。COMMITTED まで完走したら /crowi-complete-feature、中断・引き継ぎ時は /crowi-handoff を実行。push は禁止(ユーザー指示待ち)。判断に詰まったら advisor ではなく manager に agmsg で相談してください。
+crowi-kickoff からの指示です。まず `~/.agents/skills/agmsg/scripts/actas-claim.sh "$(pwd)" claude-code <id> "$CLAUDE_CODE_SESSION_ID"` を実行し、出力に delivery=native があれば agmsg の新着はそのまま届くので、何も起動しないでください。無いときだけ ~/.dotfiles/bin/agmsg-wait <id> を Bash の run_in_background: true・timeout: 2147483647 で起動してください (Monitor は使わない。新着で終了したら対応する前に同じコマンドで起動し直す)。続けて node .claude/scripts/session-recovery.mjs claim --role implementer --task <id> で役割を記録してください (再起動の後、SessionStart hook がこの task の続け方を知らせます。出力の status が conflict なら別のセッションが同じ task を持っているので、実装に入らず manager に知らせる。このスクリプトがまだ無いラインの checkout なら飛ばす)。次に /crowi-feature <id> を実行してください。COMMITTED まで完走したら /crowi-complete-feature、中断・引き継ぎ時は /crowi-handoff を実行。push は禁止(ユーザー指示待ち)。判断に詰まったら advisor ではなく manager に agmsg で相談してください。
 MSG
 ~/.dotfiles/bin/tmux-submit "<claude の pane_id>" <scratch>/kickoff-instruction.txt
 ```
@@ -304,6 +308,7 @@ MSG
 cd <worktree-abs-path> && claude
 → 最初に: /agmsg actas <id>        (受信を自分宛に絞る。省くと他 role 宛まで流れ込む)
 → 続けて: actas-claim.sh で delivery=native を確かめ、出ないときだけ ~/.dotfiles/bin/agmsg-wait <id> を background Bash (timeout 2147483647) で起動 (Monitor は使わない)
+→ 記録:   node .claude/scripts/session-recovery.mjs claim --role implementer --task <id>
 → 次に:   /crowi-feature <id>
 → 完了時: /crowi-complete-feature / 中断時: /crowi-handoff
 ```
