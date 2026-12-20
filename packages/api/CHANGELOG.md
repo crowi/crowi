@@ -1,5 +1,15 @@
 # @crowi/api
 
+## 2.0.0-rc.43
+
+### Patch Changes
+
+- Updated dependencies [e0d7c0b]
+- Updated dependencies [ee5ab27]
+  - @crowi/plugin-api@2.0.0-rc.43
+  - @crowi/runner@0.1.0-rc.4
+  - @crowi/api-contract@2.0.0-rc.43
+
 ## 2.0.0-rc.42
 
 ### Patch Changes
