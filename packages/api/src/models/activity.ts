@@ -1,6 +1,6 @@
-import Crowi from 'src/crowi';
-import { Types, Document, Model, Schema, model } from 'mongoose';
 import Debug from 'debug';
+import { Document, Model, model, Schema, Types } from 'mongoose';
+import Crowi from 'src/crowi';
 import ActivityDefine from 'src/util/activity-define';
 import { selectReadableRecipients } from 'src/util/notification-recipients';
 
@@ -89,10 +89,15 @@ export default (crowi: Crowi) => {
    * @param {object} parameters
    */
   activitySchema.statics.removeByParameters = async function (parameters) {
-    const activity = await Activity.findOne(parameters);
-    activityEvent.emit('remove', activity);
+    // Every matching row leaves the notifications that reference it, not only the first: rows that piled up while an
+    // earlier delete did not match would otherwise stay referenced after the deleteMany below removes them.
+    const activities = await Activity.find(parameters);
+    for (const activity of activities) {
+      activityEvent.emit('remove', activity);
+    }
 
-    return Activity.deleteMany(parameters).exec();
+    // Delete exactly the rows announced above, so a row created in between keeps its notification.
+    return Activity.deleteMany({ _id: { $in: activities.map((activity) => activity._id) } }).exec();
   };
 
   /**
@@ -138,7 +143,8 @@ export default (crowi: Crowi) => {
     const parameters = {
       user: user._id,
       targetModel: ActivityDefine.MODEL_PAGE,
-      target: page,
+      // `target` is a Mixed path: a document stored here is not cast to its id for the watcher lookup or the unlike query.
+      target: page._id,
       action: ActivityDefine.ACTION_LIKE,
     };
 
@@ -152,9 +158,9 @@ export default (crowi: Crowi) => {
    */
   activitySchema.statics.removeByPageUnlike = function (page, user) {
     const parameters = {
-      user: user,
+      user: user._id,
       targetModel: ActivityDefine.MODEL_PAGE,
-      target: page,
+      target: page._id,
       action: ActivityDefine.ACTION_LIKE,
     };
 
@@ -308,14 +314,16 @@ export default (crowi: Crowi) => {
 
   // because mongoose's 'remove' hook fired only when remove by a method of Document (not by a Model method)
   // move 'save' hook from mongoose's events to activityEvent if I have a time.
-  activityEvent.on('remove', async function (activity: ActivityDocument) {
+  activityEvent.on('remove', (activity: ActivityDocument) => {
     const Notification = crowi.model('Notification');
 
-    try {
-      await Notification.removeActivity(activity);
-    } catch (err) {
-      debug(err);
-    }
+    crowi.trackSideEffect(
+      Promise.resolve()
+        .then(() => Notification.removeActivity(activity))
+        .catch((err) => {
+          debug(err);
+        }),
+    );
   });
 
   const Activity = model<ActivityDocument, ActivityModel>('Activity', activitySchema);
