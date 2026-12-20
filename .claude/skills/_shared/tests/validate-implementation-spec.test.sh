@@ -1544,4 +1544,83 @@ grep -q "^INPUT: head=$expected_head spec=$expected_digest$" "$OUTPUT" \
 grep -q "^READY: .* head=$expected_head spec=$expected_digest$" "$OUTPUT" \
   || fail "the READY line must carry the head and spec digest"
 
+# The freshness check asks git once for all references, not once per
+# reference: one status (plus the final recheck) and one diff, whatever the
+# number of paths.
+COUNT_REPO="$TMP_ROOT/git-count-repo"
+cp -R "$REPO" "$COUNT_REPO"
+git -C "$COUNT_REPO" reset -q --hard "$BASE_SHA"
+write_ready_spec "$COUNT_REPO/specs/ready.md" "$BASE_SHA" "src/export/export.ts"
+COUNT_SHIM_DIR="$TMP_ROOT/git-count-shim"
+mkdir -p "$COUNT_SHIM_DIR"
+cat >"$COUNT_SHIM_DIR/git" <<'SHIM'
+#!/usr/bin/env bash
+echo "$1" >>"$GIT_CALL_LOG"
+exec "$REAL_GIT_BIN" "$@"
+SHIM
+chmod +x "$COUNT_SHIM_DIR/git"
+GIT_CALL_LOG="$TMP_ROOT/git-call-log"
+rm -f "$GIT_CALL_LOG"
+export GIT_CALL_LOG
+status="$(run_validator_with_path "$COUNT_REPO" "$COUNT_REPO/specs/ready.md" "$OUTPUT" "$COUNT_SHIM_DIR")"
+assert_status 0 "$status" "the git-count fixture must be ready ($(cat "$OUTPUT"))"
+[[ "$(grep -c '^status$' "$GIT_CALL_LOG")" -eq 2 ]] || fail "status must run once for all references plus the final recheck ($(sort "$GIT_CALL_LOG" | uniq -c | tr '\n' ' '))"
+[[ "$(grep -c '^diff$' "$GIT_CALL_LOG")" -eq 1 ]] || fail "diff must run once for all references"
+unset GIT_CALL_LOG
+
+# A path git would read as a pattern keeps its own lookups, and is still found
+# dirty or changed.
+PATTERN_REPO="$TMP_ROOT/pattern-path-repo"
+cp -R "$REPO" "$PATTERN_REPO"
+git -C "$PATTERN_REPO" reset -q --hard "$BASE_SHA"
+mkdir -p "$PATTERN_REPO/src/export/[slug]"
+printf 'export function slugPage() {}\n' >"$PATTERN_REPO/src/export/[slug]/page.ts"
+git -C "$PATTERN_REPO" add "src/export/[slug]/page.ts"
+git -C "$PATTERN_REPO" commit -qm "add bracketed route"
+PATTERN_BASE="$(git -C "$PATTERN_REPO" rev-parse HEAD)"
+write_ready_spec "$PATTERN_REPO/specs/ready.md" "$PATTERN_BASE" "src/export/[slug]/page.ts" "slugPage"
+status="$(run_validator "$PATTERN_REPO" "$PATTERN_REPO/specs/ready.md" "$OUTPUT")"
+assert_status 0 "$status" "a clean bracketed path must be ready ($(cat "$OUTPUT"))"
+printf 'export function slugPage() { return 1 }\n' >"$PATTERN_REPO/src/export/[slug]/page.ts"
+status="$(run_validator "$PATTERN_REPO" "$PATTERN_REPO/specs/ready.md" "$OUTPUT")"
+assert_status 1 "$status" "a dirty bracketed path must be stale"
+grep -q '^ERROR: spec is stale: referenced path has uncommitted changes: src/export/\[slug\]/page.ts$' "$OUTPUT" \
+  || fail "a dirty bracketed path must be named ($(cat "$OUTPUT"))"
+git -C "$PATTERN_REPO" commit -qam "change bracketed route"
+status="$(run_validator "$PATTERN_REPO" "$PATTERN_REPO/specs/ready.md" "$OUTPUT")"
+assert_status 1 "$status" "a bracketed path changed after grounded_at must be stale"
+grep -q 'symbol lines differ: src/export/\[slug\]/page.ts#slugPage$' "$OUTPUT" \
+  || fail "a changed bracketed path must be compared by symbol ($(cat "$OUTPUT"))"
+
+# An untracked file inside an untracked directory is still found dirty when
+# status reports only the directory.
+UNTRACKED_REPO="$TMP_ROOT/untracked-dir-repo"
+cp -R "$REPO" "$UNTRACKED_REPO"
+git -C "$UNTRACKED_REPO" reset -q --hard "$BASE_SHA"
+mkdir -p "$UNTRACKED_REPO/src/fresh"
+printf 'export function freshRows() {}\n' >"$UNTRACKED_REPO/src/fresh/rows.ts"
+write_ready_spec "$UNTRACKED_REPO/specs/ready.md" "$BASE_SHA" "src/fresh/rows.ts" "freshRows"
+status="$(run_validator "$UNTRACKED_REPO" "$UNTRACKED_REPO/specs/ready.md" "$OUTPUT")"
+assert_status 1 "$status" "an untracked referenced file must be stale"
+grep -q '^ERROR: spec is stale: referenced path has uncommitted changes: src/fresh/rows.ts$' "$OUTPUT" \
+  || fail "an untracked file in an untracked directory must be named ($(cat "$OUTPUT"))"
+
+# A failed blob batch falls back to reading each blob, with the same verdict.
+CATFILE_SHIM_DIR="$TMP_ROOT/catfile-shim"
+mkdir -p "$CATFILE_SHIM_DIR"
+cat >"$CATFILE_SHIM_DIR/git" <<'SHIM'
+#!/usr/bin/env bash
+if [[ "$1" == "cat-file" && "$2" == "--batch" ]]; then
+  echo "0000000000000000000000000000000000000000 blob 999"
+  echo "truncated"
+  exit 128
+fi
+exec "$REAL_GIT_BIN" "$@"
+SHIM
+chmod +x "$CATFILE_SHIM_DIR/git"
+status="$(run_validator_with_path "$WARN_CHAIN_REPO" "$WARN_CHAIN_REPO/specs/ready.md" "$OUTPUT" "$CATFILE_SHIM_DIR")"
+assert_status 0 "$status" "a failed blob batch must fall back to per-path reads ($(cat "$OUTPUT"))"
+grep -q '^WARN: referenced path changed but grounded symbol lines are identical: src/export/client-chain.ts (symbols: CrowiApiClient)$' "$OUTPUT" \
+  || fail "the per-path fallback must reach the same WARN ($(cat "$OUTPUT"))"
+
 echo "PASS: validate-implementation-spec"
