@@ -1,9 +1,12 @@
 import { randomUUID } from 'node:crypto';
 import type {
+  Page,
   PageCallerAccess,
   PageContentType,
   PageListRow,
   PageListRowWithCallerAccess,
+  PageWithCallerAccess,
+  PageWithRevision,
   Revision,
   RevisionListRow,
   RevisionMetaShape,
@@ -18,7 +21,7 @@ import type { UserDocument } from 'src/models/user';
 import { coreLogger } from 'src/renderer';
 import { hasPendingRenderMarker, redispatchPendingCodeBlocks } from 'src/renderer/core';
 import { RENDERER_PIPELINE_VERSION } from 'src/renderer/version';
-import { toRevisionBodyResponse, toRevisionBaseResponse, type RevisionResponseSource } from './revision-response';
+import { type RevisionResponseSource, toRevisionBaseResponse, toRevisionBodyResponse } from './revision-response';
 import { type PopulatedUser, resolvePageUser, toISOStringOrNull, toPlainPageUserSource, toStringId } from './ts-rest-helpers';
 
 /**
@@ -408,9 +411,37 @@ export type PageToResponseOptions = RevisionResponseOptions & {
   access?: PageCallerAccess | null;
 };
 
+// The public keys the detail and list-row serializers share: everything except
+// `_id`, `path`, `revision` and `access`. Derived from the contract so a field
+// that drifts from the published schema fails type-check.
+type PageResponseFields = Pick<
+  PageWithRevision,
+  | 'redirectTo'
+  | 'status'
+  | 'grant'
+  | 'creator'
+  | 'lastUpdateUser'
+  | 'commentCount'
+  | 'extended'
+  | 'createdAt'
+  | 'updatedAt'
+  | 'latestRevision'
+  | 'likerCount'
+  | 'seenUsersCount'
+  | 'isLiked'
+  | 'contentType'
+>;
+
+/** `pageToResponse` result: `revision` is absent when the page carries no populated Revision. */
+export type ProjectedPageResponse = Pick<Page, '_id' | 'path' | 'access'> & PageResponseFields & { revision?: Revision };
+export type ProjectedPageResponseWithCallerAccess = ProjectedPageResponse & Pick<PageWithCallerAccess, 'access'>;
+
+/** Narrows a projected page to one that carries its Revision, keeping any `access` guarantee. */
+export const hasProjectedRevision = <T extends ProjectedPageResponse>(page: T): page is T & { revision: Revision } => page.revision !== undefined;
+
 // Page fields shared by the detail and list-row serializers (everything
 // except `revision`, which differs per shape).
-const pageCommonFields = (page: EnrichedPage) => {
+const pageCommonFields = (page: EnrichedPage): { pageObj: PageLike; fields: PageResponseFields } => {
   const pageObj: PageLike = typeof (page as PageDocument).toObject === 'function' ? (page as PageDocument).toObject() : (page as PageLike);
   // latestRevision / likerCount / seenUsersCount / isLiked are dynamic
   // properties assigned onto the Mongoose document (populatePageData,
@@ -457,12 +488,15 @@ const pageCommonFields = (page: EnrichedPage) => {
  * fallback; a Page that never went through the helper fails type-check
  * here rather than silently emitting zeroed-out counts.
  *
- * Returns `any` because the runtime shape satisfies either `Page` or
- * `PageWithRevision` depending on whether revision was populated; ts-rest
- * contracts pin one or the other and each handler narrows at its return.
+ * Overloads: an `access` that is a value or `null` yields the caller-access
+ * variant. Narrow `revision` with `hasProjectedRevision`.
  */
-// biome-ignore lint/suspicious/noExplicitAny: see jsdoc
-export const pageToResponse = (page: EnrichedPage, options: PageToResponseOptions = {}): any => {
+export function pageToResponse(
+  page: EnrichedPage,
+  options: PageToResponseOptions & { access: PageWithCallerAccess['access'] },
+): ProjectedPageResponseWithCallerAccess;
+export function pageToResponse(page: EnrichedPage, options?: PageToResponseOptions): ProjectedPageResponse;
+export function pageToResponse(page: EnrichedPage, options: PageToResponseOptions = {}): ProjectedPageResponse {
   const { pageObj, fields } = pageCommonFields(page);
 
   return {
@@ -475,7 +509,7 @@ export const pageToResponse = (page: EnrichedPage, options: PageToResponseOption
     ...fields,
     ...(options.access !== undefined ? { access: options.access } : {}),
   };
-};
+}
 
 /**
  * Page-list-row counterpart of `pageToResponse`: the revision is serialized
