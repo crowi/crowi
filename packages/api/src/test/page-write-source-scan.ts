@@ -1321,6 +1321,8 @@ export interface PageViewMemberCall {
   symbol: string;
   /** The member called on the view: a static, a Mongoose Model function or a generic write. */
   member: string;
+  /** The 1-based source line where the call expression starts, to tell one anonymous route callback from another. */
+  line: number;
 }
 
 /**
@@ -1341,7 +1343,7 @@ export function scanPageViewMemberCalls(program: ts.Program, options: { repoRoot
           const member = propertyName(callee);
           const receiver = callee.expression;
           if (member && scanner.classify(receiver) === 'page-model' && !scanner.isRawPageModel(receiver)) {
-            calls.push({ file: relative, symbol: scanner.symbolAt(node), member });
+            calls.push({ file: relative, symbol: scanner.symbolAt(node), member, line: file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1 });
           }
         }
       }

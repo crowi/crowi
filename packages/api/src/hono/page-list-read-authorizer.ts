@@ -4,6 +4,7 @@ import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { DECISION_PAGE_FIELDS } from 'src/models/page-read-evidence';
 import type { MongoosePageListStorage } from 'src/repository/mongoose/page-repository';
+import type { PageChildDescendantRow } from 'src/repository/page-repository';
 import {
   authorizePageRead,
   createCallerAccessNullReporter,
@@ -11,7 +12,8 @@ import {
   projectViewerCallerAccess,
   readPageListScope,
 } from 'src/service/page-authorization-read';
-import type { PageListAccessAuthorizer, PageListReadAuthorizer } from 'src/service/page-list-read-authorizer';
+import type { CallerAccessCredential } from 'src/service/page-caller-access';
+import type { ListAccessMap, PageListAccessAuthorizer, PageListReadAuthorizer } from 'src/service/page-list-read-authorizer';
 import type { PageListReadScope } from 'src/service/page-list-read-scope';
 import { classifyPageReadError } from 'src/service/page-read-authorizer';
 
@@ -59,10 +61,56 @@ export const createPageListAccessAuthorizer = (crowi: Crowi, listStorage: Mongoo
     }
   };
 
+  /**
+   * The access of the sidebar rows a scan of the very `scope` returned. Their ids are read again under the viewer that
+   * scope was issued with, so a Page that moved or went unreadable since the scan is unknown (null) rather than decided
+   * from the scan. A row this adapter's repository did not return under this scope is unknown, and so is its id.
+   */
+  const projectChildCallerAccess = async (
+    scope: PageListReadScope,
+    rows: readonly PageChildDescendantRow[],
+    credential: CallerAccessCredential,
+    report: ReturnType<typeof createCallerAccessNullReporter>,
+  ): Promise<ListAccessMap> => {
+    const nulls = new Map<string, PageCallerAccess | null>(rows.map((row) => [row.id, null]));
+    if (rows.length === 0) return nulls;
+    const viewer = getPageListScopeViewer(scope);
+    if (viewer === undefined || scope.lifecycle !== 'live') {
+      report('no-model-context');
+      return nulls;
+    }
+    const known = new Set<string>();
+    const unknown = new Set<string>();
+    for (const row of rows) {
+      const id = listStorage.getChildRowId(row, scope);
+      if (id === undefined) unknown.add(row.id);
+      else known.add(id);
+    }
+    if (unknown.size > 0) report('evidence-malformed');
+    // A row without evidence that shares an id with a scanned row must not hand it a decision.
+    const ids = [...known].filter((id) => !unknown.has(id));
+    if (ids.length === 0) return nulls;
+    try {
+      // eslint-disable-next-line no-restricted-syntax -- re-reads the exact output rows under the issued list scope before projecting caller access
+      const reread = await Page.find({ _id: { $in: ids.map((id) => new Types.ObjectId(id)) }, $and: [viewer.readFilter] })
+        .select(DECISION_PAGE_FIELDS)
+        .lean<Record<string, unknown>[]>()
+        .exec();
+      const access = await projectViewerCallerAccess(crowi, viewer, reread, credential, report);
+      for (const id of ids) nulls.set(id, access.get(id) ?? null);
+    } catch (err) {
+      report('reread-failed', err);
+      for (const id of ids) nulls.set(id, null);
+    }
+    return nulls;
+  };
+
   const projectCallerAccess: PageListAccessAuthorizer['projectCallerAccess'] = async (batches, credential) => {
     const report = createCallerAccessNullReporter();
     return Promise.all(
-      batches.map(async ({ scope, rows }): Promise<ReadonlyMap<string, PageCallerAccess | null>> => {
+      batches.map(async (batch): Promise<ReadonlyMap<string, PageCallerAccess | null>> => {
+        if (batch.kind === 'children') return projectChildCallerAccess(batch.scope, batch.rows, credential, report);
+        const { scope, rows } = batch;
         const nulls = new Map<string, PageCallerAccess | null>(rows.map((row) => [row.id, null]));
         if (rows.length === 0) return nulls;
         const viewer = getPageListScopeViewer(scope);

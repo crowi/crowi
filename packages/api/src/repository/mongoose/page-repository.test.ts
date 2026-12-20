@@ -7,6 +7,9 @@ import { creatorPageListMatch } from 'src/models/page-visibility';
 import { readPageListScope, readViewer } from 'src/service/page-authorization-read';
 import { captureQueries, readPreferenceMode } from 'src/test/authorization-fixtures';
 import {
+  describeChildPageRepositoryContract,
+  describePageAutocompleteRepositoryContract,
+  describePageChildUpdaterRepositoryContract,
   describePageRepositoryContract,
   describePathListRepositoryContract,
   describeUserPageListRelationsContract,
@@ -58,7 +61,8 @@ const harness =
   <R>(make: () => R) =>
   async (fixture: PageListFixture): Promise<PageListHarness<R>> => {
     await seed(fixture);
-    return { repository: make(), cleanup: () => cleanup(fixture) };
+    // The seed turns the last editor's id into an ObjectId, which is what a scan then hands back.
+    return { repository: make(), cleanup: () => cleanup(fixture), storedUpdaterRefOf: (value) => (value === null ? null : oid(value)) };
   };
 
 describePageRepositoryContract(
@@ -68,6 +72,18 @@ describePageRepositoryContract(
 describePathListRepositoryContract(
   'mongoose',
   harness(() => createMongoosePageRepository(crowi.model('Page'))),
+);
+describeChildPageRepositoryContract(
+  'mongoose',
+  harness(() => createMongoosePageRepository(crowi.model('Page'))),
+);
+describePageAutocompleteRepositoryContract(
+  'mongoose',
+  harness(() => createMongoosePageRepository(crowi.model('Page'))),
+);
+describePageChildUpdaterRepositoryContract(
+  'mongoose',
+  harness(() => createMongooseUserRepository(crowi.model('User'))),
 );
 describeUserPageListRelationsContract(
   'mongoose',
@@ -484,5 +500,187 @@ describe('mongoose page repository path lists on stored data', () => {
     if (!foreign) throw new Error('no candidate');
     expect(await access.authorizePortalRevision(foreign, scope)).toBe(true);
     expect(await repository.completePortal(foreign, scope)).toBeNull();
+  });
+});
+
+describe('mongoose page repository child scan and completion on stored data', () => {
+  const Page = () => crowi.model('Page');
+  const ROOT = `/pcs-${Date.now()}`;
+  let viewer: Awaited<ReturnType<typeof createTestUser>>['user'];
+  let other: Awaited<ReturnType<typeof createTestUser>>['user'];
+
+  beforeAll(async () => {
+    viewer = (await createTestUser({ name: 'PCS viewer', username: `pcs-viewer-${Date.now()}`, email: `pcs-viewer-${Date.now()}@example.test` })).user;
+    other = (await createTestUser({ name: 'PCS other', username: `pcs-other-${Date.now()}`, email: `pcs-other-${Date.now()}@example.test` })).user;
+  });
+
+  afterEach(async () => {
+    await Page().collection.deleteMany({ path: { $regex: `^${ROOT}` } });
+  });
+
+  // A stored row as the Page model writes it, so the read filter admits it (a public row of one creator).
+  const rawRow = (path: string, extra: Record<string, unknown> = {}) => ({
+    _id: new Types.ObjectId(),
+    path,
+    creator: other._id,
+    lastUpdateUser: other._id,
+    grant: 1,
+    grantedUsers: [],
+    status: 'published',
+    redirectTo: null,
+    accessGeneration: 0,
+    accessPolicyTransition: null,
+    commentCount: 0,
+    extended: '{}',
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    contentType: 'markdown',
+    ...extra,
+  });
+  const scopeOf = (actor: { _id: Types.ObjectId }) => readPageListScope(crowi, actor._id, 'live');
+
+  it('reads the stored last editor and update time exactly as they are, whatever their type', async () => {
+    const editors: [string, unknown][] = [
+      ['missing', undefined],
+      ['null', null],
+      ['empty', ''],
+      ['id', new Types.ObjectId()],
+      ['number', 123],
+      ['upper hex', 'ABCDEF0123456789ABCDEF01'],
+      ['junk', 'not-an-id'],
+    ];
+    const times: [string, unknown][] = [
+      ['date', new Date('2026-02-03T04:05:06Z')],
+      ['iso string', '2026-02-03T04:05:06.000Z'],
+      ['plain string', 'tuesday'],
+      ['empty', ''],
+      ['missing', undefined],
+      ['null', null],
+      ['number', 12345],
+    ];
+    const docs = [
+      ...editors.map(([name, value]) => rawRow(`${ROOT}/editor/${name}`, value === undefined ? {} : { lastUpdateUser: value })),
+      ...times.map(([name, value]) => rawRow(`${ROOT}/time/${name}`, value === undefined ? {} : { updatedAt: value })),
+    ];
+    for (const doc of docs) {
+      if (doc.path.includes('/editor/missing')) delete (doc as Record<string, unknown>).lastUpdateUser;
+      if (doc.path.includes('/time/missing')) delete (doc as Record<string, unknown>).updatedAt;
+    }
+    await Page().collection.insertMany(docs as never);
+    const repository = createMongoosePageRepository(Page());
+    const scope = await scopeOf(viewer);
+
+    const scanned = await repository.listChildDescendants(`${ROOT}/`, scope);
+    const completed = await repository.findAutocompleteCandidates(ROOT, 'prefix', scope);
+    expect(scanned).toHaveLength(docs.length);
+    expect(completed).toHaveLength(docs.length);
+    for (const doc of docs) {
+      const row = scanned.find((candidate) => candidate.id === String(doc._id));
+      const candidate = completed.find((entry) => entry.id === String(doc._id));
+      expect(row?.storedUpdaterRef).toEqual(doc.lastUpdateUser);
+      expect(row?.storedUpdaterRef === undefined).toBe(doc.lastUpdateUser === undefined);
+      expect(row?.storedUpdatedAt).toEqual(doc.updatedAt);
+      expect(candidate?.storedUpdatedAt).toEqual(doc.updatedAt);
+      expect(row?.storedUpdatedAt === undefined).toBe(doc.updatedAt === undefined);
+    }
+    const byPath = (path: string) => scanned.find((row) => row.path === path);
+    expect(byPath(`${ROOT}/time/date`)?.storedUpdatedAt).toBeInstanceOf(Date);
+    expect(byPath(`${ROOT}/editor/id`)?.storedUpdaterRef).toBeInstanceOf(Types.ObjectId);
+  });
+
+  it('reads a literal, case-sensitive prefix with only the fields a node needs, under the scope, with no sort or limit', async () => {
+    await Page().collection.insertMany([
+      rawRow(`${ROOT}/a.b/one`),
+      rawRow(`${ROOT}/axb/two`),
+      rawRow(`${ROOT.toUpperCase()}/a.b/three`),
+      rawRow(`${ROOT}/a.b/private`, { grant: 4, grantedUsers: [other._id] }),
+      rawRow(`${ROOT}/a.b/ (x)+`),
+    ] as never);
+    const repository = createMongoosePageRepository(Page());
+    const capture = captureQueries();
+    let rows: Awaited<ReturnType<typeof repository.listChildDescendants>>;
+    try {
+      rows = await repository.listChildDescendants(`${ROOT}/a.b/`, await scopeOf(viewer));
+    } finally {
+      capture.restore();
+    }
+    expect(rows.map((row) => row.path).sort()).toEqual([`${ROOT}/a.b/ (x)+`, `${ROOT}/a.b/one`].sort());
+    const scan = capture.records.find(
+      (record) => record.model === 'Page' && record.op === 'find' && (record.filter.path as RegExp | undefined)?.source?.includes('a\\.b'),
+    );
+    expect(scan?.fields).toEqual({ _id: 1, path: 1, status: 1, updatedAt: 1, lastUpdateUser: 1, contentType: 1 });
+    expect(scan?.filter).toHaveProperty('$and');
+    expect(scan?.options).not.toHaveProperty('sort');
+    expect(scan?.options).not.toHaveProperty('limit');
+  });
+
+  it('keeps the candidate cap after the scope: unreadable matches past 200 do not push a readable one out', async () => {
+    const hidden = Array.from({ length: 205 }, (_, i) => rawRow(`${ROOT}/cap/hidden-${i}`, { grant: 4, grantedUsers: [other._id] }));
+    await Page().collection.insertMany([...hidden, rawRow(`${ROOT}/cap/visible`)] as never);
+    const repository = createMongoosePageRepository(Page());
+    const found = await repository.findAutocompleteCandidates(`${ROOT}/cap/`, 'prefix', await scopeOf(viewer));
+    expect(found.map((row) => row.path)).toEqual([`${ROOT}/cap/visible`]);
+  });
+
+  it('returns the first 200 readable matches in the database order, as the previous query did, with its projection and no sort', async () => {
+    await Page().collection.insertMany(Array.from({ length: 230 }, (_, i) => rawRow(`${ROOT}/many/p-${String(i).padStart(3, '0')}`)) as never);
+    const repository = createMongoosePageRepository(Page());
+    const scope = await scopeOf(viewer);
+    const capture = captureQueries();
+    let found: Awaited<ReturnType<typeof repository.findAutocompleteCandidates>>;
+    try {
+      found = await repository.findAutocompleteCandidates(`${ROOT}/many/P-`, 'prefix', scope);
+    } finally {
+      capture.restore();
+    }
+    const previous = await Page()
+      .find({ path: new RegExp(`^${`${ROOT}/many/P-`.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}`, 'i'), $and: [pageListScopeToViewer(scope).readFilter] })
+      .select('_id path updatedAt')
+      .limit(200)
+      .lean()
+      .exec();
+    expect(found).toHaveLength(200);
+    expect(found.map((row) => row.id)).toEqual(previous.map((row) => String(row._id)));
+    const query = capture.records.find(
+      (record) => record.model === 'Page' && record.op === 'find' && (record.filter.path as RegExp | undefined)?.source?.includes('many'),
+    );
+    expect(query?.fields).toEqual({ _id: 1, path: 1, updatedAt: 1 });
+    expect(query?.options).toMatchObject({ limit: 200 });
+    expect(query?.options).not.toHaveProperty('sort');
+  });
+});
+
+describe('mongoose user repository page child updaters on stored data', () => {
+  it('turns a stored createdAt-less user into the same plain values and rejects an id that is not an ObjectId', async () => {
+    const id = new Types.ObjectId();
+    await crowi
+      .model('User')
+      .collection.insertOne({ _id: id, username: `pcu-${Date.now()}`, name: 'No Created', email: 'pcu@example.test', status: 2 } as never);
+    try {
+      const users = createMongooseUserRepository(crowi.model('User'));
+      const [row] = await users.findPageChildUpdatersByIds([String(id)]);
+      expect(row).toEqual({
+        id: String(id),
+        username: expect.any(String),
+        name: 'No Created',
+        email: 'pcu@example.test',
+        image: undefined,
+        createdAt: undefined,
+        status: 2,
+      });
+      await expect(users.findPageChildUpdatersByIds(['not-an-id'])).rejects.toThrow();
+    } finally {
+      await crowi.model('User').collection.deleteOne({ _id: id } as never);
+    }
+  });
+
+  it('sends no query for no ids', async () => {
+    const capture = captureQueries();
+    try {
+      expect(await createMongooseUserRepository(crowi.model('User')).findPageChildUpdatersByIds([])).toEqual([]);
+    } finally {
+      capture.restore();
+    }
+    expect(capture.records).toEqual([]);
   });
 });

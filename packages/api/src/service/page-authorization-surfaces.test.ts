@@ -22,6 +22,14 @@ const read = (relative: string): string => fs.readFileSync(path.join(SRC, relati
 /** Source with comments removed, so a word in a doc comment never counts as a call. */
 const stripComments = (source: string): string => source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
 
+const sliceBetween = (source: string, start: RegExp, end: RegExp): string => {
+  const from = source.search(start);
+  if (from < 0) throw new Error(`no match for ${start}`);
+  const rest = source.slice(from);
+  const to = rest.slice(1).search(end);
+  return to < 0 ? rest : rest.slice(0, to + 1);
+};
+
 /** Every production module under `src`: no test, type test, declaration or fixture. */
 const productionFiles = (dir = SRC, out: string[] = []): string[] => {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -177,6 +185,25 @@ describe('read surfaces through one authorization facade (RFC-0026 read surfaces
           // The legacy path match is built only by that overload.
           expect(countIn(/[^d]startWithPageListMatch\(/g)).toEqual({ 'models/page-visibility.ts': 1, 'models/page.ts': 1 });
         });
+      });
+    });
+
+    describe('the sidebar and page-name completion reads', () => {
+      it('call each repository operation from one service, run one Page.find each in the repository, and re-read the output rows in the access adapter only', () => {
+        expect(countIn(/\.listChildDescendants\(/g)).toEqual({ 'service/page-children.ts': 1 });
+        expect(countIn(/\.findAutocompleteCandidates\(/g)).toEqual({ 'service/page-autocomplete.ts': 1 });
+        expect(countIn(/projectChildCallerAccess\(/g)).toEqual({ 'hono/page-list-read-authorizer.ts': 1 });
+        expect(countIn(/findChildSegments/g)).toEqual({});
+        const repository = stripComments(read('repository/mongoose/page-repository.ts'));
+        expect(sliceBetween(repository, /listChildDescendants: async/, /findAutocompleteCandidates: async/).match(/\.find\(/g)).toHaveLength(1);
+        expect(sliceBetween(repository, /findAutocompleteCandidates: async/, /locatePortal: async/).match(/\.find\(/g)).toHaveLength(1);
+        const adapter = stripComments(read('hono/page-list-read-authorizer.ts'));
+        expect(sliceBetween(adapter, /const projectChildCallerAccess = async/, /const projectCallerAccess: /).match(/Page\.find\(/g)).toHaveLength(1);
+        // The route holds no Page model for the completion, and the services reach no model or concrete repository.
+        expect(stripComments(read('hono/handlers/autocomplete.ts'))).not.toMatch(/model\('Page'\)/);
+        for (const file of ['service/page-children.ts', 'service/page-autocomplete.ts', 'service/page-children-grouping.ts']) {
+          expect({ file, models: /models\/|mongoose|repository\/mongoose/.test(stripComments(read(file))) }).toEqual({ file, models: false });
+        }
       });
     });
 

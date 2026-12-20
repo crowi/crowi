@@ -1,6 +1,7 @@
 import { Types } from 'mongoose';
 
 import type { UserDocument, UserModel } from 'src/models/user';
+import { toPlainPageUserSource } from 'src/util/ts-rest-helpers';
 
 import type { UserProfileRow, UserRepository } from '../user-repository';
 
@@ -25,5 +26,14 @@ export const createMongooseUserRepository = (users: UserModel): UserRepository =
   findById: async (id) => {
     const user = await users.findById(id);
     return user ? toUserProfileRow(user) : null;
+  },
+  findPageChildUpdatersByIds: async (ids) => {
+    if (ids.length === 0) return [];
+    const rows = await users
+      .find({ _id: { $in: ids.map((id) => new Types.ObjectId(id)) } })
+      .select('username name email image createdAt status')
+      .lean()
+      .exec();
+    return rows.map((row) => toPlainPageUserSource(row as Parameters<typeof toPlainPageUserSource>[0]));
   },
 });

@@ -1,8 +1,10 @@
 import * as fs from 'node:fs';
 import * as nodePath from 'node:path';
-import { RESERVED_TOP_LEVEL_NAMES, USER_TAB_NAMES } from '@crowi/api-contract';
+import { type PageCallerAccess, RESERVED_TOP_LEVEL_NAMES, USER_TAB_NAMES } from '@crowi/api-contract';
 import mongoose, { Types } from 'mongoose';
 import { ArtifactInternalError } from 'src/artifact/ingest';
+import { toPageChildrenResponse } from 'src/hono/handlers/page-children';
+import { createPageListReadAuthorizer } from 'src/hono/page-list-read-authorizer';
 import {
   ensurePageIndexes,
   isTransitionalPageStatus,
@@ -15,6 +17,9 @@ import {
   visiblePageGrantOr,
 } from 'src/models/page';
 import { readUserAuthorizationState } from 'src/models/user-authorization-state';
+import { createMongoosePageRepository } from 'src/repository/mongoose/page-repository';
+import { createMongooseUserRepository } from 'src/repository/mongoose/user-repository';
+import { createPageChildrenService } from 'src/service/page-children';
 import { PAGE_CONTENT_COMMAND_PROFILES, PAGE_WRITE_COMMANDS } from 'src/service/page-access/page-write-registry';
 import { ProtectedPageWriteConflictError } from 'src/service/page-access/protected-page-write';
 import * as pageAuthorizationEvaluator from 'src/service/page-authorization-evaluator';
@@ -40,6 +45,28 @@ import { creationFor, enableArmsForTest, pushRevisionForTest, resetArmsForTest, 
 import { allocateContentSequence } from 'src/service/page-history/content-sequence';
 import { crowi, Fixture } from 'src/test/setup';
 import { PAGE_LIST_PAGE_SELECT } from 'src/util/page-list-projection';
+
+/**
+ * The sidebar of `path` for `actor`, through the real repositories and authorizer and the children service, as the
+ * response body's nodes. `projectAccess` stands in for the access projection: it gets the ids of the rows asked for.
+ */
+const listChildSegmentsForTest = async (
+  path: string,
+  actor: { _id: Types.ObjectId },
+  depth: 1 | 2 = 1,
+  projectAccess?: (ids: readonly string[]) => Promise<ReadonlyMap<string, PageCallerAccess | null>>,
+) => {
+  const list = createPageChildrenService({
+    authorizer: createPageListReadAuthorizer(crowi),
+    pages: createMongoosePageRepository(crowi.model('Page')),
+    users: createMongooseUserRepository(crowi.model('User')),
+    access: {
+      projectCallerAccess: async (batches) =>
+        Promise.all(batches.map(async ({ rows }) => (projectAccess ? projectAccess(rows.map((row) => row.id)) : new Map()))),
+    },
+  });
+  return toPageChildrenResponse(await list({ actorId: actor._id.toHexString(), path, depth, credential: { kind: 'web', scopes: new Set() } })).children;
+};
 
 /** The read viewer a reading surface would resolve for `user`. */
 const viewerOf = (user: { _id: Types.ObjectId }, lifecycle: 'live' | 'any' = 'live') => readViewer(crowi, user._id, 'read', { lifecycle });
@@ -727,8 +754,8 @@ describe('Page', () => {
 
   // feature-child-segments-metadata: `lastUpdatedAt` / `updater` on each
   // `PageChildSegment` — additive contract fields derived within
-  // `findChildSegments`'s existing scan (no extra per-segment query).
-  describe('.findChildSegments (feature-child-segments-metadata)', () => {
+  // the children service's one scan (no extra per-segment query).
+  describe('page children service (feature-child-segments-metadata)', () => {
     let author;
     let other;
 
@@ -771,7 +798,7 @@ describe('Page', () => {
         },
       ]);
 
-      const segments = await Page.findChildSegments('/tree', await viewerOf(author));
+      const segments = await listChildSegmentsForTest('/tree', author);
       const leaf = segments.find((s) => s.segment === 'leaf');
       expect(leaf?.isPage).toBe(true);
       expect(leaf?.lastUpdatedAt).toBe(ownTime.toISOString());
@@ -802,7 +829,7 @@ describe('Page', () => {
         },
       ]);
 
-      const segments = await Page.findChildSegments('/tree', await viewerOf(author));
+      const segments = await listChildSegmentsForTest('/tree', author);
       const portal = segments.find((s) => s.segment === 'portal');
       expect(portal?.isPage).toBe(false);
       expect(portal?.hasPortal).toBe(true);
@@ -819,7 +846,7 @@ describe('Page', () => {
         { path: '/tree/onlyportal/', grant: Page.GRANT_PUBLIC, creator: author, status: 'published', updatedAt: portalTime, lastUpdateUser: author },
       ]);
 
-      const segments = await Page.findChildSegments('/tree', await viewerOf(author));
+      const segments = await listChildSegmentsForTest('/tree', author);
       const seg = segments.find((s) => s.segment === 'onlyportal');
       expect(seg?.isPage).toBe(false);
       expect(seg?.hasPortal).toBe(true);
@@ -846,7 +873,7 @@ describe('Page', () => {
 
       // `author` is neither the creator nor in `grantedUsers` of the
       // restricted descendant, so it must be invisible to them.
-      const segments = await Page.findChildSegments('/tree', await viewerOf(author));
+      const segments = await listChildSegmentsForTest('/tree', author);
       const seg = segments.find((s) => s.segment === 'secure');
       expect(seg?.count).toBe(0); // the hidden descendant isn't even counted
       expect(seg?.lastUpdatedAt).toBe(visibleTime.toISOString());
@@ -868,7 +895,7 @@ describe('Page', () => {
         },
       ]);
 
-      const segments = await Page.findChildSegments('/tree', await viewerOf(author));
+      const segments = await listChildSegmentsForTest('/tree', author);
       const seg = segments.find((s) => s.segment === 'mix');
       expect(seg?.count).toBe(0);
       expect(seg?.lastUpdatedAt).toBe(publishedTime.toISOString());
@@ -906,7 +933,7 @@ describe('Page', () => {
         },
       ]);
 
-      const segments = await Page.findChildSegments('/tree', await viewerOf(author));
+      const segments = await listChildSegmentsForTest('/tree', author);
       const seg = segments.find((s) => s.segment === 'hiddenportal');
       expect(seg?.hasPortal).toBe(false); // the hidden draft portal doc never sets this
       expect(seg?.count).toBe(1); // only the visible child is counted
@@ -943,7 +970,7 @@ describe('Page', () => {
         },
       ]);
 
-      const segments = await Page.findChildSegments('/tree', await viewerOf(author));
+      const segments = await listChildSegmentsForTest('/tree', author);
       const seg = segments.find((s) => s.segment === 'viewerdraft');
       expect(seg?.isPage).toBe(false);
       expect(seg?.hasPortal).toBe(false); // a draft portal never sets hasPortal
@@ -978,7 +1005,7 @@ describe('Page', () => {
         },
       ]);
 
-      const segments = await Page.findChildSegments('/tree', await viewerOf(author));
+      const segments = await listChildSegmentsForTest('/tree', author);
       const seg = segments.find((s) => s.segment === 'viewerdraft2');
       expect(seg?.isPage).toBe(false);
       expect(seg?.hasPortal).toBe(false);
@@ -1000,7 +1027,7 @@ describe('Page', () => {
         },
       ]);
 
-      const segments = await Page.findChildSegments('/tree', await viewerOf(author));
+      const segments = await listChildSegmentsForTest('/tree', author);
       const seg = segments.find((s) => s.segment === 'orphan');
       expect(seg?.isPage).toBe(true);
       expect(seg?.updater).toBeNull();
@@ -1012,7 +1039,7 @@ describe('Page', () => {
         { path: '/tree/legacy', grant: Page.GRANT_PUBLIC, creator: author, status: 'published', updatedAt: new Date('2019-01-01T00:00:00Z') },
       ]);
 
-      const segments = await Page.findChildSegments('/tree', await viewerOf(author));
+      const segments = await listChildSegmentsForTest('/tree', author);
       const seg = segments.find((s) => s.segment === 'legacy');
       expect(seg?.updater).toBeNull();
       expect(seg?.lastUpdatedAt).toBe('2019-01-01T00:00:00.000Z');
@@ -1027,7 +1054,7 @@ describe('Page', () => {
     test('lastUpdatedAt is null (no throw) when the representative page has no updatedAt (legacy row predating the field)', async () => {
       await Fixture.generate('Page', [{ path: '/tree/notimestamp', grant: Page.GRANT_PUBLIC, creator: author, status: 'published', lastUpdateUser: author }]);
 
-      const segments = await Page.findChildSegments('/tree', await viewerOf(author));
+      const segments = await listChildSegmentsForTest('/tree', author);
       const seg = segments.find((s) => s.segment === 'notimestamp');
       expect(seg?.isPage).toBe(true);
       expect(seg?.lastUpdatedAt).toBeNull();
@@ -1048,7 +1075,7 @@ describe('Page', () => {
           lastUpdateUser: author,
         },
       ]);
-      await Page.findChildSegments('/scale', await viewerOf(author));
+      await listChildSegmentsForTest('/scale', author);
       const smallPageCalls = pageFindSpy.mock.calls.length;
       const smallUserCalls = userFindSpy.mock.calls.length;
 
@@ -1067,7 +1094,7 @@ describe('Page', () => {
           lastUpdateUser: i % 2 === 0 ? author : other,
         })),
       );
-      await Page.findChildSegments('/scale', await viewerOf(author));
+      await listChildSegmentsForTest('/scale', author);
       const bigPageCalls = pageFindSpy.mock.calls.length;
       const bigUserCalls = userFindSpy.mock.calls.length;
 
@@ -1092,9 +1119,9 @@ describe('Page', () => {
           operations: { readContent: true, addComment: true, editContent: true, revertRevision: true, writeAttachments: true, changePolicy: true },
         }) as const;
 
-      test('without a callback every node answers null for both fields', async () => {
+      test('without a projection every node answers null for both fields', async () => {
         await Fixture.generate('Page', [publish('/acc/leaf'), publish('/acc/leaf/'), publish('/acc/dir/child')]);
-        const segments = await Page.findChildSegments('/acc', await viewerOf(author));
+        const segments = await listChildSegmentsForTest('/acc', author);
         expect(segments.length).toBeGreaterThan(0);
         for (const segment of segments) {
           expect(segment.pageAccess).toBeNull();
@@ -1102,7 +1129,7 @@ describe('Page', () => {
         }
       });
 
-      test('the callback receives only the leaf and published portal ids of the output nodes, once, and each field maps to its own page', async () => {
+      test('the projection receives only the leaf and published portal ids of the output nodes, once, and each field maps to its own page', async () => {
         const [leaf, portal, nested, draftPortal, ownDraftLeaf] = await Fixture.generate('Page', [
           publish('/acc/leaf'),
           publish('/acc/leaf/'),
@@ -1116,11 +1143,9 @@ describe('Page', () => {
           [portal._id.toString(), access('manage')],
           [ownDraftLeaf._id.toString(), access('edit')],
         ]);
-        const segments = await Page.findChildSegments('/acc', await viewerOf(author), 1, {
-          projectAccess: async (ids) => {
-            seen.push(ids.map(String).sort());
-            return levels;
-          },
+        const segments = await listChildSegmentsForTest('/acc', author, 1, async (ids) => {
+          seen.push([...ids].sort());
+          return levels;
         });
 
         expect(seen).toEqual([[leaf._id.toString(), portal._id.toString(), ownDraftLeaf._id.toString()].sort()]);
@@ -1134,15 +1159,15 @@ describe('Page', () => {
         expect(bySegment('ghost')).toBeUndefined();
       });
 
-      test('an id the callback does not answer is null, and the callback is not called when no node has a page', async () => {
+      test('an id the projection does not answer is null, and it is not called when no node has a page', async () => {
         await Fixture.generate('Page', [publish('/acc/leaf')]);
-        const partial = await Page.findChildSegments('/acc', await viewerOf(author), 1, { projectAccess: async () => new Map() });
+        const partial = await listChildSegmentsForTest('/acc', author, 1, async () => new Map());
         expect(partial[0]).toMatchObject({ isPage: true, pageAccess: null, portalAccess: null });
 
         await Page.deleteMany({});
         await Fixture.generate('Page', [publish('/acc/dir/only')]);
         const projectAccess = jest.fn(async () => new Map());
-        await Page.findChildSegments('/acc', await viewerOf(author), 1, { projectAccess });
+        await listChildSegmentsForTest('/acc', author, 1, projectAccess);
         expect(projectAccess).not.toHaveBeenCalled();
       });
 
@@ -1153,11 +1178,9 @@ describe('Page', () => {
           publish('/s/2026/08/07/report/'),
         ]);
         const calls: string[][] = [];
-        await Page.findChildSegments('/s/2026/08', await viewerOf(author), 2, {
-          projectAccess: async (ids) => {
-            calls.push(ids.map(String).sort());
-            return new Map();
-          },
+        await listChildSegmentsForTest('/s/2026/08', author, 2, async (ids) => {
+          calls.push([...ids].sort());
+          return new Map();
         });
         expect(calls).toEqual([[spec._id.toString(), report._id.toString(), reportPortal._id.toString()].sort()]);
       });
@@ -1171,14 +1194,14 @@ describe('Page', () => {
       test('depth defaults to 1 — only first-level segments, exactly as before', async () => {
         await Fixture.generate('Page', [publish('/s/2026/08/03/spec'), publish('/s/2026/08/07/report')]);
 
-        const segments = await Page.findChildSegments('/s/2026/08', await viewerOf(author));
+        const segments = await listChildSegmentsForTest('/s/2026/08', author);
         expect(segments.map((seg) => seg.path)).toEqual(['/s/2026/08/03/', '/s/2026/08/07/']);
       });
 
       test('depth 2 adds the second level, each row carrying its own full path', async () => {
         await Fixture.generate('Page', [publish('/s/2026/08/03/spec'), publish('/s/2026/08/07/report'), publish('/s/2026/08/09')]);
 
-        const segments = await Page.findChildSegments('/s/2026/08', await viewerOf(author), 2);
+        const segments = await listChildSegmentsForTest('/s/2026/08', author, 2);
         expect(segments.map((seg) => seg.path)).toEqual(['/s/2026/08/03/', '/s/2026/08/03/spec/', '/s/2026/08/07/', '/s/2026/08/07/report/', '/s/2026/08/09/']);
         const report = segments.find((seg) => seg.segment === 'report');
         expect(report?.isPage).toBe(true);
@@ -1190,7 +1213,7 @@ describe('Page', () => {
       test('a deep row reports its own descendant count and portal flag', async () => {
         await Fixture.generate('Page', [publish('/s/2026/08/07/report'), publish('/s/2026/08/07/report/'), publish('/s/2026/08/07/report/admin')]);
 
-        const segments = await Page.findChildSegments('/s/2026/08', await viewerOf(author), 2);
+        const segments = await listChildSegmentsForTest('/s/2026/08', author, 2);
         const report = segments.find((seg) => seg.segment === 'report');
         expect(report?.isPage).toBe(true);
         expect(report?.hasPortal).toBe(true);
@@ -1205,7 +1228,7 @@ describe('Page', () => {
           { path: '/s/2026/08/07/secret', grant: Page.GRANT_OWNER, creator: other, status: 'published', updatedAt: new Date(), lastUpdateUser: other },
         ]);
 
-        const segments = await Page.findChildSegments('/s/2026/08', await viewerOf(author), 2);
+        const segments = await listChildSegmentsForTest('/s/2026/08', author, 2);
         expect(segments.map((seg) => seg.segment)).toEqual(['07', 'public']);
       });
 
@@ -1215,7 +1238,7 @@ describe('Page', () => {
           { path: '/s/2026/08/07/draft/', grant: Page.GRANT_PUBLIC, creator: author, status: 'draft', updatedAt: new Date(), lastUpdateUser: author },
         ]);
 
-        const segments = await Page.findChildSegments('/s/2026/08', await viewerOf(author), 2);
+        const segments = await listChildSegmentsForTest('/s/2026/08', author, 2);
         expect(segments.some((seg) => seg.segment === 'draft')).toBe(false);
       });
 
@@ -1227,7 +1250,7 @@ describe('Page', () => {
       test('a path with an empty segment contributes no node at any depth', async () => {
         await Fixture.generate('Page', [publish('/s/2026/08/07/report'), publish('/s/2026/08//ghost'), publish('/s/2026/09//')]);
 
-        const segments = await Page.findChildSegments('/s/2026', await viewerOf(author), 2);
+        const segments = await listChildSegmentsForTest('/s/2026', author, 2);
         expect(segments.map((seg) => seg.path)).toEqual(['/s/2026/08/', '/s/2026/08/07/']);
       });
 
@@ -1236,7 +1259,7 @@ describe('Page', () => {
         const pageFindSpy = jest.spyOn(Page, 'find');
         const userFindSpy = jest.spyOn(User, 'find');
 
-        await Page.findChildSegments('/s/2026/08', await viewerOf(author), 2);
+        await listChildSegmentsForTest('/s/2026/08', author, 2);
 
         expect(pageFindSpy.mock.calls.length).toBe(1);
         expect(userFindSpy.mock.calls.length).toBe(1);
@@ -1252,7 +1275,7 @@ describe('Page', () => {
       test("reports a page node's own kind, defaulting a hint-less legacy page to markdown", async () => {
         await Fixture.generate('Page', [publish('/k/art', 'artifact'), publish('/k/md', 'markdown'), publish('/k/legacy')]);
 
-        const segments = await Page.findChildSegments('/k', await viewerOf(author));
+        const segments = await listChildSegmentsForTest('/k', author);
         const bySegment = Object.fromEntries(segments.map((seg) => [seg.segment, seg.contentType]));
         expect(bySegment).toEqual({ art: 'artifact', md: 'markdown', legacy: 'markdown' });
       });
@@ -1260,7 +1283,7 @@ describe('Page', () => {
       test('omits it on a node with no page of its own, even when a portal or descendant there is an artifact', async () => {
         await Fixture.generate('Page', [publish('/k/dir/', 'artifact'), publish('/k/dir/child', 'artifact')]);
 
-        const segments = await Page.findChildSegments('/k', await viewerOf(author));
+        const segments = await listChildSegmentsForTest('/k', author);
         const dir = segments.find((seg) => seg.segment === 'dir');
         expect(dir?.isPage).toBe(false);
         expect(dir && 'contentType' in dir).toBe(false);
@@ -1269,7 +1292,7 @@ describe('Page', () => {
       test("a folder that is also a page carries that page's kind, not its descendants'", async () => {
         await Fixture.generate('Page', [publish('/k/both', 'artifact'), publish('/k/both/child', 'markdown')]);
 
-        const segments = await Page.findChildSegments('/k', await viewerOf(author), 2);
+        const segments = await listChildSegmentsForTest('/k', author, 2);
         expect(segments.find((seg) => seg.segment === 'both')?.contentType).toBe('artifact');
         expect(segments.find((seg) => seg.segment === 'child')?.contentType).toBe('markdown');
       });

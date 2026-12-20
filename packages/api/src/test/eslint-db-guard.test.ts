@@ -228,6 +228,17 @@ const PAGE_LIST_PATHS = [
   ['service', 'creator-page-list.unit.test.ts'],
   ['hono', 'handlers', 'user-page.unit.test.ts'],
   ['hono', 'handlers', 'user-page-screen.test-d.ts'],
+  ['service', 'page-children-grouping.ts'],
+  ['service', 'page-children.ts'],
+  ['service', 'page-autocomplete.ts'],
+  ['hono', 'handlers', 'page-children.ts'],
+  ['hono', 'handlers', 'page-autocomplete.ts'],
+  ['hono', 'handlers', 'autocomplete.ts'],
+  ['service', 'page-children.unit.test.ts'],
+  ['service', 'page-autocomplete.unit.test.ts'],
+  ['hono', 'handlers', 'page-children.unit.test.ts'],
+  ['hono', 'handlers', 'page-autocomplete.unit.test.ts'],
+  ['hono', 'handlers', 'page-children-autocomplete.test-d.ts'],
 ].map((segments) => path.join(API_ROOT, 'src', ...segments));
 const PAGE_VIEW_PATHS = [
   ['service', 'page-view.ts'],
@@ -1144,6 +1155,7 @@ describe('page read chokepoint guard (packages/api/eslint.config.mjs)', () => {
     'findUnfurlablePagesByIds',
     'findUnfurlablePagesByPaths',
     'findListByCreator',
+    'findChildSegments',
   ];
 
   it.each(RAW_STATICS)('flags Page.%s in a production handler', async (method) => {
@@ -1321,11 +1333,13 @@ describe('read layer dependency guard — path lists (packages/api/eslint.config
     }
   });
 
-  describe('the two reasoned exceptions of the concrete access authorizer', () => {
+  describe('the three reasoned exceptions of the concrete access authorizer', () => {
     const AUTHORIZER = at('hono', 'page-list-read-authorizer.ts');
     const AUTHORIZE_REASON =
       '// eslint-disable-next-line no-restricted-syntax -- the historical portal revision is authorized for the exact candidate the list scope just located; only a boolean leaves this adapter';
     const OCCUPANCY_REASON = '// eslint-disable-next-line no-restricted-syntax -- decided by authorizePageRead right below; only a boolean leaves this helper';
+    const REREAD_REASON =
+      '// eslint-disable-next-line no-restricted-syntax -- re-reads the exact output rows under the issued list scope before projecting caller access';
 
     it('flags the raw reads without a suppression and passes them with the stated one', async () => {
       const bound = (statement: string) => `const Page = crowi.model('Page');\n${statement}\n`;
@@ -1339,16 +1353,29 @@ describe('read layer dependency guard — path lists (packages/api/eslint.config
       expect(pageReadGuardMessages(await lintAt(bound(`${OCCUPANCY_REASON}\nvoid Page.findOne({ path });`), AUTHORIZER))).toEqual([]);
     });
 
-    it('has the exceptions on exactly those two lines of the real source, and nowhere else', () => {
+    it('flags a raw Page.find in the authorizer and in the completion route, and passes the re-read only with its stated reason', async () => {
+      const bound = (statement: string) => `const Page = crowi.model('Page');\n${statement}\n`;
+      const COMPLETION = at('hono', 'handlers', 'autocomplete.ts');
+      expect(pageReadGuardMessages(await lintAt(bound('void Page.find({ path });'), AUTHORIZER)).length).toBeGreaterThan(0);
+      expect(pageReadGuardMessages(await lintAt(bound(`${REREAD_REASON}\nvoid Page.find({ path });`), AUTHORIZER))).toEqual([]);
+      expect(pageReadGuardMessages(await lintAt(bound('void Page.find({ path });'), COMPLETION)).length).toBeGreaterThan(0);
+      // The completion route may not take the Page model at all; the User model stays available.
+      expect(pageReadGuardMessages(await lintAt("const Page = crowi.model('Page');\nexport const p = Page;\n", COMPLETION)).length).toBeGreaterThan(0);
+      expect(pageReadGuardMessages(await lintAt("const User = crowi.model('User');\nvoid User.find({});\n", COMPLETION))).toEqual([]);
+    });
+
+    it('has the exceptions on exactly those three lines of the real source, and nowhere else', () => {
       const lines = readFileSync(AUTHORIZER, 'utf8').split('\n');
       const suppressed = lines.flatMap((line, index) =>
         line.includes('eslint-disable') ? [{ comment: line.trim(), next: lines[index + 1]?.trim() ?? '' }] : [],
       );
-      expect(suppressed).toHaveLength(2);
+      expect(suppressed).toHaveLength(3);
       expect(suppressed[0].comment).toBe(AUTHORIZE_REASON);
       expect(suppressed[0].next).toContain('Page.authorizeLocatedPageRead(');
       expect(suppressed[1].comment).toBe(OCCUPANCY_REASON);
       expect(suppressed[1].next).toContain('Page.findOne(');
+      expect(suppressed[2].comment).toBe(REREAD_REASON);
+      expect(suppressed[2].next).toContain('Page.find(');
       expect(readFileSync(path.join(HANDLERS_DIR, 'page.ts'), 'utf8')).not.toContain('decided by authorizePageRead right below');
     });
   });
@@ -1480,6 +1507,116 @@ describe('read layer dependency guard — user page screen and creator list (pac
 
   it('keeps the unit tests database-free', async () => {
     for (const file of [PROFILE_UNIT, CREATOR_UNIT, PROFILE_HANDLER_UNIT]) {
+      expect((await guard("import { crowi } from 'src/test/setup';\nexport const c = crowi;\n", file)).length).toBeGreaterThan(0);
+      expect((await guard('mongoose.connect(uri);\n', file)).length).toBeGreaterThan(0);
+    }
+  });
+});
+
+describe('read layer dependency guard — page children and autocomplete (packages/api/eslint.config.mjs)', () => {
+  const guard = async (code: string, filePath: string) =>
+    (await lintAt(code, filePath)).filter((m) => m.ruleId === 'no-restricted-imports' || m.ruleId === 'no-restricted-syntax');
+  const at = (...segments: string[]) => path.join(API_ROOT, 'src', ...segments);
+
+  const GROUPING = at('service', 'page-children-grouping.ts');
+  const CHILDREN = at('service', 'page-children.ts');
+  const COMPLETION = at('service', 'page-autocomplete.ts');
+  const CHILDREN_HANDLER = at('hono', 'handlers', 'page-children.ts');
+  const COMPLETION_HANDLER = at('hono', 'handlers', 'page-autocomplete.ts');
+  const CHILDREN_UNIT = at('service', 'page-children.unit.test.ts');
+  const COMPLETION_UNIT = at('service', 'page-autocomplete.unit.test.ts');
+  const CHILDREN_HANDLER_UNIT = at('hono', 'handlers', 'page-children.unit.test.ts');
+  const COMPLETION_HANDLER_UNIT = at('hono', 'handlers', 'page-autocomplete.unit.test.ts');
+  const TYPE_TEST = at('hono', 'handlers', 'page-children-autocomplete.test-d.ts');
+  const PORTS = [GROUPING, CHILDREN, COMPLETION, CHILDREN_HANDLER, COMPLETION_HANDLER];
+  const UNITS = [CHILDREN_UNIT, COMPLETION_UNIT, CHILDREN_HANDLER_UNIT, COMPLETION_HANDLER_UNIT];
+
+  const ALLOWED: ReadonlyArray<[string, string, 'value' | 'type']> = [
+    [GROUPING, 'src/repository/page-repository', 'type'],
+    [CHILDREN, 'src/service/page-list-read-authorizer', 'value'],
+    [CHILDREN, 'src/service/page-children-grouping', 'value'],
+    [CHILDREN, '@crowi/api-contract', 'type'],
+    [CHILDREN, 'src/repository/page-repository', 'type'],
+    [CHILDREN, 'src/repository/user-repository', 'type'],
+    [CHILDREN, 'src/service/page-caller-access', 'type'],
+    [COMPLETION, 'src/service/page-list-read-authorizer', 'value'],
+    [COMPLETION, 'src/util/autocomplete-match', 'value'],
+    [COMPLETION, 'src/repository/page-repository', 'type'],
+    [CHILDREN_HANDLER, 'src/util/response-fields', 'value'],
+    [CHILDREN_HANDLER, '@crowi/api-contract', 'type'],
+    [CHILDREN_HANDLER, 'src/service/page-children', 'type'],
+    [COMPLETION_HANDLER, 'src/util/response-fields', 'value'],
+    [COMPLETION_HANDLER, '@crowi/api-contract', 'type'],
+    [COMPLETION_HANDLER, 'src/service/page-autocomplete', 'type'],
+    [CHILDREN_UNIT, './page-children', 'value'],
+    [CHILDREN_UNIT, './page-children-grouping', 'value'],
+    [CHILDREN_UNIT, 'src/test/page-list-repository-contract', 'value'],
+    [CHILDREN_UNIT, 'src/repository/user-repository', 'type'],
+    [COMPLETION_UNIT, './page-autocomplete', 'value'],
+    [COMPLETION_UNIT, 'src/test/page-list-repository-contract', 'value'],
+    [COMPLETION_UNIT, 'src/service/page-list-read-authorizer', 'type'],
+    [CHILDREN_HANDLER_UNIT, './page-children', 'value'],
+    [CHILDREN_HANDLER_UNIT, 'src/service/page-children-grouping', 'value'],
+    [CHILDREN_HANDLER_UNIT, 'src/service/page-children', 'type'],
+    [COMPLETION_HANDLER_UNIT, './page-autocomplete', 'value'],
+    [COMPLETION_HANDLER_UNIT, 'src/service/page-autocomplete', 'type'],
+    [TYPE_TEST, './page-children', 'type'],
+    [TYPE_TEST, './page-autocomplete', 'type'],
+    [TYPE_TEST, 'src/util/response-fields', 'type'],
+    [TYPE_TEST, 'src/repository/user-repository', 'type'],
+    [TYPE_TEST, 'src/service/page-list-read-authorizer', 'type'],
+  ];
+
+  it.each(ALLOWED)('lets %s import %s (%s)', async (file, source, kind) => {
+    const code = kind === 'type' ? `import type { X } from '${source}';\nexport type T = X;\n` : `import { x } from '${source}';\nexport const v = x;\n`;
+    expect(await guard(code, file)).toHaveLength(0);
+  });
+
+  it.each(ALLOWED.filter(([file, , kind]) => kind === 'type' && !UNITS.includes(file)))('refuses %s importing %s at runtime', async (file, source) => {
+    expect((await guard(`import { x } from '${source}';\nexport const v = x;\n`, file)).length).toBeGreaterThan(0);
+  });
+
+  it('refuses another module than the listed ones, such as the response helper in a service', async () => {
+    expect((await guard("import { x } from 'src/util/response-fields';\nexport const v = x;\n", CHILDREN)).length).toBeGreaterThan(0);
+    expect((await guard("import { x } from 'src/util/pagination';\nexport const v = x;\n", COMPLETION)).length).toBeGreaterThan(0);
+    expect((await guard("import { x } from 'src/util/ts-rest-helpers';\nexport const v = x;\n", CHILDREN_HANDLER)).length).toBeGreaterThan(0);
+  });
+
+  it.each([...PORTS, ...UNITS, TYPE_TEST])('refuses mongoose, models, Crowi, adapters, Hono contexts and import escapes in %s', async (file) => {
+    for (const code of [
+      "import { Types } from 'mongoose';\nexport const t = Types;\n",
+      "import type { PageModel } from 'src/models/page';\nexport type T = PageModel;\n",
+      "import type Crowi from 'src/crowi';\nexport type T = Crowi;\n",
+      "import { createMongoosePageRepository } from 'src/repository/mongoose/page-repository';\nexport const r = createMongoosePageRepository;\n",
+      "import type { Context } from 'hono';\nexport type T = Context;\n",
+      "const m = require('mongoose');\nexport const v = m;\n",
+      "export const load = () => import('mongoose');\n",
+      "export type T = typeof import('mongoose');\n",
+    ]) {
+      const messages = await guard(code, file);
+      // The type test may name mongoose as a type only; every other form is refused.
+      if (file === TYPE_TEST && code.includes("import { Types } from 'mongoose'")) continue;
+      expect(messages.length).toBeGreaterThan(0);
+    }
+  });
+
+  it('refuses a raw Page read in the pure files, a handler and the completion route', async () => {
+    for (const file of [
+      CHILDREN,
+      COMPLETION,
+      CHILDREN_HANDLER,
+      COMPLETION_HANDLER,
+      at('hono', 'handlers', 'page.ts'),
+      at('hono', 'handlers', 'autocomplete.ts'),
+    ]) {
+      expect(
+        pageReadGuardMessages(await lintAt("const Page = crowi.model('Page');\nvoid Page.findChildSegments(path, viewer);\n", file)).length,
+      ).toBeGreaterThan(0);
+    }
+  });
+
+  it('keeps the unit tests database-free', async () => {
+    for (const file of UNITS) {
       expect((await guard("import { crowi } from 'src/test/setup';\nexport const c = crowi;\n", file)).length).toBeGreaterThan(0);
       expect((await guard('mongoose.connect(uri);\n', file)).length).toBeGreaterThan(0);
     }

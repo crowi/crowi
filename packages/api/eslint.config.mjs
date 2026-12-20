@@ -36,7 +36,7 @@ const wrappedPageModelCall = (prefix) => `[${prefix}.type=${TS_WRAPPER}]${pageMo
 
 const PAGE_READ_GUARD_SELECTORS = [
   // Statics that take no viewer.
-  "CallExpression[callee.type='MemberExpression'][callee.object.name='Page'][callee.property.name=/^(findById|findOne|findPageById|findPageByPath|findPagesByIds|isExistById|isExistByPath|exists|findExistingTwin|findUpdatedList|getStreamOfFindAll|findUnfurlablePages|findUnfurlablePagesByIds|findUnfurlablePagesByPaths|locatePageForRead|authorizeLocatedPageRead|completeLocatedPageRead|findReadableList|locateListPortalForRead|findListByCreator)$/]",
+  "CallExpression[callee.type='MemberExpression'][callee.object.name='Page'][callee.property.name=/^(findById|findOne|findPageById|findPageByPath|findPagesByIds|isExistById|isExistByPath|exists|findExistingTwin|findUpdatedList|getStreamOfFindAll|findUnfurlablePages|findUnfurlablePagesByIds|findUnfurlablePagesByPaths|locatePageForRead|authorizeLocatedPageRead|completeLocatedPageRead|findReadableList|locateListPortalForRead|findListByCreator|findChildSegments)$/]",
   "CallExpression[callee.type='MemberExpression'][callee.property.name='isGrantedFor']",
   // A call on an unbound model escapes the `Page.<static>` selector above, so every such call is refused.
   `CallExpression[callee.type='MemberExpression']${pageModelCall('callee.object')}`,
@@ -245,6 +245,33 @@ export default defineConfig([
     ignores: ['**/*.test.ts'],
     rules: {
       'no-restricted-syntax': ['error', DUPLICATE_GUARD_SELECTOR, ...PAGE_READ_GUARD_SELECTORS, ...PAGE_RELATION_MODEL_GUARD_SELECTORS],
+    },
+  },
+  // The completion route and the list access adapter take no Page query of their own: candidates come from the
+  // repository, and the one re-read of the sidebar's output rows is the single exception in the adapter.
+  {
+    files: ['src/hono/handlers/autocomplete.ts', 'src/hono/page-list-read-authorizer.ts'],
+    ignores: ['**/*.test.ts'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        DUPLICATE_GUARD_SELECTOR,
+        ...PAGE_READ_GUARD_SELECTORS,
+        { selector: "CallExpression[callee.type='MemberExpression'][callee.object.name='Page'][callee.property.name='find']", message: PAGE_READ_GUARD_MESSAGE },
+      ],
+    },
+  },
+  {
+    files: ['src/hono/handlers/autocomplete.ts'],
+    ignores: ['**/*.test.ts'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        DUPLICATE_GUARD_SELECTOR,
+        ...PAGE_READ_GUARD_SELECTORS,
+        { selector: "CallExpression[callee.type='MemberExpression'][callee.object.name='Page'][callee.property.name='find']", message: PAGE_READ_GUARD_MESSAGE },
+        { selector: `CallExpression[callee.type='MemberExpression'][callee.property.name='model'][arguments.0.value='Page']`, message: PAGE_READ_GUARD_MESSAGE },
+      ],
     },
   },
   readLayerDependencyGuard(['src/repository/member-list-repository.ts'], [], 'The member list repository type'),
@@ -767,6 +794,81 @@ export default defineConfig([
     ['./page-list'],
     'The path list handler unit test',
     ['@crowi/api-contract', 'src/service/page-list', 'src/service/creator-page-list', 'src/util/rendered-ast-value'],
+  ),
+  readLayerDependencyGuard(['src/service/page-children-grouping.ts'], [], 'The page children grouping', ['src/repository/page-repository']),
+  readLayerDependencyGuard(
+    ['src/service/page-children.ts'],
+    ['src/service/page-list-read-authorizer', 'src/service/page-children-grouping'],
+    'The page children service',
+    ['@crowi/api-contract', 'src/repository/page-repository', 'src/repository/user-repository', 'src/service/page-caller-access'],
+  ),
+  readLayerDependencyGuard(
+    ['src/service/page-autocomplete.ts'],
+    ['src/service/page-list-read-authorizer', 'src/util/autocomplete-match'],
+    'The page autocomplete service',
+    ['src/repository/page-repository'],
+  ),
+  readLayerDependencyGuard(
+    ['src/hono/handlers/page-children.ts'],
+    ['src/util/response-fields'],
+    'The page children handler',
+    ['@crowi/api-contract', 'src/service/page-children'],
+  ),
+  readLayerDependencyGuard(
+    ['src/hono/handlers/page-autocomplete.ts'],
+    ['src/util/response-fields'],
+    'The page autocomplete handler',
+    ['@crowi/api-contract', 'src/service/page-autocomplete'],
+  ),
+  readLayerDependencyGuard(
+    ['src/hono/handlers/page-children-autocomplete.test-d.ts'],
+    [],
+    'The page children and autocomplete type test',
+    [
+      '@crowi/api-contract',
+      './page-children',
+      './page-autocomplete',
+      'src/service/page-children',
+      'src/service/page-children-grouping',
+      'src/service/page-autocomplete',
+      'src/service/page-list-read-authorizer',
+      'src/service/page-list-read-scope',
+      'src/repository/page-repository',
+      'src/repository/user-repository',
+      'src/util/response-fields',
+      'mongoose',
+    ],
+  ),
+  readLayerUnitTestDependencyGuard(
+    ['src/service/page-children.unit.test.ts'],
+    ['./page-children', './page-children-grouping', 'src/test/page-list-repository-contract'],
+    'The page children service unit test',
+    [
+      '@crowi/api-contract',
+      'src/repository/page-repository',
+      'src/repository/user-repository',
+      'src/service/page-caller-access',
+      'src/service/page-list-read-authorizer',
+      'src/service/page-list-read-scope',
+    ],
+  ),
+  readLayerUnitTestDependencyGuard(
+    ['src/service/page-autocomplete.unit.test.ts'],
+    ['./page-autocomplete', 'src/test/page-list-repository-contract'],
+    'The page autocomplete service unit test',
+    ['src/repository/page-repository', 'src/service/page-list-read-authorizer', 'src/service/page-list-read-scope'],
+  ),
+  readLayerUnitTestDependencyGuard(
+    ['src/hono/handlers/page-children.unit.test.ts'],
+    ['./page-children', 'src/service/page-children-grouping'],
+    'The page children handler unit test',
+    ['@crowi/api-contract', 'src/service/page-children', 'src/repository/page-repository', 'src/repository/user-repository'],
+  ),
+  readLayerUnitTestDependencyGuard(
+    ['src/hono/handlers/page-autocomplete.unit.test.ts'],
+    ['./page-autocomplete'],
+    'The page autocomplete handler unit test',
+    ['@crowi/api-contract', 'src/service/page-autocomplete', 'src/repository/page-repository'],
   ),
   readLayerDependencyGuard(
     ['src/service/page-like.ts'],

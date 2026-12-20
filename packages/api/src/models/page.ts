@@ -1,4 +1,4 @@
-import type { PageCallerAccess, PageContentType, PageUser } from '@crowi/api-contract';
+import type { PageContentType } from '@crowi/api-contract';
 import { RESERVED_TOP_LEVEL_NAMES, USER_TAB_NAMES } from '@crowi/api-contract';
 import type { InvalidateReason } from '@crowi/collab';
 import Debug from 'debug';
@@ -20,7 +20,6 @@ import { assertOutboxAllowsContentSave, isWellFormedPendingEntry, PageHistoryOut
 import type { PageListReadScope } from 'src/service/page-list-read-scope';
 import { PAGE_LIST_PAGE_SELECT, PAGE_LIST_REVISION_SELECT } from 'src/util/page-list-projection';
 import { escapeRegExp } from 'src/util/regex';
-import { type PopulatedUser, toISOStringOrNull, toPageUser, toStringId } from 'src/util/ts-rest-helpers';
 import { type CreationReceipt, creationReceiptSchema, nullOrValue, type PageAccessTransition, pageAccessTransitionSchema } from './access-components';
 import { AuthorizationModelOperationalError, ensureCollectionAndIndexes, guarded } from './authorization-model-support';
 // Split into their own leaf module (feature-page-history-phase1-model) so
@@ -366,11 +365,6 @@ export type AuthorizedLocatedPageRead = LocatedPageRead &
       | Readonly<{ kind: 'historical'; revisionId: Types.ObjectId; evidence: Readonly<PageVersionEvidence> }>;
   }>;
 
-/** Options of `findChildSegments`: `projectAccess` resolves the caller's access to the output nodes' own leaf and portal ids (lowercase hex key; null is unknown). Absent, every node's access is null. */
-export interface ChildSegmentOptions {
-  projectAccess?: (pageIds: readonly Types.ObjectId[]) => Promise<ReadonlyMap<string, PageCallerAccess | null>>;
-}
-
 export interface PageModel extends Model<PageDocument> {
   GRANT_PUBLIC: number;
   GRANT_RESTRICTED: number;
@@ -456,25 +450,6 @@ export interface PageModel extends Model<PageDocument> {
     viewer: PageViewer,
     options: { limit: number; offset: number },
   ): Promise<{ rawPages: PageDocument[]; total: number }>;
-  findChildSegments(
-    path: string,
-    viewer: PageViewer,
-    depth?: number,
-    options?: ChildSegmentOptions,
-  ): Promise<
-    Array<{
-      segment: string;
-      path: string;
-      isPage: boolean;
-      hasPortal: boolean;
-      contentType?: PageContentType;
-      count: number;
-      lastUpdatedAt: string | null;
-      updater: PageUser | null;
-      pageAccess: PageCallerAccess | null;
-      portalAccess: PageCallerAccess | null;
-    }>
-  >;
   findUnfurlablePages(type, array, grants?: number[]): any;
   findUnfurlablePagesByIds(ids): any;
   findUnfurlablePagesByPaths(paths): any;
@@ -1771,7 +1746,7 @@ export default (crowi: Crowi) => {
    * page itself doesn't exist — `isCreatableName`'s reserved-word list
    * doesn't block it, and `findExistingTwin` only guards the draft-create
    * path. `$ne: prefix` drops that row explicitly, mirroring
-   * `findChildSegments`'s `doc.path === prefix` skip.
+   * the sidebar grouping's skip of the parent portal.
    *
    * `find` and `countDocuments` share the same `match` object and run as two
    * independent queries (not a single aggregation) — same best-effort
@@ -1806,248 +1781,6 @@ export default (crowi: Crowi) => {
     ]);
 
     return { rawPages, total };
-  };
-
-  /**
-   * Aggregate the immediate child "directories" (next path segment)
-   * directly under a portal `path`, for the sidebar tree. Returns one
-   * entry per distinct first segment beneath `path`, with whether a
-   * real portal page is saved there (`hasPortal` → compass icon), a
-   * descendant count, and the segment's representative update metadata
-   *
-   * Implemented as a lean `path`-only scan + in-process grouping rather
-   * than a `$group` aggregation: extracting "the segment after the
-   * prefix" is awkward in MongoDB's expression language, and a portal's
-   * subtree is bounded. Visibility (grant + draft status) is enforced
-   * with the same `$or` predicates as the listing endpoints so the
-   * sidebar never leaks a page the viewer can't open — the
-   * representative-page / updater derivation below only ever looks at
-   * `docs`, i.e. pages already filtered through that same visibility
-   * predicate, so a non-visible page can never win representative-page
-   * selection (existence concealment).
-   *
-   * `lastUpdatedAt` / `updater` definitions (two representative-page
-   * flavours, asymmetric on purpose):
-   * - `isPage: true` segments (a real page at the segment path itself):
-   *   that page's own `updatedAt` / `lastUpdateUser` — the *only* doc
-   *   with `slashIdx === -1` for the segment — even if a descendant is
-   *   newer.
-   * - `isPage: false` segments: the most-recently-updated doc among the
-   *   segment's portal doc (`rest === segment+'/'`) and every deeper
-   *   descendant. A hasPortal-only segment with zero descendants
-   *   collapses to the portal doc's own metadata (openQuestions #1).
-   *
-   * `lastUpdateUser` is resolved with one extra batched
-   * `User.find({ _id: { $in: [...] } })` over only the *representative*
-   * ids (one per returned segment, deduped), run once after representative
-   * selection — so the N+1 budget stays flat regardless of scan size
-   * (spec §実現可能性: bounded by segment count, not subtree size, and
-   * skipped entirely when no representative has an updater to resolve).
-   * `lastUpdateUser` can be legitimately null (pre-existing rows from
-   * before the field existed, or a hard-deleted user id the lookup can't
-   * resolve), which surfaces as `updater: null` rather than throwing.
-   *
-   * `depth` (default 1) widens the result to that many levels below
-   * `path`, returned as ONE flat depth-first list — each row carries its
-   * own full `path`, so a caller rebuilds the nesting from that. The scan
-   * above already reads the whole subtree regardless of `depth`, so going
-   * deeper costs no extra query; only the grouping changes. This is what
-   * lets the sidebar open every day of a `YYYY/MM/` at once instead of
-   * issuing a request per day. Every per-node field keeps its depth-1
-   * meaning at every level: `count` is that node's own descendant count
-   * (which may reach past `depth`), and `isPage`/`hasPortal` describe the
-   * docs saved at that node. `contentType` (only alongside `isPage`) is that
-   * node's own page's kind, for the sidebar's artifact marker.
-   */
-  pageSchema.statics.findChildSegments = async function (path: string, viewer: PageViewer, depth = 1, options?: ChildSegmentOptions) {
-    const prefix = addTrailingSlash(path);
-    const query = {
-      path: new RegExp(`^${escapeRegExp(prefix)}`),
-      $and: [viewer.readFilter],
-    };
-    // Raw `lastUpdateUser` id only — resolving it to a `PageUser` happens
-    // once, below, over just the representative ids (see doc comment).
-    const docs: Array<{
-      _id: Types.ObjectId;
-      path: string;
-      status?: string | null;
-      updatedAt?: Date;
-      lastUpdateUser?: Types.ObjectId | null;
-      contentType?: PageContentType | null;
-    }> = await Page.find(query, { path: 1, status: 1, updatedAt: 1, lastUpdateUser: 1, contentType: 1 }).lean().exec();
-
-    type SegmentMeta = { updatedAt?: Date; lastUpdateUser?: Types.ObjectId | null };
-    type SegmentEntry = {
-      segment: string;
-      path: string;
-      isPage: boolean;
-      hasPortal: boolean;
-      count: number;
-      // The segment's own leaf page metadata (set at most once — there is
-      // exactly one doc with no deeper remainder per segment).
-      selfMeta: SegmentMeta | null;
-      selfContentType: PageContentType;
-      // Ids of the node's own leaf page and published portal, kept apart from
-      // the representative metadata so the caller's access to each is evaluated
-      // on that page and never on a descendant.
-      leafId: Types.ObjectId | null;
-      portalId: Types.ObjectId | null;
-      // The most-recently-updated metadata among the portal doc and
-      // descendants seen so far.
-      maxOtherMeta: SegmentMeta | null;
-      // Nodes one level below this one, present only within `depth`.
-      children: SegmentEntry[];
-    };
-
-    // Keeps `entry.maxOtherMeta` as the doc with the greatest `updatedAt`
-    // among the portal doc and every deeper descendant. Ties (or missing
-    // timestamps) keep the latest-seen doc, which is an arbitrary but
-    // deterministic tie-break — the acceptance criteria only fix the
-    // *definition* (max updatedAt), not tie-break order.
-    const considerOtherMeta = (entry: SegmentEntry, meta: SegmentMeta): void => {
-      const currentTime = entry.maxOtherMeta?.updatedAt?.getTime() ?? -Infinity;
-      const nextTime = meta.updatedAt?.getTime() ?? -Infinity;
-      if (nextTime >= currentTime) {
-        entry.maxOtherMeta = meta;
-      }
-    };
-
-    const roots: SegmentEntry[] = [];
-    // Keyed by the node's own portal path, so a node is created once no
-    // matter how many docs mention it.
-    const map = new Map<string, SegmentEntry>();
-    const nodeAt = (segments: string[]): SegmentEntry => {
-      const nodePath = `${prefix}${segments.join('/')}/`;
-      let entry = map.get(nodePath);
-      if (!entry) {
-        entry = {
-          segment: segments[segments.length - 1],
-          path: nodePath,
-          isPage: false,
-          hasPortal: false,
-          count: 0,
-          selfMeta: null,
-          selfContentType: 'markdown',
-          leafId: null,
-          portalId: null,
-          maxOtherMeta: null,
-          children: [],
-        };
-        map.set(nodePath, entry);
-        if (segments.length === 1) roots.push(entry);
-        else nodeAt(segments.slice(0, -1)).children.push(entry);
-      }
-      return entry;
-    };
-
-    for (const doc of docs) {
-      // Skip the portal page for `path` itself (e.g. `/crowi/` when
-      // querying `/crowi/`) — it is the parent, not a child.
-      if (doc.path === prefix) continue;
-      const rest = doc.path.slice(prefix.length);
-      // An empty segment anywhere in the remainder means a malformed `//` in
-      // the stored path (`isCreatableName` forbids creating one, so this is
-      // legacy data only). `filter(Boolean)` would erase it and hand back a
-      // node at a canonical path where nothing is saved — `/x/a//b` read as
-      // a page at `/x/a/b` — so drop the doc instead of inventing a link to
-      // it. The pre-`depth` code could not fabricate a path this way; it
-      // merely counted such a doc as an anonymous descendant.
-      if (rest.startsWith('/') || rest.includes('//')) continue;
-      const restSegments = rest.split('/').filter(Boolean);
-      // `rest` keeps its trailing slash (unlike `restSegments`), which is
-      // the only thing separating a portal doc from the page at the same
-      // node — `/x/a/` vs `/x/a`.
-      const isPortalDoc = rest.endsWith('/');
-      const meta: SegmentMeta = { updatedAt: doc.updatedAt, lastUpdateUser: doc.lastUpdateUser ?? null };
-      // One doc contributes to every ancestor node within `depth`: to the
-      // node it *is* (page or portal), and to each shallower one as a
-      // descendant. At depth 1 this reduces to the original three-way split.
-      for (let level = 1; level <= Math.min(depth, restSegments.length); level++) {
-        const entry = nodeAt(restSegments.slice(0, level));
-        if (level < restSegments.length) {
-          // A deeper descendant of this node.
-          entry.count += 1;
-          considerOtherMeta(entry, meta);
-        } else if (isPortalDoc) {
-          // Only a *published* portal earns the sidebar portal marker; a
-          // draft portal (creator-visible via the status filter above) is
-          // not yet a real portal, so it must not flag the node.
-          entry.hasPortal = doc.status !== STATUS_DRAFT;
-          entry.portalId = entry.hasPortal ? doc._id : null;
-          considerOtherMeta(entry, meta);
-        } else {
-          entry.isPage = true;
-          entry.selfMeta = meta;
-          entry.selfContentType = doc.contentType ?? 'markdown';
-          entry.leafId = doc._id;
-        }
-      }
-    }
-
-    // Depth-first, siblings alphabetical — so a node is always immediately
-    // followed by its own subtree and a `depth: 1` result keeps exactly the
-    // order it had before `depth` existed. A dropped phantom can never
-    // orphan children: having any would give it `count > 0` and keep it.
-    const ordered: SegmentEntry[] = [];
-    const collect = (entries: SegmentEntry[]): void => {
-      const visible = entries
-        // Drop phantom nodes that exist only because of a draft portal
-        // (no real page, no published portal, no descendants) so a draft
-        // portal never surfaces in the sidebar.
-        .filter((e) => e.isPage || e.hasPortal || e.count > 0)
-        .sort((a, b) => a.segment.localeCompare(b.segment));
-      for (const entry of visible) {
-        ordered.push(entry);
-        collect(entry.children);
-      }
-    };
-    collect(roots);
-
-    const representatives = ordered.map((e) => ({ entry: e, meta: e.isPage ? e.selfMeta : e.maxOtherMeta }));
-
-    // Resolve `updater` with the single batched lookup described in the
-    // doc comment above, over the distinct representative ids only.
-    const updaterIds = new Set<string>();
-    for (const { meta } of representatives) {
-      if (meta?.lastUpdateUser) updaterIds.add(toStringId(meta.lastUpdateUser));
-    }
-    const userMap = new Map<string, PopulatedUser>();
-    if (updaterIds.size > 0) {
-      const User = crowi.model('User');
-      const users: PopulatedUser[] = await User.find({ _id: { $in: Array.from(updaterIds).map((id) => new Types.ObjectId(id)) } })
-        .select('username name email image createdAt status')
-        .lean()
-        .exec();
-      for (const u of users) {
-        userMap.set(toStringId(u._id), u);
-      }
-    }
-
-    // One callback for the output nodes' own leaf and portal ids, not for the whole scanned subtree.
-    const accessIds = new Map<string, Types.ObjectId>();
-    for (const { entry } of representatives) {
-      if (entry.isPage && entry.leafId) accessIds.set(entry.leafId.toHexString(), entry.leafId);
-      if (entry.hasPortal && entry.portalId) accessIds.set(entry.portalId.toHexString(), entry.portalId);
-    }
-    const accessById =
-      options?.projectAccess && accessIds.size > 0 ? await options.projectAccess([...accessIds.values()]) : new Map<string, PageCallerAccess | null>();
-    const accessOf = (id: Types.ObjectId | null): PageCallerAccess | null => (id ? (accessById.get(id.toHexString()) ?? null) : null);
-
-    return representatives.map(({ entry: e, meta }) => {
-      const updaterDoc = meta?.lastUpdateUser ? userMap.get(toStringId(meta.lastUpdateUser)) : undefined;
-      return {
-        segment: e.segment,
-        path: e.path,
-        isPage: e.isPage,
-        hasPortal: e.hasPortal,
-        ...(e.isPage ? { contentType: e.selfContentType } : {}),
-        count: e.count,
-        lastUpdatedAt: toISOStringOrNull(meta?.updatedAt),
-        updater: updaterDoc ? toPageUser(updaterDoc) : null,
-        pageAccess: e.isPage ? accessOf(e.leafId) : null,
-        portalAccess: e.hasPortal ? accessOf(e.portalId) : null,
-      };
-    });
   };
 
   pageSchema.statics.findUnfurlablePages = async function (type, array, grants = [GRANT_PUBLIC, GRANT_RESTRICTED]) {

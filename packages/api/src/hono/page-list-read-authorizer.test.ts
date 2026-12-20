@@ -206,6 +206,116 @@ describe('page list read and access authorizers', () => {
     });
   });
 
+  describe('a batch of sidebar rows (kind children)', () => {
+    const scan = async (repository: ReturnType<typeof build>['repository'], scope: PageListReadScope) => repository.listChildDescendants(`${ROOT}/`, scope);
+    const idOf = (rows: readonly { id: string; path: string }[], path: string) => rows.find((row) => row.path === path)?.id as string;
+
+    it('projects the access of the rows a scan of the very scope returned, with the credential given, in one re-read', async () => {
+      await asModel(async () => {
+        const { repository, authorize, access } = build();
+        const scope = await authorize({ actorId: actorOf(reader), lifecycle: 'live' });
+        const rows = await scan(repository, scope);
+        const doc = rows.filter((row) => row.path === `${ROOT}/doc`);
+        const find = jest.spyOn(crowi.model('Page'), 'find');
+        const [map] = await access.projectCallerAccess([{ kind: 'children', scope, rows: doc }], web);
+        expect(find.mock.calls.filter(([filter]) => filter && '_id' in (filter as object))).toHaveLength(1);
+        expect(map.get(readPageId)).toMatchObject({ authorityMode: 'model', accountLevel: 'read', effectiveLevel: 'read' });
+        const [narrow] = await access.projectCallerAccess([{ kind: 'children', scope, rows: doc }], readOnly);
+        expect(narrow.get(readPageId)).toMatchObject({ accountLevel: 'read' });
+        expect(Object.keys(narrow.get(readPageId)?.operations ?? {})).not.toEqual([]);
+      });
+    });
+
+    it('is null for a copy of a row, a row of another scope or repository, and for an id that a row without evidence shares', async () => {
+      await asModel(async () => {
+        const { repository, authorize, access } = build();
+        const scope = await authorize({ actorId: actorOf(reader), lifecycle: 'live' });
+        const [row] = (await scan(repository, scope)).filter((entry) => entry.path === `${ROOT}/doc`);
+        const other = build();
+        const otherScope = await authorize({ actorId: actorOf(reader), lifecycle: 'live' });
+        const otherRows = (await scan(repository, otherScope)).filter((entry) => entry.path === `${ROOT}/doc`);
+        const foreign = (await scan(other.repository, scope)).filter((entry) => entry.path === `${ROOT}/doc`);
+        for (const rows of [[{ ...row }], otherRows, foreign]) {
+          const [map] = await access.projectCallerAccess([{ kind: 'children', scope, rows }], web);
+          expect([...map.values()]).toEqual([null]);
+        }
+        // A readable row next to one without evidence at the same id: the id is not decided.
+        const [mixed] = await access.projectCallerAccess([{ kind: 'children', scope, rows: [row, { ...row }] }], web);
+        expect(mixed.get(row.id)).toBeNull();
+      });
+    });
+
+    it('keeps a mixed batch list in order and leaves the older batch shape as it was', async () => {
+      await asModel(async () => {
+        const { repository, authorize, access } = build();
+        const scope = await authorize({ actorId: actorOf(reader), lifecycle: 'live' });
+        const listed = await repository.listByPath(`${ROOT}/`, scope, OPTIONS);
+        const children = (await scan(repository, scope)).filter((entry) => entry.path === `${ROOT}/doc`);
+        const [first, second] = await access.projectCallerAccess(
+          [
+            { kind: 'children', scope, rows: children },
+            { scope, rows: listed.rows },
+          ],
+          web,
+        );
+        expect(first.get(readPageId)).not.toBeNull();
+        expect(listed.rows.every((row) => second.get(row.id) !== undefined)).toBe(true);
+        expect(second.get(idOf(listed.rows, `${ROOT}/doc`))).not.toBeNull();
+      });
+    });
+
+    it('is null for an id that is gone or unreadable at the re-read, and for an empty batch reads nothing', async () => {
+      await asModel(async () => {
+        const { repository, authorize, access } = build();
+        const scope = await authorize({ actorId: actorOf(reader), lifecycle: 'live' });
+        const rows = (await scan(repository, scope)).filter((entry) => entry.path === `${ROOT}/doc`);
+        const page = crowi.model('Page');
+        await collectionOf('pages').updateOne({ _id: new Types.ObjectId(readPageId) }, { $set: { status: 'deleted' } });
+        try {
+          const [gone] = await access.projectCallerAccess([{ kind: 'children', scope, rows }], web);
+          expect(gone.get(readPageId)).toBeNull();
+        } finally {
+          await collectionOf('pages').updateOne({ _id: new Types.ObjectId(readPageId) }, { $set: { status: 'published' } });
+        }
+        const find = jest.spyOn(page, 'find');
+        const [empty] = await access.projectCallerAccess([{ kind: 'children', scope, rows: [] }], web);
+        expect(empty.size).toBe(0);
+        expect(find).not.toHaveBeenCalled();
+      });
+    });
+
+    it('nulls every id and reports reread-failed when the re-read or the projection rejects, instead of rejecting', async () => {
+      await asModel(async () => {
+        const { repository, authorize, access } = build();
+        const scope = await authorize({ actorId: actorOf(reader), lifecycle: 'live' });
+        const rows = (await scan(repository, scope)).filter((entry) => entry.path === `${ROOT}/doc`);
+        const warn = jest.fn();
+        jest.spyOn(loggerModule, 'createLogger').mockImplementation(() => ({ warn, info: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+        jest.spyOn(readAdapter, 'projectViewerCallerAccess').mockRejectedValueOnce(new Error('projection broke'));
+        const [map] = await access.projectCallerAccess([{ kind: 'children', scope, rows }], web);
+        expect(map.get(readPageId)).toBeNull();
+        expect(warn).toHaveBeenCalledWith('caller access could not be evaluated; answering null', { code: 'reread-failed', errorName: 'Error' });
+      });
+    });
+
+    it('is null under the legacy authority and for a scope the authorizer did not issue', async () => {
+      await asLegacy(async () => {
+        const { repository, authorize, access } = build();
+        const scope = await authorize({ actorId: actorOf(reader), lifecycle: 'live' });
+        const rows = await scan(repository, scope);
+        const [legacy] = await access.projectCallerAccess([{ kind: 'children', scope, rows }], web);
+        expect([...legacy.values()].every((value) => value === null)).toBe(true);
+      });
+      await asModel(async () => {
+        const { repository, authorize, access } = build();
+        const scope = await authorize({ actorId: actorOf(reader), lifecycle: 'live' });
+        const rows = (await scan(repository, scope)).filter((entry) => entry.path === `${ROOT}/doc`);
+        const [forged] = await access.projectCallerAccess([{ kind: 'children', scope: { ...scope } as PageListReadScope, rows }], web);
+        expect([...forged.values()]).toEqual([null]);
+      });
+    });
+  });
+
   it('says a path is occupied only by a redirect stub the caller may read, and refuses a scope it did not issue', async () => {
     await asModel(async () => {
       const { authorize, access } = build();

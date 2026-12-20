@@ -6,7 +6,7 @@
  * real-database harness shares the collection with other suites without crossing them.
  */
 import type { LikeRepository } from 'src/repository/like-repository';
-import type { PageListResult, PageListRowSource, PageRepository } from 'src/repository/page-repository';
+import type { PageChildDescendantRow, PageListResult, PageListRowSource, PageRepository } from 'src/repository/page-repository';
 import type { SeenRepository } from 'src/repository/seen-repository';
 import type { UserRepository } from 'src/repository/user-repository';
 import type { PageListReadScope } from 'src/service/page-list-read-scope';
@@ -588,7 +588,8 @@ const project = (row: PageListRowSource, withExtended: boolean) => ({
   ...(withExtended ? { extended: row.extended } : {}),
 });
 
-export type PageListHarness<R> = Readonly<{ repository: R; cleanup: () => Promise<void> }>;
+/** `storedUpdaterRefOf` is the value the harness stored for a fixture's last editor id: the id itself, or what storage turns it into. */
+export type PageListHarness<R> = Readonly<{ repository: R; cleanup: () => Promise<void>; storedUpdaterRefOf?: (fixtureValue: string | null) => unknown }>;
 type Maker<R> = (fixture: PageListFixture) => Promise<PageListHarness<R>>;
 
 const sortBy = <T>(rows: readonly T[], compare: (a: T, b: T) => number): T[] => [...rows].sort(compare);
@@ -728,7 +729,9 @@ export function createInMemoryUserPageListRelations(fixture: PageListFixture): U
   };
 }
 
-const withHarness = <R>(name: string, kind: string, makeHarness: Maker<R>, body: (get: () => { fixture: PageListFixture; repository: R }) => void): void => {
+type HarnessView<R> = { fixture: PageListFixture; repository: R; storedUpdaterRefOf: (fixtureValue: string | null) => unknown };
+
+const withHarness = <R>(name: string, kind: string, makeHarness: Maker<R>, body: (get: () => HarnessView<R>) => void): void => {
   describe(`${name} (${kind} contract)`, () => {
     const fixture = pageListFixture();
     let harness: PageListHarness<R>;
@@ -738,7 +741,7 @@ const withHarness = <R>(name: string, kind: string, makeHarness: Maker<R>, body:
     afterAll(async () => {
       await harness?.cleanup();
     });
-    body(() => ({ fixture, repository: harness.repository }));
+    body(() => ({ fixture, repository: harness.repository, storedUpdaterRefOf: harness.storedUpdaterRefOf ?? ((value) => value) }));
   });
 };
 
@@ -854,6 +857,214 @@ export function describePathListRepositoryContract(name: string, makeHarness: Ma
           ? await repository.listByPath(listCase.target as string, listCase.scope, options)
           : await repository.listReadable(listCase.target, listCase.scope, options);
       expect({ ids: result.rows.map((row) => row.id), total: result.total }).toEqual({ ids: listCase.expected, total: listCase.total });
+    });
+  });
+}
+
+const sortedIds = (rows: readonly { id: string }[]): string[] => rows.map((row) => row.id).sort();
+const sortedOf = (ids: readonly string[]): string[] => [...ids].sort();
+
+/** The sidebar scan: every readable Page below a literal prefix, in no promised order, as stored values. */
+export function createInMemoryChildPageRepository(fixture: PageListFixture, storedUpdaterRefOf: (value: string | null) => unknown = (value) => value) {
+  const { readable } = createInMemoryPageReaders(fixture);
+  const repository: Pick<PageRepository, 'listChildDescendants'> = {
+    listChildDescendants: async (prefix, scope) => {
+      if (scope.lifecycle !== 'live') throw new Error('a child scan reads live pages only');
+      return fixture.pages
+        .filter((raw) => raw.path.startsWith(prefix) && readable(raw, scope))
+        .map(
+          (raw): PageChildDescendantRow =>
+            Object.freeze({
+              id: raw._id,
+              path: raw.path,
+              status: raw.status,
+              contentType: raw.contentType,
+              storedUpdatedAt: raw.updatedAt,
+              storedUpdaterRef: storedUpdaterRefOf(raw.lastUpdateUser),
+            }),
+        );
+    },
+  };
+  return repository;
+}
+
+/** The completion scan: readable Pages whose path contains the query (case-insensitively), capped as the real one is. */
+export function createInMemoryPageAutocompleteRepository(fixture: PageListFixture): Pick<PageRepository, 'findAutocompleteCandidates'> {
+  const { readable } = createInMemoryPageReaders(fixture);
+  return {
+    findAutocompleteCandidates: async (q, anchor, scope) => {
+      if (scope.lifecycle !== 'live') throw new Error('a completion reads live pages only');
+      const needle = q.toLowerCase();
+      return fixture.pages
+        .filter((raw) => {
+          const path = raw.path.toLowerCase();
+          return (anchor === 'prefix' ? path.startsWith(needle) : path.includes(needle)) && readable(raw, scope);
+        })
+        .slice(0, 200)
+        .map((raw) => Object.freeze({ id: raw._id, path: raw.path, storedUpdatedAt: raw.updatedAt }));
+    },
+  };
+}
+
+/** The users the sidebar shows as last editors, whatever their status. */
+export function createInMemoryPageChildUpdaterRepository(fixture: PageListFixture): Pick<UserRepository, 'findPageChildUpdatersByIds'> {
+  return {
+    findPageChildUpdatersByIds: async (ids) =>
+      fixture.users
+        .filter((row) => ids.includes(row._id))
+        .map((row) => ({
+          id: row._id,
+          username: row.username,
+          name: row.name,
+          email: row.email,
+          image: row.image,
+          createdAt: row.createdAt,
+          status: row.status,
+        })),
+  };
+}
+
+const childScan = () => {
+  const { alice, bob } = PAGE_LIST_USERS;
+  const P = PAGE_LIST_PAGES;
+  return [
+    {
+      name: 'legacy viewer reads the public rows below the prefix, the prefix itself included',
+      scope: legacy(bob),
+      prefix: PAGE_LIST_PREFIX,
+      expected: [P.self, P.a, P.b, P.deep, P.shared],
+    },
+    {
+      name: 'the owner also reads own draft and restricted rows',
+      scope: legacy(alice),
+      prefix: PAGE_LIST_PREFIX,
+      expected: [P.self, P.a, P.b, P.deep, P.draft, P.secret, P.shared],
+    },
+    {
+      name: 'a model viewer reads by policy and claim',
+      scope: model(bob, [POLICY.open], [{ pageId: P.secret, policyId: POLICY.private }]),
+      prefix: PAGE_LIST_PREFIX,
+      expected: [P.self, P.a, P.b, P.secret],
+    },
+    { name: 'a denied scope reads nothing', scope: denied(bob, 'legacy'), prefix: PAGE_LIST_PREFIX, expected: [] },
+    { name: 'a model scope with empty sets reads nothing', scope: model(bob, [], []), prefix: PAGE_LIST_PREFIX, expected: [] },
+    { name: 'the prefix is literal: a dot is not a wildcard', scope: legacy(bob), prefix: PAGE_LIST_DOTTED_PREFIX, expected: [P.dotted] },
+    { name: 'the prefix is case-sensitive', scope: legacy(bob), prefix: '/user/plc-ALICE/', expected: [] },
+  ] as const;
+};
+
+export function describeChildPageRepositoryContract(name: string, makeHarness: Maker<Pick<PageRepository, 'listChildDescendants'>>): void {
+  withHarness(name, 'child page repository', makeHarness, (get) => {
+    it.each(childScan().map((scan) => [scan.name] as const))('%s', async (caseName) => {
+      const { repository } = get();
+      const scan = childScan().find((candidate) => candidate.name === caseName);
+      if (!scan) throw new Error(`no case named ${caseName}`);
+      expect(sortedIds(await repository.listChildDescendants(scan.prefix, scan.scope))).toEqual(sortedOf(scan.expected));
+    });
+
+    it('returns each row as frozen plain values with the stored time and editor passed through unchanged', async () => {
+      const { fixture, repository, storedUpdaterRefOf } = get();
+      const rows = await repository.listChildDescendants(PAGE_LIST_PREFIX, legacy(PAGE_LIST_USERS.alice));
+      expect(rows.length).toBeGreaterThan(0);
+      for (const row of rows) {
+        const raw = fixture.pages.find((candidate) => candidate._id === row.id);
+        expect(Object.isFrozen(row)).toBe(true);
+        expect(row).toEqual({
+          id: raw?._id,
+          path: raw?.path,
+          status: raw?.status,
+          contentType: 'markdown',
+          storedUpdatedAt: raw?.updatedAt,
+          storedUpdaterRef: storedUpdaterRefOf(raw?.lastUpdateUser ?? null),
+        });
+      }
+      // A legacy row has no status.
+      expect(rows.find((row) => row.id === PAGE_LIST_PAGES.b)?.status).toBeNull();
+    });
+
+    it('refuses a scope that is not live', async () => {
+      const { repository } = get();
+      await expect(repository.listChildDescendants(PAGE_LIST_PREFIX, legacy(PAGE_LIST_USERS.bob, 'any'))).rejects.toThrow();
+    });
+  });
+}
+
+export function describePageAutocompleteRepositoryContract(name: string, makeHarness: Maker<Pick<PageRepository, 'findAutocompleteCandidates'>>): void {
+  withHarness(name, 'page autocomplete repository', makeHarness, (get) => {
+    const { bob, alice } = PAGE_LIST_USERS;
+    const P = PAGE_LIST_PAGES;
+    // The upper-case twin matches because the match ignores case; the longer name does not share the slash.
+    const aliceSet = [P.self, P.a, P.b, P.deep, P.shared, P.upper];
+    const cases = [
+      { name: 'a prefix match is literal and case-insensitive', q: PAGE_LIST_PREFIX, anchor: 'prefix', scope: legacy(bob), expected: aliceSet },
+      {
+        name: 'a substring match finds the same rows for a path-leading query',
+        q: PAGE_LIST_PREFIX,
+        anchor: 'substring',
+        scope: legacy(bob),
+        expected: aliceSet,
+      },
+      { name: 'a substring match finds a name inside a path', q: 'plc-alice/deep', anchor: 'substring', scope: legacy(bob), expected: [P.deep] },
+      { name: 'a prefix match does not find a name inside a path', q: 'plc-alice/deep', anchor: 'prefix', scope: legacy(bob), expected: [] },
+      { name: 'a dot is not a wildcard', q: 'plc-a.c', anchor: 'substring', scope: legacy(bob), expected: [P.dotted] },
+      {
+        name: 'the owner also finds own draft and restricted rows',
+        q: PAGE_LIST_PREFIX,
+        anchor: 'prefix',
+        scope: legacy(alice),
+        expected: [P.self, P.a, P.b, P.deep, P.draft, P.secret, P.shared, P.upper],
+      },
+      { name: 'a denied scope finds nothing', q: PAGE_LIST_PREFIX, anchor: 'prefix', scope: denied(bob, 'model'), expected: [] },
+    ] as const;
+    it.each(cases.map((candidate) => [candidate.name] as const))('%s', async (caseName) => {
+      const { repository } = get();
+      const found = cases.find((candidate) => candidate.name === caseName);
+      if (!found) throw new Error(`no case named ${caseName}`);
+      expect(sortedIds(await repository.findAutocompleteCandidates(found.q, found.anchor, found.scope))).toEqual(sortedOf(found.expected));
+    });
+
+    it('returns each candidate as frozen plain values with the stored time unchanged', async () => {
+      const { fixture, repository } = get();
+      const rows = await repository.findAutocompleteCandidates(PAGE_LIST_PREFIX, 'prefix', legacy(bob));
+      for (const row of rows) {
+        const raw = fixture.pages.find((candidate) => candidate._id === row.id);
+        expect(Object.isFrozen(row)).toBe(true);
+        expect(row).toEqual({ id: raw?._id, path: raw?.path, storedUpdatedAt: raw?.updatedAt });
+      }
+    });
+
+    it('refuses a scope that is not live', async () => {
+      const { repository } = get();
+      await expect(repository.findAutocompleteCandidates('x', 'prefix', legacy(bob, 'any'))).rejects.toThrow();
+    });
+  });
+}
+
+export function describePageChildUpdaterRepositoryContract(name: string, makeHarness: Maker<Pick<UserRepository, 'findPageChildUpdatersByIds'>>): void {
+  withHarness(name, 'page child updater repository', makeHarness, (get) => {
+    it('finds every user whatever the status as the plain values the response mapper reads', async () => {
+      const { fixture, repository } = get();
+      const U = PAGE_LIST_USERS;
+      const found = await repository.findPageChildUpdatersByIds([U.alice, U.bob, U.carol, U.dave, U.deleted]);
+      expect(sortedIds(found)).toEqual(sortedOf([U.alice, U.bob, U.carol, U.dave, U.deleted]));
+      for (const row of found) {
+        const raw = fixture.users.find((candidate) => candidate._id === row.id);
+        expect(row).toEqual({
+          id: raw?._id,
+          username: raw?.username,
+          name: raw?.name,
+          email: raw?.email,
+          image: raw?.image,
+          createdAt: raw?.createdAt,
+          status: raw?.status,
+        });
+      }
+    });
+
+    it('leaves a missing user out and answers no ids with nothing', async () => {
+      const { repository } = get();
+      expect(sortedIds(await repository.findPageChildUpdatersByIds([PAGE_LIST_USERS.nobody, PAGE_LIST_USERS.bob]))).toEqual([PAGE_LIST_USERS.bob]);
+      expect(await repository.findPageChildUpdatersByIds([])).toEqual([]);
     });
   });
 }
