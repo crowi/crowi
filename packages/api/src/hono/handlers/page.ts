@@ -42,6 +42,9 @@ import {
   type PageCallerAccess,
   type PageContentType,
   PageGrantEnum,
+  type PageWithRevision,
+  type PageWithRevisionAndCallerAccess,
+  type Revision,
   renamePageRoute,
   renameSubtreeRoute,
   restorePagePreviewRoute,
@@ -74,6 +77,7 @@ import {
 import { type ArtifactPolicySnapshot, isArtifactWriteEnabled, resolveArtifactPolicySnapshot } from 'src/artifact/policy';
 import { AI_D03_DELIVERY_NOT_CONFIGURED, artifactWriteRejectionBody } from 'src/artifact/write-rejection';
 import type Crowi from 'src/crowi';
+import { guarded } from 'src/models/authorization-model-support';
 import { readAuthorizationOperationByIdentity } from 'src/models/authorization-operation';
 import {
   type CreatePageOptions,
@@ -116,7 +120,6 @@ import {
   toMovePreview,
 } from 'src/service/page-access/move-preview';
 import { runLegacyVisibilityOperation } from 'src/service/page-access/mutation-operations';
-import { guarded } from 'src/models/authorization-model-support';
 import {
   findReachableRevision,
   populateCanonicalRevisions,
@@ -150,6 +153,7 @@ import { PAGE_LIST_PAGE_SELECT, PAGE_LIST_REVISION_SELECT } from 'src/util/page-
 import {
   computeRevisionRenderArtifactsAsync,
   type EnrichedPage,
+  hasProjectedRevision,
   isPopulatedRevision,
   pageToListRowResponse,
   pageToResponse,
@@ -765,7 +769,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
             pageResponse.revision.meta = meta;
             // RFC-0023 §9 — envelope for `X-Crowi-Ast-Version: 1`
             // declarants, verbatim bare Root for everyone else.
-            pageResponse.revision.renderedAst = pickRenderedAstShape(c.get('astVersion'), renderedAst);
+            pageResponse.revision.renderedAst = pickRenderedAstShape(c.get('astVersion'), renderedAst) as Revision['renderedAst'];
             pageResponse.revision.renderedAstArtifactKey = renderedAstArtifactKey;
           }
           varyOnAstVersion(c);
@@ -776,7 +780,12 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
             debug('lru.add failed (non-fatal):', err);
           });
 
-          return c.json({ page: pageResponse }, 200);
+          if (hasProjectedRevision(pageResponse)) {
+            return c.json({ page: pageResponse }, 200);
+          }
+          // Legacy data: an authorized page whose current Revision is gone is still served 200 with `revision`
+          // omitted, which the strict schema (required revision) does not describe. Keep that wire, not an error.
+          return c.json({ page: pageResponse as PageWithRevisionAndCallerAccess }, 200);
         } catch (err) {
           const error = err as Error;
           debug('Error fetching page:', error.message);
@@ -1057,7 +1066,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
             );
             portalPageResponse.revision.meta = meta;
             // RFC-0023 §9 — same negotiation as the getPage detail path.
-            portalPageResponse.revision.renderedAst = pickRenderedAstShape(c.get('astVersion'), renderedAst);
+            portalPageResponse.revision.renderedAst = pickRenderedAstShape(c.get('astVersion'), renderedAst) as Revision['renderedAst'];
             portalPageResponse.revision.renderedAstArtifactKey = renderedAstArtifactKey;
           }
           varyOnAstVersion(c);
@@ -1590,7 +1599,13 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
           }
 
           const populated = await populateAndEnrich(page, user);
-          return c.json({ page: pageToResponse(populated), granted }, 200);
+          const pageResponse = pageToResponse(populated);
+          if (hasProjectedRevision(pageResponse)) {
+            return c.json({ page: pageResponse, granted }, 200);
+          }
+          // Legacy data: a granted page whose seeded Revision is gone still answers 200 with `revision` omitted
+          // (the grant already happened), which the strict schema does not describe. Keep that wire, not an error.
+          return c.json({ page: pageResponse as PageWithRevision, granted }, 200);
         } catch (err) {
           if (isAuthorizationFrozenError(err)) return c.json(AUTHORIZATION_FROZEN_BODY, 409);
           const error = err as Error;

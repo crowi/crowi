@@ -1,18 +1,20 @@
+import { type PageCallerAccess, PageCallerAccessSchema, PageSchema, PageWithCallerAccessSchema, PageWithRevisionSchema } from '@crowi/api-contract';
 import type { CodeBlockRenderer, PluginLogger, RenderActor } from '@crowi/plugin-api';
 import { Types } from 'mongoose';
 import type { PluginRenderCacheModel } from 'src/models/plugin-render-cache';
 import type { RevisionMetaContent } from 'src/models/revision';
+import type { UserDocument } from 'src/models/user';
 import { renderFallbackCard } from 'src/renderer/core/link-card/render-card';
 import { RENDERER_PIPELINE_VERSION } from 'src/renderer/version';
-import type { UserDocument } from 'src/models/user';
 import { crowi } from 'src/test/setup';
 import {
-  type EnrichedPage,
-  type PageLike,
-  type PopulatedRevision,
   computeRevisionRenderArtifactsAsync,
+  type EnrichedPage,
+  hasProjectedRevision,
   isPopulatedRevision,
   isPopulatedRevisionListRow,
+  type PageLike,
+  type PopulatedRevision,
   pageToListRowResponse,
   pageToResponse,
   populatePageRelationData,
@@ -796,6 +798,7 @@ describe('RFC-0020 §1 — content type discriminator', () => {
     const page = makePage({ contentType: 'markdown', revision: makeRevision({ contentType: 'artifact' }) } as Partial<EnrichedPage>);
     const response = pageToResponse(page);
     expect(response.contentType).toBe('markdown');
+    if (!hasProjectedRevision(response)) throw new Error('expected a projected revision');
     expect(response.revision.contentType).toBe('artifact');
   });
 });
@@ -957,5 +960,228 @@ describe('list-row guard and serializer', () => {
     expect(legacy.revision).toMatchObject({ contentType: 'markdown', author: null, format: 'markdown' });
     expect(pageToListRowResponse(enriched(revisionId)).revision).toBeUndefined();
     expect(pageToListRowResponse(enriched(undefined)).revision).toBeUndefined();
+  });
+});
+
+describe('pageToResponse — public projection', () => {
+  const PAGE_ID = new Types.ObjectId('64b000000000000000000001');
+  const REV_ID = new Types.ObjectId('64b000000000000000000002');
+  const LATEST_ID = new Types.ObjectId('64b000000000000000000003');
+  const USER_ID = new Types.ObjectId('64b000000000000000000004');
+  const CREATED = new Date('2024-01-02T03:04:05.000Z');
+  const UPDATED = new Date('2024-02-03T04:05:06.000Z');
+  const ACCESS: PageCallerAccess = {
+    authorityMode: 'model',
+    accountLevel: 'edit',
+    effectiveLevel: 'edit',
+    operations: { readContent: true, addComment: true, editContent: true, revertRevision: false, writeAttachments: true, changePolicy: false },
+  };
+
+  const user = () => ({
+    _id: USER_ID,
+    username: 'alice',
+    name: 'Alice',
+    email: 'alice@example.com',
+    image: null,
+    createdAt: CREATED,
+    status: 1,
+    password: 'secret-hash',
+    apiToken: 'tok',
+    $__: { internal: true },
+    __v: 3,
+  });
+
+  const revision = (overrides: Partial<PopulatedRevision> = {}) =>
+    ({
+      _id: REV_ID,
+      path: '/proj',
+      body: '# body',
+      format: 'markdown',
+      author: user(),
+      createdAt: CREATED,
+      meta: { toc: [{ text: 'h', anchorId: 'h', level: 1 }], secretInternal: 'x' },
+      renderedAst: { type: 'root', children: [] },
+      rendererVersion: '9.9.9',
+      editVia: 'pat',
+      contentType: 'markdown',
+      page: PAGE_ID,
+      parentRevisionId: LATEST_ID,
+      savedBy: USER_ID,
+      contributors: [USER_ID],
+      message: 'm',
+      __v: 1,
+      ...overrides,
+    }) as unknown as PopulatedRevision;
+
+  const page = (overrides: Record<string, unknown> = {}) => {
+    const base = {
+      _id: PAGE_ID,
+      path: '/proj',
+      revision: revision(),
+      redirectTo: null,
+      status: 'published',
+      grant: 1,
+      grantedUsers: [USER_ID],
+      creator: user(),
+      lastUpdateUser: user(),
+      commentCount: 2,
+      extended: { custom: { nested: [1, 2] } },
+      createdAt: CREATED,
+      updatedAt: UPDATED,
+      contentType: 'markdown',
+      yjsState: Buffer.from('x'),
+      effectiveAccessPolicyId: new Types.ObjectId(),
+      accessGeneration: 4,
+      historyTracking: 'on',
+      __v: 7,
+      likerCount: 5,
+      seenUsersCount: 6,
+      isLiked: true,
+      latestRevision: LATEST_ID,
+      ...overrides,
+    };
+    return base as unknown as EnrichedPage;
+  };
+
+  const PUBLIC_USER = {
+    _id: USER_ID.toString(),
+    id: USER_ID.toString(),
+    username: 'alice',
+    name: 'Alice',
+    email: 'alice@example.com',
+    image: null,
+    createdAt: CREATED.toISOString(),
+  };
+
+  const json = (value: unknown) => JSON.parse(JSON.stringify(value));
+
+  it('emits only public page, revision and user fields', () => {
+    const response = json(pageToResponse(page(), { withMeta: true, withRenderedAst: true }));
+
+    expect(response).toEqual({
+      _id: PAGE_ID.toString(),
+      path: '/proj',
+      revision: {
+        _id: REV_ID.toString(),
+        path: '/proj',
+        format: 'markdown',
+        author: PUBLIC_USER,
+        createdAt: CREATED.toISOString(),
+        contentType: 'markdown',
+        body: '# body',
+        editVia: 'pat',
+        meta: { toc: [{ text: 'h', anchorId: 'h', level: 1 }] },
+        renderedAst: { type: 'root', children: [] },
+        rendererVersion: '9.9.9',
+      },
+      redirectTo: null,
+      status: 'published',
+      grant: 1,
+      creator: PUBLIC_USER,
+      lastUpdateUser: PUBLIC_USER,
+      commentCount: 2,
+      extended: { custom: { nested: [1, 2] } },
+      createdAt: CREATED.toISOString(),
+      updatedAt: UPDATED.toISOString(),
+      latestRevision: LATEST_ID.toString(),
+      likerCount: 5,
+      seenUsersCount: 6,
+      isLiked: true,
+      contentType: 'markdown',
+    });
+    expect(PageWithRevisionSchema.safeParse(response).success).toBe(true);
+  });
+
+  it('omits the Markdown-derived revision fields unless asked for', () => {
+    const response = json(pageToResponse(page()));
+    expect(Object.keys(response.revision).sort()).toEqual(['_id', 'author', 'body', 'contentType', 'createdAt', 'editVia', 'format', 'path']);
+  });
+
+  it('keeps the current revision id and counts on the original page', () => {
+    // `toObject()` drops the dynamic properties, so they must be read off the original page.
+    const withToObject = (dynamic: Record<string, unknown>) => {
+      const plain = page({ latestRevision: undefined, likerCount: undefined, seenUsersCount: undefined, isLiked: undefined }) as unknown as Record<
+        string,
+        unknown
+      >;
+      return { ...plain, toObject: () => ({ ...plain }), ...dynamic } as unknown as EnrichedPage;
+    };
+    const cases: Array<[string, Record<string, unknown>, Record<string, unknown>]> = [
+      [
+        'ObjectId',
+        { latestRevision: LATEST_ID, likerCount: 1, seenUsersCount: 2, isLiked: true },
+        { latestRevision: LATEST_ID.toString(), likerCount: 1, seenUsersCount: 2, isLiked: true },
+      ],
+      [
+        'string',
+        { latestRevision: 'abc', likerCount: 0, seenUsersCount: 0, isLiked: false },
+        { latestRevision: 'abc', likerCount: 0, seenUsersCount: 0, isLiked: false },
+      ],
+      ['absent', { likerCount: 3, seenUsersCount: 4, isLiked: false }, { likerCount: 3, seenUsersCount: 4, isLiked: false }],
+    ];
+    for (const [, dynamic, expected] of cases) {
+      const response = json(pageToResponse(withToObject(dynamic)));
+      expect(response).toMatchObject(expected);
+      if (!('latestRevision' in expected)) expect('latestRevision' in response).toBe(false);
+      // The displayed (past) revision and the latest one are distinct ids.
+      if (expected.latestRevision) expect(response.revision._id).not.toBe(response.latestRevision);
+    }
+  });
+
+  it('omits unpopulated revision refs and keeps legacy defaults', () => {
+    const light = { _id: REV_ID, path: '/proj', createdAt: CREATED };
+    for (const value of [REV_ID, null, undefined, light]) {
+      const response = json(pageToResponse(page({ revision: value })));
+      expect('revision' in response).toBe(false);
+      expect(PageSchema.safeParse(response).success).toBe(true);
+    }
+
+    const legacy = json(
+      pageToResponse(
+        page({
+          creator: USER_ID,
+          lastUpdateUser: null,
+          createdAt: undefined,
+          updatedAt: undefined,
+          contentType: undefined,
+          status: undefined,
+          redirectTo: undefined,
+          commentCount: undefined,
+          revision: revision({ contentType: undefined, format: undefined, createdAt: undefined }),
+        }),
+      ),
+    );
+    expect(legacy.creator).toBeNull();
+    expect(legacy.lastUpdateUser).toBeNull();
+    expect(legacy.createdAt).toBe(new Date(0).toISOString());
+    expect('updatedAt' in legacy).toBe(false);
+    expect('status' in legacy).toBe(false);
+    expect(legacy.redirectTo).toBeNull();
+    expect(legacy.commentCount).toBe(0);
+    expect(legacy.contentType).toBe('markdown');
+    expect(legacy.revision).toMatchObject({ contentType: 'markdown', format: 'markdown', createdAt: new Date(0).toISOString() });
+
+    const deleted = json(pageToResponse(page({ creator: { ...user(), status: 4, username: undefined, email: undefined } })));
+    expect(deleted.creator.deleted).toBe(true);
+  });
+
+  it('keeps explicit caller access and omits absent access', () => {
+    const absent = json(pageToResponse(page()));
+    expect('access' in absent).toBe(false);
+    expect('access' in json(pageToResponse(page(), {}))).toBe(false);
+    expect('access' in json(pageToResponse(page(), { access: undefined }))).toBe(false);
+
+    const unknown = json(pageToResponse(page(), { access: null }));
+    expect(unknown.access).toBeNull();
+    expect(PageWithCallerAccessSchema.safeParse(unknown).success).toBe(true);
+
+    const value = json(pageToResponse(page(), { access: ACCESS }));
+    expect(value.access).toEqual(ACCESS);
+    expect(PageCallerAccessSchema.safeParse(value.access).success).toBe(true);
+    expect(PageWithCallerAccessSchema.safeParse(value).success).toBe(true);
+
+    const projected = pageToResponse(page(), { access: ACCESS });
+    expect(hasProjectedRevision(projected)).toBe(true);
+    expect(hasProjectedRevision(pageToResponse(page({ revision: null })))).toBe(false);
   });
 });
