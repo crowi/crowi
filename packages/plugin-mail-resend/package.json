@@ -1,6 +1,6 @@
 {
   "name": "@crowi/plugin-mail-resend",
-  "version": "0.1.0-alpha.3",
+  "version": "0.1.0-rc.4",
   "description": "Resend mail sender for Crowi 2.0. Delivers core-assembled email via the Resend HTTP API.",
   "repository": {
     "type": "git",
