@@ -198,6 +198,13 @@ const REVISION_LIST_CONTRACT_PATH = path.join(API_ROOT, 'src', 'test', 'revision
 const REVISION_LIST_UNIT_TEST_PATH = path.join(API_ROOT, 'src', 'service', 'revision-list.unit.test.ts');
 const OBJECT_ID_PATH = path.join(API_ROOT, 'src', 'util', 'object-id.ts');
 const RESPONSE_FIELDS_PATH = path.join(API_ROOT, 'src', 'util', 'response-fields.ts');
+const MEMBER_LIST_REPOSITORY_PATH = path.join(API_ROOT, 'src', 'repository', 'member-list-repository.ts');
+const MEMBER_LIST_SERVICE_PATH = path.join(API_ROOT, 'src', 'service', 'member-list.ts');
+const MEMBER_LIST_HANDLER_PATH = path.join(HANDLERS_DIR, 'member-list.ts');
+const MEMBER_LIST_ROUTE_PATH = path.join(HANDLERS_DIR, 'member-list-route.ts');
+const MEMBER_LIST_CONTRACT_PATH = path.join(API_ROOT, 'src', 'test', 'member-list-repository-contract.ts');
+const MEMBER_LIST_UNIT_TEST_PATH = path.join(API_ROOT, 'src', 'service', 'member-list.unit.test.ts');
+const MEMBER_LIST_HANDLER_UNIT_TEST_PATH = path.join(HANDLERS_DIR, 'member-list.unit.test.ts');
 const SERVICE_FIXTURE_PATH = path.join(API_ROOT, 'src', 'service', 'page-authorization-read.ts');
 
 /** `no-restricted-syntax` is shared with the DB and `.duplicate()` guards, so match this guard by its message. */
@@ -231,6 +238,13 @@ const WARMUP_PATHS = [
   REDIS_OPTS_PATH,
   HANDLER_FIXTURE_PATH,
   SERVICE_FIXTURE_PATH,
+  MEMBER_LIST_REPOSITORY_PATH,
+  MEMBER_LIST_SERVICE_PATH,
+  MEMBER_LIST_HANDLER_PATH,
+  MEMBER_LIST_ROUTE_PATH,
+  MEMBER_LIST_CONTRACT_PATH,
+  MEMBER_LIST_UNIT_TEST_PATH,
+  MEMBER_LIST_HANDLER_UNIT_TEST_PATH,
   REVISION_LIST_HANDLER_PATH,
   REVISION_LIST_SERVICE_PATH,
   REVISION_REPOSITORY_PATH,
@@ -390,6 +404,104 @@ describe('feature-redis-subscriber-crash-fix duplicate() guard (packages/api/esl
     expect(messages).toHaveLength(1);
     expect(messages[0].ruleId).toBe('no-restricted-syntax');
     expect(messages[0].severity).toBe(2); // 'error'
+  });
+});
+
+describe('read layer dependency guard — member list (packages/api/eslint.config.mjs)', () => {
+  const guard = async (code: string, filePath: string) =>
+    (await lintAt(code, filePath)).filter((m) => m.ruleId === 'no-restricted-imports' || m.ruleId === 'no-restricted-syntax');
+
+  type Entry = { file: string; value: ReadonlyArray<readonly [string, string]>; typeOnly: ReadonlyArray<readonly [string, string]> };
+  const portType = ['src/repository/member-list-repository', 'MemberListRepository'] as const;
+  const serviceType = ['src/service/member-list', 'ListMembers'] as const;
+  const ENTRIES: ReadonlyArray<Entry> = [
+    { file: MEMBER_LIST_REPOSITORY_PATH, value: [], typeOnly: [] },
+    { file: MEMBER_LIST_SERVICE_PATH, value: [], typeOnly: [portType] },
+    { file: MEMBER_LIST_HANDLER_PATH, value: [], typeOnly: [['@crowi/api-contract', 'ListUsersRequest'], serviceType] },
+    {
+      file: MEMBER_LIST_ROUTE_PATH,
+      value: [
+        ['@crowi/api-contract', 'listMembersRoute'],
+        ['debug', 'Debug'],
+        ['../middleware/auth', 'createJwtAuth'],
+        ['../middleware/require-scope', 'applyScope'],
+        ['./member-list', 'handleMemberList'],
+        ['./_helpers/errors', 'INTERNAL_ERROR_BODY'],
+      ],
+      typeOnly: [['@hono/zod-openapi', 'OpenAPIHono'], ['src/crowi', 'Crowi'], ['../app', 'CrowiHonoBindings'], serviceType],
+    },
+    { file: MEMBER_LIST_CONTRACT_PATH, value: [], typeOnly: [portType] },
+    {
+      file: MEMBER_LIST_UNIT_TEST_PATH,
+      value: [
+        ['./member-list', 'createMemberListService'],
+        ['src/test/member-list-repository-contract', 'memberListFixture'],
+      ],
+      typeOnly: [portType],
+    },
+    { file: MEMBER_LIST_HANDLER_UNIT_TEST_PATH, value: [['./member-list', 'handleMemberList']], typeOnly: [serviceType] },
+  ];
+  const CASES = ENTRIES.flatMap((entry) => [
+    ...entry.value.map(([source, name]) => ({ file: entry.file, source, name, kind: 'value' as const })),
+    ...entry.typeOnly.map(([source, name]) => ({ file: entry.file, source, name, kind: 'type' as const })),
+  ]);
+
+  it.each(CASES)('allows $kind import of $source in $file', async ({ file, source, name, kind }) => {
+    const code =
+      kind === 'type'
+        ? `import type { ${name} } from '${source}';\nexport type T = ${name};\n`
+        : `import { ${name} } from '${source}';\nexport const v = ${name};\n`;
+    expect(await guard(code, file)).toHaveLength(0);
+  });
+
+  it.each(
+    ENTRIES.flatMap((entry) => entry.typeOnly.map(([source, name]) => ({ file: entry.file, source, name }))),
+  )('refuses value, side-effect and runtime re-export of $source in $file', async ({ file, source, name }) => {
+    expect((await guard(`import '${source}';\n`, file)).length).toBeGreaterThan(0);
+    expect((await guard(`import { ${name} } from '${source}';\nexport const v = ${name};\n`, file)).length).toBeGreaterThan(0);
+    expect((await guard(`export { ${name} } from '${source}';\n`, file)).length).toBeGreaterThan(0);
+    expect((await guard(`export * from '${source}';\n`, file)).length).toBeGreaterThan(0);
+  });
+
+  it.each(ENTRIES.map((entry) => ({ file: entry.file })))('refuses imports outside the allowed table in $file', async ({ file }) => {
+    const refused = [
+      "import { Types } from 'mongoose';\nexport const t = Types;\n",
+      "import type { UserModel } from 'src/models/user';\nexport type T = UserModel;\n",
+      "import { createMongooseMemberListRepository } from 'src/repository/mongoose/member-list-repository';\nexport const r = createMongooseMemberListRepository;\n",
+      "import { x } from 'src/service/member-list-extra';\nexport const y = x;\n",
+      "import { crowi } from 'src/test/setup';\nexport const c = crowi;\n",
+      "const m = require('mongoose');\nexport const v = m;\n",
+      "export const load = () => import('mongoose');\n",
+      "import m = require('mongoose');\nexport const v = m;\n",
+      "export type M = typeof import('mongoose');\n",
+      'const dup = client.duplicate();\nexport const v = dup;\n',
+      "import { loadGrantedPage } from 'src/util/ts-rest-helpers';\nexport const v = loadGrantedPage;\n",
+    ];
+    for (const code of refused) {
+      expect({ code, count: (await guard(code, file)).length > 0 }).toEqual({ code, count: true });
+    }
+  });
+
+  it('refuses Crowi, Hono Context and model calls outside the route registration', async () => {
+    const crowi = "import type Crowi from 'src/crowi';\nexport type T = Crowi;\n";
+    const context = "import type { Context } from 'hono';\nexport type C = Context;\n";
+    for (const file of [MEMBER_LIST_SERVICE_PATH, MEMBER_LIST_HANDLER_PATH, MEMBER_LIST_CONTRACT_PATH]) {
+      expect((await guard(crowi, file)).length).toBeGreaterThan(0);
+      expect((await guard(context, file)).length).toBeGreaterThan(0);
+    }
+    expect((await guard(context, MEMBER_LIST_ROUTE_PATH)).length).toBeGreaterThan(0);
+    expect(
+      (await guard("export const m = (crowi: { model: (n: string) => unknown }) => crowi.model('User');\n", MEMBER_LIST_ROUTE_PATH)).length,
+    ).toBeGreaterThan(0);
+  });
+
+  it('refuses Page reads in the production files and mongoose in the unit tests', async () => {
+    const pageRead = "declare const Page: { findById: (id: string) => unknown };\nvoid Page.findById('x');\n";
+    expect((await guard(pageRead, MEMBER_LIST_SERVICE_PATH)).length).toBeGreaterThan(0);
+    expect((await guard("import { connect } from 'mongoose';\nexport const c = connect;\n", MEMBER_LIST_UNIT_TEST_PATH)).length).toBeGreaterThan(0);
+    expect(
+      (await guard("import mongoose from 'mongoose';\nexport const c = mongoose.connect('x');\n", MEMBER_LIST_HANDLER_UNIT_TEST_PATH)).length,
+    ).toBeGreaterThan(0);
   });
 });
 
@@ -634,6 +746,133 @@ describe('read layer dependency guard — revision detail (packages/api/eslint.c
       expect(duplicateGuardMessages(await lintAt('void client.duplicate();\n', file)).length).toBeGreaterThan(0);
       expect(pageReadGuardMessages(await lintAt('void page.isGrantedFor(user);\n', file))).toHaveLength(1);
     }
+  });
+});
+
+describe('read layer dependency guard — page relations read (packages/api/eslint.config.mjs)', () => {
+  const guard = async (code: string, filePath: string) =>
+    (await lintAt(code, filePath)).filter((m) => m.ruleId === 'no-restricted-imports' || m.ruleId === 'no-restricted-syntax');
+  const at = (...segments: string[]) => path.join(API_ROOT, 'src', ...segments);
+
+  const AUTHORIZER_PORT = at('service', 'page-read-authorizer.ts');
+  const REPOSITORY = at('repository', 'seen-repository.ts');
+  const COMMENT_REPOSITORY = at('repository', 'comment-repository.ts');
+  const SERVICE = at('service', 'page-relations-read.ts');
+  const COMMENTS_SERVICE = at('service', 'page-comments-read.ts');
+  const USER_RESPONSE = at('util', 'user-public-response.ts');
+  const COMMENT_RESPONSE = at('util', 'comment-response.ts');
+  const HANDLER = at('hono', 'handlers', 'page-relations-read.ts');
+  const COMMENTS_HANDLER = at('hono', 'handlers', 'page-comments.ts');
+  const CONTRACT = at('test', 'page-relations-repository-contract.ts');
+  const SERVICE_UNIT = at('service', 'page-relations-read.unit.test.ts');
+  const COMMENTS_SERVICE_UNIT = at('service', 'page-comments-read.unit.test.ts');
+  const HANDLER_UNIT = at('hono', 'handlers', 'page-relations-read.unit.test.ts');
+  const COMMENTS_HANDLER_UNIT = at('hono', 'handlers', 'page-comments.unit.test.ts');
+  const USER_RESPONSE_UNIT = at('util', 'user-public-response.unit.test.ts');
+  const COMMENT_RESPONSE_UNIT = at('util', 'comment-response.unit.test.ts');
+
+  const ALL = [
+    AUTHORIZER_PORT,
+    REPOSITORY,
+    COMMENT_REPOSITORY,
+    SERVICE,
+    COMMENTS_SERVICE,
+    USER_RESPONSE,
+    COMMENT_RESPONSE,
+    HANDLER,
+    COMMENTS_HANDLER,
+    CONTRACT,
+    SERVICE_UNIT,
+    COMMENTS_SERVICE_UNIT,
+    HANDLER_UNIT,
+    COMMENTS_HANDLER_UNIT,
+    USER_RESPONSE_UNIT,
+    COMMENT_RESPONSE_UNIT,
+  ];
+
+  const ALLOWED: ReadonlyArray<[string, string, string]> = [
+    [SERVICE, 'src/service/page-read-authorizer', 'value'],
+    [SERVICE, 'src/repository/seen-repository', 'type'],
+    [SERVICE, 'src/repository/like-repository', 'type'],
+    [SERVICE, 'src/repository/watcher-repository', 'type'],
+    [SERVICE, 'src/repository/user-repository', 'type'],
+    [SERVICE, 'src/repository/activity-repository', 'type'],
+    [COMMENTS_SERVICE, 'src/service/page-read-authorizer', 'value'],
+    [COMMENTS_SERVICE, 'src/repository/comment-repository', 'type'],
+    [USER_RESPONSE, '@crowi/api-contract', 'value'],
+    [USER_RESPONSE, 'src/util/response-fields', 'value'],
+    [COMMENT_RESPONSE, 'src/util/response-fields', 'value'],
+    [COMMENT_RESPONSE, '@crowi/api-contract', 'type'],
+    [COMMENT_RESPONSE, 'src/repository/comment-repository', 'type'],
+    [HANDLER, './_helpers/errors', 'value'],
+    [HANDLER, 'src/util/object-id', 'value'],
+    [HANDLER, 'src/util/user-public-response', 'value'],
+    [HANDLER, 'src/service/page-relations-read', 'type'],
+    [COMMENTS_HANDLER, 'src/util/comment-response', 'value'],
+    [COMMENTS_HANDLER, 'src/service/page-comments-read', 'type'],
+    [CONTRACT, 'src/test/revision-list-repository-contract', 'value'],
+    [CONTRACT, 'src/repository/comment-repository', 'type'],
+    [SERVICE_UNIT, './page-relations-read', 'value'],
+    [SERVICE_UNIT, 'src/service/page-read-authorizer', 'value'],
+    [SERVICE_UNIT, 'src/test/page-relations-repository-contract', 'value'],
+    [COMMENTS_SERVICE_UNIT, './page-comments-read', 'value'],
+    [COMMENTS_SERVICE_UNIT, 'src/service/page-read-authorizer', 'type'],
+    [HANDLER_UNIT, './page-relations-read', 'value'],
+    [HANDLER_UNIT, 'src/util/user-public-response', 'value'],
+    [HANDLER_UNIT, 'src/service/page-relations-read', 'type'],
+    [COMMENTS_HANDLER_UNIT, './page-comments', 'value'],
+    [COMMENTS_HANDLER_UNIT, 'src/service/page-comments-read', 'type'],
+    [USER_RESPONSE_UNIT, './user-public-response', 'value'],
+    [COMMENT_RESPONSE_UNIT, './comment-response', 'value'],
+    [COMMENT_RESPONSE_UNIT, 'src/repository/comment-repository', 'type'],
+  ];
+
+  it.each(ALLOWED)('lets %s import %s (%s)', async (file, source, kind) => {
+    const code = kind === 'type' ? `import type { X } from '${source}';\nexport type T = X;\n` : `import { x } from '${source}';\nexport const v = x;\n`;
+    expect(await guard(code, file)).toHaveLength(0);
+  });
+
+  it.each(ALLOWED.filter(([, , kind]) => kind === 'type'))('refuses %s importing %s at runtime', async (file, source) => {
+    expect((await guard(`import { x } from '${source}';\nexport const v = x;\n`, file)).length).toBeGreaterThan(0);
+  });
+
+  it.each(ALL)('refuses mongoose, models, Crowi, adapters and Hono contexts in %s', async (file) => {
+    for (const code of [
+      "import { Types } from 'mongoose';\nexport const t = Types;\n",
+      "import type { SeenModel } from 'src/models/seen';\nexport type T = SeenModel;\n",
+      "import type Crowi from 'src/crowi';\nexport type T = Crowi;\n",
+      "import { createMongooseSeenRepository } from 'src/repository/mongoose/seen-repository';\nexport const r = createMongooseSeenRepository;\n",
+      "import { createPageReadAuthorizer } from 'src/hono/page-read-authorizer';\nexport const r = createPageReadAuthorizer;\n",
+      "import type { Context } from 'hono';\nexport type T = Context;\n",
+      "import { loadGrantedPage } from 'src/util/ts-rest-helpers';\nexport const l = loadGrantedPage;\n",
+      "import { x } from 'src/service/page-read-authorizer-extra';\nexport const v = x;\n",
+      "const m = require('mongoose');\nexport const v = m;\n",
+      "export const load = () => import('mongoose');\n",
+    ]) {
+      expect((await guard(code, file)).length).toBeGreaterThan(0);
+    }
+  });
+
+  it('keeps the unit tests database-free while keeping the ordinary test guards', async () => {
+    for (const file of [SERVICE_UNIT, COMMENTS_SERVICE_UNIT, HANDLER_UNIT, COMMENTS_HANDLER_UNIT, USER_RESPONSE_UNIT, COMMENT_RESPONSE_UNIT]) {
+      expect((await guard("import { crowi } from 'src/test/setup';\nexport const c = crowi;\n", file)).length).toBeGreaterThan(0);
+      expect((await guard('mongoose.connect(uri);\n', file)).length).toBeGreaterThan(0);
+      expect((await guard('void client.duplicate();\n', file)).length).toBeGreaterThan(0);
+    }
+  });
+
+  it('keeps the .duplicate() and Page read guards on the new production files', async () => {
+    for (const file of [HANDLER, COMMENTS_HANDLER, SERVICE, at('hono', 'page-read-authorizer.ts')]) {
+      expect(duplicateGuardMessages(await lintAt('void client.duplicate();\n', file)).length).toBeGreaterThan(0);
+      expect(pageReadGuardMessages(await lintAt('void page.isGrantedFor(user);\n', file))).toHaveLength(1);
+    }
+  });
+
+  it('applies the Page read guard to the adapter outside handlers: findById is refused, the authorized read is not', async () => {
+    const adapter = at('hono', 'page-read-authorizer.ts');
+    const bound = (statement: string) => `const Page = crowi.model('Page');\n${statement}\n`;
+    expect(pageReadGuardMessages(await lintAt(bound('void Page.findById(id);'), adapter))).toHaveLength(1);
+    expect(pageReadGuardMessages(await lintAt(bound('void Page.findPageByIdAndGrantedUser(id, user);'), adapter))).toHaveLength(0);
   });
 });
 

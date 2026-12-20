@@ -222,12 +222,33 @@ export default defineConfig([
   // H: production handlers. It overlaps D and comes after it, so it has to
   // restate `DUPLICATE_GUARD_SELECTOR` or handlers would lose that guard.
   {
-    files: ['src/hono/handlers/**/*.ts'],
+    files: ['src/hono/handlers/**/*.ts', 'src/hono/page-read-authorizer.ts'],
     ignores: ['**/*.test.ts'],
     rules: {
       'no-restricted-syntax': ['error', DUPLICATE_GUARD_SELECTOR, ...PAGE_READ_GUARD_SELECTORS],
     },
   },
+  readLayerDependencyGuard(['src/repository/member-list-repository.ts'], [], 'The member list repository type'),
+  readLayerDependencyGuard(['src/service/member-list.ts'], [], 'The member list service', ['src/repository/member-list-repository']),
+  readLayerDependencyGuard(
+    ['src/hono/handlers/member-list.ts'],
+    [],
+    'The member list handler',
+    ['@crowi/api-contract', 'src/service/member-list'],
+  ),
+  readLayerDependencyGuard(
+    ['src/hono/handlers/member-list-route.ts'],
+    ['@crowi/api-contract', 'debug', '../middleware/auth', '../middleware/require-scope', './member-list', './_helpers/errors'],
+    'The member list route registration',
+    ['@hono/zod-openapi', 'src/crowi', '../app', 'src/service/member-list'],
+    [
+      {
+        selector: "CallExpression[callee.type='MemberExpression'][callee.property.name='model']",
+        message: 'Route registration does not read a model; the injected service and repository do.',
+      },
+    ],
+  ),
+  readLayerDependencyGuard(['src/test/member-list-repository-contract.ts'], [], 'The member list repository contract', ['src/repository/member-list-repository']),
   readLayerDependencyGuard(
     ['src/hono/handlers/revision-list.ts'],
     ['@crowi/api-contract', 'debug', './_helpers/errors', 'src/service/revision-list', 'src/util/object-id', 'src/util/response-fields'],
@@ -289,6 +310,69 @@ export default defineConfig([
       },
     ],
   ),
+  readLayerDependencyGuard(['src/service/page-read-authorizer.ts'], [], 'The page read authorizer port'),
+  readLayerDependencyGuard(
+    [
+      'src/repository/seen-repository.ts',
+      'src/repository/like-repository.ts',
+      'src/repository/watcher-repository.ts',
+      'src/repository/user-repository.ts',
+      'src/repository/activity-repository.ts',
+      'src/repository/comment-repository.ts',
+    ],
+    [],
+    'A page relation repository interface',
+  ),
+  readLayerDependencyGuard(
+    ['src/service/page-relations-read.ts'],
+    ['src/service/page-read-authorizer'],
+    'The page relations read service',
+    [
+      'src/repository/seen-repository',
+      'src/repository/like-repository',
+      'src/repository/watcher-repository',
+      'src/repository/user-repository',
+      'src/repository/activity-repository',
+    ],
+  ),
+  readLayerDependencyGuard(
+    ['src/service/page-comments-read.ts'],
+    ['src/service/page-read-authorizer'],
+    'The page comments read service',
+    ['src/repository/comment-repository'],
+  ),
+  readLayerDependencyGuard(['src/util/user-public-response.ts'], ['@crowi/api-contract', 'src/util/response-fields'], 'The user public response projection'),
+  readLayerDependencyGuard(
+    ['src/util/comment-response.ts'],
+    ['src/util/response-fields'],
+    'The comment response projection',
+    ['@crowi/api-contract', 'src/repository/comment-repository'],
+  ),
+  readLayerDependencyGuard(
+    ['src/hono/handlers/page-relations-read.ts'],
+    ['./_helpers/errors', 'src/util/object-id', 'src/util/user-public-response'],
+    'The page relations read handler',
+    ['@crowi/api-contract', 'src/service/page-relations-read'],
+  ),
+  readLayerDependencyGuard(
+    ['src/hono/handlers/page-comments.ts'],
+    ['./_helpers/errors', 'src/util/object-id', 'src/util/comment-response'],
+    'The page comments handler',
+    ['@crowi/api-contract', 'src/service/page-comments-read'],
+  ),
+  readLayerDependencyGuard(
+    ['src/test/page-relations-repository-contract.ts'],
+    ['src/test/revision-list-repository-contract'],
+    'The page relations repository contract',
+    [
+      'src/repository/seen-repository',
+      'src/repository/like-repository',
+      'src/repository/watcher-repository',
+      'src/repository/user-repository',
+      'src/repository/activity-repository',
+      'src/repository/comment-repository',
+    ],
+  ),
   // T: ordinary test files only (`src/test/**` carved back out — matches
   // the eslintrc override's `excludedFiles`). Ordered AFTER D and matching
   // the same files D does, so — per flat config's same-rule-replace
@@ -327,6 +411,15 @@ export default defineConfig([
     },
   },
   readLayerUnitTestDependencyGuard(
+    ['src/service/member-list.unit.test.ts'],
+    ['./member-list', 'src/test/member-list-repository-contract'],
+    'The member list service unit test',
+    ['src/repository/member-list-repository'],
+  ),
+  readLayerUnitTestDependencyGuard(['src/hono/handlers/member-list.unit.test.ts'], ['./member-list'], 'The member list handler unit test', [
+    'src/service/member-list',
+  ]),
+  readLayerUnitTestDependencyGuard(
     ['src/service/revision-list.unit.test.ts'],
     ['./revision-list', 'src/test/revision-list-repository-contract'],
     'The revision list service unit test',
@@ -343,5 +436,46 @@ export default defineConfig([
     ['./revision-detail', 'src/util/revision-response', 'src/util/response-fields'],
     'The revision detail handler unit test',
     ['src/repository/revision-repository', 'src/service/revision-detail'],
+  ),
+  readLayerUnitTestDependencyGuard(
+    ['src/service/page-relations-read.unit.test.ts'],
+    ['./page-relations-read', 'src/service/page-read-authorizer', 'src/test/page-relations-repository-contract'],
+    'The page relations read service unit test',
+    [
+      'src/repository/seen-repository',
+      'src/repository/like-repository',
+      'src/repository/watcher-repository',
+      'src/repository/user-repository',
+      'src/repository/activity-repository',
+    ],
+  ),
+  readLayerUnitTestDependencyGuard(
+    ['src/service/page-comments-read.unit.test.ts'],
+    ['./page-comments-read', 'src/test/page-relations-repository-contract'],
+    'The page comments read service unit test',
+    ['src/repository/comment-repository', 'src/service/page-read-authorizer'],
+  ),
+  readLayerUnitTestDependencyGuard(
+    ['src/hono/handlers/page-relations-read.unit.test.ts'],
+    ['./page-relations-read', 'src/util/user-public-response'],
+    'The page relations read handler unit test',
+    ['src/service/page-relations-read', 'src/repository/user-repository'],
+  ),
+  readLayerUnitTestDependencyGuard(
+    ['src/hono/handlers/page-comments.unit.test.ts'],
+    ['./page-comments'],
+    'The page comments handler unit test',
+    ['src/service/page-comments-read', 'src/repository/comment-repository'],
+  ),
+  readLayerUnitTestDependencyGuard(
+    ['src/util/user-public-response.unit.test.ts'],
+    ['./user-public-response', 'src/util/response-fields'],
+    'The user public response unit test',
+  ),
+  readLayerUnitTestDependencyGuard(
+    ['src/util/comment-response.unit.test.ts'],
+    ['./comment-response', 'src/util/response-fields'],
+    'The comment response unit test',
+    ['src/repository/comment-repository'],
   ),
 ]);

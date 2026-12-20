@@ -108,8 +108,28 @@ describe('page-visibility', () => {
           expect(revisionOwner).not.toMatch(/isGrantedFor\(|isDraftHiddenFrom\(/);
 
           const comment = stripComments(read('hono/handlers/comment.ts'));
-          const listBranch = sliceBetween(comment, /listCommentsRoute, async/, /comments = await Comment\.getCommentsByPageId/);
-          expect(listBranch).toContain('loadGrantedPage(Page, page_id');
+          const listBranch = sliceBetween(comment, /listCommentsRoute, async/, /addCommentRoute, async/);
+          expect(listBranch).toContain('handlePageComments(');
+          expect(listBranch).not.toContain('loadGrantedPage(');
+          expect(stripComments(read('hono/page-read-authorizer.ts'))).toContain('Page.findPageByIdAndGrantedUser(');
+
+          // The related reads are delegated to the injected handlers: no direct model read or grant check in the routes.
+          const presence = stripComments(read('hono/handlers/presence.ts'));
+          expect(presence).not.toMatch(/model\('(Like|Activity|User)'\)/);
+          expect(sliceBetween(presence, /getLikersRoute, async/, /$^/)).toContain('handleLikers(');
+          const pageRoutes = stripComments(read('hono/handlers/page.ts'));
+          for (const [from, to, handler, forbidden] of [
+            [/getSeenUsersRoute, async/, /likePageRoute, async/, 'handleSeenUsers(', 'Seen.findByPageId'],
+            [/getWatchStatusRoute, async/, /setWatchStatusRoute, async/, 'handleWatchStatus(', 'Watcher.findByUserIdAndTargetId'],
+          ] as const) {
+            const route = sliceBetween(pageRoutes, from, to);
+            expect({ handler, delegates: route.includes(handler), loads: route.includes('loadGrantedPage('), reads: route.includes(forbidden) }).toEqual({
+              handler,
+              delegates: true,
+              loads: false,
+              reads: false,
+            });
+          }
           const deleteBranch = sliceBetween(comment, /deleteCommentRoute, async/, /Comment\.findOne\(/);
           expect(deleteBranch).toContain('Page.findPageByIdAndGrantedUser(page_id, user)');
           expect(comment).not.toMatch(/isGrantedFor\(|isDraftHiddenFrom\(/);
