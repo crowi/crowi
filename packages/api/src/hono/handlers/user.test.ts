@@ -994,8 +994,11 @@ describe('Routes /api/user (Hono)', () => {
       const get = (token: string, query: Record<string, unknown> = {}) => request(app).get('/api/users').query(query).set('Authorization', `Bearer ${token}`);
       const oauth = (...scopes: ('profile:read' | 'pages:read' | 'read')[]) =>
         createJwtUtil(crowi).signOauthAccessToken({ user: targetUser, scopes, clientId: 'crowi-cli' });
-      const listQueries = (records: { op: string; model: string }[]) =>
-        records.filter((r) => r.model === 'User' && (r.op === 'countDocuments' || r.op === 'find'));
+      // Only the member-list repository's count and page query: populate and by-id reads are not list queries.
+      const listQueries = (records: { op: string; model: string; filter: Record<string, unknown> }[]) =>
+        records.filter(
+          (r) => r.model === 'User' && (r.op === 'countDocuments' || r.op === 'find') && r.filter.status === User().STATUS_ACTIVE && !('_id' in r.filter),
+        );
 
       it('accepts profile:read and read, refuses other scopes before any list query', async () => {
         const capture = captureQueries();
@@ -1029,8 +1032,7 @@ describe('Routes /api/user (Hono)', () => {
 
       it('refuses a caller that is not active without running a list query', async () => {
         const User_ = User();
-        const outcomes: Record<string, number> = {};
-        const capture = captureQueries();
+        const callers: { label: string; email: string; accessToken: string }[] = [];
         try {
           for (const [label, status] of [
             ['suspended', User_.STATUS_SUSPENDED],
@@ -1041,17 +1043,23 @@ describe('Routes /api/user (Hono)', () => {
             const { user, accessToken } = await seedActiveUser({ name: `Caller ${label}`, username: `ml-caller-${label}`, email, password: 'Password!1' });
             user.status = status;
             await user.save();
-            try {
-              outcomes[label] = (await get(accessToken)).status;
-            } finally {
-              await User_.deleteMany({ email });
-            }
+            callers.push({ label, email, accessToken });
           }
+          // Registering an active user creates its home page in the background, and that work loads users by id.
+          await crowi.drainSideEffects();
+
+          const outcomes: Record<string, number> = {};
+          const capture = captureQueries();
+          try {
+            for (const { label, accessToken } of callers) outcomes[label] = (await get(accessToken)).status;
+          } finally {
+            capture.restore();
+          }
+          expect(outcomes).toEqual({ suspended: 403, registered: 403, invited: 403 });
+          expect(listQueries(capture.records)).toEqual([]);
         } finally {
-          capture.restore();
+          await User_.deleteMany({ email: { $in: callers.map((c) => c.email) } });
         }
-        expect(outcomes).toEqual({ suspended: 403, registered: 403, invited: 403 });
-        expect(listQueries(capture.records)).toEqual([]);
       });
 
       it('answers 400 VALIDATION_ERROR for out-of-range input without running a list query', async () => {
