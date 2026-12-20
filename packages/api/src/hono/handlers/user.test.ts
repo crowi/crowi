@@ -1,7 +1,10 @@
 import { Types } from 'mongoose';
 import type { UserDocument } from 'src/models/user';
 import { seedStoredArtifactPage } from 'src/test/artifact-fixtures';
+import { captureQueries } from 'src/test/authorization-fixtures';
 import { type ConfigRow, restoreCrowiConfig, snapshotCrowiConfig } from 'src/test/config-snapshot';
+import { memberListFixture, memberListLegacyFixture, memberListUnicodeFixture, MEMBER_LIST_ORDER } from 'src/test/member-list-repository-contract';
+import { seedMemberListFixture } from 'src/test/member-list-seed';
 import { app, crowi, Fixture } from 'src/test/setup';
 import { createTestUser } from 'src/test/test-helpers';
 import { createJwtUtil } from 'src/util/jwt';
@@ -961,9 +964,7 @@ describe('Routes /api/user (Hono)', () => {
       expect(target).not.toHaveProperty('email');
 
       // name-ascending: 'Target' < 'Viewer'.
-      const names = res.body.users.map((u: { name: string }) => u.name);
-      const sorted = [...names].sort((a, b) => a.localeCompare(b));
-      expect(names).toEqual(sorted);
+      expect(usernames.indexOf(TARGET_USERNAME)).toBeLessThan(usernames.indexOf(VIEWER_USERNAME));
     });
 
     it('filters by q against username/name (case-insensitive)', async () => {
@@ -987,6 +988,193 @@ describe('Routes /api/user (Hono)', () => {
       const res = await request(app).get('/api/users');
       expect(res.status).toBe(401);
       expect(res.body.error.code).toBe('AUTHENTICATION_REQUIRED');
+    });
+
+    describe('access, validation and failures', () => {
+      const get = (token: string, query: Record<string, unknown> = {}) => request(app).get('/api/users').query(query).set('Authorization', `Bearer ${token}`);
+      const oauth = (...scopes: ('profile:read' | 'pages:read' | 'read')[]) =>
+        createJwtUtil(crowi).signOauthAccessToken({ user: targetUser, scopes, clientId: 'crowi-cli' });
+      const listQueries = (records: { op: string; model: string }[]) =>
+        records.filter((r) => r.model === 'User' && (r.op === 'countDocuments' || r.op === 'find'));
+
+      it('accepts profile:read and read, refuses other scopes before any list query', async () => {
+        const capture = captureQueries();
+        try {
+          expect((await get(oauth('profile:read'))).status).toBe(200);
+          expect((await get(oauth('read'))).status).toBe(200);
+          const ran = listQueries(capture.records).length;
+          expect(ran).toBe(4);
+          const refused = await get(oauth('pages:read'));
+          expect(refused.status).toBe(403);
+          expect(refused.body.error.code).toBe('INSUFFICIENT_SCOPE');
+          expect(refused.headers['www-authenticate']).toContain('insufficient_scope');
+          expect(listQueries(capture.records)).toHaveLength(ran);
+        } finally {
+          capture.restore();
+        }
+      });
+
+      it('accepts a personal access token by its scopes', async () => {
+        const web = (r: request.Test) => r.set('Authorization', `Bearer ${viewerToken}`);
+        const make = async (scopes: string[]) =>
+          (await web(request(app).post('/api/me/access-tokens')).send({ name: `ml-${scopes.join('-')}`, scopes })).body.token as string;
+        try {
+          expect((await get(await make(['profile:read']))).status).toBe(200);
+          expect((await get(await make(['read']))).status).toBe(200);
+          expect((await get(await make(['pages:read']))).status).toBe(403);
+        } finally {
+          await crowi.model('PersonalAccessToken').deleteMany({ name: { $regex: '^ml-' } });
+        }
+      });
+
+      it('refuses a caller that is not active without running a list query', async () => {
+        const User_ = User();
+        const outcomes: Record<string, number> = {};
+        const capture = captureQueries();
+        try {
+          for (const [label, status] of [
+            ['suspended', User_.STATUS_SUSPENDED],
+            ['registered', User_.STATUS_REGISTERED],
+            ['invited', User_.STATUS_INVITED],
+          ] as const) {
+            const email = `ml-caller-${label}@example.com`;
+            const { user, accessToken } = await seedActiveUser({ name: `Caller ${label}`, username: `ml-caller-${label}`, email, password: 'Password!1' });
+            user.status = status;
+            await user.save();
+            try {
+              outcomes[label] = (await get(accessToken)).status;
+            } finally {
+              await User_.deleteMany({ email });
+            }
+          }
+        } finally {
+          capture.restore();
+        }
+        expect(outcomes).toEqual({ suspended: 403, registered: 403, invited: 403 });
+        expect(listQueries(capture.records)).toEqual([]);
+      });
+
+      it('answers 400 VALIDATION_ERROR for out-of-range input without running a list query', async () => {
+        const capture = captureQueries();
+        try {
+          for (const query of [{ limit: 0 }, { limit: 101 }, { limit: 1.5 }, { limit: 'x' }, { offset: -1 }, { offset: 1.5 }, { offset: 'x' }]) {
+            const res = await get(viewerToken, query);
+            expect({ query, status: res.status, code: res.body.error?.code }).toEqual({ query, status: 400, code: 'VALIDATION_ERROR' });
+          }
+          expect(listQueries(capture.records)).toEqual([]);
+        } finally {
+          capture.restore();
+        }
+      });
+
+      it('uses limit 24 and offset 0 by default and honors the 1 and 100 limits', async () => {
+        const base = await get(viewerToken);
+        expect(base.status).toBe(200);
+        expect(base.body.pager.offset).toBe(0);
+        expect(base.body.users.length).toBeLessThanOrEqual(24);
+        expect((await get(viewerToken, { limit: 1 })).body.users).toHaveLength(1);
+        expect((await get(viewerToken, { limit: 100 })).status).toBe(200);
+      });
+
+      it('treats an empty or whitespace-only q as no filter', async () => {
+        const none = await get(viewerToken, { limit: 100 });
+        for (const q of ['', '   ']) {
+          const res = await get(viewerToken, { q, limit: 100 });
+          expect({ q, total: res.body.total, ids: res.body.users.map((u: { _id: string }) => u._id) }).toEqual({
+            q,
+            total: none.body.total,
+            ids: none.body.users.map((u: { _id: string }) => u._id),
+          });
+        }
+      });
+
+      it('returns 500 INTERNAL_ERROR when the count or the page query fails', async () => {
+        const Query = crowi.model('User').base.Query;
+        for (const failing of ['countDocuments', 'find']) {
+          const original = Query.prototype.exec;
+          const inflight: Promise<unknown>[] = [];
+          const spy = jest.spyOn(Query.prototype, 'exec').mockImplementation(function (
+            this: { op: string; model: { modelName: string }; getFilter: () => Record<string, unknown> },
+            ...args: unknown[]
+          ) {
+            const isList = this.model.modelName === 'User' && (this.op === 'countDocuments' || this.op === 'find');
+            if (isList && this.op === failing) return Promise.reject(new Error('secret db detail'));
+            const run = (original as (...a: unknown[]) => Promise<unknown>).apply(this, args);
+            if (isList) inflight.push(run.catch(() => undefined));
+            return run;
+          } as never);
+          try {
+            const res = await get(viewerToken);
+            expect({ failing, status: res.status, body: res.body }).toEqual({
+              failing,
+              status: 500,
+              body: { error: { code: 'INTERNAL_ERROR', message: 'Internal server error' } },
+            });
+            await Promise.all(inflight);
+          } finally {
+            spy.mockRestore();
+          }
+        }
+      });
+    });
+
+    describe('search, order and legacy values', () => {
+      const fixtures = [memberListFixture(), memberListUnicodeFixture(), memberListLegacyFixture()];
+      const cleanups: Array<() => Promise<void>> = [];
+      const get = (query: Record<string, unknown>) => request(app).get('/api/users').query(query).set('Authorization', `Bearer ${viewerToken}`);
+
+      beforeAll(async () => {
+        for (const fixture of fixtures) cleanups.push(await seedMemberListFixture(User(), fixture));
+      });
+      afterAll(async () => {
+        await Promise.all(cleanups.map((cleanup) => cleanup()));
+      });
+
+      it('trims q, keeps literal matches, active members only, with the filtered total', async () => {
+        const trimmed = await get({ q: '  ML Group Alpha  ' });
+        expect(trimmed.body.users.map((u: { _id: string }) => u._id)).toEqual(MEMBER_LIST_ORDER.slice(0, 2));
+        expect(trimmed.body.total).toBe(2);
+        const literal = await get({ q: 'ML Group Literal .*(x)\\z' });
+        expect(literal.body.users.map((u: { username: string }) => u.username)).toEqual(['ml-d']);
+        expect((await get({ q: 'needle' })).body.users.map((u: { username: string }) => u.username)).toEqual(['ml-needle']);
+      });
+
+      it('orders by name then username and concatenates pages', async () => {
+        const all = await get({ q: 'ML Group', limit: 100 });
+        const ids = all.body.users.map((u: { _id: string }) => u._id);
+        expect(ids).toEqual(MEMBER_LIST_ORDER);
+        const first = await get({ q: 'ML Group', limit: 3, offset: 0 });
+        const last = await get({ q: 'ML Group', limit: 3, offset: 6 });
+        const beyond = await get({ q: 'ML Group', limit: 3, offset: 60 });
+        expect(first.body.pager).toEqual({ prev: null, next: 3, offset: 0 });
+        expect(last.body.pager).toEqual({ prev: 3, next: null, offset: 6 });
+        expect(last.body.users.map((u: { _id: string }) => u._id)).toEqual(ids.slice(6));
+        expect(beyond.body.users).toEqual([]);
+        expect(beyond.body.total).toBe(8);
+        expect(beyond.body.pager).toEqual({ prev: 57, next: null, offset: 60 });
+      });
+
+      it('preserves legacy missing/null fields and returns only the public fields', async () => {
+        const rowFor = async (q: string) => (await get({ q })).body.users[0] as Record<string, unknown>;
+        const one = await rowFor('ML Legacy one');
+        const two = await rowFor('ML Legacy two');
+        const three = await rowFor('ml-legacy-three');
+        const four = await rowFor('ml-legacy-four');
+        expect(one).toEqual({ _id: memberListLegacyFixture().users[0].id, name: 'ML Legacy one', image: 'https://img.test/legacy.png' });
+        expect(Object.hasOwn(one, 'username')).toBe(false);
+        expect(two).toEqual({ _id: memberListLegacyFixture().users[1].id, username: null, name: 'ML Legacy two', image: null });
+        expect(three).toEqual({ _id: memberListLegacyFixture().users[2].id, username: 'ml-legacy-three', image: null });
+        expect(Object.hasOwn(three, 'name')).toBe(false);
+        expect(four).toEqual({ _id: memberListLegacyFixture().users[3].id, username: 'ml-legacy-four', name: null, image: null });
+        const admin = await rowFor('ml-h');
+        expect(Object.keys(admin).sort()).toEqual(['_id', 'image', 'name', 'username']);
+      });
+
+      it('keeps Unicode matches and ordering of the real database collation', async () => {
+        const res = await get({ q: 'ML Unicode', limit: 100 });
+        const index = (id: string) => fixtures[1].users.findIndex((user) => user.id === id);
+        expect(res.body.users.map((u: { _id: string }) => index(u._id))).toEqual([7, 8, 1, 2, 0, 3, 4, 5, 6]);
+      });
     });
   });
 });
