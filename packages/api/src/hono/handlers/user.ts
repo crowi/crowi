@@ -33,6 +33,7 @@ import type Crowi from 'src/crowi';
 import type { BookmarkDocument } from 'src/models/bookmark';
 import { creatorPageListMatch, type PageDocument } from 'src/models/page';
 import { readViewer } from 'src/service/page-authorization-read';
+import type { UserPageListServices } from 'src/service/user-page-list';
 import { PAGE_LIST_PAGE_SELECT } from 'src/util/page-list-projection';
 import { type EnrichedPage, pageToListRowResponse, populatePageRelationData } from 'src/util/page-response';
 import { toStringId, toUserPublic } from 'src/util/ts-rest-helpers';
@@ -43,14 +44,11 @@ import { applyScope } from '../middleware/require-scope';
 
 import { bookmarksToListRows, bookmarksToResponseList } from './_helpers/bookmark-response';
 import { INTERNAL_ERROR_BODY } from './_helpers/errors';
+import { handleUserPageList, USER_NOT_FOUND_BODY } from './user-page-list';
 
 const debug = Debug('crowi:hono:handlers:user');
 
-const USER_NOT_FOUND_BODY = {
-  error: { code: 'USER_NOT_FOUND' as const, message: 'User not found' as const },
-};
-
-export const registerUserRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerUserRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi, services: UserPageListServices) => {
   const User = crowi.model('User');
   const Page = crowi.model('Page');
   const Bookmark = crowi.model('Bookmark');
@@ -201,33 +199,8 @@ export const registerUserRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
       debug('getUserPages called with:', { username, limit, offset, currentUserId: currentUser._id });
 
       try {
-        const targetUser = await User.findUserByUsername(username);
-        if (!targetUser || !isViewableUserStatus(targetUser.status)) {
-          return c.json(USER_NOT_FOUND_BODY, 404);
-        }
-
-        // find + count share `creatorPageListMatch` and run in parallel —
-        // same convention as the creator branch in listPages (page.ts).
-        const viewer = await readViewer(crowi, currentUser._id, 'read', { lifecycle: 'live' });
-        const [rawPages, total] = await Promise.all([
-          Page.findListByCreator(targetUser, { limit, offset, select: PAGE_LIST_PAGE_SELECT }, viewer),
-          Page.countDocuments(creatorPageListMatch(targetUser._id, viewer)),
-        ]);
-        const pages = (await Page.populate(rawPages, [{ path: 'creator' }, { path: 'lastUpdateUser' }])) as unknown as PageDocument[];
-
-        const prev = offset > 0 ? Math.max(0, offset - limit) : null;
-        const next = offset + limit < total ? offset + limit : null;
-
-        const enrichedPages = await populatePageRelationData(crowi, pages, currentUser);
-
-        return c.json(
-          {
-            pages: enrichedPages.map((page) => pageToListRowResponse(page)),
-            pager: { prev, next, offset },
-            total,
-          },
-          200,
-        );
+        const result = await handleUserPageList({ actorId: currentUser._id.toString(), username, limit, offset }, services.listUserPages);
+        return result.status === 200 ? c.json(result.body, 200) : c.json(result.body, 404);
       } catch (err) {
         const error = err as Error;
         debug('Error fetching user pages:', error.message, error.stack);
@@ -242,32 +215,8 @@ export const registerUserRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
       debug('getUserSubpages called with:', { username, limit, offset, currentUserId: currentUser._id });
 
       try {
-        const targetUser = await User.findUserByUsername(username);
-        if (!targetUser || !isViewableUserStatus(targetUser.status)) {
-          return c.json(USER_NOT_FOUND_BODY, 404);
-        }
-
-        // Canonical prefix comes from the RESOLVED `targetUser.username`,
-        // not the raw route param, so casing/normalization quirks in the
-        // URL never diverge from the stored path prefix.
-        const prefix = `/user/${targetUser.username}/`;
-        const viewer = await readViewer(crowi, currentUser._id, 'read', { lifecycle: 'live' });
-        const { rawPages, total } = await Page.findSubpagesByUserNamespace(prefix, viewer, { limit, offset });
-        const pages = (await Page.populate(rawPages, [{ path: 'creator' }, { path: 'lastUpdateUser' }])) as unknown as PageDocument[];
-
-        const prev = offset > 0 ? Math.max(0, offset - limit) : null;
-        const next = offset + limit < total ? offset + limit : null;
-
-        const enrichedPages = await populatePageRelationData(crowi, pages, currentUser);
-
-        return c.json(
-          {
-            pages: enrichedPages.map((page) => pageToListRowResponse(page)),
-            pager: { prev, next, offset },
-            total,
-          },
-          200,
-        );
+        const result = await handleUserPageList({ actorId: currentUser._id.toString(), username, limit, offset }, services.listUserSubpages);
+        return result.status === 200 ? c.json(result.body, 200) : c.json(result.body, 404);
       } catch (err) {
         const error = err as Error;
         debug('Error fetching user subpages:', error.message, error.stack);

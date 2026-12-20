@@ -140,7 +140,11 @@ describe('PageAuthorizationService', () => {
       expect(runtimeImports).not.toContain('src/util/ts-rest-helpers');
       expect(runtimeImports.filter((m) => /models\/page$|ts-rest-helpers$/.test(m))).toEqual([]);
       // The draft decision is the leaf's: the facade goes through the lifecycle helper built on it.
-      expect(fs.readFileSync(path.resolve(__dirname, 'page-authorization-evaluator.ts'), 'utf8')).toContain('isDraftStatusHiddenFrom');
+      const leaf = fs.readFileSync(path.resolve(__dirname, '../models/page-list-read-filter.ts'), 'utf8');
+      expect(leaf).toContain('isDraftStatusHiddenFrom');
+      const evaluator = fs.readFileSync(path.resolve(__dirname, 'page-authorization-evaluator.ts'), 'utf8');
+      expect(evaluator).toMatch(/import \{[^}]*\bisHiddenByLifecycle\b[^}]*\} from 'src\/models\/page-list-read-filter'/);
+      expect(evaluator).not.toContain('isDraftStatusHiddenFrom');
     });
   });
 

@@ -198,6 +198,19 @@ const REVISION_LIST_CONTRACT_PATH = path.join(API_ROOT, 'src', 'test', 'revision
 const REVISION_LIST_UNIT_TEST_PATH = path.join(API_ROOT, 'src', 'service', 'revision-list.unit.test.ts');
 const OBJECT_ID_PATH = path.join(API_ROOT, 'src', 'util', 'object-id.ts');
 const RESPONSE_FIELDS_PATH = path.join(API_ROOT, 'src', 'util', 'response-fields.ts');
+const PAGE_LIST_PATHS = [
+  ['service', 'page-list-read-scope.ts'],
+  ['service', 'page-list-read-authorizer.ts'],
+  ['repository', 'page-repository.ts'],
+  ['service', 'page-list-relations.ts'],
+  ['service', 'user-page-list.ts'],
+  ['util', 'page-list-response.ts'],
+  ['hono', 'handlers', 'user-page-list.ts'],
+  ['test', 'page-list-repository-contract.ts'],
+  ['service', 'user-page-list.unit.test.ts'],
+  ['hono', 'handlers', 'user-page-list.unit.test.ts'],
+  ['hono', 'page-list-read-authorizer.ts'],
+].map((segments) => path.join(API_ROOT, 'src', ...segments));
 const MEMBER_LIST_REPOSITORY_PATH = path.join(API_ROOT, 'src', 'repository', 'member-list-repository.ts');
 const MEMBER_LIST_SERVICE_PATH = path.join(API_ROOT, 'src', 'service', 'member-list.ts');
 const MEMBER_LIST_HANDLER_PATH = path.join(HANDLERS_DIR, 'member-list.ts');
@@ -253,6 +266,7 @@ const WARMUP_PATHS = [
   REVISION_LIST_UNIT_TEST_PATH,
   OBJECT_ID_PATH,
   RESPONSE_FIELDS_PATH,
+  ...PAGE_LIST_PATHS,
   path.join(API_ROOT, 'src', 'test', '__eslint-warmup-fixture__.ts'),
 ];
 
@@ -873,6 +887,109 @@ describe('read layer dependency guard — page relations read (packages/api/esli
     const bound = (statement: string) => `const Page = crowi.model('Page');\n${statement}\n`;
     expect(pageReadGuardMessages(await lintAt(bound('void Page.findById(id);'), adapter))).toHaveLength(1);
     expect(pageReadGuardMessages(await lintAt(bound('void Page.findPageByIdAndGrantedUser(id, user);'), adapter))).toHaveLength(0);
+  });
+});
+
+describe('read layer dependency guard — page list scope and user page lists (packages/api/eslint.config.mjs)', () => {
+  const guard = async (code: string, filePath: string) =>
+    (await lintAt(code, filePath)).filter((m) => m.ruleId === 'no-restricted-imports' || m.ruleId === 'no-restricted-syntax');
+  const at = (...segments: string[]) => path.join(API_ROOT, 'src', ...segments);
+
+  const SCOPE = at('service', 'page-list-read-scope.ts');
+  const AUTHORIZER_PORT = at('service', 'page-list-read-authorizer.ts');
+  const REPOSITORY = at('repository', 'page-repository.ts');
+  const RELATIONS = at('service', 'page-list-relations.ts');
+  const SERVICE = at('service', 'user-page-list.ts');
+  const RESPONSE = at('util', 'page-list-response.ts');
+  const HANDLER = at('hono', 'handlers', 'user-page-list.ts');
+  const CONTRACT = at('test', 'page-list-repository-contract.ts');
+  const SERVICE_UNIT = at('service', 'user-page-list.unit.test.ts');
+  const HANDLER_UNIT = at('hono', 'handlers', 'user-page-list.unit.test.ts');
+
+  const ALL = [SCOPE, AUTHORIZER_PORT, REPOSITORY, RELATIONS, SERVICE, RESPONSE, HANDLER, CONTRACT, SERVICE_UNIT, HANDLER_UNIT];
+
+  const ALLOWED: ReadonlyArray<[string, string, string]> = [
+    [AUTHORIZER_PORT, 'src/service/page-list-read-scope', 'type'],
+    [REPOSITORY, 'src/service/page-list-read-scope', 'type'],
+    [REPOSITORY, 'src/repository/revision-repository', 'type'],
+    [RELATIONS, 'src/repository/page-repository', 'type'],
+    [RELATIONS, 'src/repository/like-repository', 'type'],
+    [RELATIONS, 'src/repository/seen-repository', 'type'],
+    [SERVICE, '@crowi/api-contract', 'value'],
+    [SERVICE, 'src/service/page-list-relations', 'value'],
+    [SERVICE, 'src/repository/page-repository', 'type'],
+    [SERVICE, 'src/repository/user-repository', 'type'],
+    [SERVICE, 'src/repository/like-repository', 'type'],
+    [SERVICE, 'src/repository/seen-repository', 'type'],
+    [SERVICE, 'src/service/page-list-read-authorizer', 'type'],
+    [RESPONSE, 'src/util/response-fields', 'value'],
+    [RESPONSE, 'src/util/revision-response', 'value'],
+    [RESPONSE, '@crowi/api-contract', 'type'],
+    [RESPONSE, 'src/repository/page-repository', 'type'],
+    [RESPONSE, 'src/service/page-list-relations', 'type'],
+    [HANDLER, 'src/util/page-list-response', 'value'],
+    [HANDLER, '@crowi/api-contract', 'type'],
+    [HANDLER, 'src/service/user-page-list', 'type'],
+    [CONTRACT, 'src/test/revision-list-repository-contract', 'value'],
+    [CONTRACT, 'src/service/page-list-read-scope', 'type'],
+    [CONTRACT, 'src/repository/page-repository', 'type'],
+    [CONTRACT, 'src/repository/user-repository', 'type'],
+    [CONTRACT, 'src/repository/like-repository', 'type'],
+    [CONTRACT, 'src/repository/seen-repository', 'type'],
+    [SERVICE_UNIT, './user-page-list', 'value'],
+    [SERVICE_UNIT, 'src/service/page-list-relations', 'value'],
+    [SERVICE_UNIT, 'src/test/page-list-repository-contract', 'value'],
+    [SERVICE_UNIT, 'src/service/page-list-read-scope', 'type'],
+    [SERVICE_UNIT, 'src/service/page-list-read-authorizer', 'type'],
+    [SERVICE_UNIT, 'src/repository/page-repository', 'type'],
+    [HANDLER_UNIT, './user-page-list', 'value'],
+    [HANDLER_UNIT, 'src/util/page-list-response', 'value'],
+    [HANDLER_UNIT, 'src/service/user-page-list', 'type'],
+    [HANDLER_UNIT, 'src/repository/page-repository', 'type'],
+    [HANDLER_UNIT, 'src/service/page-list-relations', 'type'],
+  ];
+
+  it.each(ALLOWED)('lets %s import %s (%s)', async (file, source, kind) => {
+    const code = kind === 'type' ? `import type { X } from '${source}';\nexport type T = X;\n` : `import { x } from '${source}';\nexport const v = x;\n`;
+    expect(await guard(code, file)).toHaveLength(0);
+  });
+
+  it.each(ALLOWED.filter(([, , kind]) => kind === 'type'))('refuses %s importing %s at runtime', async (file, source) => {
+    expect((await guard(`import { x } from '${source}';\nexport const v = x;\n`, file)).length).toBeGreaterThan(0);
+  });
+
+  it.each(ALL)('refuses mongoose, models, Crowi, adapters and Hono contexts in %s', async (file) => {
+    for (const code of [
+      "import { Types } from 'mongoose';\nexport const t = Types;\n",
+      "import type { PageModel } from 'src/models/page';\nexport type T = PageModel;\n",
+      "import type Crowi from 'src/crowi';\nexport type T = Crowi;\n",
+      "import { createMongoosePageRepository } from 'src/repository/mongoose/page-repository';\nexport const r = createMongoosePageRepository;\n",
+      "import { createPageListReadAuthorizer } from 'src/hono/page-list-read-authorizer';\nexport const r = createPageListReadAuthorizer;\n",
+      "import { buildPageListReadFilter } from 'src/models/page-list-read-filter';\nexport const f = buildPageListReadFilter;\n",
+      "import type { Context } from 'hono';\nexport type T = Context;\n",
+      "import { x } from 'src/service/page-list-read-scope-extra';\nexport const v = x;\n",
+      "const m = require('mongoose');\nexport const v = m;\n",
+      "export const load = () => import('mongoose');\n",
+      "import m = require('mongoose');\nexport const v = m;\n",
+      "export type T = typeof import('mongoose');\n",
+    ]) {
+      expect((await guard(code, file)).length).toBeGreaterThan(0);
+    }
+  });
+
+  it('keeps the unit tests database-free while keeping the ordinary test guards', async () => {
+    for (const file of [SERVICE_UNIT, HANDLER_UNIT]) {
+      expect((await guard("import { crowi } from 'src/test/setup';\nexport const c = crowi;\n", file)).length).toBeGreaterThan(0);
+      expect((await guard('mongoose.connect(uri);\n', file)).length).toBeGreaterThan(0);
+      expect((await guard('void client.duplicate();\n', file)).length).toBeGreaterThan(0);
+    }
+  });
+
+  it('keeps the .duplicate() and Page read guards on the new production files, and on the concrete authorizer', async () => {
+    for (const file of [HANDLER, SERVICE, at('hono', 'page-list-read-authorizer.ts')]) {
+      expect(duplicateGuardMessages(await lintAt('void client.duplicate();\n', file)).length).toBeGreaterThan(0);
+      expect(pageReadGuardMessages(await lintAt('void page.isGrantedFor(user);\n', file))).toHaveLength(1);
+    }
   });
 });
 

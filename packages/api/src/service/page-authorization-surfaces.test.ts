@@ -13,7 +13,8 @@ import request from 'supertest';
 import ts from 'typescript';
 import * as evaluator from './page-authorization-evaluator';
 import { setRequestAuthorityForTests } from './page-authorization-evaluator';
-import { authorizePageRead, authorizePagesRead, readViewer } from './page-authorization-read';
+import { buildPageListReadFilter } from 'src/models/page-list-read-filter';
+import { authorizePageRead, authorizePagesRead, readPageListScope, readViewer } from './page-authorization-read';
 
 const SRC = path.resolve(__dirname, '..');
 const read = (relative: string): string => fs.readFileSync(path.join(SRC, relative), 'utf8');
@@ -111,6 +112,7 @@ const EVALUATOR = abs('service/page-authorization-evaluator.ts');
 const READ_ADAPTER = abs('service/page-authorization-read.ts');
 const PAGE = abs('models/page.ts');
 const LOWER = abs('models/page-read-evidence.ts');
+const LIST_FILTER = abs('models/page-list-read-filter.ts');
 
 describe('read surfaces through one authorization facade (RFC-0026 read surfaces)', () => {
   describe('D-8のproduction呼び出し厳密inventoryとR-1のimport方向・normalizer再export同一性', () => {
@@ -129,10 +131,13 @@ describe('read surfaces through one authorization facade (RFC-0026 read surfaces
         it('D-8のproduction呼び出し厳密inventoryとR-1のimport方向・normalizer再export同一性', () => {
           const calls = countIn(/visiblePageGrantOr\(/g);
           // Each file's count includes the definition, if it holds one.
-          expect(calls).toEqual({ 'service/page-authorization-read.ts': 1, 'models/page-visibility.ts': 2 });
+          expect(calls).toEqual({ 'models/page-list-read-filter.ts': 1, 'models/page-visibility.ts': 2 });
           expect(stripComments(read('models/page-visibility.ts')).match(/export function visiblePageGrantOr\(/g)).toHaveLength(1);
-          const readAdapter = stripComments(read('service/page-authorization-read.ts'));
-          const legacy = readAdapter.slice(readAdapter.indexOf('function legacyReadFilter('), readAdapter.indexOf('export async function authorizePageRead('));
+          const filterLeaf = stripComments(read('models/page-list-read-filter.ts'));
+          const legacy = filterLeaf.slice(
+            filterLeaf.indexOf('export function legacyReadFilter('),
+            filterLeaf.indexOf('export function buildModelReadFilterFromSets('),
+          );
           expect(legacy).toContain('visiblePageGrantOr(actorId)');
           const facade = stripComments(read('service/page-authorization.ts'));
           expect(facade).toContain('isLegacyPageGrantedFor(');
@@ -165,6 +170,20 @@ describe('read surfaces through one authorization facade (RFC-0026 read surfaces
     });
 
     describe('R-1 import direction', () => {
+      describe('keeps the shared list-filter leaf free of the facade, evaluator, Page model and read adapter, directly and transitively', () => {
+        it('D-8のproduction呼び出し厳密inventoryとR-1のimport方向・normalizer再export同一性', () => {
+          const forbidden = [FACADE, EVALUATOR, READ_ADAPTER, PAGE];
+          const direct = importEdges(LIST_FILTER)
+            .filter((edge) => !edge.typeOnly)
+            .map((edge) => edge.resolved);
+          for (const target of forbidden)
+            expect({ target: path.relative(SRC, target), direct: direct.includes(target) }).toEqual({ target: path.relative(SRC, target), direct: false });
+          const closure = runtimeClosure(LIST_FILTER);
+          for (const target of forbidden)
+            expect({ target: path.relative(SRC, target), reached: closure.has(target) }).toEqual({ target: path.relative(SRC, target), reached: false });
+        });
+      });
+
       describe('keeps the read-evidence module free of the facade, evaluator, Page model and read adapter, directly and transitively', () => {
         it('D-8のproduction呼び出し厳密inventoryとR-1のimport方向・normalizer再export同一性', () => {
           const forbidden = [FACADE, EVALUATOR, READ_ADAPTER, PAGE];
@@ -351,6 +370,13 @@ describe('read surfaces through one authorization facade (RFC-0026 read surfaces
             ids,
             [...batch.entries()].filter(([, decision]) => decision === 'allow').map(([hex]) => hex),
           );
+          // The issued scope, turned into a Mongo condition by the shared leaf, selects the very same Pages as the point decisions.
+          const scoped = { $and: [buildPageListReadFilter(await readPageListScope(crowi, actor._id, lifecycle)), { _id: { $in: [...ids.values()] } }] };
+          answers[`scope ${lifecycle}`] = labelsOf(
+            ids,
+            (await Page.find(scoped).select('_id').lean()).map((row) => String(row._id)),
+          );
+          answers[`scope count ${lifecycle}`] = [String(await Page.countDocuments(scoped))];
         }
 
         const listed = await request(app).get('/api/pages/list').set(headers).query({ path: PREFIX, limit: 100 });
@@ -408,6 +434,10 @@ describe('read surfaces through one authorization facade (RFC-0026 read surfaces
             'batch live': expectedLive,
             'point any': expectedAny,
             'batch any': expectedAny,
+            'scope live': expectedLive,
+            'scope any': expectedAny,
+            'scope count live': [String(expectedLive.length)],
+            'scope count any': [String(expectedAny.length)],
             'list live': expectedLive,
             'count live': [String(expectedLive.length)],
             'list any': expectedAny,

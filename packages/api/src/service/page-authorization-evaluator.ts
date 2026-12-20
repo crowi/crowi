@@ -8,7 +8,6 @@ import { readCurrentPolicyGrants, readCurrentPolicyGrantsForHeads } from 'src/mo
 import { type PolicySnapshotHead, readCurrentPolicy, readPolicyHeadsByPrincipals } from 'src/models/page-access-policy';
 import { compareLevel, type PagePermissionLevel } from 'src/models/page-permission-level';
 import {
-  buildReadEvidenceClause,
   DECISION_PAGE_FIELDS,
   type DecisionPageEvidence,
   extractId,
@@ -16,7 +15,8 @@ import {
   isReadEvidenceValid,
   normalizeDecisionPageEvidence,
 } from 'src/models/page-read-evidence';
-import { isDraftStatusHiddenFrom, isTransitionalPageStatus } from 'src/models/page-visibility';
+import { isTransitionalPageStatus } from 'src/models/page-visibility';
+import { buildLifecycleClause, buildModelReadFilterFromSets, chunked, isHiddenByLifecycle } from 'src/models/page-list-read-filter';
 import { readAllActiveRoles, readEveryoneRole } from 'src/models/role';
 import { readUserAuthorizationState, type UserAuthorizationSnapshot } from 'src/models/user-authorization-state';
 import type { AccessScope, Decision, PageDecisionOptions, ReadLifecycle } from './page-authorization';
@@ -25,7 +25,7 @@ import { evaluateBindingLevel } from './page-access/effective-binding-level';
 import { readVerifiedBindings, rememberVerifiedBindings } from './page-access/verified-bindings-cache';
 import type { PageOperationEligibility } from './page-caller-access';
 
-export { normalizeDecisionPageEvidence };
+export { normalizeDecisionPageEvidence, buildLifecycleClause, isHiddenByLifecycle };
 
 /**
  * The model authority's semantics: which Pages an actor may read at a level under the RFC-0026
@@ -37,8 +37,6 @@ export { normalizeDecisionPageEvidence };
 
 const PAGE_SCAN_CHUNK = 2048;
 const MAX_ATTEMPTS = 3;
-const POLICY_ID_INLINE_CHUNK = 2048;
-const CLAIM_PAIR_INLINE_CHUNK = 512;
 
 /** The authority a request runs under: model only once the cutover reached model, legacy in every earlier mode. */
 export interface RequestAuthority {
@@ -84,31 +82,6 @@ export class PageEvidenceMalformedError extends AuthorizationModelError {
   constructor() {
     super('malformed-page-evidence', 'page authorization evidence is malformed');
   }
-}
-
-const LIFECYCLE_STATUSES: Record<ReadLifecycle, readonly (string | null)[]> = {
-  live: [null, 'published'],
-  any: [null, 'published', 'deleted', 'wip', 'deprecated'],
-  // The internal recipient lifecycle: everything a reader could reach except trash.
-  notification: [null, 'published', 'wip', 'deprecated'],
-};
-
-/**
- * The positive lifecycle whitelist, shared by point decisions and query clauses so they cannot drift:
- * a status is visible only if it is listed (or it is the actor's own draft). A status added later is
- * hidden until listed here, which is a false negative rather than a leak.
- */
-export function isHiddenByLifecycle(
-  evidence: { status: string | null; creator: Types.ObjectId | null },
-  actorId: Types.ObjectId,
-  lifecycle: ReadLifecycle,
-): boolean {
-  if (evidence.status === 'draft') return isDraftStatusHiddenFrom('draft', evidence.creator, actorId);
-  return !LIFECYCLE_STATUSES[lifecycle].includes(evidence.status);
-}
-
-export function buildLifecycleClause(actorId: Types.ObjectId, lifecycle: ReadLifecycle): Record<string, unknown> {
-  return { $or: [{ status: { $in: [...LIFECYCLE_STATUSES[lifecycle]] } }, { status: 'draft', creator: actorId }] };
 }
 
 declare const pageVersionEvidenceBrand: unique symbol;
@@ -322,12 +295,6 @@ type PageEntry = { kind: 'ok'; evidence: DecisionPageEvidence; persisted: boolea
 type PolicyEntry =
   | { kind: 'ok'; head: PolicySnapshotHead; bindings: readonly CanonicalPageAccessBinding[] }
   | { kind: 'unresolved'; code: string; head: PolicySnapshotHead | null };
-
-const chunked = <T>(items: readonly T[], size: number): T[][] => {
-  const chunks: T[][] = [];
-  for (let i = 0; i < items.length; i += size) chunks.push(items.slice(i, i + size));
-  return chunks;
-};
 
 async function loadPageRows(crowi: Crowi, filter: Record<string, unknown>): Promise<Record<string, unknown>[]> {
   return guarded('page', () => crowi.model('Page').find(filter).select(DECISION_PAGE_FIELDS).read('primary').lean<Record<string, unknown>[]>().exec());
@@ -831,33 +798,24 @@ export function collectModelAuthorizationSets(
   return { allowedPolicyIds, allowedClaims };
 }
 
+/** The actor and the canonical authorization sets a read-level query is built from. A broken context is refused before any set is collected. */
+export function collectModelReadFilterInputs(
+  handle: ModelAccessHandle,
+  level: PagePermissionLevel,
+): Readonly<{ actorId: Types.ObjectId; sets: ReturnType<typeof collectModelAuthorizationSets> }> {
+  const data = dataOf(handle);
+  if (data.broken) throw new AuthorizationUnavailableError([], ['everyone-invalid']);
+  return { actorId: data.actorId, sets: collectModelAuthorizationSets(handle, level) };
+}
+
 /**
  * The query predicate for one level: real Pages, no transition marker, inside the lifecycle whitelist, and
  * either under a policy the actor's principals earn outright or exactly one claimed Page under its current
- * policy. Every clause is an equality on state the point decision reads, which is what keeps the two equal.
+ * policy. The conditions themselves are built by the shared leaf (`buildModelReadFilterFromSets`).
  */
 export function buildModelReadPredicate(handle: ModelAccessHandle, level: PagePermissionLevel, opts: ModelDecisionOptions = {}): QueryFilter<PageDocument> {
-  const data = dataOf(handle);
-  if (data.broken) throw new AuthorizationUnavailableError([], ['everyone-invalid']);
-  const { allowedPolicyIds, allowedClaims } = collectModelAuthorizationSets(handle, level);
-  const arms: Record<string, unknown>[] = [];
-  for (const chunk of chunked(allowedPolicyIds, POLICY_ID_INLINE_CHUNK)) {
-    arms.push({ effectiveAccessPolicyId: { $in: chunk.map((id) => new Types.ObjectId(id)) } });
-  }
-  for (const chunk of chunked(allowedClaims, CLAIM_PAIR_INLINE_CHUNK)) {
-    arms.push({
-      $or: chunk.map((pair) => ({ _id: new Types.ObjectId(pair.pageId), redirectTo: null, effectiveAccessPolicyId: new Types.ObjectId(pair.policyId) })),
-    });
-  }
-  if (arms.length === 0) return { _id: { $in: [] } } as QueryFilter<PageDocument>;
-  const clauses: Record<string, unknown>[] = [
-    { redirectTo: null },
-    { accessPolicyTransition: null },
-    buildLifecycleClause(data.actorId, opts.lifecycle ?? 'live'),
-    { $or: arms },
-  ];
-  if (opts.readEntry) clauses.push(buildReadEvidenceClause());
-  return { $and: clauses } as unknown as QueryFilter<PageDocument>;
+  const { actorId, sets } = collectModelReadFilterInputs(handle, level);
+  return buildModelReadFilterFromSets(actorId, sets, opts);
 }
 
 export type ModelPageDescription =
