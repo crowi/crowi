@@ -1,5 +1,13 @@
 # @crowi/plugin-search-mongo
 
+## 0.1.0-rc.8
+
+### Patch Changes
+
+- ee5ab27: Depends on the 2.x `@crowi/plugin-api` (the range follows the version published with this release), which now shares Crowi's version, so a runner installs a single copy of the plugin SDK.
+- Updated dependencies [e0d7c0b]
+  - @crowi/plugin-api@2.0.0-rc.43
+
 ## 0.1.0-alpha.7
 
 ### Minor Changes
