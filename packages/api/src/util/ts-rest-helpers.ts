@@ -1,5 +1,5 @@
 import type { PageUser, UserPublic } from '@crowi/api-contract';
-import { UserEmailSchema, UserPublicStatus } from '@crowi/api-contract';
+import { UserPublicStatus } from '@crowi/api-contract';
 import type { RenderActor } from '@crowi/plugin-api';
 import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
@@ -7,7 +7,14 @@ import type { PageDocument } from 'src/models/page';
 import { isDraftStatusHiddenFrom, pageCreatorId } from 'src/models/page-visibility';
 import type { UserDocument } from 'src/models/user';
 import { isValidObjectId } from './object-id';
-import { toISOStringOrNull } from './response-fields';
+import {
+  DELETED_USER_PROFILE,
+  isDeletedUserStatus,
+  type NormalizedPageUserSource,
+  publicEmail,
+  toISOStringOrNull,
+  toNormalizedPageUser,
+} from './response-fields';
 
 /**
  * A User row as it appears after populate or a lean/select read. `status` is a required key (it may be
@@ -30,12 +37,7 @@ export type PopulatedUser = PopulatedUserRef & { username: string; name: string;
 
 export type PopulatedUserPublic = PopulatedUserRef;
 
-export const isDeletedUserStatus = (status: number | undefined): boolean => status === UserPublicStatus.DELETED;
-
-/** Blank profile of a logically deleted user. Blank values cannot be mistaken for stored ones. */
-export const DELETED_USER_PROFILE = { name: '', username: '', email: '', image: null, introduction: '', deleted: true as const };
-
-export { toISOStringOrNull };
+export { DELETED_USER_PROFILE, isDeletedUserStatus, toISOStringOrNull };
 
 export const toStringId = (id: Types.ObjectId | string): string => {
   return typeof id === 'string' ? id : id.toString();
@@ -44,26 +46,18 @@ export const toStringId = (id: Types.ObjectId | string): string => {
 /** Build the `RenderActor` every authenticated call site passes to the renderer (feature-plugin-renderer-mermaid spec §6). */
 export const actorFromUser = (user: { _id: Types.ObjectId | string }): RenderActor => ({ kind: 'user', userId: toStringId(user._id) });
 
-/** A stored email that is not email-shaped (a legacy suspend wrote `-`) would fail the response schema, so it is blanked on the wire. */
-const publicEmail = (email: string | undefined): string => (email !== undefined && UserEmailSchema.safeParse(email).success ? email : '');
+/** The plain values of a populated User row, for `toNormalizedPageUser`; the ObjectId is turned into a string here. */
+export const toPlainPageUserSource = (user: PopulatedUserRef): NormalizedPageUserSource => ({
+  id: toStringId(user._id),
+  username: user.username,
+  name: user.name,
+  email: user.email,
+  image: user.image,
+  createdAt: user.createdAt,
+  status: user.status,
+});
 
-export const toPageUser = (user: PopulatedUserRef): PageUser => {
-  const createdAt = toISOStringOrNull(user.createdAt) || new Date().toISOString();
-  const id = toStringId(user._id);
-  if (isDeletedUserStatus(user.status)) {
-    const { name, username, email, image, deleted } = DELETED_USER_PROFILE;
-    return { _id: id, id, name, username, email, image, createdAt, deleted };
-  }
-  return {
-    _id: id,
-    id,
-    username: user.username ?? '',
-    name: user.name ?? '',
-    email: publicEmail(user.email),
-    image: user.image || null,
-    createdAt,
-  };
-};
+export const toPageUser = (user: PopulatedUserRef): PageUser => toNormalizedPageUser(toPlainPageUserSource(user));
 
 type UserPublicStatusValue = (typeof UserPublicStatus)[keyof typeof UserPublicStatus];
 const KNOWN_USER_STATUSES = new Set<number>(Object.values(UserPublicStatus));

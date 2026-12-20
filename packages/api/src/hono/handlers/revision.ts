@@ -18,61 +18,40 @@
  *    reference, so Batch 4's `register*PageRoutes` must NOT re-install
  *    `createJwtAuth(crowi)` on the same prefix — re-installing would
  *    run JWT verify + `User.findById` twice per `/pages/...` request.
- *  - `getRevision` performs the on-the-fly meta / renderedAst fallback
- *    for legacy revisions via `computeRevisionRenderArtifactsAsync`.
- *  - `getRevisions` (list-by-ids) answers ids that do not all belong to
+ *  - The three reads are injected services (`reads`); this file only
+ *    registers the routes and sends what the pure HTTP handlers in
+ *    `revision-list.ts` / `revision-detail.ts` decide.
+ *  - A single revision gets the on-the-fly meta / renderedAst fallback for
+ *    legacy revisions; list-by-ids answers ids that do not all belong to
  *    one Page with the same 404 as a missing one, so a single
  *    authorization decision covers the whole answer.
  */
-import { getRevisionRoute, getRevisionsRoute, type ListRevisionsResponse, listRevisionsRoute } from '@crowi/api-contract';
+import {
+  type GetRevisionResponse,
+  type GetRevisionsResponse,
+  getRevisionRoute,
+  getRevisionsRoute,
+  type ListRevisionsResponse,
+  listRevisionsRoute,
+} from '@crowi/api-contract';
 import type { OpenAPIHono } from '@hono/zod-openapi';
-import Debug from 'debug';
-import { Types } from 'mongoose';
 
 import type Crowi from 'src/crowi';
-import type { RevisionDocument, RevisionMetaContent } from 'src/models/revision';
-import { findReachableRevision, findReachableRevisions, findRevisionOwnerRef, findRevisionOwnerRefs } from 'src/service/page-access/revision-reachability';
-import { authorizeRevisionPage } from 'src/service/page-authorization-read';
+import type { GetRevision, GetRevisionsByIds } from 'src/service/revision-detail';
 import type { ListRevisions } from 'src/service/revision-list';
-import type { UserDocument } from 'src/models/user';
-import { computeRevisionRenderArtifactsAsync, type PopulatedRevision, toRevisionResponse } from 'src/util/page-response';
 import { pickRenderedAstShape, varyOnAstVersion } from 'src/util/rendered-ast-negotiation';
-import { actorFromUser, isValidObjectId } from 'src/util/ts-rest-helpers';
 
 import type { CrowiHonoBindings } from '../app';
 import { createJwtAuth } from '../middleware/auth';
 import { applyScope } from '../middleware/require-scope';
 
-import { invalidRequestBody, PAGE_NOT_FOUND_BODY } from './_helpers/errors';
+import { handleRevisionDetail, handleRevisionsByIds, revisionDetailFailure, revisionsByIdsFailure } from './revision-detail';
 import { handleRevisionList, type RevisionListHttpResult, revisionListFailure } from './revision-list';
 
-const debug = Debug('crowi:hono:handlers:revision');
+export type RevisionReads = Readonly<{ listRevisions: ListRevisions; getRevision: GetRevision; getRevisionsByIds: GetRevisionsByIds }>;
 
-const MAX_REVISION_IDS = 10;
-
-/**
- * Delegate to the shared `toRevisionResponse(PopulatedRevision, …)` and
- * widen the return type to `meta` / `renderedAst` mutable, because the
- * detail endpoint overwrites them after `computeRevisionRenderArtifacts`.
- */
-type FullRevisionResponse = ReturnType<typeof toRevisionResponse> & {
-  meta?: ReturnType<typeof toRevisionResponse>['meta'];
-  renderedAst?: ReturnType<typeof toRevisionResponse>['renderedAst'];
-  renderedAstArtifactKey?: string;
-};
-
-const revisionToFullResponse = (revision: RevisionDocument, options: { withMeta?: boolean; withRenderedAst?: boolean } = {}): FullRevisionResponse =>
-  toRevisionResponse(revision.toObject() as PopulatedRevision, options) as FullRevisionResponse;
-
-export const registerRevisionRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi, listRevisions: ListRevisions) => {
-  /**
-   * R-A1: authorize the Page that owns the named Revision(s) and hand back the evidence that was authorized.
-   * A Revision reader's owner is decided at `read` over every lifecycle a reader reaches; anything but allow is
-   * the route's 404.
-   */
-  const authorizeOwner = (pageId: Types.ObjectId | null, user: UserDocument) =>
-    pageId === null ? Promise.resolve({ decision: 'deny-hidden' } as const) : authorizeRevisionPage(crowi, pageId, user._id, 'read', { lifecycle: 'any' });
-
+export const registerRevisionRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi, reads: RevisionReads) => {
+  const { listRevisions, getRevision, getRevisionsByIds } = reads;
   // `/pages/*` covers all three routes; the broad apply is idempotent if
   // the page handler (Batch 4) registers it again with the same middleware
   // factory output.
@@ -114,101 +93,33 @@ export const registerRevisionRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>
         const user = c.get('user');
         const { ids } = c.req.valid('query');
 
-        debug('getRevisions called with:', { ids, userId: user._id });
-
-        const idList = ids
-          .split(',')
-          .map((s) => s.trim())
-          .filter((s) => s.length > 0);
-
-        if (idList.length === 0) {
-          return c.json(invalidRequestBody('ids is required'), 400);
-        }
-        if (idList.length > MAX_REVISION_IDS) {
-          return c.json(invalidRequestBody(`ids must contain at most ${MAX_REVISION_IDS} entries`), 400);
-        }
-        if (!idList.every(isValidObjectId)) {
-          return c.json(invalidRequestBody('ids contains an invalid revision id'), 400);
-        }
+        const send = (result: Awaited<ReturnType<typeof handleRevisionsByIds>>) =>
+          result.status === 200
+            ? c.json(result.body as GetRevisionsResponse, 200)
+            : result.status === 404
+              ? c.json(result.body, 404)
+              : c.json(result.body, 400);
 
         try {
-          const objectIds = idList.map((id) => new Types.ObjectId(id));
-          // R-A: owners first (ids and Page only), then the one common owner is authorized, then every requested
-          // Revision is read under that very evidence — all of them or none. A missing id, ids of more than one
-          // Page, an unreadable owner or an unreachable Revision are all the same 404.
-          const owners = await findRevisionOwnerRefs(crowi, objectIds);
-          if (owners.kind !== 'ok') {
-            return c.json(PAGE_NOT_FOUND_BODY, 404);
-          }
-          const authorized = await authorizeOwner(owners.pageId, user);
-          if (authorized.decision !== 'allow') {
-            return c.json(PAGE_NOT_FOUND_BODY, 404);
-          }
-          const revisions = await findReachableRevisions(crowi, objectIds, authorized.evidence);
-          if (!revisions) {
-            return c.json(PAGE_NOT_FOUND_BODY, 404);
-          }
-
-          return c.json({ revisions: revisions.map((r) => revisionToFullResponse(r)) }, 200);
+          return send(await handleRevisionsByIds({ ids, actorId: user._id.toString() }, getRevisionsByIds));
         } catch (err) {
-          const error = err as Error;
-          debug('Error fetching revisions:', error.message);
-          return c.json(invalidRequestBody(error.message || 'Failed to fetch revisions'), 400);
+          return send(revisionsByIdsFailure(err));
         }
       })
       .openapi(getRevisionRoute, async (c) => {
         const user = c.get('user');
         const { id } = c.req.valid('param');
 
-        debug('getRevision called with:', { id, userId: user._id });
-
-        if (!isValidObjectId(id)) {
-          return c.json(invalidRequestBody('Invalid revision id'), 400);
-        }
+        const send = (result: Awaited<ReturnType<typeof handleRevisionDetail>>) => {
+          if (result.status !== 200) return result.status === 404 ? c.json(result.body, 404) : c.json(result.body, 400);
+          varyOnAstVersion(c);
+          return c.json(result.body as GetRevisionResponse, 200);
+        };
 
         try {
-          // R-A: the owner (id and Page only) → the owner's authorization, evidence and all → the body, read only
-          // when it is reachable under that evidence.
-          const owner = await findRevisionOwnerRef(crowi, new Types.ObjectId(id));
-          if (owner.kind !== 'ok') {
-            return c.json(PAGE_NOT_FOUND_BODY, 404);
-          }
-          const authorized = await authorizeOwner(owner.ref.page, user);
-          if (authorized.decision !== 'allow') {
-            return c.json(PAGE_NOT_FOUND_BODY, 404);
-          }
-          const revision = await findReachableRevision(crowi, owner.ref._id, authorized.evidence);
-          if (!revision) {
-            return c.json(PAGE_NOT_FOUND_BODY, 404);
-          }
-
-          const response = revisionToFullResponse(revision, { withMeta: false, withRenderedAst: false });
-          // RFC-0020 §1 — artifact HTML must never reach the Markdown
-          // renderer; single-revision detail returns just the saved body
-          // + kind for an artifact Revision, with no meta/AST fields.
-          if ((revision.contentType ?? 'markdown') === 'markdown') {
-            const obj = revision.toObject() as { meta?: RevisionMetaContent; renderedAst?: unknown; rendererVersion?: string };
-            const { meta, renderedAst, renderedAstArtifactKey } = await computeRevisionRenderArtifactsAsync(
-              crowi,
-              obj.meta,
-              obj.renderedAst,
-              revision.body,
-              actorFromUser(user),
-              obj.rendererVersion,
-              authorized.evidence.pageId.toString(),
-            );
-            response.meta = meta;
-            // RFC-0023 §9 — envelope for `X-Crowi-Ast-Version: 1`
-            // declarants, verbatim bare Root for everyone else.
-            response.renderedAst = pickRenderedAstShape(c.get('astVersion'), renderedAst) as FullRevisionResponse['renderedAst'];
-            response.renderedAstArtifactKey = renderedAstArtifactKey;
-          }
-          varyOnAstVersion(c);
-          return c.json({ revision: response }, 200);
+          return send(await handleRevisionDetail({ id, actorId: user._id.toString(), astVersion: c.get('astVersion') }, getRevision, pickRenderedAstShape));
         } catch (err) {
-          const error = err as Error;
-          debug('Error fetching revision:', error.message);
-          return c.json(invalidRequestBody(error.message || 'Failed to fetch revision'), 400);
+          return send(revisionDetailFailure(err));
         }
       })
   );

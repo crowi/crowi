@@ -39,7 +39,7 @@ export type RevisionListFixture = Readonly<{
   }>;
 }>;
 
-export type RevisionListContractHarness = Readonly<{ repository: RevisionRepository; cleanup: () => Promise<void> }>;
+export type RevisionListContractHarness = Readonly<{ repository: Pick<RevisionRepository, 'listReachable'>; cleanup: () => Promise<void> }>;
 
 /** The scope an authorization of `pageId` hands over: the page and the pointers it holds. */
 export const scopeForPage = (fixture: RevisionListFixture, pageId: string): RevisionReadScope => {
@@ -249,7 +249,7 @@ const toUser = (raw: RawUser): RevisionListUser => ({
   createdAt: raw.createdAt as Date,
 });
 
-export function createInMemoryRevisionRepository(fixture: RevisionListFixture): RevisionRepository {
+export function createInMemoryRevisionRepository(fixture: RevisionListFixture): Pick<RevisionRepository, 'listReachable'> {
   const userOf = (ref: unknown): RevisionListUser | undefined => {
     const found = fixture.users.find((user) => user._id === ref);
     return found ? toUser(found) : undefined;

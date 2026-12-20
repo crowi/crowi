@@ -10,7 +10,7 @@ const scope: RevisionReadScope = { pageId: input.pageId, canonicalRevisionIds: [
 
 const serviceOver = (pages: (window: RevisionListWindow) => RevisionListPage) => {
   const listReachable = jest.fn(async (_scope: RevisionReadScope, window: RevisionListWindow) => pages(window));
-  const revisions: RevisionRepository = { listReachable };
+  const revisions: Pick<RevisionRepository, 'listReachable'> = { listReachable };
   const authorizer = jest.fn<ReturnType<PageRevisionReadAuthorizer>, Parameters<PageRevisionReadAuthorizer>>(async () => ({ kind: 'allowed', scope }));
   return { listRevisions: createRevisionListService({ authorizer, revisions }), authorizer, listReachable };
 };

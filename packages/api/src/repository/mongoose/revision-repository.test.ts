@@ -13,6 +13,12 @@ import {
   revisionListFixture,
   scopeForPage,
 } from 'src/test/revision-list-repository-contract';
+import {
+  describeRevisionDetailRepositoryContract,
+  type RevisionDetailContractFixture,
+  type RevisionDetailContractHarness,
+  revisionDetailFixture,
+} from 'src/test/revision-detail-repository-contract';
 import { crowi } from 'src/test/setup';
 
 import type { RevisionReadScope } from '../revision-repository';
@@ -305,5 +311,138 @@ describe('mongoose revision list through the production assembly', () => {
       { ids: shared.visible.slice(2, 4), next: 4 },
       { ids: shared.visible.slice(4), next: null },
     ]);
+  });
+});
+
+const seedRevisionDetail = async (fixture: RevisionDetailContractFixture): Promise<RevisionDetailContractHarness> => {
+  const User = crowi.model('User');
+  const users = User.collection;
+  const revisions = crowi.model('Revision').collection;
+  const within = ([from, to]: readonly [string, string]) => ({ $gte: new Types.ObjectId(from), $lte: new Types.ObjectId(to) });
+  const cleanup = async () => {
+    await Promise.all([
+      users.deleteMany({ _id: within(fixture.idRanges.user) as never }),
+      revisions.deleteMany({ _id: within(fixture.idRanges.revision) as never }),
+    ]);
+  };
+  await cleanup();
+  await users.insertMany(fixture.users.map((user) => ({ ...user, _id: nativeId(user._id) })) as never);
+  await revisions.insertMany(fixture.revisions.map(nativeRevision) as never);
+  return { repository: repositoryFor(), cleanup };
+};
+
+describeRevisionDetailRepositoryContract('mongoose', seedRevisionDetail);
+
+describe('mongoose revision detail queries', () => {
+  const fixture = revisionDetailFixture();
+  let harness: RevisionDetailContractHarness;
+
+  beforeAll(async () => {
+    harness = await seedRevisionDetail(fixture);
+  });
+  afterAll(() => harness.cleanup());
+
+  it('reads owner and reachable detail with bounded primary queries', async () => {
+    const capture = captureQueries();
+    const native = captureNativeCalls(['find', 'findOne']);
+    try {
+      const { ids, scope, pageId } = fixture;
+      await harness.repository.findOwnerPageId([ids.committed, ids.canonicalA]);
+      const ownerFinds = native.calls.filter((call) => call.collection === 'revisions');
+      expect(ownerFinds).toHaveLength(1);
+      expect(JSON.stringify(ownerFinds[0])).toContain('authorizationStage');
+      expect(capture.records.filter((record) => record.model === 'Revision')).toEqual([]);
+
+      await harness.repository.findReachable(scope, ids.canonicalB);
+      await harness.repository.findManyReachable(scope, [ids.committed, ids.tieLow, ids.committed]);
+      const reads = capture.records.filter((record) => record.model === 'Revision');
+      expect(reads.map((record) => record.op)).toEqual(['findOne', 'find']);
+      for (const read of reads) {
+        expect(readPreferenceMode(read)).toBe('primary');
+        expect(JSON.stringify(read.filter)).toContain(pageId);
+        expect(JSON.stringify(read.filter)).toContain('authorizationStage');
+      }
+      expect(reads[1].options).toMatchObject({ sort: { createdAt: -1, _id: -1 } });
+      expect(JSON.stringify(reads[1].filter)).toContain(ids.tieLow);
+      expect(native.calls.filter((call) => call.collection === 'pages')).toEqual([]);
+    } finally {
+      capture.restore();
+      native.restore();
+    }
+  });
+
+  it('refuses detail reads without snapshot and sanitizes query failures', async () => {
+    const { ids, scope } = fixture;
+    const unbooted = Object.create(CrowiClass.prototype);
+    const refusing = createMongooseRevisionRepository(crowi.model('Revision'), () => requireRevisionReaderSnapshot(unbooted));
+    const capture = captureQueries();
+    const native = captureNativeCalls(['find', 'findOne']);
+    try {
+      await expect(refusing.findOwnerPageId([ids.committed])).rejects.toThrow();
+      await expect(refusing.findReachable(scope, ids.committed)).rejects.toThrow();
+      await expect(refusing.findManyReachable(scope, [ids.committed])).rejects.toThrow();
+      expect(capture.records.filter((record) => record.model === 'Revision')).toEqual([]);
+      expect(native.calls).toEqual([]);
+    } finally {
+      capture.restore();
+      native.restore();
+    }
+
+    const secret = 'mongo driver secret detail';
+    const spies = [
+      jest.spyOn(crowi.model('Revision').collection, 'find').mockImplementation(() => {
+        throw new Error(secret);
+      }),
+      jest.spyOn(crowi.model('Revision'), 'findOne').mockImplementation((() => {
+        throw new Error(secret);
+      }) as never),
+      jest.spyOn(crowi.model('Revision'), 'find').mockImplementation((() => {
+        throw new Error(secret);
+      }) as never),
+    ];
+    try {
+      const failures = await Promise.allSettled([
+        harness.repository.findOwnerPageId([ids.committed]),
+        harness.repository.findReachable(scope, ids.committed),
+        harness.repository.findManyReachable(scope, [ids.committed]),
+      ]);
+      for (const failure of failures) {
+        expect(failure.status).toBe('rejected');
+        expect(String((failure as PromiseRejectedResult).reason?.message ?? '')).not.toContain(secret);
+      }
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+  });
+
+  it('preserves native owner and Mongo legacy reachability matching', async () => {
+    const revisions = crowi.model('Revision').collection;
+    const page = new Types.ObjectId(fixtureId('a5', 700));
+    const other = new Types.ObjectId(fixtureId('a5', 701));
+    const mk = (n: number) => new Types.ObjectId(fixtureId('b5', 700 + n));
+    const stageOf = (id: unknown) => ({ id, pageId: page, accessVectorDigest: 'digest' });
+    const docs = [
+      { _id: mk(1), page, path: '/d/1', body: 'a', createdAt: new Date(1000) },
+      { _id: mk(2), page: null, path: '/d/2', body: 'b', createdAt: new Date(2000) },
+      { _id: mk(3), page: String(page), path: '/d/3', body: 'c', createdAt: new Date(3000) },
+      { _id: mk(4), page: [page], path: '/d/4', body: 'd', createdAt: new Date(4000) },
+      { _id: mk(5), page, path: '/d/5', body: 'e', createdAt: new Date(5000), authorizationStage: stageOf([new Types.ObjectId(), 'x']) },
+      { _id: mk(6), page: other, path: '/d/6', body: 'f', createdAt: new Date(6000) },
+    ];
+    await revisions.insertMany(docs as never);
+    try {
+      const repository = repositoryFor();
+      const hex = (n: number) => mk(n).toHexString();
+      expect(await repository.findOwnerPageId([hex(1)])).toBe(page.toHexString());
+      for (const n of [2, 3, 4]) expect(await repository.findOwnerPageId([hex(n)])).toBeNull();
+      expect(await repository.findOwnerPageId([hex(1), hex(6)])).toBeNull();
+      const scope = { pageId: page.toHexString(), canonicalRevisionIds: [hex(5)] };
+      // Same answer as the surviving helper over the same ids and evidence: an array stage with an ObjectId still matches.
+      expect((await repository.findReachable(scope, hex(5)))?.id).toBe(hex(5));
+      expect(await repository.findReachable(scope, hex(6))).toBeNull();
+      expect((await repository.findManyReachable(scope, [hex(1), hex(5)]))?.map((row) => row.id)).toEqual([hex(5), hex(1)]);
+    } finally {
+      await revisions.deleteMany({ _id: { $in: docs.map((doc) => doc._id) } });
+    }
   });
 });

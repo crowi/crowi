@@ -18,7 +18,8 @@ import type { UserDocument } from 'src/models/user';
 import { coreLogger } from 'src/renderer';
 import { hasPendingRenderMarker, redispatchPendingCodeBlocks } from 'src/renderer/core';
 import { RENDERER_PIPELINE_VERSION } from 'src/renderer/version';
-import { type PopulatedUser, resolvePageUser, toISOStringOrNull, toPageUser, toStringId } from './ts-rest-helpers';
+import { toRevisionBodyResponse, toRevisionBaseResponse, type RevisionResponseSource } from './revision-response';
+import { type PopulatedUser, resolvePageUser, toISOStringOrNull, toPlainPageUserSource, toStringId } from './ts-rest-helpers';
 
 /**
  * Shape of a populated `revision` field as it appears on Mongoose documents
@@ -204,8 +205,7 @@ export const toRevisionResponse = (revision: PopulatedRevision, options: Revisio
   // other way (legacy data, a future writer bug).
   const isMarkdown = contentType === 'markdown';
   return {
-    ...revisionToListRowResponse(revision),
-    body: revision.body,
+    ...(toRevisionBodyResponse({ ...toRevisionResponseSource(revision), body: revision.body }) as Revision),
     // Sync path: only emits stored meta + renderedAst. Detail endpoints
     // (getPage, getRevision) compose with `computeRevisionRenderArtifactsAsync`
     // afterwards to fold in the on-the-fly fallback for legacy revisions.
@@ -219,16 +219,18 @@ export const toRevisionResponse = (revision: PopulatedRevision, options: Revisio
   };
 };
 
+const toRevisionResponseSource = (revision: PopulatedRevisionListRow): RevisionResponseSource => ({
+  id: revision._id.toString(),
+  path: revision.path,
+  format: revision.format,
+  author: revision.author ? toPlainPageUserSource(revision.author) : null,
+  editVia: revision.editVia,
+  createdAt: revision.createdAt,
+  contentType: revision.contentType,
+});
+
 export const revisionToListRowResponse = (revision: PopulatedRevisionListRow): RevisionListRow => {
-  return {
-    _id: revision._id.toString(),
-    path: revision.path,
-    format: revision.format || 'markdown',
-    author: revision.author ? toPageUser(revision.author) : null,
-    ...(revision.editVia !== undefined ? { editVia: revision.editVia } : {}),
-    createdAt: toISOStringOrNull(revision.createdAt) || EPOCH_ISO,
-    contentType: revision.contentType ?? 'markdown',
-  };
+  return toRevisionBaseResponse(toRevisionResponseSource(revision)) as RevisionListRow;
 };
 
 export const resolveRevisionMeta = (stored: RevisionMetaContent | undefined, emit: boolean | undefined): RevisionMetaShape | undefined => {

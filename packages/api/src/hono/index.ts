@@ -25,8 +25,11 @@ import { createMongooseRevisionRepository } from '../repository/mongoose/revisio
 import { createAuthTestResultStoreGetter } from '../service/auth-test-sign-in-store';
 import { createFederatedHandoffStore } from '../service/federated-handoff';
 import { requireRevisionReaderSnapshot } from '../service/page-access/revision-reachability';
+import { createRevisionDetailService, createRevisionsByIdsService } from '../service/revision-detail';
 import { createRevisionListService } from '../service/revision-list';
+import type { ComputeRevisionRenderArtifacts } from '../service/revision-render-artifacts';
 import { createAuthRegistrationTerminal } from '../services/auth-registration';
+import { computeRevisionRenderArtifactsAsync } from '../util/page-response';
 import { resolveRedisKeyspaceIfEnabled } from '../util/redis-keyspace';
 import { createHonoApp, createJwtAuth } from './app';
 import { registerAccessTokenRoutes } from './handlers/access-token';
@@ -278,11 +281,15 @@ export const buildHonoApp = (crowi: Crowi) => {
   // already-installed middleware (Hono does not dedupe middleware by
   // reference — re-installing would cost a second JWT verify +
   // User.findById per request).
-  const listRevisions = createRevisionListService({
-    authorizer: createPageRevisionReadAuthorizer(crowi),
-    revisions: createMongooseRevisionRepository(crowi.model('Revision'), () => requireRevisionReaderSnapshot(crowi)),
+  const revisionRepository = createMongooseRevisionRepository(crowi.model('Revision'), () => requireRevisionReaderSnapshot(crowi));
+  const pageRevisionReadAuthorizer = createPageRevisionReadAuthorizer(crowi);
+  const computeRenderArtifacts: ComputeRevisionRenderArtifacts = ({ storedMeta, storedAst, body, actor, storedRendererVersion, pageId }) =>
+    computeRevisionRenderArtifactsAsync(crowi, storedMeta, storedAst, body, actor, storedRendererVersion, pageId);
+  const withRevision = registerRevisionRoutes(withComment, crowi, {
+    listRevisions: createRevisionListService({ authorizer: pageRevisionReadAuthorizer, revisions: revisionRepository }),
+    getRevision: createRevisionDetailService({ authorizer: pageRevisionReadAuthorizer, revisions: revisionRepository, computeRenderArtifacts }),
+    getRevisionsByIds: createRevisionsByIdsService({ authorizer: pageRevisionReadAuthorizer, revisions: revisionRepository }),
   });
-  const withRevision = registerRevisionRoutes(withComment, crowi, listRevisions);
   // RFC-0021 Phase 3 — registered between revision and page so it reuses the
   // `/pages/*` auth apply revision installs, and so its `{pageId}/history` path
   // is matched before the bare `/pages` CRUD routes.
