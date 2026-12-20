@@ -393,7 +393,7 @@ describe('feature-redis-subscriber-crash-fix duplicate() guard (packages/api/esl
   });
 });
 
-describe('revision list dependency guard (packages/api/eslint.config.mjs)', () => {
+describe('read layer dependency guard — revision list (packages/api/eslint.config.mjs)', () => {
   const guard = async (code: string, filePath: string) =>
     (await lintAt(code, filePath)).filter((m) => m.ruleId === 'no-restricted-imports' || m.ruleId === 'no-restricted-syntax');
 
@@ -528,6 +528,112 @@ describe('revision list dependency guard (packages/api/eslint.config.mjs)', () =
   it('keeps the .duplicate() and Page read guards on the revision list handler', async () => {
     expect(duplicateGuardMessages(await lintAt('void client.duplicate();\n', REVISION_LIST_HANDLER_PATH)).length).toBeGreaterThan(0);
     expect(pageReadGuardMessages(await lintAt('void page.isGrantedFor(user);\n', REVISION_LIST_HANDLER_PATH))).toHaveLength(1);
+  });
+});
+
+describe('read layer dependency guard — revision detail (packages/api/eslint.config.mjs)', () => {
+  const guard = async (code: string, filePath: string) =>
+    (await lintAt(code, filePath)).filter((m) => m.ruleId === 'no-restricted-imports' || m.ruleId === 'no-restricted-syntax');
+  const at = (...segments: string[]) => path.join(API_ROOT, 'src', ...segments);
+
+  const PORT = at('service', 'revision-render-artifacts.ts');
+  const SERVICE = at('service', 'revision-detail.ts');
+  const RESPONSE = at('util', 'revision-response.ts');
+  const HANDLER = at('hono', 'handlers', 'revision-detail.ts');
+  const REGISTRATION = at('hono', 'handlers', 'revision.ts');
+  const CONTRACT = at('test', 'revision-detail-repository-contract.ts');
+  const SERVICE_UNIT = at('service', 'revision-detail.unit.test.ts');
+  const HANDLER_UNIT = at('hono', 'handlers', 'revision-detail.unit.test.ts');
+
+  const ALLOWED: ReadonlyArray<[string, string, string]> = [
+    [PORT, 'src/repository/revision-repository', 'type'],
+    [PORT, '@crowi/plugin-api', 'type'],
+    [SERVICE, 'src/service/revision-render-artifacts', 'type'],
+    [SERVICE, 'src/service/page-revision-read-authorizer', 'type'],
+    [RESPONSE, '@crowi/api-contract', 'type'],
+    [RESPONSE, 'src/util/response-fields', 'value'],
+    [HANDLER, 'src/util/revision-response', 'value'],
+    [HANDLER, 'src/service/revision-detail', 'type'],
+    [HANDLER, 'debug', 'value'],
+    [REGISTRATION, '../middleware/auth', 'value'],
+    [REGISTRATION, './revision-detail', 'value'],
+    [REGISTRATION, 'src/util/rendered-ast-negotiation', 'value'],
+    [REGISTRATION, 'src/crowi', 'type'],
+    [REGISTRATION, 'src/service/revision-detail', 'type'],
+    [CONTRACT, 'src/test/revision-list-repository-contract', 'value'],
+    [SERVICE_UNIT, './revision-detail', 'value'],
+    [SERVICE_UNIT, 'src/test/revision-detail-repository-contract', 'value'],
+    [HANDLER_UNIT, 'src/util/revision-response', 'value'],
+    [HANDLER_UNIT, 'src/service/revision-detail', 'type'],
+  ];
+
+  it.each(ALLOWED)('lets %s import %s (%s)', async (file, source, kind) => {
+    const code = kind === 'type' ? `import type { X } from '${source}';\nexport type T = X;\n` : `import { x } from '${source}';\nexport const v = x;\n`;
+    expect(await guard(code, file)).toHaveLength(0);
+  });
+
+  it.each(ALLOWED.filter(([, , kind]) => kind === 'type'))('refuses %s importing %s at runtime', async (file, source) => {
+    expect((await guard(`import { x } from '${source}';\nexport const v = x;\n`, file)).length).toBeGreaterThan(0);
+    expect((await guard(`import '${source}';\n`, file)).length).toBeGreaterThan(0);
+  });
+
+  it.each([
+    PORT,
+    SERVICE,
+    RESPONSE,
+    HANDLER,
+    REGISTRATION,
+    CONTRACT,
+    SERVICE_UNIT,
+    HANDLER_UNIT,
+  ])('refuses mongoose, models and adapters in %s', async (file) => {
+    expect((await guard("import { Types } from 'mongoose';\nexport const t = Types;\n", file)).length).toBeGreaterThan(0);
+    expect((await guard("import type { RevisionModel } from 'src/models/revision';\nexport type T = RevisionModel;\n", file)).length).toBeGreaterThan(0);
+    expect(
+      (
+        await guard(
+          "import { createMongooseRevisionRepository } from 'src/repository/mongoose/revision-repository';\nexport const r = createMongooseRevisionRepository;\n",
+          file,
+        )
+      ).length,
+    ).toBeGreaterThan(0);
+    expect((await guard("const m = require('mongoose');\nexport const v = m;\n", file)).length).toBeGreaterThan(0);
+    expect((await guard("export const load = () => import('mongoose');\n", file)).length).toBeGreaterThan(0);
+  });
+
+  it('keeps route registration off the model, DB helpers and the renderer', async () => {
+    expect((await guard("export const f = (crowi: { model: (n: string) => unknown }) => crowi.model('Revision');\n", REGISTRATION)).length).toBeGreaterThan(0);
+    expect(
+      (
+        await guard(
+          "import { computeRevisionRenderArtifactsAsync } from 'src/util/page-response';\nexport const f = computeRevisionRenderArtifactsAsync;\n",
+          REGISTRATION,
+        )
+      ).length,
+    ).toBeGreaterThan(0);
+    expect(
+      (
+        await guard(
+          "import { findReachableRevision } from 'src/service/page-access/revision-reachability';\nexport const f = findReachableRevision;\n",
+          REGISTRATION,
+        )
+      ).length,
+    ).toBeGreaterThan(0);
+  });
+
+  it('keeps the unit tests database-free while keeping the ordinary test guards', async () => {
+    for (const file of [SERVICE_UNIT, HANDLER_UNIT]) {
+      expect((await guard("import { crowi } from 'src/test/setup';\nexport const c = crowi;\n", file)).length).toBeGreaterThan(0);
+      expect((await guard('mongoose.connect(uri);\n', file)).length).toBeGreaterThan(0);
+      expect((await guard('void client.duplicate();\n', file)).length).toBeGreaterThan(0);
+    }
+  });
+
+  it('keeps the .duplicate() and Page read guards on the detail handler and registration', async () => {
+    for (const file of [HANDLER, REGISTRATION]) {
+      expect(duplicateGuardMessages(await lintAt('void client.duplicate();\n', file)).length).toBeGreaterThan(0);
+      expect(pageReadGuardMessages(await lintAt('void page.isGrantedFor(user);\n', file))).toHaveLength(1);
+    }
   });
 });
 
