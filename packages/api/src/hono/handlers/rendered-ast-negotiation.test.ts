@@ -1,8 +1,8 @@
 import { CURRENT_AST_VERSION } from '@crowi/api-contract';
+import { Types } from 'mongoose';
 import { RENDERER_PIPELINE_VERSION } from 'src/renderer/version';
 import { app } from 'src/test/setup';
 import { authHeaders, createPageViaApi, createTestUser } from 'src/test/test-helpers';
-import { Types } from 'mongoose';
 import request from 'supertest';
 
 /**
@@ -26,6 +26,7 @@ describe('renderedAst content negotiation (RFC-0023 §9)', () => {
   let accessToken: string;
   let pageId: string;
   let revisionId: string;
+  let portalId: string;
 
   beforeAll(async () => {
     const { accessToken: token } = await createTestUser({ name: 'Ast Nego', username: 'astNego', email: 'ast-nego@example.com' });
@@ -34,6 +35,7 @@ describe('renderedAst content negotiation (RFC-0023 §9)', () => {
     pageId = page._id;
     const res = await request(app).get('/api/pages').query({ page_id: pageId }).set(authHeaders(accessToken));
     revisionId = res.body.page.revision._id;
+    portalId = (await createPageViaApi(accessToken, '/ast-nego/', PAGE_BODY))._id;
   });
 
   describe('GET /pages (getPage)', () => {
@@ -78,6 +80,37 @@ describe('renderedAst content negotiation (RFC-0023 §9)', () => {
       const res = await request(app).get('/api/pages/list').query({ path: '/ast-nego/' }).set(authHeaders(accessToken)).set(AST_HEADER, '1');
       expect(res.status).toBe(200);
       expect(res.headers.vary).toContain(AST_HEADER);
+    });
+
+    it('negotiates the real portal document like the page detail: bare Root, v1 envelope, unsupported version = undeclared', async () => {
+      const list = (version?: string) => {
+        const req = request(app).get('/api/pages/list').query({ path: '/ast-nego/' }).set(authHeaders(accessToken));
+        return version === undefined ? req : req.set(AST_HEADER, version);
+      };
+      const [legacy, v1, unsupported] = await Promise.all([list(), list('1'), list('99')]);
+
+      for (const res of [legacy, v1, unsupported]) {
+        expect(res.status).toBe(200);
+        expect(res.body.portalPage._id).toBe(portalId);
+        expect(res.body.portalPage.revision.body).toBe(PAGE_BODY);
+        expect(res.headers.vary).toContain(AST_HEADER);
+        expect(res.body.portalPage.revision.renderedAstArtifactKey).toBe(RENDERER_PIPELINE_VERSION);
+      }
+
+      const bare = legacy.body.portalPage.revision.renderedAst;
+      expect(bare.type).toBe('root');
+      expect(bare.astVersion).toBeUndefined();
+      const htmlNode = (bare.children as Array<{ type: string; data?: Record<string, unknown> }>).find((c) => c.type === 'html');
+      expect(htmlNode?.data?.crowiCode).toBeDefined();
+
+      const envelope = v1.body.portalPage.revision.renderedAst as EnvelopeShape;
+      expect(envelope.astVersion).toBe(CURRENT_AST_VERSION);
+      expect(envelope.root.type).toBe('root');
+      const code = envelope.root.children.find((c) => c.type === 'code');
+      expect(code?.lang).toBe('ts');
+      expect(Array.isArray(code?.data?.tokens)).toBe(true);
+
+      expect(unsupported.body.portalPage.revision.renderedAst).toEqual(bare);
     });
   });
 
