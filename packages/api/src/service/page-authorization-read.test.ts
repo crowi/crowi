@@ -22,6 +22,7 @@ import {
   publishPolicy,
   resetNonRootPolicies,
 } from 'src/test/authorization-fixtures';
+import * as listFilterModule from 'src/models/page-list-read-filter';
 import { crowi } from 'src/test/setup';
 import { loadLivePageEvidence } from './page-access/inherited-from';
 import { readPolicyByScope } from 'src/models/page-access-policy';
@@ -39,6 +40,7 @@ import {
   MAX_AUTHORIZATION_QUERY_BSON_BYTES,
   projectViewerCallerAccess,
   readCallerAccessForPages,
+  readPageListScope,
   readSearchViewer,
   readViewer,
 } from './page-authorization-read';
@@ -868,7 +870,9 @@ describe('page authorization read adapter', () => {
         .map((file) => path.relative(SRC, file))
         .filter((relative) => {
           const source = fs.readFileSync(path.join(SRC, relative), 'utf8');
-          return /\b(resolveModelAccessContext|buildModelReadPredicate|collectModelAuthorizationSets|describeModelPage)\b/.test(source);
+          return /\b(resolveModelAccessContext|buildModelReadPredicate|collectModelAuthorizationSets|collectModelReadFilterInputs|describeModelPage)\b/.test(
+            source,
+          );
         })
         .sort();
       expect(callers.filter((relative) => !allowed.has(relative))).toEqual([]);
@@ -901,6 +905,7 @@ describe('readViewer/readSearchViewerのlegacy/model/compareとmodel deniedの�
     setRequestAuthorityForTests(crowi, null);
     await cutover.resetCutover(crowi);
     await pages().deleteMany({ path: { $regex: '^/ac12-viewer' } });
+    await resetNonRootPolicies();
   });
 
   it('issues every viewer with the authority of the filter it carries, in legacy, compare, model and a denied model', async () => {
@@ -949,6 +954,84 @@ describe('readViewer/readSearchViewerのlegacy/model/compareとmodel deniedの�
     });
     expect(await count(denied.readFilter)).toBe(0);
     expect(await count(deniedSearch.viewer.readFilter)).toBe(0);
+  });
+
+  describe('the list scope a read-level resolution issues', () => {
+    it('issues a legacy scope that builds the very viewer readViewer returns, per lifecycle', async () => {
+      const actor = await makeUser(crowi);
+      for (const lifecycle of ['live', 'any'] as const) {
+        const scope = await cutover.withCutoverSnapshot(crowi, { mode: 'legacy' }, () => readPageListScope(crowi, actor._id, lifecycle));
+        expect(scope).toEqual({ kind: 'legacy', authority: 'legacy', actorId: actor._id.toHexString(), lifecycle });
+        const viewer = await cutover.withCutoverSnapshot(crowi, { mode: 'legacy' }, () => readViewer(crowi, actor._id, 'read', { lifecycle }));
+        expect(listFilterModule.pageListScopeToViewer(scope)).toEqual(viewer);
+      }
+    });
+
+    it('keeps the legacy answer, and reports through the comparison as before, while the cutover compares', async () => {
+      const actor = await makeUser(crowi);
+      const reports = jest.spyOn(compareModule.COMPARE_REPORTER, 'report').mockImplementation(() => undefined);
+      const scope = await cutover.withCutoverSnapshot(crowi, { mode: 'compare' }, () => readPageListScope(crowi, actor._id, 'live'));
+      expect(scope).toMatchObject({ kind: 'legacy', authority: 'legacy' });
+      reports.mockRestore();
+    });
+
+    it('issues a model scope carrying the authorization sets the search adapter reports for the same actor', async () => {
+      const actor = await makeUser(crowi);
+      const head = await publishPolicy(crowi, [binding('role', await everyoneId(), 'read'), binding('user', actor._id, 'manage')]);
+      await claimPageFor(crowi, actor._id, await pageUnder(head));
+      setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+      const scope = await readPageListScope(crowi, actor._id, 'live');
+      const search = await readSearchViewer(crowi, actor._id, 'read', { lifecycle: 'live' });
+      if (scope.kind !== 'model') throw new Error(`expected a model scope, got ${scope.kind}`);
+      expect({ actorId: scope.actorId, lifecycle: scope.lifecycle, authority: scope.authority }).toEqual({
+        actorId: actor._id.toHexString(),
+        lifecycle: 'live',
+        authority: 'model',
+      });
+      expect(scope.allowedPolicyIds).toEqual(search.authorization.allowedPolicyIds);
+      expect(scope.allowedClaims).toEqual(search.authorization.allowedClaims);
+      expect(listFilterModule.buildPageListReadFilter(scope)).toEqual((await readViewer(crowi, actor._id, 'read', { lifecycle: 'live' })).readFilter);
+    });
+
+    it('issues a denied scope for an explicit denial, matching nothing and registering no snapshot', async () => {
+      const actor = await makeUser(crowi);
+      setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+      jest.spyOn(evaluatorModule, 'resolveModelAccessContext').mockResolvedValue({ kind: 'denied' } as never);
+      const scope = await readPageListScope(crowi, actor._id, 'any');
+      expect(scope).toEqual({ kind: 'denied', authority: 'model', actorId: actor._id.toHexString(), lifecycle: 'any' });
+      expect(await pages().countDocuments(listFilterModule.buildPageListReadFilter(scope))).toBe(0);
+    });
+
+    it('rejects, rather than issuing a scope, when the authorization cannot be resolved', async () => {
+      const actor = await makeUser(crowi);
+      setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+      jest.spyOn(evaluatorModule, 'resolveModelAccessContext').mockResolvedValue({ kind: 'unstable' } as never);
+      await expect(readPageListScope(crowi, actor._id, 'live')).rejects.toThrow();
+    });
+
+    it('rejects an oversized authorization fragment before any Page is read', async () => {
+      const actor = await makeUser(crowi);
+      setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+      const oversized = { $and: [{ note: 'x'.repeat(MAX_AUTHORIZATION_QUERY_BSON_BYTES + 1) }] };
+      jest.spyOn(listFilterModule, 'pageListScopeToViewer').mockReturnValue({ id: actor._id, readFilter: oversized as never, authority: 'model' });
+      const reads = captureNativeCalls(['find', 'countDocuments', 'aggregate']);
+      try {
+        await expect(readPageListScope(crowi, actor._id, 'live')).rejects.toBeInstanceOf(AuthorizationQueryTooLargeError);
+        expect(reads.calls.filter((call) => call.collection === 'pages')).toEqual([]);
+      } finally {
+        reads.restore();
+      }
+    });
+
+    it('accepts a fragment exactly at the budget and keeps the old module exporting the leaf definitions', () => {
+      const room = MAX_AUTHORIZATION_QUERY_BSON_BYTES - listFilterModule.measureAuthorizationFragmentBytes({ note: '' });
+      const atBudget = { note: 'x'.repeat(room - 1) };
+      expect(listFilterModule.measureAuthorizationFragmentBytes(atBudget)).toBeLessThanOrEqual(MAX_AUTHORIZATION_QUERY_BSON_BYTES);
+      expect(() => assertAuthorizationFragmentWithinBudget(atBudget)).not.toThrow();
+      expect(() => assertAuthorizationFragmentWithinBudget({ note: 'x'.repeat(room + 1) })).toThrow(AuthorizationQueryTooLargeError);
+      expect(AuthorizationQueryTooLargeError).toBe(listFilterModule.AuthorizationQueryTooLargeError);
+      expect(MAX_AUTHORIZATION_QUERY_BSON_BYTES).toBe(listFilterModule.MAX_AUTHORIZATION_QUERY_BSON_BYTES);
+    });
   });
 });
 
