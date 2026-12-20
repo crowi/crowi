@@ -13,4 +13,6 @@ export type UserProfileRow = Readonly<{
 export type UserRepository = Readonly<{
   /** Only active users among `ids`, newest `createdAt` first (the order of equal times is undefined). */
   findActiveByIds: (ids: readonly string[]) => Promise<readonly UserProfileRow[]>;
+  /** The row whose username is exactly `username`, whatever its status, or null. */
+  findByUsername: (username: string) => Promise<UserProfileRow | null>;
 }>;

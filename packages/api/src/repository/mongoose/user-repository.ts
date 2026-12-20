@@ -18,4 +18,8 @@ export const toUserProfileRow = (user: UserDocument): UserProfileRow => ({
 
 export const createMongooseUserRepository = (users: UserModel): UserRepository => ({
   findActiveByIds: async (ids) => (await users.findUsersByIds(ids.map((id) => new Types.ObjectId(id)))).map(toUserProfileRow),
+  findByUsername: async (username) => {
+    const user = await users.findUserByUsername(username);
+    return user ? toUserProfileRow(user) : null;
+  },
 });

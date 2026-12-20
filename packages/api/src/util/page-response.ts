@@ -6,7 +6,6 @@ import type {
   PageListRow,
   PageListRowWithCallerAccess,
   PageWithCallerAccess,
-  PageWithRevision,
   Revision,
   RevisionListRow,
   RevisionMetaShape,
@@ -22,7 +21,9 @@ import { coreLogger } from 'src/renderer';
 import { hasPendingRenderMarker, redispatchPendingCodeBlocks } from 'src/renderer/core';
 import { RENDERER_PIPELINE_VERSION } from 'src/renderer/version';
 import { type RevisionResponseSource, toRevisionBaseResponse, toRevisionBodyResponse } from './revision-response';
-import { type PopulatedUser, resolvePageUser, toISOStringOrNull, toPlainPageUserSource, toStringId } from './ts-rest-helpers';
+import type { PageListRowSource } from 'src/repository/page-repository';
+import { type PageResponseFields, toPageCommonResponseFields, toPageListRowResponse } from './page-list-response';
+import { type PopulatedUser, resolvePageUserSource, toPlainPageUserSource, toStringId } from './ts-rest-helpers';
 
 /**
  * Shape of a populated `revision` field as it appears on Mongoose documents
@@ -173,10 +174,6 @@ export const isPopulatedRevision = (value: unknown): value is PopulatedRevision 
 export const isPopulatedRevisionListRow = (value: unknown): value is PopulatedRevisionListRow => {
   return typeof value === 'object' && value !== null && '_id' in value && typeof (value as { path?: unknown }).path === 'string';
 };
-
-// Epoch fallback (not "now") so a document missing timestamps doesn't
-// look like it was just created — schema only requires the field be set.
-const EPOCH_ISO = new Date(0).toISOString();
 
 export interface RevisionResponseOptions {
   /**
@@ -411,27 +408,6 @@ export type PageToResponseOptions = RevisionResponseOptions & {
   access?: PageCallerAccess | null;
 };
 
-// The public keys the detail and list-row serializers share: everything except
-// `_id`, `path`, `revision` and `access`. Derived from the contract so a field
-// that drifts from the published schema fails type-check.
-type PageResponseFields = Pick<
-  PageWithRevision,
-  | 'redirectTo'
-  | 'status'
-  | 'grant'
-  | 'creator'
-  | 'lastUpdateUser'
-  | 'commentCount'
-  | 'extended'
-  | 'createdAt'
-  | 'updatedAt'
-  | 'latestRevision'
-  | 'likerCount'
-  | 'seenUsersCount'
-  | 'isLiked'
-  | 'contentType'
->;
-
 /** `pageToResponse` result: `revision` is absent when the page carries no populated Revision. */
 export type ProjectedPageResponse = Pick<Page, '_id' | 'path' | 'access'> & PageResponseFields & { revision?: Revision };
 export type ProjectedPageResponseWithCallerAccess = ProjectedPageResponse & Pick<PageWithCallerAccess, 'access'>;
@@ -439,40 +415,52 @@ export type ProjectedPageResponseWithCallerAccess = ProjectedPageResponse & Pick
 /** Narrows a projected page to one that carries its Revision, keeping any `access` guarantee. */
 export const hasProjectedRevision = <T extends ProjectedPageResponse>(page: T): page is T & { revision: Revision } => page.revision !== undefined;
 
+/**
+ * A Page's own fields as plain values (everything except `revision` and the relation counts).
+ * latestRevision is a dynamic, non-schema property assigned by populatePageData (like
+ * likerCount / seenUsersCount / isLiked), so it must be read off `dynamic` — `toObject()` strips it.
+ * Reading it off `pageObj` (the toObject result) always yielded `undefined`, which made the web
+ * stale-revision banner (`latestRevision !== revision._id`) never fire when viewing a page at
+ * `?revision_id=` a past version.
+ */
+export const toPageBaseSource = (pageObj: PageLike, dynamic: PageLike): Omit<PageListRowSource, 'revision'> => ({
+  id: toStringId(pageObj._id),
+  path: pageObj.path,
+  redirectTo: pageObj.redirectTo,
+  status: pageObj.status,
+  grant: pageObj.grant,
+  creator: resolvePageUserSource(pageObj.creator),
+  lastUpdateUser: resolvePageUserSource(pageObj.lastUpdateUser),
+  commentCount: pageObj.commentCount,
+  extended: pageObj.extended,
+  createdAt: pageObj.createdAt,
+  updatedAt: pageObj.updatedAt,
+  latestRevision: dynamic.latestRevision ? toStringId(dynamic.latestRevision) : undefined,
+  contentType: pageObj.contentType,
+});
+
+const toPlainPageLike = (page: PageDocument | PageLike): PageLike =>
+  typeof (page as PageDocument).toObject === 'function' ? (page as PageDocument).toObject() : (page as PageLike);
+
+/** A Page document (or plain row) with its list-row revision, as plain values the list mapper turns into a response. */
+export const toPageListRowSource = (page: PageDocument | PageLike): PageListRowSource => {
+  const pageObj = toPlainPageLike(page);
+  const base = toPageBaseSource(pageObj, page as PageLike);
+  return pageObj.revision && isPopulatedRevisionListRow(pageObj.revision) ? { ...base, revision: toRevisionResponseSource(pageObj.revision) } : base;
+};
+
 // Page fields shared by the detail and list-row serializers (everything
 // except `revision`, which differs per shape).
 const pageCommonFields = (page: EnrichedPage): { pageObj: PageLike; fields: PageResponseFields } => {
-  const pageObj: PageLike = typeof (page as PageDocument).toObject === 'function' ? (page as PageDocument).toObject() : (page as PageLike);
-  // latestRevision / likerCount / seenUsersCount / isLiked are dynamic
-  // properties assigned onto the Mongoose document (populatePageData,
-  // populatePageRelationData) rather than schema fields — toObject() drops
-  // them, so they must be read off the original `page`, not `pageObj`.
-  const dynamic = page as PageLike;
-
+  const pageObj = toPlainPageLike(page);
   return {
     pageObj,
-    fields: {
-      redirectTo: pageObj.redirectTo || null,
-      status: (pageObj.status as 'wip' | 'published' | 'deleted' | 'deprecated' | 'draft') || undefined,
-      grant: pageObj.grant,
-      creator: resolvePageUser(pageObj.creator),
-      lastUpdateUser: resolvePageUser(pageObj.lastUpdateUser),
-      commentCount: pageObj.commentCount || 0,
-      extended: pageObj.extended,
-      createdAt: toISOStringOrNull(pageObj.createdAt) || EPOCH_ISO,
-      updatedAt: toISOStringOrNull(pageObj.updatedAt) || undefined,
-      // latestRevision is a dynamic, non-schema property assigned by
-      // populatePageData (like likerCount / seenUsersCount below), so it must be
-      // read off `dynamic` — `toObject()` strips it. Reading it off `pageObj`
-      // (the toObject result) always yielded `undefined`, which made the web
-      // stale-revision banner (`latestRevision !== revision._id`) never fire when
-      // viewing a page at `?revision_id=` a past version.
-      latestRevision: dynamic.latestRevision ? toStringId(dynamic.latestRevision) : undefined,
+    fields: toPageCommonResponseFields({
+      ...toPageBaseSource(pageObj, page as PageLike),
       likerCount: page.likerCount,
       seenUsersCount: page.seenUsersCount,
       isLiked: page.isLiked,
-      contentType: pageObj.contentType ?? 'markdown',
-    },
+    }),
   };
 };
 
@@ -519,13 +507,6 @@ export function pageToResponse(page: EnrichedPage, options: PageToResponseOption
 export function pageToListRowResponse(page: EnrichedPage): PageListRow;
 export function pageToListRowResponse(page: EnrichedPage, access: PageCallerAccess | null): PageListRowWithCallerAccess;
 export function pageToListRowResponse(page: EnrichedPage, access?: PageCallerAccess | null): PageListRow {
-  const { pageObj, fields } = pageCommonFields(page);
-
-  return {
-    _id: toStringId(pageObj._id),
-    path: pageObj.path,
-    revision: pageObj.revision && isPopulatedRevisionListRow(pageObj.revision) ? revisionToListRowResponse(pageObj.revision) : undefined,
-    ...fields,
-    ...(access !== undefined ? { access } : {}),
-  };
+  const row = toPageListRowResponse({ ...toPageListRowSource(page), likerCount: page.likerCount, seenUsersCount: page.seenUsersCount, isLiked: page.isLiked });
+  return access !== undefined ? { ...row, access } : row;
 }

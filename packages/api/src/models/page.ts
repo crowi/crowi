@@ -403,7 +403,7 @@ export interface PageModel extends Model<PageDocument> {
   isNonExistentUserTrashPage(path: string): Promise<boolean>;
   findListByPageIds(ids, options, viewer?: PageViewer): any;
   findPagesByIds(ids, options?: { select?: string }): any;
-  findListByCreator(user, option, viewer: PageViewer): any;
+  findListByCreator(user: { _id: Types.ObjectId }, option: { limit?: number; offset?: number; select?: string }, viewer: PageViewer): Promise<PageDocument[]>;
   getStreamOfFindAll(options?): any;
   /** A reading surface passes the viewer it resolved; a path-moving command's member enumeration passes the user. */
   findListByStartWith(path: string, viewer: PageViewer, option: ReadStartWithListOption): Promise<PageDocument[]>;
@@ -1552,7 +1552,11 @@ export default (crowi: Crowi) => {
       .then((pages) => populateCanonicalRevisions(crowi, pages, { author: true, select: PAGE_LIST_REVISION_SELECT }));
   };
 
-  pageSchema.statics.findListByCreator = function (user, option, viewer: PageViewer) {
+  pageSchema.statics.findListByCreator = function (
+    user: { _id: Types.ObjectId },
+    option: { limit?: number; offset?: number; select?: string },
+    viewer: PageViewer,
+  ) {
     const limit = option.limit || 50;
     const offset = option.offset || 0;
     const conditions = creatorPageListMatch(user._id, viewer);

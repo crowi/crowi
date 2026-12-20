@@ -7,4 +7,8 @@ import type { LikeRepository } from '../like-repository';
 export const createMongooseLikeRepository = (like: LikeModel): LikeRepository => ({
   listByPageId: async (pageId) =>
     (await like.findByPageId(new Types.ObjectId(pageId))).map((row) => ({ userId: row.user.toString(), createdAt: row.createdAt ?? null })),
+  // Unlike `listByPageId` above (the connection's default preference), the list responses read these from the primary so a
+  // like or unlike the same client just made is already counted.
+  countByPageIds: (pageIds) => like.getCountsByPageIds([...pageIds], { readPreference: 'primary' }),
+  findLikedPageIds: (pageIds, actorId) => like.getLikedPageIdsByUser([...pageIds], new Types.ObjectId(actorId), { readPreference: 'primary' }),
 });
