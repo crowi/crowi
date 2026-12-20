@@ -782,9 +782,10 @@ describe('実repoのsource scanでPage view receiverの全member呼出しがread
     expect(calls.filter((call) => !allowed.has(call.member))).toEqual([]);
   });
 
-  it('lists the three direct-read statics of the page view among the reads, and calls them from the real repository', () => {
+  it('lists the direct-read statics of the page view and of the path list among the reads, calls them from the real repository, and no longer lists the replaced portal read', () => {
     const repoRoot = nodePath.resolve(__dirname, '../../../..');
-    const names = ['locatePageForRead', 'authorizeLocatedPageRead', 'completeLocatedPageRead'];
+    const names = ['locatePageForRead', 'authorizeLocatedPageRead', 'completeLocatedPageRead', 'findReadableList', 'locateListPortalForRead'];
+    expect(boundary.PAGE_MODEL_READ_STATICS.has('findPortalPage')).toBe(false);
     for (const name of names) expect(boundary.PAGE_MODEL_READ_STATICS.has(name)).toBe(true);
     const called = new Set(scan.scanPageViewMemberCalls(scan.createRepoProgram(repoRoot), { repoRoot }).map((call) => call.member));
     for (const name of names) expect(called.has(name)).toBe(true);

@@ -154,10 +154,10 @@ describe('read surfaces through one authorization facade (RFC-0026 read surfaces
           }
           expect(sites.sort()).toEqual(
             [
-              'hono/handlers/page.ts listViewer',
               'hono/handlers/page.ts user',
               'hono/handlers/page.ts user',
               'models/page.ts viewer',
+              'repository/mongoose/page-repository.ts viewer',
               // The legacy move preview counts exactly the members the legacy subtree rename would enumerate.
               'service/page-access/move-preview.ts request.actor',
               'service/page-history/commands/subtree-rename.ts input.user as UserDocument',

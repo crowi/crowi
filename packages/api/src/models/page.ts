@@ -17,7 +17,8 @@ import { type ArtifactPreWriteAccepted, PageContentTypeConflictError } from 'src
 import { allocateContentSequence } from 'src/service/page-history/content-sequence';
 import { deletePageWithMode, PageCleanupIncompleteError, type PageDeletionInput } from 'src/service/page-history/deletion';
 import { assertOutboxAllowsContentSave, isWellFormedPendingEntry, PageHistoryOutboxMalformedError } from 'src/service/page-history/pending-entry-shape';
-import { PAGE_LIST_REVISION_SELECT } from 'src/util/page-list-projection';
+import type { PageListReadScope } from 'src/service/page-list-read-scope';
+import { PAGE_LIST_PAGE_SELECT, PAGE_LIST_REVISION_SELECT } from 'src/util/page-list-projection';
 import { escapeRegExp } from 'src/util/regex';
 import { type PopulatedUser, toISOStringOrNull, toPageUser, toStringId } from 'src/util/ts-rest-helpers';
 import { type CreationReceipt, creationReceiptSchema, nullOrValue, type PageAccessTransition, pageAccessTransitionSchema } from './access-components';
@@ -38,6 +39,7 @@ import {
   pageHistoryEventPayloadSchema,
   type StoredPageHistoryPayloadByKind,
 } from './page-history-event';
+import { buildPageListReadFilter } from './page-list-read-filter';
 import { captureReadPageEvidence } from './page-read-evidence';
 import {
   creatorPageListMatch,
@@ -383,7 +385,6 @@ export interface PageModel extends Model<PageDocument> {
   populatePageListToAnyObjects(pageIdObjectArray): any;
   updateCommentCount(page, num): any;
   hasPortalPage(path, user, revisionId?): Promise<boolean>;
-  findPortalPage(path: string, viewer: PageViewer, revisionId?: Types.ObjectId | string | null): Promise<PageDocument | null>;
   findExistingTwin(path: string, options?: { excludeId?: unknown }): Promise<PageDocument | null>;
   getGrantLabels(): any;
   normalizePath(path): any;
@@ -402,6 +403,12 @@ export interface PageModel extends Model<PageDocument> {
   locatePageForRead(target: ModelPageReadTarget): Promise<LocatedPageRead | null>;
   authorizeLocatedPageRead(located: LocatedPageRead, actor: { _id: Types.ObjectId }, options?: DirectPageReadOptions): Promise<AuthorizedLocatedPageRead>;
   completeLocatedPageRead(authorized: AuthorizedLocatedPageRead): Promise<PageDocument | null>;
+  /** The portal Page of a listing, located under the list scope itself; see the implementation. */
+  locateListPortalForRead(
+    path: string,
+    revisionId: string | null,
+    scope: PageListReadScope,
+  ): Promise<{ kind: 'canonical'; authorized: AuthorizedLocatedPageRead } | { kind: 'historical'; located: LocatedPageRead } | null>;
   findPageByIdAndGrantedUser(id, userData, readOptions?: DirectPageReadOptions): Promise<PageDocument>;
   /**
    * RFC-0021 §16 — the read a re-entering path-moving command uses instead
@@ -428,6 +435,13 @@ export interface PageModel extends Model<PageDocument> {
   findListByCreator(user: { _id: Types.ObjectId }, option: { limit?: number; offset?: number; select?: string }, viewer: PageViewer): Promise<PageDocument[]>;
   getStreamOfFindAll(options?): any;
   /** A reading surface passes the viewer it resolved; a path-moving command's member enumeration passes the user. */
+  /** The root / whole-wiki listing: the viewer's read filter, a literal path prefix and the excluded Pages, with its count. See the implementation. */
+  findReadableList(
+    viewer: PageViewer,
+    options: Required<Pick<ReadStartWithListOption, 'limit' | 'offset' | 'sort'>> & { desc: 1 | -1 } & Pick<ReadStartWithListOption, 'excludeIds'> & {
+        prefix?: string;
+      },
+  ): Promise<{ rawPages: PageDocument[]; total: number }>;
   findListByStartWith(path: string, viewer: PageViewer, option: ReadStartWithListOption): Promise<PageDocument[]>;
   findListByStartWith(path: string, userData: UserDocument, option: StartWithListOption): Promise<PageDocument[]>;
   findChildrenByPath(path: string, viewer: PageViewer, option?: ReadStartWithListOption): Promise<PageDocument[]>;
@@ -1179,28 +1193,21 @@ export default (crowi: Crowi) => {
   };
 
   /**
-   * The portal / content Page `GET /pages/list` shows beside the listing, read under the viewer the route
-   * resolved for it: a Page the viewer cannot read, and a redirect stub, come back as `null` exactly like an
-   * absent one. A requested revision must belong to the Page (DC-5, as in `findPage`) before it is populated.
+   * The portal / content Page `GET /pages/list` shows beside the listing, located under the scope the list itself runs
+   * under (any lifecycle): a Page the scope cannot list, and a redirect stub, come back as `null` exactly like an absent
+   * one. The exact Page is fetched once. With no usable revision id the listing condition that fetched it is the
+   * authorization for the current version, so a point decision is not asked again (it could differ from the list's
+   * own snapshot); a requested revision is returned as a located Page the caller must authorize as version evidence
+   * (`authorizeLocatedPageRead`) before `completeLocatedPageRead` reads it, so it must belong to the Page and be
+   * reachable (DC-5). An unusable revision id shows the current version.
    */
-  pageSchema.statics.findPortalPage = async function (path: string, viewer: PageViewer, revisionId?: Types.ObjectId | string | null) {
-    try {
-      const page = await Page.findOne({ $and: [{ path }, viewer.readFilter] });
-      if (page === null) return null;
-      if (revisionId && Types.ObjectId.isValid(revisionId)) {
-        // R-A: a requested revision is read only under the evidence this Page was authorized on, and only when it
-        // belongs to the Page and is reachable in that snapshot.
-        const { authorizeRevisionPage } = await loadReadAdapter();
-        const authorized = await authorizeRevisionPage(crowi, page._id, viewer.id, 'read', { lifecycle: 'any' });
-        if (authorized.decision !== 'allow') return null;
-        const requested = await findReachableRevision(crowi, new Types.ObjectId(String(revisionId)), authorized.evidence);
-        if (!requested) return null;
-        return await Page.populatePageData(page, requested);
-      }
-      return await Page.populatePageData(page, null);
-    } catch (err) {
-      return null;
-    }
+  pageSchema.statics.locateListPortalForRead = async function (path: string, revisionId: string | null, scope: PageListReadScope) {
+    if (scope.lifecycle !== 'any') throw new Error('the portal is located under an any-lifecycle list scope');
+    const page = await Page.findOne({ $and: [{ path }, buildPageListReadFilter(scope)] });
+    if (page === null) return null;
+    const located: LocatedPageRead = { target: { kind: 'path', path, revisionId }, page };
+    if (revisionId && Types.ObjectId.isValid(revisionId)) return { kind: 'historical' as const, located };
+    return { kind: 'canonical' as const, authorized: { ...located, revision: { kind: 'canonical' as const } } };
   };
 
   /**
@@ -1708,6 +1715,36 @@ export default (crowi: Crowi) => {
         debug('findListByStartWith results count:', results.length);
         return results;
       });
+  };
+
+  /**
+   * The root / whole-wiki listing of `GET /pages/list`: the viewer's read filter alone (its lifecycle already says
+   * whether trash is listed), narrowed by a literal prefix (escaped, start-anchored, case-sensitive) when one is given
+   * and by `excludeIds` when the caller shows those Pages separately. `find` and `count` share one match, so `total`
+   * is the very set being paged. Each row's revision is its own canonical pointer, attached only when reachable for it.
+   */
+  pageSchema.statics.findReadableList = async function (
+    viewer: PageViewer,
+    options: Required<Pick<ReadStartWithListOption, 'limit' | 'offset' | 'sort'>> & { desc: 1 | -1 } & Pick<ReadStartWithListOption, 'excludeIds'> & {
+        prefix?: string;
+      },
+  ): Promise<{ rawPages: PageDocument[]; total: number }> {
+    const { limit, offset, sort, desc, excludeIds, prefix } = options;
+    const base = { $and: [viewer.readFilter, ...(prefix !== undefined ? [{ path: new RegExp(`^${escapeRegExp(prefix)}`) }] : [])] };
+    const conditions = excludeIds && excludeIds.length > 0 ? { ...base, _id: { $nin: excludeIds } } : base;
+    const [rawPages, total] = await Promise.all([
+      Page.find(conditions)
+        .select(PAGE_LIST_PAGE_SELECT)
+        .sort({ [sort]: desc })
+        .skip(offset)
+        .limit(limit)
+        .populate('creator')
+        .populate('lastUpdateUser')
+        .exec()
+        .then((found) => populateCanonicalRevisions(crowi, found, { author: true, select: PAGE_LIST_REVISION_SELECT })),
+      Page.countDocuments(conditions),
+    ]);
+    return { rawPages, total };
   };
 
   pageSchema.statics.findChildrenByPath = async function (path: string, viewer: PageViewer, option: ReadStartWithListOption = {}) {

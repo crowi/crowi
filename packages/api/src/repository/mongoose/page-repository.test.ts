@@ -1,5 +1,6 @@
 import request from 'supertest';
 import { Types } from 'mongoose';
+import { createPageListAccessAuthorizer } from 'src/hono/page-list-read-authorizer';
 import { createPageReadAuthorizer } from 'src/hono/page-read-authorizer';
 import { pageListScopeToViewer } from 'src/models/page-list-read-filter';
 import { creatorPageListMatch } from 'src/models/page-visibility';
@@ -7,6 +8,7 @@ import { readPageListScope, readViewer } from 'src/service/page-authorization-re
 import { captureQueries, readPreferenceMode } from 'src/test/authorization-fixtures';
 import {
   describePageRepositoryContract,
+  describePathListRepositoryContract,
   describeUserPageListRelationsContract,
   type PageListFixture,
   type PageListHarness,
@@ -60,6 +62,10 @@ const harness =
   };
 
 describePageRepositoryContract(
+  'mongoose',
+  harness(() => createMongoosePageRepository(crowi.model('Page'))),
+);
+describePathListRepositoryContract(
   'mongoose',
   harness(() => createMongoosePageRepository(crowi.model('Page'))),
 );
@@ -328,5 +334,141 @@ describe('mongoose page repository findView on stored data', () => {
     await expect(other.findView(scope)).rejects.toThrow();
     expect(() => repository.viewStorage.remember(scope, repository.viewStorage.get(scope))).toThrow();
     await expect(repository.findView(Object.freeze({ kind: 'allowed' as const, pageId: page._id }))).rejects.toThrow();
+  });
+});
+
+describe('mongoose page repository path lists on stored data', () => {
+  const setup = async (name: string) => {
+    const stamp = `${name}-${Date.now()}`;
+    const { user, accessToken } = await createTestUser({ name, username: stamp, email: `${stamp}@example.test` });
+    const repository = createMongoosePageRepository(crowi.model('Page'));
+    const base = `/user/${user.username}/pl`;
+    return { user, accessToken, repository, base, scopeOf: (lifecycle: 'live' | 'any') => readPageListScope(crowi, user._id, lifecycle) };
+  };
+  const put = async (accessToken: string, pageId: string, body: string, revisionId: string) => {
+    const res = await request(app).put('/api/pages').set(authHeaders(accessToken)).send({ page_id: pageId, body, revision_id: revisionId });
+    expect(res.status).toBe(200);
+    return res.body.page as { revision: { _id: string } };
+  };
+  const options = { limit: 50, offset: 0, sort: 'path', order: 'asc', excludeIds: [] } as const;
+
+  it('lists a path and a prefix like the existing statics, with canonical revisions without body and identity-bound rows', async () => {
+    const { user, accessToken, repository, base, scopeOf } = await setup('plr-rows');
+    for (const name of ['a', 'b', 'c']) await createPageViaApi(accessToken, `${base}/${name}`, `body of ${name}`);
+    const scope = await scopeOf('live');
+    const byPath = await repository.listByPath(`${base}/`, scope, options);
+    expect(byPath.rows.map((row) => row.path)).toEqual([`${base}/a`, `${base}/b`, `${base}/c`]);
+    expect(byPath.total).toBe(3);
+    const viewer = await readViewer(crowi, user._id, 'read', { lifecycle: 'live' });
+    const legacy = await crowi
+      .model('Page')
+      .findListByStartWith(`${base}/`, viewer, { limit: 50, offset: 0, sort: 'path', desc: 1, select: PAGE_LIST_PAGE_SELECT });
+    expect(byPath.rows.map((row) => row.id)).toEqual(legacy.map((row) => String(row._id)));
+    for (const row of byPath.rows) {
+      expect(row.revision).toMatchObject({ path: row.path, contentType: 'markdown', author: { id: user._id.toString() } });
+      expect(Object.keys(row.revision ?? {})).not.toEqual(expect.arrayContaining(['body', 'meta', 'renderedAst']));
+      expect(row.creator).toMatchObject({ id: user._id.toString(), username: user.username });
+      expect(repository.listStorage.getRowPage(row, scope)?._id.toHexString()).toBe(row.id);
+      // A copy of a row, or the same row under another scope, is not a row this request read.
+      expect(repository.listStorage.getRowPage({ ...row }, scope)).toBeUndefined();
+      expect(repository.listStorage.getRowPage(row, await scopeOf('live'))).toBeUndefined();
+    }
+
+    const readable = await repository.listReadable(`${base}/`, scope, { ...options, excludeIds: [byPath.rows[0].id] });
+    expect(readable.rows.map((row) => row.path)).toEqual([`${base}/b`, `${base}/c`]);
+    expect(readable.total).toBe(2);
+    expect(readable.rows.every((row) => row.revision && !('body' in row.revision))).toBe(true);
+  });
+
+  it('reads the same number of rows from the database for one row and for many', async () => {
+    const { accessToken, repository, base, scopeOf } = await setup('plr-cost');
+    const costOf = async (limit: number) => {
+      const scope = await scopeOf('live');
+      const capture = captureQueries();
+      try {
+        const result = await repository.listByPath(`${base}/`, scope, { ...options, limit });
+        const perModel: Record<string, number> = {};
+        for (const record of capture.records) perModel[`${record.model}.${record.op}`] = (perModel[`${record.model}.${record.op}`] ?? 0) + 1;
+        return { rows: result.rows.length, perModel };
+      } finally {
+        capture.restore();
+      }
+    };
+    for (let i = 0; i < 5; i++) await createPageViaApi(accessToken, `${base}/${i}`, `body ${i}`);
+    const one = await costOf(1);
+    const many = await costOf(5);
+    expect([one.rows, many.rows]).toEqual([1, 5]);
+    expect(many.perModel).toEqual(one.perModel);
+    expect(one.perModel['Page.find']).toBe(1);
+    expect(one.perModel['Page.countDocuments']).toBe(1);
+  });
+
+  it('locates, completes and reads the portal of a path, and refuses a candidate or a scope it did not issue', async () => {
+    const { user, accessToken, repository, base, scopeOf } = await setup('plr-portal');
+    const portalPath = `${base}/`;
+    const created = await createPageViaApi(accessToken, portalPath, '# portal body');
+    const scope = await scopeOf('any');
+
+    const candidate = await repository.locatePortal(portalPath, null, scope);
+    expect(candidate).toEqual({ id: created._id, revisionKind: 'canonical' });
+    if (!candidate) throw new Error('no candidate');
+    // Reading the row before completing it is refused.
+    await expect(repository.readPortalRow(candidate, scope)).rejects.toThrow('not completed');
+    expect(await repository.completePortal(candidate, scope)).toBe(candidate);
+    const row = await repository.readPortalRow(candidate, scope);
+    expect(row).toMatchObject({
+      id: created._id,
+      path: portalPath,
+      revision: { body: '# portal body', contentType: 'markdown' },
+      renderSource: { body: '# portal body' },
+      creator: { id: user._id.toString() },
+    });
+    expect(repository.listStorage.getRowPage(row, scope)?._id.toHexString()).toBe(created._id);
+
+    await expect(repository.completePortal({ ...candidate }, scope)).rejects.toThrow('Unknown portal candidate');
+    await expect(repository.completePortal(candidate, await scopeOf('any'))).rejects.toThrow('Unknown portal candidate');
+    expect(await repository.locatePortal(`${base}/nothing/`, null, scope)).toBeNull();
+    await expect(repository.locatePortal(portalPath, null, await scopeOf('live'))).rejects.toThrow('any-lifecycle');
+  });
+
+  it('shows a trashed portal and treats an unusable revision id as the current version', async () => {
+    const { accessToken, repository, base, scopeOf } = await setup('plr-trash');
+    const created = await createPageViaApi(accessToken, `${base}/`, '# kept');
+    await crowi.model('Page').collection.updateOne({ _id: new Types.ObjectId(created._id) }, { $set: { status: 'deleted' } });
+    const scope = await scopeOf('any');
+    const candidate = await repository.locatePortal(`${base}/`, 'not-an-id', scope);
+    expect(candidate?.revisionKind).toBe('canonical');
+    if (!candidate) throw new Error('no candidate');
+    await repository.completePortal(candidate, scope);
+    expect((await repository.readPortalRow(candidate, scope)).revision?.body).toBe('# kept');
+  });
+
+  it('serves an earlier version only once it is authorized for the candidate, and only if it belongs to the Page', async () => {
+    const { accessToken, repository, base, scopeOf } = await setup('plr-history');
+    const portalPath = `${base}/`;
+    const first = (await request(app).post('/api/pages').set(authHeaders(accessToken)).send({ path: portalPath, body: 'first' })).body.page as {
+      _id: string;
+      revision: { _id: string };
+    };
+    await put(accessToken, first._id, 'second', first.revision._id);
+    const other = await createPageViaApi(accessToken, `${base}/other`, 'other');
+    const otherRevision = (await request(app).get('/api/pages').set(authHeaders(accessToken)).query({ page_id: other._id })).body.page.revision._id as string;
+    const scope = await scopeOf('any');
+    const access = createPageListAccessAuthorizer(crowi, repository.listStorage);
+
+    const candidate = await repository.locatePortal(portalPath, first.revision._id, scope);
+    expect(candidate?.revisionKind).toBe('historical');
+    if (!candidate) throw new Error('no candidate');
+    // Completing an earlier version nobody authorized is refused before anything is read.
+    await expect(repository.completePortal(candidate, scope)).rejects.toThrow('not authorized');
+    expect(await access.authorizePortalRevision(candidate, scope)).toBe(true);
+    expect(await repository.completePortal(candidate, scope)).toBe(candidate);
+    expect((await repository.readPortalRow(candidate, scope)).revision?.body).toBe('first');
+
+    // A revision of another Page is authorized as the Page's version evidence but is not reachable on it.
+    const foreign = await repository.locatePortal(portalPath, otherRevision, scope);
+    if (!foreign) throw new Error('no candidate');
+    expect(await access.authorizePortalRevision(foreign, scope)).toBe(true);
+    expect(await repository.completePortal(foreign, scope)).toBeNull();
   });
 });

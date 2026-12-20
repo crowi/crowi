@@ -358,3 +358,37 @@ describe('path prefix conditions match the path literally', () => {
     expect(prefixRegexOf(readStartWithPageListMatch('/a(', viewer)).test('/a(b')).toBe(true);
   });
 });
+
+describe('the path list route and the shared pager arithmetic (source gates)', () => {
+  it('keeps every non-creator list read behind the list service: the route holds no find, count, portal read or projection', () => {
+    const pageRoutes = stripComments(read('hono/handlers/page.ts'));
+    const route = sliceBetween(pageRoutes, /\.openapi\(listPagesRoute, async/, /listPageChildrenRoute, async/);
+    // The creator listing is the one branch still read here; everything before it is the service call.
+    const nonCreator = route.slice(0, route.search(/const listViewer = /));
+    expect(nonCreator).toContain('handlePageList(');
+    expect(nonCreator).not.toMatch(
+      /Page\.(find|findOne|countDocuments|populate|findPortalPage|findReadableList)|readViewer\(|projectViewerCallerAccess\(|populatePageRelationData\(/,
+    );
+    expect(pageRoutes).not.toContain('findPortalPage');
+    expect(pageRoutes).not.toContain('isOccupiedByReadableStub');
+    expect(pageRoutes).not.toContain('computeRevisionRenderArtifactsAsync(');
+  });
+
+  it('computes every pager through the helpers: no inline offset arithmetic is left in any list', () => {
+    const sites: Array<[string, string, RegExp | null]> = [
+      ['hono/handlers/page.ts', 'listPagesRoute', /pagerByFullPage\(/],
+      ['hono/handlers/user.ts', 'registerUserRoutes', /pagerByTotal\(/],
+      ['service/user-page-list.ts', 'createUserPageListServices', /pagerByTotal\(/],
+      ['hono/handlers/bookmark.ts', 'registerBookmarkRoutes', /pagerByTotal\(/],
+      ['service/member-list.ts', 'createMemberListService', /pagerByTotal\(/],
+      ['service/revision-list.ts', 'createRevisionListService', /pagerFromHasNext\(/],
+      ['hono/handlers/notification.ts', 'registerNotificationRoutes', /pagerFromHasNext\(/],
+      ['service/page-list.ts', 'createPathListService', /pagerByFullPage\(/],
+    ];
+    for (const [file, name, helper] of sites) {
+      const source = stripComments(read(file));
+      expect({ file, name, helper: helper ? helper.test(source) : true }).toEqual({ file, name, helper: true });
+      expect({ file, inline: /offset \+ limit|Math\.max\(0, offset - limit\)/.test(source) }).toEqual({ file, inline: false });
+    }
+  });
+});
