@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { inspect } from 'node:util';
+import { ClaimPageLinkAccessResponseSchema, GetPageResponseSchema, PageSchema } from '@crowi/api-contract';
 import type { SearchableDoc, SearchDriver } from '@crowi/plugin-api';
 import Debug from 'debug';
 import { mongo, Types } from 'mongoose';
@@ -10,7 +11,7 @@ import { PageContentTypeConflictError } from 'src/models/page';
 import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
 import * as deletionModule from 'src/service/page-history/deletion';
 import { VALID_ARTIFACT_HTML, validArtifactHtml } from 'src/test/artifact-fixtures';
-import { deletePageRowAfterPrepareRevision, failNativeCalls, newDriverFailure, withPointerGateHeld, accessKeyFor } from 'src/test/authorization-fixtures';
+import { accessKeyFor, deletePageRowAfterPrepareRevision, failNativeCalls, newDriverFailure, withPointerGateHeld } from 'src/test/authorization-fixtures';
 import { type ConfigRow, restoreCrowiConfig, snapshotCrowiConfig } from 'src/test/config-snapshot';
 import { enableArmsForTest, pushRevisionForTest, resetArmsForTest, updatePageForTest } from 'src/test/page-write-helpers';
 import { app, crowi, Fixture, responseBarrier } from 'src/test/setup';
@@ -6186,6 +6187,7 @@ describe('Routes /api/pages (Hono getPage — past revision / stale detection)',
       // by populatePageData), so it came back undefined and the banner never showed.
       expect(res.body.page.latestRevision).toBe(v2RevisionId);
       expect(res.body.page.latestRevision).not.toBe(res.body.page.revision._id);
+      expect(GetPageResponseSchema.safeParse(res.body).success).toBe(true);
     });
 
     it('reports latestRevision === the viewed revision when opened at the latest (not stale)', async () => {
@@ -6198,6 +6200,56 @@ describe('Routes /api/pages (Hono getPage — past revision / stale detection)',
       // Viewing the latest: latestRevision equals the viewed revision, so the
       // web treats it as NOT stale and shows no banner.
       expect(res.body.page.latestRevision).toBe(v2RevisionId);
+      expect(GetPageResponseSchema.safeParse(res.body).success).toBe(true);
+    });
+
+    it('keeps an authorized page readable when the current revision is missing', async () => {
+      const Revision = crowi.model('Revision');
+      const Page = crowi.model('Page');
+      const { path, pageId, v1RevisionId, v2RevisionId } = await seedWithHistory('missing-revision');
+      await crowi.drainSideEffects();
+      await Revision.collection.deleteOne({ _id: new Types.ObjectId(v2RevisionId) });
+
+      const lruAdd = jest.spyOn(crowi.lru, 'add').mockRejectedValue(new Error('redis down'));
+      try {
+        const byPath = await request(app).get('/api/pages').query({ path }).set(authHeaders(accessToken));
+        expect(byPath.status).toBe(200);
+        expect(lruAdd).toHaveBeenCalledWith(expect.any(String), pageId);
+        const byId = await request(app).get('/api/pages').query({ page_id: pageId }).set(authHeaders(accessToken));
+        expect(byId.status).toBe(200);
+        for (const res of [byPath, byId]) {
+          expect(res.body.page._id).toBe(pageId);
+          expect(res.body.page.path).toBe(path);
+          expect('revision' in res.body.page).toBe(false);
+          expect(res.body.page.access).toBeNull();
+          expect(res.body.page.latestRevision).toBe(v2RevisionId);
+          expect(PageSchema.safeParse(res.body.page).success).toBe(true);
+          expect(GetPageResponseSchema.safeParse(res.body).success).toBe(false);
+        }
+      } finally {
+        lruAdd.mockRestore();
+      }
+
+      // An explicitly requested revision that cannot be read stays a 404.
+      const missing = await request(app).get('/api/pages').query({ path, revision_id: v2RevisionId }).set(authHeaders(accessToken));
+      expect(missing.status).toBe(404);
+      const past = await request(app).get('/api/pages').query({ path, revision_id: v1RevisionId }).set(authHeaders(accessToken));
+      expect(past.status).toBe(200);
+
+      // A page that never had a revision pointer is served the same way.
+      const owner = await crowi.model('User').findOne({ username: 'getRevTester' });
+      const pointerless = await Page.create({
+        path: `${PATH_PREFIX}pointerless`,
+        creator: owner._id,
+        lastUpdateUser: owner._id,
+        status: 'published',
+        grant: 1,
+      });
+      const bare = await request(app).get('/api/pages').query({ path: pointerless.path }).set(authHeaders(accessToken));
+      expect(bare.status).toBe(200);
+      expect(bare.body.page._id).toBe(pointerless._id.toString());
+      expect('revision' in bare.body.page).toBe(false);
+      expect('latestRevision' in bare.body.page).toBe(false);
     });
 
     it('DC-5 (feature-revision-page-ref): returns 404 — not the leaked body — when revision_id belongs to a page whose path was later reused by a different page', async () => {
@@ -6518,12 +6570,39 @@ describe('Routes /api/pages/link-access (Hono claimPageLinkAccessRoute — grant
       expect(res.status).toBe(200);
       expect(res.body.granted).toBe(true);
       expect(res.body.page._id).toBe(page._id);
+      expect(ClaimPageLinkAccessResponseSchema.safeParse(res.body).success).toBe(true);
       expect(await grantedUsersOf(page._id)).toContain(claimantId);
 
       // Regression: IdRedirector -> PageView's post-redirect path read
       // actually succeeds now that the claim committed.
       const pathRes = await request(app).get('/api/pages').query({ path: page.path }).set(authHeaders(claimantToken));
       expect(pathRes.status).toBe(200);
+    });
+
+    it('keeps a successful link claim when its seeded revision is missing', async () => {
+      const Page = crowi.model('Page');
+      const Revision = crowi.model('Revision');
+      const page = await createPageViaApi(ownerToken, `${PATH_PREFIX}missing-seed-revision`, '# restricted', GRANT_RESTRICTED);
+      await crowi.drainSideEffects();
+      const stored = await Page.collection.findOne({ _id: new Types.ObjectId(page._id) });
+      expect(stored?.revision).toBeDefined();
+      await Revision.collection.deleteOne({ _id: stored?.revision });
+
+      const first = await claim(claimantToken, page._id);
+      expect(first.status).toBe(200);
+      expect(first.body.granted).toBe(true);
+      expect(first.body.page._id).toBe(page._id);
+      expect('revision' in first.body.page).toBe(false);
+      expect('access' in first.body.page).toBe(false);
+      expect(await grantedUsersOf(page._id)).toEqual(expect.arrayContaining([claimantId]));
+
+      const again = await claim(claimantToken, page._id);
+      expect(again.status).toBe(200);
+      expect(again.body.granted).toBe(false);
+      expect(again.body.page._id).toBe(page._id);
+      expect('revision' in again.body.page).toBe(false);
+      const granted = await grantedUsersOf(page._id);
+      expect(granted.filter((id) => id === claimantId)).toHaveLength(1);
     });
 
     it('answers a stale key as an unavailable link, a missing page as not found, and a reader with the page', async () => {
