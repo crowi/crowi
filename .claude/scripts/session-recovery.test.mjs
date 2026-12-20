@@ -133,6 +133,15 @@ describe('hook', () => {
     assert.equal(recordOf('after-clear').role, 'manager');
   });
 
+  it('after /clear, continues its own record even when a dead session also worked here', () => {
+    claim(opts({ sessionId: 'dead-manager', role: 'manager', cwd: '/work/crowi', pid: 901 }));
+    claim(opts({ sessionId: 'planner-before-clear', role: 'planner', cwd: '/work/crowi', pid: 200 }));
+    const text = hookText(opts({ sessionId: 'planner-after-clear', cwd: '/work/crowi', source: 'clear', pid: 200 }));
+    assert.match(text, /\/crowi-role-planner/);
+    assert.equal(recordOf('planner-after-clear').role, 'planner');
+    assert.ok(existsSync(path.join(dir, 'roles', 'dead-manager.json')));
+  });
+
   it('lists the candidates instead of guessing when several previous sessions worked here', () => {
     claim(opts({ sessionId: 'a', role: 'manager', cwd: '/work/crowi', pid: 901 }));
     claim(opts({ sessionId: 'b', role: 'planner', cwd: '/work/crowi', pid: 902 }));

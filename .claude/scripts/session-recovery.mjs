@@ -245,7 +245,11 @@ export function hookText({ sessionId, cwd, source = 'startup', pid = null, ...o 
     // The session that worked in this directory is the one this session
     // continues when its process is gone, or when it is this very process
     // (/clear keeps the process and changes the id).
-    const previous = listRecords(c).filter((r) => r.sessionId !== sessionId && underCwd(r, cwd) && (ownerState(r, c) === 'dead' || (pid && r.pid === pid && r.host === c.host)));
+    const here = listRecords(c).filter((r) => r.sessionId !== sessionId && underCwd(r, cwd));
+    const sameProcess = here.filter((r) => pid && r.pid === pid && r.host === c.host);
+    // This process's own record wins over any dead session's: after /clear the
+    // session is still the one that made it.
+    const previous = sameProcess.length ? sameProcess : here.filter((r) => ownerState(r, c) === 'dead');
     if (previous.length > 1) {
       return [
         '[session-recovery] この場所で作業していた前のセッションの記録が複数あります。自分の役割のものを選んで記録し直してください。',
