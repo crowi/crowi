@@ -7,6 +7,7 @@ import { app, crowi } from 'src/test/setup';
 import { authHeaders, createTestUser } from 'src/test/test-helpers';
 import * as evaluator from 'src/service/page-authorization-evaluator';
 import { clearVerifiedBindingsForTests } from 'src/service/page-access/verified-bindings-cache';
+import mongoose, { Types } from 'mongoose';
 import request from 'supertest';
 
 /**
@@ -139,6 +140,150 @@ describe('GET /api/pages: database reads per page view', () => {
         expect({ query, reads: cold.resolutions.map((r) => r.reads) }).toEqual({ query, reads: resolutions ? [15] : [] });
         expect(cold.total).toBeLessThanOrEqual(total);
       }
+    });
+  });
+
+  describe('GET /api/pages/list: database reads per listing', () => {
+    const LIST_ROOT = '/page-list-read-cost';
+    const LIST_PATH = `${LIST_ROOT}/`;
+    const ROWS = 10;
+    let listPortalFirstRevision: string;
+    let listPortalId: string;
+
+    beforeAll(async () => {
+      const role = await makeRole(crowi);
+      await joinRole(crowi, role, reader.user._id);
+      const head = await publishPolicy(crowi, [binding('role', role, 'read'), binding('user', creator.user._id, 'manage')], {
+        kind: 'page',
+        anchorPageId: new Types.ObjectId(),
+      });
+      const portal = await hierarchy.readyPage(LIST_PATH, creator.user, { head });
+      listPortalId = String(portal._id);
+      listPortalFirstRevision = String(portal.revision);
+      const update = await request(app).put('/api/pages').set(authHeaders(creator.accessToken)).send({ page_id: listPortalId, body: 'second' });
+      expect(update.status).toBe(200);
+      for (let i = 0; i < ROWS; i++) await hierarchy.readyPage(`${LIST_PATH}child-${String(i).padStart(2, '0')}`, creator.user, { head });
+    });
+
+    afterAll(async () => {
+      await collectionOf('pages').deleteMany({ path: { $regex: '^/page-list-read-cost' } });
+    });
+
+    type ListQuery = { path?: string; revision_id?: string; limit: number; path_prefix?: string };
+
+    /** One real GET, counting model resolutions by scope kind, query-handle revalidations, every logical read and the Like/Seen aggregates. */
+    async function measurePageList(query: ListQuery) {
+      const capture = captureQueries();
+      const resolutions = { query: 0, page: 0 };
+      const resolveReads: number[] = [];
+      const realResolve = evaluator.resolveModelAccessContext;
+      jest.spyOn(evaluator, 'resolveModelAccessContext').mockImplementation(async (...args) => {
+        const from = capture.records.length;
+        resolutions[args[2].kind] += 1;
+        try {
+          return await realResolve(...args);
+        } finally {
+          resolveReads.push(capture.records.slice(from).filter((r) => AUTHORIZATION_MODELS.includes(r.model)).length);
+        }
+      });
+      let revalidations = 0;
+      const realRevalidate = evaluator.revalidateModelQueryHandle;
+      jest.spyOn(evaluator, 'revalidateModelQueryHandle').mockImplementation(async (...args) => {
+        revalidations += 1;
+        return realRevalidate(...args);
+      });
+      const realAggregate = mongoose.Aggregate.prototype.exec;
+      let aggregates = 0;
+      jest.spyOn(mongoose.Aggregate.prototype, 'exec').mockImplementation(function (this: unknown, ...args: unknown[]) {
+        aggregates += 1;
+        return (realAggregate as (...a: unknown[]) => unknown).apply(this, args) as never;
+      } as never);
+      try {
+        const res = await request(app).get('/api/pages/list').query(query).set(authHeaders(reader.accessToken));
+        expect(res.status).toBe(200);
+        const byModelOp: Record<string, number> = {};
+        for (const r of capture.records) byModelOp[`${r.model}.${r.op}`] = (byModelOp[`${r.model}.${r.op}`] ?? 0) + 1;
+        return { body: res.body, resolutions, resolveReads, revalidations, aggregates, total: capture.records.length, byModelOp };
+      } finally {
+        jest.restoreAllMocks();
+        capture.restore();
+      }
+    }
+
+    // Recorded on the listing route before it moved behind its service: the most one GET may cost per variant, in
+    // logical reads (`total`), model resolutions by scope kind and query-handle revalidations. `Like`/`Seen` run as two aggregates.
+    type Budget = { query: number; page: number; revalidations: number; cold: number; warm: number };
+    type Variant = 'path' | 'pathAtRevision' | 'root';
+    const BUDGETS: Record<'model' | 'legacy' | 'frozen' | 'compare', Record<Variant, Budget>> = {
+      model: {
+        path: { query: 1, page: 0, revalidations: 2, cold: 38, warm: 36 },
+        pathAtRevision: { query: 1, page: 1, revalidations: 2, cold: 51, warm: 49 },
+        root: { query: 1, page: 0, revalidations: 1, cold: 27, warm: 25 },
+      },
+      legacy: {
+        path: { query: 0, page: 0, revalidations: 0, cold: 16, warm: 16 },
+        pathAtRevision: { query: 0, page: 0, revalidations: 0, cold: 16, warm: 16 },
+        root: { query: 0, page: 0, revalidations: 0, cold: 10, warm: 10 },
+      },
+      frozen: {
+        path: { query: 0, page: 0, revalidations: 0, cold: 16, warm: 16 },
+        pathAtRevision: { query: 0, page: 0, revalidations: 0, cold: 16, warm: 16 },
+        root: { query: 0, page: 0, revalidations: 0, cold: 10, warm: 10 },
+      },
+      compare: {
+        path: { query: 2, page: 0, revalidations: 0, cold: 46, warm: 44 },
+        pathAtRevision: { query: 2, page: 1, revalidations: 0, cold: 59, warm: 57 },
+        root: { query: 2, page: 0, revalidations: 0, cold: 40, warm: 38 },
+      },
+    };
+    // Per-model reads of one listing row (cold, limit 1) the Page/Revision/User/Like side may not exceed, whatever the mode.
+    const ROW_READ_CEILING: Record<string, number> = { 'Page.find': 4, 'Page.countDocuments': 9, 'Revision.find': 2, 'User.find': 8, 'Like.find': 1 };
+
+    const variants: Record<Variant, (limit: number) => ListQuery> = {
+      path: (limit) => ({ path: LIST_PATH, limit }),
+      pathAtRevision: (limit) => ({ path: LIST_PATH, limit, revision_id: listPortalFirstRevision }),
+      root: (limit) => ({ path: '/', limit }),
+    };
+
+    it.each([
+      'model',
+      'legacy',
+      'frozen',
+      'compare',
+    ] as const)('%s authority: a path or root listing costs the same reads for 1 row and for 10', async (mode) => {
+      const run = async () => {
+        for (const variant of Object.keys(variants) as Variant[]) {
+          const budget = BUDGETS[mode][variant];
+          const measured: { cold: Awaited<ReturnType<typeof measurePageList>>; warm: Awaited<ReturnType<typeof measurePageList>> }[] = [];
+          for (const limit of [1, ROWS]) {
+            clearVerifiedBindingsForTests(crowi);
+            const cold = await measurePageList(variants[variant](limit));
+            const warm = await measurePageList(variants[variant](limit));
+            measured.push({ cold, warm });
+            const { body } = cold;
+            expect({ variant, rows: body.pages.length }).toEqual({ variant, rows: limit });
+            if (variant !== 'root') {
+              expect(body.total).toBe(ROWS);
+              expect(body.portalPage.revision.body).toBe(variant === 'pathAtRevision' ? 'body' : 'second');
+              expect(body.portalPage.access).toEqual(mode === 'model' ? expect.objectContaining({ authorityMode: 'model' }) : null);
+            }
+            expect(body.pages.every((row: { access: unknown }) => (mode === 'model' ? row.access !== null : row.access === null))).toBe(true);
+            expect(cold.resolutions.query).toBeLessThanOrEqual(budget.query);
+            expect(cold.resolutions.page).toBeLessThanOrEqual(budget.page);
+            expect(cold.revalidations).toBeLessThanOrEqual(budget.revalidations);
+            expect(cold.aggregates).toBe(2);
+            expect(cold.total).toBeLessThanOrEqual(budget.cold);
+            expect(warm.total).toBeLessThanOrEqual(budget.warm);
+          }
+          // Row count must not move any read count: the batch reads are one query each.
+          const [one, many] = measured;
+          expect({ variant, byModelOp: many.cold.byModelOp }).toEqual({ variant, byModelOp: one.cold.byModelOp });
+          expect({ variant, total: many.cold.total, reads: many.cold.resolveReads }).toEqual({ variant, total: one.cold.total, reads: one.cold.resolveReads });
+          for (const [key, ceiling] of Object.entries(ROW_READ_CEILING)) expect(one.cold.byModelOp[key] ?? 0).toBeLessThanOrEqual(ceiling);
+        }
+      };
+      if (mode === 'model') await asModel(run);
+      else await cutover.withCutoverSnapshot(crowi, { mode }, run);
     });
   });
 });

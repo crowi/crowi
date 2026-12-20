@@ -5,7 +5,7 @@ import type { CallerAccessCredential } from 'src/service/page-caller-access';
 import type { PageReadAuthorizer, PageViewReadInput, PageViewReadScope, PageViewTarget, ReadPageViewCallerAccess } from 'src/service/page-read-authorizer';
 import type { ComputeRevisionRenderArtifacts } from 'src/service/revision-render-artifacts';
 
-import { createPageViewService, type PageViewDependencies } from './page-view';
+import { computePageViewArtifacts, createPageViewService, type PageViewDependencies } from './page-view';
 
 const actorId = 'e'.repeat(24);
 const pageId = 'a'.repeat(24);
@@ -190,5 +190,62 @@ describe('page view service', () => {
       t[fail].mockRejectedValueOnce(failure);
       await expect(t.getPageView({ target: idTarget, actorId, credential })).rejects.toBe(failure);
     }
+  });
+});
+
+describe('computePageViewArtifacts', () => {
+  const compute = () =>
+    jest.fn<ReturnType<ComputeRevisionRenderArtifacts>, Parameters<ComputeRevisionRenderArtifacts>>(async () => ({
+      meta: { toc: [] },
+      renderedAst: { type: 'root', children: [] },
+      renderedAstArtifactKey: 'key',
+    }));
+
+  it('renders the selected markdown revision once, with the actor and the stored values', async () => {
+    const render = compute();
+    expect(await computePageViewArtifacts(render, viewRow(), actorId)).toEqual({
+      meta: { toc: [] },
+      renderedAst: { type: 'root', children: [] },
+      renderedAstArtifactKey: 'key',
+    });
+    expect(render).toHaveBeenCalledTimes(1);
+    expect(render).toHaveBeenCalledWith({
+      storedMeta: { toc: [] },
+      storedAst: { type: 'root' },
+      body: '# hi',
+      actor: { kind: 'user', userId: actorId },
+      storedRendererVersion: '1.0.0',
+      pageId,
+    });
+  });
+
+  it('renders an empty body, treats a missing content type as markdown, and does not render an artifact revision or a missing one', async () => {
+    const empty = compute();
+    await computePageViewArtifacts(empty, viewRow({ renderSource: { body: '', contentType: undefined } }), actorId);
+    expect(empty).toHaveBeenCalledWith(expect.objectContaining({ body: '' }));
+
+    for (const row of [
+      viewRow({ renderSource: { body: '<p>x</p>', contentType: 'artifact' } }),
+      viewRow({ revision: null, renderSource: null }),
+      viewRow({ renderSource: null }),
+    ]) {
+      const render = compute();
+      expect(await computePageViewArtifacts(render, row, actorId)).toBeNull();
+      expect(render).not.toHaveBeenCalled();
+    }
+  });
+
+  it('decides rendering from the revision, not from the page content type, and lets a render failure through', async () => {
+    const render = compute();
+    await computePageViewArtifacts(render, viewRow({ contentType: 'artifact' }), actorId);
+    expect(render).toHaveBeenCalledTimes(1);
+    const failure = new Error('boom');
+    await expect(
+      computePageViewArtifacts(
+        jest.fn(async () => Promise.reject(failure)),
+        viewRow(),
+        actorId,
+      ),
+    ).rejects.toBe(failure);
   });
 });

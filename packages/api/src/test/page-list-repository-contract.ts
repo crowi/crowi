@@ -6,7 +6,7 @@
  * real-database harness shares the collection with other suites without crossing them.
  */
 import type { LikeRepository } from 'src/repository/like-repository';
-import type { PageListRowSource, PageRepository } from 'src/repository/page-repository';
+import type { PageListResult, PageListRowSource, PageRepository } from 'src/repository/page-repository';
 import type { SeenRepository } from 'src/repository/seen-repository';
 import type { UserRepository } from 'src/repository/user-repository';
 import type { PageListReadScope } from 'src/service/page-list-read-scope';
@@ -98,12 +98,26 @@ type ListCase = Readonly<{
   total: number;
 }>;
 
+type PathListOrder = Readonly<{ sort: 'updatedAt' | 'createdAt' | 'path'; order: 'asc' | 'desc' }>;
+type PathListCase = Readonly<{
+  name: string;
+  list: 'path' | 'readable';
+  /** The path (a `path` list) or the literal prefix (a `readable` list, where undefined means every readable Page). */
+  target: string | undefined;
+  scope: PageListReadScope;
+  window: Readonly<{ limit: number; offset: number }> & PathListOrder;
+  excludeIds: readonly string[];
+  expected: readonly string[];
+  total: number;
+}>;
+
 export type PageListFixture = Readonly<{
   users: readonly RawPageListUser[];
   pages: readonly RawPageListPage[];
   likes: readonly RawPageListRelation[];
   seen: readonly RawPageListRelation[];
   cases: readonly ListCase[];
+  pathCases: readonly PathListCase[];
   ids: Readonly<{ users: readonly string[]; pages: readonly string[]; likes: readonly string[]; seen: readonly string[] }>;
 }>;
 
@@ -372,12 +386,188 @@ export function pageListFixture(): PageListFixture {
       total: 0,
     },
   ];
+  const byPath: PathListOrder = { sort: 'path', order: 'asc' };
+  const wide = { limit: 50, offset: 0, ...byPath };
+  const alicePrefix = PAGE_LIST_PREFIX;
+  const pathCases: PathListCase[] = [
+    {
+      name: 'path with a trailing slash takes the path itself and what is under it, never a longer sibling',
+      list: 'path',
+      target: alicePrefix,
+      scope: legacy(bob),
+      window: wide,
+      excludeIds: [],
+      expected: [P.self, P.a, P.b, P.deep, P.shared],
+      total: 5,
+    },
+    {
+      name: 'path without a trailing slash is a literal prefix, case-sensitive',
+      list: 'path',
+      target: '/user/plc-alice',
+      scope: legacy(bob),
+      window: wide,
+      excludeIds: [],
+      expected: [P.self, P.a, P.b, P.deep, P.shared, P.longer],
+      total: 6,
+    },
+    {
+      name: 'path with a dot is not a pattern',
+      list: 'path',
+      target: PAGE_LIST_DOTTED_PREFIX,
+      scope: legacy(bob),
+      window: wide,
+      excludeIds: [],
+      expected: [P.dotted],
+      total: 1,
+    },
+    {
+      name: 'path excludes the given ids from the rows and the total before the window',
+      list: 'path',
+      target: alicePrefix,
+      scope: legacy(bob),
+      window: { limit: 2, offset: 1, ...byPath },
+      excludeIds: [P.self, P.deep],
+      expected: [P.b, P.shared],
+      total: 3,
+    },
+    {
+      name: 'path descending order and window',
+      list: 'path',
+      target: alicePrefix,
+      scope: legacy(bob),
+      window: { limit: 2, offset: 1, sort: 'path', order: 'desc' },
+      excludeIds: [],
+      expected: [P.deep, P.b],
+      total: 5,
+    },
+    {
+      name: 'path by createdAt',
+      list: 'path',
+      target: alicePrefix,
+      scope: legacy(bob),
+      window: { limit: 50, offset: 0, sort: 'createdAt', order: 'desc' },
+      excludeIds: [],
+      expected: [P.self, P.deep, P.shared, P.b, P.a],
+      total: 5,
+    },
+    {
+      name: 'path with a zero limit is not limited',
+      list: 'path',
+      target: alicePrefix,
+      scope: legacy(bob),
+      window: { limit: 0, offset: 0, ...byPath },
+      excludeIds: [],
+      expected: [P.self, P.a, P.b, P.deep, P.shared],
+      total: 5,
+    },
+    {
+      name: 'path, any lifecycle adds trash and the actor own draft, never a redirect stub',
+      list: 'path',
+      target: alicePrefix,
+      scope: legacy(alice, 'any'),
+      window: wide,
+      excludeIds: [],
+      expected: [P.self, P.a, P.b, P.deep, P.draft, P.secret, P.shared, P.trashed],
+      total: 8,
+    },
+    {
+      name: 'path, model viewer reads by policy and claim',
+      list: 'path',
+      target: alicePrefix,
+      scope: bobModel,
+      window: wide,
+      excludeIds: [],
+      expected: [P.self, P.a, P.b, P.secret],
+      total: 4,
+    },
+    {
+      name: 'path, denied and empty scopes list nothing',
+      list: 'path',
+      target: alicePrefix,
+      scope: denied(bob, 'model'),
+      window: wide,
+      excludeIds: [],
+      expected: [],
+      total: 0,
+    },
+    {
+      name: 'readable lists every readable Page',
+      list: 'readable',
+      target: undefined,
+      scope: legacy(bob),
+      window: wide,
+      excludeIds: [],
+      expected: [P.note, P.upper, P.dotted, P.lookalike, P.self, P.a, P.b, P.deep, P.shared, P.longer],
+      total: 10,
+    },
+    {
+      name: 'readable narrows by a literal prefix, with no trailing-slash twin',
+      list: 'readable',
+      target: '/user/plc-alice',
+      scope: legacy(bob),
+      window: wide,
+      excludeIds: [],
+      expected: [P.self, P.a, P.b, P.deep, P.shared, P.longer],
+      total: 6,
+    },
+    {
+      name: 'readable prefix with a dot is not a pattern',
+      list: 'readable',
+      target: '/user/plc-a.c',
+      scope: legacy(bob),
+      window: wide,
+      excludeIds: [],
+      expected: [P.dotted],
+      total: 1,
+    },
+    {
+      name: 'readable excludes the given ids from the rows and the total',
+      list: 'readable',
+      target: alicePrefix,
+      scope: legacy(bob),
+      window: wide,
+      excludeIds: [P.a],
+      expected: [P.self, P.b, P.deep, P.shared],
+      total: 4,
+    },
+    {
+      name: 'readable, any lifecycle adds trash and the actor own draft',
+      list: 'readable',
+      target: alicePrefix,
+      scope: legacy(alice, 'any'),
+      window: wide,
+      excludeIds: [],
+      expected: [P.self, P.a, P.b, P.deep, P.draft, P.secret, P.shared, P.trashed],
+      total: 8,
+    },
+    {
+      name: 'readable, model viewer reads by policy and claim',
+      list: 'readable',
+      target: alicePrefix,
+      scope: bobModel,
+      window: wide,
+      excludeIds: [],
+      expected: [P.self, P.a, P.b, P.secret],
+      total: 4,
+    },
+    {
+      name: 'readable, denied scope lists nothing',
+      list: 'readable',
+      target: undefined,
+      scope: denied(bob, 'legacy'),
+      window: wide,
+      excludeIds: [],
+      expected: [],
+      total: 0,
+    },
+  ];
   return {
     users,
     pages,
     likes,
     seen,
     cases,
+    pathCases,
     ids: {
       users: users.map((row) => row._id),
       pages: pages.map((row) => row._id),
@@ -403,7 +593,7 @@ type Maker<R> = (fixture: PageListFixture) => Promise<PageListHarness<R>>;
 
 const sortBy = <T>(rows: readonly T[], compare: (a: T, b: T) => number): T[] => [...rows].sort(compare);
 
-export function createInMemoryPageRepository(fixture: PageListFixture): Pick<PageRepository, 'listByCreator' | 'listSubpagesByUserNamespace'> {
+const createInMemoryPageReaders = (fixture: PageListFixture) => {
   const author = (id: string | null) => {
     const row = fixture.users.find((candidate) => candidate._id === id);
     return row
@@ -439,6 +629,11 @@ export function createInMemoryPageRepository(fixture: PageListFixture): Pick<Pag
       scope.allowedClaims.some((claim) => claim.pageId === raw._id && claim.policyId === raw.effectiveAccessPolicyId)
     );
   };
+  return { rowOf, readable };
+};
+
+export function createInMemoryPageRepository(fixture: PageListFixture): Pick<PageRepository, 'listByCreator' | 'listSubpagesByUserNamespace'> {
+  const { rowOf, readable } = createInMemoryPageReaders(fixture);
   const window = <T>(rows: readonly T[], { limit, offset }: { limit: number; offset: number }): T[] => rows.slice(offset, offset + limit);
 
   return {
@@ -458,6 +653,38 @@ export function createInMemoryPageRepository(fixture: PageListFixture): Pick<Pag
       const ordered = sortBy(matching, (a, b) => (a.path === b.path ? a._id.localeCompare(b._id) : a.path < b.path ? -1 : 1));
       return { rows: window(ordered, win).map((raw) => rowOf(raw, false)), total: ordered.length };
     },
+  };
+}
+
+export function createInMemoryPathListRepository(fixture: PageListFixture): Pick<PageRepository, 'listByPath' | 'listReadable'> {
+  const readers = createInMemoryPageReaders(fixture);
+  const order = (rows: readonly RawPageListPage[], { sort, order: direction }: PathListOrder): RawPageListPage[] => {
+    const key = (raw: RawPageListPage): string | number => (sort === 'path' ? raw.path : raw[sort].getTime());
+    return sortBy(rows, (a, b) => (key(a) < key(b) ? -1 : key(a) > key(b) ? 1 : 0) * (direction === 'asc' ? 1 : -1));
+  };
+  const run = (matching: readonly RawPageListPage[], scope: PageListReadScope, options: Parameters<PageRepository['listByPath']>[2]): PageListResult => {
+    const eligible = matching.filter((raw) => readers.readable(raw, scope) && !options.excludeIds.includes(raw._id));
+    const ordered = order(eligible, options);
+    const rows = (options.limit === 0 ? ordered.slice(options.offset) : ordered.slice(options.offset, options.offset + options.limit)).map((raw) =>
+      readers.rowOf(raw, true),
+    );
+    return { rows, total: ordered.length };
+  };
+  return {
+    listByPath: async (path, scope, options) => {
+      const twin = path.length > 1 && path.endsWith('/') ? path.slice(0, -1) : null;
+      return run(
+        fixture.pages.filter((raw) => raw.path.startsWith(path) || raw.path === twin),
+        scope,
+        options,
+      );
+    },
+    listReadable: async (prefix, scope, options) =>
+      run(
+        fixture.pages.filter((raw) => prefix === undefined || raw.path.startsWith(prefix)),
+        scope,
+        options,
+      ),
   };
 }
 
@@ -610,6 +837,23 @@ export function describeUserPageListRelationsContract(name: string, makeHarness:
       expect([...(await repository.likes.findLikedPageIds(ids, PAGE_LIST_USERS.bob))]).toEqual([P.a]);
       expect([...(await repository.likes.findLikedPageIds(ids, PAGE_LIST_USERS.carol))]).toEqual([P.b]);
       expect((await repository.likes.findLikedPageIds(ids, PAGE_LIST_USERS.dave)).size).toBe(0);
+    });
+  });
+}
+
+export function describePathListRepositoryContract(name: string, makeHarness: Maker<Pick<PageRepository, 'listByPath' | 'listReadable'>>): void {
+  withHarness(name, 'path list repository', makeHarness, (get) => {
+    const names = pageListFixture().pathCases.map((listCase) => listCase.name);
+    it.each(names)('%s', async (caseName) => {
+      const { fixture, repository } = get();
+      const listCase = fixture.pathCases.find((candidate) => candidate.name === caseName);
+      if (!listCase) throw new Error(`no case named ${caseName}`);
+      const options = { ...listCase.window, excludeIds: listCase.excludeIds };
+      const result =
+        listCase.list === 'path'
+          ? await repository.listByPath(listCase.target as string, listCase.scope, options)
+          : await repository.listReadable(listCase.target, listCase.scope, options);
+      expect({ ids: result.rows.map((row) => row.id), total: result.total }).toEqual({ ids: listCase.expected, total: listCase.total });
     });
   });
 }
