@@ -24,6 +24,17 @@
           }
         ]
       }
+    ],
+    "SessionStart": [
+      {
+        "matcher": "startup|resume|compact|clear",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/.claude/scripts/session-recovery.mjs\" hook"
+          }
+        ]
+      }
     ]
   },
   "permissions": {
