@@ -8,7 +8,7 @@ This page explains how to build your own Crowi plugin using
 [Plugin architecture](./plugins-overview), and for the design background see
 [RFC-0001](https://github.com/crowi/crowi/blob/main/docs/rfcs/0001-plugin-architecture.md).
 
-> **Note**: The API stability guarantee of `@crowi/plugin-api` starts at `1.0.0`, released together with Crowi 2.0.0; pre-release versions are not covered, nor are extension points documented as not yet stable (such as `registerHooks`). Within `1.x` the contract only grows: a plugin that works on a Crowi 2.x release keeps working on every later 2.x release. If your plugin uses an API added in a later `1.y`, it needs a Crowi release that ships it, so declare that floor in its peer dependency (for example `"@crowi/plugin-api": "^1.1.0"`). Breaking changes come only with the next major of Crowi and of `@crowi/plugin-api`.
+> **Note**: `@crowi/plugin-api` is versioned together with Crowi (Crowi 2.1.0 ships `@crowi/plugin-api@2.1.0`). Its API stability guarantee starts at `2.0.0`; pre-release versions are not covered, nor are extension points documented as not yet stable (such as `registerHooks`). Within `2.x` the contract only grows: a plugin that works on a Crowi 2.x release keeps working on every later 2.x release. If your plugin uses an API added in Crowi 2.y, declare that floor in its peer dependency (for example `"@crowi/plugin-api": "^2.1.0"`). Breaking changes come only with Crowi 3.0.
 
 ## What a plugin really is
 

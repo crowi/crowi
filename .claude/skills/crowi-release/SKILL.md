@@ -197,7 +197,7 @@ node scripts/release-rehearsal.mjs --line dev-2.1
 
 1. 予行 (移行の段階) が全場面で通ることを確かめる。
 2. main で `pnpm changeset pre exit` を実行し、**同じ commit で** `release-line.sh` の `RC_LINE` を `dev-2.1` にし、`release.yml` の `on.push.branches` に `dev-2.1` を足す (trigger は `main` と `RC_LINE` だけ。`check-release-line-state.mjs` の G-T が検査する)。同じ commit で、`release.yml` の `Point latest at the published versions` の手順と、`scripts/npm-dist-tags.mjs` の `apply` とそのテスト、`scripts/release-workflows.test.mjs` のその手順のテストを消し、`develop/release-runbook.mdx` (ja / en) の「pre mode の間、`latest` は CI が付け替えます」の Callout を外す (pre mode の外では main が自分で `latest` に出す。`docker.yml` の `npm-dist-tags` job は残す)。push は指示を待つ。
-3. release の gate は `mode: exit` を通し、manifest が `2.0.0-rc.N` → `2.0.0` (prerelease の package はすべて stable) を通して Version PR を作る。job summary で固定 3 つが `2.0.0` であることを確かめる。
+3. release の gate は `mode: exit` を通し、manifest が `2.0.0-rc.N` → `2.0.0` (prerelease の package はすべて stable) を通して Version PR を作る。job summary で `fixed` の組の 4 つ (api・web・api-contract・plugin-api) が `2.0.0` であることを確かめる。
 4. Version PR の merge (GO) で publish。npm は `latest`、配布版は `v2.0.0`、GitHub Release は `--latest`、Docker は `2.0.0` と `latest`。
 5. verify。wiki は `## v2.0.x` の節を作って行を足す。
 6. Docker の image が出たのを確かめてから、site の `:rc` の参照 (`apps/crowi-site/public/compose.yaml`、`install-docker.mdx`・`aws-lightsail.mdx`・`realtime-collab.mdx` の ja / en、README の Docker images 節) をすべて `latest` に替える 1 commit を作り (README の節の説明文と冒頭の prerelease の注意書き、`SECURITY.md` の Supported versions も stable の案内に書き直す)、`install-docker.mdx` に「`rc` は次の minor の最初の RC が出るまで、最後に出た 2.0 の RC を指す」と書く (`scripts/release-tags.mjs` は stable の公開で `latest` だけを動かす)。image より先にこの commit を push しない (site は main の push で deploy される)。`node scripts/check-site-image-tags.mjs` が通るまで 2.0.0 のリリースを終わったと扱わない。
@@ -215,7 +215,7 @@ node scripts/release-rehearsal.mjs --line dev-2.1
 
 ## RC の線を有効にする (A、S0 か S の後に 1 回)
 
-その線の checkout で: (1) `git merge origin/main` (pre.json の削除と固定 3 パッケージの stable の版が入る。衝突したら `node scripts/release-line-merge.mjs`。有効化のときだけ pre.json の削除を手で採る) → (2) `pnpm changeset pre enter rc` を実行して commit → (3) `node scripts/check-release-line-state.mjs --branch <線> --rc-line-from origin/main` が通ることを確かめる → (4) push。(1) の後 (2) の前に push すると pre.json が無く G-L1 で、S0-2 の後 (1) の前に push すると版が `2.0.0-rc.N` で G-L2 で止まる (どちらも何も出ない)。
+その線の checkout で: (1) `git merge origin/main` (pre.json の削除と `fixed` の組のパッケージの stable の版が入る。衝突したら `node scripts/release-line-merge.mjs`。有効化のときだけ pre.json の削除を手で採る) → (2) `pnpm changeset pre enter rc` を実行して commit → (3) `node scripts/check-release-line-state.mjs --branch <線> --rc-line-from origin/main` が通ることを確かめる → (4) push。(1) の後 (2) の前に push すると pre.json が無く G-L1 で、S0-2 の後 (1) の前に push すると版が `2.0.0-rc.N` で G-L2 で止まる (どちらも何も出ない)。
 
 ## 線に main を取り込む (C、取り込みのたび)
 

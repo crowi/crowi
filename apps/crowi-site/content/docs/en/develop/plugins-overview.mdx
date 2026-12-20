@@ -28,7 +28,7 @@ Crowi's plugin model rests on a few principles:
   live in a separate **runner project** (see below), so adding or
   removing a plugin is just a change to that project's dependencies and
   config; the api image never needs to be rebuilt.
-- **Stable API across v2.x**: From `@crowi/plugin-api@1.0.0` (released with Crowi 2.0.0), a plugin that works on a Crowi 2.x release keeps working through every later v2 minor.
+- **Stable API across v2.x**: `@crowi/plugin-api` shares Crowi's version. From `2.0.0`, a plugin that works on a Crowi 2.x release keeps working through every later v2 minor.
 
 > **Tip**: Plugin execution is not sandboxed. Plugins run with the same
 > Node permissions as the server. Only install packages from publishers

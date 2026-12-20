@@ -2,4 +2,4 @@
 '@crowi/plugin-api': patch
 ---
 
-The README now states that the API stability guarantee starts at `1.0.0`, released with Crowi 2.0.0, and that a plugin using an API added in a later `1.y` declares that version as its peer dependency floor.
+`@crowi/plugin-api` now shares Crowi's version: it is released as `2.0.0` together with Crowi 2.0.0, and its API stability guarantee starts there. A plugin that uses an API added in Crowi 2.y declares `^2.y.0` as its peer dependency floor.

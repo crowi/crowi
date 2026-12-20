@@ -9,7 +9,7 @@ description: "@crowi/plugin-api を使って独自プラグインを作る"
 [RFC-0001](https://github.com/crowi/crowi/blob/main/docs/rfcs/0001-plugin-architecture.md)
 を参照してください。
 
-> **注意**: `@crowi/plugin-api` の API の安定保証は、Crowi 2.0.0 と一緒に出る `1.0.0` から始まります。プレリリースの版と、まだ安定していないと書かれた拡張ポイント (`registerHooks` など) は対象外です。`1.x` の間は契約が足されるだけなので、Crowi 2.x のある版で動くプラグインは、それ以降の 2.x のすべての版で動き続けます。後の `1.y` で足された API を使うプラグインは、その版を含む Crowi が必要です。peer dependency の下限でそれを示してください (例 `"@crowi/plugin-api": "^1.1.0"`)。契約を壊す変更は、Crowi と `@crowi/plugin-api` の次の major でだけ行います。
+> **注意**: `@crowi/plugin-api` の版は Crowi と同じです (Crowi 2.1.0 には `@crowi/plugin-api@2.1.0` が付きます)。API の安定保証は `2.0.0` から始まります。プレリリースの版と、まだ安定していないと書かれた拡張ポイント (`registerHooks` など) は対象外です。`2.x` の間は契約が足されるだけなので、Crowi 2.x のある版で動くプラグインは、それ以降の 2.x のすべての版で動き続けます。Crowi 2.y で足された API を使うプラグインは、peer dependency の下限でそれを示してください (例 `"@crowi/plugin-api": "^2.1.0"`)。契約を壊す変更は Crowi 3.0 でだけ行います。
 
 ## プラグインの正体
 
