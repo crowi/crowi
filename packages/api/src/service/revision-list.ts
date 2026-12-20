@@ -15,7 +15,7 @@ export type RevisionListResult =
 export type ListRevisions = (input: RevisionListInput) => Promise<RevisionListResult>;
 
 export const createRevisionListService =
-  (deps: Readonly<{ authorizer: PageRevisionReadAuthorizer; revisions: RevisionRepository }>): ListRevisions =>
+  (deps: Readonly<{ authorizer: PageRevisionReadAuthorizer; revisions: Pick<RevisionRepository, 'listReachable'> }>): ListRevisions =>
   async ({ pageId, actorId, limit, offset }) => {
     const authorized = await deps.authorizer({ pageId, actorId });
     if (authorized.kind !== 'allowed') return { kind: 'hidden' };
