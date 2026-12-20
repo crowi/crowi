@@ -3143,24 +3143,33 @@ describe('Routes /api/pages/like and /api/pages/unlike (Hono)', () => {
       expect(await Like.countDocuments({ page: new Types.ObjectId(page._id), user: userId })).toBe(1);
     });
 
-    // AC-1 — Activity.createByPageLike is called exactly once per actual
+    // AC-1 — the LIKE Activity is saved, and its notifications started, exactly once per actual
     // transition, never once per HTTP call (a retry against an already-
     // liked page is a no-op transition and must not create a 2nd Activity).
-    it('AC-1: Activity.createByPageLike fires exactly once for a real transition, and not again on a retry', async () => {
+    it('AC-1: the LIKE Activity is saved and its notifications started exactly once for a real transition, and not again on a retry', async () => {
       const page = await createPageViaApi(accessToken, `${PATH_PREFIX}activity-once`, '# like');
-      const spy = jest.spyOn(Activity, 'createByPageLike');
+      const saveSpy = jest.spyOn(Activity, 'createLikeForService');
+      const startSpy = jest.spyOn(Activity, 'startWatcherFanOut');
 
       try {
         const first = await request(app).post('/api/pages/like').set(authHeaders(accessToken)).send({ page_id: page._id });
         expect(first.status).toBe(200);
-        expect(spy).toHaveBeenCalledTimes(1);
+        expect(saveSpy).toHaveBeenCalledTimes(1);
+        expect(startSpy).toHaveBeenCalledTimes(1);
+        // The saved Document already carries the page's ObjectId as its target.
+        const saved = await saveSpy.mock.results[0].value;
+        expect(saved.target).toBeInstanceOf(Types.ObjectId);
+        expect(startSpy.mock.calls[0][0]).toBe(saved);
 
         const second = await request(app).post('/api/pages/like').set(authHeaders(accessToken)).send({ page_id: page._id });
         expect(second.status).toBe(200);
-        expect(spy).toHaveBeenCalledTimes(1); // still 1 — the retry was not a transition
+        expect(saveSpy).toHaveBeenCalledTimes(1); // still 1 — the retry was not a transition
+        expect(startSpy).toHaveBeenCalledTimes(1);
       } finally {
-        spy.mockRestore();
+        saveSpy.mockRestore();
+        startSpy.mockRestore();
       }
+      await crowi.drainSideEffects();
 
       expect(await Activity.countDocuments({ target: new Types.ObjectId(page._id), action: 'LIKE', user: userId })).toBe(1);
     });
@@ -3180,7 +3189,7 @@ describe('Routes /api/pages/like and /api/pages/unlike (Hono)', () => {
         await Like.remove(pid, uid);
         return result;
       });
-      const activitySpy = jest.spyOn(Activity, 'createByPageLike');
+      const activitySpy = jest.spyOn(Activity, 'createLikeForService');
 
       try {
         const res = await request(app).post('/api/pages/like').set(authHeaders(accessToken)).send({ page_id: page._id });
@@ -3266,24 +3275,27 @@ describe('Routes /api/pages/like and /api/pages/unlike (Hono)', () => {
       expect(res.body.page.likerCount).toBe(0);
     });
 
-    // AC-1 — Activity.removeByPageUnlike fires exactly once per real
-    // transition, never on a no-op unlike retry.
-    it('AC-1: Activity.removeByPageUnlike fires exactly once for a real transition, and not again on a retry', async () => {
+    // AC-1 — the removal of the LIKE Activity is announced once per stored Activity on a real
+    // transition, and never on a no-op unlike retry.
+    it('AC-1: the LIKE Activity removal is announced once for a real transition, and not again on a retry', async () => {
       const page = await createPageViaApi(accessToken, `${PATH_PREFIX}unlike-activity-once`, '# u');
       await request(app).post('/api/pages/like').set(authHeaders(accessToken)).send({ page_id: page._id });
+      await crowi.drainSideEffects();
 
-      const spy = jest.spyOn(Activity, 'removeByPageUnlike');
+      const spy = jest.spyOn(crowi.event('Activity'), 'emit');
       try {
         const first = await request(app).post('/api/pages/unlike').set(authHeaders(accessToken)).send({ page_id: page._id });
         expect(first.status).toBe(200);
-        expect(spy).toHaveBeenCalledTimes(1);
+        expect(spy.mock.calls.filter(([name]) => name === 'remove')).toHaveLength(1);
 
         const second = await request(app).post('/api/pages/unlike').set(authHeaders(accessToken)).send({ page_id: page._id });
         expect(second.status).toBe(200);
-        expect(spy).toHaveBeenCalledTimes(1);
+        expect(spy.mock.calls.filter(([name]) => name === 'remove')).toHaveLength(1);
       } finally {
         spy.mockRestore();
       }
+      await crowi.drainSideEffects();
+      expect(await Activity.countDocuments({ target: new Types.ObjectId(page._id), action: 'LIKE', user: userId })).toBe(0);
     });
 
     it('AC-9: a real unlike transition does not call indexPageInSearch', async () => {

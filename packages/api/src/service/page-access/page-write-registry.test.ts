@@ -11,6 +11,7 @@ import {
   listSourceRoots,
   scanCapabilityReferences,
   scanDeadSymbolCallers,
+  scanPageRelationWriteRoutes,
   scanPageWriteSites,
   scanPointerDerivedReadArguments,
   scanRevisionReadSites,
@@ -22,6 +23,7 @@ import { evaluateMutationWriteClosure, evaluateUserPinnedWritersInterlocked } fr
 import {
   markerProducerInterlockSites,
   PAGE_CREATION_PUBLICATION_PROFILE,
+  PAGE_RELATION_WRITE_ROUTES,
   PAGE_WRITE_COMMANDS,
   PAGE_WRITE_DELEGATES,
   deriveLiveCommandStatics,
@@ -89,6 +91,56 @@ describe('Page write and Revision read registry gate', () => {
     program = undefined as unknown as ts.Program;
     pageScan = undefined as unknown as typeof pageScan;
     revisionScan = undefined as unknown as typeof revisionScan;
+  });
+
+  describe('relation write routes', () => {
+    const NL = '\n';
+    const byRoute = (sites: readonly { route: string }[]) => [...sites].sort((a, b) => a.route.localeCompare(b.route));
+    const routeFixture = (body: string) =>
+      scanPageRelationWriteRoutes(
+        fixture({
+          'packages/api/src/hono/handlers/page.ts': `
+            declare const likePageRoute: unknown; declare const unlikePageRoute: unknown; declare const setWatchStatusRoute: unknown;
+            declare const handlePageLike: (...a: any[]) => any; declare const handleWatchStatusWrite: (...a: any[]) => any;
+            declare const Like: { add(...a: any[]): any };
+            export const registerPageRoutes = (app: any, writes: any) => app${body};
+          `,
+        }),
+        { repoRoot: '/virtual-repo' },
+      );
+    const GOOD = `
+      .openapi(likePageRoute, async () => handlePageLike({}, writes.setPageLike))
+      .openapi(unlikePageRoute, async () => handlePageLike({}, writes.setPageLike))
+      .openapi(setWatchStatusRoute, async () => handleWatchStatusWrite({}, writes.setWatchStatus))`;
+
+    it('finds exactly the three routes the registry lists, each reaching its service through its handler', () => {
+      expect(byRoute(scanPageRelationWriteRoutes(program, { repoRoot: REPO_ROOT }))).toEqual(byRoute(PAGE_RELATION_WRITE_ROUTES));
+      expect(byRoute(routeFixture(GOOD))).toEqual(byRoute(PAGE_RELATION_WRITE_ROUTES));
+    });
+
+    it('reports a route that went back to a direct model call as a route without a handler, and an extra handler call as an extra site', () => {
+      const direct = routeFixture(
+        GOOD.replace(
+          'handlePageLike({}, writes.setPageLike))' + NL + '      .openapi(unlikePageRoute',
+          'Like.add({}))' + NL + '      .openapi(unlikePageRoute',
+        ),
+      );
+      expect(direct).not.toEqual(expect.arrayContaining([{ route: 'likePageRoute', handler: 'handlePageLike', service: 'setPageLike' }]));
+      expect(direct).toContainEqual({ route: 'likePageRoute', handler: '', service: '' });
+      const extra = routeFixture(`${GOOD}\n.openapi(otherRoute, async () => handlePageLike({}, writes.setPageLike))`);
+      expect(extra).toContainEqual({ route: 'otherRoute', handler: 'handlePageLike', service: 'setPageLike' });
+      expect(extra).toHaveLength(4);
+      expect(routeFixture(GOOD.replace('writes.setWatchStatus', 'somethingElse'))).toContainEqual({
+        route: 'setWatchStatusRoute',
+        handler: 'handleWatchStatusWrite',
+        service: '',
+      });
+    });
+
+    it('keeps relation writes out of the Page write registry', () => {
+      const text = JSON.stringify([...PAGE_WRITE_SITES, ...PAGE_WRITE_COMMANDS]);
+      for (const name of ['setPageLike', 'setWatchStatus', 'handlePageLike', 'handleWatchStatusWrite']) expect(text).not.toContain(name);
+    });
   });
 
   it('builds Page and Revision programs across api collab plugin api and every plugin source root', () => {

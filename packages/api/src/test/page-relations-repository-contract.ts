@@ -4,7 +4,7 @@
  * project. This file imports no Crowi, Mongo driver or Hono code: every id is a lowercase 24-digit hex string and a
  * harness converts them to its storage representation.
  */
-import type { ActivityRepository, PageLikeActivityRow } from 'src/repository/activity-repository';
+import type { ActivityReference, ActivityRepository, PageLikeActivityRow } from 'src/repository/activity-repository';
 import type { CommentRepository, PageCommentRow } from 'src/repository/comment-repository';
 import type { LikeRepository, LikeRow } from 'src/repository/like-repository';
 import type { SeenRepository } from 'src/repository/seen-repository';
@@ -209,7 +209,7 @@ export function createInMemoryLikeRepository(fixture: PageRelationsFixture): Pic
   };
 }
 
-export function createInMemoryWatcherRepository(fixture: PageRelationsFixture): WatcherRepository {
+export function createInMemoryWatcherRepository(fixture: PageRelationsFixture): Pick<WatcherRepository, 'isWatching'> {
   return {
     isWatching: async ({ pageId, userId }) => fixture.watchers.some((row) => row.target === pageId && row.user === userId && row.status === 'WATCH'),
   };
@@ -235,7 +235,7 @@ export function createInMemoryUserRepository(fixture: PageRelationsFixture): Pic
   };
 }
 
-export function createInMemoryActivityRepository(fixture: PageRelationsFixture): ActivityRepository {
+export function createInMemoryActivityRepository(fixture: PageRelationsFixture): Pick<ActivityRepository, 'listPageLikeTimestamps'> {
   return {
     listPageLikeTimestamps: async (pageId, userIds) =>
       fixture.activities
@@ -337,7 +337,7 @@ export function describeLikeRepositoryContract(name: string, makeHarness: Maker<
   });
 }
 
-export function describeWatcherRepositoryContract(name: string, makeHarness: Maker<WatcherRepository>): void {
+export function describeWatcherRepositoryContract(name: string, makeHarness: Maker<Pick<WatcherRepository, 'isWatching'>>): void {
   withHarness(name, 'watcher', makeHarness, (get) => {
     it('is true only for the own WATCH row of that page', async () => {
       const { fixture, repository } = get();
@@ -389,7 +389,7 @@ export function describeUserRepositoryContract(name: string, makeHarness: Maker<
   });
 }
 
-export function describeActivityRepositoryContract(name: string, makeHarness: Maker<ActivityRepository>): void {
+export function describeActivityRepositoryContract(name: string, makeHarness: Maker<Pick<ActivityRepository, 'listPageLikeTimestamps'>>): void {
   withHarness(name, 'activity', makeHarness, (get) => {
     it('lists only like activities of that page for the given users, with a falsy time as null', async () => {
       const { fixture, repository } = get();
@@ -438,6 +438,162 @@ export function describeCommentRepositoryContract(name: string, makeHarness: Mak
     it('is empty for a page without comments', async () => {
       const { fixture, repository } = get();
       expect(await repository.listByPageId(fixture.pages.emptyComment)).toEqual([]);
+    });
+  });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Relation writes (like, watch, LIKE activity): stateful, so each case works on its own ids
+// ---------------------------------------------------------------------------------------------
+
+export type PageRelationsWriteRepositories = Readonly<{
+  likes: Pick<LikeRepository, 'add' | 'remove' | 'existsByPageAndUser'>;
+  watchers: Pick<WatcherRepository, 'setWatching' | 'isWatching'>;
+  activities: Pick<ActivityRepository, 'savePageLike' | 'findPageLikes' | 'deletePageLikes'>;
+}>;
+
+export type PageRelationsWriteHarness = Readonly<{
+  repositories: PageRelationsWriteRepositories;
+  /** A fresh page id and two fresh actor ids for one case. */
+  freshIds: () => Readonly<{ page: Id; otherPage: Id; actor: Id; otherActor: Id }>;
+  /** How many LIKE activities are stored for the page and actor, read outside the repository. */
+  countLikeActivities: (pageId: Id, actorId: Id) => Promise<number>;
+  cleanup: () => Promise<void>;
+}>;
+
+/** In-memory ports that keep one request's state: what a real adapter does to storage, done to maps. */
+export function createInMemoryPageRelationsWriteHarness(): PageRelationsWriteHarness {
+  let counter = 0;
+  const likes = new Set<string>();
+  const watching = new Map<string, boolean>();
+  const stored = new Map<string, { id: string; page: Id; actor: Id }>();
+  const issued = new WeakMap<ActivityReference, string>();
+  const issue = (row: { id: string }): ActivityReference => {
+    const reference = Object.freeze({ id: row.id });
+    issued.set(reference, row.id);
+    return reference;
+  };
+  const key = (a: Id, b: Id) => `${a}:${b}`;
+  const repositories: PageRelationsWriteRepositories = {
+    likes: {
+      add: async (pageId, actorId) => {
+        const inserted = !likes.has(key(pageId, actorId));
+        likes.add(key(pageId, actorId));
+        return { inserted, rowPresent: true };
+      },
+      remove: async (pageId, actorId) => ({ removed: likes.delete(key(pageId, actorId)) }),
+      existsByPageAndUser: async (pageId, actorId) => likes.has(key(pageId, actorId)),
+    },
+    watchers: {
+      setWatching: async ({ pageId, userId, watching: value }) => void watching.set(key(pageId, userId), value),
+      isWatching: async ({ pageId, userId }) => watching.get(key(pageId, userId)) === true,
+    },
+    activities: {
+      savePageLike: async (pageId, actorId) => {
+        const row = { id: fixtureId('f5', ++counter), page: pageId, actor: actorId };
+        stored.set(row.id, row);
+        return issue(row);
+      },
+      findPageLikes: async (pageId, actorId) => [...stored.values()].filter((row) => row.page === pageId && row.actor === actorId).map(issue),
+      deletePageLikes: async (_pageId, _actorId, activities) => {
+        for (const activity of activities) {
+          const id = issued.get(activity);
+          if (id === undefined) throw new Error('Unknown activity reference');
+          stored.delete(id);
+        }
+      },
+    },
+  };
+  return {
+    repositories,
+    freshIds: () => {
+      counter += 4;
+      return {
+        page: fixtureId('e5', counter),
+        otherPage: fixtureId('e5', counter + 1),
+        actor: fixtureId('e5', counter + 2),
+        otherActor: fixtureId('e5', counter + 3),
+      };
+    },
+    countLikeActivities: async (pageId, actorId) => [...stored.values()].filter((row) => row.page === pageId && row.actor === actorId).length,
+    cleanup: async () => undefined,
+  };
+}
+
+export function describePageRelationsWriteRepositoryContract(
+  name: string,
+  makeHarness: () => Promise<PageRelationsWriteHarness> | PageRelationsWriteHarness,
+): void {
+  describe(`${name} (relation write repository contract)`, () => {
+    let harness: PageRelationsWriteHarness;
+    beforeAll(async () => {
+      harness = await makeHarness();
+    });
+    afterAll(async () => {
+      await harness?.cleanup();
+    });
+
+    it('adds a like once: the first add inserts, a repeat finds the row without inserting', async () => {
+      const { likes } = harness.repositories;
+      const { page, actor } = harness.freshIds();
+      expect(await likes.add(page, actor)).toEqual({ inserted: true, rowPresent: true });
+      expect(await likes.add(page, actor)).toEqual({ inserted: false, rowPresent: true });
+      expect(await likes.existsByPageAndUser(page, actor)).toBe(true);
+    });
+
+    it('removes a like only for that actor and page, and reports whether it removed one', async () => {
+      const { likes } = harness.repositories;
+      const { page, otherPage, actor, otherActor } = harness.freshIds();
+      await likes.add(page, actor);
+      await likes.add(page, otherActor);
+      await likes.add(otherPage, actor);
+      expect(await likes.remove(page, actor)).toEqual({ removed: true });
+      expect(await likes.remove(page, actor)).toEqual({ removed: false });
+      expect(await likes.existsByPageAndUser(page, actor)).toBe(false);
+      expect(await likes.existsByPageAndUser(page, otherActor)).toBe(true);
+      expect(await likes.existsByPageAndUser(otherPage, actor)).toBe(true);
+    });
+
+    it('stores the own watch choice both ways and leaves other actors and pages alone', async () => {
+      const { watchers } = harness.repositories;
+      const { page, otherPage, actor, otherActor } = harness.freshIds();
+      await watchers.setWatching({ pageId: page, userId: actor, watching: true });
+      expect(await watchers.isWatching({ pageId: page, userId: actor })).toBe(true);
+      expect(await watchers.isWatching({ pageId: page, userId: otherActor })).toBe(false);
+      expect(await watchers.isWatching({ pageId: otherPage, userId: actor })).toBe(false);
+      await watchers.setWatching({ pageId: page, userId: actor, watching: false });
+      expect(await watchers.isWatching({ pageId: page, userId: actor })).toBe(false);
+      await watchers.setWatching({ pageId: page, userId: actor, watching: true });
+      expect(await watchers.isWatching({ pageId: page, userId: actor })).toBe(true);
+    });
+
+    it('finds every like activity of the actor for the page, and deletes only the ones it is given', async () => {
+      const { activities } = harness.repositories;
+      const { page, otherPage, actor, otherActor } = harness.freshIds();
+      const first = await activities.savePageLike(page, actor);
+      await activities.savePageLike(page, actor);
+      await activities.savePageLike(page, otherActor);
+      await activities.savePageLike(otherPage, actor);
+      const found = await activities.findPageLikes(page, actor);
+      expect(found).toHaveLength(2);
+      expect(found.map((activity) => activity.id)).toContain(first.id);
+
+      // An activity saved after the find is not among the ones announced, so it is not deleted.
+      await activities.savePageLike(page, actor);
+      await activities.deletePageLikes(page, actor, found);
+      expect(await harness.countLikeActivities(page, actor)).toBe(1);
+      expect(await harness.countLikeActivities(page, otherActor)).toBe(1);
+      expect(await harness.countLikeActivities(otherPage, actor)).toBe(1);
+    });
+
+    it('deletes nothing for an empty list and refuses a reference it never issued', async () => {
+      const { activities } = harness.repositories;
+      const { page, actor } = harness.freshIds();
+      await activities.savePageLike(page, actor);
+      await activities.deletePageLikes(page, actor, []);
+      expect(await harness.countLikeActivities(page, actor)).toBe(1);
+      await expect(activities.deletePageLikes(page, actor, [{ id: 'a'.repeat(24) }])).rejects.toThrow();
+      expect(await harness.countLikeActivities(page, actor)).toBe(1);
     });
   });
 }

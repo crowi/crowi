@@ -4,6 +4,7 @@ import { captureQueries, readPreferenceMode } from 'src/test/authorization-fixtu
 import {
   describeActivityRepositoryContract,
   describeLikeRepositoryContract,
+  describePageRelationsWriteRepositoryContract,
   describeSeenRepositoryContract,
   describeUserRepositoryContract,
   describeWatcherRepositoryContract,
@@ -76,6 +77,39 @@ describeActivityRepositoryContract(
   harness(() => createMongooseActivityRepository(crowi.model('Activity'))),
 );
 
+describePageRelationsWriteRepositoryContract('mongoose', async () => {
+  const Like = crowi.model('Like');
+  const Activity = crowi.model('Activity');
+  await Like.ensureUniqueIndex();
+  const created = { pages: new Set<string>(), actors: new Set<string>() };
+  const fresh = () => new Types.ObjectId().toHexString();
+  const activityRepository = createMongooseActivityRepository(Activity);
+  return {
+    repositories: {
+      likes: createMongooseLikeRepository(Like),
+      watchers: createMongooseWatcherRepository(crowi.model('Watcher')),
+      activities: activityRepository,
+    },
+    freshIds: () => {
+      const ids = { page: fresh(), otherPage: fresh(), actor: fresh(), otherActor: fresh() };
+      for (const page of [ids.page, ids.otherPage]) created.pages.add(page);
+      for (const actor of [ids.actor, ids.otherActor]) created.actors.add(actor);
+      return ids;
+    },
+    countLikeActivities: (pageId, actorId) =>
+      Activity.countDocuments({ target: new Types.ObjectId(pageId), user: new Types.ObjectId(actorId), action: 'LIKE', targetModel: 'Page' }),
+    cleanup: async () => {
+      const pages = ids([...created.pages]);
+      await Promise.all([
+        Like.deleteMany({ page: { $in: pages } }),
+        Activity.deleteMany({ target: { $in: pages } }),
+        crowi.model('Watcher').deleteMany({ target: { $in: pages } }),
+      ]);
+      await crowi.drainSideEffects();
+    },
+  };
+});
+
 describe('mongoose page relation query shapes', () => {
   let data: PageRelationsFixture;
 
@@ -142,5 +176,41 @@ describe('mongoose page relation query shapes', () => {
     const [query, ...rest] = await recorded(() => createMongooseLikeRepository(crowi.model('Like')).listByPageId(data.pages.like), 'Like');
     expect(rest).toEqual([]);
     expect(query.filter).toEqual({ page: new Types.ObjectId(data.pages.like) });
+  });
+  it('finds the like activities of one actor and page without naming a read preference, and deletes by the found ids with the same match', async () => {
+    const Activity = crowi.model('Activity');
+    const repository = createMongooseActivityRepository(Activity);
+    const page = new Types.ObjectId().toHexString();
+    const actor = new Types.ObjectId().toHexString();
+    await repository.savePageLike(page, actor);
+    const stored = await Activity.findOne({ target: new Types.ObjectId(page) }).lean();
+    expect(stored?.target).toBeInstanceOf(Types.ObjectId);
+    expect(stored?.targetModel).toBe('Page');
+    expect(stored?.action).toBe('LIKE');
+    expect(JSON.stringify(stored)).not.toContain('skipServiceLikeFanOut');
+
+    const found = await recorded(() => repository.findPageLikes(page, actor), 'Activity');
+    expect(found).toHaveLength(1);
+    expect(found[0].op).toBe('find');
+    expect(found[0].filter).toEqual({ user: new Types.ObjectId(actor), target: new Types.ObjectId(page), targetModel: 'Page', action: 'LIKE' });
+    expect(readPreferenceMode(found[0])).toBeUndefined();
+
+    const references = await repository.findPageLikes(page, actor);
+    const deleted = await recorded(() => repository.deletePageLikes(page, actor, references), 'Activity');
+    expect(deleted).toHaveLength(1);
+    expect(deleted[0].op).toBe('deleteMany');
+    expect(deleted[0].filter).toMatchObject({
+      user: new Types.ObjectId(actor),
+      target: new Types.ObjectId(page),
+      action: 'LIKE',
+      _id: { $in: expect.any(Array) },
+    });
+    await crowi.drainSideEffects();
+  });
+
+  it('checks that a like still exists on the primary', async () => {
+    const Like = crowi.model('Like');
+    const [query] = await recorded(() => createMongooseLikeRepository(Like).existsByPageAndUser(data.pages.like, data.users.first), 'Like');
+    expect(readPreferenceMode(query)).toBe('primary');
   });
 });
