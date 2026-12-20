@@ -2,7 +2,7 @@ import type { RevisionDetailAuthor, RevisionDetailRow } from 'src/repository/rev
 import type { ListPagesSort } from '@crowi/api-contract';
 
 import type { PageListReadScope } from 'src/service/page-list-read-scope';
-import type { PageViewReadScope } from 'src/service/page-read-authorizer';
+import type { PageMutationReadScope, PageViewReadScope } from 'src/service/page-read-authorizer';
 
 export type PageListRevisionSource = Pick<RevisionDetailRow, 'id' | 'path' | 'format' | 'author' | 'editVia' | 'createdAt' | 'contentType'>;
 
@@ -51,6 +51,21 @@ export type PageViewRow = Readonly<
   }
 >;
 
+/** The scope a like or unlike authorization issued: the Page it allowed. Only the authorizer that issued it can have `readMutationResponse` read it. */
+export type PageMutationReadEvidence = Readonly<{ kind: 'allowed' }> & PageMutationReadScope;
+
+export type PageMutationRevisionRow = Readonly<Omit<PageViewRevisionRow, 'meta' | 'renderedAst' | 'rendererVersion'>>;
+/** The Page a like or unlike answers with, as plain values: the default Page response carries no Revision meta or AST. */
+export type PageMutationRow = Readonly<
+  Omit<PageListRowSource, 'revision' | 'createdAt' | 'updatedAt' | 'creator' | 'lastUpdateUser'> & {
+    revision?: PageMutationRevisionRow;
+    createdAt: Date | null;
+    updatedAt: Date | null;
+    creator: PageViewAuthorRow | null;
+    lastUpdateUser: PageViewAuthorRow | null;
+  }
+>;
+
 /** A list window with the order the listing runs in. */
 export type SortedPageListWindow = PageListWindow & Readonly<{ sort: ListPagesSort; order: 'asc' | 'desc' }>;
 export type PageListOptions = SortedPageListWindow & Readonly<{ excludeIds: readonly string[] }>;
@@ -68,6 +83,10 @@ export type PageRepository = Readonly<{
   listByPath: (path: string, scope: PageListReadScope, options: PageListOptions) => Promise<PageListResult>;
   /** Every readable Page `scope` allows, less `excludeIds`, narrowed to a literal case-sensitive path prefix when one is given. `total` counts the same set. */
   listReadable: (prefix: string | undefined, scope: PageListReadScope, options: PageListOptions) => Promise<PageListResult>;
+  /** True while the Page still exists, read from the primary. */
+  existsForRelationWrite: (pageId: string) => Promise<boolean>;
+  /** The Page `scope` allowed, populated again, as the plain values a like or unlike responds with. */
+  readMutationResponse: (scope: PageMutationReadEvidence) => Promise<PageMutationRow>;
   /** The portal Page at exactly `path` that the any-lifecycle `scope` lists, or null. `revisionId` names an earlier version to show. */
   locatePortal: (path: string, revisionId: string | null, scope: PageListReadScope) => Promise<PortalCandidate | null>;
   /** Completes a candidate whose revision, if historical, was authorized: the Page with the Revision to show, or null when that version is not reachable. */

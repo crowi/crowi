@@ -130,7 +130,9 @@ import {
 } from 'src/service/page-history/operation';
 import { toPageHistoryEventSource } from 'src/service/page-history/page-event-command';
 import { classifyPageReadError } from 'src/service/page-read-authorizer';
+import type { SetPageLike } from 'src/service/page-like';
 import type { GetSeenUsers, GetWatchStatus, ListSeenUsers } from 'src/service/page-relations-read';
+import type { SetWatchStatus } from 'src/service/page-watch-write';
 import { type ListPagesByPath, selectPageListMode } from 'src/service/page-list';
 import type { GetPageView, RecordRecentlyViewedPage } from 'src/service/page-view';
 import { pagerByFullPage } from 'src/util/pagination';
@@ -153,6 +155,7 @@ import { creationCancelledBody, creationConflictBody, creationPendingBody, creat
 import { answerOutcome, answerRefusal, hierarchyConflictBody, sendHierarchyAnswer } from './page-hierarchy-responses';
 import { handlePageList, validateListPagesQuery } from './page-list';
 import { handleSeenUsers, handleWatchStatus, toSeenUsersBody } from './page-relations-read';
+import { handlePageLike, handleWatchStatusWrite } from './page-relations-write';
 import { finishPageViewResponse, handlePageView } from './page-view';
 
 const debug = Debug('crowi:hono:handlers:page');
@@ -460,13 +463,11 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(
     recordRecentlyViewedPage: RecordRecentlyViewedPage;
     listPagesByPath: ListPagesByPath;
   }>,
+  writes: Readonly<{ setPageLike: SetPageLike; setWatchStatus: SetWatchStatus }>,
 ) => {
   const Page = crowi.model('Page');
   const User = crowi.model('User');
-  const Watcher = crowi.model('Watcher');
-  const Like = crowi.model('Like');
   const Seen = crowi.model('Seen');
-  const Activity = crowi.model('Activity');
 
   // D-6/F-1: post-write existence guard shared by like/unlike/seen — a
   // hard delete can race between `loadGrantedPage` and the relation
@@ -1191,40 +1192,10 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(
 
         debug('likePage called with:', { page_id, userId: user._id });
 
-        if (!isValidObjectId(page_id)) {
-          return c.json(INVALID_PAGE_ID_BODY, 400);
-        }
-        const loaded = await loadGrantedPage(Page, page_id, user);
-        if ('error' in loaded) {
-          return c.json(PAGE_NOT_FOUND_BODY, 404);
-        }
-
-        const { document: likeDoc, inserted } = await Like.add(loaded.page._id, user._id);
-
-        // D-6/F-1: delete/insert race guard, unconditional (transition or
-        // not) — every outlet that returns a Page must pass through this.
-        if (!(await pageStillExists(loaded.page._id))) {
-          if (likeDoc != null) await Like.remove(loaded.page._id, user._id);
-          throw new Error('Page not found (deleted during like)');
-        }
-
-        if (inserted) {
-          // D-1: narrow (not close) the like/unlike interleaving window —
-          // re-confirm the row is still there, primary-pinned, immediately
-          // before creating the Activity. If an unlike raced ahead of us,
-          // skip Activity creation (there is nothing to notify about).
-          const stillLiked = await Like.existsByPageAndUser(loaded.page._id, user._id, { readPreference: 'primary' });
-          if (stillLiked) {
-            try {
-              await Activity.createByPageLike(loaded.page, user);
-            } catch (err) {
-              debug('Activity create (like) failed:', (err as Error).message);
-            }
-          }
-        }
-
-        const enriched = await populateAndEnrich(loaded.page, user);
-        return c.json({ page: pageToResponse(enriched) }, 200);
+        const result = await handlePageLike({ pageId: page_id, actorId: user._id.toString(), liked: true }, writes.setPageLike);
+        if (result.status === 400) return c.json(result.body, 400);
+        if (result.status === 404) return c.json(result.body, 404);
+        return c.json(result.body, 200);
       })
       // --------------------------------------------------------------
       // POST /pages/unlike — unlikePage
@@ -1235,32 +1206,10 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(
 
         debug('unlikePage called with:', { page_id, userId: user._id });
 
-        if (!isValidObjectId(page_id)) {
-          return c.json(INVALID_PAGE_ID_BODY, 400);
-        }
-        const loaded = await loadGrantedPage(Page, page_id, user);
-        if ('error' in loaded) {
-          return c.json(PAGE_NOT_FOUND_BODY, 404);
-        }
-
-        const { removed } = await Like.remove(loaded.page._id, user._id);
-
-        // D-6/F-1: unlike deletes a row, so there is nothing of THIS
-        // request's own to compensate — just detect and propagate.
-        if (!(await pageStillExists(loaded.page._id))) {
-          throw new Error('Page not found (deleted during unlike)');
-        }
-
-        if (removed) {
-          try {
-            await Activity.removeByPageUnlike(loaded.page, user);
-          } catch (err) {
-            debug('Activity remove (unlike) failed:', (err as Error).message);
-          }
-        }
-
-        const enriched = await populateAndEnrich(loaded.page, user);
-        return c.json({ page: pageToResponse(enriched) }, 200);
+        const result = await handlePageLike({ pageId: page_id, actorId: user._id.toString(), liked: false }, writes.setPageLike);
+        if (result.status === 400) return c.json(result.body, 400);
+        if (result.status === 404) return c.json(result.body, 404);
+        return c.json(result.body, 200);
       })
       // --------------------------------------------------------------
       // POST /pages/link-access — claimPageLinkAccess (grant-on-first-
@@ -1333,17 +1282,10 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(
 
         debug('setWatchStatus called with:', { page_id, watching, userId: user._id });
 
-        if (!isValidObjectId(page_id)) {
-          return c.json(INVALID_PAGE_ID_BODY, 400);
-        }
-        const loaded = await loadGrantedPage(Page, page_id, user);
-        if ('error' in loaded) {
-          return c.json(PAGE_NOT_FOUND_BODY, 404);
-        }
-
-        const status = watching ? Watcher.STATUS_WATCH : Watcher.STATUS_IGNORE;
-        await Watcher.watchByPageId(user._id, loaded.page._id, status);
-        return c.json({ watching }, 200);
+        const result = await handleWatchStatusWrite({ pageId: page_id, actorId: user._id.toString(), watching }, writes.setWatchStatus);
+        if (result.status === 400) return c.json(result.body, 400);
+        if (result.status === 404) return c.json(result.body, 404);
+        return c.json(result.body, 200);
       })
       // --------------------------------------------------------------
       // DELETE /pages — deletePage (soft / hard with completely=true)

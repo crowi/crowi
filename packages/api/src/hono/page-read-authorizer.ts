@@ -5,16 +5,20 @@ import type { ModelAccessHandle } from 'src/service/page-authorization-evaluator
 import { readCallerAccessForPages } from 'src/service/page-authorization-read';
 import {
   classifyPageReadError,
+  type PageMutationReadScope,
   type PageReadAuthorizer,
+  type PageReadInput,
   type PageViewReadInput,
   type PageViewReadScope,
   type ReadPageViewCallerAccess,
 } from 'src/service/page-read-authorizer';
-import type { MongoosePageViewStorage } from 'src/repository/mongoose/page-repository';
+import type { MongoosePageMutationStorage, MongoosePageViewStorage } from 'src/repository/mongoose/page-repository';
 
 export type PageReadAuthorizers = Readonly<{
   /** The by-id gate every related read (viewers, watch state, likers, comments) goes through. */
   authorizeRelated: PageReadAuthorizer;
+  /** The by-id gate of a like or unlike: on allow, a scope only this factory's mutation storage can read. */
+  authorizeMutation: PageReadAuthorizer<PageMutationReadScope>;
   /** The direct view of one Page by id or path (and version): on allow, a scope only this factory's storage can read. */
   authorizeView: PageReadAuthorizer<PageViewReadScope, PageViewReadInput>;
   /** The caller's access to the Page a view scope allowed, under the snapshot that authorized it. */
@@ -25,13 +29,33 @@ export type PageReadAuthorizers = Readonly<{
  * The decision, populate and error mapping all stay in the Page model's direct reads (`findPageByIdAndGrantedUser` for
  * a related read, `locatePageForRead` / `authorizeLocatedPageRead` for a view); this only classifies what they throw.
  */
-export const createPageReadAuthorizer = (crowi: Crowi, viewStorage: MongoosePageViewStorage): PageReadAuthorizers => {
+export const createPageReadAuthorizer = (
+  crowi: Crowi,
+  viewStorage: MongoosePageViewStorage,
+  mutationStorage: MongoosePageMutationStorage,
+): PageReadAuthorizers => {
   const Page = crowi.model('Page');
 
-  const authorizeRelated: PageReadAuthorizer = async ({ pageId, actorId, deniedRead }) => {
+  const readAuthorizedPageById = ({ pageId, actorId, deniedRead }: PageReadInput) =>
+    Page.findPageByIdAndGrantedUser(pageId, { _id: new Types.ObjectId(actorId) }, deniedRead === undefined ? {} : { deniedRead });
+
+  const authorizeRelated: PageReadAuthorizer = async (input) => {
     try {
-      const page = await Page.findPageByIdAndGrantedUser(pageId, { _id: new Types.ObjectId(actorId) }, deniedRead === undefined ? {} : { deniedRead });
+      const page = await readAuthorizedPageById(input);
       return { kind: 'allowed', pageId: page._id.toHexString() };
+    } catch (err) {
+      const refusal = classifyPageReadError(err);
+      if (refusal === null) throw err;
+      return { kind: refusal };
+    }
+  };
+
+  const authorizeMutation: PageReadAuthorizer<PageMutationReadScope> = async (input) => {
+    try {
+      const page = await readAuthorizedPageById({ pageId: input.pageId, actorId: input.actorId });
+      const scope = Object.freeze({ kind: 'allowed' as const, pageId: page._id.toHexString(), purpose: 'relation-write' as const });
+      mutationStorage.remember(scope, page);
+      return scope;
     } catch (err) {
       const refusal = classifyPageReadError(err);
       if (refusal === null) throw err;
@@ -68,5 +92,5 @@ export const createPageReadAuthorizer = (crowi: Crowi, viewStorage: MongoosePage
     return accessById.get(record.page._id.toHexString()) ?? null;
   };
 
-  return { authorizeRelated, authorizeView, readCallerAccess };
+  return { authorizeRelated, authorizeMutation, authorizeView, readCallerAccess };
 };

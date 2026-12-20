@@ -27,6 +27,10 @@ export interface ActivityModel extends Model<ActivityDocument> {
   removeByPageCommentDelete(comment: any): Promise<{ deletedCount: number }>;
   createByPageLike(page: any, user: any): Promise<ActivityDocument>;
   removeByPageUnlike(page: any, user: any): Promise<{ deletedCount: number }>;
+  /** Saves a LIKE like `createByPageLike`, but leaves starting the watcher fan-out to the caller (`startWatcherFanOut`). */
+  createLikeForService(pageId: Types.ObjectId, actorId: Types.ObjectId): Promise<ActivityDocument>;
+  /** Starts the notification fan-out of a saved Activity; returns at once, the work is tracked as a side effect. */
+  startWatcherFanOut(activity: ActivityDocument): void;
   createByPageUpdate(page: any, user: any): Promise<ActivityDocument>;
   createByPageMention(page: any, mentionedUser: any, author: any): Promise<ActivityDocument>;
   removeByPage(page: any): Promise<{ deletedCount: number }>;
@@ -168,6 +172,25 @@ export default (crowi: Crowi) => {
   };
 
   /**
+   * The service-owned like: the same row `createByPageLike` saves, without the post-save fan-out. The service starts the
+   * fan-out itself once the save has returned. The flag lives only on this Document instance and is never stored.
+   */
+  activitySchema.statics.createLikeForService = async function (pageId, actorId) {
+    const activity = new Activity({
+      user: actorId,
+      targetModel: ActivityDefine.MODEL_PAGE,
+      target: pageId,
+      action: ActivityDefine.ACTION_LIKE,
+    });
+    activity.$locals.skipServiceLikeFanOut = true;
+    try {
+      return await activity.save();
+    } finally {
+      delete activity.$locals.skipServiceLikeFanOut;
+    }
+  };
+
+  /**
    * feature-page-update-notification: record a page body update (a new
    * revision was created). Fanned out to every page watcher by the
    * `Activity.post('save')` hook below — the same path COMMENT / LIKE
@@ -288,11 +311,7 @@ export default (crowi: Crowi) => {
    * user, so we MUST skip the fan-out here — otherwise watchers would
    * receive spurious MENTION notifications they were not the target of.
    */
-  activitySchema.post('save', (savedActivity: ActivityDocument) => {
-    if (savedActivity.action === ActivityDefine.ACTION_MENTION) {
-      return;
-    }
-
+  const startWatcherFanOut = (savedActivity: ActivityDocument): void => {
     const Notification = crowi.model('Notification');
 
     crowi.trackSideEffect(
@@ -310,6 +329,14 @@ export default (crowi: Crowi) => {
           debug(err);
         }),
     );
+  };
+  activitySchema.statics.startWatcherFanOut = startWatcherFanOut;
+
+  activitySchema.post('save', (savedActivity: ActivityDocument) => {
+    if (savedActivity.action === ActivityDefine.ACTION_MENTION || savedActivity.$locals.skipServiceLikeFanOut === true) {
+      return;
+    }
+    startWatcherFanOut(savedActivity);
   });
 
   // because mongoose's 'remove' hook fired only when remove by a method of Document (not by a Model method)

@@ -24,7 +24,7 @@ import { coreLogger } from 'src/renderer';
 import { hasPendingRenderMarker, redispatchPendingCodeBlocks } from 'src/renderer/core';
 import { RENDERER_PIPELINE_VERSION } from 'src/renderer/version';
 import { type RevisionResponseSource, toRevisionBaseResponse, toRevisionBodyResponse } from './revision-response';
-import type { PageListRowSource, PageViewAuthorRow, PageViewRevisionRow, PageViewRow } from 'src/repository/page-repository';
+import type { PageListRowSource, PageMutationRow, PageViewAuthorRow, PageViewRevisionRow, PageViewRow } from 'src/repository/page-repository';
 import { type PageResponseFields, toPageCommonResponseFields, toPageListRowResponse } from './page-list-response';
 import {
   hasProjectedRevision,
@@ -430,6 +430,34 @@ export const toPageViewRowSource = (page: PageDocument): PageViewRow => {
             contentType: storedRevision.contentType,
           }
         : null,
+    createdAt: asDateOrNull(base.createdAt),
+    updatedAt: asDateOrNull(base.updatedAt),
+    creator: base.creator ? toPageViewAuthor(base.creator) : null,
+    lastUpdateUser: base.lastUpdateUser ? toPageViewAuthor(base.lastUpdateUser) : null,
+  };
+};
+
+/**
+ * The Page a like or unlike answers with as plain values: what the default `pageToResponse` reads, with dates as Dates
+ * (or null) and no Revision meta or AST, which that response never carries.
+ */
+export const toPageMutationRowSource = (page: PageDocument): PageMutationRow => {
+  const pageObj = toPlainPageLike(page);
+  const base = toPageBaseSource(pageObj, page as PageLike);
+  const plainRevision = pageObj.revision && isPopulatedRevision(pageObj.revision) ? pageObj.revision : null;
+  const source = plainRevision ? toRevisionResponseSource(plainRevision) : null;
+  return {
+    ...base,
+    ...(plainRevision && source
+      ? {
+          revision: {
+            ...source,
+            author: source.author ? toPageViewAuthor(source.author) : null,
+            createdAt: asDateOrNull(source.createdAt),
+            body: plainRevision.body,
+          },
+        }
+      : {}),
     createdAt: asDateOrNull(base.createdAt),
     updatedAt: asDateOrNull(base.updatedAt),
     creator: base.creator ? toPageViewAuthor(base.creator) : null,
