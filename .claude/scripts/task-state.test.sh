@@ -744,6 +744,65 @@ else
 fi
 
 # ---------------------------------------------------------------------------
+section "slots: implementation worktrees against the limit of 2"
+SLOT_REPO="$WORK/slots/crowi"
+mkdir -p "$SLOT_REPO"
+git -C "$SLOT_REPO" init -q -b main
+git -C "$SLOT_REPO" -c user.email=t@example.invalid -c user.name=t -c commit.gpgsign=false commit -q --allow-empty -m init
+add_wt() { git -C "$SLOT_REPO" worktree add -q -b "$2" "$WORK/slots/$1" main >/dev/null 2>&1; }
+slot_status() { printf '{"status": "%s"}\n' "$2" >"$TASK_STATE_STATE_DIR/tasks/$1.json"; }
+slots() { bash "$SCRIPT" slots -C "$SLOT_REPO"; }
+
+add_wt crowi-dev-2.1 dev-2.1             # a release line's own checkout
+add_wt crowi-held held/impl              # parked with crowiHold
+git -C "$SLOT_REPO" config branch.held/impl.crowiHold true
+slot_status held IN_PROGRESS
+add_wt crowi-ready ready/impl            # waiting for integration
+slot_status ready READY_TO_INTEGRATE
+add_wt scratch scratch/impl              # not a crowi-<id> worktree
+add_wt crowi-busy busy/impl
+slot_status busy IN_PROGRESS
+out="$(slots)"; rc=$?
+[ "$rc" -eq 0 ] && [ "$(printf '%s\n' "$out" | head -1)" = "FREE 1/2" ] && [ "$(printf '%s\n' "$out" | sed -n 2p)" = "busy" ] &&
+  ok "only the active worktree counts: line checkout, held, READY_TO_INTEGRATE and non-crowi worktrees excluded" ||
+  fail "expected FREE 1/2 with busy only, got rc=$rc: $out"
+
+add_wt crowi-fresh fresh/impl            # just kicked off: no task file yet
+out="$(slots)"; rc=$?
+[ "$rc" -eq 3 ] && [ "$(printf '%s\n' "$out" | head -1)" = "FULL 2/2" ] && printf '%s\n' "$out" | grep -qx fresh &&
+  ok "a worktree with no task file takes a slot, and a full count exits 3" ||
+  fail "expected FULL 2/2 including fresh with exit 3, got rc=$rc: $out"
+
+slot_status busy COMMITTED
+printf '{not json' >"$TASK_STATE_STATE_DIR/tasks/fresh.json"
+out="$(slots)"; rc=$?
+[ "$rc" -eq 3 ] && printf '%s\n' "$out" | grep -qx fresh && printf '%s\n' "$out" | grep -qx busy &&
+  ok "an unreadable task file and a COMMITTED task both take a slot" ||
+  fail "expected busy (COMMITTED) and fresh (unreadable) to count, got rc=$rc: $out"
+
+slot_status busy READY_TO_INTEGRATE
+slot_status fresh INTEGRATED
+out="$(slots)"; rc=$?
+[ "$rc" -eq 0 ] && [ "$out" = "FREE 0/2" ] &&
+  ok "READY_TO_INTEGRATE and INTEGRATED free their slots" ||
+  fail "expected FREE 0/2, got rc=$rc: $out"
+
+git -C "$SLOT_REPO" config --unset branch.held/impl.crowiHold
+out="$(slots)"; rc=$?
+printf '%s\n' "$out" | grep -qx held && ok "a worktree whose hold is lifted counts again" || fail "held should count once unheld: $out"
+
+add_wt crowi-gone gone/impl              # its directory was removed by hand
+mv "$WORK/slots/crowi-gone" "$WORK/slots/gone-elsewhere"
+printf '{"status": "READY_TO_INTEGRATE"} trailing' >"$TASK_STATE_STATE_DIR/tasks/busy.json"
+out="$(slots)"
+printf '%s\n' "$out" | grep -qx gone && fail "a worktree whose directory is gone must not count: $out" || ok "a prunable worktree does not count"
+printf '%s\n' "$out" | grep -qx busy && ok "a task file that fails to parse after a status still counts" || fail "busy with a half-valid task file should count: $out"
+
+bash "$SCRIPT" slots extra >/dev/null 2>&1; rc=$?
+[ "$rc" -eq 2 ] && ok "slots rejects stray arguments as a usage error" || fail "slots extra should exit 2, got $rc"
+rm -f "$TASK_STATE_STATE_DIR"/tasks/{held,ready,busy,fresh}.json
+
+# ---------------------------------------------------------------------------
 echo
 echo "== summary: $PASS passed, $FAIL failed =="
 [ "$FAIL" -eq 0 ]

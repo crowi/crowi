@@ -349,7 +349,7 @@ team wiki の `/crowi/backlog/YYYY/MM/DD/<name>` に溜まったアイデアは�
 watch の `BACKLOG_REVIEW_DUE` が合図になる。
 
 - `daily <date>`: 1 日 1 回。
-- `slot-free (<n>/2 active)`: 実装の worktree が 2 本を下回り (数え方は crowi-kickoff の Step 3 と同じ task の status)、`kickoff-chain.json` も無くなったとき。同じ空き方では 1 回だけ出る。
+- `slot-free (<n>/2 active)`: 実装の worktree が 2 本を下回り (数えるのは crowi-kickoff の Step 3 と同じ `task-state.sh slots`)、`kickoff-chain.json` も無くなったとき。同じ空き方では 1 回だけ出る。
 
 ### 何を見るか
 

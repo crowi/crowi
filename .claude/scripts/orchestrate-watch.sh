@@ -50,6 +50,7 @@ set -u
 # ORCH_ROOT overrides it — see the "Env:" block above for what sets it.
 ROOT="${ORCH_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)}"
 LINE_HELPER=(bash "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/release-line.sh" -C "$ROOT")
+TASK_STATE=(bash "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/task-state.sh")
 TASKS="$ROOT/.feature-state/tasks"
 STATE="$ROOT/.feature-state/orchestrate-state.json"
 INTERVAL="${ORCH_WATCH_INTERVAL:-60}"
@@ -295,23 +296,19 @@ COMMITS
   key="daily:$today"
   has "$key" "$seen_backlog" || { emit "BACKLOG_REVIEW_DUE: daily $today"; seen_backlog="$seen_backlog $key"; remember backlog "$key"; }
   if [ ! -f "$ROOT/.feature-state/kickoff-chain.json" ]; then
-    # Only worktrees that exist count: a task file outlives its worktree once
-    # it is integrated, and a held worktree (crowiHold) is parked, not active.
-    active=""
-    while read -r wt; do
-      [ -n "$wt" ] && [ "$wt" != "$ROOT" ] || continue
-      id="$(basename "$wt")"; id="${id#crowi-}"
-      [ -f "$TASKS/$id.json" ] || continue
-      branch="$(git -C "$wt" symbolic-ref --quiet --short HEAD 2>/dev/null || true)"
-      [ -n "$branch" ] && "${LINE_HELPER[@]}" held "$branch" && continue
-      case "$(jq -r '.status // empty' "$TASKS/$id.json" 2>/dev/null)" in
-        PLANNED | IN_PROGRESS | REVIEW | NEEDS_WORK | APPROVED | COMMITTED) active="$active $id" ;;
-      esac
-    done <<WORKTREES
-$(git -C "$ROOT" worktree list --porcelain 2>/dev/null | sed -n 's/^worktree //p')
-WORKTREES
-    n=0; for _ in $active; do n=$((n + 1)); done
-    if [ "$n" -lt 2 ]; then
+    # task-state.sh slots is the one count of running implementation
+    # worktrees (the same one crowi-kickoff checks before starting another).
+    # Its first line is "FREE <n>/2" or "FULL <n>/2", then the active ids.
+    # Any other exit is a failure to count, and says nothing about slots.
+    slots_out="$("${TASK_STATE[@]}" slots -C "$ROOT" 2>/dev/null)"
+    case "$?" in
+      0 | 3)
+        n="$(printf '%s\n' "$slots_out" | sed -n '1s#^[A-Z]* \([0-9]*\)/.*#\1#p')"
+        active="$(printf '%s\n' "$slots_out" | sed 1d | tr '\n' ' ')"
+        ;;
+      *) n="" ;;
+    esac
+    if [ -n "$n" ] && [ "$n" -lt 2 ]; then
       key="slot:$(echo $active | tr ' ' '\n' | sort | paste -sd, -)"
       has "$key" "$seen_backlog" || { emit "BACKLOG_REVIEW_DUE: slot-free ($n/2 active)"; seen_backlog="$seen_backlog $key"; remember backlog "$key"; }
     fi
