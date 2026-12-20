@@ -10,6 +10,7 @@ import * as cutover from 'src/test/cutover-fixtures';
 import * as hierarchy from 'src/test/hierarchy-fixtures';
 import * as helpers from 'src/test/page-write-helpers';
 import { crowi } from 'src/test/setup';
+import * as loggerModule from 'src/util/logger';
 import { createTestUser } from 'src/test/test-helpers';
 
 import { createPageListAccessAuthorizer, createPageListReadAuthorizer } from './page-list-read-authorizer';
@@ -156,6 +157,31 @@ describe('page list read and access authorizers', () => {
       );
       expect(none.size).toBe(0);
       expect(again.get(readPageId)).not.toBeNull();
+    });
+  });
+
+  it("projects access for the rows of a creator listing, and nulls a copy of a row, a copy of the scope and another request's scope", async () => {
+    await asModel(async () => {
+      const { repository, authorize, access } = build();
+      const warn = jest.fn();
+      jest.spyOn(loggerModule, 'createLogger').mockImplementation(() => ({ warn, info: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+      const scope = await authorize({ actorId: actorOf(reader), lifecycle: 'live' });
+      const listed = await repository.listByCreator(actorOf(creator), scope, { limit: 50, offset: 0 });
+      expect(listed.rows.map((row) => row.id)).toContain(readPageId);
+
+      const [own] = await access.projectCallerAccess([{ scope, rows: listed.rows }], web);
+      for (const row of listed.rows) expect(own.get(row.id)).not.toBeNull();
+      expect(warn).not.toHaveBeenCalled();
+
+      const readRow = listed.rows.find((row) => row.id === readPageId);
+      if (!readRow) throw new Error('the readable page was not listed');
+      const [copy] = await access.projectCallerAccess([{ scope, rows: [{ ...readRow }] }], web);
+      expect(copy.get(readPageId)).toBeNull();
+      const [copiedScope] = await access.projectCallerAccess([{ scope: { ...scope } as PageListReadScope, rows: listed.rows }], web);
+      expect(copiedScope.get(readPageId)).toBeNull();
+      const other = await authorize({ actorId: actorOf(reader), lifecycle: 'live' });
+      const [elsewhere] = await access.projectCallerAccess([{ scope: other, rows: listed.rows }], web);
+      expect(elsewhere.get(readPageId)).toBeNull();
     });
   });
 

@@ -7449,8 +7449,66 @@ describe('Routes /api/pages/list — read surfaces (RFC-0026)', () => {
         await portalShown({ path: '/' });
         expect(await callsFor({ path: `/trash${PATH_PREFIX}` })).toEqual({ scopes: ['any'], viewers: [] });
         expect(await callsFor({ include_deleted: true })).toEqual({ scopes: ['any'], viewers: [] });
-        // The creator listing keeps its own viewer resolution.
-        expect(await callsFor({ user: String(userId) })).toEqual({ scopes: [], viewers: [{ lifecycle: 'live' }] });
+        // The creator listing issues one scope of its own, with no earlier scope to derive from.
+        expect(await callsFor({ user: String(userId) })).toEqual({ scopes: ['live'], viewers: [] });
+        expect(scopes.mock.calls[0][3]).toBeUndefined();
+        expect(await callsFor({ user: String(userId), include_deleted: true })).toEqual({ scopes: ['any'], viewers: [] });
+        expect(scopes.mock.calls[0][3]).toBeUndefined();
+      });
+    });
+
+    describe('a listing by creator answers an unknown user, an empty set, a failed lookup and the Vary header apart', () => {
+      it('D-5 creator: a valid unknown id gets the fixed page whatever the limit, a user with nothing gets the ordinary empty page, a failed read is a 500', async () => {
+        const readAdapter = await import('src/service/page-authorization-read');
+        for (const limit of [10, 0, -1]) {
+          const res = await list({ user: String(new Types.ObjectId()), limit, offset: 7 });
+          expect({ limit, status: res.status }).toEqual({ limit, status: 200 });
+          expect(res.body).toEqual({ pages: [], pager: { prev: null, next: null, offset: 0 }, portalPage: null, total: 0, portalPathOccupied: false });
+          expect(Object.hasOwn(res.body, 'contentPage')).toBe(false);
+          // Only a user that exists and has been found makes the answer depend on the AST version.
+          expect(res.headers.vary ?? '').not.toMatch(/ast/i);
+        }
+
+        const other = await createTestUser({
+          name: 'Creator Empty',
+          username: `creator-empty-${Date.now()}`,
+          email: `creator-empty-${Date.now()}@example.test`,
+        });
+        const empty = await list({ user: String(other.user._id) });
+        expect(empty.status).toBe(200);
+        expect(empty.body).toMatchObject({
+          pages: [],
+          total: 0,
+          contentPage: null,
+          portalPage: null,
+          portalPathOccupied: false,
+          pager: { prev: null, next: null, offset: 0 },
+        });
+        expect(empty.headers.vary ?? '').toMatch(/ast/i);
+
+        // An id that is not an ObjectId, a failed scope and a failed lookup are all internal errors, with a fixed body.
+        const malformed = await list({ user: 'not-an-object-id' });
+        expect(malformed.status).toBe(500);
+        expect(malformed.body).toEqual({ error: { code: 'INTERNAL_ERROR', message: expect.any(String) } });
+        jest.spyOn(readAdapter, 'readPageListScope').mockRejectedValueOnce(new Error('authorization down'));
+        const denied = await list({ user: String(userId) });
+        expect(denied.status).toBe(500);
+        expect(JSON.stringify(denied.body)).not.toContain('authorization down');
+      });
+
+      it('D-5 creator: a single-row window, an offset past the end and a full last page keep the pager arithmetic', async () => {
+        await raw(`${PATH_PREFIX}creator-pager-a`);
+        await raw(`${PATH_PREFIX}creator-pager-b`);
+        const mine = await list({ user: String(userId), limit: 50 });
+        const total = mine.body.total as number;
+        expect(total).toBeGreaterThanOrEqual(2);
+        const one = await list({ user: String(userId), limit: 1 });
+        expect(one.body.pager).toEqual({ prev: null, next: 1, offset: 0 });
+        const past = await list({ user: String(userId), limit: 5, offset: total + 100 });
+        expect(past.body.pages).toEqual([]);
+        expect(past.body.pager).toEqual({ prev: total + 95, next: null, offset: total + 100 });
+        const last = await list({ user: String(userId), limit: total, offset: 0 });
+        expect(last.body.pager.next).toBe(total);
       });
     });
 

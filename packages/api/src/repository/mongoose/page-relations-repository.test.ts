@@ -3,6 +3,7 @@ import { Types } from 'mongoose';
 import { captureQueries, readPreferenceMode } from 'src/test/authorization-fixtures';
 import {
   describeActivityRepositoryContract,
+  describeBookmarkRepositoryContract,
   describeLikeRepositoryContract,
   describeSeenRepositoryContract,
   describeUserRepositoryContract,
@@ -14,6 +15,7 @@ import {
 import { crowi } from 'src/test/setup';
 
 import { createMongooseActivityRepository } from './activity-repository';
+import { createMongooseBookmarkRepository } from './bookmark-repository';
 import { createMongooseLikeRepository } from './like-repository';
 import { createMongooseSeenRepository } from './seen-repository';
 import { createMongooseUserRepository } from './user-repository';
@@ -36,6 +38,13 @@ const seed = async (fixture: PageRelationsFixture): Promise<void> => {
   await crowi.model('Like').collection.insertMany(fixture.likes.map(nativeRow) as never);
   await crowi.model('Watcher').collection.insertMany(fixture.watchers.map(nativeRow) as never);
   await crowi.model('Activity').collection.insertMany(fixture.activities.map(nativeRow) as never);
+  await crowi.model('Bookmark').collection.insertMany(fixture.bookmarks.map(nativeRow) as never);
+  // The pages a like or bookmark names that still exist; `deleted` has no row. Each has a path of its own.
+  await crowi
+    .model('Page')
+    .collection.insertMany(
+      fixture.storedPages.map((id) => ({ _id: new Types.ObjectId(id), path: `/relations-contract-${id}`, status: 'published', grant: 1 })) as never,
+    );
 };
 
 const cleanup = async (fixture: PageRelationsFixture): Promise<void> => {
@@ -45,6 +54,8 @@ const cleanup = async (fixture: PageRelationsFixture): Promise<void> => {
     crowi.model('Like').collection.deleteMany({ _id: { $in: ids(fixture.ids.likes) } } as never),
     crowi.model('Watcher').collection.deleteMany({ _id: { $in: ids(fixture.ids.watchers) } } as never),
     crowi.model('Activity').collection.deleteMany({ _id: { $in: ids(fixture.ids.activities) } } as never),
+    crowi.model('Bookmark').collection.deleteMany({ _id: { $in: ids(fixture.ids.bookmarks) } } as never),
+    crowi.model('Page').collection.deleteMany({ _id: { $in: ids(fixture.storedPages) } } as never),
   ]);
 };
 
@@ -70,6 +81,10 @@ describeWatcherRepositoryContract(
 describeUserRepositoryContract(
   'mongoose',
   harness(() => createMongooseUserRepository(crowi.model('User'))),
+);
+describeBookmarkRepositoryContract(
+  'mongoose',
+  harness(() => createMongooseBookmarkRepository(crowi.model('Bookmark'))),
 );
 describeActivityRepositoryContract(
   'mongoose',
@@ -136,6 +151,19 @@ describe('mongoose page relation query shapes', () => {
     });
     expect(query.fields).toEqual({ user: 1, createdAt: 1 });
     expect(readPreferenceMode(query)).toBeUndefined();
+  });
+
+  it('rejects an id that is not an ObjectId before reading', async () => {
+    await expect(createMongooseUserRepository(crowi.model('User')).findById('not-an-object-id')).rejects.toThrow();
+    await expect(createMongooseLikeRepository(crowi.model('Like')).countByUserId('not-an-object-id')).rejects.toThrow();
+    await expect(createMongooseBookmarkRepository(crowi.model('Bookmark')).countByUserId('not-an-object-id')).rejects.toThrow();
+  });
+
+  it("counts a user's bookmark rows and likes in one read of their own", async () => {
+    const bookmarks = await recorded(() => createMongooseBookmarkRepository(crowi.model('Bookmark')).countByUserId(data.users.first), 'Bookmark');
+    expect(bookmarks).toHaveLength(1);
+    expect(bookmarks[0].op).toBe('countDocuments');
+    expect(bookmarks[0].filter).toEqual({ user: new Types.ObjectId(data.users.first) });
   });
 
   it('reads the likes of one page once', async () => {

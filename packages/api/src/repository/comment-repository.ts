@@ -26,4 +26,6 @@ export type PageCommentRow = Readonly<{
 export type CommentRepository = Readonly<{
   /** Every comment of the page, newest `createdAt` first (the order of equal times is undefined). */
   listByPageId: (pageId: string) => Promise<readonly PageCommentRow[]>;
+  /** How many comments `creatorId` wrote, on any Page. */
+  countByCreatorId: (creatorId: string) => Promise<number>;
 }>;

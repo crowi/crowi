@@ -1,11 +1,10 @@
-import { UserPublicStatus } from '@crowi/api-contract';
-import type { PageListResult, PageRepository } from 'src/repository/page-repository';
+import type { PageListResult, PageListWindow, PageRepository } from 'src/repository/page-repository';
 import type { UserRepository } from 'src/repository/user-repository';
-import type { PageListReadAuthorizer } from 'src/service/page-list-read-authorizer';
+import { issuePageListScope, type PageListReadAuthorizer } from 'src/service/page-list-read-authorizer';
+import type { PageListReadScope } from 'src/service/page-list-read-scope';
 import { type EnrichedPageListRow, enrichPageListRows, type PageListRelationDependencies } from 'src/service/page-list-relations';
-import { pagerByTotal } from 'src/util/pagination';
-
-type PageListScope = Parameters<PageRepository['listByCreator']>[1];
+import { isViewableUserStatus } from 'src/service/user-profile-status';
+import { type Pagination, pagerByTotal } from 'src/util/pagination';
 
 export type UserPageListInput = Readonly<{ actorId: string; username: string; limit: number; offset: number }>;
 
@@ -15,7 +14,7 @@ export type UserPageListResult =
       kind: 'ok';
       rows: readonly EnrichedPageListRow[];
       total: number;
-      pager: Readonly<{ prev: number | null; next: number | null; offset: number }>;
+      pager: Pagination;
     }>;
 
 export type ListUserPages = (input: UserPageListInput) => Promise<UserPageListResult>;
@@ -28,26 +27,15 @@ export type UserPageListDependencies = PageListRelationDependencies &
     pages: Pick<PageRepository, 'listByCreator' | 'listSubpagesByUserNamespace'>;
   }>;
 
-// A suspended user is gone but the pages they wrote stay browseable, so only the other statuses (registered,
-// invited, deleted) have no profile to list pages under.
-const isListableStatus = (status: number | undefined): boolean => status === UserPublicStatus.ACTIVE || status === UserPublicStatus.SUSPENDED;
-
 export const createUserPageListServices = (deps: UserPageListDependencies): UserPageListServices => {
   const listFor =
-    (
-      fetch: (
-        target: Readonly<{ id: string; username: string }>,
-        scope: PageListScope,
-        window: Readonly<{ limit: number; offset: number }>,
-      ) => Promise<PageListResult>,
-    ): ListUserPages =>
+    (fetch: (target: Readonly<{ id: string; username: string }>, scope: PageListReadScope, window: PageListWindow) => Promise<PageListResult>): ListUserPages =>
     async ({ actorId, username, limit, offset }) => {
       const target = await deps.users.findByUsername(username);
-      if (!target || !isListableStatus(target.status)) return { kind: 'user-not-found' };
+      if (!target || !isViewableUserStatus(target.status)) return { kind: 'user-not-found' };
       if (typeof target.username !== 'string' || target.username === '') throw new Error('a resolved user has no username');
 
-      const scope = await deps.authorizer({ actorId, lifecycle: 'live' });
-      if (scope.actorId !== actorId || scope.lifecycle !== 'live') throw new Error('the list scope was issued for another actor or lifecycle');
+      const scope = await issuePageListScope(deps.authorizer, { actorId, lifecycle: 'live' });
 
       const { rows, total } = await fetch({ id: target.id, username: target.username }, scope, { limit, offset });
       const enriched = await enrichPageListRows(deps, rows, actorId);

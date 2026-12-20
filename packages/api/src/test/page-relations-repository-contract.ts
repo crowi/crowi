@@ -5,6 +5,7 @@
  * harness converts them to its storage representation.
  */
 import type { ActivityRepository, PageLikeActivityRow } from 'src/repository/activity-repository';
+import type { BookmarkRepository } from 'src/repository/bookmark-repository';
 import type { CommentRepository, PageCommentRow } from 'src/repository/comment-repository';
 import type { LikeRepository, LikeRow } from 'src/repository/like-repository';
 import type { SeenRepository } from 'src/repository/seen-repository';
@@ -27,6 +28,7 @@ export type RawUser = Readonly<{
   status: number;
   createdAt: Date;
 }>;
+export type RawBookmark = Readonly<{ _id: Id; page: Id; user: Id }>;
 export type RawSeen = Readonly<{ _id: Id; page: Id; user: Id }>;
 /** A `createdAt` that is absent from the object is stored absent. */
 export type RawLike = Readonly<{ _id: Id; page: Id; user: Id; createdAt?: Date | null }>;
@@ -43,7 +45,10 @@ export type RawComment = Readonly<{
 }>;
 
 export type PageRelationsFixture = Readonly<{
-  pages: Readonly<{ seen: Id; emptySeen: Id; like: Id; emptyLike: Id; watch: Id; other: Id; comment: Id; emptyComment: Id }>;
+  pages: Readonly<{ seen: Id; emptySeen: Id; like: Id; emptyLike: Id; watch: Id; other: Id; comment: Id; emptyComment: Id; deleted: Id }>;
+  /** The pages that exist as stored rows: `like` and `other`. `deleted` is named by likes and bookmarks but has no row. */
+  storedPages: readonly Id[];
+  bookmarks: readonly RawBookmark[];
   users: Readonly<{ first: Id; second: Id; third: Id; suspended: Id; deleted: Id; invited: Id; missing: Id; stranger: Id }>;
   userRows: readonly RawUser[];
   seen: readonly RawSeen[];
@@ -59,6 +64,7 @@ export type PageRelationsFixture = Readonly<{
     watchers: readonly Id[];
     activities: readonly Id[];
     comments: readonly Id[];
+    bookmarks: readonly Id[];
   }>;
 }>;
 
@@ -77,6 +83,7 @@ export function pageRelationsFixture(): PageRelationsFixture {
     other: pageId(6),
     comment: pageId(7),
     emptyComment: pageId(8),
+    deleted: pageId(9),
   } as const;
   const users = {
     first: userId(1),
@@ -124,6 +131,14 @@ export function pageRelationsFixture(): PageRelationsFixture {
     { _id: rowId(13), page: pages.like, user: users.third },
     { _id: rowId(14), page: pages.like, user: users.suspended, createdAt: at(50) },
     { _id: rowId(15), page: pages.other, user: users.first, createdAt: at(1) },
+    { _id: rowId(16), page: pages.deleted, user: users.first, createdAt: at(2) },
+  ];
+
+  const bookmarks: RawBookmark[] = [
+    { _id: rowId(51), page: pages.like, user: users.first },
+    { _id: rowId(52), page: pages.other, user: users.first },
+    { _id: rowId(53), page: pages.deleted, user: users.first },
+    { _id: rowId(54), page: pages.like, user: users.second },
   ];
 
   const watchers: RawWatcher[] = [
@@ -174,6 +189,8 @@ export function pageRelationsFixture(): PageRelationsFixture {
   return {
     pages,
     users,
+    storedPages: [pages.like, pages.other],
+    bookmarks,
     userRows,
     seen,
     likes,
@@ -187,6 +204,7 @@ export function pageRelationsFixture(): PageRelationsFixture {
       watchers: watchers.map((row) => row._id),
       activities: activities.map((row) => row._id),
       comments: comments.map((row) => row._id),
+      bookmarks: bookmarks.map((row) => row._id),
     },
   };
 }
@@ -203,8 +221,9 @@ export function createInMemorySeenRepository(fixture: PageRelationsFixture): Pic
   };
 }
 
-export function createInMemoryLikeRepository(fixture: PageRelationsFixture): Pick<LikeRepository, 'listByPageId'> {
+export function createInMemoryLikeRepository(fixture: PageRelationsFixture): Pick<LikeRepository, 'listByPageId' | 'countByUserId'> {
   return {
+    countByUserId: async (userId) => fixture.likes.filter((row) => row.user === userId && fixture.storedPages.includes(row.page)).length,
     listByPageId: async (pageId) => fixture.likes.filter((row) => row.page === pageId).map((row) => ({ userId: row.user, createdAt: row.createdAt ?? null })),
   };
 }
@@ -215,24 +234,34 @@ export function createInMemoryWatcherRepository(fixture: PageRelationsFixture): 
   };
 }
 
-export function createInMemoryUserRepository(fixture: PageRelationsFixture): Pick<UserRepository, 'findActiveByIds'> {
+const toProfileRow = (row: RawUser) => ({
+  id: row._id,
+  username: row.username,
+  name: row.name,
+  email: row.email,
+  image: row.image,
+  introduction: row.introduction,
+  createdAt: row.createdAt,
+  admin: row.admin,
+  status: row.status,
+});
+
+export function createInMemoryUserRepository(fixture: PageRelationsFixture): Pick<UserRepository, 'findActiveByIds' | 'findById'> {
   return {
+    findById: async (id) => {
+      const row = fixture.userRows.find((candidate) => candidate._id === id);
+      return row ? toProfileRow(row) : null;
+    },
     findActiveByIds: async (ids) =>
       fixture.userRows
         .filter((row) => ids.includes(row._id) && row.status === USER_STATUS.active)
         .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
-        .map((row) => ({
-          id: row._id,
-          username: row.username,
-          name: row.name,
-          email: row.email,
-          image: row.image,
-          introduction: row.introduction,
-          createdAt: row.createdAt,
-          admin: row.admin,
-          status: row.status,
-        })),
+        .map(toProfileRow),
   };
+}
+
+export function createInMemoryBookmarkRepository(fixture: PageRelationsFixture): BookmarkRepository {
+  return { countByUserId: async (userId) => fixture.bookmarks.filter((row) => row.user === userId).length };
 }
 
 export function createInMemoryActivityRepository(fixture: PageRelationsFixture): ActivityRepository {
@@ -246,6 +275,7 @@ export function createInMemoryActivityRepository(fixture: PageRelationsFixture):
 
 export function createInMemoryCommentRepository(fixture: PageRelationsFixture): CommentRepository {
   return {
+    countByCreatorId: async (creatorId) => fixture.comments.filter((row) => row.creator === creatorId).length,
     listByPageId: async (pageId) =>
       fixture.comments
         .filter((row) => row.page === pageId)
@@ -316,7 +346,7 @@ export function describeSeenRepositoryContract(name: string, makeHarness: Maker<
 const byUser = (rows: readonly (LikeRow | PageLikeActivityRow)[]) =>
   sortBy(rows, (row) => `${row.userId}-${row.createdAt === null ? '' : row.createdAt.toISOString()}`);
 
-export function describeLikeRepositoryContract(name: string, makeHarness: Maker<Pick<LikeRepository, 'listByPageId'>>): void {
+export function describeLikeRepositoryContract(name: string, makeHarness: Maker<Pick<LikeRepository, 'listByPageId' | 'countByUserId'>>): void {
   withHarness(name, 'like', makeHarness, (get) => {
     it('lists every like of the page with its own time, or null when it has none', async () => {
       const { fixture, repository } = get();
@@ -333,6 +363,13 @@ export function describeLikeRepositoryContract(name: string, makeHarness: Maker<
     it('is empty for a page nobody has liked', async () => {
       const { fixture, repository } = get();
       expect(await repository.listByPageId(fixture.pages.emptyLike)).toEqual([]);
+    });
+    it('counts the likes a user gave to Pages that still exist, leaving out a like of a Page with no row', async () => {
+      const { fixture, repository } = get();
+      const { users } = fixture;
+      expect(await repository.countByUserId(users.first)).toBe(2);
+      expect(await repository.countByUserId(users.second)).toBe(1);
+      expect(await repository.countByUserId(users.stranger)).toBe(0);
     });
   });
 }
@@ -358,7 +395,7 @@ export function describeWatcherRepositoryContract(name: string, makeHarness: Mak
   });
 }
 
-export function describeUserRepositoryContract(name: string, makeHarness: Maker<Pick<UserRepository, 'findActiveByIds'>>): void {
+export function describeUserRepositoryContract(name: string, makeHarness: Maker<Pick<UserRepository, 'findActiveByIds' | 'findById'>>): void {
   withHarness(name, 'user', makeHarness, (get) => {
     it('returns only active users, newest first, and ignores ids with no row', async () => {
       const { fixture, repository } = get();
@@ -370,6 +407,19 @@ export function describeUserRepositoryContract(name: string, makeHarness: Maker<
         users.first,
       ]);
       expect(await repository.findActiveByIds([])).toEqual([]);
+    });
+    it('finds a user by id in any status, and null for an id with no row', async () => {
+      const { fixture, repository } = get();
+      const { users } = fixture;
+      for (const [id, status] of [
+        [users.first, USER_STATUS.active],
+        [users.suspended, USER_STATUS.suspended],
+        [users.deleted, USER_STATUS.deleted],
+        [users.invited, USER_STATUS.invited],
+      ] as const) {
+        expect(await repository.findById(id)).toMatchObject({ id, status });
+      }
+      expect(await repository.findById(users.missing)).toBeNull();
     });
     it('projects the profile fields as plain values', async () => {
       const { fixture, repository } = get();
@@ -435,9 +485,28 @@ export function describeCommentRepositoryContract(name: string, makeHarness: Mak
       const suspended = rows[4].creator;
       expect(suspended.kind === 'user' && suspended.user.status).toBe(USER_STATUS.suspended);
     });
+    it('counts the comments a user wrote on any Page', async () => {
+      const { fixture, repository } = get();
+      const { users } = fixture;
+      expect(await repository.countByCreatorId(users.first)).toBe(2);
+      expect(await repository.countByCreatorId(users.second)).toBe(1);
+      expect(await repository.countByCreatorId(users.stranger)).toBe(0);
+    });
     it('is empty for a page without comments', async () => {
       const { fixture, repository } = get();
       expect(await repository.listByPageId(fixture.pages.emptyComment)).toEqual([]);
+    });
+  });
+}
+
+export function describeBookmarkRepositoryContract(name: string, makeHarness: Maker<BookmarkRepository>): void {
+  withHarness(name, 'bookmark', makeHarness, (get) => {
+    it('counts every stored bookmark row of the user, whether or not its Page still exists', async () => {
+      const { fixture, repository } = get();
+      const { users } = fixture;
+      expect(await repository.countByUserId(users.first)).toBe(3);
+      expect(await repository.countByUserId(users.second)).toBe(1);
+      expect(await repository.countByUserId(users.stranger)).toBe(0);
     });
   });
 }
