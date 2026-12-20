@@ -472,6 +472,90 @@ describe('Routes /api/user (Hono)', () => {
     });
   });
 
+  describe('GET /user/:username/pages and /subpages — shared failure, status and scope behavior', () => {
+    const routes = ['pages', 'subpages'] as const;
+    const get = (route: (typeof routes)[number], username: string, token = viewerToken, query: Record<string, unknown> = {}) =>
+      request(app).get(`/api/user/${username}/${route}`).query(query).set('Authorization', `Bearer ${token}`);
+
+    it.each(routes)('answers 404 USER_NOT_FOUND on %s for an unknown, a registered and an invited user, and lists a suspended one', async (route) => {
+      expect((await get(route, 'no-such-user')).body.error).toEqual({ code: 'USER_NOT_FOUND', message: 'User not found' });
+      const original = targetUser.status;
+      try {
+        targetUser.status = User().STATUS_REGISTERED;
+        await targetUser.save();
+        expect((await get(route, TARGET_USERNAME)).status).toBe(404);
+        targetUser.status = User().STATUS_INVITED;
+        await targetUser.save();
+        expect((await get(route, TARGET_USERNAME)).status).toBe(404);
+        targetUser.status = User().STATUS_SUSPENDED;
+        await targetUser.save();
+        expect((await get(route, TARGET_USERNAME)).status).toBe(200);
+      } finally {
+        targetUser.status = original;
+        await targetUser.save();
+      }
+    });
+
+    it.each([
+      ['pages', 'findListByCreator'],
+      ['subpages', 'findSubpagesByUserNamespace'],
+    ] as const)('answers 500 INTERNAL_ERROR on %s when the list read fails', async (route, method) => {
+      const spy = jest.spyOn(Page(), method).mockRejectedValueOnce(new Error('boom'));
+      try {
+        const res = await get(route, TARGET_USERNAME);
+        expect(res.status).toBe(500);
+        expect(res.body.error.code).toBe('INTERNAL_ERROR');
+        expect(JSON.stringify(res.body)).not.toContain('boom');
+      } finally {
+        spy.mockRestore();
+      }
+    });
+
+    it.each(routes)('answers 500 INTERNAL_ERROR on %s when the relation counts fail, without a partial body', async (route) => {
+      const spy = jest.spyOn(crowi.model('Like'), 'getCountsByPageIds').mockRejectedValueOnce(new Error('boom'));
+      try {
+        await Page().createPage(`/user/${TARGET_USERNAME}/relations-failure-${route}`, 'x', targetUser, { creation: creationFor(targetUser) });
+        const res = await get(route, TARGET_USERNAME);
+        expect(res.status).toBe(500);
+        expect(res.body).toEqual({ error: { code: 'INTERNAL_ERROR', message: expect.any(String) } });
+      } finally {
+        spy.mockRestore();
+        await Page().deleteMany({ path: `/user/${TARGET_USERNAME}/relations-failure-${route}` });
+      }
+    });
+
+    it.each(routes)('requires both profile:read and pages:read on %s', async (route) => {
+      const sign = (scopes: string[]) => createJwtUtil(crowi).signOauthAccessToken({ user: targetUser, scopes, clientId: 'crowi-cli' });
+      expect((await get(route, TARGET_USERNAME, sign(['profile:read']))).status).toBe(403);
+      expect((await get(route, TARGET_USERNAME, sign(['pages:read']))).status).toBe(403);
+      expect((await get(route, TARGET_USERNAME, sign(['profile:read', 'pages:read']))).status).toBe(200);
+    });
+
+    it('applies the default window of each list and answers an offset past the end with an empty 200', async () => {
+      const pages = await get('pages', TARGET_USERNAME);
+      expect(pages.status).toBe(200);
+      expect(pages.body.pager.offset).toBe(0);
+      const subpages = await get('subpages', TARGET_USERNAME, viewerToken, { limit: 5, offset: 1000 });
+      expect(subpages.body).toMatchObject({ pages: [], pager: { prev: 995, next: null, offset: 1000 } });
+    });
+
+    it("carries the viewer's own like and the relation counts on a listed row", async () => {
+      const page = await Page().findOne({ path: `/user/${TARGET_USERNAME}/notes` });
+      const viewer = await User().findOne({ username: VIEWER_USERNAME });
+      await crowi.model('Like').collection.insertOne({ page: page?._id, user: viewer?._id, createdAt: new Date() } as never);
+      try {
+        for (const route of routes) {
+          const res = await get(route, TARGET_USERNAME, viewerToken, { limit: 50 });
+          const row = res.body.pages.find((candidate: { _id: string }) => candidate._id === String(page?._id));
+          expect(row).toMatchObject({ isLiked: true, likerCount: 1, seenUsersCount: 0 });
+          expect(Object.hasOwn(row, 'access')).toBe(false);
+        }
+      } finally {
+        await crowi.model('Like').collection.deleteMany({ page: page?._id } as never);
+      }
+    });
+  });
+
   describe('GET /user/:username/subpages', () => {
     const SUBPAGES_USERNAME = 'user-subpages-owner';
     const SUBPAGES_EMAIL = 'user-subpages-owner@example.com';
