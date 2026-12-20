@@ -164,10 +164,10 @@ planner fallback で実装できるが、安価なモデルへ設計判断を残
 - `.feature-state/tasks/<id>.json` が存在し status が
   `PLANNED / IN_PROGRESS / REVIEW / NEEDS_WORK / READY_TO_INTEGRATE` なら中止(進行中 or 統合待ち)。
   `COMMITTED` / `INTEGRATED` の化石なら警告つきで続行可(再着手のケース)。
-- **同時に動く実装の worktree は 2 本まで** (sotarok の決定。crowi のテストは CPU とメモリを大きく使い、並べるとマシンが重くなり、負荷で落ちるテストも増える)。数えるのは `bash .claude/scripts/task-state.sh slots` で、手で数えない。1 行目が `FREE <n>/2` か `FULL <n>/2`、続く行が数えた task id で、満杯なら exit 3 になる (数え方の正本は `task-state.sh --help` の SLOTS)。task がまだ無い worktree (kickoff した直後で、パイプラインが task を書く前) と task が読めない worktree も数え、取り込み待ちの `READY_TO_INTEGRATE`・リリースラインの checkout・待機の印 `crowiHold` を付けた worktree は数えない。exit 3 なら worktree を作らずに `kickoff-chain.json` の待ち行列に足し、空いたら integrate-worktree の Step 9 で順に着手する。exit 0・3 以外は数えられていないので、着手せずに報告する。planner から何本届いても、同時に起動しない。
+- **同時に動く実装の worktree は環境変数 `DEV_MAX_PARALLEL` の本数まで (未設定なら 2 本)** (sotarok の決定。crowi のテストは CPU とメモリを大きく使い、並べすぎるとマシンが重くなり、負荷で落ちるテストも増える。何本まで耐えるかはマシンによるので、マシンごとに環境変数で決める)。数えるのは `bash .claude/scripts/task-state.sh slots` で、手で数えない。1 行目が `FREE <n>/<上限>` か `FULL <n>/<上限>`、続く行が数えた task id で、満杯なら exit 3 になる (数え方の正本は `task-state.sh --help` の SLOTS)。task がまだ無い worktree (kickoff した直後で、パイプラインが task を書く前) と task が読めない worktree も数え、取り込み待ちの `READY_TO_INTEGRATE`・リリースラインの checkout・待機の印 `crowiHold` を付けた worktree は数えない。exit 3 なら worktree を作らずに `kickoff-chain.json` の待ち行列に足し、空いたら integrate-worktree の Step 9 で順に着手する。exit 0・3 以外は数えられていないので、着手せずに報告する。planner から何本届いても、同時に起動しない。
 
 ```bash
-bash .claude/scripts/task-state.sh slots   # FREE 1/2 → 着手してよい / FULL 2/2 (exit 3) → 待ち行列へ
+bash .claude/scripts/task-state.sh slots   # FREE 1/4 → 着手してよい / FULL 4/4 (exit 3) → 待ち行列へ
 ```
 
 ### Step 3.5: main を origin と揃える (取り込みと送信)

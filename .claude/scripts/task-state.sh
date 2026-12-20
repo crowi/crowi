@@ -635,9 +635,10 @@ cmd_queue() {
 # ============================================================================
 
 # At most this many implementation worktrees run at once: crowi's test runs
-# take enough CPU and memory that a third one slows the machine and makes
-# tests fail from load.
-SLOT_LIMIT=2
+# take enough CPU and memory that too many at once slow the machine and make
+# tests fail from load. How many a machine can hold depends on the machine, so
+# DEV_MAX_PARALLEL sets it; without it the limit is 2.
+SLOT_DEFAULT_LIMIT=2
 SLOTS_FULL_EXIT=3
 
 # A worktree takes a slot from planning until it is ready to integrate.
@@ -654,6 +655,10 @@ cmd_slots() {
     shift 2
   fi
   [ "$#" -eq 0 ] || usage_err "slots [-C <repo>]"
+
+  local SLOT_LIMIT="${DEV_MAX_PARALLEL:-$SLOT_DEFAULT_LIMIT}"
+  [[ "$SLOT_LIMIT" =~ ^[1-9][0-9]{0,2}$ ]] ||
+    usage_err "slots: DEV_MAX_PARALLEL must be a positive integer up to 999, got '$SLOT_LIMIT'"
 
   local listing main_root tasks_dir line_helper
   listing="$(git -C "$repo" worktree list --porcelain 2>/dev/null)" ||
@@ -688,7 +693,7 @@ cmd_slots() {
     fi
     # No readable status: a worktree just kicked off has no task file until
     # its pipeline writes one, and it already runs. Counting it (and an
-    # unreadable one) keeps a third worktree from starting meanwhile.
+    # unreadable one) keeps one more worktree than the limit from starting meanwhile.
     if [ -z "$status" ] || [[ "$SLOT_ACTIVE_STATUSES" == *" $status "* ]]; then
       active="$active $id"
     fi
@@ -856,8 +861,10 @@ LOCKING
 
 SLOTS
   slots [-C <repo>]
-    How many implementation worktrees are running, against the limit of 2.
-    First line "FREE <n>/2" or "FULL <n>/2", then one task id per line.
+    How many implementation worktrees are running, against the limit.
+    First line "FREE <n>/<limit>" or "FULL <n>/<limit>", then one task id per line.
+    The limit is DEV_MAX_PARALLEL (a positive integer up to 999), 2 when it is
+    unset or empty.
     Counted: every crowi-<id> worktree other than main whose task is
     PLANNED / IN_PROGRESS / REVIEW / NEEDS_WORK / APPROVED / COMMITTED /
     PARTIALLY_COMMITTED, or that has no readable task status (a worktree just

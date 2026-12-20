@@ -744,14 +744,15 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-section "slots: implementation worktrees against the limit of 2"
+section "slots: implementation worktrees against the limit (2 unless DEV_MAX_PARALLEL)"
 SLOT_REPO="$WORK/slots/crowi"
 mkdir -p "$SLOT_REPO"
 git -C "$SLOT_REPO" init -q -b main
 git -C "$SLOT_REPO" -c user.email=t@example.invalid -c user.name=t -c commit.gpgsign=false commit -q --allow-empty -m init
 add_wt() { git -C "$SLOT_REPO" worktree add -q -b "$2" "$WORK/slots/$1" main >/dev/null 2>&1; }
 slot_status() { printf '{"status": "%s"}\n' "$2" >"$TASK_STATE_STATE_DIR/tasks/$1.json"; }
-slots() { bash "$SCRIPT" slots -C "$SLOT_REPO"; }
+# The machine running the tests may set its own limit; these cases pin the default.
+slots() { env -u DEV_MAX_PARALLEL bash "$SCRIPT" slots -C "$SLOT_REPO"; }
 
 add_wt crowi-dev-2.1 dev-2.1             # a release line's own checkout
 add_wt crowi-held held/impl              # parked with crowiHold
@@ -797,6 +798,26 @@ printf '{"status": "READY_TO_INTEGRATE"} trailing' >"$TASK_STATE_STATE_DIR/tasks
 out="$(slots)"
 printf '%s\n' "$out" | grep -qx gone && fail "a worktree whose directory is gone must not count: $out" || ok "a prunable worktree does not count"
 printf '%s\n' "$out" | grep -qx busy && ok "a task file that fails to parse after a status still counts" || fail "busy with a half-valid task file should count: $out"
+
+n_now="$(slots | head -1 | sed 's#^[A-Z]* \([0-9]*\)/.*#\1#')"
+out="$(DEV_MAX_PARALLEL=$((n_now + 1)) bash "$SCRIPT" slots -C "$SLOT_REPO")"; rc=$?
+[ "$rc" -eq 0 ] && [ "$(printf '%s\n' "$out" | head -1)" = "FREE $n_now/$((n_now + 1))" ] &&
+  ok "DEV_MAX_PARALLEL sets the limit" ||
+  fail "expected FREE $n_now/$((n_now + 1)) under DEV_MAX_PARALLEL=$((n_now + 1)), got rc=$rc: $out"
+out="$(DEV_MAX_PARALLEL=1 bash "$SCRIPT" slots -C "$SLOT_REPO")"; rc=$?
+[ "$n_now" -ge 2 ] && [ "$rc" -eq 3 ] && [ "$(printf '%s\n' "$out" | head -1)" = "FULL $n_now/1" ] &&
+  ok "a limit below the default makes the same count full" ||
+  fail "expected FULL $n_now/1 (n >= 2) with exit 3, got rc=$rc: $out"
+for bad in 0 -1 abc 2x 1000 9223372036854775808 ""; do
+  out="$(DEV_MAX_PARALLEL="$bad" bash "$SCRIPT" slots -C "$SLOT_REPO" 2>&1)"; rc=$?
+  if [ -z "$bad" ]; then
+    [ "$(printf '%s\n' "$out" | head -1 | sed 's#.*/##')" = "2" ] && ok "an empty DEV_MAX_PARALLEL falls back to the default of 2" || fail "empty DEV_MAX_PARALLEL should use the default, got rc=$rc: $out"
+  else
+    [ "$rc" -eq 2 ] && printf '%s' "$out" | grep -q "DEV_MAX_PARALLEL must be a positive integer up to 999" &&
+      ok "DEV_MAX_PARALLEL='$bad' is refused as a usage error" ||
+      fail "DEV_MAX_PARALLEL='$bad' should exit 2 with a message, got rc=$rc: $out"
+  fi
+done
 
 bash "$SCRIPT" slots extra >/dev/null 2>&1; rc=$?
 [ "$rc" -eq 2 ] && ok "slots rejects stray arguments as a usage error" || fail "slots extra should exit 2, got $rc"

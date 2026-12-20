@@ -12,6 +12,9 @@
 # ORCH_ROOT (a test-only override — see the script's header) — never touches
 # the real repo's worktrees or .feature-state/.
 set -u
+# The machine running the tests may set its own implementation limit; lane H
+# cases below pin the default unless they set it themselves.
+unset DEV_MAX_PARALLEL
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source=.claude/scripts/git-test-env.sh
@@ -297,6 +300,14 @@ OUT="$(ORCH_TODAY=2099-01-02 run_once)"
 echo "$OUT" | grep -q '^BACKLOG_REVIEW_DUE: slot-free' \
   && fail "slot-free was emitted with two active worktrees: $OUT" \
   || ok "no slot-free while two implementation worktrees are active"
+OUT="$(DEV_MAX_PARALLEL=abc ORCH_TODAY=2099-01-02 run_once)"
+echo "$OUT" | grep -q '^BACKLOG_REVIEW_DUE: slot-free' \
+  && fail "slot-free was emitted although the limit could not be read: $OUT" \
+  || ok "an invalid DEV_MAX_PARALLEL fails the count and emits no slot-free"
+OUT="$(DEV_MAX_PARALLEL=3 ORCH_TODAY=2099-01-02 run_once)"
+echo "$OUT" | grep -q '^BACKLOG_REVIEW_DUE: slot-free (2/3 active)$' \
+  && ok "DEV_MAX_PARALLEL raises the limit lane H compares against" \
+  || fail "BACKLOG_REVIEW_DUE: slot-free (2/3 active) should have been emitted under DEV_MAX_PARALLEL=3: $OUT"
 status_json busy-b READY_TO_INTEGRATE
 echo '{"after": "busy-b", "then": ["next"]}' >"$ROOT/.feature-state/kickoff-chain.json"
 OUT="$(ORCH_TODAY=2099-01-02 run_once)"
