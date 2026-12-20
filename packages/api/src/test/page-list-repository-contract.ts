@@ -403,7 +403,7 @@ type Maker<R> = (fixture: PageListFixture) => Promise<PageListHarness<R>>;
 
 const sortBy = <T>(rows: readonly T[], compare: (a: T, b: T) => number): T[] => [...rows].sort(compare);
 
-export function createInMemoryPageRepository(fixture: PageListFixture): PageRepository {
+export function createInMemoryPageRepository(fixture: PageListFixture): Pick<PageRepository, 'listByCreator' | 'listSubpagesByUserNamespace'> {
   const author = (id: string | null) => {
     const row = fixture.users.find((candidate) => candidate._id === id);
     return row
@@ -515,7 +515,7 @@ const withHarness = <R>(name: string, kind: string, makeHarness: Maker<R>, body:
   });
 };
 
-export function describePageRepositoryContract(name: string, makeHarness: Maker<PageRepository>): void {
+export function describePageRepositoryContract(name: string, makeHarness: Maker<Pick<PageRepository, 'listByCreator' | 'listSubpagesByUserNamespace'>>): void {
   withHarness(name, 'page list repository', makeHarness, (get) => {
     const fixtureCases = pageListFixture().cases;
     it.each(fixtureCases.map((listCase) => [listCase.name, listCase.name] as const))('%s', async (caseName) => {

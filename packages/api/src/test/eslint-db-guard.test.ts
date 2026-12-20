@@ -211,6 +211,16 @@ const PAGE_LIST_PATHS = [
   ['hono', 'handlers', 'user-page-list.unit.test.ts'],
   ['hono', 'page-list-read-authorizer.ts'],
 ].map((segments) => path.join(API_ROOT, 'src', ...segments));
+const PAGE_VIEW_PATHS = [
+  ['service', 'page-view.ts'],
+  ['util', 'page-view-response.ts'],
+  ['util', 'rendered-ast-value.ts'],
+  ['hono', 'handlers', 'page-view.ts'],
+  ['hono', 'handlers', '_helpers', 'related-page-read.ts'],
+  ['hono', 'handlers', 'comment.ts'],
+  ['service', 'page-view.unit.test.ts'],
+  ['hono', 'handlers', 'page-view.unit.test.ts'],
+].map((segments) => path.join(API_ROOT, 'src', ...segments));
 const MEMBER_LIST_REPOSITORY_PATH = path.join(API_ROOT, 'src', 'repository', 'member-list-repository.ts');
 const MEMBER_LIST_SERVICE_PATH = path.join(API_ROOT, 'src', 'service', 'member-list.ts');
 const MEMBER_LIST_HANDLER_PATH = path.join(HANDLERS_DIR, 'member-list.ts');
@@ -267,6 +277,7 @@ const WARMUP_PATHS = [
   OBJECT_ID_PATH,
   RESPONSE_FIELDS_PATH,
   ...PAGE_LIST_PATHS,
+  ...PAGE_VIEW_PATHS,
   path.join(API_ROOT, 'src', 'test', '__eslint-warmup-fixture__.ts'),
 ];
 
@@ -777,6 +788,7 @@ describe('read layer dependency guard — page relations read (packages/api/esli
   const COMMENT_RESPONSE = at('util', 'comment-response.ts');
   const HANDLER = at('hono', 'handlers', 'page-relations-read.ts');
   const COMMENTS_HANDLER = at('hono', 'handlers', 'page-comments.ts');
+  const RELATED_READ_HELPER = at('hono', 'handlers', '_helpers', 'related-page-read.ts');
   const CONTRACT = at('test', 'page-relations-repository-contract.ts');
   const SERVICE_UNIT = at('service', 'page-relations-read.unit.test.ts');
   const COMMENTS_SERVICE_UNIT = at('service', 'page-comments-read.unit.test.ts');
@@ -795,6 +807,7 @@ describe('read layer dependency guard — page relations read (packages/api/esli
     COMMENT_RESPONSE,
     HANDLER,
     COMMENTS_HANDLER,
+    RELATED_READ_HELPER,
     CONTRACT,
     SERVICE_UNIT,
     COMMENTS_SERVICE_UNIT,
@@ -819,7 +832,10 @@ describe('read layer dependency guard — page relations read (packages/api/esli
     [COMMENT_RESPONSE, '@crowi/api-contract', 'type'],
     [COMMENT_RESPONSE, 'src/repository/comment-repository', 'type'],
     [HANDLER, './_helpers/errors', 'value'],
-    [HANDLER, 'src/util/object-id', 'value'],
+    [HANDLER, './_helpers/related-page-read', 'value'],
+    [COMMENTS_HANDLER, './_helpers/related-page-read', 'value'],
+    [RELATED_READ_HELPER, './errors', 'value'],
+    [RELATED_READ_HELPER, 'src/util/object-id', 'value'],
     [HANDLER, 'src/util/user-public-response', 'value'],
     [HANDLER, 'src/service/page-relations-read', 'type'],
     [COMMENTS_HANDLER, 'src/util/comment-response', 'value'],
@@ -844,6 +860,10 @@ describe('read layer dependency guard — page relations read (packages/api/esli
   it.each(ALLOWED)('lets %s import %s (%s)', async (file, source, kind) => {
     const code = kind === 'type' ? `import type { X } from '${source}';\nexport type T = X;\n` : `import { x } from '${source}';\nexport const v = x;\n`;
     expect(await guard(code, file)).toHaveLength(0);
+  });
+
+  it.each([HANDLER, COMMENTS_HANDLER])('refuses %s importing the object id helper directly', async (file) => {
+    expect((await guard("import { isValidObjectId } from 'src/util/object-id';\nexport const v = isValidObjectId;\n", file)).length).toBeGreaterThan(0);
   });
 
   it.each(ALLOWED.filter(([, , kind]) => kind === 'type'))('refuses %s importing %s at runtime', async (file, source) => {
@@ -887,6 +907,76 @@ describe('read layer dependency guard — page relations read (packages/api/esli
     const bound = (statement: string) => `const Page = crowi.model('Page');\n${statement}\n`;
     expect(pageReadGuardMessages(await lintAt(bound('void Page.findById(id);'), adapter))).toHaveLength(1);
     expect(pageReadGuardMessages(await lintAt(bound('void Page.findPageByIdAndGrantedUser(id, user);'), adapter))).toHaveLength(0);
+  });
+});
+
+describe('read layer dependency guard — page view (packages/api/eslint.config.mjs)', () => {
+  const guard = async (code: string, filePath: string) =>
+    (await lintAt(code, filePath)).filter((m) => m.ruleId === 'no-restricted-imports' || m.ruleId === 'no-restricted-syntax');
+  const at = (...segments: string[]) => path.join(API_ROOT, 'src', ...segments);
+
+  const SERVICE = at('service', 'page-view.ts');
+  const RESPONSE = at('util', 'page-view-response.ts');
+  const AST_VALUE = at('util', 'rendered-ast-value.ts');
+  const HANDLER = at('hono', 'handlers', 'page-view.ts');
+  const SERVICE_UNIT = at('service', 'page-view.unit.test.ts');
+  const HANDLER_UNIT = at('hono', 'handlers', 'page-view.unit.test.ts');
+  const COMMENT_ROUTES = at('hono', 'handlers', 'comment.ts');
+
+  const ALLOWED: ReadonlyArray<[string, string, string]> = [
+    [SERVICE, 'src/service/page-list-relations', 'value'],
+    [SERVICE, 'src/repository/page-repository', 'type'],
+    [SERVICE, 'src/service/page-read-authorizer', 'type'],
+    [RESPONSE, 'src/util/page-list-response', 'value'],
+    [RESPONSE, 'src/util/rendered-ast-value', 'value'],
+    [RESPONSE, 'src/service/page-view', 'type'],
+    [AST_VALUE, '@crowi/api-contract', 'type'],
+    [HANDLER, './_helpers/errors', 'value'],
+    [HANDLER, 'src/util/page-view-response', 'value'],
+    [HANDLER, 'src/service/page-view', 'type'],
+    [SERVICE_UNIT, './page-view', 'value'],
+    [HANDLER_UNIT, 'src/util/page-view-response', 'value'],
+  ];
+
+  it.each(ALLOWED)('lets %s import %s (%s)', async (file, source, kind) => {
+    const code = kind === 'type' ? `import type { X } from '${source}';\nexport type T = X;\n` : `import { x } from '${source}';\nexport const v = x;\n`;
+    expect(await guard(code, file)).toHaveLength(0);
+  });
+
+  it.each(ALLOWED.filter(([, , kind]) => kind === 'type'))('refuses %s importing %s at runtime', async (file, source) => {
+    expect((await guard(`import { x } from '${source}';\nexport const v = x;\n`, file)).length).toBeGreaterThan(0);
+  });
+
+  it.each([SERVICE, RESPONSE, AST_VALUE, HANDLER, SERVICE_UNIT, HANDLER_UNIT])('refuses models, adapters and the Hono context in %s', async (file) => {
+    for (const code of [
+      "import { Types } from 'mongoose';\nexport const t = Types;\n",
+      "import type { PageModel } from 'src/models/page';\nexport type T = PageModel;\n",
+      "import { createMongoosePageRepository } from 'src/repository/mongoose/page-repository';\nexport const r = createMongoosePageRepository;\n",
+      "import { createPageReadAuthorizer } from 'src/hono/page-read-authorizer';\nexport const r = createPageReadAuthorizer;\n",
+      "import { pickRenderedAstShape } from 'src/util/rendered-ast-negotiation';\nexport const r = pickRenderedAstShape;\n",
+      "export const load = () => import('mongoose');\n",
+    ]) {
+      expect((await guard(code, file)).length).toBeGreaterThan(0);
+    }
+  });
+
+  it('keeps the unit tests database-free', async () => {
+    for (const file of [SERVICE_UNIT, HANDLER_UNIT]) {
+      expect((await guard("import { crowi } from 'src/test/setup';\nexport const c = crowi;\n", file)).length).toBeGreaterThan(0);
+      expect((await guard('mongoose.connect(uri);\n', file)).length).toBeGreaterThan(0);
+    }
+  });
+
+  it('refuses the raw Page read statics in a handler, and keeps the comment routes off the repository adapters', async () => {
+    for (const name of ['locatePageForRead', 'authorizeLocatedPageRead', 'completeLocatedPageRead']) {
+      expect(pageReadGuardMessages(await lintAt(`const Page = crowi.model('Page');\nvoid Page.${name}(x);\n`, HANDLER)).length).toBeGreaterThan(0);
+    }
+    expect(
+      (await guard("import { toCommentRow } from 'src/repository/mongoose/comment-repository';\nexport const r = toCommentRow;\n", COMMENT_ROUTES)).length,
+    ).toBeGreaterThan(0);
+    expect(
+      (await guard("import type { PageCommentRow } from 'src/repository/comment-repository';\nexport type T = PageCommentRow;\n", COMMENT_ROUTES)).length,
+    ).toBe(0);
   });
 });
 
