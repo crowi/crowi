@@ -780,6 +780,46 @@ if [[ -n "$OPEN_QUESTION_ERRORS" ]]; then
   done <<<"$OPEN_QUESTION_ERRORS"
 fi
 
+# A decision left as TBD / TODO / 「実装時に決める」 in the operational part of
+# the spec is a design decision handed to the cheap implementation model, which
+# is exactly what an implementation-ready spec must not do. The range starts at
+# whichever of 実装マップ / 処理・データフロー comes first and runs to the end,
+# so it does not depend on section order; only the body of 未確定事項 is
+# skipped, since an open question may name a deferred point once it carries a
+# default. TBD / TODO match only as uppercase words, so an ordinary word such
+# as "Todo" (a todo app) is not rejected.
+UNRESOLVED_PLACEHOLDERS="$(awk '
+  function check(line) {
+    if (line ~ /(^|[^[:alnum:]_])(TBD|TODO)([^[:alnum:]_]|$)/ ||
+        line ~ /実装時に(決める|判断|検討)/) {
+      print NR ": " line
+    }
+  }
+  # A heading inside a fenced example is text, not a section boundary.
+  /^[[:space:]]*(```|~~~)/ { in_fence = !in_fence }
+  !in_fence && /^## / {
+    heading = $0
+    sub(/^## /, "", heading)
+    in_open = 0
+    if (index(heading, "実装マップ") == 1 || index(heading, "Implementation map") == 1 ||
+        index(heading, "処理・データフロー") == 1 || index(heading, "Control / data flow") == 1) in_operational = 1
+    # Only the first open-questions section is excluded: it is the one whose
+    # items the open-question check above holds to "→ 既定:".
+    if (!seen_open && (index(heading, "未確定事項") == 1 || index(heading, "Open questions") == 1)) {
+      seen_open = 1
+      in_open = 1
+    }
+    if (in_operational) check($0)
+    next
+  }
+  in_operational && !in_open { check($0) }
+' "$SPEC_SNAPSHOT")"
+if [[ -n "$UNRESOLVED_PLACEHOLDERS" ]]; then
+  while IFS= read -r line; do
+    [[ -n "$line" ]] && add_error "unresolved implementation placeholder at line ${line%%:*}: decide it in the spec or move it to 未確定事項 with a default"
+  done <<<"$UNRESOLVED_PLACEHOLDERS"
+fi
+
 # 0 = grounded_at exists as a commit and is an ancestor of VALIDATION_HEAD.
 # 1 = a reason was recorded. Failures to RUN either probe are reported as
 # themselves rather than collapsed into the negative answer, so a transient

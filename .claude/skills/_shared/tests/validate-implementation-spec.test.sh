@@ -371,6 +371,88 @@ status="$(run_validator "$REPO" "$PROSE_QUESTION_SPEC" "$OUTPUT")"
 assert_status 1 "$status" "prose in open questions must be treated as blocking"
 grep -qi 'blocking open question' "$OUTPUT" || fail "prose-question failure must be explicit"
 
+# Draft markers: TBD / TODO / 「実装時に決める」 from the earlier of 実装マップ /
+# 処理・データフロー to the end are rejected, except inside 未確定事項's body.
+MAP_TBD_SPEC="$REPO/specs/map-tbd.md"
+cp "$READY_SPEC" "$MAP_TBD_SPEC"
+sed -i.bak 's/^- changes: バッチ取得をストリームへ順次渡す。/- changes: TBD/' "$MAP_TBD_SPEC"
+status="$(run_validator "$REPO" "$MAP_TBD_SPEC" "$OUTPUT")"
+assert_status 1 "$status" "a TBD left in the implementation map must be rejected"
+grep -q 'unresolved implementation placeholder' "$OUTPUT" || fail "map TBD failure must name the placeholder"
+
+AC_TODO_SPEC="$REPO/specs/ac-todo.md"
+cp "$READY_SPEC" "$AC_TODO_SPEC"
+sed -i.bak 's/^- \[ \] AC-1: 10万件をストリーミングで出力できる。/- [ ] AC-1: TODO 件数の上限を決める/' "$AC_TODO_SPEC"
+status="$(run_validator "$REPO" "$AC_TODO_SPEC" "$OUTPUT")"
+assert_status 1 "$status" "a TODO in the acceptance criteria must be rejected"
+grep -q 'unresolved implementation placeholder' "$OUTPUT" || fail "AC TODO failure must name the placeholder"
+
+FLOW_DEFER_SPEC="$REPO/specs/flow-defer.md"
+cp "$READY_SPEC" "$FLOW_DEFER_SPEC"
+sed -i.bak 's/^2\. cursor でデータを取得する。/2. 取得の単位は実装時に決める。/' "$FLOW_DEFER_SPEC"
+status="$(run_validator "$REPO" "$FLOW_DEFER_SPEC" "$OUTPUT")"
+assert_status 1 "$status" "a decision deferred to implementation in the flow must be rejected"
+grep -q 'unresolved implementation placeholder' "$OUTPUT" || fail "deferred-flow failure must name the placeholder"
+
+OPEN_TBD_SPEC="$REPO/specs/open-tbd.md"
+cp "$READY_SPEC" "$OPEN_TBD_SPEC"
+sed -i.bak 's/^- なし$/- バッチ幅は TBD → 既定: 1000 件/' "$OPEN_TBD_SPEC"
+status="$(run_validator "$REPO" "$OPEN_TBD_SPEC" "$OUTPUT")"
+assert_status 0 "$status" "a TBD inside an open question with a default must be accepted ($(cat "$OUTPUT"))"
+
+ORDINARY_TODO_SPEC="$REPO/specs/ordinary-todo.md"
+cp "$READY_SPEC" "$ORDINARY_TODO_SPEC"
+sed -i.bak 's/^3\. serializer が出力へ順次書き込む。/3. serializer が Todo アプリと同じ順で書き込む。/' "$ORDINARY_TODO_SPEC"
+status="$(run_validator "$REPO" "$ORDINARY_TODO_SPEC" "$OUTPUT")"
+assert_status 0 "$status" "an ordinary word such as Todo must not be read as a placeholder ($(cat "$OUTPUT"))"
+
+# 実装マップ placed last (after 未確定事項) passes, its ### Change: entries are
+# still parsed, and a TBD inside it is still rejected.
+MAP_LAST_SPEC="$REPO/specs/map-last.md"
+awk '
+  /^## / { in_map = (index($0, "## 実装マップ") == 1) }
+  in_map { map = map $0 "\n"; next }
+  { print }
+  END { printf "\n%s", map }
+' "$READY_SPEC" >"$MAP_LAST_SPEC"
+[[ "$(grep '^## ' "$MAP_LAST_SPEC" | tail -1)" == "## 実装マップ (implementation map)" ]] ||
+  fail "map-last fixture must end with the implementation map"
+status="$(run_validator "$REPO" "$MAP_LAST_SPEC" "$OUTPUT")"
+assert_status 0 "$status" "an implementation map placed after the open questions must be accepted ($(cat "$OUTPUT"))"
+# Backticks are literal markdown delimiters in the fixture.
+# shellcheck disable=SC2016
+sed 's/`exportRows`/`missingExportRows`/' "$MAP_LAST_SPEC" >"$REPO/specs/map-last-bad-symbol.md"
+status="$(run_validator "$REPO" "$REPO/specs/map-last-bad-symbol.md" "$OUTPUT")"
+assert_status 1 "$status" "Change entries of an implementation map placed last must still be grounded"
+grep -q 'missingExportRows' "$OUTPUT" || fail "map-last grounding failure must name the symbol"
+sed 's/^- changes: バッチ取得をストリームへ順次渡す。/- changes: TBD/' "$MAP_LAST_SPEC" >"$REPO/specs/map-last-tbd.md"
+status="$(run_validator "$REPO" "$REPO/specs/map-last-tbd.md" "$OUTPUT")"
+assert_status 1 "$status" "a TBD in an implementation map placed last must be rejected"
+grep -q 'unresolved implementation placeholder' "$OUTPUT" || fail "map-last TBD failure must name the placeholder"
+grep -q '10万件を複数バッチ\|TBD$' "$OUTPUT" && fail "the placeholder error must not quote the spec line"
+sed 's/^2\. cursor でデータを取得する。/2. TODO 取得の単位/' "$MAP_LAST_SPEC" >"$REPO/specs/map-last-flow-todo.md"
+status="$(run_validator "$REPO" "$REPO/specs/map-last-flow-todo.md" "$OUTPUT")"
+assert_status 1 "$status" "with the map placed last, a TODO in the flow must still be rejected"
+
+# Before the first operational section a marker is out of range, and a fenced
+# example heading does not start the range early.
+BEFORE_RANGE_SPEC="$REPO/specs/before-range.md"
+awk '
+  { print }
+  $0 == "既存のエクスポート処理を高速化する。" {
+    print ""
+    print "旧 TODO の解消。"
+    print ""
+    print "```markdown"
+    print "## 処理・データフロー (control / data flow)"
+    print "```"
+    print ""
+    print "TBD と書かれた旧メモを置き換える。"
+  }
+' "$READY_SPEC" >"$BEFORE_RANGE_SPEC"
+status="$(run_validator "$REPO" "$BEFORE_RANGE_SPEC" "$OUTPUT")"
+assert_status 0 "$status" "markers before the first operational section must be accepted ($(cat "$OUTPUT"))"
+
 REUSE_REPO="$TMP_ROOT/reuse-repo"
 cp -R "$REPO" "$REUSE_REPO"
 git -C "$REUSE_REPO" reset -q --hard "$BASE_SHA"

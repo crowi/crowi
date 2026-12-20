@@ -78,13 +78,17 @@ phases:
 2. `## やること (ユーザー視点)` (`## User-visible behavior`)
 3. `## やらないこと (out of scope)` (`## Out of scope`)
 4. `## 設計の主な判断` (`## Key design decisions`)
-5. `## 実装マップ (implementation map)` (`## Implementation map`)
-6. `## 処理・データフロー (control / data flow)` (`## Control / data flow`)
-7. `## 契約・不変条件 (contracts / invariants)` (`## Contracts / invariants`)
-8. `## 受け入れ基準 (acceptance criteria)` (`## Acceptance criteria`)
-9. `## テスト計画 (test plan)` (`## Test plan`)
-10. `## 実装順序 (implementation order)` (`## Implementation order`)
-11. `## 未確定事項 (open questions)` (`## Open questions`)
+5. `## 処理・データフロー (control / data flow)` (`## Control / data flow`)
+6. `## 契約・不変条件 (contracts / invariants)` (`## Contracts / invariants`)
+7. `## 受け入れ基準 (acceptance criteria)` (`## Acceptance criteria`)
+8. `## テスト計画 (test plan)` (`## Test plan`)
+9. `## 実装順序 (implementation order)` (`## Implementation order`)
+10. `## 未確定事項 (open questions)` (`## Open questions`)
+11. `## 実装マップ (implementation map)` (`## Implementation map`)
+
+実装マップを最後に置くのは、読む人が処理・データフロー・契約・受け入れ基準を先に確かめられるようにするため。validator は節の順番を見ないので、実装マップを前に置いた既存の spec もそのまま通る。
+
+実装マップと処理・データフローのうち先に出た節から spec の末尾までに、決め残し (大文字の語の `TBD` / `TODO`、「実装時に決める」「実装時に判断」「実装時に検討」) を書かない。validator が止める。除外されるのは `## 未確定事項` の本文だけで、そこでは既定を付けた問い (`→ 既定:`) として残してよい。
 
 ## やらないこと
 
