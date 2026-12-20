@@ -1088,3 +1088,28 @@ describe('deleteOneは_id欠落/operator付き_id/historyTransition欠落/両tra
     expect(() => view.deleteOne({ _id: free._id })).toThrow(PageWriteBoundaryError);
   });
 });
+
+describe('the like and unlike relation-write path under the closed Page view', () => {
+  /* eslint-disable @typescript-eslint/no-require-imports */
+  const { createPageReadAuthorizer } = require('src/hono/page-read-authorizer') as typeof import('src/hono/page-read-authorizer');
+  const { createMongoosePageRepository } = require('src/repository/mongoose/page-repository') as typeof import('src/repository/mongoose/page-repository');
+  const { createPageViaApi, createTestUser } = require('src/test/test-helpers') as typeof import('src/test/test-helpers');
+  /* eslint-enable @typescript-eslint/no-require-imports */
+
+  afterEach(() => setPageWriteBoundaryMode(crowi, 'compatibility'));
+
+  it('authorizes, checks existence and reads the response through the real repository while a raw Page write is still refused', async () => {
+    const stamp = Date.now();
+    const { user, accessToken } = await createTestUser({ name: 'rel', username: `rel-${stamp}`, email: `rel-${stamp}@example.test` });
+    const page = await createPageViaApi(accessToken, `/user/${user.username}/relation-closed`, 'body');
+    const repository = createMongoosePageRepository(crowi.model('Page'));
+    const authorizers = createPageReadAuthorizer(crowi, repository.viewStorage, repository.mutationStorage);
+
+    setPageWriteBoundaryMode(crowi, 'closed');
+    const scope = await authorizers.authorizeMutation({ pageId: page._id, actorId: user._id.toString() });
+    if (scope.kind !== 'allowed') throw new Error(`expected allowed, got ${scope.kind}`);
+    expect(await repository.existsForRelationWrite(page._id)).toBe(true);
+    expect((await repository.readMutationResponse(scope)).id).toBe(page._id);
+    expect(() => crowi.model('Page').updateOne({ _id: page._id }, { $set: { path: '/x' } })).toThrow(PageWriteBoundaryError);
+  });
+});

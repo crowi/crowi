@@ -16,6 +16,7 @@ import * as ts from 'typescript';
 import {
   PINNED_PAGE_FIELDS,
   type PageWriteReceiverKind,
+  type PageRelationWriteRouteSite,
   type PageWriteSite,
   type PageWriteSiteKind,
   type RevisionAccessKind,
@@ -1672,4 +1673,50 @@ export function scanPointerDerivedReadArguments(
     visit(file);
   }
   return offending;
+}
+
+// ---------------------------------------------------------------------------------------------
+// Relation write routes
+// ---------------------------------------------------------------------------------------------
+
+const RELATION_WRITE_ROUTE_NAMES = new Set(['likePageRoute', 'unlikePageRoute', 'setWatchStatusRoute']);
+const RELATION_WRITE_HANDLER_NAMES = new Set(['handlePageLike', 'handleWatchStatusWrite']);
+
+/**
+ * The route registrations of `registerPageRoutes` that belong to a like, an unlike or a watch change: each `.openapi`
+ * call whose route is one of the three, or whose callback calls one of their pure handlers. A site names the route, the
+ * handler the callback calls (empty when it calls none, e.g. after a return to a direct model call) and the `writes`
+ * member passed to that handler (empty when it is not one). The gate requires this list to equal the registry's.
+ */
+export function scanPageRelationWriteRoutes(program: ts.Program, options: { repoRoot: string }): PageRelationWriteRouteSite[] {
+  const scanner = scannerFor(program, options.repoRoot);
+  const sites: PageRelationWriteRouteSite[] = [];
+  for (const file of scanner.files) {
+    const visit = (node: ts.Node, inRegistration: boolean) => {
+      const entering =
+        ts.isFunctionLike(node) && ts.isVariableDeclaration(node.parent) && ts.isIdentifier(node.parent.name) && node.parent.name.text === 'registerPageRoutes';
+      const registering = inRegistration || entering;
+      if (registering && ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'openapi') {
+        const [routeArg, callback] = node.arguments;
+        const route = routeArg && ts.isIdentifier(routeArg) ? routeArg.text : '';
+        let handler = '';
+        let service = '';
+        const find = (inner: ts.Node) => {
+          if (ts.isCallExpression(inner) && ts.isIdentifier(inner.expression) && RELATION_WRITE_HANDLER_NAMES.has(inner.expression.text)) {
+            handler = inner.expression.text;
+            const serviceArg = inner.arguments[1];
+            if (serviceArg && ts.isPropertyAccessExpression(serviceArg) && ts.isIdentifier(serviceArg.expression) && serviceArg.expression.text === 'writes') {
+              service = serviceArg.name.text;
+            }
+          }
+          ts.forEachChild(inner, find);
+        };
+        if (callback) find(callback);
+        if (RELATION_WRITE_ROUTE_NAMES.has(route) || handler !== '') sites.push({ route, handler, service });
+      }
+      ts.forEachChild(node, (child) => visit(child, registering));
+    };
+    visit(file, false);
+  }
+  return sites.sort((a, b) => `${a.route}#${a.handler}`.localeCompare(`${b.route}#${b.handler}`));
 }

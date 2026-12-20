@@ -218,7 +218,7 @@ describe('mongoose page repository findView on stored data', () => {
   const setup = async (name: string) => {
     const { user, accessToken } = await createTestUser({ name, username: `${name}-${Date.now()}`, email: `${name}-${Date.now()}@example.test` });
     const repository = createMongoosePageRepository(crowi.model('Page'));
-    const authorizers = createPageReadAuthorizer(crowi, repository.viewStorage);
+    const authorizers = createPageReadAuthorizer(crowi, repository.viewStorage, repository.mutationStorage);
     const view = async (target: Parameters<typeof authorizers.authorizeView>[0]['target'], actorId = user._id.toString()) => {
       const scope = await authorizers.authorizeView({ target, actorId, deniedRead: 'forbidden' });
       if (scope.kind !== 'allowed') throw new Error(`expected allowed, got ${scope.kind}`);

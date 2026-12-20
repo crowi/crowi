@@ -32,7 +32,7 @@ describe('createPageReadAuthorizer', () => {
 
   beforeAll(() => {
     repository = createMongoosePageRepository(crowi.model('Page'));
-    authorizers = createPageReadAuthorizer(crowi, repository.viewStorage);
+    authorizers = createPageReadAuthorizer(crowi, repository.viewStorage, repository.mutationStorage);
     authorize = authorizers.authorizeRelated;
   });
 
@@ -165,6 +165,48 @@ describe('createPageReadAuthorizer', () => {
       if (scope.kind !== 'allowed') throw new Error('expected allowed');
       await repository.findView(scope);
       expect(await authorizers.readCallerAccess(scope, { kind: 'web', scopes: new Set<string>() })).toBeNull();
+    });
+  });
+  describe('mutation scope', () => {
+    const mutate = (pageId: Types.ObjectId | string) =>
+      authorizers.authorizeMutation({ pageId: typeof pageId === 'string' ? pageId : hexOf(pageId), actorId: hexOf(actor._id) });
+
+    it('allows with a frozen scope that names the page and only this storage can read, and answers the Page it allowed', async () => {
+      const page = await insertRawPage({ status: 'published', grant: GRANT_PUBLIC, creator: owner._id });
+      const scope = await mutate(page);
+      if (scope.kind !== 'allowed') throw new Error('expected allowed');
+      expect(scope).toMatchObject({ pageId: hexOf(page), purpose: 'relation-write' });
+      expect(Object.isFrozen(scope)).toBe(true);
+
+      // The page is read once, by the authorization; the response reuses it (even if the stored row moved on).
+      const lookups = jest.spyOn(crowi.model('Page'), 'findPageByIdAndGrantedUser');
+      await collectionOf('pages').updateOne({ _id: page }, { $set: { path: '/moved-after-authorization' } });
+      const row = await repository.readMutationResponse(scope);
+      expect(lookups).not.toHaveBeenCalled();
+      expect(row.id).toBe(hexOf(page));
+      expect(row.path).not.toBe('/moved-after-authorization');
+    });
+
+    it('refuses a clone of the scope, a scope of another repository and a view scope', async () => {
+      const page = await insertRawPage({ status: 'published', grant: GRANT_PUBLIC, creator: owner._id });
+      const scope = await mutate(page);
+      if (scope.kind !== 'allowed') throw new Error('expected allowed');
+      await expect(repository.readMutationResponse({ ...scope })).rejects.toThrow();
+      await expect(createMongoosePageRepository(crowi.model('Page')).readMutationResponse(scope)).rejects.toThrow();
+      expect(() => repository.mutationStorage.remember(scope, {} as never)).toThrow();
+    });
+
+    it('answers hidden or forbidden like the related gate, without a scope, and rejects what it cannot classify', async () => {
+      const ownerOnly = await insertRawPage({ status: 'published', grant: GRANT_OWNER, creator: owner._id });
+      expect(await mutate(ownerOnly)).toEqual({ kind: 'forbidden' });
+      expect(await mutate(newId())).toEqual({ kind: 'hidden' });
+      await expect(mutate('not-an-object-id')).rejects.toThrow();
+    });
+
+    it('checks that the page exists on the primary', async () => {
+      const page = await insertRawPage({ status: 'published', grant: GRANT_PUBLIC, creator: owner._id });
+      expect(await repository.existsForRelationWrite(hexOf(page))).toBe(true);
+      expect(await repository.existsForRelationWrite(hexOf(newId()))).toBe(false);
     });
   });
 });
