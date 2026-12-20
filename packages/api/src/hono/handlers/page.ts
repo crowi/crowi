@@ -42,9 +42,6 @@ import {
   type PageCallerAccess,
   type PageContentType,
   PageGrantEnum,
-  type PageWithRevision,
-  type PageWithRevisionAndCallerAccess,
-  type Revision,
   renamePageRoute,
   renameSubtreeRoute,
   restorePagePreviewRoute,
@@ -55,7 +52,6 @@ import {
   setPageGrantRoute,
   setWatchStatusRoute,
   trashPagePreviewRoute,
-  type UserPublic,
   unlikePageRoute,
   updatePageRoute,
 } from '@crowi/api-contract';
@@ -148,12 +144,13 @@ import {
   resolvePageHistoryOperation,
 } from 'src/service/page-history/operation';
 import { toPageHistoryEventSource } from 'src/service/page-history/page-event-command';
+import { classifyPageReadError } from 'src/service/page-read-authorizer';
 import type { GetSeenUsers, GetWatchStatus, ListSeenUsers } from 'src/service/page-relations-read';
+import type { GetPageView, RecordRecentlyViewedPage } from 'src/service/page-view';
 import { PAGE_LIST_PAGE_SELECT, PAGE_LIST_REVISION_SELECT } from 'src/util/page-list-projection';
 import {
   computeRevisionRenderArtifactsAsync,
   type EnrichedPage,
-  hasProjectedRevision,
   isPopulatedRevision,
   pageToListRowResponse,
   pageToResponse,
@@ -163,6 +160,7 @@ import { indexPageInSearchById } from 'src/util/page-search-index';
 import { createRateLimiter } from 'src/util/rate-limit';
 import { resolveRedisKeyspaceIfEnabled } from 'src/util/redis-keyspace';
 import { escapeRegExp } from 'src/util/regex';
+import { withRequiredRevisionForResponse } from 'src/util/page-view-response';
 import { pickRenderedAstShape, varyOnAstVersion } from 'src/util/rendered-ast-negotiation';
 import { actorFromUser, isValidObjectId, loadGrantedPage } from 'src/util/ts-rest-helpers';
 
@@ -171,10 +169,11 @@ import { withRateLimit } from '../middleware/rate-limit';
 import { applyScope } from '../middleware/require-scope';
 
 import { callerCredentialOf } from './_helpers/caller-credential';
-import { DIRECT_READ, INTERNAL_ERROR_BODY, INVALID_PAGE_ID_BODY, PAGE_NOT_FOUND_BODY, PAGE_WRITE_NOT_GRANTED_BODY } from './_helpers/errors';
+import { INTERNAL_ERROR_BODY, INVALID_PAGE_ID_BODY, PAGE_NOT_FOUND_BODY, PAGE_NOT_GRANTED_BODY, PAGE_WRITE_NOT_GRANTED_BODY } from './_helpers/errors';
 import { creationCancelledBody, creationConflictBody, creationPendingBody, creationReceiptBody } from './page-creation-responses';
-import { answerOutcome, answerRefusal, hierarchyConflictBody, PAGE_NOT_GRANTED_BODY, sendHierarchyAnswer } from './page-hierarchy-responses';
+import { answerOutcome, answerRefusal, hierarchyConflictBody, sendHierarchyAnswer } from './page-hierarchy-responses';
 import { handleSeenUsers, handleWatchStatus, toSeenUsersBody } from './page-relations-read';
+import { finishPageViewResponse, handlePageView } from './page-view';
 
 const debug = Debug('crowi:hono:handlers:page');
 
@@ -473,7 +472,13 @@ function classifyArtifactModelError(err: unknown, action: string): ArtifactModel
 export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(
   app: E,
   crowi: Crowi,
-  reads: Readonly<{ getSeenUsers: GetSeenUsers; listSeenUsers: ListSeenUsers; getWatchStatus: GetWatchStatus }>,
+  reads: Readonly<{
+    getSeenUsers: GetSeenUsers;
+    listSeenUsers: ListSeenUsers;
+    getWatchStatus: GetWatchStatus;
+    getPageView: GetPageView;
+    recordRecentlyViewedPage: RecordRecentlyViewedPage;
+  }>,
 ) => {
   const Page = crowi.model('Page');
   const User = crowi.model('User');
@@ -701,80 +706,42 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(
 
         debug('getPage called with:', { path, page_id, revision_id, userId: user._id });
 
-        if (!path && !page_id) {
-          return c.json(PAGE_NOT_FOUND_BODY, 404);
-        }
-
         try {
-          let page: PageDocument | null = null;
-          // The snapshot that authorized the body also decides the operation flags below, so the request resolves one.
-          const capture: { handle?: ModelAccessHandle } = {};
-          const directRead = { ...DIRECT_READ, onAuthorized: (handle: ModelAccessHandle | null) => void (capture.handle = handle ?? undefined) };
-
           // page_id takes precedence over path (legacy controller order). A live Page the caller may not read
           // answers 403: it occupies its path whether or not it is shown, so this read cannot hide it.
-          if (page_id) {
-            page = await Page.findPageByIdAndGrantedUser(page_id, user, directRead);
-          } else if (path) {
-            page = await Page.findPage(path, user, revision_id || null, false, directRead);
-          }
-
-          if (!page) {
-            return c.json(PAGE_NOT_FOUND_BODY, 404);
-          }
-
-          // Decided on the document the read returned (its captured evidence), never on the enriched copy.
-          // The relation counts write only likerCount / seenUsersCount / isLiked, which the access projection never reads.
-          const [accessById, enrichedPage] = await Promise.all([
-            readCallerAccessForPages(crowi, [page], user._id, callerCredentialOf(c), undefined, capture.handle),
-            enrichOne(crowi, page, user),
-          ]);
-          const access = accessById.get(page._id.toHexString()) ?? null;
-          const pageResponse = pageToResponse(enrichedPage, { withMeta: true, withRenderedAst: true, access });
-
-          // On-the-fly fallback for legacy revisions — one pipeline run
-          // produces both meta + renderedAst, stored values win on merge.
-          // RFC-0020 §1 — artifact HTML must never reach the Markdown
-          // renderer; the selected Revision's own kind decides, not the
-          // Page's top-level hint (current/historical/portal detail alike).
-          if (pageResponse.revision && isPopulatedRevision(page.revision) && (page.revision.contentType ?? 'markdown') === 'markdown') {
-            const { meta, renderedAst, renderedAstArtifactKey } = await computeRevisionRenderArtifactsAsync(
-              crowi,
-              page.revision.meta,
-              page.revision.renderedAst,
-              page.revision.body,
-              actorFromUser(user),
-              page.revision.rendererVersion,
-              page._id?.toString(),
-            );
-            pageResponse.revision.meta = meta;
-            // RFC-0023 §9 — envelope for `X-Crowi-Ast-Version: 1`
-            // declarants, verbatim bare Root for everyone else.
-            pageResponse.revision.renderedAst = pickRenderedAstShape(c.get('astVersion'), renderedAst) as Revision['renderedAst'];
-            pageResponse.revision.renderedAstArtifactKey = renderedAstArtifactKey;
-          }
+          const result = await handlePageView(
+            {
+              pageId: page_id,
+              path,
+              revisionId: revision_id,
+              actorId: user._id.toString(),
+              credential: callerCredentialOf(c),
+              astVersion: c.get('astVersion'),
+            },
+            reads.getPageView,
+            pickRenderedAstShape,
+          );
+          if (result.status === 404) return c.json(result.body, 404);
+          if (result.status === 403) return c.json(result.body, 403);
           varyOnAstVersion(c);
 
-          // Fire-and-forget recently-viewed touch — Redis hiccups must
-          // not block the page read.
-          crowi.lru.add(user._id.toString(), page._id.toString())?.catch?.((err: unknown) => {
-            debug('lru.add failed (non-fatal):', err);
-          });
-
-          if (hasProjectedRevision(pageResponse)) {
-            return c.json({ page: pageResponse }, 200);
-          }
-          // Legacy data: an authorized page whose current Revision is gone is still served 200 with `revision`
-          // omitted, which the strict schema (required revision) does not describe. Keep that wire, not an error.
-          return c.json({ page: pageResponse as PageWithRevisionAndCallerAccess }, 200);
+          // Fire-and-forget recently-viewed touch — Redis hiccups must not block the page read.
+          return finishPageViewResponse(
+            () => c.json({ page: withRequiredRevisionForResponse(result.body.page) }, 200),
+            reads.recordRecentlyViewedPage,
+            user._id.toString(),
+            result.pageId,
+            (err) => debug('lru.add failed (non-fatal):', err),
+          );
         } catch (err) {
           const error = err as Error;
           debug('Error fetching page:', error.message);
 
-          if (error.message === 'Page not found' || error.name === 'Crowi:Page:NotFound') {
+          const refusal = classifyPageReadError(err);
+          if (refusal === 'hidden') {
             return c.json(PAGE_NOT_FOUND_BODY, 404);
           }
-          if (error.message === 'Page is not granted for the user') {
+          if (refusal === 'forbidden') {
             return c.json(PAGE_NOT_GRANTED_BODY, 403);
           }
           // feature-live-page-sync-reconcile — anything else (e.g. a
@@ -1047,7 +1014,7 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(
             );
             portalPageResponse.revision.meta = meta;
             // RFC-0023 §9 — same negotiation as the getPage detail path.
-            portalPageResponse.revision.renderedAst = pickRenderedAstShape(c.get('astVersion'), renderedAst) as Revision['renderedAst'];
+            portalPageResponse.revision.renderedAst = pickRenderedAstShape(c.get('astVersion'), renderedAst);
             portalPageResponse.revision.renderedAstArtifactKey = renderedAstArtifactKey;
           }
           varyOnAstVersion(c);
@@ -1574,13 +1541,8 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(
           }
 
           const populated = await populateAndEnrich(page, user);
-          const pageResponse = pageToResponse(populated);
-          if (hasProjectedRevision(pageResponse)) {
-            return c.json({ page: pageResponse, granted }, 200);
-          }
-          // Legacy data: a granted page whose seeded Revision is gone still answers 200 with `revision` omitted
-          // (the grant already happened), which the strict schema does not describe. Keep that wire, not an error.
-          return c.json({ page: pageResponse as PageWithRevision, granted }, 200);
+          // A granted page whose seeded Revision is gone still answers 200 with `revision` omitted (the grant already happened).
+          return c.json({ page: withRequiredRevisionForResponse(pageToResponse(populated)), granted }, 200);
         } catch (err) {
           if (isAuthorizationFrozenError(err)) return c.json(AUTHORIZATION_FROZEN_BODY, 409);
           const error = err as Error;

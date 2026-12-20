@@ -22,7 +22,7 @@ import { createDispatchAuthMiddleware } from '../mcp/dispatch';
 import { createPluginContext } from '../plugin/plugin-context';
 import { makePluginRouterScope } from '../plugin/registries';
 import { createMongooseActivityRepository } from '../repository/mongoose/activity-repository';
-import { createMongooseCommentRepository } from '../repository/mongoose/comment-repository';
+import { createMongooseCommentRepository, toCommentRow } from '../repository/mongoose/comment-repository';
 import { createMongooseLikeRepository } from '../repository/mongoose/like-repository';
 import { createMongooseMemberListRepository } from '../repository/mongoose/member-list-repository';
 import { createMongoosePageRepository } from '../repository/mongoose/page-repository';
@@ -36,6 +36,7 @@ import { createMemberListService } from '../service/member-list';
 import { requireRevisionReaderSnapshot } from '../service/page-access/revision-reachability';
 import { createPageCommentsService } from '../service/page-comments-read';
 import { createLikersService, createSeenUsersLister, createSeenUsersService, createWatchStatusService } from '../service/page-relations-read';
+import { createPageViewService, type RecordRecentlyViewedPage } from '../service/page-view';
 import { createRevisionDetailService, createRevisionsByIdsService } from '../service/revision-detail';
 import { createRevisionListService } from '../service/revision-list';
 import { createUserPageListServices } from '../service/user-page-list';
@@ -290,10 +291,11 @@ export const buildHonoApp = (crowi: Crowi) => {
   const userRepository = createMongooseUserRepository(crowi.model('User'));
   const likeRepository = createMongooseLikeRepository(crowi.model('Like'));
   const seenRepository = createMongooseSeenRepository(crowi.model('Seen'));
+  const pageRepository = createMongoosePageRepository(crowi.model('Page'));
   const userPageListServices = createUserPageListServices({
     users: userRepository,
     authorizer: createPageListReadAuthorizer(crowi),
-    pages: createMongoosePageRepository(crowi.model('Page')),
+    pages: pageRepository,
     likes: likeRepository,
     seen: seenRepository,
   });
@@ -305,7 +307,8 @@ export const buildHonoApp = (crowi: Crowi) => {
   const withWikiGuidelines = registerWikiGuidelinesRoutes(withBacklink, crowi);
   // The reads below are built once, before the first register call that takes them (comment registers ahead of
   // page and presence).
-  const pageReadAuthorizer = createPageReadAuthorizer(crowi);
+  const pageReadAuthorizers = createPageReadAuthorizer(crowi, pageRepository.viewStorage);
+  const pageReadAuthorizer = pageReadAuthorizers.authorizeRelated;
   const listSeenUsers = createSeenUsersLister({ users: userRepository });
   const pageRelationReads = {
     getSeenUsers: createSeenUsersService({ authorizer: pageReadAuthorizer, seen: seenRepository, listSeenUsers }),
@@ -319,7 +322,7 @@ export const buildHonoApp = (crowi: Crowi) => {
     }),
     listPageComments: createPageCommentsService({ authorizer: pageReadAuthorizer, comments: createMongooseCommentRepository(crowi.model('Comment')) }),
   };
-  const withComment = registerCommentRoutes(withWikiGuidelines, crowi, { listPageComments: pageRelationReads.listPageComments });
+  const withComment = registerCommentRoutes(withWikiGuidelines, crowi, { listPageComments: pageRelationReads.listPageComments, toCommentRow });
   // Revision MUST register before page / page-preview / pageCollab /
   // presence: it owns the `app.use('/pages/*', createJwtAuth(crowi))`
   // broad apply, and the downstream `/pages/*` handlers rely on that
@@ -339,7 +342,19 @@ export const buildHonoApp = (crowi: Crowi) => {
   // `/pages/*` auth apply revision installs, and so its `{pageId}/history` path
   // is matched before the bare `/pages` CRUD routes.
   const withPageHistory = registerPageHistoryRoutes(withRevision, crowi);
-  const withPage = registerPageRoutes(withPageHistory, crowi, pageRelationReads);
+  const getPageView = createPageViewService({
+    authorizer: pageReadAuthorizers.authorizeView,
+    pages: pageRepository,
+    readCallerAccess: pageReadAuthorizers.readCallerAccess,
+    likes: likeRepository,
+    seen: seenRepository,
+    computeRenderArtifacts,
+  });
+  // The recently-viewed list is a Redis sorted set; a missing Redis makes `add` a no-op.
+  const recordRecentlyViewedPage: RecordRecentlyViewedPage = async (actorId, pageId) => {
+    await crowi.lru.add(actorId, pageId);
+  };
+  const withPage = registerPageRoutes(withPageHistory, crowi, { ...pageRelationReads, getPageView, recordRecentlyViewedPage });
   // A Page's access policy rides on the same `/pages/*` JWT apply.
   const withPageAccess = registerPageAccessRoutes(withPage, crowi);
   const withPagePreview = registerPagePreviewRoutes(withPageAccess, crowi);

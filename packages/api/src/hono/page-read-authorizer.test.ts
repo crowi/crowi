@@ -15,6 +15,8 @@ import {
 } from 'src/test/authorization-fixtures';
 import { crowi } from 'src/test/setup';
 
+import { createMongoosePageRepository } from 'src/repository/mongoose/page-repository';
+
 import { createPageReadAuthorizer } from './page-read-authorizer';
 
 const GRANT_PUBLIC = 1;
@@ -22,12 +24,16 @@ const GRANT_OWNER = 4;
 const everyoneId = async (): Promise<Types.ObjectId> => (await collectionOf('roles').findOne({ normalizedName: 'everyone' }))?._id as Types.ObjectId;
 
 describe('createPageReadAuthorizer', () => {
-  let authorize: ReturnType<typeof createPageReadAuthorizer>;
+  let authorizers: ReturnType<typeof createPageReadAuthorizer>;
+  let repository: ReturnType<typeof createMongoosePageRepository>;
+  let authorize: ReturnType<typeof createPageReadAuthorizer>['authorizeRelated'];
   let actor: { _id: Types.ObjectId };
   let owner: { _id: Types.ObjectId };
 
   beforeAll(() => {
-    authorize = createPageReadAuthorizer(crowi);
+    repository = createMongoosePageRepository(crowi.model('Page'));
+    authorizers = createPageReadAuthorizer(crowi, repository.viewStorage);
+    authorize = authorizers.authorizeRelated;
   });
 
   beforeEach(async () => {
@@ -111,6 +117,54 @@ describe('createPageReadAuthorizer', () => {
       expect(spy).toHaveBeenCalledTimes(2);
       expect(spy.mock.calls[0]).toEqual([hexOf(page), { _id: actor._id }, {}]);
       expect(spy.mock.calls[1]).toEqual([hexOf(page), { _id: actor._id }, { deniedRead: 'forbidden' }]);
+    });
+  });
+
+  describe('authorizeView', () => {
+    const view = (target: Parameters<typeof authorizers.authorizeView>[0]['target']) =>
+      authorizers.authorizeView({ target, actorId: hexOf(actor._id), deniedRead: 'forbidden' });
+    const byId = (pageId: Types.ObjectId | string) => ({ kind: 'id', pageId: typeof pageId === 'string' ? pageId : hexOf(pageId) }) as const;
+
+    it('answers the same as the related read for an id, a path and a missing page', async () => {
+      const readable = await insertRawPage({ status: 'published', grant: GRANT_PUBLIC, creator: owner._id, path: '/view/readable' });
+      const ownerOnly = await insertRawPage({ status: 'published', grant: GRANT_OWNER, creator: owner._id, path: '/view/owner-only' });
+      const draft = await insertRawPage({ status: 'draft', grant: GRANT_PUBLIC, creator: owner._id, path: '/view/draft' });
+
+      expect(await view(byId(readable))).toEqual({ kind: 'allowed', pageId: hexOf(readable) });
+      expect(await view({ kind: 'path', path: '/view/readable', revisionId: null })).toEqual({ kind: 'allowed', pageId: hexOf(readable) });
+      expect(await view(byId(ownerOnly))).toEqual({ kind: 'forbidden' });
+      expect(await view({ kind: 'path', path: '/view/owner-only', revisionId: null })).toEqual({ kind: 'forbidden' });
+      expect(await view(byId(draft))).toEqual({ kind: 'hidden' });
+      expect(await view(byId(newId()))).toEqual({ kind: 'hidden' });
+      expect(await view({ kind: 'path', path: '/view/none', revisionId: null })).toEqual({ kind: 'hidden' });
+    });
+
+    it('rejects with a failure it cannot classify, such as a malformed id', async () => {
+      await expect(view(byId('not-an-object-id'))).rejects.toThrow();
+    });
+
+    it('issues a frozen scope that only this storage can read, and reads access only after the row was read', async () => {
+      const page = await insertRawPage({ status: 'published', grant: GRANT_PUBLIC, creator: owner._id });
+      const scope = await view(byId(page));
+      if (scope.kind !== 'allowed') throw new Error('expected allowed');
+      expect(Object.isFrozen(scope)).toBe(true);
+
+      const credential = { kind: 'web', scopes: new Set<string>() } as const;
+      expect(await authorizers.readCallerAccess(scope, credential)).toBeNull();
+      const row = await repository.findView(scope);
+      expect(row?.id).toBe(hexOf(page));
+
+      const otherStorage = createMongoosePageRepository(crowi.model('Page')).viewStorage;
+      expect(() => otherStorage.get(scope)).toThrow();
+      await expect(createMongoosePageRepository(crowi.model('Page')).findView(scope)).rejects.toThrow();
+    });
+
+    it('answers the access of the same page under legacy authority as null once read', async () => {
+      const page = await insertRawPage({ status: 'published', grant: GRANT_PUBLIC, creator: owner._id });
+      const scope = await view(byId(page));
+      if (scope.kind !== 'allowed') throw new Error('expected allowed');
+      await repository.findView(scope);
+      expect(await authorizers.readCallerAccess(scope, { kind: 'web', scopes: new Set<string>() })).toBeNull();
     });
   });
 });

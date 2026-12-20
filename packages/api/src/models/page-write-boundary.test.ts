@@ -782,6 +782,14 @@ describe('実repoのsource scanでPage view receiverの全member呼出しがread
     expect(calls.filter((call) => !allowed.has(call.member))).toEqual([]);
   });
 
+  it('lists the three direct-read statics of the page view among the reads, and calls them from the real repository', () => {
+    const repoRoot = nodePath.resolve(__dirname, '../../../..');
+    const names = ['locatePageForRead', 'authorizeLocatedPageRead', 'completeLocatedPageRead'];
+    for (const name of names) expect(boundary.PAGE_MODEL_READ_STATICS.has(name)).toBe(true);
+    const called = new Set(scan.scanPageViewMemberCalls(scan.createRepoProgram(repoRoot), { repoRoot }).map((call) => call.member));
+    for (const name of names) expect(called.has(name)).toBe(true);
+  });
+
   it('reports pushRevision, removePage and deleteOne reached through a binding, a chain, a PageModel argument and crowi.model inside page.ts, and not the raw Model', () => {
     const program = scan.createFixtureProgram({
       'packages/api/src/models/page.ts': `

@@ -1,7 +1,7 @@
 import type { PageListRowSource, PageRepository } from 'src/repository/page-repository';
 import type { PageListReadAuthorizer } from 'src/service/page-list-read-authorizer';
 import type { PageListReadScope } from 'src/service/page-list-read-scope';
-import { enrichPageListRows } from 'src/service/page-list-relations';
+import { enrichPageListRows, readPageRelationCounts } from 'src/service/page-list-relations';
 import {
   createInMemoryPageRepository,
   createInMemoryUserPageListRelations,
@@ -213,5 +213,55 @@ describe('enrichPageListRows', () => {
     expect(await enrichPageListRows({ likes, seen }, [], U.bob)).toEqual([]);
     expect(likes.countByPageIds).not.toHaveBeenCalled();
     expect(seen.countByPageIds).not.toHaveBeenCalled();
+  });
+});
+
+describe('readPageRelationCounts', () => {
+  const fakes = () => {
+    const likes = {
+      countByPageIds: jest.fn(async (_ids: readonly string[]): Promise<ReadonlyMap<string, number>> => new Map([[P.a, 2]])),
+      findLikedPageIds: jest.fn(async (_ids: readonly string[], _actor: string): Promise<ReadonlySet<string>> => new Set([P.a])),
+    };
+    const seen = { countByPageIds: jest.fn(async (_ids: readonly string[]): Promise<ReadonlyMap<string, number>> => new Map([[P.a, 7]])) };
+    return { likes, seen };
+  };
+
+  it('reads each kind once for the distinct ids and answers per id, with 0, 0, false for an id nothing names', async () => {
+    const deps = fakes();
+    const relationsOf = await readPageRelationCounts(deps, [P.a, P.b, P.a], U.bob);
+    expect(deps.likes.countByPageIds).toHaveBeenCalledTimes(1);
+    expect(deps.likes.countByPageIds).toHaveBeenCalledWith([P.a, P.b]);
+    expect(deps.seen.countByPageIds).toHaveBeenCalledWith([P.a, P.b]);
+    expect(deps.likes.findLikedPageIds).toHaveBeenCalledWith([P.a, P.b], U.bob);
+    expect(relationsOf(P.a)).toEqual({ likerCount: 2, seenUsersCount: 7, isLiked: true });
+    expect(relationsOf(P.b)).toEqual({ likerCount: 0, seenUsersCount: 0, isLiked: false });
+  });
+
+  it('skips the own-like read and likes nothing without an actor', async () => {
+    const deps = fakes();
+    const relationsOf = await readPageRelationCounts(deps, [P.a], null);
+    expect(deps.likes.findLikedPageIds).not.toHaveBeenCalled();
+    expect(deps.likes.countByPageIds).toHaveBeenCalledTimes(1);
+    expect(deps.seen.countByPageIds).toHaveBeenCalledTimes(1);
+    expect(relationsOf(P.a).isLiked).toBe(false);
+  });
+
+  it('reads nothing for no pages', async () => {
+    const deps = fakes();
+    const relationsOf = await readPageRelationCounts(deps, [], U.bob);
+    expect(deps.likes.countByPageIds).not.toHaveBeenCalled();
+    expect(deps.likes.findLikedPageIds).not.toHaveBeenCalled();
+    expect(deps.seen.countByPageIds).not.toHaveBeenCalled();
+    expect(relationsOf(P.a)).toEqual({ likerCount: 0, seenUsersCount: 0, isLiked: false });
+  });
+
+  it('starts all three reads before any of them has settled', async () => {
+    const never = new Promise<never>(() => {});
+    const deps = {
+      likes: { countByPageIds: jest.fn(() => never), findLikedPageIds: jest.fn(() => never) },
+      seen: { countByPageIds: jest.fn(() => never) },
+    };
+    void readPageRelationCounts(deps, [P.a], U.bob);
+    expect([deps.likes.countByPageIds, deps.likes.findLikedPageIds, deps.seen.countByPageIds].map((fn) => fn.mock.calls.length)).toEqual([1, 1, 1]);
   });
 });

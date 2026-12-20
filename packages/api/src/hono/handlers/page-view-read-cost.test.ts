@@ -2,6 +2,7 @@ import { binding, captureQueries, collectionOf, joinRole, makeRole, publishPolic
 import * as cutover from 'src/test/cutover-fixtures';
 import * as hierarchy from 'src/test/hierarchy-fixtures';
 import * as helpers from 'src/test/page-write-helpers';
+import { getPageWriteBoundaryMode, setPageWriteBoundaryMode } from 'src/models/page-write-boundary';
 import { app, crowi } from 'src/test/setup';
 import { authHeaders, createTestUser } from 'src/test/test-helpers';
 import * as evaluator from 'src/service/page-authorization-evaluator';
@@ -102,6 +103,27 @@ describe('GET /api/pages: database reads per page view', () => {
         expect(warm.total).toBeLessThanOrEqual(21);
       }
     });
+  });
+
+  it('model authority with the Page model closed: an id, a path and an earlier version are still served, with the same reads', async () => {
+    const before = getPageWriteBoundaryMode(crowi);
+    try {
+      await asModel(async () => {
+        setPageWriteBoundaryMode(crowi, 'closed');
+        for (const query of queries()) {
+          clearVerifiedBindingsForTests(crowi);
+          const cold = await measurePageRead(query);
+          const warm = await measurePageRead(query);
+          expect(cold.access).toMatchObject({ authorityMode: 'model', effectiveLevel: 'read' });
+          expect({ query, reads: cold.resolutions.map((r) => r.reads) }).toEqual({ query, reads: [15] });
+          expect({ query, reads: warm.resolutions.map((r) => r.reads) }).toEqual({ query, reads: [13] });
+          expect(cold.total).toBeLessThanOrEqual(23);
+          expect(warm.total).toBeLessThanOrEqual(21);
+        }
+      });
+    } finally {
+      setPageWriteBoundaryMode(crowi, before);
+    }
   });
 
   it.each([

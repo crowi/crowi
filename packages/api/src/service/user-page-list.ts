@@ -24,7 +24,7 @@ export type UserPageListDependencies = PageListRelationDependencies &
   Readonly<{
     users: Pick<UserRepository, 'findByUsername'>;
     authorizer: PageListReadAuthorizer;
-    pages: PageRepository;
+    pages: Pick<PageRepository, 'listByCreator' | 'listSubpagesByUserNamespace'>;
   }>;
 
 // A suspended user is gone but the pages they wrote stay browseable, so only the other statuses (registered,

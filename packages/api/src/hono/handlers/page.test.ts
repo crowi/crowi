@@ -6284,6 +6284,64 @@ describe('Routes /api/pages (Hono getPage — past revision / stale detection)',
     });
   });
 
+  describe('GET /api/pages: input selection and the recently-viewed record', () => {
+    it('prefers page_id over path, reads the current version for a revision_id that is not an id, and answers 404 for neither', async () => {
+      const first = await seedWithHistory('select-a');
+      const second = await seedWithHistory('select-b');
+      const headers = authHeaders(accessToken);
+
+      const both = await request(app).get('/api/pages').query({ page_id: first.pageId, path: second.path, revision_id: second.v1RevisionId }).set(headers);
+      expect(both.status).toBe(200);
+      expect(both.body.page._id).toBe(first.pageId);
+      expect(both.body.page.revision._id).toBe(first.v2RevisionId);
+
+      const garbage = await request(app).get('/api/pages').query({ path: first.path, revision_id: 'not-an-id' }).set(headers);
+      expect(garbage.status).toBe(200);
+      expect(garbage.body.page.revision._id).toBe(first.v2RevisionId);
+
+      const neither = await request(app).get('/api/pages').set(headers);
+      expect(neither.status).toBe(404);
+      expect(neither.body.error.code).toBe('PAGE_NOT_FOUND');
+    });
+
+    it('records the view once with the viewer and the page after a successful read, and not after a failed one', async () => {
+      const { path, pageId, v1RevisionId } = await seedWithHistory('lru-record');
+      const headers = authHeaders(accessToken);
+      const viewer = await crowi.model('User').findOne({ username: 'getRevTester' });
+      const lruAdd = jest.spyOn(crowi.lru, 'add').mockResolvedValue(undefined);
+      try {
+        expect((await request(app).get('/api/pages').query({ path, revision_id: v1RevisionId }).set(headers)).status).toBe(200);
+        expect(lruAdd).toHaveBeenCalledTimes(1);
+        expect(lruAdd).toHaveBeenCalledWith(viewer._id.toString(), pageId);
+
+        lruAdd.mockClear();
+        const missing = await request(app)
+          .get('/api/pages')
+          .query({ path: `${path}-nope` })
+          .set(headers);
+        const badRevision = await request(app).get('/api/pages').query({ path, revision_id: new Types.ObjectId().toString() }).set(headers);
+        expect([missing.status, badRevision.status]).toEqual([404, 404]);
+        expect(lruAdd).not.toHaveBeenCalled();
+      } finally {
+        lruAdd.mockRestore();
+      }
+    });
+
+    it('serves the page even when recording the view throws synchronously', async () => {
+      const { path } = await seedWithHistory('lru-throws');
+      const lruAdd = jest.spyOn(crowi.lru, 'add').mockImplementation(() => {
+        throw new Error('redis client exploded');
+      });
+      try {
+        const res = await request(app).get('/api/pages').query({ path }).set(authHeaders(accessToken));
+        expect(res.status).toBe(200);
+        expect(lruAdd).toHaveBeenCalledTimes(1);
+      } finally {
+        lruAdd.mockRestore();
+      }
+    });
+  });
+
   // feature-restricted-grant-share-banner Phase 1 — grant-on-first-access
   // is confined to `POST /pages/link-access`; `GET /pages?page_id=` (this
   // `page_id` branch) must stay byte-for-byte unchanged, for every caller

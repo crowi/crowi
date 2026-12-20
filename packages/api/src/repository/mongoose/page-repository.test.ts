@@ -1,4 +1,6 @@
+import request from 'supertest';
 import { Types } from 'mongoose';
+import { createPageReadAuthorizer } from 'src/hono/page-read-authorizer';
 import { pageListScopeToViewer } from 'src/models/page-list-read-filter';
 import { creatorPageListMatch } from 'src/models/page-visibility';
 import { readPageListScope, readViewer } from 'src/service/page-authorization-read';
@@ -9,8 +11,8 @@ import {
   type PageListFixture,
   type PageListHarness,
 } from 'src/test/page-list-repository-contract';
-import { crowi } from 'src/test/setup';
-import { createPageViaApi, createTestUser } from 'src/test/test-helpers';
+import { app, crowi } from 'src/test/setup';
+import { authHeaders, createPageViaApi, createTestUser } from 'src/test/test-helpers';
 import { PAGE_LIST_PAGE_SELECT } from 'src/util/page-list-projection';
 import { toPageListRowResponse } from 'src/util/page-list-response';
 
@@ -203,5 +205,128 @@ describe('mongoose page repository on stored data', () => {
       seenSpy.mockRestore();
       likedSpy.mockRestore();
     }
+  });
+});
+
+describe('mongoose page repository findView on stored data', () => {
+  const setup = async (name: string) => {
+    const { user, accessToken } = await createTestUser({ name, username: `${name}-${Date.now()}`, email: `${name}-${Date.now()}@example.test` });
+    const repository = createMongoosePageRepository(crowi.model('Page'));
+    const authorizers = createPageReadAuthorizer(crowi, repository.viewStorage);
+    const view = async (target: Parameters<typeof authorizers.authorizeView>[0]['target'], actorId = user._id.toString()) => {
+      const scope = await authorizers.authorizeView({ target, actorId, deniedRead: 'forbidden' });
+      if (scope.kind !== 'allowed') throw new Error(`expected allowed, got ${scope.kind}`);
+      return { scope, row: await repository.findView(scope) };
+    };
+    return { user, accessToken, repository, view };
+  };
+  const update = async (accessToken: string, pageId: string, body: string, revisionId: string) => {
+    const res = await request(app).put('/api/pages').set(authHeaders(accessToken)).send({ page_id: pageId, body, revision_id: revisionId });
+    expect(res.status).toBe(200);
+    return res.body.page as { revision: { _id: string } };
+  };
+
+  it('reads an id and a path to the same row with the current revision, its body and its users', async () => {
+    const { user, accessToken, view } = await setup('fv-current');
+    const path = `/user/${user.username}/current`;
+    const page = await createPageViaApi(accessToken, path, '# Title\n\nbody text');
+    const byId = await view({ kind: 'id', pageId: page._id });
+    const byPath = await view({ kind: 'path', path, revisionId: null });
+
+    for (const { row } of [byId, byPath]) {
+      expect(row).toMatchObject({
+        id: page._id,
+        path,
+        revision: { path, body: '# Title\n\nbody text', contentType: 'markdown', author: { id: user._id.toString(), username: user.username } },
+        renderSource: { body: '# Title\n\nbody text', contentType: 'markdown' },
+        creator: { id: user._id.toString() },
+        lastUpdateUser: { id: user._id.toString() },
+      });
+      expect(row?.createdAt).toBeInstanceOf(Date);
+      expect(row?.revision?.createdAt).toBeInstanceOf(Date);
+      expect(row?.latestRevision).toBe(row?.revision?.id);
+    }
+    expect(byPath.scope.pageId).toBe(page._id);
+  });
+
+  it('reads a named earlier version under the evidence the page was authorized on, keeping the latest id apart', async () => {
+    const { user, accessToken, view } = await setup('fv-history');
+    const path = `/user/${user.username}/history`;
+    const first = (await request(app).post('/api/pages').set(authHeaders(accessToken)).send({ path, body: 'first' })).body.page as {
+      _id: string;
+      revision: { _id: string };
+    };
+    const second = await update(accessToken, first._id, 'second', first.revision._id);
+
+    const old = await view({ kind: 'path', path, revisionId: first.revision._id });
+    expect(old.row?.revision).toMatchObject({ id: first.revision._id, body: 'first' });
+    expect(old.row?.renderSource?.body).toBe('first');
+    expect(old.row?.latestRevision).toBe(second.revision._id);
+
+    const current = await view({ kind: 'path', path, revisionId: null });
+    expect(current.row?.revision?.id).toBe(second.revision._id);
+    // An id read serves the current version and ignores any version a path would have named.
+    expect((await view({ kind: 'id', pageId: first._id })).row?.revision?.id).toBe(second.revision._id);
+  });
+
+  it('answers null for a version that is not reachable on the page and keeps the scope unread', async () => {
+    const { user, accessToken, view, repository } = await setup('fv-missing');
+    const path = `/user/${user.username}/missing`;
+    const page = await createPageViaApi(accessToken, path, 'text');
+    const other = await createPageViaApi(accessToken, `${path}-other`, 'other');
+    const otherRevision = (await request(app).get('/api/pages').set(authHeaders(accessToken)).query({ page_id: other._id })).body.page.revision._id as string;
+
+    for (const revisionId of [new Types.ObjectId().toString(), otherRevision]) {
+      const { scope, row } = await view({ kind: 'path', path, revisionId });
+      expect(row).toBeNull();
+      expect(repository.viewStorage.get(scope).completed).toBe(false);
+    }
+    // A revision id that is not an ObjectId is ignored: the current version is read.
+    expect((await view({ kind: 'path', path, revisionId: 'not-an-id' })).row?.id).toBe(page._id);
+  });
+
+  it('hands the renderer plain meta values and the stored AST itself, never Mongoose subdocuments or arrays', async () => {
+    const { user, accessToken, view, repository } = await setup('fv-plain');
+    const path = `/user/${user.username}/plain`;
+    const page = await createPageViaApi(accessToken, path, '# One\n\n## Two\n\n[[Other page]] and @someone\n\n```ts\nconst a = 1;\n```\n');
+    const { scope, row } = await view({ kind: 'id', pageId: page._id });
+
+    const stored = (await crowi.model('Revision').collection.findOne({ _id: new Types.ObjectId(row?.revision?.id) })) as {
+      meta?: Record<string, unknown>;
+      renderedAst?: unknown;
+    };
+    const isPlain = (value: unknown): boolean => {
+      if (Array.isArray(value)) {
+        return Object.getPrototypeOf(value) === Array.prototype && !('isMongooseArray' in value) && !('$__parent' in value) && value.every(isPlain);
+      }
+      if (value !== null && typeof value === 'object') {
+        return (
+          Object.getPrototypeOf(value) === Object.prototype &&
+          !('$__' in value) &&
+          !('$isMongooseDocumentArray' in value) &&
+          Object.values(value).every(isPlain)
+        );
+      }
+      return true;
+    };
+    for (const meta of [row?.revision?.meta, row?.renderSource?.meta]) {
+      expect(meta?.toc?.length).toBeGreaterThan(0);
+      expect(isPlain(meta)).toBe(true);
+      expect(JSON.parse(JSON.stringify(meta))).toEqual(JSON.parse(JSON.stringify(stored.meta)));
+    }
+    // The Mixed AST is the stored value as the document holds it, passed on without a copy.
+    const held = repository.viewStorage.get(scope).page?.revision as unknown as { renderedAst?: unknown };
+    expect(row?.renderSource?.renderedAst).toBe(held.renderedAst);
+    expect(JSON.parse(JSON.stringify(row?.renderSource?.renderedAst))).toEqual(JSON.parse(JSON.stringify(stored.renderedAst)));
+  });
+
+  it('refuses a scope this repository did not issue and a scope that was already bound', async () => {
+    const { user, accessToken, view, repository } = await setup('fv-foreign');
+    const page = await createPageViaApi(accessToken, `/user/${user.username}/foreign`, 'text');
+    const { scope } = await view({ kind: 'id', pageId: page._id });
+    const other = createMongoosePageRepository(crowi.model('Page'));
+    await expect(other.findView(scope)).rejects.toThrow();
+    expect(() => repository.viewStorage.remember(scope, repository.viewStorage.get(scope))).toThrow();
+    await expect(repository.findView(Object.freeze({ kind: 'allowed' as const, pageId: page._id }))).rejects.toThrow();
   });
 });
