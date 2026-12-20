@@ -292,10 +292,42 @@ export async function readViewer(
   return (await resolveReadViewer(crowi, actorId, level, opts, sameRequestAs)).viewer;
 }
 
-/** What `actorId` may list at read level, as plain values: the authorization is resolved once, here, and the scope is what a repository filters with. */
-export async function readPageListScope(crowi: Crowi, actorId: Types.ObjectId, lifecycle: PageListLifecycle): Promise<PageListReadScope> {
-  const { scope } = await resolveReadViewer(crowi, actorId, 'read', { lifecycle });
+/**
+ * The viewer each issued list scope was built with, keyed by the scope object itself: a scope is only trusted when this
+ * resolution issued it, and the access projection reads the snapshot back through the same object.
+ */
+const listScopeViewers = new WeakMap<PageListReadScope, PageViewer>();
+
+/** The viewer an issued list scope was built with, or undefined for a scope no resolution here issued (a copy, a forgery). */
+export const getPageListScopeViewer = (scope: PageListReadScope): PageViewer | undefined => listScopeViewers.get(scope);
+
+/**
+ * What `actorId` may list at read level, as plain values: the authorization is resolved once, here, and the scope is
+ * what a repository filters with. `sameRequestAs` is a scope this request already had issued for the same actor: the new
+ * scope (another lifecycle) is derived from that scope's snapshot instead of resolving the actor again, and rejects if the
+ * authority it was issued under no longer holds.
+ */
+export async function readPageListScope(
+  crowi: Crowi,
+  actorId: Types.ObjectId,
+  lifecycle: PageListLifecycle,
+  sameRequestAs?: PageListReadScope,
+): Promise<PageListReadScope> {
+  let base: PageViewer | undefined;
+  if (sameRequestAs) {
+    base = listScopeViewers.get(sameRequestAs);
+    if (!base || sameRequestAs.actorId !== actorId.toHexString()) throw new Error('the list scope to derive from was not issued for this actor');
+    if (sameRequestAs.kind === 'denied') {
+      const denied: PageListReadScope = { kind: 'denied', authority: sameRequestAs.authority, actorId: sameRequestAs.actorId, lifecycle };
+      const viewer = pageListScopeToViewer(denied);
+      listScopeViewers.set(denied, viewer);
+      return denied;
+    }
+  }
+  const { viewer, scope } = await resolveReadViewer(crowi, actorId, 'read', { lifecycle }, base);
   if (!scope) throw new Error('a read-level resolution issued no list scope');
+  if (sameRequestAs && scope.authority !== sameRequestAs.authority) throw new Error('the authority changed while the list scopes of one request were derived');
+  listScopeViewers.set(scope, viewer);
   return scope;
 }
 

@@ -1,14 +1,16 @@
 import { Types } from 'mongoose';
 
 import { pageListScopeToViewer } from 'src/models/page-list-read-filter';
-import { creatorPageListMatch } from 'src/models/page-visibility';
+import { creatorPageListMatch, readStartWithPageListMatch } from 'src/models/page-visibility';
 import type { AuthorizedLocatedPageRead, LocatedPageRead, PageDocument, PageModel } from 'src/models/page';
 import type { ModelAccessHandle } from 'src/service/page-authorization-evaluator';
+import type { ListAccessTarget } from 'src/service/page-list-read-authorizer';
+import type { PageListReadScope } from 'src/service/page-list-read-scope';
 import type { PageViewTarget } from 'src/service/page-read-authorizer';
 import { PAGE_LIST_PAGE_SELECT } from 'src/util/page-list-projection';
 import { toPageListRowSource, toPageViewRowSource } from 'src/util/page-response';
 
-import type { PageListResult, PageRepository, PageViewReadEvidence } from '../page-repository';
+import type { PageListOptions, PageListResult, PageRepository, PageViewReadEvidence, PortalCandidate } from '../page-repository';
 
 /** What one view authorization decided, kept for the reads that follow it: the Page row and Revision it allowed, who for, and the access snapshot it was decided under. */
 export type PageViewReadRecord = {
@@ -30,7 +32,32 @@ export type MongoosePageViewStorage = Readonly<{
   get: (scope: PageViewReadEvidence) => PageViewReadRecord;
 }>;
 
-export const createMongoosePageRepository = (pages: PageModel): PageRepository & { viewStorage: MongoosePageViewStorage } => {
+/**
+ * What one listing found for its portal Page, kept for the reads that follow: the located Page row, the authorization of
+ * the revision to show (the canonical one is the list scope's own; a historical one is added by `rememberAuthorized`),
+ * and the Page once completed.
+ */
+export type PortalReadRecord = {
+  scope: PageListReadScope;
+  located: LocatedPageRead;
+  authorized: AuthorizedLocatedPageRead | null;
+  completed: PageDocument | null;
+};
+
+/**
+ * Joins what a listing reads with the access projection that follows it, for one request: a row is found again only by
+ * the very object that was returned, under the very scope it was read with, and a portal candidate only by the
+ * object `locatePortal` returned. A row or candidate from another request, or a scope that was copied, is not found.
+ */
+export type MongoosePageListStorage = Readonly<{
+  getCandidate: (candidate: PortalCandidate, scope: PageListReadScope) => PortalReadRecord;
+  rememberAuthorized: (candidate: PortalCandidate, scope: PageListReadScope, authorized: AuthorizedLocatedPageRead) => void;
+  getRowPage: (row: ListAccessTarget, scope: PageListReadScope) => PageDocument | undefined;
+}>;
+
+export const createMongoosePageRepository = (
+  pages: PageModel,
+): PageRepository & { viewStorage: MongoosePageViewStorage; listStorage: MongoosePageListStorage } => {
   const records = new WeakMap<PageViewReadEvidence, PageViewReadRecord>();
   const viewStorage: MongoosePageViewStorage = {
     locate: (target) =>
@@ -48,15 +75,50 @@ export const createMongoosePageRepository = (pages: PageModel): PageRepository &
     },
   };
 
+  const portalRecords = new WeakMap<PortalCandidate, PortalReadRecord>();
+  const rowEvidence = new WeakMap<ListAccessTarget, { scope: PageListReadScope; page: PageDocument }>();
+  const portalRecordOf = (candidate: PortalCandidate, scope: PageListReadScope): PortalReadRecord => {
+    const record = portalRecords.get(candidate);
+    if (!record || record.scope !== scope) throw new Error('Unknown portal candidate');
+    return record;
+  };
+  const listStorage: MongoosePageListStorage = {
+    getCandidate: portalRecordOf,
+    rememberAuthorized: (candidate, scope, authorized) => {
+      const record = portalRecordOf(candidate, scope);
+      if (authorized.page !== record.located.page || authorized.target !== record.located.target)
+        throw new Error('The authorization is not for this portal candidate');
+      record.authorized = authorized;
+    },
+    getRowPage: (row, scope) => {
+      const evidence = rowEvidence.get(row);
+      return evidence && evidence.scope === scope ? evidence.page : undefined;
+    },
+  };
+
+  // The rows leave as plain values; the Page each came from is kept for the access projection of the same request.
+  const toListResult = (scope: PageListReadScope, rawPages: readonly PageDocument[], total: number): PageListResult => {
+    const rows = rawPages.map((page) => {
+      const row = toPageListRowSource(page);
+      rowEvidence.set(row, { scope, page });
+      return row;
+    });
+    return { rows, total };
+  };
+
   // The author and last editor are populated here (the Revision's author comes with `findListByCreator`), so a row leaves
   // this adapter as plain values.
-  const toResult = async (rawPages: PageDocument[], total: number): Promise<PageListResult> => {
+  const toResult = async (scope: PageListReadScope, rawPages: PageDocument[], total: number): Promise<PageListResult> => {
     const populated = (await pages.populate(rawPages, [{ path: 'creator' }, { path: 'lastUpdateUser' }])) as unknown as PageDocument[];
-    return { rows: populated.map(toPageListRowSource), total };
+    return toListResult(scope, populated, total);
   };
+
+  const sortDirection = (order: PageListOptions['order']): 1 | -1 => (order === 'asc' ? 1 : -1);
+  const excludedObjectIds = (ids: readonly string[]): Types.ObjectId[] => ids.map((id) => new Types.ObjectId(id));
 
   return {
     viewStorage,
+    listStorage,
     findView: async (scope) => {
       const record = viewStorage.get(scope);
       const page = await pages.completeLocatedPageRead(record.authorized);
@@ -73,11 +135,55 @@ export const createMongoosePageRepository = (pages: PageModel): PageRepository &
         pages.findListByCreator({ _id: creator }, { limit, offset, select: PAGE_LIST_PAGE_SELECT }, viewer),
         pages.countDocuments(creatorPageListMatch(creator, viewer)),
       ]);
-      return toResult(rawPages, total);
+      return toResult(scope, rawPages, total);
     },
     listSubpagesByUserNamespace: async (prefix, scope, window) => {
       const { rawPages, total } = await pages.findSubpagesByUserNamespace(prefix, pageListScopeToViewer(scope), window);
-      return toResult(rawPages, total);
+      return toResult(scope, rawPages, total);
+    },
+    // The rows and the count share the one viewer's `readStartWithPageListMatch`, and run in parallel.
+    listByPath: async (path, scope, { limit, offset, sort, order, excludeIds }) => {
+      const viewer = pageListScopeToViewer(scope);
+      const excluded = excludedObjectIds(excludeIds);
+      const [rawPages, total] = await Promise.all([
+        pages.findListByStartWith(path, viewer, { limit, offset, sort, desc: sortDirection(order), excludeIds: excluded, select: PAGE_LIST_PAGE_SELECT }),
+        pages.countDocuments(readStartWithPageListMatch(path, viewer, { excludeIds: excluded })),
+      ]);
+      return toResult(scope, rawPages, total);
+    },
+    listReadable: async (prefix, scope, { limit, offset, sort, order, excludeIds }) => {
+      const { rawPages, total } = await pages.findReadableList(pageListScopeToViewer(scope), {
+        limit,
+        offset,
+        sort,
+        desc: sortDirection(order),
+        excludeIds: excludedObjectIds(excludeIds),
+        ...(prefix !== undefined ? { prefix } : {}),
+      });
+      return toListResult(scope, rawPages, total);
+    },
+    locatePortal: async (path, revisionId, scope) => {
+      const found = await pages.locateListPortalForRead(path, revisionId, scope);
+      if (found === null) return null;
+      const located = found.kind === 'canonical' ? found.authorized : found.located;
+      const candidate: PortalCandidate = Object.freeze({ id: located.page._id.toHexString(), revisionKind: found.kind });
+      portalRecords.set(candidate, { scope, located, authorized: found.kind === 'canonical' ? found.authorized : null, completed: null });
+      return candidate;
+    },
+    completePortal: async (candidate, scope) => {
+      const record = portalRecordOf(candidate, scope);
+      if (record.authorized === null) throw new Error('The portal revision was not authorized');
+      const page = await pages.completeLocatedPageRead(record.authorized);
+      if (page === null) return null;
+      record.completed = page;
+      return candidate;
+    },
+    readPortalRow: async (candidate, scope) => {
+      const record = portalRecordOf(candidate, scope);
+      if (record.completed === null) throw new Error('The portal was not completed');
+      const row = toPageViewRowSource(record.completed);
+      rowEvidence.set(row, { scope, page: record.completed });
+      return row;
     },
   };
 };

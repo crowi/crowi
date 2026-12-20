@@ -36,7 +36,7 @@ const wrappedPageModelCall = (prefix) => `[${prefix}.type=${TS_WRAPPER}]${pageMo
 
 const PAGE_READ_GUARD_SELECTORS = [
   // Statics that take no viewer.
-  "CallExpression[callee.type='MemberExpression'][callee.object.name='Page'][callee.property.name=/^(findById|findOne|findPageById|findPageByPath|findPagesByIds|isExistById|isExistByPath|exists|findExistingTwin|findUpdatedList|getStreamOfFindAll|findUnfurlablePages|findUnfurlablePagesByIds|findUnfurlablePagesByPaths|locatePageForRead|authorizeLocatedPageRead|completeLocatedPageRead)$/]",
+  "CallExpression[callee.type='MemberExpression'][callee.object.name='Page'][callee.property.name=/^(findById|findOne|findPageById|findPageByPath|findPagesByIds|isExistById|isExistByPath|exists|findExistingTwin|findUpdatedList|getStreamOfFindAll|findUnfurlablePages|findUnfurlablePagesByIds|findUnfurlablePagesByPaths|locatePageForRead|authorizeLocatedPageRead|completeLocatedPageRead|findReadableList|locateListPortalForRead)$/]",
   "CallExpression[callee.type='MemberExpression'][callee.property.name='isGrantedFor']",
   // A call on an unbound model escapes the `Page.<static>` selector above, so every such call is refused.
   `CallExpression[callee.type='MemberExpression']${pageModelCall('callee.object')}`,
@@ -376,12 +376,36 @@ export default defineConfig([
     ],
   ),
   readLayerDependencyGuard(['src/service/page-list-read-scope.ts'], [], 'The page list read scope'),
-  readLayerDependencyGuard(['src/service/page-list-read-authorizer.ts'], [], 'The page list read authorizer port', ['src/service/page-list-read-scope']),
+  readLayerDependencyGuard(['src/service/page-list-read-authorizer.ts'], [], 'The page list read authorizer port', [
+    '@crowi/api-contract',
+    'src/repository/page-repository',
+    'src/service/page-caller-access',
+    'src/service/page-list-read-scope',
+  ]),
   readLayerDependencyGuard(
     ['src/repository/page-repository.ts'],
     [],
     'The page repository type',
-    ['src/service/page-list-read-scope', 'src/repository/revision-repository', 'src/service/page-read-authorizer'],
+    ['@crowi/api-contract', 'src/service/page-list-read-scope', 'src/repository/revision-repository', 'src/service/page-read-authorizer'],
+  ),
+  readLayerDependencyGuard(
+    ['src/service/page-list.ts'],
+    ['src/service/page-list-relations', 'src/service/page-view', 'src/util/pagination'],
+    'The path list service',
+    [
+      '@crowi/api-contract',
+      'src/repository/page-repository',
+      'src/service/page-list-read-scope',
+      'src/service/page-list-read-authorizer',
+      'src/service/page-caller-access',
+      'src/service/revision-render-artifacts',
+    ],
+  ),
+  readLayerDependencyGuard(
+    ['src/hono/handlers/page-list.ts'],
+    ['@crowi/api-contract', 'src/util/page-list-response', 'src/util/page-view-response'],
+    'The path list handler',
+    ['src/service/page-list', 'src/util/rendered-ast-value'],
   ),
   readLayerDependencyGuard(
     ['src/service/page-list-relations.ts'],
@@ -603,6 +627,32 @@ export default defineConfig([
       'src/service/revision-render-artifacts',
       'src/repository/page-repository',
     ],
+  ),
+  readLayerDependencyGuard(
+    ['src/hono/handlers/page-list.test-d.ts'],
+    [],
+    'The path list type test',
+    ['@crowi/api-contract', 'src/service/page-list', 'src/repository/page-repository', 'src/util/pagination', './page-list'],
+  ),
+  readLayerUnitTestDependencyGuard(
+    ['src/service/page-list.unit.test.ts'],
+    ['./page-list', 'src/test/page-list-repository-contract'],
+    'The path list service unit test',
+    [
+      '@crowi/api-contract',
+      'src/repository/page-repository',
+      'src/service/page-list-read-scope',
+      'src/service/page-list-read-authorizer',
+      'src/service/page-caller-access',
+      'src/service/page-view',
+      'src/service/revision-render-artifacts',
+    ],
+  ),
+  readLayerUnitTestDependencyGuard(
+    ['src/hono/handlers/page-list.unit.test.ts'],
+    ['./page-list'],
+    'The path list handler unit test',
+    ['@crowi/api-contract', 'src/service/page-list', 'src/util/rendered-ast-value'],
   ),
   readLayerUnitTestDependencyGuard(
     ['src/hono/handlers/page-view.unit.test.ts'],
