@@ -171,7 +171,7 @@ export function createFixtureProgram(files: Readonly<Record<string, string>>, re
 // Shared machinery
 // ---------------------------------------------------------------------------------------------
 
-const REVISION_LIST_ADAPTER_FILE = 'packages/api/src/repository/mongoose/revision-repository.ts';
+const REVISION_REPOSITORY_ADAPTER_FILES: ReadonlySet<string> = new Set(['packages/api/src/repository/mongoose/revision-repository.ts']);
 
 type ReceiverClass = 'page-model' | 'page-document' | 'page-native' | 'revision-model' | 'revision-native' | 'site-writer' | 'other' | 'unresolved';
 
@@ -731,7 +731,7 @@ export class Scanner {
         return this.classifyBinding(decl, seen, inner);
       }
       if (ts.isParameter(decl)) {
-        if (this.isRevisionListAdapterModelParameter(decl, inner)) return 'revision-model';
+        if (this.isRevisionRepositoryAdapterModelParameter(decl, inner)) return 'revision-model';
         const typed = this.classifyByType(inner);
         if (typed === 'page-document' || typed === 'other') return typed;
         return this.classifyParameter(decl, seen, inner);
@@ -746,9 +746,9 @@ export class Scanner {
    * The revision-list adapter declares its model parameters as `RevisionModel`, which `classifyByType` cannot tell
    * from any other concrete model type. Scoped to that one file by declaration so no other typed parameter changes class.
    */
-  private isRevisionListAdapterModelParameter(decl: ts.ParameterDeclaration, node: ts.Node): boolean {
+  private isRevisionRepositoryAdapterModelParameter(decl: ts.ParameterDeclaration, node: ts.Node): boolean {
     if (!this.revisionModelSymbol) return false;
-    if (this.relative(decl.getSourceFile().fileName) !== REVISION_LIST_ADAPTER_FILE) return false;
+    if (!REVISION_REPOSITORY_ADAPTER_FILES.has(this.relative(decl.getSourceFile().fileName))) return false;
     const nonNull = this.checker.getNonNullableType(this.checker.getTypeAtLocation(node));
     const symbol = nonNull.aliasSymbol ?? nonNull.getSymbol();
     return symbol === this.revisionModelSymbol;
