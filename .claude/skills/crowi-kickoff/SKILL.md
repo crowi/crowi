@@ -293,7 +293,7 @@ printf '%s\n' "/agmsg actas <id>" > <scratch>/kickoff-actas.txt
 
 ```bash
 cat > <scratch>/kickoff-instruction.txt <<'MSG'
-crowi-kickoff からの指示です。まず `~/.agents/skills/agmsg/scripts/actas-claim.sh "$(pwd)" claude-code <id> "$CLAUDE_CODE_SESSION_ID"` を実行し、出力に delivery=native があれば agmsg の新着はそのまま届くので、何も起動しないでください。無いときだけ ~/.dotfiles/bin/agmsg-wait <id> を Bash の run_in_background: true・timeout: 2147483647 で起動してください (Monitor は使わない。新着で終了したら対応する前に同じコマンドで起動し直す)。次に /crowi-feature <id> を実行してください。COMMITTED まで完走したら /crowi-complete-feature、中断・引き継ぎ時は /crowi-handoff を実行。push は禁止(ユーザー指示待ち)。判断に詰まったら advisor ではなく manager に agmsg で相談してください。
+crowi-kickoff からの指示です。まず `~/.agents/skills/agmsg/scripts/actas-claim.sh "$(pwd)" claude-code <id> "$CLAUDE_CODE_SESSION_ID"` を実行し、出力に delivery=native があれば agmsg の新着はそのまま届くので、何も起動しないでください。無いときだけ ~/.dotfiles/bin/agmsg-wait <id> を Bash の run_in_background: true・timeout: 2147483647 で起動してください (Monitor は使わない。新着で終了したら対応する前に同じコマンドで起動し直す)。続けて node .claude/scripts/session-recovery.mjs claim --role implementer --task <id> で役割を記録してください (再起動の後、SessionStart hook がこの task の続け方を知らせます。出力の status が conflict なら別のセッションが同じ task を持っているので、実装に入らず manager に知らせる。このスクリプトがまだ無いラインの checkout なら飛ばす)。次に /crowi-feature <id> を実行してください。COMMITTED まで完走したら /crowi-complete-feature、中断・引き継ぎ時は /crowi-handoff を実行。push は禁止(ユーザー指示待ち)。判断に詰まったら advisor ではなく manager に agmsg で相談してください。
 MSG
 ~/.dotfiles/bin/tmux-submit "<claude の pane_id>" <scratch>/kickoff-instruction.txt
 ```
@@ -308,6 +308,7 @@ MSG
 cd <worktree-abs-path> && claude
 → 最初に: /agmsg actas <id>        (受信を自分宛に絞る。省くと他 role 宛まで流れ込む)
 → 続けて: actas-claim.sh で delivery=native を確かめ、出ないときだけ ~/.dotfiles/bin/agmsg-wait <id> を background Bash (timeout 2147483647) で起動 (Monitor は使わない)
+→ 記録:   node .claude/scripts/session-recovery.mjs claim --role implementer --task <id>
 → 次に:   /crowi-feature <id>
 → 完了時: /crowi-complete-feature / 中断時: /crowi-handoff
 ```
