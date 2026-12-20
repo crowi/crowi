@@ -1,5 +1,15 @@
 # @crowi/plugin-storage-aws-s3
 
+## 0.1.0-rc.6
+
+### Patch Changes
+
+- ee5ab27: Depends on the 2.x `@crowi/plugin-api` (the range follows the version published with this release), which now shares Crowi's version, so a runner installs a single copy of the plugin SDK.
+- Updated dependencies [e0d7c0b]
+- Updated dependencies [ee5ab27]
+  - @crowi/plugin-api@2.0.0-rc.43
+  - @crowi/plugin-aws@0.1.0-rc.3
+
 ## 0.1.0-alpha.5
 
 ### Patch Changes
