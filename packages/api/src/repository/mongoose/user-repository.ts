@@ -1,0 +1,21 @@
+import { Types } from 'mongoose';
+
+import type { UserDocument, UserModel } from 'src/models/user';
+
+import type { UserProfileRow, UserRepository } from '../user-repository';
+
+export const toUserProfileRow = (user: UserDocument): UserProfileRow => ({
+  id: user._id.toString(),
+  username: user.username,
+  name: user.name,
+  email: user.email,
+  image: user.image,
+  introduction: user.introduction,
+  createdAt: user.createdAt,
+  admin: user.admin,
+  status: user.status,
+});
+
+export const createMongooseUserRepository = (users: UserModel): UserRepository => ({
+  findActiveByIds: async (ids) => (await users.findUsersByIds(ids.map((id) => new Types.ObjectId(id)))).map(toUserProfileRow),
+});

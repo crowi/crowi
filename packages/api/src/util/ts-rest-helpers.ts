@@ -1,5 +1,4 @@
 import type { PageUser, UserPublic } from '@crowi/api-contract';
-import { UserPublicStatus } from '@crowi/api-contract';
 import type { RenderActor } from '@crowi/plugin-api';
 import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
@@ -7,14 +6,8 @@ import type { PageDocument } from 'src/models/page';
 import { isDraftStatusHiddenFrom, pageCreatorId } from 'src/models/page-visibility';
 import type { UserDocument } from 'src/models/user';
 import { isValidObjectId } from './object-id';
-import {
-  DELETED_USER_PROFILE,
-  isDeletedUserStatus,
-  type NormalizedPageUserSource,
-  publicEmail,
-  toISOStringOrNull,
-  toNormalizedPageUser,
-} from './response-fields';
+import { DELETED_USER_PROFILE, isDeletedUserStatus, type NormalizedPageUserSource, toISOStringOrNull, toNormalizedPageUser } from './response-fields';
+import { buildUserPublicResponse, toUserPublicResponse, type UserPublicSource } from './user-public-response';
 
 /**
  * A User row as it appears after populate or a lean/select read. `status` is a required key (it may be
@@ -59,39 +52,23 @@ export const toPlainPageUserSource = (user: PopulatedUserRef): NormalizedPageUse
 
 export const toPageUser = (user: PopulatedUserRef): PageUser => toNormalizedPageUser(toPlainPageUserSource(user));
 
-type UserPublicStatusValue = (typeof UserPublicStatus)[keyof typeof UserPublicStatus];
-const KNOWN_USER_STATUSES = new Set<number>(Object.values(UserPublicStatus));
-
-/**
- * Narrow Mongo's `status: number` to the typed enum on the wire. Hand-edited
- * rows or pre-migration data outside 1..5 collapse to `undefined` so the
- * response still satisfies the schema instead of 500-ing in the response
- * validator.
- */
-const toUserStatus = (status: number | undefined): UserPublicStatusValue | undefined => {
-  return status !== undefined && KNOWN_USER_STATUSES.has(status) ? (status as UserPublicStatusValue) : undefined;
-};
-
-const toUserPublicWith = (user: UserDocument | PopulatedUserRef, email: (stored: string | undefined) => string): UserPublic => ({
-  _id: toStringId(user._id),
+const toUserPublicSource = (user: UserDocument | PopulatedUserRef): UserPublicSource => ({
   id: toStringId(user._id),
-  username: user.username ?? '',
-  name: user.name ?? '',
-  email: email(user.email),
-  image: user.image ?? null,
-  introduction: user.introduction ?? '',
-  createdAt: toISOStringOrNull(user.createdAt) ?? new Date().toISOString(),
-  admin: user.admin ?? false,
-  status: toUserStatus(user.status),
+  username: user.username,
+  name: user.name,
+  email: user.email,
+  image: user.image,
+  introduction: user.introduction,
+  createdAt: user.createdAt,
+  admin: user.admin,
+  status: user.status,
 });
 
-export const toUserPublic = (user: UserDocument | PopulatedUserRef): UserPublic => {
-  const base = toUserPublicWith(user, publicEmail);
-  return isDeletedUserStatus(user.status) ? { ...base, ...DELETED_USER_PROFILE } : base;
-};
+export const toUserPublic = (user: UserDocument | PopulatedUserRef): UserPublic => toUserPublicResponse(toUserPublicSource(user));
 
 /** Admin screens show the stored identity of every account, deleted ones included, so nothing is blanked. */
-export const toAdminUserPublic = (user: UserDocument | PopulatedUserRef): UserPublic => toUserPublicWith(user, (stored) => stored ?? '');
+export const toAdminUserPublic = (user: UserDocument | PopulatedUserRef): UserPublic =>
+  buildUserPublicResponse(toUserPublicSource(user), (stored) => stored ?? '');
 
 /** A deleted user, or a populated one with the profile a response needs, as a PageUser; `null` when the reference is not a populated User row. */
 export const resolvePageUser = (value: unknown): PageUser | null => {
