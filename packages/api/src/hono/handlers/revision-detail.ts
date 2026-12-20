@@ -1,8 +1,11 @@
 import Debug from 'debug';
 
+import type { RenderedAstValue } from '@crowi/api-contract';
+
 import type { RevisionRenderMeta } from 'src/repository/revision-repository';
 import type { GetRevision, GetRevisionsByIds } from 'src/service/revision-detail';
 import { isValidObjectId } from 'src/util/object-id';
+import type { PickRenderedAstShape } from 'src/util/rendered-ast-value';
 import { type RevisionBaseJson, toRevisionBodyResponse } from 'src/util/revision-response';
 
 import { invalidRequestBody, PAGE_NOT_FOUND_BODY } from './_helpers/errors';
@@ -14,12 +17,12 @@ export const MAX_REVISION_IDS = 10;
 export type RevisionDetailHttpInput = Readonly<{ id: string; actorId: string; astVersion?: number }>;
 export type RevisionsByIdsHttpInput = Readonly<{ ids: string; actorId: string }>;
 
-export type PickRenderedAstShape = (requestedVersion: number | undefined, root: unknown) => unknown;
+export type { PickRenderedAstShape };
 
 export type RevisionDetailJson = RevisionBaseJson & {
   body: string;
   meta?: RevisionRenderMeta;
-  renderedAst?: unknown;
+  renderedAst?: RenderedAstValue;
   renderedAstArtifactKey?: string;
 };
 

@@ -36,7 +36,7 @@ const wrappedPageModelCall = (prefix) => `[${prefix}.type=${TS_WRAPPER}]${pageMo
 
 const PAGE_READ_GUARD_SELECTORS = [
   // Statics that take no viewer.
-  "CallExpression[callee.type='MemberExpression'][callee.object.name='Page'][callee.property.name=/^(findById|findOne|findPageById|findPageByPath|findPagesByIds|isExistById|isExistByPath|exists|findExistingTwin|findUpdatedList|getStreamOfFindAll|findUnfurlablePages|findUnfurlablePagesByIds|findUnfurlablePagesByPaths)$/]",
+  "CallExpression[callee.type='MemberExpression'][callee.object.name='Page'][callee.property.name=/^(findById|findOne|findPageById|findPageByPath|findPagesByIds|isExistById|isExistByPath|exists|findExistingTwin|findUpdatedList|getStreamOfFindAll|findUnfurlablePages|findUnfurlablePagesByIds|findUnfurlablePagesByPaths|locatePageForRead|authorizeLocatedPageRead|completeLocatedPageRead)$/]",
   "CallExpression[callee.type='MemberExpression'][callee.property.name='isGrantedFor']",
   // A call on an unbound model escapes the `Page.<static>` selector above, so every such call is refused.
   `CallExpression[callee.type='MemberExpression']${pageModelCall('callee.object')}`,
@@ -289,7 +289,7 @@ export default defineConfig([
     ['src/hono/handlers/revision-detail.ts'],
     ['debug', './_helpers/errors', 'src/util/object-id', 'src/util/revision-response'],
     'The revision detail handler',
-    ['src/service/revision-detail', 'src/repository/revision-repository'],
+    ['@crowi/api-contract', 'src/service/revision-detail', 'src/repository/revision-repository', 'src/util/rendered-ast-value'],
   ),
   readLayerDependencyGuard(
     ['src/hono/handlers/revision.ts'],
@@ -310,7 +310,7 @@ export default defineConfig([
       },
     ],
   ),
-  readLayerDependencyGuard(['src/service/page-read-authorizer.ts'], [], 'The page read authorizer port'),
+  readLayerDependencyGuard(['src/service/page-read-authorizer.ts'], [], 'The page read authorizer port', ['@crowi/api-contract', 'src/service/page-caller-access']),
   readLayerDependencyGuard(
     [
       'src/repository/seen-repository.ts',
@@ -350,13 +350,13 @@ export default defineConfig([
   ),
   readLayerDependencyGuard(
     ['src/hono/handlers/page-relations-read.ts'],
-    ['./_helpers/errors', 'src/util/object-id', 'src/util/user-public-response'],
+    ['./_helpers/errors', './_helpers/related-page-read', 'src/util/user-public-response'],
     'The page relations read handler',
     ['@crowi/api-contract', 'src/service/page-relations-read'],
   ),
   readLayerDependencyGuard(
     ['src/hono/handlers/page-comments.ts'],
-    ['./_helpers/errors', 'src/util/object-id', 'src/util/comment-response'],
+    ['./_helpers/errors', './_helpers/related-page-read', 'src/util/comment-response'],
     'The page comments handler',
     ['@crowi/api-contract', 'src/service/page-comments-read'],
   ),
@@ -375,7 +375,12 @@ export default defineConfig([
   ),
   readLayerDependencyGuard(['src/service/page-list-read-scope.ts'], [], 'The page list read scope'),
   readLayerDependencyGuard(['src/service/page-list-read-authorizer.ts'], [], 'The page list read authorizer port', ['src/service/page-list-read-scope']),
-  readLayerDependencyGuard(['src/repository/page-repository.ts'], [], 'The page repository type', ['src/service/page-list-read-scope', 'src/repository/revision-repository']),
+  readLayerDependencyGuard(
+    ['src/repository/page-repository.ts'],
+    [],
+    'The page repository type',
+    ['src/service/page-list-read-scope', 'src/repository/revision-repository', 'src/service/page-read-authorizer'],
+  ),
   readLayerDependencyGuard(
     ['src/service/page-list-relations.ts'],
     [],
@@ -418,6 +423,49 @@ export default defineConfig([
       'src/repository/seen-repository',
     ],
   ),
+  readLayerDependencyGuard(['src/util/rendered-ast-value.ts'], [], 'The rendered AST value helper', ['@crowi/api-contract']),
+  readLayerDependencyGuard(
+    ['src/service/page-view.ts'],
+    ['src/service/page-list-relations'],
+    'The page view service',
+    [
+      '@crowi/api-contract',
+      'src/service/page-read-authorizer',
+      'src/service/page-caller-access',
+      'src/service/revision-render-artifacts',
+      'src/repository/page-repository',
+    ],
+  ),
+  readLayerDependencyGuard(
+    ['src/util/page-view-response.ts'],
+    ['src/util/page-list-response', 'src/util/revision-response', 'src/util/rendered-ast-value'],
+    'The page view response projection',
+    ['@crowi/api-contract', 'src/repository/revision-repository', 'src/service/page-view'],
+  ),
+  readLayerDependencyGuard(
+    ['src/hono/handlers/page-view.ts'],
+    ['./_helpers/errors', 'src/util/page-view-response'],
+    'The page view handler',
+    ['src/service/page-view', 'src/service/page-caller-access', 'src/util/rendered-ast-value'],
+  ),
+  readLayerDependencyGuard(['src/hono/handlers/_helpers/related-page-read.ts'], ['./errors', 'src/util/object-id'], 'The related page read helper'),
+  // The comment routes still read the Comment model directly, so only the repository adapter import is closed off.
+  {
+    files: ['src/hono/handlers/comment.ts'],
+    rules: {
+      'no-restricted-imports': [
+        'error',
+        {
+          patterns: [
+            {
+              group: ['src/repository/mongoose/**', '**/repository/mongoose/**'],
+              message: 'The comment routes take the comment mapper by injection, not from a repository adapter.',
+            },
+          ],
+        },
+      ],
+    },
+  },
   // T: ordinary test files only (`src/test/**` carved back out — matches
   // the eslintrc override's `excludedFiles`). Ordered AFTER D and matching
   // the same files D does, so — per flat config's same-rule-replace
@@ -480,7 +528,7 @@ export default defineConfig([
     ['src/hono/handlers/revision-detail.unit.test.ts'],
     ['./revision-detail', 'src/util/revision-response', 'src/util/response-fields'],
     'The revision detail handler unit test',
-    ['src/repository/revision-repository', 'src/service/revision-detail'],
+    ['@crowi/api-contract', 'src/repository/revision-repository', 'src/service/revision-detail', 'src/util/rendered-ast-value'],
   ),
   readLayerUnitTestDependencyGuard(
     ['src/service/page-relations-read.unit.test.ts'],
@@ -541,5 +589,23 @@ export default defineConfig([
     ['./user-page-list', 'src/util/page-list-response'],
     'The user page list handler unit test',
     ['src/service/user-page-list', 'src/repository/page-repository', 'src/service/page-list-relations'],
+  ),
+  readLayerUnitTestDependencyGuard(
+    ['src/service/page-view.unit.test.ts'],
+    ['./page-view'],
+    'The page view service unit test',
+    [
+      '@crowi/api-contract',
+      'src/service/page-read-authorizer',
+      'src/service/page-caller-access',
+      'src/service/revision-render-artifacts',
+      'src/repository/page-repository',
+    ],
+  ),
+  readLayerUnitTestDependencyGuard(
+    ['src/hono/handlers/page-view.unit.test.ts'],
+    ['./page-view', 'src/util/page-view-response'],
+    'The page view handler unit test',
+    ['@crowi/api-contract', 'src/service/page-view', 'src/repository/page-repository', 'src/util/rendered-ast-value'],
   ),
 ]);

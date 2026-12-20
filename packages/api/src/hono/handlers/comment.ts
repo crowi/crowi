@@ -27,7 +27,7 @@ import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import type { CommentDocument } from 'src/models/comment';
 import type { PageDocument } from 'src/models/page';
-import { toCommentRow } from 'src/repository/mongoose/comment-repository';
+import type { PageCommentRow } from 'src/repository/comment-repository';
 import { findReachableRevisionRef, findRevisionOwnerRef } from 'src/service/page-access/revision-reachability';
 import { authorizeRevisionPage } from 'src/service/page-authorization-read';
 import { authorizePageMutation } from 'src/service/page-authorization-write';
@@ -53,14 +53,14 @@ const COMMENT_NOT_FOUND_BODY = {
   error: { code: 'COMMENT_NOT_FOUND' as const, message: 'Comment not found' as const },
 };
 
-/** A Comment document (creator populated) as the API response; `POST` and the revision branch still read the document directly. */
-const commentToResponse = (comment: CommentDocument) => toCommentResponse(toCommentRow(comment));
-
 export const registerCommentRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(
   app: E,
   crowi: Crowi,
-  reads: Readonly<{ listPageComments: ListPageComments }>,
+  reads: Readonly<{ listPageComments: ListPageComments; toCommentRow: (comment: CommentDocument) => PageCommentRow }>,
 ) => {
+  /** A Comment document (creator populated) as the API response; `POST` and the revision branch still read the document directly. */
+  const commentToResponse = (comment: CommentDocument) => toCommentResponse(reads.toCommentRow(comment));
+
   const Comment = crowi.model('Comment');
   const Page = crowi.model('Page');
   const Watcher = crowi.model('Watcher');

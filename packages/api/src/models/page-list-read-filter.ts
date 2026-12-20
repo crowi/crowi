@@ -114,7 +114,7 @@ export function buildModelReadFilterFromSets(
       $or: chunk.map((pair) => ({ _id: new Types.ObjectId(pair.pageId), redirectTo: null, effectiveAccessPolicyId: new Types.ObjectId(pair.policyId) })),
     });
   }
-  if (arms.length === 0) return { _id: { $in: [] } } as QueryFilter<PageDocument>;
+  if (arms.length === 0) return MATCH_NOTHING;
   const clauses: Record<string, unknown>[] = [
     { redirectTo: null },
     { accessPolicyTransition: null },
