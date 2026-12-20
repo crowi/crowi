@@ -351,7 +351,16 @@ PHASE_DIGESTS=()
       else
         VALIDATED_PHASES=$((VALIDATED_PHASES + 1))
         while IFS= read -r line; do
-          [[ "$line" == WARN:\ * ]] && add_warning "phase $phase: ${line#WARN: }"
+          [[ "$line" == WARN:\ * ]] || continue
+          # Every phase runs in the same checkout, so a missing manifest is
+          # one fact, reported once rather than once per phase.
+          if [[ "$line" == "WARN: testCollect cannot be checked:"* ]]; then
+            [[ -n "${TEST_COLLECT_WARNED:-}" ]] && continue
+            TEST_COLLECT_WARNED=1
+            add_warning "${line#WARN: }"
+            continue
+          fi
+          add_warning "phase $phase: ${line#WARN: }"
         done <"$phase_stderr_file"
       fi
     done
@@ -451,6 +460,7 @@ if [[ -n "$MAP_ERRORS" ]]; then
 fi
 
 CHANGE_PATHS=()
+declare -A NEW_CHANGE_PATHS=()
 REFERENCE_PATHS=()
 REFERENCE_SYMBOLS=()
 declare -A SEEN_REFERENCE_PAIRS=()
@@ -512,6 +522,7 @@ while IFS=$'\034' read -r path status symbols reuse; do
       )
     fi
   elif [[ "$status" == "new" ]]; then
+    NEW_CHANGE_PATHS["$path"]=1
     # A resumed pipeline (--structure-only) re-validates after earlier phases
     # of the same spec have already created their `new` files. Such a path is
     # accepted only when it did not exist at grounded_at, so a spec that marks
@@ -679,6 +690,7 @@ fi
 
 TEST_AC_IDS=""
 TEST_ROW_ERRORS=""
+TEST_FILES=()
 while IFS=$'\034' read -r ac_id test_file test_case test_level; do
   [[ -z "$ac_id" ]] && continue
   TEST_AC_IDS="${TEST_AC_IDS}${TEST_AC_IDS:+$'\n'}${ac_id}"
@@ -693,6 +705,19 @@ while IFS=$'\034' read -r ac_id test_file test_case test_level; do
       # Test file is always a strict record (design decision 2) — freshness
       # for it stays the existing whole-file diff/dirty check.
       add_reference "$test_file" ""
+      # gate / review / manual rows point at a source, a document or a human
+      # check rather than at a test, so no runner is expected to collect them.
+      case "$(printf '%s' "$test_level" | tr '[:upper:]' '[:lower:]')" in
+        gate | review | manual) ;;
+        *) TEST_FILES+=("$test_file") ;;
+      esac
+      # A test plan row pointing at a file that does not exist maps the AC to
+      # nothing. A test the spec creates is declared as a `status: new` Change
+      # in the implementation map. Skipped under --structure-only, where an
+      # earlier phase may already have created or moved the file.
+      if [[ "$STRUCTURE_ONLY" -eq 0 && ! -f "$test_file" && -z "${NEW_CHANGE_PATHS[$test_file]:-}" ]]; then
+        TEST_ROW_ERRORS="${TEST_ROW_ERRORS}${TEST_ROW_ERRORS:+$'\n'}test plan Test file does not exist and is not declared as a status: new Change in the implementation map for $ac_id: $test_file"
+      fi
     fi
   fi
   if [[ -z "$test_case" ]]; then
@@ -732,6 +757,60 @@ if [[ -n "$TEST_ROW_ERRORS" ]]; then
   while IFS= read -r error; do
     [[ -n "$error" ]] && add_error "$error"
   done <<<"$TEST_ROW_ERRORS"
+fi
+
+# A test plan file that exists but that no runner collects maps the AC to a
+# test that never runs. Which files each runner collects is declared once, as
+# globs in .claude/dev-cycle.json `testCollect`, read from the repository the
+# validator runs in. Without that file there is nothing to check against, so
+# it only warns.
+# test_file_registered_by_package_change <file>: 0 when <file> is a new test
+# (a status: new Change) and the package.json of its nearest enclosing package
+# is itself a Change in the implementation map. That is how a spec registers a
+# test with a runner that testCollect cannot know about yet: a new package
+# bringing its own runner, or a runner that lists its files one by one in a
+# package.json script. testCollect learns the file once it lands (the
+# manifest's own tests compare it with those scripts).
+declare -A CHANGE_PATH_SET=()
+for change_path in "${CHANGE_PATHS[@]:-}"; do
+  [[ -n "$change_path" ]] && CHANGE_PATH_SET["$change_path"]=1
+done
+test_file_registered_by_package_change() {
+  local file="$1" dir manifest
+  [[ -n "${NEW_CHANGE_PATHS[$file]:-}" ]] || return 1
+  dir="$(dirname -- "$file")"
+  while :; do
+    if [[ "$dir" == "." ]]; then manifest="package.json"; else manifest="$dir/package.json"; fi
+    [[ -n "${CHANGE_PATH_SET[$manifest]:-}" ]] && return 0
+    [[ -f "$manifest" || "$dir" == "." ]] && return 1
+    dir="$(dirname -- "$dir")"
+  done
+}
+
+if [[ "${#TEST_FILES[@]}" -gt 0 ]]; then
+  TEST_COLLECT_MANIFEST="$(git rev-parse --show-toplevel 2>/dev/null || pwd)/.claude/dev-cycle.json"
+  TEST_COLLECT_SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/test-collect.mjs"
+  UNIQUE_TEST_FILES=()
+  while IFS= read -r test_file; do
+    [[ -n "$test_file" ]] && UNIQUE_TEST_FILES+=("$test_file")
+  done < <(printf '%s\n' "${TEST_FILES[@]}" | awk '!seen[$0]++')
+  TEST_UNCOLLECTED="$(node "$TEST_COLLECT_SCRIPT" "$TEST_COLLECT_MANIFEST" "${UNIQUE_TEST_FILES[@]}" 2>&1)"
+  case "$?" in
+    0) ;;
+    1)
+      while IFS= read -r test_file; do
+        [[ -z "$test_file" ]] && continue
+        test_file_registered_by_package_change "$test_file" && continue
+        add_error "test plan Test file is not collected by any test runner (no testCollect glob in .claude/dev-cycle.json matches it): $test_file"
+      done <<<"$TEST_UNCOLLECTED"
+      ;;
+    3)
+      add_warning "testCollect cannot be checked: .claude/dev-cycle.json does not exist in this checkout"
+      ;;
+    *)
+      add_error "testCollect in .claude/dev-cycle.json cannot be used: $TEST_UNCOLLECTED"
+      ;;
+  esac
 fi
 
 if [[ -z "$AC_IDS" ]]; then

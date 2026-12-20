@@ -230,7 +230,9 @@ AC には stable ID を付ける。
 | AC-1 | `src/export/export.test.ts` | 10万件を複数バッチで出力する | integration |
 ```
 
-各行の Test file / Case / Level は空欄にしない。Test file は repo-relative path にする(新設予定なら spec 作成時点で未存在でもよい)。
+各行の Test file / Case / Level は空欄にしない。Test file は repo-relative path にする。まだ無いファイル (この spec で新設するテスト) は、実装マップに `status: new` の Change として書く。宣言の無い未存在のファイルを指すと validator が止める (`--structure-only` では見ない)。
+
+Test file は test runner が集める場所になければならない。runner ごとに集めるファイルの glob は `.claude/dev-cycle.json` の `testCollect` に書いてあり、validator はどの glob にも一致しない Test file を止める。Level が `gate` / `review` / `manual` の行はソース・文書・人の確認を指すので対象外。runner が集める場所の外に置く新しいテスト (新しい package とその runner、または `packages/api-contract` や `test:scripts:sh` のようにファイルを 1 つずつ script に並べる runner) は、そのテストを囲む package の `package.json` を実装マップの Change に書けば通る。そのテストを着地させる変更では `testCollect` にも足す (`.claude/skills/_shared/tests/test-collect.test.mjs` が runner の設定と食い違いを検出する)。`.claude/dev-cycle.json` が無い checkout では検査できないので、`WARN` を 1 回出すだけにする。
 
 正常系・異常系・認証認可のうち該当するケースを列挙する。プロジェクト固有の critical-flow 表がある場合は e2e 対象もここで確定する。
 

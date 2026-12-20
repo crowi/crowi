@@ -453,6 +453,97 @@ awk '
 status="$(run_validator "$REPO" "$BEFORE_RANGE_SPEC" "$OUTPUT")"
 assert_status 0 "$status" "markers before the first operational section must be accepted ($(cat "$OUTPUT"))"
 
+# Test plan files must exist (or be declared status: new) and be collected by a
+# runner, per .claude/dev-cycle.json testCollect in the checkout being validated.
+status="$(run_validator "$REPO" "$READY_SPEC" "$OUTPUT")"
+assert_status 0 "$status" "a checkout without .claude/dev-cycle.json must still be ready ($(cat "$OUTPUT"))"
+[[ "$(grep -c '^WARN: testCollect cannot be checked' "$OUTPUT")" -eq 1 ]] ||
+  fail "a missing manifest must be warned about exactly once ($(cat "$OUTPUT"))"
+
+COLLECT_REPO="$TMP_ROOT/collect-repo"
+cp -R "$REPO" "$COLLECT_REPO"
+git -C "$COLLECT_REPO" reset -q --hard "$BASE_SHA"
+mkdir -p "$COLLECT_REPO/.claude"
+write_manifest() { printf '%s\n' "$1" >"$COLLECT_REPO/.claude/dev-cycle.json"; }
+COLLECT_SPEC="$COLLECT_REPO/specs/ready.md"
+write_ready_spec "$COLLECT_SPEC" "$BASE_SHA" "src/export/export.ts"
+
+write_manifest '{"testCollect": ["src/**/*.test.ts"]}'
+status="$(run_validator "$COLLECT_REPO" "$COLLECT_SPEC" "$OUTPUT")"
+assert_status 0 "$status" "a collected test file must be accepted ($(cat "$OUTPUT"))"
+grep -q '^WARN: testCollect' "$OUTPUT" && fail "a present manifest must not be warned about"
+
+write_manifest '{"testCollect": ["test/**/*.test.ts"]}'
+status="$(run_validator "$COLLECT_REPO" "$COLLECT_SPEC" "$OUTPUT")"
+assert_status 1 "$status" "a test file no runner collects must be rejected"
+grep -q 'not collected by any test runner.*: src/export/export.test.ts$' "$OUTPUT" || fail "uncollected failure must name the file ($(cat "$OUTPUT"))"
+
+# gate / review / manual rows point at sources, not tests: no runner expected.
+GATE_ROW_SPEC="$COLLECT_REPO/specs/gate-row.md"
+# Backticks are literal markdown delimiters in the fixture.
+# shellcheck disable=SC2016
+sed '/^| AC-1 |/a\
+| AC-1 | `src/export/cursor.ts` | cursor の型が変わらない | gate |\
+| AC-1 | `src/export/export.ts` | 出力を目で確かめる | Manual |' "$COLLECT_SPEC" >"$GATE_ROW_SPEC"
+write_manifest '{"testCollect": ["src/**/*.test.ts"]}'
+status="$(run_validator "$COLLECT_REPO" "$GATE_ROW_SPEC" "$OUTPUT")"
+assert_status 0 "$status" "gate and manual rows must not need a runner ($(cat "$OUTPUT"))"
+
+write_manifest '{"testCollect": "src/**/*.test.ts"}'
+status="$(run_validator "$COLLECT_REPO" "$COLLECT_SPEC" "$OUTPUT")"
+assert_status 1 "$status" "a malformed testCollect must be rejected"
+grep -q 'testCollect in .claude/dev-cycle.json cannot be used' "$OUTPUT" || fail "malformed manifest failure must say so"
+
+# A test plan file that does not exist must be declared as a status: new Change.
+write_manifest '{"testCollect": ["src/**/*.test.ts"]}'
+MISSING_TEST_SPEC="$COLLECT_REPO/specs/missing-test.md"
+sed 's#src/export/export.test.ts#src/export/stream.test.ts#' "$COLLECT_SPEC" >"$MISSING_TEST_SPEC"
+status="$(run_validator "$COLLECT_REPO" "$MISSING_TEST_SPEC" "$OUTPUT")"
+assert_status 1 "$status" "a test plan file that does not exist and is not declared new must be rejected"
+grep -q 'does not exist and is not declared as a status: new Change.*src/export/stream.test.ts' "$OUTPUT" || fail "missing test file failure must name the file"
+set +e
+(cd "$COLLECT_REPO" && "$VALIDATOR" --structure-only "$MISSING_TEST_SPEC") >"$OUTPUT" 2>&1
+status=$?
+set -e
+assert_status 0 "$status" "--structure-only must not require the test file to exist ($(cat "$OUTPUT"))"
+
+# add_new_change <spec> <path>: appends a status: new Change to the map.
+add_new_change() {
+  # Backticks are literal markdown delimiters in the fixture.
+  # shellcheck disable=SC2016
+  sed -i.bak "/^- reuse: \`src\/export\/cursor.ts#iterateCursor\`/a\\
+\\
+### Change: \`$2\`\\
+\\
+- status: new\\
+- symbols: \`newEntry\`\\
+- changes: 新しく作る。\\
+- reuse: none — 新設" "$1"
+}
+NEW_TEST_SPEC="$COLLECT_REPO/specs/new-test.md"
+cp "$MISSING_TEST_SPEC" "$NEW_TEST_SPEC"
+add_new_change "$NEW_TEST_SPEC" "src/export/stream.test.ts"
+status="$(run_validator "$COLLECT_REPO" "$NEW_TEST_SPEC" "$OUTPUT")"
+assert_status 0 "$status" "a new test file declared status: new and collected must be accepted ($(cat "$OUTPUT"))"
+
+# A new test outside every glob is accepted only when the spec also changes the
+# package.json of its enclosing package (a new package with its own runner, or
+# a runner that lists its files in a script).
+NEW_PKG_SPEC="$COLLECT_REPO/specs/new-pkg.md"
+sed 's#src/export/stream.test.ts#pkgs/widget/src/widget.test.ts#' "$NEW_TEST_SPEC" >"$NEW_PKG_SPEC"
+status="$(run_validator "$COLLECT_REPO" "$NEW_PKG_SPEC" "$OUTPUT")"
+assert_status 1 "$status" "a new test file outside every glob must be rejected without a package.json change"
+grep -q 'not collected by any test runner.*pkgs/widget/src/widget.test.ts' "$OUTPUT" || fail "new uncollected failure must name the file"
+add_new_change "$NEW_PKG_SPEC" "pkgs/widget/package.json"
+status="$(run_validator "$COLLECT_REPO" "$NEW_PKG_SPEC" "$OUTPUT")"
+assert_status 0 "$status" "a new test registered by a new package.json in the map must be accepted ($(cat "$OUTPUT"))"
+EXISTING_FILE_SPEC="$COLLECT_REPO/specs/existing-uncollected.md"
+write_manifest '{"testCollect": ["test/**/*.test.ts"]}'
+cp "$COLLECT_SPEC" "$EXISTING_FILE_SPEC"
+add_new_change "$EXISTING_FILE_SPEC" "package.json"
+status="$(run_validator "$COLLECT_REPO" "$EXISTING_FILE_SPEC" "$OUTPUT")"
+assert_status 1 "$status" "an existing test file no runner collects must be rejected even with a package.json change"
+
 REUSE_REPO="$TMP_ROOT/reuse-repo"
 cp -R "$REPO" "$REUSE_REPO"
 git -C "$REUSE_REPO" reset -q --hard "$BASE_SHA"
