@@ -228,6 +228,27 @@ export default defineConfig([
       'no-restricted-syntax': ['error', DUPLICATE_GUARD_SELECTOR, ...PAGE_READ_GUARD_SELECTORS],
     },
   },
+  readLayerDependencyGuard(['src/repository/member-list-repository.ts'], [], 'The member list repository type'),
+  readLayerDependencyGuard(['src/service/member-list.ts'], [], 'The member list service', ['src/repository/member-list-repository']),
+  readLayerDependencyGuard(
+    ['src/hono/handlers/member-list.ts'],
+    [],
+    'The member list handler',
+    ['@crowi/api-contract', 'src/service/member-list'],
+  ),
+  readLayerDependencyGuard(
+    ['src/hono/handlers/member-list-route.ts'],
+    ['@crowi/api-contract', 'debug', '../middleware/auth', '../middleware/require-scope', './member-list', './_helpers/errors'],
+    'The member list route registration',
+    ['@hono/zod-openapi', 'src/crowi', '../app', 'src/service/member-list'],
+    [
+      {
+        selector: "CallExpression[callee.type='MemberExpression'][callee.property.name='model']",
+        message: 'Route registration does not read a model; the injected service and repository do.',
+      },
+    ],
+  ),
+  readLayerDependencyGuard(['src/test/member-list-repository-contract.ts'], [], 'The member list repository contract', ['src/repository/member-list-repository']),
   readLayerDependencyGuard(
     ['src/hono/handlers/revision-list.ts'],
     ['@crowi/api-contract', 'debug', './_helpers/errors', 'src/service/revision-list', 'src/util/object-id', 'src/util/response-fields'],
@@ -326,6 +347,15 @@ export default defineConfig([
       ],
     },
   },
+  readLayerUnitTestDependencyGuard(
+    ['src/service/member-list.unit.test.ts'],
+    ['./member-list', 'src/test/member-list-repository-contract'],
+    'The member list service unit test',
+    ['src/repository/member-list-repository'],
+  ),
+  readLayerUnitTestDependencyGuard(['src/hono/handlers/member-list.unit.test.ts'], ['./member-list'], 'The member list handler unit test', [
+    'src/service/member-list',
+  ]),
   readLayerUnitTestDependencyGuard(
     ['src/service/revision-list.unit.test.ts'],
     ['./revision-list', 'src/test/revision-list-repository-contract'],
