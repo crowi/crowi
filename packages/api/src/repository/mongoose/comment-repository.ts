@@ -41,4 +41,5 @@ export const toCommentRow = (comment: CommentDocument): PageCommentRow => {
 
 export const createMongooseCommentRepository = (comments: CommentModel): CommentRepository => ({
   listByPageId: async (pageId) => (await comments.getCommentsByPageId(new Types.ObjectId(pageId))).map(toCommentRow),
+  countByCreatorId: async (creatorId) => comments.countDocuments({ creator: new Types.ObjectId(creatorId) }),
 });

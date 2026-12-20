@@ -2,7 +2,7 @@ import type { ListPagesRequest, PageCallerAccess } from '@crowi/api-contract';
 
 import type { PageListRowSource, PageRepository, PageViewRow, PortalCandidate, SortedPageListWindow } from 'src/repository/page-repository';
 import type { CallerAccessCredential } from 'src/service/page-caller-access';
-import type { ListAccessMap, PageListAccessAuthorizer, PageListReadAuthorizer } from 'src/service/page-list-read-authorizer';
+import { type ListAccessMap, type PageListAccessAuthorizer, type PageListReadAuthorizer, issuePageListScope } from 'src/service/page-list-read-authorizer';
 import type { PageListLifecycle, PageListReadScope } from 'src/service/page-list-read-scope';
 import { type PageListRelationCounts, type PageListRelationDependencies, readPageRelationCounts } from 'src/service/page-list-relations';
 import { computePageViewArtifacts, type PageViewResult } from 'src/service/page-view';
@@ -77,11 +77,8 @@ const NO_ACCESS: ListAccessMap = new Map();
 export const createPathListService =
   (deps: PathListDependencies): ListPagesByPath =>
   async ({ actorId, credential, selection, window }) => {
-    const issue = async (lifecycle: PageListLifecycle, sameRequestAs?: PageListReadScope): Promise<PageListReadScope> => {
-      const scope = await deps.authorizer({ actorId, lifecycle, ...(sameRequestAs ? { sameRequestAs } : {}) });
-      if (scope.actorId !== actorId || scope.lifecycle !== lifecycle) throw new Error('the list scope was issued for another actor or lifecycle');
-      return scope;
-    };
+    const issue = (lifecycle: PageListLifecycle, sameRequestAs?: PageListReadScope): Promise<PageListReadScope> =>
+      issuePageListScope(deps.authorizer, { actorId, lifecycle, ...(sameRequestAs ? { sameRequestAs } : {}) });
     const listScope = await issue(selection.lifecycle);
 
     const showsPortal = selection.kind === 'root' || (selection.kind === 'path' && !selection.isTrashPath);

@@ -9,7 +9,8 @@ import type { BookmarkDocument } from 'src/models/bookmark';
 import type { PageDocument } from 'src/models/page';
 import type { UserDocument } from 'src/models/user';
 import { type EnrichedPage, type PageLike, pageToListRowResponse, populatePageRelationData } from 'src/util/page-response';
-import { type PopulatedUser, resolvePageUser, toISOStringOrNull, toStringId } from 'src/util/ts-rest-helpers';
+import { toBookmarkListRowResponse } from 'src/util/bookmark-list-response';
+import { type PopulatedUser, toBookmarkListMetadata, toStringId } from 'src/util/ts-rest-helpers';
 
 export interface BookmarkLike {
   _id: Types.ObjectId | string;
@@ -29,17 +30,9 @@ export interface BookmarkLike {
  * bookmark by page id.
  */
 export const bookmarkToListRowResponse = (bookmark: BookmarkDocument | BookmarkLike, enrichedPage: EnrichedPage) => {
-  return { ...bookmarkBase(bookmark), page: pageToListRowResponse(enrichedPage) };
-};
-
-const bookmarkBase = (bookmark: BookmarkDocument | BookmarkLike) => {
   const obj: BookmarkLike =
     typeof (bookmark as BookmarkDocument).toObject === 'function' ? (bookmark as BookmarkDocument).toObject() : (bookmark as BookmarkLike);
-  return {
-    _id: toStringId(obj._id),
-    user: resolvePageUser(obj.user) ?? toStringId(obj.user as Types.ObjectId | string),
-    createdAt: toISOStringOrNull(obj.createdAt) || new Date().toISOString(),
-  };
+  return toBookmarkListRowResponse(toBookmarkListMetadata(obj), pageToListRowResponse(enrichedPage));
 };
 
 /**

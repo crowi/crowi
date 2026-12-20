@@ -1,6 +1,7 @@
 import { LIST_PAGES_PREFIX_LIMIT, LIST_PAGES_PREFIX_OFFSET, type ListPagesRequest, type ListPagesResponse } from '@crowi/api-contract';
 
-import type { ListPagesByPath, PathListDetail, PathListInput, PathListResult } from 'src/service/page-list';
+import type { CreatorPageListInput, CreatorPageListResult, ListPagesByCreator } from 'src/service/creator-page-list';
+import type { ListPagesByPath, PathListRow, PathListDetail, PathListInput, PathListResult } from 'src/service/page-list';
 import { toPageCommonResponseFields, toPageListRowResponse } from 'src/util/page-list-response';
 import { toPageViewResponse, toPageViewRevisionResponse } from 'src/util/page-view-response';
 import type { PickRenderedAstShape } from 'src/util/rendered-ast-value';
@@ -42,12 +43,18 @@ const toContentPageResponse = ({ row, relations, access }: PathListDetail): NonN
   };
 };
 
+/** A listed row as the response carries it: the lean row, its relations and the caller's access (a value or null, never absent). */
+export const toPageListRowWithAccess = ({ row, relations, access }: PathListRow): ListPagesResponse['pages'][number] => ({
+  ...toPageListRowResponse({ ...row, ...relations }),
+  access,
+});
+
 /**
  * The list response of one service result. List rows stay lean (their Revision carries no body, meta or AST); the portal
  * is a full page view, the same projection the page detail uses, including the AST negotiation.
  */
 export const toPageListResponse = (result: PathListResult, astVersion: number | undefined, pickAst: PickRenderedAstShape): ListPagesResponse => ({
-  pages: result.rows.map(({ row, relations, access }) => ({ ...toPageListRowResponse({ ...row, ...relations }), access })),
+  pages: result.rows.map(toPageListRowWithAccess),
   pager: result.pager,
   portalPage: result.portalPage ? toPageViewResponse(result.portalPage, astVersion, pickAst) : null,
   contentPage: result.contentPage ? toContentPageResponse(result.contentPage) : null,
@@ -64,3 +71,27 @@ export const handlePageList = async (
   astVersion: number | undefined,
   pickAst: PickRenderedAstShape,
 ): Promise<ListPagesResponse> => toPageListResponse(await list(input), astVersion, pickAst);
+
+export type CreatorPageListHttpResult = { kind: 'user-not-found'; body: ListPagesResponse } | { kind: 'ok'; body: ListPagesResponse };
+
+/** A creator listing has no portal, no content Page and no path prefix; a user who does not exist has no `contentPage` key at all. */
+export const toCreatorPageListResponse = (result: CreatorPageListResult): CreatorPageListHttpResult => {
+  if (result.kind === 'user-not-found') {
+    return { kind: 'user-not-found', body: { pages: [], pager: result.pager, portalPage: null, total: 0, portalPathOccupied: false } };
+  }
+  return {
+    kind: 'ok',
+    body: {
+      pages: result.rows.map(toPageListRowWithAccess),
+      pager: result.pager,
+      portalPage: null,
+      contentPage: null,
+      total: result.total,
+      portalPathOccupied: false,
+    },
+  };
+};
+
+// Failures are not caught here, for the same reason as `handlePageList`.
+export const handleCreatorPageList = async (input: CreatorPageListInput, list: ListPagesByCreator): Promise<CreatorPageListHttpResult> =>
+  toCreatorPageListResponse(await list(input));
