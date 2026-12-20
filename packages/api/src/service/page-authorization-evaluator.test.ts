@@ -31,7 +31,7 @@ import {
   readPreferenceMode,
   resetNonRootPolicies,
 } from 'src/test/authorization-fixtures';
-import { buildModelReadFilterFromSets } from 'src/models/page-list-read-filter';
+import { buildModelReadFilterFromSets, MATCH_NOTHING } from 'src/models/page-list-read-filter';
 import { normalizeDecisionPageEvidence } from 'src/models/page-read-evidence';
 import { crowi } from 'src/test/setup';
 import { createSnapshot, validatePageAccessBindings } from './page-access/policy-bindings';
@@ -1084,6 +1084,12 @@ describe('model evaluator', () => {
       const { actorId, sets } = collectModelReadFilterInputs(handle, 'read');
       expect(sets).toEqual(collectModelAuthorizationSets(handle, 'read'));
       expect(buildModelReadPredicate(handle, 'read')).toEqual(buildModelReadFilterFromSets(actorId, sets));
+    });
+
+    it('builds the shared match-nothing filter itself when no policy or claim allows anything', async () => {
+      const handle = await queryHandle(actor);
+      const { actorId } = collectModelReadFilterInputs(handle, 'read');
+      expect(buildModelReadFilterFromSets(actorId, { allowedPolicyIds: [], allowedClaims: [] })).toBe(MATCH_NOTHING);
     });
 
     it('treats 2048 as an inline chunk size and applies the fragment byte budget only after materialization', async () => {

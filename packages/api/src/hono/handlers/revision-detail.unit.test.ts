@@ -1,5 +1,8 @@
+import type { RenderedAstValue } from '@crowi/api-contract';
+
 import type { RevisionDetailRow } from 'src/repository/revision-repository';
 import type { GetRevision, GetRevisionsByIds } from 'src/service/revision-detail';
+import type { PickRenderedAstShape } from 'src/util/rendered-ast-value';
 import { toNormalizedPageUser } from 'src/util/response-fields';
 import { toRevisionBaseResponse } from 'src/util/revision-response';
 
@@ -9,7 +12,8 @@ const actorId = 'e'.repeat(24);
 const id = 'b'.repeat(24);
 const at = new Date(Date.UTC(2026, 0, 2, 3, 4, 5));
 const row = (rest: Partial<RevisionDetailRow> = {}): RevisionDetailRow => ({ id, path: '/p', body: 'hello', author: null, ...rest });
-const idPick = (_version: number | undefined, root: unknown) => root;
+const idPick: PickRenderedAstShape = () => undefined;
+const envelope: RenderedAstValue = { astVersion: 1, root: { type: 'root', children: [] } };
 
 describe('revision detail http handlers', () => {
   it('validates detail and csv inputs before calling the service', async () => {
@@ -72,7 +76,7 @@ describe('revision detail http handlers', () => {
   });
 
   it('shapes a single markdown artifact through the supplied picker and omits it otherwise', async () => {
-    const pick = jest.fn((version: number | undefined, root: unknown) => ({ version, root }));
+    const pick = jest.fn<ReturnType<PickRenderedAstShape>, Parameters<PickRenderedAstShape>>(() => envelope);
     const withArtifacts: GetRevision = async () => ({
       kind: 'ok',
       row: row(),
@@ -81,7 +85,7 @@ describe('revision detail http handlers', () => {
     const result = await handleRevisionDetail({ id, actorId, astVersion: 1 }, withArtifacts, pick);
     expect(pick).toHaveBeenCalledWith(1, { type: 'root' });
     if (result.status !== 200) throw new Error('expected 200');
-    expect(result.body.revision).toMatchObject({ meta: { toc: [] }, renderedAst: { version: 1, root: { type: 'root' } }, renderedAstArtifactKey: 'k' });
+    expect(result.body.revision).toMatchObject({ meta: { toc: [] }, renderedAst: envelope, renderedAstArtifactKey: 'k' });
 
     pick.mockClear();
     const bare = await handleRevisionDetail({ id, actorId }, async () => ({ kind: 'ok', row: row({ contentType: 'artifact' }) }), pick);

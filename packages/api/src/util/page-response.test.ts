@@ -7,6 +7,9 @@ import type { UserDocument } from 'src/models/user';
 import { renderFallbackCard } from 'src/renderer/core/link-card/render-card';
 import { RENDERER_PIPELINE_VERSION } from 'src/renderer/version';
 import { crowi } from 'src/test/setup';
+import { createPageViaApi, createTestUser } from 'src/test/test-helpers';
+import { toPageViewResponse } from './page-view-response';
+import { pickRenderedAstShape } from './rendered-ast-negotiation';
 import {
   computeRevisionRenderArtifactsAsync,
   type EnrichedPage,
@@ -18,6 +21,7 @@ import {
   pageToListRowResponse,
   pageToResponse,
   populatePageRelationData,
+  toPageViewRowSource,
   toRevisionResponse,
 } from './page-response';
 
@@ -1183,5 +1187,76 @@ describe('pageToResponse — public projection', () => {
     const projected = pageToResponse(page(), { access: ACCESS });
     expect(hasProjectedRevision(projected)).toBe(true);
     expect(hasProjectedRevision(pageToResponse(page({ revision: null })))).toBe(false);
+  });
+});
+
+describe('populatePageRelationData — the model statics receive the same arguments through the shared relation read', () => {
+  it('passes string page ids, the viewer as an ObjectId and a primary read to all three statics', async () => {
+    const Like = crowi.model('Like');
+    const Seen = crowi.model('Seen');
+    const likeSpy = jest.spyOn(Like, 'getCountsByPageIds');
+    const seenSpy = jest.spyOn(Seen, 'getCountsByPageIds');
+    const likedSpy = jest.spyOn(Like, 'getLikedPageIdsByUser');
+    const viewer = { _id: new Types.ObjectId() } as unknown as UserDocument;
+    const first = new Types.ObjectId();
+    const second = new Types.ObjectId();
+    try {
+      await populatePageRelationData(
+        crowi,
+        [
+          { _id: first, path: '/a' },
+          { _id: second, path: '/b' },
+          { _id: first, path: '/a' },
+        ],
+        viewer,
+      );
+      const ids = [first.toString(), second.toString()];
+      expect(likeSpy.mock.calls).toEqual([[ids, { readPreference: 'primary' }]]);
+      expect(seenSpy.mock.calls).toEqual([[ids, { readPreference: 'primary' }]]);
+      expect(likedSpy.mock.calls).toHaveLength(1);
+      const [likedIds, actor, options] = likedSpy.mock.calls[0];
+      expect(likedIds).toEqual(ids);
+      expect(String(actor)).toBe(viewer._id.toString());
+      expect(options).toEqual({ readPreference: 'primary' });
+    } finally {
+      likeSpy.mockRestore();
+      seenSpy.mockRestore();
+      likedSpy.mockRestore();
+    }
+  });
+});
+
+describe('toPageViewRowSource — the same page JSON as the document mapper', () => {
+  const viewJson = (page: Parameters<typeof toPageViewRowSource>[0], relations = { likerCount: 0, seenUsersCount: 0, isLiked: false }) =>
+    JSON.parse(
+      JSON.stringify(
+        toPageViewResponse({ kind: 'ok', row: toPageViewRowSource(page), relations, access: null, artifacts: null }, undefined, pickRenderedAstShape),
+      ),
+    );
+  const documentJson = (page: EnrichedPage) => JSON.parse(JSON.stringify(pageToResponse(page, { withMeta: true, withRenderedAst: true, access: null })));
+
+  it('is equal for a populated page with its users and revision, and carries the latest revision id', async () => {
+    const { user, accessToken } = await createTestUser({ name: 'pvr', username: `pvr-${Date.now()}`, email: `pvr-${Date.now()}@example.test` });
+    const created = await createPageViaApi(accessToken, `/user/${user.username}/pvr`, '# Head\n\ntext [[Link]]');
+    const page = await crowi.model('Page').findPageByIdAndGrantedUser(created._id, user);
+    const enriched = Object.assign(page, { likerCount: 0, seenUsersCount: 0, isLiked: false }) as unknown as EnrichedPage;
+    expect(viewJson(page)).toEqual(documentJson(enriched));
+    expect(viewJson(page).latestRevision).toBe(viewJson(page).revision._id);
+  });
+
+  it('is equal when the creator is a deleted user and when the revision is gone', async () => {
+    const { user, accessToken } = await createTestUser({ name: 'pvr2', username: `pvr2-${Date.now()}`, email: `pvr2-${Date.now()}@example.test` });
+    const created = await createPageViaApi(accessToken, `/user/${user.username}/pvr2`, 'text');
+    const Page = crowi.model('Page');
+    const page = await Page.findPageByIdAndGrantedUser(created._id, user);
+    (page.creator as unknown as { status: number }).status = 4;
+    const deleted = Object.assign(page, { likerCount: 0, seenUsersCount: 0, isLiked: false }) as unknown as EnrichedPage;
+    expect(viewJson(page)).toEqual(documentJson(deleted));
+    expect(viewJson(page).creator).toMatchObject({ deleted: true });
+
+    const unpopulated = await Page.findOne({ _id: created._id });
+    const bare = Object.assign(unpopulated as NonNullable<typeof unpopulated>, { likerCount: 0, seenUsersCount: 0, isLiked: false }) as unknown as EnrichedPage;
+    expect(viewJson(unpopulated as NonNullable<typeof unpopulated>)).toEqual(documentJson(bare));
+    expect(viewJson(unpopulated as NonNullable<typeof unpopulated>)).not.toHaveProperty('revision');
   });
 });

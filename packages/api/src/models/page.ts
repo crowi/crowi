@@ -10,6 +10,7 @@ import type { PageContentCommandId } from 'src/service/page-access/page-write-re
 import type { ProtectedWriteBaseEvidence } from 'src/service/page-access/protected-page-write';
 import { findReachableRevision, populateCanonicalRevisions } from 'src/service/page-access/revision-reachability';
 import type { AuthorizePageReadOptions, Decision } from 'src/service/page-authorization';
+import type { PageVersionEvidence } from 'src/service/page-authorization-evaluator';
 import type { AuthorizedPageReadCapture, PageViewer } from 'src/service/page-authorization-read';
 import type { CommittedContentPointerWrite, PageContentWriteContext, PageCreationAuthority, TerminalPageWrite } from 'src/service/page-authorization-write';
 import { type ArtifactPreWriteAccepted, PageContentTypeConflictError } from 'src/service/page-body-write';
@@ -346,6 +347,23 @@ export type StartWithListOption = StartWithListSort & { includeDeletedPage?: boo
 /** The read option only the direct read of one Page (`GET /pages`) passes; see `AuthorizePageReadOptions.deniedRead`. */
 export type DirectPageReadOptions = Pick<AuthorizePageReadOptions, 'deniedRead'> & { onAuthorized?: AuthorizedPageReadCapture };
 
+/** What a direct read names: a Page by id, or the live Page at a path and, optionally, one of its Revisions. */
+export type ModelPageReadTarget =
+  | Readonly<{ kind: 'id'; pageId: string | Types.ObjectId }>
+  | Readonly<{ kind: 'path'; path: string; revisionId?: string | Types.ObjectId | null }>;
+
+/** The Page row a direct read found, before anything has been decided about it. By id it is already populated. */
+export type LocatedPageRead = Readonly<{ target: ModelPageReadTarget; page: PageDocument }>;
+
+/** A located Page that was authorized, and which Revision the read then serves. */
+export type AuthorizedLocatedPageRead = LocatedPageRead &
+  Readonly<{
+    revision:
+      | Readonly<{ kind: 'populated' }>
+      | Readonly<{ kind: 'canonical' }>
+      | Readonly<{ kind: 'historical'; revisionId: Types.ObjectId; evidence: Readonly<PageVersionEvidence> }>;
+  }>;
+
 /** Options of `findChildSegments`: `projectAccess` resolves the caller's access to the output nodes' own leaf and portal ids (lowercase hex key; null is unknown). Absent, every node's access is null. */
 export interface ChildSegmentOptions {
   projectAccess?: (pageIds: readonly Types.ObjectId[]) => Promise<ReadonlyMap<string, PageCallerAccess | null>>;
@@ -380,6 +398,10 @@ export interface PageModel extends Model<PageDocument> {
   exists(query): any;
   findUpdatedList(offset, limit, cb): any;
   findPageById(id): Promise<PageDocument>;
+  /** Storage internals of the direct reads (`findPageByIdAndGrantedUser`, `findPage`, the page view): locate, authorize, complete. */
+  locatePageForRead(target: ModelPageReadTarget): Promise<LocatedPageRead | null>;
+  authorizeLocatedPageRead(located: LocatedPageRead, actor: { _id: Types.ObjectId }, options?: DirectPageReadOptions): Promise<AuthorizedLocatedPageRead>;
+  completeLocatedPageRead(authorized: AuthorizedLocatedPageRead): Promise<PageDocument | null>;
   findPageByIdAndGrantedUser(id, userData, readOptions?: DirectPageReadOptions): Promise<PageDocument>;
   /**
    * RFC-0021 §16 — the read a re-entering path-moving command uses instead
@@ -1339,13 +1361,64 @@ export default (crowi: Crowi) => {
     throw pageNotFoundError();
   }
 
+  pageSchema.statics.locatePageForRead = async function (target: ModelPageReadTarget) {
+    if (target.kind === 'id') {
+      const found = await Page.findOne({ _id: target.pageId });
+      if (found === null) return null;
+      return { target, page: await Page.populatePageData(found, null) };
+    }
+    // RFC-0021 Phase 2c-2: skip a Page mid-move. `$nin` also matches documents
+    // with no `status` field at all, so legacy pages keep resolving.
+    const page = await Page.findOne({ path: target.path, status: { $nin: PAGE_TRANSITIONAL_STATUSES } });
+    return page === null ? null : { target, page };
+  };
+
+  pageSchema.statics.authorizeLocatedPageRead = async function (
+    located: LocatedPageRead,
+    actor: { _id: Types.ObjectId },
+    options: DirectPageReadOptions = {},
+  ): Promise<AuthorizedLocatedPageRead> {
+    const { target, page } = located;
+    if (target.kind === 'id') {
+      throwUnlessAllowed(await authorizeFetchedPage(page, actor, options));
+      return { ...located, revision: { kind: 'populated' } };
+    }
+    // A hidden or pending Page is not found even under `ignoreNotFound`: a create pre-check must never try
+    // to create at the path of a Page the caller cannot see.
+    //
+    // R-A: a requested revision is decided together with the Page: the Page is authorized as version evidence,
+    // and the revision is read under exactly that evidence — it must belong to this Page (DC-5: by the immutable
+    // `page` id, never the reusable path) and be reachable in that snapshot. Anything else is not found.
+    if (target.revisionId && Types.ObjectId.isValid(target.revisionId)) {
+      const { authorizeRevisionPage } = await loadReadAdapter();
+      const { onAuthorized, ...decisionOpts } = options;
+      const authorized = await authorizeRevisionPage(crowi, page._id, actor._id, 'read', { lifecycle: 'any', ...decisionOpts }, onAuthorized);
+      if (authorized.decision !== 'allow') {
+        throwUnlessAllowed(authorized.decision);
+        throw pageNotFoundError();
+      }
+      return { ...located, revision: { kind: 'historical', revisionId: new Types.ObjectId(String(target.revisionId)), evidence: authorized.evidence } };
+    }
+    throwUnlessAllowed(await authorizeFetchedPage(page, actor, options));
+    return { ...located, revision: { kind: 'canonical' } };
+  };
+
+  pageSchema.statics.completeLocatedPageRead = async function (authorized: AuthorizedLocatedPageRead) {
+    const { page, revision } = authorized;
+    if (revision.kind === 'populated') return page;
+    if (revision.kind === 'canonical') return Page.populatePageData(page, null);
+    const requested = await findReachableRevision(crowi, revision.revisionId, revision.evidence);
+    return requested ? Page.populatePageData(page, requested) : null;
+  };
+
   pageSchema.statics.findPageByIdAndGrantedUser = async function (id, userData, readOptions = {}) {
     // Without a viewer there is nothing to authorize against, so no Page is ever returned.
     if (!userData) throw pageNotFoundError();
-    const pageData = await Page.findPageById(id);
-
-    throwUnlessAllowed(await authorizeFetchedPage(pageData, userData, readOptions));
-    return pageData;
+    const located = await Page.locatePageForRead({ kind: 'id', pageId: id });
+    if (located === null) throw new Error('Page not found');
+    const page = await Page.completeLocatedPageRead(await Page.authorizeLocatedPageRead(located, userData, readOptions));
+    if (page === null) throw pageNotFoundError();
+    return page;
   };
 
   /**
@@ -1410,11 +1483,8 @@ export default (crowi: Crowi) => {
   pageSchema.statics.findPage = async function (path, userData, revisionId, ignoreNotFound, readOptions = {}) {
     if (!userData) throw pageNotFoundError();
 
-    // RFC-0021 Phase 2c-2: skip a Page mid-move. `$nin` also matches documents
-    // with no `status` field at all, so legacy pages keep resolving.
-    const pageData = await Page.findOne({ path, status: { $nin: PAGE_TRANSITIONAL_STATUSES } });
-
-    if (pageData === null) {
+    const located = await Page.locatePageForRead({ kind: 'path', path, revisionId });
+    if (located === null) {
       if (ignoreNotFound) {
         return null;
       }
@@ -1422,28 +1492,9 @@ export default (crowi: Crowi) => {
       throw pageNotFoundError();
     }
 
-    // A hidden or pending Page is not found even under `ignoreNotFound`: a create pre-check must never try
-    // to create at the path of a Page the caller cannot see.
-    //
-    // R-A: a requested revision is decided together with the Page: the Page is authorized as version evidence,
-    // and the revision is read under exactly that evidence — it must belong to this Page (DC-5: by the immutable
-    // `page` id, never the reusable path) and be reachable in that snapshot. Anything else is not found.
-    if (revisionId && Types.ObjectId.isValid(revisionId)) {
-      const { authorizeRevisionPage } = await loadReadAdapter();
-      const { onAuthorized, ...decisionOpts } = readOptions;
-      const authorized = await authorizeRevisionPage(crowi, pageData._id, userData._id, 'read', { lifecycle: 'any', ...decisionOpts }, onAuthorized);
-      if (authorized.decision !== 'allow') {
-        throwUnlessAllowed(authorized.decision);
-        throw pageNotFoundError();
-      }
-      const requested = await findReachableRevision(crowi, new Types.ObjectId(String(revisionId)), authorized.evidence);
-      if (!requested) throw pageNotFoundError();
-      return Page.populatePageData(pageData, requested);
-    }
-
-    throwUnlessAllowed(await authorizeFetchedPage(pageData, userData, readOptions));
-
-    return Page.populatePageData(pageData, null);
+    const page = await Page.completeLocatedPageRead(await Page.authorizeLocatedPageRead(located, userData, readOptions));
+    if (page === null) throw pageNotFoundError();
+    return page;
   };
 
   // find page by path

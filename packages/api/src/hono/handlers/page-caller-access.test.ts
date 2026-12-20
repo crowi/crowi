@@ -6,7 +6,6 @@ import { setRequestAuthorityForTests } from 'src/service/page-authorization-eval
 import * as readAdapter from 'src/service/page-authorization-read';
 import * as callerAccess from 'src/service/page-caller-access';
 import { normalizeReadPageEvidence } from 'src/models/page-read-evidence';
-import * as pageResponse from 'src/util/page-response';
 import * as loggerModule from 'src/util/logger';
 import { binding, collectionOf, publishPolicy, resetNonRootPolicies } from 'src/test/authorization-fixtures';
 import * as cutover from 'src/test/cutover-fixtures';
@@ -392,7 +391,7 @@ describe('caller access on page reads (GET /pages, /pages/list, /pages/children,
       });
     });
 
-    it('starts the access projection and the relation counts together on a detail read, and returns both', async () => {
+    it('starts the access projection and the three relation reads together on a detail read, and returns both', async () => {
       const page = await anchored(`${PREFIX}doc`);
       await asModel(async () => {
         let started = 0;
@@ -402,25 +401,37 @@ describe('caller access on page reads (GET /pages, /pages/list, /pages/children,
         });
         const gate = async () => {
           started += 1;
-          if (started === 2) bothStarted();
+          if (started === 4) bothStarted();
           await together;
         };
         const project = readAdapter.readCallerAccessForPages;
-        const relate = pageResponse.populatePageRelationData;
+        const Like = crowi.model('Like');
+        const Seen = crowi.model('Seen');
+        const likeCounts = Like.getCountsByPageIds.bind(Like);
+        const seenCounts = Seen.getCountsByPageIds.bind(Seen);
+        const likedBy = Like.getLikedPageIdsByUser.bind(Like);
         jest.spyOn(readAdapter, 'readCallerAccessForPages').mockImplementation(async (...args) => {
           await gate();
           return project(...args);
         });
-        jest.spyOn(pageResponse, 'populatePageRelationData').mockImplementation(async (...args) => {
+        jest.spyOn(Like, 'getCountsByPageIds').mockImplementation(async (...args) => {
           await gate();
-          return relate(...args);
+          return likeCounts(...args);
+        });
+        jest.spyOn(Seen, 'getCountsByPageIds').mockImplementation(async (...args) => {
+          await gate();
+          return seenCounts(...args);
+        });
+        jest.spyOn(Like, 'getLikedPageIdsByUser').mockImplementation(async (...args) => {
+          await gate();
+          return likedBy(...args);
         });
         const Page = crowi.model('Page');
         const evidenceOf = async () => normalizeReadPageEvidence((await Page.findById(page.id)) as unknown as Record<string, unknown>);
         const before = await evidenceOf();
         const res = await getById(page.id, reader.accessToken);
         expect(res.status).toBe(200);
-        expect(started).toBe(2);
+        expect(started).toBe(4);
         expect(before).not.toBeNull();
         expect(await evidenceOf()).toEqual(before);
         expect(res.body.page.access).toEqual(expect.objectContaining({ effectiveLevel: 'read' }));

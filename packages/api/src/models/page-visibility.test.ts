@@ -83,14 +83,20 @@ describe('page-visibility', () => {
       describe('routes every authenticated point read through the read adapter and answers a read without a viewer as not found', () => {
         it('D-8 の古いsource gate更新とshared draft rule維持', () => {
           const pageSource = stripComments(read('models/page.ts'));
-          for (const name of ['findPageByIdAndGrantedUser', 'findPageByIdForReentry', 'findPage']) {
+          const decides = (body: string, call: string) => ({ adapter: body.includes(call), legacy: /isGrantedFor\(|isCreator\(/.test(body) });
+          for (const name of ['findPageByIdAndGrantedUser', 'findPage']) {
             const body = sliceBetween(pageSource, new RegExp(`pageSchema\\.statics\\.${name} = async function`), /pageSchema\.statics\.\w+ = /);
-            expect({ name, adapter: body.includes('authorizeFetchedPage('), legacy: /isGrantedFor\(|isCreator\(/.test(body) }).toEqual({
-              name,
-              adapter: true,
-              legacy: false,
-            });
+            expect({ name, ...decides(body, 'authorizeLocatedPageRead(') }).toEqual({ name, adapter: true, legacy: false });
           }
+          const reentry = sliceBetween(pageSource, /pageSchema\.statics\.findPageByIdForReentry = async function/, /pageSchema\.statics\.\w+ = /);
+          expect(decides(reentry, 'authorizeFetchedPage(')).toEqual({ adapter: true, legacy: false });
+          // The one shared decision: an id and a current-version path are decided as a fetched Page, a named Revision as version evidence.
+          const authorizeLocated = sliceBetween(pageSource, /pageSchema\.statics\.authorizeLocatedPageRead = async function/, /pageSchema\.statics\.\w+ = /);
+          expect({ ...decides(authorizeLocated, 'authorizeFetchedPage('), revision: authorizeLocated.includes('authorizeRevisionPage(') }).toEqual({
+            adapter: true,
+            legacy: false,
+            revision: true,
+          });
           // The shared-link entry hands its whole authenticated branch to the claim operation, which decides through the facade.
           const sharedLink = sliceBetween(pageSource, /pageSchema\.statics\.findPageByIdForSharedLinkAccess = async function/, /pageSchema\.statics\.\w+ = /);
           expect({ delegates: sharedLink.includes('runClaimChangeOperation('), legacy: /isGrantedFor\(|isCreator\(/.test(sharedLink) }).toEqual({
@@ -111,7 +117,9 @@ describe('page-visibility', () => {
           const listBranch = sliceBetween(comment, /listCommentsRoute, async/, /addCommentRoute, async/);
           expect(listBranch).toContain('handlePageComments(');
           expect(listBranch).not.toContain('loadGrantedPage(');
-          expect(stripComments(read('hono/page-read-authorizer.ts'))).toContain('Page.findPageByIdAndGrantedUser(');
+          const readAuthorizer = stripComments(read('hono/page-read-authorizer.ts'));
+          expect(readAuthorizer).toContain('Page.findPageByIdAndGrantedUser(');
+          expect(readAuthorizer).toContain('Page.authorizeLocatedPageRead(');
 
           // The related reads are delegated to the injected handlers: no direct model read or grant check in the routes.
           const presence = stripComments(read('hono/handlers/presence.ts'));
@@ -130,6 +138,12 @@ describe('page-visibility', () => {
               reads: false,
             });
           }
+          // The direct view is one call into the injected helper: the route reads no Page and decides no grant.
+          const viewRoute = sliceBetween(pageRoutes, /\.openapi\(getPageRoute, async/, /listPagesRoute, async/);
+          expect({ delegates: viewRoute.includes('handlePageView('), reads: /Page\.find|authorizePageRead\(|isGrantedFor\(/.test(viewRoute) }).toEqual({
+            delegates: true,
+            reads: false,
+          });
           const deleteBranch = sliceBetween(comment, /deleteCommentRoute, async/, /Comment\.findOne\(/);
           expect(deleteBranch).toContain('Page.findPageByIdAndGrantedUser(page_id, user)');
           expect(comment).not.toMatch(/isGrantedFor\(|isDraftHiddenFrom\(/);
