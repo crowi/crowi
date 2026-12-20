@@ -36,6 +36,7 @@ import { readViewer } from 'src/service/page-authorization-read';
 import type { UserPageListServices } from 'src/service/user-page-list';
 import { PAGE_LIST_PAGE_SELECT } from 'src/util/page-list-projection';
 import { type EnrichedPage, pageToListRowResponse, populatePageRelationData } from 'src/util/page-response';
+import { pagerByTotal } from 'src/util/pagination';
 import { toStringId, toUserPublic } from 'src/util/ts-rest-helpers';
 
 import type { CrowiHonoBindings } from '../app';
@@ -174,13 +175,10 @@ export const registerUserRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
         const bookmarks = (bookmarkResult.data as BookmarkDocument[]).filter((bookmark) => bookmark.page);
         const total = bookmarkResult.meta.total;
 
-        const prev = offset > 0 ? Math.max(0, offset - limit) : null;
-        const next = offset + limit < total ? offset + limit : null;
-
         return c.json(
           {
             bookmarks: await bookmarksToResponseList(crowi, bookmarks, currentUser),
-            pager: { prev, next, offset },
+            pager: pagerByTotal({ offset, limit, total }),
             total,
           },
           200,

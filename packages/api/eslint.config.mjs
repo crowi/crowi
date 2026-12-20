@@ -229,7 +229,9 @@ export default defineConfig([
     },
   },
   readLayerDependencyGuard(['src/repository/member-list-repository.ts'], [], 'The member list repository type'),
-  readLayerDependencyGuard(['src/service/member-list.ts'], [], 'The member list service', ['src/repository/member-list-repository']),
+  readLayerDependencyGuard(['src/service/member-list.ts'], ['src/util/pagination'], 'The member list service', ['src/repository/member-list-repository']),
+  readLayerDependencyGuard(['src/util/pagination.ts'], [], 'The pagination helper'),
+  readLayerUnitTestDependencyGuard(['src/util/pagination.unit.test.ts'], ['./pagination'], 'The pagination unit test'),
   readLayerDependencyGuard(
     ['src/hono/handlers/member-list.ts'],
     [],
@@ -257,7 +259,7 @@ export default defineConfig([
   ),
   readLayerDependencyGuard(
     ['src/service/revision-list.ts'],
-    [],
+    ['src/util/pagination'],
     'The revision list service',
     ['src/repository/revision-repository', 'src/service/page-revision-read-authorizer'],
   ),
@@ -389,7 +391,7 @@ export default defineConfig([
   ),
   readLayerDependencyGuard(
     ['src/service/user-page-list.ts'],
-    ['@crowi/api-contract', 'src/service/page-list-relations'],
+    ['@crowi/api-contract', 'src/service/page-list-relations', 'src/util/pagination'],
     'The user page list service',
     [
       'src/repository/page-repository',

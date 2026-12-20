@@ -210,6 +210,8 @@ const PAGE_LIST_PATHS = [
   ['service', 'user-page-list.unit.test.ts'],
   ['hono', 'handlers', 'user-page-list.unit.test.ts'],
   ['hono', 'page-list-read-authorizer.ts'],
+  ['util', 'pagination.ts'],
+  ['util', 'pagination.unit.test.ts'],
 ].map((segments) => path.join(API_ROOT, 'src', ...segments));
 const PAGE_VIEW_PATHS = [
   ['service', 'page-view.ts'],
@@ -441,7 +443,7 @@ describe('read layer dependency guard — member list (packages/api/eslint.confi
   const serviceType = ['src/service/member-list', 'ListMembers'] as const;
   const ENTRIES: ReadonlyArray<Entry> = [
     { file: MEMBER_LIST_REPOSITORY_PATH, value: [], typeOnly: [] },
-    { file: MEMBER_LIST_SERVICE_PATH, value: [], typeOnly: [portType] },
+    { file: MEMBER_LIST_SERVICE_PATH, value: [['src/util/pagination', 'pagerByTotal']], typeOnly: [portType] },
     { file: MEMBER_LIST_HANDLER_PATH, value: [], typeOnly: [['@crowi/api-contract', 'ListUsersRequest'], serviceType] },
     {
       file: MEMBER_LIST_ROUTE_PATH,
@@ -578,6 +580,15 @@ describe('read layer dependency guard — revision list (packages/api/eslint.con
     const code =
       "import type { Context } from 'hono';\nimport type { CrowiHonoBindings } from '../app';\nexport type U = Context<CrowiHonoBindings>['var']['user'];\n";
     expect((await guard(code, REVISION_LIST_HANDLER_PATH)).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('keeps the pagination helper and its unit test dependency-free', async () => {
+    const pagination = path.join(API_ROOT, 'src', 'util', 'pagination.ts');
+    const paginationTest = path.join(API_ROOT, 'src', 'util', 'pagination.unit.test.ts');
+    expect((await guard("import { Types } from 'mongoose';\nexport const t = Types;\n", pagination)).length).toBeGreaterThan(0);
+    expect((await guard("import { pagerByTotal } from 'src/util/pagination';\nexport const p = pagerByTotal;\n", REVISION_LIST_SERVICE_PATH)).length).toBe(0);
+    expect(await guard("import { pagerByTotal } from './pagination';\nexport const p = pagerByTotal;\n", paginationTest)).toHaveLength(0);
+    expect((await guard("import { connect } from 'mongoose';\nexport const c = connect;\n", paginationTest)).length).toBeGreaterThan(0);
   });
 
   it('keeps the service, the object id helper and the response field helper on their own lists', async () => {
