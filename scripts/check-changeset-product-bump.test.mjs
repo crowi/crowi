@@ -82,7 +82,7 @@ test('the guarded set is every public package plus the runner closure, minus ign
   assert.deepEqual([...guarded].sort(), ['@crowi/cli', '@crowi/collab', '@crowi/plugin-api', '@crowi/plugin-mermaid']);
 });
 
-test('in this repo, every plugin the full image ships (outside the product group, which holds the plugin SDK) and @crowi/cli are guarded, the product group is not', () => {
+test('in this repo, every plugin the full image ships (outside the product group, which holds the plugin SDK) and @crowi/runner are guarded, the product group is not', () => {
   const config = JSON.parse(readFileSync(new URL('../.changeset/config.json', import.meta.url), 'utf8'));
   const guarded = releasedOutsideProduct({
     workspace: indexWorkspacePackages(),
@@ -90,10 +90,15 @@ test('in this repo, every plugin the full image ships (outside the product group
     ignore: config.ignore ?? [],
     product: productGroup(config),
   });
-  for (const name of [...runnerSeeds('full').filter((n) => n.startsWith('@crowi/plugin-') && !productGroup(config).includes(n)), '@crowi/cli']) {
+  for (const name of [...runnerSeeds('full').filter((n) => n.startsWith('@crowi/plugin-') && !productGroup(config).includes(n)), '@crowi/runner']) {
     assert.equal(guarded.has(name), true, name);
   }
   for (const name of [...productGroup(config), ...(config.ignore ?? []), '@crowi/e2e']) {
     assert.equal(guarded.has(name), false, name);
   }
+});
+
+test('in this repo, the product group holds the server, the plugin SDK and both commands, so they always share one version', () => {
+  const config = JSON.parse(readFileSync(new URL('../.changeset/config.json', import.meta.url), 'utf8'));
+  assert.deepEqual([...productGroup(config)].sort(), ['@crowi/admin-cli', '@crowi/api', '@crowi/api-contract', '@crowi/cli', '@crowi/plugin-api', '@crowi/web']);
 });

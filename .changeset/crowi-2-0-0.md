@@ -12,6 +12,7 @@ The first stable release of Crowi 2: a self-hosted Markdown wiki for people and 
 - **HTML pages.** Publish a whole HTML document, such as a chart or slides made by an AI tool, as a page. An administrator turns this on first: https://crowi.wiki/en/docs/operations/configuration.
 - **History.** Page versions, moves and permission changes are recorded, and you can compare versions and go back.
 - **Plugins.** Storage, search, email, sign-in and extra markup are npm packages you choose, and the stable parts of the plugin API stay compatible throughout 2.x.
+- **One version number.** The `crowi` and `crowi-admin` commands now carry the same version as the server.
 
 **Upgrading from Crowi 1.x**
 

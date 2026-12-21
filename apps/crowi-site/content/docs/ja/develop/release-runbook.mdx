@@ -144,7 +144,7 @@ Docker image は npm 各パッケージの版とは **独立した「Crowi デ�
 
 - **publish したリリースには必ず新しい製品版が付きます。** plugin だけの patch リリースでも新しい製品版・新しい image を出します。「同じタグで中身だけ変わる」immutable tag 原則違反を避けるためです。
 - **pre mode 中の採番は `v2.0.0-<channel>.*` git タグの最大 + 1**（`v2.0.0-rc.0`、`v2.0.0-rc.1`、…）。npm 側の bump 有無と独立に必ず進みます。
-- **stable では製品版がプロダクトの版と一致します。** changesets の `fixed` group で揃えている `@crowi/api` / `@crowi/web` / `@crowi/api-contract` / `@crowi/plugin-api` の版です（`v2.0.0`、`v2.0.1`、…）。changesets は plugin（や `@crowi/cli`）の bump を `@crowi/api` に伝えないので、npm に公開するパッケージや image に入るパッケージを変えるときは `@crowi/api` も bump します。そうしていない changeset は pre-commit と pre-push の hook、pull request の CI、release workflow が拒否し、今の版のタグが既にあるときは release workflow が publish を止めます。
+- **stable では製品版がプロダクトの版と一致します。** changesets の `fixed` group で揃えている `@crowi/api` / `@crowi/web` / `@crowi/api-contract` / `@crowi/plugin-api` / `@crowi/cli` / `@crowi/admin-cli` の版です（`v2.0.0`、`v2.0.1`、…）。changesets は plugin（や `@crowi/runner`）の bump を `@crowi/api` に伝えないので、npm に公開するパッケージや image に入るパッケージを変えるときは `@crowi/api` も bump します。そうしていない changeset は pre-commit と pre-push の hook、pull request の CI、release workflow が拒否し、今の版のタグが既にあるときは release workflow が publish を止めます。
 - **タグ規則**:
   - 不変: `crowi/crowi:2.0.0`（full）/ `:2.0.0-slim`（slim）
   - 移動: `:latest` / `:latest-slim`（最新の stable を指す）
@@ -162,7 +162,7 @@ Docker image は npm 各パッケージの版とは **独立した「Crowi デ�
 
 特定 plugin だけを直したい（例: 依存のセキュリティ更新）場合:
 
-1. **その plugin の changeset を書く**（`pnpm changeset add` で該当パッケージを選ぶ）。stable 以降は同じ changeset で `@crowi/api` も `patch` で bump します。`@crowi/web` / `@crowi/api-contract` / `@crowi/plugin-api` は `fixed` group で一緒に上がります。pre mode 中は plugin だけで足ります。
+1. **その plugin の changeset を書く**（`pnpm changeset add` で該当パッケージを選ぶ）。stable 以降は同じ changeset で `@crowi/api` も `patch` で bump します。`fixed` group のほかのパッケージも一緒に上がります。pre mode 中は plugin だけで足ります。
 2. 内部依存は `updateInternalDependencies: patch` で消費者へ伝播 bump されます
    （例: `@crowi/plugin-aws` の更新 → `@crowi/plugin-storage-aws-s3` /
    `@crowi/plugin-mail-aws-ses` も patch）。
@@ -196,7 +196,7 @@ pnpm changeset pre exit
 
 1. `node scripts/release-rehearsal.mjs --line dev-2.1` を通します（予行。何も出ません）。
 2. main で `pnpm changeset pre exit` を実行し、**同じ commit で** `.claude/scripts/release-line.sh` の `RC_LINE` を `dev-2.1` にし、`release.yml` の `on.push.branches` に `dev-2.1` を足し、`.changeset/pre/` を利用者に向けた changeset 1 つに置き換えます。RC までの記録をそのまま集めると、GitHub の Release の本文の上限（125,000 字）を超え、npm に出た後で run が落ちます。出る版は変わらず、個々の変更は CHANGELOG の prerelease の節に残ります。
-3. push すると、release の gate が pre mode の終了を通し、manifest が `2.0.0-rc.N` から `2.0.0` への変更を確かめて Version PR を作ります。job summary で`fixed` の組の 4 パッケージが `2.0.0` で、prerelease のパッケージがすべて stable になることを確かめます。
+3. push すると、release の gate が pre mode の終了を通し、manifest が `2.0.0-rc.N` から `2.0.0` への変更を確かめて Version PR を作ります。job summary で`fixed` の組の 6 パッケージが `2.0.0` で、prerelease のパッケージがすべて stable になることを確かめます。
 4. Version PR をマージ（GO）すると、npm は `latest`、製品版は `v2.0.0`、GitHub Release は Latest、Docker は `2.0.0` と `latest` で出ます。
 5. Docker の image が出たのを確かめてから、site の `:rc` の参照（`apps/crowi-site/public/compose.yaml` と、`install-docker`・`aws-lightsail`・`realtime-collab` の ja / en）をすべて `latest` に替える commit を作ります。image より先にこの commit を push してはいけません（site は main の push で公開され、`latest` が 2.0.0 を指す前に quick-start の利用者を古い image に向けてしまいます）。`node scripts/check-site-image-tags.mjs` が通るまで、2.0.0 のリリースは終わっていません。
 

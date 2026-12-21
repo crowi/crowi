@@ -147,7 +147,7 @@ each npm package's version.
 
 - **Every publishing release gets a new distribution version.** Even a plugin-only patch release cuts a new distribution version and a new image, to avoid the immutable-tag violation of "the same tag, different contents".
 - **In pre mode it is numbered as max existing `v2.0.0-<channel>.*` git tag + 1** (`v2.0.0-rc.0`, `v2.0.0-rc.1`, …). It advances regardless of whether any npm package bumped.
-- **Once stable it equals the product version**: the version of `@crowi/api` / `@crowi/web` / `@crowi/api-contract` / `@crowi/plugin-api`, which the changesets `fixed` group keeps in step (`v2.0.0`, `v2.0.1`, …). Changesets does not carry a plugin (or `@crowi/cli`) bump over to `@crowi/api`, so a change to any published package or any package bundled in the image must bump `@crowi/api` too. The pre-commit and pre-push hooks, CI on pull requests and the release workflow reject pending changesets that do not, and the release workflow refuses to publish when the tag for the current product version already exists.
+- **Once stable it equals the product version**: the version of `@crowi/api` / `@crowi/web` / `@crowi/api-contract` / `@crowi/plugin-api` / `@crowi/cli` / `@crowi/admin-cli`, which the changesets `fixed` group keeps in step (`v2.0.0`, `v2.0.1`, …). Changesets does not carry a plugin (or `@crowi/runner`) bump over to `@crowi/api`, so a change to any published package or any package bundled in the image must bump `@crowi/api` too. The pre-commit and pre-push hooks, CI on pull requests and the release workflow reject pending changesets that do not, and the release workflow refuses to publish when the tag for the current product version already exists.
 - **Tag rules**:
   - Immutable: `crowi/crowi:2.0.0` (full) / `:2.0.0-slim` (slim).
   - Moving: `:latest` / `:latest-slim` (point to the latest stable release).
@@ -161,7 +161,7 @@ each npm package's version.
 
 To fix just one plugin (for example a dependency security update):
 
-1. **Write a changeset for that plugin** (pick the package in `pnpm changeset add`). Once stable, also bump `@crowi/api` by `patch` in the same changeset; the `fixed` group bumps `@crowi/web` / `@crowi/api-contract` / `@crowi/plugin-api` with it. In pre mode the plugin alone is enough.
+1. **Write a changeset for that plugin** (pick the package in `pnpm changeset add`). Once stable, also bump `@crowi/api` by `patch` in the same changeset; the rest of the `fixed` group is bumped with it. In pre mode the plugin alone is enough.
 2. Internal dependencies are bumped in consumers via
    `updateInternalDependencies: patch` (e.g. an `@crowi/plugin-aws` update →
    `@crowi/plugin-storage-aws-s3` / `@crowi/plugin-mail-aws-ses` get a patch too).
@@ -200,7 +200,7 @@ To release 2.0.0, do the following once, on main:
 
 1. Run `node scripts/release-rehearsal.mjs --line dev-2.1` (the rehearsal; it publishes nothing).
 2. On main, run `pnpm changeset pre exit` and, **in the same commit**, set `RC_LINE` in `.claude/scripts/release-line.sh` to `dev-2.1` add `dev-2.1` to `on.push.branches` of `release.yml`, and replace `.changeset/pre/` with one changeset written for users. The collected prerelease notes exceed GitHub's limit for a release body (125,000 characters), and the run would stop after npm has already published. The versions stay the same, and each change remains under its prerelease version in the changelogs.
-3. After the push, the release gate accepts leaving pre mode and the manifest checks the move from `2.0.0-rc.N` to `2.0.0` before the Version PR opens. In the job summary, check that the four packages of the `fixed` group are `2.0.0` and that every prerelease package becomes stable.
+3. After the push, the release gate accepts leaving pre mode and the manifest checks the move from `2.0.0-rc.N` to `2.0.0` before the Version PR opens. In the job summary, check that the six packages of the `fixed` group are `2.0.0` and that every prerelease package becomes stable.
 4. Merging the Version PR (GO) publishes to npm `latest`, the distribution version `v2.0.0`, a GitHub Release marked Latest, and Docker `2.0.0` and `latest`.
 5. Once the Docker images are out, make one commit that replaces every `:rc` image reference on the site (`apps/crowi-site/public/compose.yaml`, and `install-docker`, `aws-lightsail` and `realtime-collab` in ja and en) with `latest`. Do not push it before the images exist: the site is published on every push to main, and it would send quick-start users to an old image before `latest` points at 2.0.0. The 2.0.0 release is not finished until `node scripts/check-site-image-tags.mjs` passes.
 
