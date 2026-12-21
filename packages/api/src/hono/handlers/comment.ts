@@ -10,14 +10,15 @@
  *
  * Wire-format parity with the ts-rest era is preserved. Notable points:
  *
- *  - `addComment` authorizes `comment` on the Page through the facade and
- *    answers every refusal with the same 404 (existence-leak guard).
+ *  - `addComment` hands the post to the injected `page-comment-write` service
+ *    (authorization, insert, compensation and effects) and answers every
+ *    refusal with the same 404 (existence-leak guard).
  *  - `deleteComment` answers an unreadable page like a missing one
  *    (404 COMMENT_NOT_FOUND); 403 PAGE_NOT_GRANTED is only for a caller
  *    who can read the page but lacks the level the removal needs.
- *  - The Comment post-save hook (commentCount / Activity emission)
- *    runs independently of this handler; we do not duplicate that
- *    work.
+ *  - The post's commentCount / Activity / live-sync effects are started by
+ *    that service; the Comment post-save hook starts the same effects only
+ *    for a Comment saved directly through the model.
  */
 import { addCommentRoute, deleteCommentRoute, listCommentsRoute, PAGE_OPERATION_REQUIREMENTS } from '@crowi/api-contract';
 import type { OpenAPIHono } from '@hono/zod-openapi';
@@ -32,8 +33,8 @@ import { findReachableRevisionRef, findRevisionOwnerRef } from 'src/service/page
 import { authorizeRevisionPage } from 'src/service/page-authorization-read';
 import { authorizePageMutation } from 'src/service/page-authorization-write';
 import type { ListPageComments } from 'src/service/page-comments-read';
-import { autoWatchPage } from 'src/util/auto-watch';
-import { COMMENT_POSITION_DEFAULT, toCommentResponse } from 'src/util/comment-response';
+import type { AddPageComment } from 'src/service/page-comment-write';
+import { toCommentResponse } from 'src/util/comment-response';
 import { isValidObjectId } from 'src/util/ts-rest-helpers';
 
 import type { CrowiHonoBindings } from '../app';
@@ -41,6 +42,7 @@ import { createJwtAuth } from '../middleware/auth';
 import { applyScope } from '../middleware/require-scope';
 
 import { invalidRequestBody, PAGE_NOT_FOUND_BODY } from './_helpers/errors';
+import { handleAddPageComment, parseAddPageComment, toAddCommentError } from './page-comment-write';
 import { handlePageComments } from './page-comments';
 
 const debug = Debug('crowi:hono:handlers:comment');
@@ -57,13 +59,13 @@ export const registerCommentRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(
   app: E,
   crowi: Crowi,
   reads: Readonly<{ listPageComments: ListPageComments; toCommentRow: (comment: CommentDocument) => PageCommentRow }>,
+  writes: Readonly<{ addPageComment: AddPageComment }>,
 ) => {
-  /** A Comment document (creator populated) as the API response; `POST` and the revision branch still read the document directly. */
+  /** A Comment document (creator populated) as the API response; the revision branch still reads the document directly. */
   const commentToResponse = (comment: CommentDocument) => toCommentResponse(reads.toCommentRow(comment));
 
   const Comment = crowi.model('Comment');
   const Page = crowi.model('Page');
-  const Watcher = crowi.model('Watcher');
 
   app.use('/comments/*', createJwtAuth(crowi));
   app.use('/comments', createJwtAuth(crowi));
@@ -129,66 +131,23 @@ export const registerCommentRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(
 
       debug('addComment called with:', { page_id, revision_id, userId: user._id });
 
-      if (!isValidObjectId(page_id) || !isValidObjectId(revision_id)) {
-        return c.json(invalidRequestBody('Invalid page_id or revision_id'), 400);
-      }
+      const parsed = parseAddPageComment({
+        pageId: page_id,
+        revisionId: revision_id,
+        actorId: user._id.toString(),
+        comment,
+        commentPosition: comment_position,
+      });
+      if (parsed.kind === 'invalid') return c.json(parsed.body, 400);
 
       try {
-        // M-5: commenting needs `comment` on the Page, and the revision the comment is pinned to must be one this
-        // very snapshot can reach (R-A1). Either refusal writes no Comment and no comment count.
-        const pageId = new Types.ObjectId(page_id);
-        const revisionId = new Types.ObjectId(revision_id);
-        const authorized = await authorizeRevisionPage(crowi, pageId, user._id, PAGE_OPERATION_REQUIREMENTS.addComment.level, { lifecycle: 'any' });
-        if (authorized.decision !== 'allow' || !(await findReachableRevisionRef(crowi, revisionId, pageId, authorized.evidence))) {
-          return c.json(PAGE_NOT_FOUND_BODY, 404);
-        }
-        const page = { status: authorized.evidence.status, path: authorized.evidence.path };
-
-        // RFC-0021 §7.1 (feature-page-history-phase1-model, Phase 1) —
-        // authorization and insert are two separate operations; stash what
-        // was just authorized ({status, path}) on `$locals.authSnapshot`
-        // BEFORE the insert so `comment.ts`'s post-insert re-validation
-        // hook can compensate if the Page was trashed/renamed in between.
-        // `new Comment(...).save()` instead of `Comment.create(...)` (which
-        // is exactly `new Model(doc).save()` internally) so there is a
-        // document to set `$locals` on before the save fires the hook.
-        const draft = new Comment({
-          page: new Types.ObjectId(page_id),
-          creator: user._id,
-          revision: new Types.ObjectId(revision_id),
-          comment,
-          commentPosition: comment_position ?? COMMENT_POSITION_DEFAULT,
-        });
-        draft.$locals.authSnapshot = { status: page.status, path: page.path };
-        const created = await draft.save();
-        const populated = (await created.populate('creator')) as CommentDocument;
-
-        // feature-watch-autosubscribe — commenting auto-watches the page.
-        // Done synchronously here (not in the Comment post-save Activity
-        // hook, which fires asynchronously) so `newlyWatching` is accurate
-        // in this response. An existing IGNORE row is respected; an
-        // existing WATCH yields newlyWatching=false. Best-effort: a
-        // watcher failure must not fail the comment write.
-        let newlyWatching = false;
-        try {
-          const result = await autoWatchPage(Watcher, user._id, new Types.ObjectId(page_id));
-          newlyWatching = result.newlyWatching;
-        } catch (watchErr) {
-          debug('Error auto-watching page on comment:', (watchErr as Error).message);
-        }
-
-        return c.json({ comment: commentToResponse(populated), newlyWatching }, 200);
+        const result = await handleAddPageComment(parsed.input, writes.addPageComment);
+        if (result.status === 404) return c.json(result.body, 404);
+        return c.json(result.body, 200);
       } catch (err) {
-        const error = err as Error;
-        debug('Error adding comment:', error.message);
-
-        // The post-insert hook removed the Comment because the Page moved after it was authorized: the same 404 as
-        // any other refusal.
-        if (error.message === 'Page not found') {
-          return c.json(PAGE_NOT_FOUND_BODY, 404);
-        }
-
-        return c.json(invalidRequestBody(error.message || 'Failed to add comment'), 400);
+        const result = toAddCommentError(err);
+        if (result.status === 404) return c.json(result.body, 404);
+        return c.json(result.body, 400);
       }
     })
     .openapi(deleteCommentRoute, async (c) => {

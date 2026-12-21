@@ -55,7 +55,7 @@ const PAGE_RELATION_MODEL_GUARD_MESSAGE =
 // Taking the model at all is refused (a call of it, or a binding of the result, both start from this call).
 const PAGE_RELATION_MODEL_GUARD_SELECTORS = [
   "CallExpression[callee.type='MemberExpression'][callee.property.name='model'][arguments.0.value=/^(Like|Watcher|Seen|Activity)$/]",
-  "CallExpression[callee.type='MemberExpression'][callee.object.name=/^(Like|Watcher|Seen|Activity)$/][callee.property.name=/^(add|remove|findByPageId|getCountsByPageIds|removeByPageId|existsByPageAndUser|watchByPageId|upsertWatcher|createByPageLike|removeByPageUnlike|createLikeForService|startWatcherFanOut|removeByParameters|removeByPage|createByParameters)$/]",
+  "CallExpression[callee.type='MemberExpression'][callee.object.name=/^(Like|Watcher|Seen|Activity)$/][callee.property.name=/^(add|remove|findByPageId|getCountsByPageIds|removeByPageId|existsByPageAndUser|watchByPageId|upsertWatcher|createByPageLike|removeByPageUnlike|createLikeForService|createByPageComment|createCommentForService|startWatcherFanOut|removeByParameters|removeByPage|createByParameters)$/]",
 ].map((selector) => ({ selector, message: PAGE_RELATION_MODEL_GUARD_MESSAGE }));
 
 // The backlink route registration takes the Crowi only to install its JWT middleware: taking a model from it, or
@@ -688,10 +688,27 @@ export default defineConfig([
     ['src/service/page-view', 'src/service/page-caller-access', 'src/util/rendered-ast-value'],
   ),
   readLayerDependencyGuard(['src/hono/handlers/_helpers/related-page-read.ts'], ['./errors', 'src/util/object-id'], 'The related page read helper'),
-  // The comment routes still read the Comment model directly, so only the repository adapter import is closed off.
+  // The comment routes still read and delete through the Comment model, so only the repository adapter import is closed
+  // off and the post's writes (the Watcher and Activity models, a new Comment, its Activity and fan-out) are refused: the
+  // injected comment post service owns them.
   {
     files: ['src/hono/handlers/comment.ts'],
     rules: {
+      'no-restricted-syntax': [
+        'error',
+        DUPLICATE_GUARD_SELECTOR,
+        ...PAGE_READ_GUARD_SELECTORS,
+        ...[
+          "CallExpression[callee.type='MemberExpression'][callee.property.name='model'][arguments.0.value=/^(Watcher|Activity)$/]",
+          "ImportDeclaration[source.value=/auto-watch$/]",
+          "NewExpression[callee.name='Comment']",
+          "CallExpression[callee.type='MemberExpression'][callee.object.name='Comment'][callee.property.name=/^(create|insertMany|startCommentCountRecalculation)$/]",
+          "CallExpression[callee.type='MemberExpression'][callee.property.name=/^(save|createByPageComment|createCommentForService|startWatcherFanOut|createByParameters)$/]",
+        ].map((selector) => ({
+          selector,
+          message: 'Posting a comment goes through the injected page-comment-write service (src/service/page-comment-write.ts); the comment routes do not write the Comment, Activity or Watcher.',
+        })),
+      ],
       'no-restricted-imports': [
         'error',
         {
@@ -1069,5 +1086,36 @@ export default defineConfig([
     ['./page-view', 'src/util/page-view-response'],
     'The page view handler unit test',
     ['@crowi/api-contract', 'src/service/page-view', 'src/repository/page-repository', 'src/util/rendered-ast-value'],
+  ),
+  readLayerDependencyGuard(['src/service/page-comment-authorizer.ts'], [], 'The page comment authorizer port', ['src/repository/page-repository']),
+  readLayerDependencyGuard(
+    ['src/service/page-comment-write.ts'],
+    ['debug'],
+    'The page comment write service',
+    ['src/repository/activity-repository', 'src/repository/comment-repository', 'src/repository/page-repository', 'src/service/page-comment-authorizer'],
+  ),
+  readLayerDependencyGuard(
+    ['src/hono/handlers/page-comment-write.ts'],
+    ['debug', './_helpers/errors', 'src/util/object-id', 'src/util/comment-response'],
+    'The page comment write handler',
+    ['@crowi/api-contract', 'src/service/page-comment-write'],
+  ),
+  readLayerUnitTestDependencyGuard(
+    ['src/service/page-comment-write.unit.test.ts'],
+    ['./page-comment-write', 'src/test/page-relations-repository-contract'],
+    'The page comment write service unit test',
+    ['src/repository/activity-repository', 'src/repository/comment-repository', 'src/repository/page-repository', 'src/service/page-comment-authorizer'],
+  ),
+  readLayerUnitTestDependencyGuard(
+    ['src/hono/handlers/page-comment-write.unit.test.ts'],
+    ['./page-comment-write'],
+    'The page comment write handler unit test',
+    ['src/service/page-comment-write', 'src/repository/comment-repository'],
+  ),
+  readLayerDependencyGuard(
+    ['src/service/page-comment-write.test-d.ts'],
+    [],
+    'The page comment write type test',
+    ['src/service/page-comment-write', 'src/service/page-comment-authorizer', 'src/repository/comment-repository', 'src/repository/page-repository', 'src/repository/activity-repository'],
   ),
 ]);

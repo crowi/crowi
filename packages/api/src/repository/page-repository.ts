@@ -92,6 +92,9 @@ export type PageAutocompleteCandidate = Readonly<{
   storedUpdatedAt: unknown;
 }>;
 
+/** What a comment post compares at the end of its write: the Page's lifecycle status (null for a legacy page with none) and path. */
+export type CommentPageSnapshot = Readonly<{ status: unknown; path: string }>;
+
 export type PageRepository = Readonly<{
   /** Pages `creatorId` created that `scope` may read, newest `createdAt` first. `total` counts the same set. */
   listByCreator: (creatorId: string, scope: PageListReadScope, window: PageListWindow) => Promise<PageListResult>;
@@ -105,6 +108,8 @@ export type PageRepository = Readonly<{
   listReadable: (prefix: string | undefined, scope: PageListReadScope, options: PageListOptions) => Promise<PageListResult>;
   /** True while the Page still exists, read from the primary. */
   existsForRelationWrite: (pageId: string) => Promise<boolean>;
+  /** The Page's status and path read from the primary, or null when the Page is gone. A missing status is null. */
+  readCommentPostSnapshot: (pageId: string) => Promise<CommentPageSnapshot | null>;
   /** The Page `scope` allowed, populated again, as the plain values a like or unlike responds with. */
   readMutationResponse: (scope: PageMutationReadEvidence) => Promise<PageMutationRow>;
   /** Every Page `scope` may read (live only) whose path starts with `prefix`, literally and case-sensitively, the prefix itself included, in the database's own order. */

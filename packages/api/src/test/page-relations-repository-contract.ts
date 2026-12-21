@@ -6,7 +6,7 @@
  */
 import type { ActivityReference, ActivityRepository, PageLikeActivityRow } from 'src/repository/activity-repository';
 import type { BookmarkCandidate, BookmarkRepository } from 'src/repository/bookmark-repository';
-import type { CommentRepository, PageCommentRow } from 'src/repository/comment-repository';
+import type { CommentPostInsert, CommentRepository, CommentWriteReference, PageCommentRow } from 'src/repository/comment-repository';
 import type { LikeRepository, LikeRow } from 'src/repository/like-repository';
 import type { SeenRepository } from 'src/repository/seen-repository';
 import type { UserRepository } from 'src/repository/user-repository';
@@ -310,7 +310,7 @@ export function createInMemoryActivityRepository(fixture: PageRelationsFixture):
   };
 }
 
-export function createInMemoryCommentRepository(fixture: PageRelationsFixture): CommentRepository {
+export function createInMemoryCommentRepository(fixture: PageRelationsFixture): Pick<CommentRepository, 'listByPageId' | 'countByCreatorId'> {
   return {
     countByCreatorId: async (creatorId) => fixture.comments.filter((row) => row.creator === creatorId).length,
     listByPageId: async (pageId) =>
@@ -498,7 +498,7 @@ export function describeActivityRepositoryContract(name: string, makeHarness: Ma
   });
 }
 
-export function describeCommentRepositoryContract(name: string, makeHarness: Maker<CommentRepository>): void {
+export function describeCommentRepositoryContract(name: string, makeHarness: Maker<Pick<CommentRepository, 'listByPageId' | 'countByCreatorId'>>): void {
   withHarness(name, 'comment', makeHarness, (get) => {
     it('lists every comment of the page newest first with its creator as plain values', async () => {
       const { fixture, repository } = get();
@@ -532,6 +532,129 @@ export function describeCommentRepositoryContract(name: string, makeHarness: Mak
     it('is empty for a page without comments', async () => {
       const { fixture, repository } = get();
       expect(await repository.listByPageId(fixture.pages.emptyComment)).toEqual([]);
+    });
+  });
+}
+
+export type CommentPostRepositoryHarness = Readonly<{
+  repository: Pick<CommentRepository, 'insertForPost' | 'discardPost' | 'populatePostCreator' | 'readPostRow'>;
+  input: CommentPostInsert;
+  hasRow: (id: string) => Promise<boolean>;
+  cleanup: () => Promise<void>;
+}>;
+
+/** A comment post repository that keeps its rows in a map of its own, apart from the fixture's. */
+export function createInMemoryCommentPostRepository(fixture: PageRelationsFixture): CommentPostRepositoryHarness {
+  let counter = 0;
+  const rows = new Map<string, { page: Id; revision: Id; creator: Id; comment: string; commentPosition: number; createdAt: Date; populated: boolean }>();
+  const issued = new WeakMap<CommentWriteReference, string>();
+  const idOf = (reference: CommentWriteReference): string => {
+    const id = issued.get(reference);
+    if (id === undefined) throw new Error('Unknown comment reference');
+    return id;
+  };
+  return {
+    input: { pageId: fixture.pages.comment, revisionId: fixture.comments[0].revision, actorId: fixture.users.first, comment: 'posted', commentPosition: 4 },
+    hasRow: async (id) => rows.has(id),
+    cleanup: async () => rows.clear(),
+    repository: {
+      insertForPost: async ({ pageId, revisionId, actorId, comment, commentPosition }) => {
+        counter += 1;
+        const id = fixtureId('e5', counter);
+        rows.set(id, { page: pageId, revision: revisionId, creator: actorId, comment, commentPosition, createdAt: new Date(), populated: false });
+        const reference: CommentWriteReference = Object.freeze({ id });
+        issued.set(reference, id);
+        return reference;
+      },
+      discardPost: async (reference) => void rows.delete(idOf(reference)),
+      populatePostCreator: async (reference) => {
+        const row = rows.get(idOf(reference));
+        if (row) row.populated = true;
+      },
+      readPostRow: (reference) => {
+        const id = idOf(reference);
+        const row = rows.get(id);
+        if (!row) throw new Error('The comment is gone');
+        const creator = fixture.userRows.find((candidate) => candidate._id === row.creator);
+        return {
+          id,
+          pageId: row.page,
+          revisionId: row.revision,
+          creator:
+            row.populated && creator
+              ? {
+                  kind: 'user',
+                  user: {
+                    id: creator._id,
+                    username: creator.username,
+                    name: creator.name,
+                    email: creator.email,
+                    image: creator.image,
+                    createdAt: creator.createdAt,
+                    status: creator.status,
+                  },
+                }
+              : { kind: 'reference', value: row.creator },
+          comment: row.comment,
+          commentPosition: row.commentPosition,
+          createdAt: row.createdAt,
+        };
+      },
+    },
+  };
+}
+
+export function describeCommentPostRepositoryContract(
+  name: string,
+  makeHarness: (fixture: PageRelationsFixture) => Promise<CommentPostRepositoryHarness>,
+): void {
+  describe(`${name} (comment post repository contract)`, () => {
+    const fixture = pageRelationsFixture();
+    let harness: CommentPostRepositoryHarness;
+    beforeAll(async () => {
+      harness = await makeHarness(fixture);
+    });
+    afterAll(async () => {
+      await harness?.cleanup();
+    });
+
+    it('inserts a new row on every call, even for identical content, and reads it back with the creator populated', async () => {
+      const { repository, input, hasRow } = harness;
+      const first = await repository.insertForPost(input);
+      const second = await repository.insertForPost(input);
+      expect(first.id).not.toBe(second.id);
+      expect(await hasRow(first.id)).toBe(true);
+      await repository.populatePostCreator(first);
+      expect(repository.readPostRow(first)).toMatchObject({
+        id: first.id,
+        pageId: input.pageId,
+        revisionId: input.revisionId,
+        comment: 'posted',
+        commentPosition: 4,
+        creator: { kind: 'user', user: { id: input.actorId, username: 'rel-first' } },
+      });
+      await repository.discardPost(first);
+      await repository.discardPost(second);
+    });
+
+    it("discards exactly the row of the reference and leaves the page's other rows", async () => {
+      const { repository, input, hasRow } = harness;
+      const keep = await repository.insertForPost(input);
+      const drop = await repository.insertForPost(input);
+      await repository.discardPost(drop);
+      expect(await hasRow(drop.id)).toBe(false);
+      expect(await hasRow(keep.id)).toBe(true);
+      await repository.discardPost(keep);
+    });
+
+    it('refuses a reference it did not issue', async () => {
+      const { repository, input } = harness;
+      const real = await repository.insertForPost(input);
+      const forged = { id: real.id };
+      await expect(repository.discardPost(forged)).rejects.toThrow();
+      await expect(repository.populatePostCreator(forged)).rejects.toThrow();
+      expect(() => repository.readPostRow(forged)).toThrow();
+      await repository.discardPost(real);
     });
   });
 }

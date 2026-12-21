@@ -157,7 +157,7 @@ export const REVISION_READ_SITE_ENTRIES: readonly RevisionReadSite[] = [
     'comment-revision',
     PHASE3,
     'user',
-    'removed: the comment revision reference is an owner ref and a reachable ref bound to R-A1 evidence',
+    'removed: the comment revision reference is an owner ref and a reachable ref bound to R-A1 evidence; the GET reads it through the reachability helpers and the POST through the page comment authorizer (hono/page-comment-authorizer.ts), which uses the same reachability under the same evidence',
   ),
   tombstone(
     'model-access',
@@ -166,7 +166,7 @@ export const REVISION_READ_SITE_ENTRIES: readonly RevisionReadSite[] = [
     'comment-revision',
     PHASE3,
     'user',
-    'removed: the comment routes read through the reachability helpers',
+    'removed: the comment GET reads through the reachability helpers and the comment POST through the page comment authorizer, which has no Revision model access of its own',
   ),
   tombstone(
     'model-access',

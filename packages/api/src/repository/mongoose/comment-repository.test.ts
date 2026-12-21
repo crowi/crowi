@@ -3,6 +3,8 @@ import { Types } from 'mongoose';
 import type { CommentDocument } from 'src/models/comment';
 import { captureQueries } from 'src/test/authorization-fixtures';
 import {
+  type CommentPostRepositoryHarness,
+  describeCommentPostRepositoryContract,
   describeCommentRepositoryContract,
   type PageRelationsFixture,
   pageRelationsFixture,
@@ -35,6 +37,23 @@ const seed = async (fixture: PageRelationsFixture): Promise<RepositoryHarness<Re
 };
 
 describeCommentRepositoryContract('mongoose', seed);
+
+const seedPost = async (fixture: PageRelationsFixture): Promise<CommentPostRepositoryHarness> => {
+  await cleanup(fixture);
+  await crowi.model('User').collection.insertMany(fixture.userRows.map(nativeRow) as never);
+  const Comment = crowi.model('Comment');
+  return {
+    repository: createMongooseCommentRepository(Comment),
+    input: { pageId: fixture.pages.comment, revisionId: fixture.comments[0].revision, actorId: fixture.users.first, comment: 'posted', commentPosition: 4 },
+    hasRow: async (id) => (await Comment.countDocuments({ _id: new Types.ObjectId(id) })) > 0,
+    cleanup: async () => {
+      await Comment.deleteMany({ page: new Types.ObjectId(fixture.pages.comment), comment: 'posted' });
+      await cleanup(fixture);
+    },
+  };
+};
+
+describeCommentPostRepositoryContract('mongoose', seedPost);
 
 describe('mongoose comment repository', () => {
   const fixture = pageRelationsFixture();
@@ -113,5 +132,105 @@ describe('mongoose comment repository', () => {
     expect('commentPosition' in toCommentRow(stub('3'))).toBe(false);
     expect('commentPosition' in toCommentRow(stub(undefined))).toBe(false);
     expect(toCommentRow(stub(0)).commentPosition).toBe(0);
+  });
+
+  describe('insertForPost', () => {
+    const postFixture = pageRelationsFixture();
+    const input = {
+      pageId: postFixture.pages.emptyComment,
+      revisionId: postFixture.comments[0].revision,
+      actorId: postFixture.users.first,
+      comment: 'service insert',
+      commentPosition: 7,
+    };
+    const Comment = () => crowi.model('Comment');
+    const wipe = () => Comment().deleteMany({ page: new Types.ObjectId(input.pageId) });
+    beforeEach(wipe);
+    afterAll(wipe);
+
+    it('saves the row without starting the count, the Activity or the add event, and leaves no mark on the document', async () => {
+      const repository = createMongooseCommentRepository(Comment());
+      const added: unknown[] = [];
+      const onAdd = (comment: unknown) => added.push(comment);
+      crowi.event('Comment').on('add', onAdd);
+      const activities = crowi.model('Activity');
+      const before = await activities.countDocuments({ target: new Types.ObjectId(input.pageId) });
+      const countSpy = jest.spyOn(Comment(), 'countCommentByPageId');
+      try {
+        const reference = await repository.insertForPost(input);
+        await crowi.drainSideEffects();
+        expect(added).toEqual([]);
+        expect(countSpy).not.toHaveBeenCalled();
+        expect(await activities.countDocuments({ target: new Types.ObjectId(input.pageId) })).toBe(before);
+        const document = repository.commentStorage.get(reference);
+        expect(document.$locals.skipServiceCommentPostEffects).toBeUndefined();
+        expect(JSON.stringify(await Comment().findById(reference.id).lean())).not.toContain('skipServiceCommentPostEffects');
+      } finally {
+        crowi.event('Comment').off('add', onAdd);
+        countSpy.mockRestore();
+      }
+    });
+
+    it('marks the document only during its own save, also when the save fails', async () => {
+      const repository = createMongooseCommentRepository(Comment());
+      const seen: CommentDocument[] = [];
+      const save = jest.spyOn(Comment().prototype, 'save').mockImplementationOnce(async function (this: CommentDocument) {
+        seen.push(this);
+        expect(this.$locals.skipServiceCommentPostEffects).toBe(true);
+        throw new Error('save failed');
+      });
+      try {
+        await expect(repository.insertForPost(input)).rejects.toThrow('save failed');
+      } finally {
+        save.mockRestore();
+      }
+      expect(seen).toHaveLength(1);
+      expect(seen[0].$locals.skipServiceCommentPostEffects).toBeUndefined();
+    });
+
+    it('starts the old hook effects again when the saved document is saved a second time', async () => {
+      const repository = createMongooseCommentRepository(Comment());
+      const reference = await repository.insertForPost(input);
+      const document = repository.commentStorage.get(reference);
+      const activities = crowi.model('Activity');
+      const filter = { event: new Types.ObjectId(reference.id) };
+      expect(await activities.countDocuments(filter)).toBe(0);
+      document.comment = 'edited';
+      await document.save();
+      await crowi.drainSideEffects();
+      expect(await activities.countDocuments(filter)).toBe(1);
+      await activities.deleteMany(filter);
+    });
+
+    it('refuses a reference of another repository and one built by hand', async () => {
+      const first = createMongooseCommentRepository(Comment());
+      const second = createMongooseCommentRepository(Comment());
+      const reference = await first.insertForPost(input);
+      await expect(second.discardPost(reference)).rejects.toThrow('Unknown comment reference');
+      expect(() => second.readPostRow({ id: reference.id })).toThrow('Unknown comment reference');
+    });
+
+    it('discards only the row of the reference and leaves the other rows of the page', async () => {
+      const repository = createMongooseCommentRepository(Comment());
+      const keep = await repository.insertForPost(input);
+      const drop = await repository.insertForPost(input);
+      await repository.discardPost(drop);
+      expect(await Comment().countDocuments({ page: new Types.ObjectId(input.pageId) })).toBe(1);
+      expect(await Comment().exists({ _id: new Types.ObjectId(keep.id) })).toBeTruthy();
+    });
+
+    it('populates the creator of the saved document itself, with no new Comment search', async () => {
+      const repository = createMongooseCommentRepository(Comment());
+      const reference = await repository.insertForPost(input);
+      const capture = captureQueries();
+      try {
+        await repository.populatePostCreator(reference);
+      } finally {
+        capture.restore();
+      }
+      expect(capture.records.filter((record) => record.model === 'Comment')).toHaveLength(0);
+      expect(capture.records.filter((record) => record.model === 'User')).toHaveLength(1);
+      expect(repository.readPostRow(reference).creator).toMatchObject({ kind: 'user', user: { id: input.actorId } });
+    });
   });
 });

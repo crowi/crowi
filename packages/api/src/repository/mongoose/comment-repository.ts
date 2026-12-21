@@ -3,7 +3,7 @@ import { Types } from 'mongoose';
 import type { CommentDocument, CommentModel } from 'src/models/comment';
 import { isDeletedUserStatus, isPopulatedUser, isPopulatedUserRef, type PopulatedUserRef, toStringId } from 'src/util/ts-rest-helpers';
 
-import type { CommentCreatorRow, CommentRepository, PageCommentRow } from '../comment-repository';
+import type { CommentCreatorRow, CommentRepository, CommentWriteReference, PageCommentRow } from '../comment-repository';
 
 // The same predicate `resolvePageUser` used: a populated row that is deleted or has the identity keys is a user;
 // any other truthy creator (an ObjectId, or a populated row with partial legacy fields) falls back to `String()`.
@@ -39,7 +39,54 @@ export const toCommentRow = (comment: CommentDocument): PageCommentRow => {
   };
 };
 
-export const createMongooseCommentRepository = (comments: CommentModel): CommentRepository => ({
-  listByPageId: async (pageId) => (await comments.getCommentsByPageId(new Types.ObjectId(pageId))).map(toCommentRow),
-  countByCreatorId: async (creatorId) => comments.countDocuments({ creator: new Types.ObjectId(creatorId) }),
-});
+/** Joins the references this repository hands out with the Documents they stand for, so a later step works on the same Document. */
+export type MongooseCommentStorage = Readonly<{
+  issue: (document: CommentDocument) => CommentWriteReference;
+  get: (reference: CommentWriteReference) => CommentDocument;
+}>;
+
+export const createMongooseCommentRepository = (comments: CommentModel): CommentRepository & { commentStorage: MongooseCommentStorage } => {
+  const documents = new WeakMap<CommentWriteReference, CommentDocument>();
+  const commentStorage: MongooseCommentStorage = {
+    issue: (document) => {
+      const reference: CommentWriteReference = Object.freeze({ id: document._id.toHexString() });
+      documents.set(reference, document);
+      return reference;
+    },
+    get: (reference) => {
+      const document = documents.get(reference);
+      if (!document) throw new Error('Unknown comment reference');
+      return document;
+    },
+  };
+
+  return {
+    commentStorage,
+    listByPageId: async (pageId) => (await comments.getCommentsByPageId(new Types.ObjectId(pageId))).map(toCommentRow),
+    countByCreatorId: async (creatorId) => comments.countDocuments({ creator: new Types.ObjectId(creatorId) }),
+    insertForPost: async ({ pageId, revisionId, actorId, comment, commentPosition }) => {
+      const document = new comments({
+        page: new Types.ObjectId(pageId),
+        creator: new Types.ObjectId(actorId),
+        revision: new Types.ObjectId(revisionId),
+        comment,
+        commentPosition,
+      });
+      // The service starts the count, Activity and event itself once the page state is confirmed; the save hooks stand down for this save only.
+      document.$locals.skipServiceCommentPostEffects = true;
+      try {
+        await document.save();
+      } finally {
+        delete document.$locals.skipServiceCommentPostEffects;
+      }
+      return commentStorage.issue(document);
+    },
+    discardPost: async (reference) => {
+      await comments.deleteOne({ _id: commentStorage.get(reference)._id }).exec();
+    },
+    populatePostCreator: async (reference) => {
+      await commentStorage.get(reference).populate('creator');
+    },
+    readPostRow: (reference) => toCommentRow(commentStorage.get(reference)),
+  };
+};
