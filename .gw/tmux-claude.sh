@@ -68,9 +68,9 @@ fi
 env_args=()
 
 # GW_CLAUDE_CONFIG_DIR picks the Claude Code account the worktree session runs
-# under (its CLAUDE_CONFIG_DIR). crowi-kickoff sets it so implementation
-# sessions run on a different account from the manager and planner sessions,
-# which keep the default one (sotarok's decision).
+# under (its CLAUDE_CONFIG_DIR). crowi-kickoff sets it to the account the
+# manager and planner run under, so artifacts they share stay reachable from
+# the implementation session (sotarok's decision).
 [ -n "${GW_CLAUDE_CONFIG_DIR:-}" ] && env_args+=(-e "CLAUDE_CONFIG_DIR=${GW_CLAUDE_CONFIG_DIR}")
 
 # Hand tmux the argv directly instead of a command string: a string is run

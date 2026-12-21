@@ -236,7 +236,7 @@ GW_CLAUDE_MODEL=sonnet GW_CLAUDE_CONFIG_DIR="$HOME/.claude-p2b" gw start <id> <l
   `claude --model <name>` に変換する。実装は sonnet で十分(spec が
   implementation-ready であることは Step 2 で判定済み)。**セッション起動後に
   `/model` を送ってはいけない** — 理由は Step 5 の 3。
-- **実装のセッションは p2b のアカウントで起動する** (sotarok の決定)。`GW_CLAUDE_CONFIG_DIR` は `.gw/tmux-claude.sh` が window の `CLAUDE_CONFIG_DIR` に渡す (`claude-p2b` と同じ `~/.claude-p2b`)。manager と planner のセッションは既定のアカウントのまま。
+- **実装のセッションは p2b のアカウントで起動する** (sotarok の決定)。`GW_CLAUDE_CONFIG_DIR` は `.gw/tmux-claude.sh` が window の `CLAUDE_CONFIG_DIR` に渡す (`claude-p2b` と同じ `~/.claude-p2b`)。manager と planner も同じ p2b のアカウントで動かす (artifact はアカウントの中でしか共有できないため)。
 - **gw が無い環境では中止**(`git worktree add` 直呼びはしない — 既存規約)。
 - hook が seed した worktree 側 `queue.json` の `currentTask` を上書き。
   `queue.json` への直接 Write/Edit は PreToolUse hook が拒否するので、
