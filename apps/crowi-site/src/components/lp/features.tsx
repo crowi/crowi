@@ -36,11 +36,7 @@ export function Features({ lang, features }: { lang: Locale; features: Dictionar
       <div className="lp-wrap flex flex-col gap-14">
         <div className="max-w-[720px]">
           <p className="lp-eyebrow">{features.eyebrow}</p>
-          <h2 className="lp-h2 mt-3 mb-4">
-            {features.title[0]}
-            <br />
-            {features.title[1]}
-          </h2>
+          <h2 className="lp-h2 mt-3 mb-4">{features.title}</h2>
           <p className="text-[17px] text-[var(--cw-fg-soft)]">{features.lead}</p>
         </div>
         <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,300px),1fr))] gap-5">

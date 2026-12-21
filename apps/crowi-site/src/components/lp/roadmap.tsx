@@ -11,7 +11,7 @@ export function Roadmap({ roadmap, releaseVersion }: { roadmap: Dictionary['road
     <section id="roadmap" className="scroll-mt-14 bg-[var(--cw-bg-band)] py-20 min-[761px]:py-28">
       <div className="lp-wrap flex flex-col gap-12">
         <div>
-          <h2 className="lp-h2 mb-3 text-balance">{roadmap.title}</h2>
+          <h2 className="lp-h2 mb-3">{roadmap.title}</h2>
           <p className="max-w-[640px] text-[17px] text-[var(--cw-fg-soft)]">{roadmap.lead}</p>
         </div>
         <ol className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))] gap-4">

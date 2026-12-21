@@ -60,7 +60,7 @@ function checkRoadmap(roadmap) {
   assert.deepEqual(findBanned(JSON.stringify(roadmap), ROADMAP_INTERNAL), [], 'the roadmap names something internal')
 }
 
-const SECTION_IDS = ['top', 'usecases', 'ai', 'start', 'plugins', 'features', 'releases', 'roadmap', 'customers', 'github']
+const SECTION_IDS = ['top', 'markdown', 'usecases', 'ai', 'start', 'plugins', 'features', 'releases', 'roadmap', 'customers', 'github']
 
 function walk(value, visit, key) {
   visit(value, key)
@@ -135,6 +135,20 @@ test('a wrong order, status or internal word fails the roadmap check', () => {
   assert.throws(() => checkRoadmap({ items: [...items].reverse() }))
   assert.throws(() => checkRoadmap({ items: items.map((item) => ({ ...item, status: 'done' })) }))
   assert.throws(() => checkRoadmap({ lead: 'dev-2.1', items }))
+})
+
+test('the Markdown example is the page shown in the hero screenshot', () => {
+  for (const locale of LOCALES) {
+    const { hero, whyMarkdown } = dictionaries[locale]
+    assert.ok(hero.frameUrl.endsWith(whyMarkdown.example.path), locale)
+  }
+})
+
+test('the alt text of the social card is the hero title the card shows', () => {
+  const source = readFileSync(join(SITE, 'src', 'lib', 'social-metadata.ts'), 'utf8')
+  for (const [locale, separator] of [['ja', ''], ['en', ' ']]) {
+    assert.ok(source.includes(`Crowi — ${dictionaries[locale].hero.title.join(separator)}`), locale)
+  }
 })
 
 const docsRoot = join(SITE, 'content', 'docs')

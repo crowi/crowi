@@ -16,7 +16,7 @@ export function Hero({ lang, hero, release, children }: { lang: Locale; hero: Di
           {release.announce}
           <ArrowRightIcon className="size-3.5 shrink-0" aria-hidden />
         </a>
-        <h1 className="text-[clamp(40px,6vw,76px)] leading-[1.12] font-bold tracking-[-0.025em] text-balance">
+        <h1 className="text-[clamp(36px,5.4vw,66px)] leading-[1.15] font-bold tracking-[-0.025em] text-balance">
           {hero.title[0]}
           <br />
           {hero.title[1]}
@@ -37,7 +37,9 @@ export function Hero({ lang, hero, release, children }: { lang: Locale; hero: Di
             {hero.ctaUseCases}
           </a>
         </div>
-        <p className="text-[13px] text-[var(--cw-muted)]">{hero.note}</p>
+        <p lang="en" className="text-[13px] text-[var(--cw-muted)]">
+          {hero.note}
+        </p>
 
         <figure className="mt-8 flex w-full max-w-[1080px] flex-col gap-3">
           <div className="overflow-clip rounded-[14px] border border-[var(--cw-line-strong)] bg-[var(--cw-bg)] text-left shadow-[0_40px_80px_-40px_rgb(17_26_27/0.35)]">

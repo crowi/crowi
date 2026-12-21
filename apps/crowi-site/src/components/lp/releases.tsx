@@ -13,7 +13,7 @@ export function Releases({ lang, releases, cards }: { lang: Locale; releases: Di
       <div className="lp-wrap flex flex-col gap-12">
         <div className="flex flex-wrap items-end justify-between gap-6">
           <div>
-            <h2 className="lp-h2 mb-3 text-balance">{releases.title}</h2>
+            <h2 className="lp-h2 mb-3">{releases.title}</h2>
             <p className="max-w-[640px] text-[17px] text-[var(--cw-fg-soft)]">{releases.lead}</p>
           </div>
           <a href={lpLinks.external.releases} className="lp-link font-semibold">

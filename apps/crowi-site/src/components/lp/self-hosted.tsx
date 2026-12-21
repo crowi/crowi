@@ -5,7 +5,7 @@ import lpLinks from '@/lib/lp-links.json';
 export function SelfHosted({ lang, start }: { lang: Locale; start: Dictionary['start'] }) {
   const { card, encryption } = start;
   return (
-    <section id="start" className="scroll-mt-14 py-20 min-[761px]:py-28">
+    <section id="start" className="scroll-mt-14 border-t border-[var(--cw-line)] py-20 min-[761px]:py-28">
       <div className="lp-wrap grid grid-cols-[repeat(auto-fit,minmax(min(100%,420px),1fr))] items-center gap-14">
         <div className="flex min-w-0 flex-col gap-5">
           <p className="lp-eyebrow">{start.eyebrow}</p>
