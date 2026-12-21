@@ -88,5 +88,22 @@ export const createMongooseCommentRepository = (comments: CommentModel): Comment
       await commentStorage.get(reference).populate('creator');
     },
     readPostRow: (reference) => toCommentRow(commentStorage.get(reference)),
+    findForDelete: async (pageId, commentId) => {
+      const found = await comments.findOne({ _id: new Types.ObjectId(commentId), page: new Types.ObjectId(pageId) }).exec();
+      if (!found) return null;
+      return { id: found._id.toHexString(), creatorId: found.creator != null ? String(found.creator) : null };
+    },
+    removeForDelete: async (commentId) => {
+      const removed = await comments.removeCommentForService(new Types.ObjectId(commentId));
+      if (!removed) return null;
+      return {
+        reference: commentStorage.issue(removed),
+        subject: {
+          commentId: removed._id.toHexString(),
+          pageId: removed.page == null ? removed.page : String(removed.page),
+          creatorId: removed.creator == null ? removed.creator : String(removed.creator),
+        },
+      };
+    },
   };
 };

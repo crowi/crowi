@@ -418,11 +418,12 @@ export default defineConfig([
       'src/repository/watcher-repository.ts',
       'src/repository/user-repository.ts',
       'src/repository/activity-repository.ts',
-      'src/repository/comment-repository.ts',
     ],
     [],
     'A page relation repository interface',
   ),
+  // The comment repository names the Activity subject a removed Comment is found by, as a type only.
+  readLayerDependencyGuard(['src/repository/comment-repository.ts'], [], 'A page relation repository interface', ['src/repository/activity-repository']),
   readLayerDependencyGuard(
     ['src/service/page-relations-read.ts'],
     ['src/service/page-read-authorizer'],
@@ -688,9 +689,9 @@ export default defineConfig([
     ['src/service/page-view', 'src/service/page-caller-access', 'src/util/rendered-ast-value'],
   ),
   readLayerDependencyGuard(['src/hono/handlers/_helpers/related-page-read.ts'], ['./errors', 'src/util/object-id'], 'The related page read helper'),
-  // The comment routes still read and delete through the Comment model, so only the repository adapter import is closed
-  // off and the post's writes (the Watcher and Activity models, a new Comment, its Activity and fan-out) are refused: the
-  // injected comment post service owns them.
+  // The comment routes still read the revision's comments through the Comment model, so only the repository adapter import
+  // is closed off and the writes (the Watcher and Activity models, a new or removed Comment, its Activity and fan-out) and
+  // the Page read and authorization of a removal are refused: the injected comment write services own them.
   {
     files: ['src/hono/handlers/comment.ts'],
     rules: {
@@ -702,11 +703,13 @@ export default defineConfig([
           "CallExpression[callee.type='MemberExpression'][callee.property.name='model'][arguments.0.value=/^(Watcher|Activity)$/]",
           "ImportDeclaration[source.value=/auto-watch$/]",
           "NewExpression[callee.name='Comment']",
-          "CallExpression[callee.type='MemberExpression'][callee.object.name='Comment'][callee.property.name=/^(create|insertMany|startCommentCountRecalculation)$/]",
-          "CallExpression[callee.type='MemberExpression'][callee.property.name=/^(save|createByPageComment|createCommentForService|startWatcherFanOut|createByParameters)$/]",
+          "CallExpression[callee.type='MemberExpression'][callee.object.name='Comment'][callee.property.name=/^(create|insertMany|startCommentCountRecalculation|findOne|removeCommentById|removeCommentForService)$/]",
+          "CallExpression[callee.type='MemberExpression'][callee.property.name='findPageByIdAndGrantedUser']",
+          "ImportDeclaration[source.value=/page-authorization-write$/]",
+          "CallExpression[callee.type='MemberExpression'][callee.property.name=/^(save|createByPageComment|createCommentForService|startWatcherFanOut|createByParameters|removeByPageCommentDelete|removeByParameters)$/]",
         ].map((selector) => ({
           selector,
-          message: 'Posting a comment goes through the injected page-comment-write service (src/service/page-comment-write.ts); the comment routes do not write the Comment, Activity or Watcher.',
+          message: 'Posting or removing a comment goes through the injected page-comment-write service (src/service/page-comment-write.ts); the comment routes do not write the Comment, Activity or Watcher.',
         })),
       ],
       'no-restricted-imports': [

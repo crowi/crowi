@@ -1699,19 +1699,35 @@ export function scanPointerDerivedReadArguments(
 // Relation write routes
 // ---------------------------------------------------------------------------------------------
 
-const RELATION_WRITE_ROUTE_NAMES = new Set(['likePageRoute', 'unlikePageRoute', 'setWatchStatusRoute', 'seenPageRoute', 'addCommentRoute']);
-const RELATION_WRITE_HANDLER_NAMES = new Set(['handlePageLike', 'handleWatchStatusWrite', 'handlePageSeenWrite', 'handleAddPageComment']);
+const RELATION_WRITE_ROUTE_NAMES = new Set([
+  'likePageRoute',
+  'unlikePageRoute',
+  'setWatchStatusRoute',
+  'seenPageRoute',
+  'addCommentRoute',
+  'deleteCommentRoute',
+]);
+const RELATION_WRITE_HANDLER_NAMES = new Set([
+  'handlePageLike',
+  'handleWatchStatusWrite',
+  'handlePageSeenWrite',
+  'handleAddPageComment',
+  'handleDeletePageComment',
+]);
 const RELATION_WRITE_REGISTRATIONS = new Set(['registerPageRoutes', 'registerCommentRoutes']);
-// The only calls the comment post callback may make besides its one parse and one handler call: the request context, the
-// debug log, the actor id, the response and the error mapper.
-const COMMENT_POST_ALLOWED_CALLS = /^(c\.get|c\.req\.valid|debug|c\.json|[A-Za-z]+\._id\.toString|toAddCommentError)$/;
+// The only calls a comment post or delete callback may make besides its one parse and one handler call: the request
+// context, the debug log, the actor id, the response and the error mapper.
+const COMMENT_WRITE_ALLOWED_CALLS = /^(c\.get|c\.req\.valid|debug|c\.json|[A-Za-z]+\._id\.toString|toAddCommentError|toDeleteCommentError)$/;
+const COMMENT_WRITE_PARSE_NAMES = new Set(['parseAddPageComment', 'parseDeletePageComment']);
+const COMMENT_WRITE_HANDLER_NAMES = new Set(['handleAddPageComment', 'handleDeletePageComment']);
+const COMMENT_WRITE_ROUTE_NAMES = new Set(['addCommentRoute', 'deleteCommentRoute']);
 
 /**
  * The route registrations of `registerPageRoutes` and `registerCommentRoutes` that belong to a like, an unlike, a watch
- * change, a recorded view or a comment post: each `.openapi` call whose route is one of the five, or whose callback
+ * change, a recorded view or a comment post or removal: each `.openapi` call whose route is one of the six, or whose callback
  * calls one of their pure handlers. A site names the route, the handler the callback calls (empty when it calls none,
  * e.g. after a return to a direct model call) and the `writes` member passed to that handler (empty when it is not
- * one). `hasDirectWrite` is true for a comment post callback that does anything beyond one parse call, one handler call
+ * one). `hasDirectWrite` is true for a comment post or delete callback that does anything beyond one parse call, one handler call
  * with the writes member, the context reads, the log, the actor id and the responses; it is false for every other
  * site. The gate requires this list to equal the registry's.
  */
@@ -1751,18 +1767,18 @@ export function scanPageRelationWriteRoutes(program: ts.Program, options: { repo
               ) {
                 service = serviceArg.name.text;
               }
-            } else if (ts.isIdentifier(callee) && callee.text === 'parseAddPageComment') {
+            } else if (ts.isIdentifier(callee) && COMMENT_WRITE_PARSE_NAMES.has(callee.text)) {
               parseCalls += 1;
-            } else if (!COMMENT_POST_ALLOWED_CALLS.test(text) || ts.isElementAccessExpression(callee)) {
+            } else if (!COMMENT_WRITE_ALLOWED_CALLS.test(text) || ts.isElementAccessExpression(callee)) {
               hasDirectWrite = true;
             }
           }
           ts.forEachChild(inner, find);
         };
         if (callback) find(callback);
-        const isCommentPost = route === 'addCommentRoute' || handler === 'handleAddPageComment';
-        if (isCommentPost && (parseCalls !== 1 || handlerCalls !== 1)) hasDirectWrite = true;
-        if (RELATION_WRITE_ROUTE_NAMES.has(route) || handler !== '') sites.push({ route, handler, service, hasDirectWrite: isCommentPost && hasDirectWrite });
+        const isCommentWrite = COMMENT_WRITE_ROUTE_NAMES.has(route) || COMMENT_WRITE_HANDLER_NAMES.has(handler);
+        if (isCommentWrite && (parseCalls !== 1 || handlerCalls !== 1)) hasDirectWrite = true;
+        if (RELATION_WRITE_ROUTE_NAMES.has(route) || handler !== '') sites.push({ route, handler, service, hasDirectWrite: isCommentWrite && hasDirectWrite });
       }
       ts.forEachChild(node, (child) => visit(child, registering));
     };

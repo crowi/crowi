@@ -1,3 +1,5 @@
+import type { PageCommentActivitySubject } from 'src/repository/activity-repository';
+
 export type CommentCreatorProfile = Readonly<{
   id: string;
   username?: string | null;
@@ -32,6 +34,12 @@ export type CommentPostInsert = Readonly<{ pageId: string; revisionId: string; a
  */
 export type CommentWriteReference = Readonly<{ id: string }>;
 
+/** A Comment of a page that a removal may be authorized against: its id and who wrote it (`null` when the row has no creator). */
+export type CommentDeleteCandidate = Readonly<{ id: string; creatorId: string | null }>;
+
+/** The Comment a removal took out, as the row held it just before: the reference its effects work on and the values its Activities are found by. */
+export type RemovedComment = Readonly<{ reference: CommentWriteReference; subject: PageCommentActivitySubject }>;
+
 export type CommentRepository = Readonly<{
   /** Every comment of the page, newest `createdAt` first (the order of equal times is undefined). */
   listByPageId: (pageId: string) => Promise<readonly PageCommentRow[]>;
@@ -45,4 +53,11 @@ export type CommentRepository = Readonly<{
   populatePostCreator: (reference: CommentWriteReference) => Promise<void>;
   /** The inserted Comment, creator populated, as plain values. */
   readPostRow: (reference: CommentWriteReference) => PageCommentRow;
+  /** The Comment `commentId` if it belongs to `pageId`; `null` for a missing Comment or one of another page. */
+  findForDelete: (pageId: string, commentId: string) => Promise<CommentDeleteCandidate | null>;
+  /**
+   * Deletes the row `commentId` by its id alone, without starting any effect or emitting any event. `null` when the row
+   * was already gone when it was read back just before the delete.
+   */
+  removeForDelete: (commentId: string) => Promise<RemovedComment | null>;
 }>;

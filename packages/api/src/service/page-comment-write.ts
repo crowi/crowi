@@ -3,7 +3,7 @@ import Debug from 'debug';
 import type { ActivityReference, ActivityRepository } from 'src/repository/activity-repository';
 import type { CommentRepository, CommentWriteReference, PageCommentRow } from 'src/repository/comment-repository';
 import type { PageRepository } from 'src/repository/page-repository';
-import type { AuthorizePageComment } from 'src/service/page-comment-authorizer';
+import type { AuthorizePageComment, AuthorizePageCommentDelete } from 'src/service/page-comment-authorizer';
 
 const debug = Debug('crowi:service:page-comment-write');
 
@@ -80,4 +80,78 @@ export const createPageCommentWriteService =
     }
 
     return { kind: 'ok', row: deps.comments.readPostRow(reference), newlyWatching };
+  };
+
+export type DeletePageCommentInput = Readonly<{ pageId: string; commentId: string; actorId: string }>;
+export type DeletePageCommentResult = Readonly<{ kind: 'ok' | 'hidden' | 'forbidden' }>;
+export type DeletePageComment = (input: DeletePageCommentInput) => Promise<DeletePageCommentResult>;
+
+/** What a removed Comment starts. Every member returns at once; none of the work is awaited. */
+export type CommentDeleteEffects = Readonly<{
+  startCommentCount: CommentPostEffects['startCommentCount'];
+  /** Runs `job` as a tracked side effect; a failure is logged there, never thrown. */
+  trackCommentActivityRemoval: (job: () => Promise<void>) => void;
+  /** Announces the removal of an Activity, so the notifications that name it are updated. */
+  emitRemovedActivity: (activity: ActivityReference) => void;
+  /** Emits the `remove` event of the Comment, for the listeners other than the effects started here. */
+  emitCommentRemoved: (reference: CommentWriteReference) => void;
+}>;
+
+/**
+ * Starts, in this order, the removal of the Comment's Activities (found, each announced, then deleted exactly as found),
+ * the count recalculation and, for `emitRemove`, the `remove` event. The one job is not awaited.
+ */
+export const startCommentDeleteEffects = (
+  reference: CommentWriteReference,
+  effects: CommentDeleteEffects,
+  findActivities: () => Promise<readonly ActivityReference[]>,
+  deleteActivities: (found: readonly ActivityReference[]) => Promise<void>,
+  emitRemove: boolean,
+): void => {
+  effects.trackCommentActivityRemoval(async () => {
+    const found = await findActivities();
+    if (found.length === 0) return;
+    for (const activity of found) effects.emitRemovedActivity(activity);
+    await deleteActivities(found);
+  });
+  effects.startCommentCount(reference);
+  if (emitRemove) effects.emitCommentRemoved(reference);
+};
+
+export type DeletePageCommentDependencies = Readonly<{
+  authorizer: AuthorizePageCommentDelete;
+  comments: Pick<CommentRepository, 'findForDelete' | 'removeForDelete'>;
+  activities: Pick<ActivityRepository, 'findPageCommentActivities' | 'deletePageCommentActivities'>;
+  effects: CommentDeleteEffects;
+}>;
+
+/**
+ * Removes a comment in a fixed order: read the Page, find the Comment on it, decide the removal on the same Page
+ * snapshot (`comment` for the author, `manage` for anyone else), delete the row and start the effects. The effects are
+ * not awaited, and none starts unless the delete succeeded.
+ */
+export const createPageCommentDeleteService =
+  (deps: DeletePageCommentDependencies): DeletePageComment =>
+  async ({ pageId, commentId, actorId }) => {
+    const scope = await deps.authorizer.read({ pageId, actorId });
+    if (scope.kind === 'hidden') return { kind: 'hidden' };
+
+    const candidate = await deps.comments.findForDelete(scope.pageId, commentId);
+    if (candidate === null) return { kind: 'hidden' };
+
+    const decision = await deps.authorizer.authorizeRemoval(scope, candidate.creatorId !== null && candidate.creatorId === actorId ? 'comment' : 'manage');
+    if (decision !== 'allow') return { kind: decision };
+
+    // The row may have been removed since it was found; the removal still answers ok and starts nothing.
+    const removed = await deps.comments.removeForDelete(candidate.id);
+    if (removed !== null) {
+      startCommentDeleteEffects(
+        removed.reference,
+        deps.effects,
+        () => deps.activities.findPageCommentActivities(removed.subject),
+        (found) => deps.activities.deletePageCommentActivities(found),
+        true,
+      );
+    }
+    return { kind: 'ok' };
   };

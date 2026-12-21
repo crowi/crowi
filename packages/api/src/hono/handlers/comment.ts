@@ -13,12 +13,14 @@
  *  - `addComment` hands the post to the injected `page-comment-write` service
  *    (authorization, insert, compensation and effects) and answers every
  *    refusal with the same 404 (existence-leak guard).
- *  - `deleteComment` answers an unreadable page like a missing one
+ *  - `deleteComment` hands the removal to the injected `page-comment-write`
+ *    service, which answers an unreadable page like a missing one
  *    (404 COMMENT_NOT_FOUND); 403 PAGE_NOT_GRANTED is only for a caller
  *    who can read the page but lacks the level the removal needs.
- *  - The post's commentCount / Activity / live-sync effects are started by
- *    that service; the Comment post-save hook starts the same effects only
- *    for a Comment saved directly through the model.
+ *  - The commentCount / Activity / live-sync effects of a post or a removal
+ *    are started by that service; the Comment post-save hook and `remove`
+ *    listener start the same effects only for a Comment saved or removed
+ *    directly through the model.
  */
 import { addCommentRoute, deleteCommentRoute, listCommentsRoute, PAGE_OPERATION_REQUIREMENTS } from '@crowi/api-contract';
 import type { OpenAPIHono } from '@hono/zod-openapi';
@@ -27,13 +29,11 @@ import { Types } from 'mongoose';
 
 import type Crowi from 'src/crowi';
 import type { CommentDocument } from 'src/models/comment';
-import type { PageDocument } from 'src/models/page';
 import type { PageCommentRow } from 'src/repository/comment-repository';
 import { findReachableRevisionRef, findRevisionOwnerRef } from 'src/service/page-access/revision-reachability';
 import { authorizeRevisionPage } from 'src/service/page-authorization-read';
-import { authorizePageMutation } from 'src/service/page-authorization-write';
 import type { ListPageComments } from 'src/service/page-comments-read';
-import type { AddPageComment } from 'src/service/page-comment-write';
+import type { AddPageComment, DeletePageComment } from 'src/service/page-comment-write';
 import { toCommentResponse } from 'src/util/comment-response';
 import { isValidObjectId } from 'src/util/ts-rest-helpers';
 
@@ -42,30 +42,28 @@ import { createJwtAuth } from '../middleware/auth';
 import { applyScope } from '../middleware/require-scope';
 
 import { invalidRequestBody, PAGE_NOT_FOUND_BODY } from './_helpers/errors';
-import { handleAddPageComment, parseAddPageComment, toAddCommentError } from './page-comment-write';
+import {
+  handleAddPageComment,
+  handleDeletePageComment,
+  parseAddPageComment,
+  parseDeletePageComment,
+  toAddCommentError,
+  toDeleteCommentError,
+} from './page-comment-write';
 import { handlePageComments } from './page-comments';
 
 const debug = Debug('crowi:hono:handlers:comment');
-
-const PAGE_NOT_GRANTED_BODY = {
-  error: { code: 'PAGE_NOT_GRANTED' as const, message: 'Page is not granted for the user' as const },
-};
-
-const COMMENT_NOT_FOUND_BODY = {
-  error: { code: 'COMMENT_NOT_FOUND' as const, message: 'Comment not found' as const },
-};
 
 export const registerCommentRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(
   app: E,
   crowi: Crowi,
   reads: Readonly<{ listPageComments: ListPageComments; toCommentRow: (comment: CommentDocument) => PageCommentRow }>,
-  writes: Readonly<{ addPageComment: AddPageComment }>,
+  writes: Readonly<{ addPageComment: AddPageComment; deletePageComment: DeletePageComment }>,
 ) => {
   /** A Comment document (creator populated) as the API response; the revision branch still reads the document directly. */
   const commentToResponse = (comment: CommentDocument) => toCommentResponse(reads.toCommentRow(comment));
 
   const Comment = crowi.model('Comment');
-  const Page = crowi.model('Page');
 
   app.use('/comments/*', createJwtAuth(crowi));
   app.use('/comments', createJwtAuth(crowi));
@@ -156,47 +154,18 @@ export const registerCommentRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(
 
       debug('deleteComment called with:', { comment_id, page_id, userId: user._id });
 
-      if (!isValidObjectId(comment_id) || !isValidObjectId(page_id)) {
-        return c.json(invalidRequestBody('Invalid comment_id or page_id'), 400);
-      }
+      const parsed = parseDeletePageComment({ pageId: page_id, commentId: comment_id, actorId: user._id.toString() });
+      if (parsed.kind === 'invalid') return c.json(parsed.body, 400);
 
       try {
-        // A hidden page (a foreign draft, a page mid-move or mid-transition) throws not-found, not the grant
-        // error: to the caller it does not exist, and a "not granted" reply would confirm that it does.
-        const pageData = (await Page.findPageByIdAndGrantedUser(page_id, user)) as PageDocument;
-
-        // Scope the lookup to the authorized page (crowi-review CLS-002):
-        // grant is checked against the caller-supplied page_id, so the
-        // comment must actually belong to that page — otherwise a caller
-        // granted on ANY page could delete a comment on a private page by id.
-        const existing = await Comment.findOne({ _id: new Types.ObjectId(comment_id), page: new Types.ObjectId(page_id) }).exec();
-        if (!existing) {
-          return c.json(COMMENT_NOT_FOUND_BODY, 404);
-        }
-
-        // M-5: removing your own comment needs `comment`; removing someone else's needs `manage`.
-        const ownComment = existing.creator != null && String(existing.creator) === String(user._id);
-        const removal = await authorizePageMutation(crowi, pageData, user._id, ownComment ? 'comment' : 'manage', { lifecycle: 'any' });
-        if (removal === 'deny-forbidden') {
-          return c.json(PAGE_NOT_GRANTED_BODY, 403);
-        }
-        if (removal !== 'allow') {
-          return c.json(COMMENT_NOT_FOUND_BODY, 404);
-        }
-
-        await Comment.removeCommentById(new Types.ObjectId(comment_id));
-
-        return c.json({ ok: true as const }, 200);
+        const result = await handleDeletePageComment(parsed.input, writes.deletePageComment);
+        if (result.status === 403) return c.json(result.body, 403);
+        if (result.status === 404) return c.json(result.body, 404);
+        return c.json(result.body, 200);
       } catch (err) {
-        const error = err as Error;
-        debug('Error deleting comment:', error.message);
-
-        // An unreadable Page answers as a missing one, so the reply does not confirm that it exists.
-        if (error.message === 'Page not found' || error.message === 'Page is not granted for the user') {
-          return c.json(COMMENT_NOT_FOUND_BODY, 404);
-        }
-
-        return c.json(invalidRequestBody(error.message || 'Failed to delete comment'), 400);
+        const result = toDeleteCommentError(err);
+        if (result.status === 404) return c.json(result.body, 404);
+        return c.json(result.body, 400);
       }
     });
 };
