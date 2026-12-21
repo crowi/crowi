@@ -1,12 +1,26 @@
-import type { ActivityReference } from 'src/repository/activity-repository';
+import type { ActivityReference, PageCommentActivitySubject } from 'src/repository/activity-repository';
 import type { CommentWriteReference, PageCommentRow } from 'src/repository/comment-repository';
 import type { CommentPageSnapshot } from 'src/repository/page-repository';
-import type { AuthorizePageComment } from 'src/service/page-comment-authorizer';
-import { createInMemoryCommentPostRepository, describeCommentPostRepositoryContract, pageRelationsFixture } from 'src/test/page-relations-repository-contract';
+import type { AuthorizePageComment, AuthorizePageCommentDelete, CommentRemovalDecision, PageCommentDeleteScope } from 'src/service/page-comment-authorizer';
+import {
+  createInMemoryCommentDeleteRepository,
+  createInMemoryCommentPostRepository,
+  describeCommentDeleteRepositoryContract,
+  describeCommentPostRepositoryContract,
+  pageRelationsFixture,
+} from 'src/test/page-relations-repository-contract';
 
-import { type AddPageCommentDependencies, createPageCommentWriteService, startCommentPostEffects } from './page-comment-write';
+import {
+  type AddPageCommentDependencies,
+  createPageCommentDeleteService,
+  createPageCommentWriteService,
+  type DeletePageCommentDependencies,
+  startCommentDeleteEffects,
+  startCommentPostEffects,
+} from './page-comment-write';
 
 describeCommentPostRepositoryContract('in-memory', async (fixture) => createInMemoryCommentPostRepository(fixture));
+describeCommentDeleteRepositoryContract('in-memory', async (fixture) => createInMemoryCommentDeleteRepository(fixture));
 
 const PAGE = 'a'.repeat(24);
 const REVISION = 'b'.repeat(24);
@@ -222,5 +236,169 @@ describe('startCommentPostEffects', () => {
 
   it('uses a fixture independent of the shared one', () => {
     expect(pageRelationsFixture().pages.comment).toMatch(/^[0-9a-f]{24}$/);
+  });
+});
+
+describe('page comment delete service', () => {
+  const COMMENT = 'e'.repeat(24);
+  const INPUT = { pageId: PAGE, commentId: COMMENT, actorId: ACTOR };
+  const SCOPE: PageCommentDeleteScope = Object.freeze({ kind: 'allowed', pageId: PAGE, purpose: 'comment-delete' });
+  const SUBJECT: PageCommentActivitySubject = { commentId: COMMENT, pageId: PAGE, creatorId: ACTOR };
+  const FOUND: ActivityReference[] = [Object.freeze({ id: '1'.repeat(24) }), Object.freeze({ id: '2'.repeat(24) })];
+
+  const makeDeleteDependencies = (
+    options: {
+      read?: Awaited<ReturnType<AuthorizePageCommentDelete['read']>>;
+      candidate?: { id: string; creatorId: string | null } | null;
+      decision?: CommentRemovalDecision;
+      removed?: Awaited<ReturnType<DeletePageCommentDependencies['comments']['removeForDelete']>>;
+      remove?: () => Promise<never>;
+      found?: readonly ActivityReference[];
+    } = {},
+  ) => {
+    const calls: string[] = [];
+    const jobs: Array<() => Promise<void>> = [];
+    const deps: DeletePageCommentDependencies = {
+      authorizer: {
+        read: async (input) => (calls.push(`read ${input.pageId} ${input.actorId}`), options.read ?? SCOPE),
+        authorizeRemoval: async (scope, level) => (calls.push(`authorize ${scope === SCOPE} ${level}`), options.decision ?? 'allow'),
+      },
+      comments: {
+        findForDelete: async (pageId, commentId) => (
+          calls.push(`find ${pageId} ${commentId}`), options.candidate === undefined ? { id: COMMENT, creatorId: ACTOR } : options.candidate
+        ),
+        removeForDelete: async (id) => {
+          calls.push(`remove ${id}`);
+          if (options.remove) return options.remove();
+          return options.removed === undefined ? { reference: REFERENCE, subject: SUBJECT } : options.removed;
+        },
+      },
+      activities: {
+        findPageCommentActivities: async (subject) => (calls.push(`findActivities ${JSON.stringify(subject)}`), options.found ?? FOUND),
+        deletePageCommentActivities: async (found) => void calls.push(`deleteActivities ${found.map((a) => a.id)}`),
+      },
+      effects: {
+        startCommentCount: () => void calls.push('count'),
+        trackCommentActivityRemoval: (job) => {
+          calls.push('track');
+          jobs.push(job);
+        },
+        emitRemovedActivity: (activity) => void calls.push(`emitActivity ${activity.id}`),
+        emitCommentRemoved: () => void calls.push('emit'),
+      },
+    };
+    return { calls, jobs, service: createPageCommentDeleteService(deps) };
+  };
+
+  it('reads, finds, authorizes at comment for the author, removes, then starts track, count, emit without awaiting the job', async () => {
+    const { calls, jobs, service } = makeDeleteDependencies();
+    expect(await service(INPUT)).toEqual({ kind: 'ok' });
+    expect(calls).toEqual([`read ${PAGE} ${ACTOR}`, `find ${PAGE} ${COMMENT}`, 'authorize true comment', `remove ${COMMENT}`, 'track', 'count', 'emit']);
+    // The job has not run: nothing is searched for before the caller has its answer.
+    expect(calls.some((call) => call.startsWith('findActivities'))).toBe(false);
+    await jobs[0]();
+    expect(calls.slice(7)).toEqual([
+      `findActivities ${JSON.stringify(SUBJECT)}`,
+      `emitActivity ${FOUND[0].id}`,
+      `emitActivity ${FOUND[1].id}`,
+      `deleteActivities ${FOUND.map((a) => a.id)}`,
+    ]);
+  });
+
+  it.each([
+    ['another author', { id: COMMENT, creatorId: 'f'.repeat(24) }],
+    ['a comment with no creator', { id: COMMENT, creatorId: null }],
+  ])('asks for manage on %s', async (_name, candidate) => {
+    const { calls, service } = makeDeleteDependencies({ candidate });
+    await service(INPUT);
+    expect(calls).toContain('authorize true manage');
+  });
+
+  it('stops at a hidden Page without looking for the comment', async () => {
+    const { calls, service } = makeDeleteDependencies({ read: { kind: 'hidden' } });
+    expect(await service(INPUT)).toEqual({ kind: 'hidden' });
+    expect(calls).toEqual([`read ${PAGE} ${ACTOR}`]);
+  });
+
+  it('answers hidden for a comment that is not on the page, without authorizing', async () => {
+    const { calls, service } = makeDeleteDependencies({ candidate: null });
+    expect(await service(INPUT)).toEqual({ kind: 'hidden' });
+    expect(calls).toEqual([`read ${PAGE} ${ACTOR}`, `find ${PAGE} ${COMMENT}`]);
+  });
+
+  it.each(['hidden', 'forbidden'] as const)('answers %s from the removal decision and removes nothing', async (decision) => {
+    const { calls, service } = makeDeleteDependencies({ decision });
+    expect(await service(INPUT)).toEqual({ kind: decision });
+    expect(calls.some((call) => call.startsWith('remove') || call === 'track' || call === 'count' || call === 'emit')).toBe(false);
+  });
+
+  it('answers ok and starts nothing when the row was gone before it was read back', async () => {
+    const { calls, service } = makeDeleteDependencies({ removed: null });
+    expect(await service(INPUT)).toEqual({ kind: 'ok' });
+    expect(calls).toEqual([`read ${PAGE} ${ACTOR}`, `find ${PAGE} ${COMMENT}`, 'authorize true comment', `remove ${COMMENT}`]);
+  });
+
+  it('lets a failed removal reach the caller and starts no effect', async () => {
+    const { calls, service } = makeDeleteDependencies({ remove: () => Promise.reject(new Error('boom')) });
+    await expect(service(INPUT)).rejects.toThrow('boom');
+    expect(calls.some((call) => call === 'track' || call === 'count' || call === 'emit')).toBe(false);
+  });
+
+  describe('startCommentDeleteEffects', () => {
+    const effectsFor = (calls: string[], jobs: Array<() => Promise<void>>) => ({
+      startCommentCount: () => void calls.push('count'),
+      trackCommentActivityRemoval: (job: () => Promise<void>) => {
+        calls.push('track');
+        jobs.push(job);
+      },
+      emitRemovedActivity: (activity: ActivityReference) => void calls.push(`emitActivity ${activity.id}`),
+      emitCommentRemoved: () => void calls.push('emit'),
+    });
+
+    it('starts only the Activity job and the count for a removal announced by the model', () => {
+      const calls: string[] = [];
+      startCommentDeleteEffects(
+        REFERENCE,
+        effectsFor(calls, []),
+        async () => [],
+        async () => undefined,
+        false,
+      );
+      expect(calls).toEqual(['track', 'count']);
+    });
+
+    it('neither announces nor deletes when no Activity is found', async () => {
+      const calls: string[] = [];
+      const jobs: Array<() => Promise<void>> = [];
+      startCommentDeleteEffects(
+        REFERENCE,
+        effectsFor(calls, jobs),
+        async () => [],
+        async () => void calls.push('delete'),
+        true,
+      );
+      await jobs[0]();
+      expect(calls).toEqual(['track', 'count', 'emit']);
+    });
+
+    it('stops at an announcement that throws, deleting nothing', async () => {
+      const calls: string[] = [];
+      const jobs: Array<() => Promise<void>> = [];
+      const effects = {
+        ...effectsFor(calls, jobs),
+        emitRemovedActivity: () => {
+          throw new Error('listener');
+        },
+      };
+      startCommentDeleteEffects(
+        REFERENCE,
+        effects,
+        async () => FOUND,
+        async () => void calls.push('delete'),
+        true,
+      );
+      await expect(jobs[0]()).rejects.toThrow('listener');
+      expect(calls).not.toContain('delete');
+    });
   });
 });

@@ -41,6 +41,20 @@ export interface ActivityModel extends Model<ActivityDocument> {
   getActionUsersFromActivities(activities: ActivityDocument[]): any[];
 }
 
+/** The fields of a Comment the COMMENT Activity row is derived from; they are used as stored (a ref may be populated or missing). */
+export type PageCommentActivitySource = Readonly<{ _id: Types.ObjectId; page?: unknown; creator?: unknown }>;
+
+/** The COMMENT Activity row of a Comment: shared by its creation, its explicit save, its lookup and its removal. */
+export const pageCommentParameters = (comment: PageCommentActivitySource) => ({
+  // A stored ref may be populated or missing; the value is handed to the query as it is, which casts it.
+  user: comment.creator as Types.ObjectId,
+  targetModel: ActivityDefine.MODEL_PAGE,
+  target: comment.page as Types.ObjectId,
+  eventModel: ActivityDefine.MODEL_COMMENT,
+  event: comment._id,
+  action: ActivityDefine.ACTION_COMMENT,
+});
+
 export default (crowi: Crowi) => {
   const debug = Debug('crowi:models:activity');
   const activityEvent = crowi.event('Activity');
@@ -83,16 +97,6 @@ export default (crowi: Crowi) => {
   });
   activitySchema.index({ target: 1, action: 1 });
   activitySchema.index({ user: 1, createdAt: -1 });
-
-  /** The COMMENT Activity row of a Comment: shared by its creation, its explicit save and its removal. */
-  const pageCommentParameters = (comment: Pick<CommentDocument, '_id' | 'page' | 'creator'>) => ({
-    user: comment.creator,
-    targetModel: ActivityDefine.MODEL_PAGE,
-    target: comment.page,
-    eventModel: ActivityDefine.MODEL_COMMENT,
-    event: comment._id,
-    action: ActivityDefine.ACTION_COMMENT,
-  });
 
   /**
    * Saves an Activity without the post-save fan-out. The flag lives only on this Document instance, for this save, and

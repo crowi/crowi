@@ -4,7 +4,7 @@
  * project. This file imports no Crowi, Mongo driver or Hono code: every id is a lowercase 24-digit hex string and a
  * harness converts them to its storage representation.
  */
-import type { ActivityReference, ActivityRepository, PageLikeActivityRow } from 'src/repository/activity-repository';
+import type { ActivityReference, ActivityRepository, PageCommentActivitySubject, PageLikeActivityRow } from 'src/repository/activity-repository';
 import type { BookmarkCandidate, BookmarkRepository } from 'src/repository/bookmark-repository';
 import type { CommentPostInsert, CommentRepository, CommentWriteReference, PageCommentRow } from 'src/repository/comment-repository';
 import type { LikeRepository, LikeRow } from 'src/repository/like-repository';
@@ -655,6 +655,169 @@ export function describeCommentPostRepositoryContract(
       await expect(repository.populatePostCreator(forged)).rejects.toThrow();
       expect(() => repository.readPostRow(forged)).toThrow();
       await repository.discardPost(real);
+    });
+  });
+}
+
+export type CommentDeleteActivityFixture = Readonly<{
+  id: string;
+  subject: PageCommentActivitySubject;
+  action: string;
+  targetModel: string;
+  eventModel: string;
+}>;
+
+export type CommentDeleteRepositoryHarness = Readonly<{
+  comments: Pick<CommentRepository, 'findForDelete' | 'removeForDelete'>;
+  activities: Pick<ActivityRepository, 'findPageCommentActivities' | 'deletePageCommentActivities'>;
+  /** Stores an Activity row as given, without starting any effect. */
+  seedActivity: (row: CommentDeleteActivityFixture) => Promise<void>;
+  hasComment: (id: string) => Promise<boolean>;
+  hasActivity: (id: string) => Promise<boolean>;
+  cleanup: () => Promise<void>;
+}>;
+
+/** A comment delete repository with plain-value semantics: rows live in maps of its own, a reference is only honored by the repository that issued it. */
+export function createInMemoryCommentDeleteRepository(fixture: PageRelationsFixture): CommentDeleteRepositoryHarness {
+  const comments = new Map(fixture.comments.map((row) => [row._id, row] as const));
+  const activities = new Map<string, CommentDeleteActivityFixture>();
+  const found = new WeakSet<ActivityReference>();
+  const same = (a: string | null | undefined, b: string | null | undefined) => (a ?? null) === (b ?? null);
+  return {
+    seedActivity: async (row) => void activities.set(row.id, row),
+    hasComment: async (id) => comments.has(id),
+    hasActivity: async (id) => activities.has(id),
+    cleanup: async () => activities.clear(),
+    comments: {
+      findForDelete: async (pageId, commentId) => {
+        const row = comments.get(commentId);
+        if (!row || row.page !== pageId) return null;
+        return { id: row._id, creatorId: row.creator ?? null };
+      },
+      removeForDelete: async (commentId) => {
+        const row = comments.get(commentId);
+        if (!row) return null;
+        comments.delete(commentId);
+        return { reference: Object.freeze({ id: row._id }), subject: { commentId: row._id, pageId: row.page, creatorId: row.creator } };
+      },
+    },
+    activities: {
+      findPageCommentActivities: async (subject) =>
+        [...activities.values()]
+          .filter(
+            (row) =>
+              row.action === 'COMMENT' &&
+              row.targetModel === 'Page' &&
+              row.eventModel === 'Comment' &&
+              row.subject.commentId === subject.commentId &&
+              same(row.subject.pageId, subject.pageId) &&
+              same(row.subject.creatorId, subject.creatorId),
+          )
+          .map((row) => {
+            const reference: ActivityReference = Object.freeze({ id: row.id });
+            found.add(reference);
+            return reference;
+          }),
+      deletePageCommentActivities: async (list) => {
+        for (const reference of list) if (!found.has(reference)) throw new Error('Unknown comment activity reference');
+        for (const reference of list) activities.delete(reference.id);
+      },
+    },
+  };
+}
+
+export function describeCommentDeleteRepositoryContract(
+  name: string,
+  makeHarness: (fixture: PageRelationsFixture) => Promise<CommentDeleteRepositoryHarness>,
+): void {
+  describe(`${name} (comment delete repository contract)`, () => {
+    const fixture = pageRelationsFixture();
+    let harness: CommentDeleteRepositoryHarness;
+    beforeEach(async () => {
+      harness = await makeHarness(fixture);
+    });
+    afterEach(async () => {
+      await harness?.cleanup();
+    });
+
+    const [first, , , noCreator, , second, otherPage] = fixture.comments;
+    const subjectOf = (row: (typeof fixture.comments)[number]): PageCommentActivitySubject => ({
+      commentId: row._id,
+      pageId: row.page,
+      creatorId: row.creator,
+    });
+    const activity = (n: number, patch: Partial<CommentDeleteActivityFixture> = {}): CommentDeleteActivityFixture => ({
+      id: fixtureId('d7', n),
+      subject: subjectOf(first),
+      action: 'COMMENT',
+      targetModel: 'Page',
+      eventModel: 'Comment',
+      ...patch,
+    });
+
+    it('finds a comment only on its own page and reports a missing creator as null', async () => {
+      const { comments } = harness;
+      expect(await comments.findForDelete(first.page, first._id)).toEqual({ id: first._id, creatorId: first.creator });
+      expect(await comments.findForDelete(noCreator.page, noCreator._id)).toEqual({ id: noCreator._id, creatorId: null });
+      expect(await comments.findForDelete(first.page, otherPage._id)).toBeNull();
+      expect(await comments.findForDelete(otherPage.page, otherPage._id)).toEqual({ id: otherPage._id, creatorId: otherPage.creator });
+      expect(await comments.findForDelete(first.page, fixtureId('d8', 1))).toBeNull();
+    });
+
+    it('removes exactly one row, returns it as the row held it, and removes it only once', async () => {
+      const { comments, hasComment } = harness;
+      const removed = await comments.removeForDelete(second._id);
+      expect(removed?.subject).toEqual(subjectOf(second));
+      expect(removed?.reference.id).toBe(second._id);
+      expect(await hasComment(second._id)).toBe(false);
+      expect(await hasComment(first._id)).toBe(true);
+      expect(await comments.removeForDelete(second._id)).toBeNull();
+      const bare = (await comments.removeForDelete(noCreator._id))?.subject;
+      expect(bare?.commentId).toBe(noCreator._id);
+      expect(bare?.creatorId == null).toBe(true);
+    });
+
+    it('finds only the Activities that match every condition of the comment', async () => {
+      const { activities, seedActivity } = harness;
+      await seedActivity(activity(1));
+      await seedActivity(activity(2));
+      await seedActivity(activity(3, { action: 'LIKE' }));
+      await seedActivity(activity(4, { targetModel: 'Comment' }));
+      await seedActivity(activity(5, { eventModel: 'Page' }));
+      await seedActivity(activity(6, { subject: subjectOf(second) }));
+      await seedActivity(activity(7, { subject: { ...subjectOf(first), creatorId: second.creator } }));
+      await seedActivity(activity(8, { subject: { ...subjectOf(first), pageId: otherPage.page } }));
+      const found = await activities.findPageCommentActivities(subjectOf(first));
+      expect(found.map((reference) => reference.id).sort()).toEqual([fixtureId('d7', 1), fixtureId('d7', 2)]);
+    });
+
+    it('matches an Activity of a creatorless comment by its missing creator', async () => {
+      const { activities, seedActivity } = harness;
+      await seedActivity(activity(1, { subject: { ...subjectOf(noCreator), creatorId: null } }));
+      await seedActivity(activity(2, { subject: subjectOf(first) }));
+      const found = await activities.findPageCommentActivities({ ...subjectOf(noCreator), creatorId: null });
+      expect(found.map((reference) => reference.id)).toEqual([fixtureId('d7', 1)]);
+    });
+
+    it('deletes only the found rows and keeps one added after the search', async () => {
+      const { activities, seedActivity, hasActivity } = harness;
+      await seedActivity(activity(1));
+      await seedActivity(activity(2, { action: 'LIKE' }));
+      const found = await activities.findPageCommentActivities(subjectOf(first));
+      await seedActivity(activity(3));
+      await activities.deletePageCommentActivities(found);
+      expect(await hasActivity(fixtureId('d7', 1))).toBe(false);
+      expect(await hasActivity(fixtureId('d7', 2))).toBe(true);
+      expect(await hasActivity(fixtureId('d7', 3))).toBe(true);
+      await activities.deletePageCommentActivities([]);
+    });
+
+    it('refuses a reference it did not issue and deletes nothing', async () => {
+      const { activities, seedActivity, hasActivity } = harness;
+      await seedActivity(activity(1));
+      const [real] = await activities.findPageCommentActivities(subjectOf(first));
+      await expect(activities.deletePageCommentActivities([{ id: real.id }])).rejects.toThrow();
+      expect(await hasActivity(real.id)).toBe(true);
     });
   });
 }

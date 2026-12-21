@@ -5,7 +5,7 @@ import type Crowi from 'src/crowi';
 import { createMongooseActivityRepository } from 'src/repository/mongoose/activity-repository';
 import { createMongooseCommentEffects } from 'src/repository/mongoose/comment-effects';
 import { createMongooseCommentRepository } from 'src/repository/mongoose/comment-repository';
-import { startCommentPostEffects } from 'src/service/page-comment-write';
+import { createPageCommentDeleteService, startCommentPostEffects } from 'src/service/page-comment-write';
 import { deriveLiveCommandStatics, PAGE_WRITE_COMMANDS, PAGE_WRITE_SITES } from 'src/service/page-access/page-write-registry';
 import { claimWithKey } from 'src/test/authorization-fixtures';
 import { creationFor, updatePageForTest } from 'src/test/page-write-helpers';
@@ -1062,6 +1062,33 @@ describe('closedと全arm onでcreatePage/createDraftPage/finish再開/updatePag
     await crowi.drainSideEffects();
     expect((await pages().findOne({ _id: editable._id }))?.commentCount).toBe(2);
     await crowi.model('Comment').removeCommentById(new Types.ObjectId(posted.id));
+    await crowi.drainSideEffects();
+    expect((await pages().findOne({ _id: editable._id }))?.commentCount).toBe(1);
+
+    // A comment removed through the delete service recounts through the same command.
+    const postedAgain = await commentRepository.insertForPost({
+      pageId: editable._id.toHexString(),
+      revisionId: new Types.ObjectId().toHexString(),
+      actorId: alice._id.toHexString(),
+      comment: 'removed by service',
+      commentPosition: -1,
+    });
+    const commentEffects = createMongooseCommentEffects(crowi, commentRepository.commentStorage, activityRepository.activityStorage);
+    startCommentPostEffects(postedAgain, true, commentEffects, () =>
+      activityRepository.savePageComment(editable._id.toHexString(), alice._id.toHexString(), postedAgain.id),
+    );
+    await crowi.drainSideEffects();
+    expect((await pages().findOne({ _id: editable._id }))?.commentCount).toBe(2);
+    const deleteComment = createPageCommentDeleteService({
+      authorizer: {
+        read: async ({ pageId }) => ({ kind: 'allowed', pageId, purpose: 'comment-delete' }),
+        authorizeRemoval: async () => 'allow',
+      },
+      comments: commentRepository,
+      activities: activityRepository,
+      effects: commentEffects,
+    });
+    expect(await deleteComment({ pageId: editable._id.toHexString(), commentId: postedAgain.id, actorId: alice._id.toHexString() })).toEqual({ kind: 'ok' });
     await crowi.drainSideEffects();
     expect((await pages().findOne({ _id: editable._id }))?.commentCount).toBe(1);
 

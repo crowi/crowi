@@ -148,13 +148,14 @@ describe('Page write and Revision read registry gate', () => {
   describe('relation write routes', () => {
     const NL = '\n';
     const byRoute = (sites: readonly { route: string }[]) => [...sites].sort((a, b) => a.route.localeCompare(b.route));
-    const PAGE_ONLY = PAGE_RELATION_WRITE_ROUTES.filter((site) => site.route !== 'addCommentRoute');
-    const COMMENT_ONLY = PAGE_RELATION_WRITE_ROUTES.filter((site) => site.route === 'addCommentRoute');
+    const PAGE_ONLY = PAGE_RELATION_WRITE_ROUTES.filter((site) => site.route !== 'addCommentRoute' && site.route !== 'deleteCommentRoute');
+    const COMMENT_ONLY = PAGE_RELATION_WRITE_ROUTES.filter((site) => site.route === 'addCommentRoute' || site.route === 'deleteCommentRoute');
     const DECLARATIONS = `
       declare const likePageRoute: unknown; declare const unlikePageRoute: unknown; declare const setWatchStatusRoute: unknown; declare const seenPageRoute: unknown;
       declare const addCommentRoute: unknown; declare const listCommentsRoute: unknown; declare const deleteCommentRoute: unknown;
       declare const handlePageLike: (...a: any[]) => any; declare const handleWatchStatusWrite: (...a: any[]) => any; declare const handlePageSeenWrite: (...a: any[]) => any;
       declare const handleAddPageComment: (...a: any[]) => any; declare const parseAddPageComment: (...a: any[]) => any; declare const toAddCommentError: (...a: any[]) => any;
+      declare const handleDeletePageComment: (...a: any[]) => any; declare const parseDeletePageComment: (...a: any[]) => any; declare const toDeleteCommentError: (...a: any[]) => any;
       declare const Seen: { add(...a: any[]): any };
       declare const Like: { add(...a: any[]): any };
       declare const Comment: { create(...a: any[]): any };
@@ -168,18 +169,19 @@ describe('Page write and Revision read registry gate', () => {
         }),
         { repoRoot: '/virtual-repo' },
       );
-    const commentFixture = (listBody: string, postBody: string) =>
+    const commentFixture = (listBody: string, postBody: string, deleteBody: string = DELETE_OK) =>
       scanPageRelationWriteRoutes(
         fixture({
           'packages/api/src/hono/handlers/comment.ts': `${DECLARATIONS}
             export const registerCommentRoutes = (app: any, writes: any) => app
               .openapi(listCommentsRoute, async (c: any) => { ${listBody} })
               .openapi(addCommentRoute, async (c: any) => { ${postBody} })
-              .openapi(deleteCommentRoute, async () => 1);`,
+              .openapi(deleteCommentRoute, async (c: any) => { ${deleteBody} });`,
         }),
         { repoRoot: '/virtual-repo' },
       );
     const LIST_OK = `return c.json({}, 200);`;
+    const DELETE_OK = `const user = c.get('user'); const { a } = c.req.valid('json'); debug('x'); const parsed = parseDeletePageComment({ actorId: user._id.toString() }); if (parsed.kind === 'invalid') return c.json(parsed.body, 400); try { const result = await handleDeletePageComment(parsed.input, writes.deletePageComment); return c.json(result.body, 200); } catch (err) { const result = toDeleteCommentError(err); return c.json(result.body, 400); }`;
     const POST_OK = `const user = c.get('user'); const { a } = c.req.valid('json'); debug('x'); const parsed = parseAddPageComment({ actorId: user._id.toString() }); if (parsed.kind === 'invalid') return c.json(parsed.body, 400); try { const result = await handleAddPageComment(parsed.input, writes.addPageComment); return c.json(result.body, 200); } catch (err) { const result = toAddCommentError(err); return c.json(result.body, 400); }`;
     const GOOD = `
       .openapi(likePageRoute, async () => handlePageLike({}, writes.setPageLike))
@@ -187,7 +189,7 @@ describe('Page write and Revision read registry gate', () => {
       .openapi(setWatchStatusRoute, async () => handleWatchStatusWrite({}, writes.setWatchStatus))
       .openapi(seenPageRoute, async () => handlePageSeenWrite({}, writes.markPageSeen))`;
 
-    it('finds exactly the five routes the registry lists, each reaching its service through its handler', () => {
+    it('finds exactly the six routes the registry lists, each reaching its service through its handler', () => {
       expect(byRoute(scanPageRelationWriteRoutes(program, { repoRoot: REPO_ROOT }))).toEqual(byRoute(PAGE_RELATION_WRITE_ROUTES));
       expect(byRoute(routeFixture(GOOD))).toEqual(byRoute(PAGE_ONLY));
       expect(commentFixture(LIST_OK, POST_OK)).toEqual(COMMENT_ONLY);
@@ -236,6 +238,27 @@ describe('Page write and Revision read registry gate', () => {
       expect(commentFixture(LIST_OK, post)).toContainEqual(expect.objectContaining({ route: 'addCommentRoute', hasDirectWrite: true }));
     });
 
+    it.each([
+      ['a direct Comment write', DELETE_OK.replace('debug', 'Comment.create({}); debug')],
+      ['a second handler call', `${DELETE_OK} handleDeletePageComment({}, writes.deletePageComment);`],
+      ['a missing parse call', DELETE_OK.replace('const parsed = parseDeletePageComment({ actorId: user._id.toString() });', 'const parsed: any = {};')],
+      ['a local function', `${DELETE_OK} const f = () => 1;`],
+      ['an unknown call', DELETE_OK.replace('debug', 'Comment.removeCommentById({}); debug')],
+    ])('flags a comment delete callback with %s as a direct write', (_name, del) => {
+      expect(commentFixture(LIST_OK, POST_OK, del)).toContainEqual(expect.objectContaining({ route: 'deleteCommentRoute', hasDirectWrite: true }));
+    });
+
+    it('reports a delete handler on another route or another service member', () => {
+      expect(commentFixture(LIST_OK, POST_OK, DELETE_OK.replace('writes.deletePageComment', 'somethingElse'))).toContainEqual({
+        route: 'deleteCommentRoute',
+        handler: 'handleDeletePageComment',
+        service: '',
+        hasDirectWrite: false,
+      });
+      const moved = commentFixture(`${LIST_OK} await handleDeletePageComment({}, writes.deletePageComment);`, POST_OK);
+      expect(moved).toContainEqual(expect.objectContaining({ route: 'listCommentsRoute', handler: 'handleDeletePageComment' }));
+    });
+
     it('reports another writes member, a missing handler, or the handler on another route', () => {
       expect(commentFixture(LIST_OK, POST_OK.replace('writes.addPageComment', 'somethingElse'))).toContainEqual({
         route: 'addCommentRoute',
@@ -247,7 +270,7 @@ describe('Page write and Revision read registry gate', () => {
         expect.objectContaining({ route: 'addCommentRoute', handler: '', hasDirectWrite: true }),
       );
       const moved = commentFixture(`${LIST_OK} await handleAddPageComment({}, writes.addPageComment);`, POST_OK);
-      expect(moved).toHaveLength(2);
+      expect(moved).toHaveLength(3);
       expect(moved).toContainEqual(expect.objectContaining({ route: 'listCommentsRoute', handler: 'handleAddPageComment' }));
     });
 
@@ -262,6 +285,8 @@ describe('Page write and Revision read registry gate', () => {
         'handleWatchStatusWrite',
         'handlePageSeenWrite',
         'handleAddPageComment',
+        'deletePageComment',
+        'handleDeletePageComment',
       ])
         expect(text).not.toContain(name);
     });

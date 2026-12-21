@@ -1,6 +1,6 @@
 import { Types } from 'mongoose';
 
-import type { ActivityDocument, ActivityModel } from 'src/models/activity';
+import { type ActivityDocument, type ActivityModel, type PageCommentActivitySource, pageCommentParameters } from 'src/models/activity';
 import type { CommentDocument } from 'src/models/comment';
 import ActivityDefine from 'src/util/activity-define';
 
@@ -22,6 +22,8 @@ const pageLikeFilter = (pageId: string, actorId: string) => ({
 export type MongooseActivityDocumentOperations = Readonly<{
   /** Saves the COMMENT Activity of a Comment as its stored document holds it (refs may be populated or missing), without starting the fan-out. */
   savePageCommentFromDocument: (source: Pick<CommentDocument, '_id' | 'page' | 'creator'>) => Promise<ActivityReference>;
+  /** The COMMENT Activities of a Comment as its stored document holds it (refs may be populated or missing); what a legacy `remove` event carries. */
+  findPageCommentActivitiesFromDocument: (source: PageCommentActivitySource) => Promise<readonly ActivityReference[]>;
 }>;
 
 export const createMongooseActivityRepository = (
@@ -41,12 +43,37 @@ export const createMongooseActivityRepository = (
     return reference;
   };
 
+  // The references `findPageComment*` returned: `deletePageCommentActivities` removes nothing else.
+  const foundComment = new WeakSet<ActivityReference>();
+  // No read preference is named: the connection's default decides, as it did for `Activity.find` in `removeByParameters`.
+  const findPageCommentActivitiesFromDocument: MongooseActivityDocumentOperations['findPageCommentActivitiesFromDocument'] = async (source) =>
+    (await activities.find(pageCommentParameters(source))).map((document) => {
+      const reference = issue(document);
+      foundComment.add(reference);
+      return reference;
+    });
+
   const savePageCommentFromDocument: MongooseActivityDocumentOperations['savePageCommentFromDocument'] = async (source) =>
     issue(await activities.createCommentForService(source));
 
   return {
     activityStorage,
     savePageCommentFromDocument,
+    findPageCommentActivitiesFromDocument,
+    findPageCommentActivities: ({ commentId, pageId, creatorId }) =>
+      findPageCommentActivitiesFromDocument({
+        _id: new Types.ObjectId(commentId),
+        page: pageId == null ? pageId : new Types.ObjectId(pageId),
+        creator: creatorId == null ? creatorId : new Types.ObjectId(creatorId),
+      }),
+    deletePageCommentActivities: async (found) => {
+      if (found.length === 0) return;
+      for (const reference of found) {
+        if (!foundComment.has(reference)) throw new Error('Unknown comment activity reference');
+      }
+      const ids = found.map((reference) => activityStorage.get(reference)._id);
+      await activities.deleteMany({ _id: { $in: ids } }).exec();
+    },
     savePageComment: (pageId, actorId, commentId) =>
       savePageCommentFromDocument({ _id: new Types.ObjectId(commentId), page: new Types.ObjectId(pageId), creator: new Types.ObjectId(actorId) }),
     listPageLikeTimestamps: async (pageId, userIds) => {

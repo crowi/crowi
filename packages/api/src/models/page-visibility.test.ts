@@ -158,8 +158,14 @@ describe('page-visibility', () => {
             delegates: completionBranch.includes('handlePageAutocomplete(') && completionBranch.includes('autocompletePages'),
             direct: /Page\.find|model\('Page'\)|readViewer\(|authorizePageRead\(|scoreCandidate\(/.test(completionBranch),
           }).toEqual({ delegates: true, direct: false });
-          const deleteBranch = sliceBetween(comment, /deleteCommentRoute, async/, /Comment\.findOne\(/);
-          expect(deleteBranch).toContain('Page.findPageByIdAndGrantedUser(page_id, user)');
+          const deleteBranch = sliceBetween(comment, /deleteCommentRoute, async/, /$^/);
+          expect({
+            delegates: deleteBranch.includes('handleDeletePageComment(') && deleteBranch.includes('writes.deletePageComment'),
+            direct: /Page\.find|authorizePageMutation\(|Comment\.findOne\(|isGrantedFor\(/.test(deleteBranch),
+          }).toEqual({ delegates: true, direct: false });
+          const deleteAuthorizer = stripComments(read('hono/page-comment-authorizer.ts'));
+          expect(deleteAuthorizer).toContain('Page.findPageByIdAndGrantedUser(');
+          expect(deleteAuthorizer).toContain('authorizePageMutation(');
           expect(comment).not.toMatch(/isGrantedFor\(|isDraftHiddenFrom\(/);
 
           // The backlink source is authorized by the scope the service issues and the adapter joins under, never per row.

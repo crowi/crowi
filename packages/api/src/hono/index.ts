@@ -124,10 +124,10 @@ import { createSecurityHeaders } from './middleware/security-headers';
 import { createPageListAccessAuthorizer, createPageListReadAuthorizer } from './page-list-read-authorizer';
 import { createBookmarkCandidateReadAuthorizer } from './page-candidate-read-authorizer';
 import { createPageReadAuthorizer } from './page-read-authorizer';
-import { createPageCommentAuthorizer } from './page-comment-authorizer';
+import { createPageCommentAuthorizer, createPageCommentDeleteAuthorizer } from './page-comment-authorizer';
 import { createPageLikeEffects } from './page-like-effects';
 import { createPageLikeService } from 'src/service/page-like';
-import { createPageCommentWriteService } from 'src/service/page-comment-write';
+import { createPageCommentDeleteService, createPageCommentWriteService } from 'src/service/page-comment-write';
 import { autoWatchPage } from 'src/util/auto-watch';
 import { createPageSeenWriteService } from 'src/service/page-seen-write';
 import { createWatchStatusWriteService } from 'src/service/page-watch-write';
@@ -366,19 +366,26 @@ export const buildHonoApp = (crowi: Crowi) => {
     }),
     listPageComments: createPageCommentsService({ authorizer: pageReadAuthorizer, comments: commentRepository }),
   };
+  const commentEffects = createMongooseCommentEffects(crowi, commentRepository.commentStorage, activityRepository.activityStorage);
   const addPageComment = createPageCommentWriteService({
     authorizer: createPageCommentAuthorizer(crowi),
     pages: pageRepository,
     comments: commentRepository,
     activities: activityRepository,
-    effects: createMongooseCommentEffects(crowi, commentRepository.commentStorage, activityRepository.activityStorage),
+    effects: commentEffects,
     autoWatch: (pageId, actorId) => autoWatchPage(crowi.model('Watcher'), new Types.ObjectId(actorId), new Types.ObjectId(pageId)),
+  });
+  const deletePageComment = createPageCommentDeleteService({
+    authorizer: createPageCommentDeleteAuthorizer(crowi),
+    comments: commentRepository,
+    activities: activityRepository,
+    effects: commentEffects,
   });
   const withComment = registerCommentRoutes(
     withWikiGuidelines,
     crowi,
     { listPageComments: pageRelationReads.listPageComments, toCommentRow },
-    { addPageComment },
+    { addPageComment, deletePageComment },
   );
   // Revision MUST register before page / page-preview / pageCollab /
   // presence: it owns the `app.use('/pages/*', createJwtAuth(crowi))`

@@ -4,7 +4,7 @@ import Crowi from 'src/crowi';
 import { createMongooseActivityRepository } from 'src/repository/mongoose/activity-repository';
 import { createMongooseCommentEffects } from 'src/repository/mongoose/comment-effects';
 import { createMongooseCommentRepository } from 'src/repository/mongoose/comment-repository';
-import { startCommentPostEffects } from 'src/service/page-comment-write';
+import { startCommentDeleteEffects, startCommentPostEffects } from 'src/service/page-comment-write';
 import { STATUS_DELETED } from './page';
 
 export interface CommentDocument extends Document {
@@ -22,6 +22,8 @@ export interface CommentModel extends Model<CommentDocument> {
   countCommentByPageId(page: any): Promise<number>;
   removeCommentsByPageId(pageId: Types.ObjectId): Promise<void>;
   removeCommentById(id: Types.ObjectId): Promise<void>;
+  /** Deletes the Comment like `removeCommentById` but emits no event and starts no effect; resolves to the row read just before the delete, if any. */
+  removeCommentForService(id: Types.ObjectId): Promise<CommentDocument | null>;
   findCreatorsByPage(page: any): Promise<any[]>;
   /** Queues the recount of `Page.commentCount` for the page (an id or a populated Page) and returns at once. Shares one queue with every save and removal of a Comment. */
   startCommentCountRecalculation(page: unknown): void;
@@ -67,15 +69,25 @@ export default (crowi: Crowi) => {
     await Comment.deleteMany({ page: pageId }).exec();
   };
 
-  commentSchema.statics.removeCommentById = async function (id) {
+  /** Reads the row and deletes it by id; the document is resolved whether or not this delete removed anything. */
+  const removeCommentRow = async (id: Types.ObjectId): Promise<CommentDocument | null> => {
     const comment = await Comment.findOne({ _id: id }).exec();
     await Comment.deleteOne({ _id: id }).exec();
+    return comment;
+  };
+
+  commentSchema.statics.removeCommentById = async function (id) {
+    const comment = await removeCommentRow(id);
     // Emit AFTER the row is durably deleted: the presence-broadcast
     // listener tells viewers to re-fetch `GET /comments`, and a pre-delete
     // emit could race that re-fetch (the viewer would still read the
     // not-yet-deleted comment and get no later frame to correct it). Skip
     // when the row was already gone (nothing to broadcast / clean up).
     if (comment) commentEvent.emit('remove', comment);
+  };
+
+  commentSchema.statics.removeCommentForService = function (id) {
+    return removeCommentRow(id);
   };
 
   commentSchema.statics.findCreatorsByPage = function (page) {
@@ -281,22 +293,18 @@ export default (crowi: Crowi) => {
   });
 
   const commentEvent = crowi.event('Comment');
+  // A removal through the model: the Activities of the Comment and the count are handled here. The service-owned removal
+  // (`$locals.skipServiceCommentRemoveEffects`) has started both itself and only announces the event to the other listeners.
   commentEvent.on('remove', function (comment: CommentDocument) {
-    const Activity = crowi.model('Activity');
-
-    crowi.trackSideEffect(
-      Promise.resolve()
-        .then(function () {
-          return Activity.removeByPageCommentDelete(comment);
-        })
-        .catch(function (err) {
-          debug(err);
-        }),
+    if (comment.$locals?.skipServiceCommentRemoveEffects === true) return;
+    const { comments, activities, effects } = directSaveEffects();
+    startCommentDeleteEffects(
+      comments.commentStorage.issue(comment),
+      effects,
+      () => activities.findPageCommentActivitiesFromDocument(comment),
+      (found) => activities.deletePageCommentActivities(found),
+      false,
     );
-
-    // QA-5-01 — recalculate Page.commentCount on delete too, via the same
-    // machinery the post('save') hook uses on create.
-    recalculateCommentCount(comment.page);
   });
 
   const Comment = model<CommentDocument, CommentModel>('Comment', commentSchema);
