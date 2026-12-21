@@ -30,17 +30,15 @@ import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 
 import type Crowi from 'src/crowi';
-import type { BookmarkDocument } from 'src/models/bookmark';
+import type { ListUserBookmarks } from 'src/service/bookmark-list';
 import type { GetUserPage } from 'src/service/user-page';
 import type { UserPageListServices } from 'src/service/user-page-list';
-import { isViewableUserStatus } from 'src/service/user-profile-status';
-import { pagerByTotal } from 'src/util/pagination';
 
 import type { CrowiHonoBindings } from '../app';
 import { createJwtAuth } from '../middleware/auth';
 import { applyScope } from '../middleware/require-scope';
 
-import { bookmarksToResponseList } from './_helpers/bookmark-response';
+import { handleUserBookmarks } from './bookmark-list';
 import { INTERNAL_ERROR_BODY } from './_helpers/errors';
 import { handleUserPage } from './user-page';
 import { handleUserPageList, USER_NOT_FOUND_BODY } from './user-page-list';
@@ -50,11 +48,8 @@ const debug = Debug('crowi:hono:handlers:user');
 export const registerUserRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(
   app: E,
   crowi: Crowi,
-  services: UserPageListServices & Readonly<{ getUserPage: GetUserPage }>,
+  services: UserPageListServices & Readonly<{ getUserPage: GetUserPage; listUserBookmarks: ListUserBookmarks }>,
 ) => {
-  const User = crowi.model('User');
-  const Bookmark = crowi.model('Bookmark');
-
   // Every `/user/*` endpoint requires auth. Apply the middleware
   // broadly so each route below sees `c.get('user')` populated. The
   // member directory (the sibling plural `/users`) registers its own auth in
@@ -103,23 +98,8 @@ export const registerUserRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(
       debug('getUserBookmarks called with:', { username, limit, offset, currentUserId: currentUser._id });
 
       try {
-        const targetUser = await User.findUserByUsername(username);
-        if (!targetUser || !isViewableUserStatus(targetUser.status)) {
-          return c.json(USER_NOT_FOUND_BODY, 404);
-        }
-
-        const bookmarkResult = await Bookmark.findByUserId(targetUser._id, { limit, offset }, currentUser);
-        const bookmarks = (bookmarkResult.data as BookmarkDocument[]).filter((bookmark) => bookmark.page);
-        const total = bookmarkResult.meta.total;
-
-        return c.json(
-          {
-            bookmarks: await bookmarksToResponseList(crowi, bookmarks, currentUser),
-            pager: pagerByTotal({ offset, limit, total }),
-            total,
-          },
-          200,
-        );
+        const result = await handleUserBookmarks({ username, actorId: currentUser._id.toHexString(), window: { limit, offset } }, services.listUserBookmarks);
+        return result.status === 200 ? c.json(result.body, 200) : c.json(result.body, 404);
       } catch (err) {
         const error = err as Error;
         debug('Error fetching user bookmarks:', error.message, error.stack);

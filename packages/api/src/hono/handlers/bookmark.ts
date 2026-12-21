@@ -30,20 +30,22 @@ import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import type { BookmarkDocument } from 'src/models/bookmark';
 import type { PageDocument } from 'src/models/page';
+import type { ListMyBookmarks } from 'src/service/bookmark-list';
 import { populatePageRelationData } from 'src/util/page-response';
-import { pagerByTotal } from 'src/util/pagination';
-import { isValidObjectId, loadGrantedPage, resolvePageUser, toISOStringOrNull, toStringId } from 'src/util/ts-rest-helpers';
+import { toBookmarkMetadataResponse } from 'src/util/bookmark-list-response';
+import { isValidObjectId, loadGrantedPage, toBookmarkListMetadata, toStringId } from 'src/util/ts-rest-helpers';
 
 import type { CrowiHonoBindings } from '../app';
 import { createJwtAuth } from '../middleware/auth';
 import { applyScope } from '../middleware/require-scope';
 
-import { type BookmarkLike, bookmarkToListRowResponse, bookmarksToResponseList } from './_helpers/bookmark-response';
+import { type BookmarkLike, bookmarkToListRowResponse } from './_helpers/bookmark-response';
+import { handleMyBookmarks } from './bookmark-list';
 import { INTERNAL_ERROR_BODY, INVALID_PAGE_ID_BODY } from './_helpers/errors';
 
 const debug = Debug('crowi:hono:handlers:bookmark');
 
-export const registerBookmarkRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerBookmarkRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi, listMyBookmarks: ListMyBookmarks) => {
   const Page = crowi.model('Page');
   const Bookmark = crowi.model('Bookmark');
 
@@ -92,10 +94,8 @@ export const registerBookmarkRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>
         return c.json(
           {
             bookmark: {
-              _id: toStringId(obj._id),
+              ...toBookmarkMetadataResponse(toBookmarkListMetadata(obj)),
               page: obj.page ? toStringId(obj.page as Types.ObjectId) : null,
-              user: resolvePageUser(obj.user) ?? toStringId(obj.user as Types.ObjectId | string),
-              createdAt: toISOStringOrNull(obj.createdAt) || new Date().toISOString(),
             },
           },
           200,
@@ -112,22 +112,7 @@ export const registerBookmarkRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>
       debug('listMyBookmarks called with:', { limit, offset, userId: user._id });
 
       try {
-        const result = await Bookmark.findByUserId(user._id, { limit, offset }, user);
-        const bookmarks = (result.data as BookmarkDocument[]).filter((bookmark) => bookmark.page);
-        const total: number = result.meta.total;
-
-        // D-2 — one batched enrichment call for every populated Page in
-        // this response, then match each bookmark to its page by id (never
-        // by array position — see the spec's D-2 note on why a zip is
-        // unsafe here).
-        return c.json(
-          {
-            bookmarks: await bookmarksToResponseList(crowi, bookmarks, user),
-            pager: pagerByTotal({ offset, limit, total }),
-            total,
-          },
-          200,
-        );
+        return c.json(await handleMyBookmarks({ actorId: user._id.toHexString(), window: { limit, offset } }, listMyBookmarks), 200);
       } catch (err) {
         debug('Error listing my bookmarks:', (err as Error).message);
         return c.json(INTERNAL_ERROR_BODY, 500);
