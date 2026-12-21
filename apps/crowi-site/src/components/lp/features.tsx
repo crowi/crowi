@@ -1,6 +1,7 @@
 import type { Dictionary } from '@/lib/dictionaries';
 import type { Locale } from '@/lib/i18n';
 import lpLinks from '@/lib/lp-links.json';
+import { Phrases } from './phrases';
 
 /* One entry per card of `features.items`, in the same order. */
 const ICONS = [
@@ -36,7 +37,9 @@ export function Features({ lang, features }: { lang: Locale; features: Dictionar
       <div className="lp-wrap flex flex-col gap-14">
         <div className="max-w-[720px]">
           <p className="lp-eyebrow">{features.eyebrow}</p>
-          <h2 className="lp-h2 mt-3 mb-4">{features.title}</h2>
+          <h2 className="lp-h2 mt-3 mb-4">
+            <Phrases text={features.title} />
+          </h2>
           <p className="text-[17px] text-[var(--cw-fg-soft)]">{features.lead}</p>
         </div>
         <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,300px),1fr))] gap-5">
@@ -48,10 +51,10 @@ export function Features({ lang, features }: { lang: Locale; features: Dictionar
               <h3 className="text-[19px] font-bold">
                 {index === PERMISSIONS_CARD ? (
                   <a href={`/${lang}/docs/${lpLinks.docs.permissions}`} className="lp-link underline">
-                    {item.title}
+                    <Phrases text={item.title} />
                   </a>
                 ) : (
-                  item.title
+                  <Phrases text={item.title} />
                 )}
               </h3>
               <p className="text-[15px] text-[var(--cw-fg-soft)]">{item.body}</p>

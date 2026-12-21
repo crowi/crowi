@@ -1,4 +1,5 @@
 import type { Dictionary } from '@/lib/dictionaries';
+import { Phrases } from './phrases';
 
 const BADGE_CLASS: Record<string, string> = {
   released: 'bg-[var(--cw-ember-strong)] text-[var(--cw-on-ember)]',
@@ -11,7 +12,9 @@ export function Roadmap({ roadmap, releaseVersion }: { roadmap: Dictionary['road
     <section id="roadmap" className="scroll-mt-14 bg-[var(--cw-bg-band)] py-20 min-[761px]:py-28">
       <div className="lp-wrap flex flex-col gap-12">
         <div>
-          <h2 className="lp-h2 mb-3">{roadmap.title}</h2>
+          <h2 className="lp-h2 mb-3">
+            <Phrases text={roadmap.title} />
+          </h2>
           <p className="max-w-[640px] text-[17px] text-[var(--cw-fg-soft)]">{roadmap.lead}</p>
         </div>
         <ol className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))] gap-4">
@@ -26,7 +29,9 @@ export function Roadmap({ roadmap, releaseVersion }: { roadmap: Dictionary['road
                   <span className="text-[28px] font-bold">{index === 0 ? releaseVersion : item.version}</span>
                   <span className={`rounded-full px-2.5 py-0.5 text-xs ${BADGE_CLASS[item.status]}`}>{item.statusLabel}</span>
                 </div>
-                <h3 className="font-semibold">{item.title}</h3>
+                <h3 className="font-semibold">
+                  <Phrases text={item.title} />
+                </h3>
                 <p className={`text-sm ${released ? 'lp-on-solid-soft' : 'text-[var(--cw-muted)]'}`}>{item.body}</p>
               </li>
             );

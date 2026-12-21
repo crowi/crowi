@@ -1,4 +1,5 @@
 import type { Dictionary } from '@/lib/dictionaries';
+import { Phrases } from './phrases';
 
 type Example = Dictionary['whyMarkdown']['example'];
 
@@ -26,7 +27,9 @@ const PANE_LABEL = 'text-[13px] font-semibold text-[var(--cw-muted)]';
 function MarkdownExample({ example }: { example: Example }) {
   return (
     <div className="flex flex-col gap-5">
-      <h3 className="text-[22px] font-bold text-balance">{example.title}</h3>
+      <h3 className="text-[22px] font-bold text-balance">
+        <Phrases text={example.title} />
+      </h3>
       <div className="overflow-clip rounded-[14px] border border-[var(--cw-line-strong)] bg-[var(--cw-bg)]">
         <p className="border-b border-[var(--cw-line)] bg-[var(--cw-bg-band)] px-5 py-3 font-mono text-xs text-[var(--cw-muted)] [overflow-wrap:anywhere]">
           {example.path}
@@ -70,9 +73,7 @@ export function WhyMarkdown({ whyMarkdown }: { whyMarkdown: Dictionary['whyMarkd
         <div className="max-w-[720px]">
           <p className="lp-eyebrow">{whyMarkdown.eyebrow}</p>
           <h2 className="lp-h2 mt-3 mb-4">
-            {whyMarkdown.title[0]}
-            <br />
-            {whyMarkdown.title[1]}
+            <Phrases text={whyMarkdown.title} />
           </h2>
           <div className="flex flex-col gap-3 text-[17px] text-[var(--cw-fg-soft)]">
             {whyMarkdown.body.map((paragraph) => (
@@ -84,7 +85,9 @@ export function WhyMarkdown({ whyMarkdown }: { whyMarkdown: Dictionary['whyMarkd
         <ul className="grid gap-x-10 gap-y-6 min-[761px]:grid-cols-3">
           {whyMarkdown.points.map((point) => (
             <li key={point.title}>
-              <h3 className="text-[17px] font-bold">{point.title}</h3>
+              <h3 className="text-[17px] font-bold">
+                <Phrases text={point.title} />
+              </h3>
               <p className="text-[15px] text-[var(--cw-fg-soft)]">{point.body}</p>
             </li>
           ))}

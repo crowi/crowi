@@ -1,6 +1,7 @@
 import type { Dictionary } from '@/lib/dictionaries';
 import lpLinks from '@/lib/lp-links.json';
 import { DiscordMark, GithubMark, SponsorHeart } from './brand-icons';
+import { Phrases } from './phrases';
 
 const PILL_LINK_CLASS = 'lp-on-solid-outline inline-flex min-h-11 items-center gap-2 rounded-full px-5 text-[15px] font-semibold';
 
@@ -9,7 +10,9 @@ export function OpenSource({ openSource }: { openSource: Dictionary['openSource'
     <section id="github" className="scroll-mt-14 py-20 min-[761px]:py-30">
       <div className="lp-wrap">
         <div className="lp-solid flex flex-col items-center gap-5.5 rounded-3xl px-6 py-14 text-center min-[761px]:px-12 min-[761px]:py-18">
-          <h2 className="text-[clamp(30px,4vw,46px)] leading-[1.25] font-bold text-balance">{openSource.title}</h2>
+          <h2 className="text-[clamp(max(1.375rem,min(1.875rem,7vw)),4vw,2.875rem)] leading-[1.25] font-bold text-balance">
+            <Phrases text={openSource.title} />
+          </h2>
           <p className="lp-on-solid-soft max-w-[560px] text-[17px]">{openSource.lead}</p>
           <div className="flex flex-wrap justify-center gap-3">
             <a

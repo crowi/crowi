@@ -3,6 +3,7 @@ import Image from 'next/image';
 import type { ReactNode } from 'react';
 import type { Dictionary } from '@/lib/dictionaries';
 import type { Locale } from '@/lib/i18n';
+import { Phrases } from './phrases';
 
 export function Hero({ lang, hero, release, children }: { lang: Locale; hero: Dictionary['hero']; release: Dictionary['release']; children: ReactNode }) {
   return (
@@ -17,14 +18,10 @@ export function Hero({ lang, hero, release, children }: { lang: Locale; hero: Di
           <ArrowRightIcon className="size-3.5 shrink-0" aria-hidden />
         </a>
         <h1 className="text-[clamp(36px,5.4vw,66px)] leading-[1.15] font-bold tracking-[-0.025em] text-balance">
-          {hero.title[0]}
-          <br />
-          {hero.title[1]}
+          <Phrases text={hero.title} />
         </h1>
         <p className="max-w-[680px] text-lg text-[var(--cw-fg-soft)] min-[761px]:text-[19px]">
-          {hero.lead[0]}
-          <br />
-          {hero.lead[1]}
+          <Phrases text={hero.lead} />
         </p>
         <div className="flex flex-wrap justify-center gap-3">
           <a href="#start" className="lp-solid inline-flex min-h-13 items-center rounded-[10px] px-6.5 font-semibold">

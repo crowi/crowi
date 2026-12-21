@@ -1,6 +1,7 @@
 import type { Dictionary } from '@/lib/dictionaries';
 import type { Locale } from '@/lib/i18n';
 import lpLinks from '@/lib/lp-links.json';
+import { Phrases } from './phrases';
 
 const DIFF_LINE_CLASS: Record<string, string> = { del: 'lp-diff-del', add: 'lp-diff-add' };
 
@@ -24,9 +25,7 @@ export function Trust({ lang, trust }: { lang: Locale; trust: Dictionary['trust'
         <div className="flex min-w-0 flex-col gap-5">
           <p className="lp-eyebrow">{trust.eyebrow}</p>
           <h2 className="lp-h2">
-            {trust.title[0]}
-            <br />
-            {trust.title[1]}
+            <Phrases text={trust.title} />
           </h2>
           <p className="text-[17px] text-[var(--cw-trust-soft)]">{trust.lead}</p>
           <ol className="flex flex-col gap-3.5 text-[15px]">

@@ -125,7 +125,8 @@
     display: block;
   }
   .lp-h2 {
-    font-size: clamp(1.875rem, 4vw, 2.75rem);
+    /* The vw cap below 380px keeps the longest unbreakable Japanese phrase on one line; the rem floor still follows the reader's font size. */
+    font-size: clamp(max(1.5rem, min(1.875rem, 7.9vw)), 4vw, 2.75rem);
     line-height: 1.25;
     font-weight: 700;
     text-wrap: balance;
