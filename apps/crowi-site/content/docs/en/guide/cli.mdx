@@ -394,6 +394,8 @@ crowi completion fish > ~/.config/fish/completions/crowi.fish
 
 ## Version skew against the server
 
+`crowi` carries the same version number as Crowi itself. A 2.x CLI works with a 2.x server; a feature added in a minor version needs both the CLI and the server at that version or later.
+
 Crowi is self-hosted, so `crowi` and the server it talks to can be on different versions. The CLI never refuses a command over that.
 
 When the server's API differs from what this CLI expects, it prints a one-line note and carries on; a feature the server does not have (`search` with no search backend configured, say) reports "not available on this server". A filter whose application cannot be confirmed is the exception: `crowi recent --prefix` exits `7` rather than print a list that may not be filtered.

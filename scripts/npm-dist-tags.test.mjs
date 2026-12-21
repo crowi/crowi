@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, test } from 'node:test';
-import { CALL_MS, DEADLINE_MS, apply, buildRecord, expectedTags, findArtifact, isFailure, judge, normalizePackument, npmErrorCode, run, verify } from './npm-dist-tags.mjs';
+import { CALL_MS, DEADLINE_MS, buildRecord, expectedTags, findArtifact, isFailure, judge, normalizePackument, run, verify } from './npm-dist-tags.mjs';
 
 const MIN = 60 * 1000;
 
@@ -13,14 +13,11 @@ const fakeClock = () => {
 };
 
 /**
- * A registry model. packages: { name: { versions: { v: { at, deprecated } }, tags, write, sticky, failReads } }.
- * A version is visible from `at` ms on. Every call takes `callMs` of the injected clock, capped by the
- * timeout the caller gives it (a call slower than its timeout times out). `write(spec, tag)` returns a
- * result that overrides the default success; `sticky` makes accepted writes invisible; `failReads`
- * answers reads with an error.
+ * A registry model. packages: { name: { versions: { v: { deprecated } }, tags, failReads } }.
+ * Every read takes `callMs` of the injected clock, capped by the timeout the caller gives it (a call
+ * slower than its timeout times out); `failReads` answers reads with an error.
  */
 const fakeNpm = (clock, packages, { callMs = 1000 } = {}) => {
-  const calls = [];
   const timeouts = [];
   const spend = (timeoutMs) => {
     timeouts.push(timeoutMs);
@@ -28,31 +25,13 @@ const fakeNpm = (clock, packages, { callMs = 1000 } = {}) => {
     return callMs > timeoutMs;
   };
   const registry = async (name, timeoutMs) => {
-    calls.push(`read ${name}`);
     if (spend(timeoutMs)) return { state: 'error', error: 'timed out' };
     const pkg = packages[name];
     if (!pkg) return { state: 'missing' };
     if (pkg.failReads) return { state: 'error', error: 'HTTP 503' };
-    const versions = Object.fromEntries(
-      Object.entries(pkg.versions)
-        .filter(([, v]) => (v.at ?? 0) <= clock.now())
-        .map(([v, m]) => [v, m.deprecated ? { deprecated: m.deprecated } : {}]),
-    );
-    return normalizePackument({ 'dist-tags': { ...pkg.tags }, versions });
+    return normalizePackument({ 'dist-tags': { ...pkg.tags }, versions: pkg.versions });
   };
-  const npm = async (args, timeoutMs) => {
-    calls.push(args.filter((a) => !a.startsWith('--')).join(' '));
-    if (spend(timeoutMs)) return { code: 1, stdout: '', stderr: 'npm error code ETIMEDOUT\n' };
-    const [cmd, sub, target, tag] = args;
-    if (cmd !== 'dist-tag' || sub !== 'add') throw new Error(`unexpected npm ${args.join(' ')}`);
-    const at = target.lastIndexOf('@');
-    const name = target.slice(0, at);
-    const override = packages[name].write?.(target, tag);
-    if (override) return override;
-    if (!packages[name].sticky) packages[name].tags[tag] = target.slice(at + 1);
-    return { code: 0, stdout: `+${tag}: ${target}\n`, stderr: '' };
-  };
-  return { npm, registry, calls, timeouts };
+  return { registry, timeouts };
 };
 
 const PRE = { mode: 'pre', tag: 'rc' };
@@ -146,21 +125,18 @@ describe('CLI exit codes', () => {
     }
   };
 
-  test('apply and verify exit 1 with ::error:: lines and the fix command on a failure', async () => {
+  test('verify exits 1 with ::error:: lines and the fix command on a failure', async () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'npm-dist-tags-'));
     try {
       const file = path.join(dir, 'record.json');
       writeFileSync(file, JSON.stringify(record([pkg('@crowi/api', '2.0.0-rc.39')])));
-      const reg = () => ({ '@crowi/api': { versions: { '2.0.0-rc.39': {} }, tags: { latest: '2.0.0-rc.38', rc: '2.0.0-rc.39' }, sticky: true } });
-      for (const command of ['apply', 'verify']) {
-        const clock = fakeClock();
-        const { npm, registry } = fakeNpm(clock, reg());
-        const summary = path.join(dir, `${command}.md`);
-        const r = await capture(() => run([command, '--record', file, '--summary', summary], { npm, registry, clock }));
-        assert.equal(r.code, 1, command);
-        assert.match(r.text, /::error::@crowi\/api@2\.0\.0-rc\.39 .*run: npm dist-tag add @crowi\/api@2\.0\.0-rc\.39 latest/);
-        assert.match(readFileSync(summary, 'utf8'), /\| @crowi\/api@2\.0\.0-rc\.39 \|/);
-      }
+      const clock = fakeClock();
+      const { registry } = fakeNpm(clock, { '@crowi/api': { versions: { '2.0.0-rc.39': {} }, tags: { latest: '2.0.0-rc.38', rc: '2.0.0-rc.39' } } });
+      const summary = path.join(dir, 'verify.md');
+      const r = await capture(() => run(['verify', '--record', file, '--summary', summary], { registry, clock }));
+      assert.equal(r.code, 1);
+      assert.match(r.text, /::error::@crowi\/api@2\.0\.0-rc\.39 .*run: npm dist-tag add @crowi\/api@2\.0\.0-rc\.39 latest/);
+      assert.match(readFileSync(summary, 'utf8'), /\| @crowi\/api@2\.0\.0-rc\.39 \|/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -183,153 +159,6 @@ describe('CLI exit codes', () => {
 
   test('verify of an artifact without the record fails and says so', async () => {
     await assert.rejects(run(['verify', '--record', path.join(tmpdir(), 'no-such-dir-xyz', 'release-record.json')]), /Record the published packages" step failed/);
-  });
-});
-
-describe('apply: point latest at the published versions', () => {
-  test('waits for a version that shows up 9 minutes after publish, then moves latest and reads it back', async () => {
-    const clock = fakeClock();
-    const { npm, registry, calls } = fakeNpm(clock, {
-      '@crowi/api': { versions: { '2.0.0-rc.38': {}, '2.0.0-rc.39': { at: 9 * MIN } }, tags: { latest: '2.0.0-rc.38', rc: '2.0.0-rc.39' } },
-    });
-    const rows = await apply({ record: record([pkg('@crowi/api', '2.0.0-rc.39')]), npm, registry, clock });
-    assert.deepEqual(rows.map((r) => r.result), ['moved']);
-    assert.ok(clock.now() >= 9 * MIN && clock.now() < DEADLINE_MS);
-    assert.ok(calls.includes('dist-tag add @crowi/api@2.0.0-rc.39 latest'));
-  });
-
-  test('read-back lag on earlier packages never keeps a later package from being written', async () => {
-    const clock = fakeClock();
-    const at = { at: 9 * MIN };
-    const { npm, registry, calls } = fakeNpm(clock, {
-      '@crowi/a': { versions: { '1.0.0-rc.1': at }, tags: { latest: '1.0.0-rc.0' }, sticky: true },
-      '@crowi/b': { versions: { '1.0.0-rc.1': at }, tags: { latest: '1.0.0-rc.0' }, sticky: true },
-      '@crowi/c': { versions: { '1.0.0-rc.1': at }, tags: { latest: '1.0.0-rc.0' } },
-    });
-    const rows = await apply({ record: record(['a', 'b', 'c'].map((n) => pkg(`@crowi/${n}`, '1.0.0-rc.1'))), npm, registry, clock });
-    const result = Object.fromEntries(rows.map((r) => [r.package, r.result]));
-    assert.deepEqual(result, { '@crowi/a@1.0.0-rc.1': 'readback-mismatch', '@crowi/b@1.0.0-rc.1': 'readback-mismatch', '@crowi/c@1.0.0-rc.1': 'moved' });
-    const writes = calls.filter((c) => c.startsWith('dist-tag'));
-    assert.deepEqual(writes, ['a', 'b', 'c'].map((n) => `dist-tag add @crowi/${n}@1.0.0-rc.1 latest`), 'all three are written in the first cycle that sees them');
-    assert.ok(clock.now() <= DEADLINE_MS);
-  });
-
-  test('a package with no latest dist-tag at all is read and moved', async () => {
-    const clock = fakeClock();
-    const { npm, registry } = fakeNpm(clock, { '@crowi/new': { versions: { '0.1.0-rc.0': {} }, tags: { rc: '0.1.0-rc.0' } } });
-    const rows = await apply({ record: record([pkg('@crowi/new', '0.1.0-rc.0')]), npm, registry, clock });
-    assert.deepEqual(rows.map((r) => r.result), ['moved']);
-  });
-
-  test('a version that never shows up fails at the deadline without writing and without a command', async () => {
-    const clock = fakeClock();
-    const { npm, registry, calls } = fakeNpm(clock, { '@crowi/api': { versions: { '2.0.0-rc.38': {} }, tags: { latest: '2.0.0-rc.38' } } });
-    const rows = await apply({ record: record([pkg('@crowi/api', '2.0.0-rc.39')]), npm, registry, clock });
-    assert.deepEqual(rows.map((r) => r.result), ['not-visible']);
-    assert.equal(rows[0].command, '');
-    assert.ok(isFailure(rows[0]));
-    assert.equal(clock.now(), DEADLINE_MS);
-    assert.ok(!calls.some((c) => c.startsWith('dist-tag')));
-  });
-
-  test('slow registry calls never run past the deadline: each call is capped to the time left', async () => {
-    const clock = fakeClock();
-    const packages = Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`@crowi/p${i}`, { versions: {}, tags: {} }]));
-    const { npm, registry, timeouts } = fakeNpm(clock, packages, { callMs: 90 * 1000 });
-    const rows = await apply({ record: record(Object.keys(packages).map((n) => pkg(n, '1.0.0-rc.1'))), npm, registry, clock });
-    assert.equal(rows.length, 8);
-    assert.ok(rows.every((r) => r.result === 'not-visible'));
-    assert.ok(clock.now() <= DEADLINE_MS, `ran until ${clock.now() / MIN} min`);
-    assert.ok(timeouts.every((t) => t > 0 && t <= CALL_MS));
-  });
-
-  for (const code of ['E401', 'E403']) {
-    test(`${code} is an auth failure, reported once without a long retry`, async () => {
-      const clock = fakeClock();
-      let writes = 0;
-      const { npm, registry } = fakeNpm(clock, {
-        '@crowi/api': {
-          versions: { '2.0.0-rc.39': {} },
-          tags: { latest: '2.0.0-rc.38' },
-          write: () => {
-            writes++;
-            return { code: 1, stdout: '', stderr: `npm error code ${code}\nnpm error ${code} Unauthorized\n` };
-          },
-        },
-      });
-      const rows = await apply({ record: record([pkg('@crowi/api', '2.0.0-rc.39')]), npm, registry, clock });
-      assert.deepEqual(rows.map((r) => r.result), ['auth']);
-      assert.equal(writes, 1);
-      assert.match(rows[0].detail, /Allow npm dist-tag/);
-      assert.equal(rows[0].command, 'npm dist-tag add @crowi/api@2.0.0-rc.39 latest');
-    });
-  }
-
-  test('another write error is retried and then reported', async () => {
-    const clock = fakeClock();
-    let writes = 0;
-    const { npm, registry } = fakeNpm(clock, {
-      '@crowi/api': {
-        versions: { '2.0.0-rc.39': {} },
-        tags: { latest: '2.0.0-rc.38' },
-        write: () => {
-          writes++;
-          return { code: 1, stdout: '', stderr: 'npm error code E500\n' };
-        },
-      },
-    });
-    const rows = await apply({ record: record([pkg('@crowi/api', '2.0.0-rc.39')]), npm, registry, clock });
-    assert.deepEqual(rows.map((r) => r.result), ['write-error']);
-    assert.equal(writes, 3);
-  });
-
-  test('a write npm accepts but the registry never shows is a read-back mismatch', async () => {
-    const clock = fakeClock();
-    const { npm, registry } = fakeNpm(clock, { '@crowi/api': { versions: { '2.0.0-rc.39': {} }, tags: { latest: '2.0.0-rc.38' }, sticky: true } });
-    const rows = await apply({ record: record([pkg('@crowi/api', '2.0.0-rc.39')]), npm, registry, clock });
-    assert.deepEqual(rows.map((r) => r.result), ['readback-mismatch']);
-    assert.match(rows[0].detail, /latest reads 2\.0\.0-rc\.38/);
-  });
-
-  test('a deprecated version is skipped, not moved and not a failure', async () => {
-    const clock = fakeClock();
-    const { npm, registry, calls } = fakeNpm(clock, { '@crowi/api': { versions: { '2.0.0-rc.39': { deprecated: 'broken' } }, tags: { latest: '2.0.0-rc.38' } } });
-    const rows = await apply({ record: record([pkg('@crowi/api', '2.0.0-rc.39')]), npm, registry, clock });
-    assert.deepEqual(rows.map((r) => r.result), ['skipped-deprecated']);
-    assert.ok(!isFailure(rows[0]));
-    assert.ok(!calls.some((c) => c.startsWith('dist-tag')));
-  });
-
-  test('a newer version on npm is never rolled back to', async () => {
-    for (const tags of [{ latest: '2.0.0-rc.40' }, { latest: '2.0.0-rc.38' }]) {
-      const clock = fakeClock();
-      const { npm, registry, calls } = fakeNpm(clock, { '@crowi/api': { versions: { '2.0.0-rc.38': {}, '2.0.0-rc.39': {}, '2.0.0-rc.40': {} }, tags } });
-      const rows = await apply({ record: record([pkg('@crowi/api', '2.0.0-rc.39')]), npm, registry, clock });
-      assert.deepEqual(rows.map((r) => r.result), ['skipped-newer']);
-      assert.ok(!calls.some((c) => c.startsWith('dist-tag')));
-    }
-  });
-
-  test('packages changesets already put on latest are not touched; plan problems fail the step', async () => {
-    const clock = fakeClock();
-    const { npm, registry, calls } = fakeNpm(clock, {});
-    const rows = await apply({ record: record([pkg('@crowi/admin-cli', '0.1.0-alpha.10', 'latest')], { problems: ['x was planned but not published'] }), npm, registry, clock });
-    assert.deepEqual(rows.map((r) => r.result), ['plan']);
-    assert.ok(isFailure(rows[0]));
-    assert.deepEqual(calls, []);
-  });
-
-  test('refuses outside main in pre mode (the stable side of pre exit, and the RC line)', async () => {
-    await assert.rejects(apply({ record: record([], { preState: null }) }), /main in pre mode/);
-    await assert.rejects(apply({ record: record([], { preState: { mode: 'exit', tag: 'rc' } }) }), /main in pre mode/);
-    await assert.rejects(apply({ record: record([], LINE) }), /main in pre mode/);
-    await assert.rejects(apply({ record: record([], { rcLine: 'dev-2.1' }) }), /main in pre mode/);
-  });
-
-  test('npm error codes are read from the npm error output', () => {
-    assert.equal(npmErrorCode('npm error code E401\nnpm error 401 Unauthorized'), 'E401');
-    assert.equal(npmErrorCode('npm ERR! 404 Not Found - GET https://registry.npmjs.org/x - E404'), 'E404');
-    assert.equal(npmErrorCode('something else'), null);
   });
 });
 
@@ -439,6 +268,17 @@ describe('verify: the registry against the expected tags', () => {
     const rows = await verify({ record: record([pkg('@crowi/api', '2.0.0-rc.39')]), registry, clock });
     assert.deepEqual(rows.map((r) => [r.result, r.command ?? '']), [['read-error', '']]);
     assert.ok(clock.now() <= DEADLINE_MS);
+  });
+
+  test('slow registry calls never run past the deadline: each call is capped to the time left', async () => {
+    const clock = fakeClock();
+    const packages = Object.fromEntries(Array.from({ length: 8 }, (_, i) => [`@crowi/p${i}`, { versions: {}, tags: {} }]));
+    const { registry, timeouts } = fakeNpm(clock, packages, { callMs: 90 * 1000 });
+    const rows = await verify({ record: record(Object.keys(packages).map((n) => pkg(n, '1.0.0-rc.1'))), registry, clock });
+    assert.equal(rows.length, 8);
+    assert.ok(rows.every((r) => r.result === 'read-error'));
+    assert.ok(clock.now() <= DEADLINE_MS, `ran until ${clock.now() / MIN} min`);
+    assert.ok(timeouts.every((t) => t > 0 && t <= CALL_MS));
   });
 
   test('a deprecated version is reported without a fix command', async () => {

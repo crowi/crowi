@@ -6,7 +6,7 @@
 // Why this exists: a stable distribution version (git tag, GitHub Release,
 // Docker tags) is exactly the version of the changesets `fixed` group that
 // holds @crowi/api (see compute-dist-version.mjs), and every publishing
-// release needs a new one. Changesets does not carry a plugin (or @crowi/cli)
+// release needs a new one. Changesets does not carry a plugin (or @crowi/runner)
 // bump over to @crowi/api or to the runner projects that pull the plugins in.
 // A changeset that bumps only such a package would publish it and leave the
 // product version — and the tag — where it was, and the release preflight

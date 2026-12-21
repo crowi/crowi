@@ -1,5 +1,12 @@
 # @crowi/plugin-storage-aws-s3
 
+## 0.1.0
+
+### Patch Changes
+
+- @crowi/plugin-api@2.0.0
+  - @crowi/plugin-aws@0.1.0
+
 ## 0.1.0-rc.6
 
 ### Patch Changes

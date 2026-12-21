@@ -20,9 +20,6 @@
   <img src="apps/crowi-site/public/lp/hero-en.webp" width="860" alt="A weekly summary page in Crowi, with the page tree on the left and the people viewing it at the top">
 </p>
 
-> [!NOTE]
-> Crowi 2.0 is currently a release candidate. For real use, pin a version from the [releases](https://github.com/crowi/crowi/releases) and back up your data before updating.
-
 ## What is Crowi
 
 Crowi is an open-source wiki you run on your own server. Your team writes pages in Markdown, and every page lives at a path you choose, such as `/handbook/onboarding`. The paths are the hierarchy, so the wiki takes the shape your team already thinks in.

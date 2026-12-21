@@ -94,22 +94,6 @@ describe('release.yml', () => {
     assert.doesNotMatch(release, /PRE_FLAG/);
   });
 
-  test('"Point latest" only runs for main while RC_LINE is empty', () => {
-    const at = stepStart(release, 'Point latest at the published versions');
-    const step = release.slice(at, at + 400);
-    assert.match(step, /needs\.gate\.outputs\.kind == 'main'/);
-    assert.match(step, /needs\.gate\.outputs\.rc_line == ''/);
-  });
-
-  test('"Point latest" runs the tested script on the record, keeps npm >= 11.21 and never fails the run', () => {
-    const at = stepStart(release, 'Point latest at the published versions');
-    const step = activeLines(release.slice(at)).join('\n');
-    assert.match(step, /continue-on-error: true/);
-    assert.match(step, /npm install -g npm@11\.(2[1-9]|[3-9]\d)\.\d+/);
-    assert.match(step, /node scripts\/npm-dist-tags\.mjs apply --record release-record\.json/);
-    assert.doesNotMatch(step, /npm (view|dist-tag)/, 'the registry is only touched from the script');
-  });
-
   test('the record takes the action\'s published-packages output through env and goes into the dist-version artifact', () => {
     const at = stepStart(release, 'Record the published packages');
     const step = release.slice(at, stepStart(release, 'Upload distribution version artifact'));
@@ -117,7 +101,7 @@ describe('release.yml', () => {
     assert.match(step, /continue-on-error: true/);
     assert.match(step, /npm-dist-tags\.mjs record --manifest "\$RUNNER_TEMP\/release-manifest\.json" --published-json "\$PUBLISHED" --out release-record\.json/);
     assert.doesNotMatch(activeLines(release).join('\n'), /publishedPackages/);
-    const upload = release.slice(stepStart(release, 'Upload distribution version artifact'), stepStart(release, 'Point latest at the published versions'));
+    const upload = release.slice(stepStart(release, 'Upload distribution version artifact'));
     assert.match(upload, /dist-version\.txt/);
     assert.match(upload, /release-record\.json/);
     assert.match(upload, /if-no-files-found: warn/);
