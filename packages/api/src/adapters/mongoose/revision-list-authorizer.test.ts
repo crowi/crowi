@@ -1,6 +1,6 @@
 import { Types } from 'mongoose';
 
-import { createPageRevisionReadAuthorizer } from 'src/hono/revision-list-authorizer';
+import { createPageRevisionReadAuthorizer } from 'src/adapters/mongoose/revision-list-authorizer';
 import { crowi } from 'src/test/setup';
 
 describe('createPageRevisionReadAuthorizer', () => {

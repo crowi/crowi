@@ -3,8 +3,8 @@ import Debug from 'debug';
 import type Crowi from 'src/crowi';
 import type { CommentDeleteEffects, CommentPostEffects } from 'src/service/page-comment-write';
 
-import type { MongooseActivityStorage } from './activity-repository';
-import type { MongooseCommentStorage } from './comment-repository';
+import type { MongooseActivityStorage } from 'src/repository/mongoose/activity-repository';
+import type { MongooseCommentStorage } from 'src/repository/mongoose/comment-repository';
 
 const debug = Debug('crowi:repository:comment-effects');
 

@@ -117,7 +117,7 @@ describe('page-visibility', () => {
           const listBranch = sliceBetween(comment, /listCommentsRoute, async/, /addCommentRoute, async/);
           expect(listBranch).toContain('handlePageComments(');
           expect(listBranch).not.toContain('loadGrantedPage(');
-          const readAuthorizer = stripComments(read('hono/page-read-authorizer.ts'));
+          const readAuthorizer = stripComments(read('adapters/mongoose/page-read-authorizer.ts'));
           expect(readAuthorizer).toContain('Page.findPageByIdAndGrantedUser(');
           expect(readAuthorizer).toContain('Page.authorizeLocatedPageRead(');
 
@@ -163,7 +163,7 @@ describe('page-visibility', () => {
             delegates: deleteBranch.includes('handleDeletePageComment(') && deleteBranch.includes('writes.deletePageComment'),
             direct: /Page\.find|authorizePageMutation\(|Comment\.findOne\(|isGrantedFor\(/.test(deleteBranch),
           }).toEqual({ delegates: true, direct: false });
-          const deleteAuthorizer = stripComments(read('hono/page-comment-authorizer.ts'));
+          const deleteAuthorizer = stripComments(read('adapters/mongoose/page-comment-authorizer.ts'));
           expect(deleteAuthorizer).toContain('Page.findPageByIdAndGrantedUser(');
           expect(deleteAuthorizer).toContain('authorizePageMutation(');
           expect(comment).not.toMatch(/isGrantedFor\(|isDraftHiddenFrom\(/);

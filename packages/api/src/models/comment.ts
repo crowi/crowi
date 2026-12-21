@@ -2,7 +2,7 @@ import Debug from 'debug';
 import { Document, Model, model, Schema, Types } from 'mongoose';
 import Crowi from 'src/crowi';
 import { createMongooseActivityRepository } from 'src/repository/mongoose/activity-repository';
-import { createMongooseCommentEffects } from 'src/repository/mongoose/comment-effects';
+import { createMongooseCommentEffects } from 'src/adapters/mongoose/comment-effects';
 import { createMongooseCommentRepository } from 'src/repository/mongoose/comment-repository';
 import { startCommentDeleteEffects, startCommentPostEffects } from 'src/service/page-comment-write';
 import { STATUS_DELETED } from './page';
