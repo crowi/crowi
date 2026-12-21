@@ -1,10 +1,8 @@
 #!/usr/bin/env node
-// The npm dist-tags of a release: what was published, moving `latest` while main
-// is in pre mode, and a read-only check that the tags ended up as the release
-// rules say.
+// The npm dist-tags of a release: what was published, and a read-only check that
+// the tags ended up as the release rules say.
 //
 //   node scripts/npm-dist-tags.mjs record --manifest <file> --published-json <json> --out <file>
-//   node scripts/npm-dist-tags.mjs apply --record <file> [--summary <file>]
 //   node scripts/npm-dist-tags.mjs verify --record <file> [--summary <file>]
 //   node scripts/npm-dist-tags.mjs find-artifact --list <file> --name <name> [--head-sha <sha>] --github-output <file>
 //
@@ -14,23 +12,18 @@
 //   kind, into the file uploaded with the dist-version artifact. A mismatch is
 //   written into the record, not turned into an exit code: the Release run must
 //   stay green so Docker builds, and the verify job turns it red.
-// apply: main in pre mode only. Points `latest` at each published package whose
-//   changesets tag is not `latest`. npm's publish record has lagged the CLI's
-//   success by up to ~9 minutes, so it first waits (one shared deadline) until
-//   the exact version is on the registry.
-// verify: compares the registry's dist-tags with the expected tags, polling for
-//   the same lag, and prints fix commands for what is wrong.
+// verify: compares the registry's dist-tags with the expected tags, polling
+//   because npm's publish record has lagged the CLI's success by up to ~9
+//   minutes, and prints fix commands for what is wrong.
 // find-artifact: tells "the Release run uploaded no artifact" (it published
 //   nothing) from a listing that failed or is malformed.
 //
 // The registry is read over HTTP, not with `npm view`: for a package with no
 // `latest` dist-tag, `npm view <name> dist-tags` / `versions` exit 0 with empty
-// output. The npm CLI is used only for `npm dist-tag add`, which needs its OIDC
-// exchange.
+// output.
 //
 // Exit 0: everything holds, 1: a failure (reported), 2: bad usage or input.
 
-import { spawnSync } from 'node:child_process';
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -41,8 +34,6 @@ export class UsageError extends Error {}
 export const DEADLINE_MS = 15 * 60 * 1000;
 export const POLL_MS = 30 * 1000;
 export const CALL_MS = 60 * 1000;
-const READBACK_TRIES = 6;
-const WRITE_TRIES = 3;
 const REGISTRY = 'https://registry.npmjs.org';
 
 /** The abbreviated packument as { state: 'ok', tags, versions: { [v]: { deprecated } } } | { state: 'missing' } | { state: 'error', error }. */
@@ -68,14 +59,7 @@ export const realRegistry = async (name, timeoutMs) => {
   }
 };
 
-export const realNpm = (args, timeoutMs) => {
-  const r = spawnSync('npm', args, { encoding: 'utf8', timeout: timeoutMs });
-  return { code: r.status ?? 1, stdout: r.stdout ?? '', stderr: `${r.stderr ?? ''}${r.error ? r.error.message : ''}` };
-};
-
 export const realClock = { now: () => Date.now(), sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)) };
-
-export const npmErrorCode = (text) => /\bcode (E[A-Z0-9]+)/.exec(text)?.[1] ?? /\b(E[45]\d\d)\b/.exec(text)?.[1] ?? null;
 
 const isNewer = (a, b) => {
   const pa = parseVersion(a);
@@ -198,104 +182,9 @@ export const fixCommand = (mode, p, check, pack) => {
 };
 
 // ---------------------------------------------------------------------------
-// apply
-
-const FAILURES = new Set(['plan', 'not-visible', 'auth', 'write-error', 'read-error', 'readback-mismatch', 'wrong-tag']);
-
-/**
- * Moves `latest` for main in pre mode. Returns rows `{ package, result, detail, command }`;
- * a row whose result is in FAILURES fails the run.
- */
-export const apply = async ({ record, npm = realNpm, registry = realRegistry, clock = realClock, deadlineMs = DEADLINE_MS, pollMs = POLL_MS }) => {
-  const mode = releaseMode(record);
-  if (mode !== 'main-pre') throw new UsageError(`apply only runs for main in pre mode; this release is ${mode}`);
-  const deadline = clock.now() + deadlineMs;
-  const latest = { tag: 'latest', want: 'version' };
-  const rows = record.problems.map((detail) => ({ package: '-', result: 'plan', detail }));
-  const row = (p, result, detail = '', command = '') => rows.push({ package: spec(p), result, detail, command });
-
-  // Each package moves through: waiting (not yet on the registry) -> write -> readback -> done.
-  // A cycle first writes every package that is ready, then reads back, so one
-  // package's read-back lag never keeps another from being written.
-  const states = record.packages.filter((p) => p.tag !== 'latest').map((p) => ({ p, phase: 'waiting', writes: 0, reads: 0, seen: undefined, error: null, failure: null }));
-  const command = (st) => `npm dist-tag add ${spec(st.p)} latest`;
-  const done = (st, ...args) => {
-    st.phase = 'done';
-    row(st.p, ...args);
-  };
-
-  const write = async (st) => {
-    const t = budget(clock, deadline);
-    if (t === 0) return;
-    st.writes++;
-    const r = await npm(['dist-tag', 'add', spec(st.p), 'latest', '--fetch-retries=0', `--fetch-timeout=${t}`], t);
-    if (r.code === 0) {
-      st.phase = 'readback';
-      return;
-    }
-    const code = npmErrorCode(`${r.stdout}${r.stderr}`);
-    st.failure = `${code ?? 'error'} ${r.stderr.trim().split('\n').slice(-1)[0] ?? ''}`.trim();
-    if (code === 'E401' || code === 'E403') return done(st, 'auth', `${code}: check "Allow npm dist-tag" in the package's trusted publisher on npmjs.com`, command(st));
-    if (st.writes >= WRITE_TRIES) done(st, 'write-error', st.failure, command(st));
-  };
-
-  for (;;) {
-    for (const st of states.filter((x) => x.phase === 'waiting' || x.phase === 'write')) {
-      if (st.phase === 'write') {
-        await write(st);
-        continue;
-      }
-      const t = budget(clock, deadline);
-      if (t === 0) break;
-      const pack = await registry(st.p.name, t);
-      if (pack.state === 'error') st.error = pack.error;
-      if (pack.state !== 'ok' || !pack.versions[st.p.version]) continue;
-      const { p } = st;
-      if (pack.versions[p.version].deprecated) {
-        done(st, 'skipped-deprecated', `deprecated: ${pack.versions[p.version].deprecated}`);
-        continue;
-      }
-      if (pack.tags.latest === p.version) {
-        done(st, 'already');
-        continue;
-      }
-      const newer = newestLiveAllowed(mode, latest, p, pack);
-      if (newer) {
-        done(st, 'skipped-newer', `${newer} is already on npm (latest is ${pack.tags.latest ?? '(none)'})`);
-        continue;
-      }
-      st.phase = 'write';
-      await write(st);
-    }
-    for (const st of states.filter((x) => x.phase === 'readback')) {
-      const t = budget(clock, deadline);
-      if (t === 0) break;
-      const after = await registry(st.p.name, t);
-      st.reads++;
-      if (after.state === 'ok') st.seen = after.tags.latest;
-      if (st.seen === st.p.version) done(st, 'moved', `latest -> ${st.p.version}`);
-      else if (st.reads >= READBACK_TRIES) done(st, 'readback-mismatch', `npm accepted the move but latest reads ${st.seen ?? '(unread)'}`, command(st));
-    }
-    if (states.every((st) => st.phase === 'done')) break;
-    const left = deadline - clock.now();
-    if (left <= 0) break;
-    await clock.sleep(Math.min(pollMs, left));
-  }
-
-  for (const st of states) {
-    if (st.phase === 'waiting') {
-      row(st.p, 'not-visible', `not confirmed on the registry within ${Math.round(deadlineMs / 60000)} min${st.error ? ` (last error ${st.error})` : ''}; check it and move latest by hand`);
-    } else if (st.phase === 'write') {
-      row(st.p, 'write-error', st.failure ?? 'the deadline passed before the write', command(st));
-    } else if (st.phase === 'readback') {
-      row(st.p, 'readback-mismatch', `npm accepted the move but latest reads ${st.seen ?? '(unread)'} at the deadline`, command(st));
-    }
-  }
-  return rows;
-};
-
-// ---------------------------------------------------------------------------
 // verify
+
+const FAILURES = new Set(['plan', 'read-error', 'wrong-tag']);
 
 export const verify = async ({ record, registry = realRegistry, clock = realClock, deadlineMs = DEADLINE_MS, pollMs = POLL_MS }) => {
   const mode = record.packages.length ? releaseMode(record) : null;
@@ -413,10 +302,6 @@ export const run = async (argv, deps = {}) => {
     for (const p of record.problems) process.stdout.write(`::error::${p}\n`);
     return 0;
   }
-  if (command === 'apply') {
-    if (!args.record) throw new UsageError('usage: apply --record <file> [--summary <file>]');
-    return report('npm latest moved to the published versions', await apply({ record: readRecord(args.record), ...deps }), args);
-  }
   if (command === 'verify') {
     if (!args.record) throw new UsageError('usage: verify --record <file> [--summary <file>]');
     return report('npm dist-tags of the release', await verify({ record: readRecord(args.record), ...deps }), args);
@@ -428,7 +313,7 @@ export const run = async (argv, deps = {}) => {
     process.stdout.write(present ? `the run uploaded ${args.name}\n` : `the run uploaded no ${args.name} artifact: it published nothing\n`);
     return 0;
   }
-  throw new UsageError('usage: npm-dist-tags.mjs <record|apply|verify|find-artifact> ...');
+  throw new UsageError('usage: npm-dist-tags.mjs <record|verify|find-artifact> ...');
 };
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.argv[1])) {

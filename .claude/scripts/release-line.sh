@@ -57,7 +57,7 @@ KNOWN_LINES="main dev-2.1 dev-2.2 dev-2.3"
 # again; the next minor's stable release moves it to the following line (that
 # line must be in KNOWN_LINES first). Release and CI read this value from
 # origin/main, so a stale copy on a line never decides what is published.
-RC_LINE=""
+RC_LINE="dev-2.1"
 
 usage() {
   awk '/^# Usage:/ { on = 1 } /^# Exit:/ { on = 0 } on { sub(/^# ?/, ""); print }' "${BASH_SOURCE[0]}" >&2

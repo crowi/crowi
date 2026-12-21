@@ -1,3 +1,4 @@
+import { version as pkgVersion } from '../package.json';
 import { createProgram } from './cli';
 
 /**
@@ -25,5 +26,11 @@ describe('createProgram (feature-admin-cli-quiet-output)', () => {
   it('still builds a usable commander program (name/description unaffected)', () => {
     const program = createProgram();
     expect(program.name()).toBe('crowi-admin');
+  });
+});
+
+describe('createProgram — --version', () => {
+  it('reports the published package version', () => {
+    expect(createProgram().version()).toBe(pkgVersion);
   });
 });

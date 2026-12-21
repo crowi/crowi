@@ -123,20 +123,18 @@ OIDC publish の前提は次の組合せです（CI 設定済み・参考情報�
    の operator-facing なまとめが立ちます。
 7. **Docker image（自動）。** Release run の完了で `docker.yml` が `workflow_run`
    で発火し、full / slim を multi-arch（amd64 + arm64）で build+push します。
-8. **stable を出したときの確認（手動）。** prerelease でない版を出したら、docs の版の固定（compose の Docker イメージのタグ、[セルフホスティング](../operations/self-hosting) の `package.json` の例、タグの形の説明）と `apps/crowi-site/public/compose.yaml` を、出した stable の版に上げます。RC の間は compose が移動タグ `rc` を指し、install の手順と LP に RC の表示があるので、最初の stable ではそれらも差し替えます。`scripts/site-compose.test.mjs` が、`public/compose.yaml` と docs（ja / en）の compose の 3 か所が一致していることを見張ります。
+8. **stable を出したときの確認（手動）。** minor の stable を出したら、[セルフホスティング](../operations/self-hosting) の `package.json` の例とタグの形の説明を、出した版に上げます。docs と `apps/crowi-site/public/compose.yaml` の compose は移動タグ `latest` を指すので、版ごとの差し替えは要りません。`scripts/site-compose.test.mjs` が、`public/compose.yaml` と docs（ja / en）の compose の 3 か所が一致していることを見張ります。
 
 <Callout type="warn">
   Release はタグを bot App のトークンで push するので、そのタグは**他の workflow の `on: push: tags` を起動します**。それでも `docker.yml` は製品版タグの push ではなく **`workflow_run`（Release の完了）** で発火します。Release run が upload した `dist-version` artifact の有無で「publish があった run か」を判定するためで、タグのトリガーを足すと 1 回のリリースで二重に build されます。publish が無かった（Version PR を作っただけの）run では image を build しません。
 </Callout>
 
 <Callout type="info">
-  **pre mode の間、`latest` は CI が付け替えます。**
+  **npm の dist-tag は、リリースのたびに CI が確かめます。**
 
-  changesets は pre mode のとき、公開済みの版がすべて同じ pre tag の prerelease のパッケージだけを `latest` に載せ、ほかは pre tag (`rc` など) にだけ載せます。alpha から rc に移ったパッケージと、alpha より前に `0.1.0-dev` を手で publish した `@crowi/plugin-slack` は後者で、そのままだと `npm i @crowi/<パッケージ>` が古い版を入れます。そこで Release の workflow の最後の手順が、今回 publish したパッケージのうち changesets が `latest` に載せなかったものの `latest` を、今回の版に付け替えます。npm に版が現れるまでには publish から数分かかることがあるので、最大 15 分待ってから付け替え、付け替えた後に読み直して確かめます。deprecate された版と、`latest` がすでに新しい版を指しているパッケージは付け替えません。付け替えにも trusted publishing の OIDC を使い、npm はパッケージごとに OIDC のトークンを取得して npm のトークンに交換します。dist-tag の権限は publish の権限とは別なので、各パッケージの npm の trusted publisher の設定で「Allow npm dist-tag」を有効にしておきます。
+  `docker.yml` の `npm-dist-tags` job が、今回 publish したパッケージの dist-tag を npm から読み、main の stable なら `latest` が今回の版、RC の線なら `rc` が今回の版で `latest` が stable、になっているかを照合します。想定と違えばその job が失敗し、直すための `npm dist-tag add` のコマンドを job summary に出します。この job が失敗したときだけ、そのコマンドを手で実行します。この job は image の build を止めません。
 
-  付け替えの結果は `docker.yml` の `npm-dist-tags` job が npm から読み直して確かめ、想定と違えばその job が失敗し、直すための `npm dist-tag add` のコマンドを job summary に出します。この job が失敗したときだけ、そのコマンドを手で実行します。この job は image の build を止めません。
-
-  publish に `--tag` を足して回避することはできません。pre mode では `changeset publish` が明示の tag を拒否して exit 1 になり、publish 自体が走りません。
+  RC の線の publish に `--tag` を足すことはできません。pre mode では `changeset publish` が明示の tag を拒否して exit 1 になり、publish 自体が走りません。
 </Callout>
 
 ## 製品版（distribution version）モデル
@@ -146,7 +144,7 @@ Docker image は npm 各パッケージの版とは **独立した「Crowi デ�
 
 - **publish したリリースには必ず新しい製品版が付きます。** plugin だけの patch リリースでも新しい製品版・新しい image を出します。「同じタグで中身だけ変わる」immutable tag 原則違反を避けるためです。
 - **pre mode 中の採番は `v2.0.0-<channel>.*` git タグの最大 + 1**（`v2.0.0-rc.0`、`v2.0.0-rc.1`、…）。npm 側の bump 有無と独立に必ず進みます。
-- **stable では製品版がプロダクトの版と一致します。** changesets の `fixed` group で揃えている `@crowi/api` / `@crowi/web` / `@crowi/api-contract` / `@crowi/plugin-api` の版です（`v2.0.0`、`v2.0.1`、…）。changesets は plugin（や `@crowi/cli`）の bump を `@crowi/api` に伝えないので、npm に公開するパッケージや image に入るパッケージを変えるときは `@crowi/api` も bump します。そうしていない changeset は pre-commit と pre-push の hook、pull request の CI、release workflow が拒否し、今の版のタグが既にあるときは release workflow が publish を止めます。
+- **stable では製品版がプロダクトの版と一致します。** changesets の `fixed` group で揃えている `@crowi/api` / `@crowi/web` / `@crowi/api-contract` / `@crowi/plugin-api` / `@crowi/cli` / `@crowi/admin-cli` の版です（`v2.0.0`、`v2.0.1`、…）。changesets は plugin（や `@crowi/runner`）の bump を `@crowi/api` に伝えないので、npm に公開するパッケージや image に入るパッケージを変えるときは `@crowi/api` も bump します。そうしていない changeset は pre-commit と pre-push の hook、pull request の CI、release workflow が拒否し、今の版のタグが既にあるときは release workflow が publish を止めます。
 - **タグ規則**:
   - 不変: `crowi/crowi:2.0.0`（full）/ `:2.0.0-slim`（slim）
   - 移動: `:latest` / `:latest-slim`（最新の stable を指す）
@@ -164,7 +162,7 @@ Docker image は npm 各パッケージの版とは **独立した「Crowi デ�
 
 特定 plugin だけを直したい（例: 依存のセキュリティ更新）場合:
 
-1. **その plugin の changeset を書く**（`pnpm changeset add` で該当パッケージを選ぶ）。stable 以降は同じ changeset で `@crowi/api` も `patch` で bump します。`@crowi/web` / `@crowi/api-contract` / `@crowi/plugin-api` は `fixed` group で一緒に上がります。pre mode 中は plugin だけで足ります。
+1. **その plugin の changeset を書く**（`pnpm changeset add` で該当パッケージを選ぶ）。stable 以降は同じ changeset で `@crowi/api` も `patch` で bump します。`fixed` group のほかのパッケージも一緒に上がります。pre mode 中は plugin だけで足ります。
 2. 内部依存は `updateInternalDependencies: patch` で消費者へ伝播 bump されます
    （例: `@crowi/plugin-aws` の更新 → `@crowi/plugin-storage-aws-s3` /
    `@crowi/plugin-mail-aws-ses` も patch）。
@@ -197,15 +195,15 @@ pnpm changeset pre exit
 を PR にしてマージすると pre mode を抜け、stable の版が出ます。2.0.0 を出すときは、次の手順で行います（main で 1 回だけ）。
 
 1. `node scripts/release-rehearsal.mjs --line dev-2.1` を通します（予行。何も出ません）。
-2. main で `pnpm changeset pre exit` を実行し、**同じ commit で** `.claude/scripts/release-line.sh` の `RC_LINE` を `dev-2.1` にし、`release.yml` の `on.push.branches` に `dev-2.1` を足します。
-3. push すると、release の gate が pre mode の終了を通し、manifest が `2.0.0-rc.N` から `2.0.0` への変更を確かめて Version PR を作ります。job summary で固定 3 パッケージが `2.0.0` で、prerelease のパッケージがすべて stable になることを確かめます。
+2. main で `pnpm changeset pre exit` を実行し、**同じ commit で** `.claude/scripts/release-line.sh` の `RC_LINE` を `dev-2.1` にし、`release.yml` の `on.push.branches` に `dev-2.1` を足し、`.changeset/pre/` を利用者に向けた changeset 1 つに置き換えます。RC までの記録をそのまま集めると、GitHub の Release の本文の上限（125,000 字）を超え、npm に出た後で run が落ちます。出る版は変わらず、個々の変更は CHANGELOG の prerelease の節に残ります。
+3. push すると、release の gate が pre mode の終了を通し、manifest が `2.0.0-rc.N` から `2.0.0` への変更を確かめて Version PR を作ります。job summary で`fixed` の組の 6 パッケージが `2.0.0` で、prerelease のパッケージがすべて stable になることを確かめます。
 4. Version PR をマージ（GO）すると、npm は `latest`、製品版は `v2.0.0`、GitHub Release は Latest、Docker は `2.0.0` と `latest` で出ます。
 5. Docker の image が出たのを確かめてから、site の `:rc` の参照（`apps/crowi-site/public/compose.yaml` と、`install-docker`・`aws-lightsail`・`realtime-collab` の ja / en）をすべて `latest` に替える commit を作ります。image より先にこの commit を push してはいけません（site は main の push で公開され、`latest` が 2.0.0 を指す前に quick-start の利用者を古い image に向けてしまいます）。`node scripts/check-site-image-tags.mjs` が通るまで、2.0.0 のリリースは終わっていません。
 
 <Callout type="warn">
   **`latest` が v2 を指すのは stable で初めて** です（prerelease は `latest` を奪わない方針）。
-  npm の無印 `crowi` と Docker `latest` / `latest-slim` の v2 切替は、
-  無印パッケージの整理とあわせて stable リリースで行います。
+  Docker の `latest` / `latest-slim` は stable の publish で v2 に切り替わります。
+  npm の無印 `crowi` はこのリポジトリのリリースに含まれず、変わりません。
 </Callout>
 
 <Callout type="info">
@@ -264,7 +262,7 @@ node scripts/release-rehearsal.mjs --line dev-2.1
 1. 後継の線（`dev-2.2`）が `KNOWN_LINES` にあることを確かめ、予行を通します。
 2. `dev-2.1` の Version PR が開いていればマージして最後の RC を出すか閉じます。`dev-2.1` に main を最後に取り込み、push して CI が通るのを待ちます。
 3. main で `git merge-base --is-ancestor origin/main origin/dev-2.1` が真であることを確かめ（偽なら main が動いたので 2 に戻ります）、`git merge --no-ff origin/dev-2.1` します。
-4. 続けて `pnpm changeset pre exit` を実行し、`RC_LINE` を `dev-2.2` に、`release.yml` の trigger の `dev-2.1` を `dev-2.2` に替えて、すべてを 1 つの commit にして push します。
+4. 続けて `pnpm changeset pre exit` を実行し、`RC_LINE` を `dev-2.2` に、`release.yml` の trigger の `dev-2.1` を `dev-2.2` に替え、`.changeset/pre/` を利用者に向けた changeset 1 つに置き換えて（2.0.0 の手順 2 と同じ理由）、すべてを 1 つの commit にして push します。
 5. manifest が `2.1.0-rc.N` から `2.1.0` への変更を確かめて Version PR を作ります。マージ（GO）で `latest` に出ます（製品版 `v2.1.0`、GitHub Release は Latest、Docker は `2.1.0` と `latest`）。
 6. 2.0.x はここで終わります。`dev-2.2` で RC の線を有効にします。
 

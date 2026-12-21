@@ -11,5 +11,5 @@ fix, and credit you in the release notes unless you prefer otherwise.
 
 ## Supported versions
 
-Crowi 2.x (currently in release candidates) receives security fixes. The legacy 1.x
+The latest minor version of Crowi 2 receives security fixes. The legacy 1.x
 line is unmaintained.

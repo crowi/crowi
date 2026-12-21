@@ -549,10 +549,14 @@ describe('legacy access backfill', () => {
     it('gives an actor 512 claims and refuses 513 without truncating', async () => {
       const creator = await makeUser(crowi);
       const reader = await makeUser(crowi);
+      // One parent with 512 children that share its access: the claims are per Page, and the children follow the
+      // parent's policy instead of each creating (and having reconciled) one of their own.
+      const parentPath = nextPath('claims');
+      const ids = Array.from({ length: 513 }, () => newId());
       await pages().insertMany(
-        Array.from({ length: 513 }, (_, i) => ({
-          _id: newId(),
-          path: nextPath(`c${i}`),
+        ids.map((_id, i) => ({
+          _id,
+          path: i === 0 ? parentPath : `${parentPath}/c${i}`,
           redirectTo: null,
           status: 'published',
           grant: 2,
@@ -563,9 +567,11 @@ describe('legacy access backfill', () => {
       const result = await runLegacyAccessBackfill(crowi);
       expect(result.samples).toContainEqual({ id: hexOf(reader._id), code: 'limit' });
       expect((await readUserAuthorizationState(crowi, reader._id)).claims).toEqual([]);
-      await pages().deleteOne({ grant: 2, creator: creator._id });
+      const kept = ids.slice(0, 512);
+      await pages().deleteOne({ _id: ids[512] });
       await runLegacyAccessBackfill(crowi);
-      expect((await readUserAuthorizationState(crowi, reader._id)).claims).toHaveLength(512);
+      const claimed = (await readUserAuthorizationState(crowi, reader._id)).claims.map((claim) => hexOf(claim.pageId));
+      expect(claimed.sort()).toEqual(kept.map(hexOf).sort());
     }, 180_000);
 
     it('keeps suspended, deleted and missing users as dormant bindings, refuses a broken id, and restores access when a dormant user is reactivated', async () => {
