@@ -6,6 +6,12 @@ export type PageLikeActivityRow = Readonly<{ userId: string; createdAt: Date | n
  */
 export type ActivityReference = Readonly<{ id: string }>;
 
+/**
+ * The Comment a COMMENT Activity belongs to, as the Comment stored it: a ref that was `null` or missing stays so, because
+ * the row is looked up by those very values.
+ */
+export type PageCommentActivitySubject = Readonly<{ commentId: string; pageId: string | null | undefined; creatorId: string | null | undefined }>;
+
 export type ActivityRepository = Readonly<{
   /** The page's like activities of the given users in no defined order; a missing or falsy `createdAt` is `null`. */
   listPageLikeTimestamps: (pageId: string, userIds: readonly string[]) => Promise<readonly PageLikeActivityRow[]>;
@@ -17,4 +23,8 @@ export type ActivityRepository = Readonly<{
   findPageLikes: (pageId: string, actorId: string) => Promise<readonly ActivityReference[]>;
   /** Deletes exactly `activities`, which `findPageLikes` returned for this page and actor. */
   deletePageLikes: (pageId: string, actorId: string, activities: readonly ActivityReference[]) => Promise<void>;
+  /** Every COMMENT Activity of the comment `subject` names, on the connection's default read preference. */
+  findPageCommentActivities: (subject: PageCommentActivitySubject) => Promise<readonly ActivityReference[]>;
+  /** Deletes exactly `activities`, which `findPageCommentActivities` returned; nothing else is searched for. */
+  deletePageCommentActivities: (activities: readonly ActivityReference[]) => Promise<void>;
 }>;
