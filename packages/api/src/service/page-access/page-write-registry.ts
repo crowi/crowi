@@ -760,6 +760,7 @@ export const PAGE_WRITE_SITES: readonly PageWriteSite[] = [
       ['packages/plugin-search-mongo/src/driver.ts', "createMongoSearchDriver.model('Page')"],
       ['packages/plugin-search-opensearch/src/index.ts', "buildDriver.model('Page')"],
       ['packages/plugin-slack/src/events.ts', "resolvePage.model('Page')"],
+      ['packages/plugin-slack/src/events.ts', "resolveFolderCount.model('Page')"],
     ] as const
   ).map(
     ([file, symbol]): PageWriteSite => ({
@@ -1309,3 +1310,25 @@ export function assertPluginModelAccessReady(loadedPlugins: readonly LoadedPlugi
 
 /** Keeps the profile table tied to the registry: every site-writer entry has a profile and the reverse. */
 export const SITE_WRITER_KEYS = Object.keys(PAGE_WRITE_SITE_PROFILES) as PageWriteSiteKey[];
+
+/**
+ * A like, an unlike, a watch change, a recorded view, a comment post or a comment removal is a relation write, not a Page write: it never touches the Page collection, so it
+ * is not in `PAGE_WRITE_SITES` or `PAGE_WRITE_COMMANDS`. Its HTTP boundary is listed here instead: each route reaches the
+ * relation only through its pure handler and the injected service.
+ */
+export interface PageRelationWriteRouteSite {
+  readonly route: string;
+  readonly handler: string;
+  readonly service: string;
+  /** True when the route's callback does anything beyond handing the request to its pure handler (only a comment post or removal is inspected for this). */
+  readonly hasDirectWrite: boolean;
+}
+
+export const PAGE_RELATION_WRITE_ROUTES: readonly PageRelationWriteRouteSite[] = [
+  { route: 'likePageRoute', handler: 'handlePageLike', service: 'setPageLike', hasDirectWrite: false },
+  { route: 'unlikePageRoute', handler: 'handlePageLike', service: 'setPageLike', hasDirectWrite: false },
+  { route: 'setWatchStatusRoute', handler: 'handleWatchStatusWrite', service: 'setWatchStatus', hasDirectWrite: false },
+  { route: 'seenPageRoute', handler: 'handlePageSeenWrite', service: 'markPageSeen', hasDirectWrite: false },
+  { route: 'addCommentRoute', handler: 'handleAddPageComment', service: 'addPageComment', hasDirectWrite: false },
+  { route: 'deleteCommentRoute', handler: 'handleDeletePageComment', service: 'deletePageComment', hasDirectWrite: false },
+];

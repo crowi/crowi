@@ -14,6 +14,7 @@ import { getPageAccessOperationStore, type HeldPageAccessOperation, type PageAcc
 import { invalidateUserSubpagesQueries, pageAccessKeys, userPageKeys } from './page-query-keys';
 import { newIdempotencyKey, readMutationOutcome } from './use-admin-access';
 import { invalidatePageContentQueries } from './use-page-mutations';
+import { pageLinkShareKeys } from './use-page-link-share';
 
 /**
  * A Page's access summary and policy, and the two writes that set or remove its own policy.
@@ -189,6 +190,10 @@ async function sendHeld(entry: HeldPageAccessOperation): Promise<WireResponse> {
 
 /** Q-1: a policy change re-points descendants, so every page-content family and every user's page lists are re-read. */
 export function invalidateAfterPageAccessChange(client: QueryClient): void {
+  // An install or an inherit re-keys the Pages that move, so a share key or a claimant list read earlier names nothing
+  // any more. `resetQueries` sends the value back to its initial state (an invalidation would keep it as `data` while
+  // it is read again, and after a failed read), so no earlier key can be copied from a screen that is still mounted.
+  void client.resetQueries({ queryKey: pageLinkShareKeys.all });
   invalidatePageContentQueries(client);
   void client.invalidateQueries({ predicate: (query) => userPageKeys.isPagesQuery(query.queryKey) });
   invalidateUserSubpagesQueries(client);

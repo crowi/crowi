@@ -1,5 +1,21 @@
 # @crowi/plugin-search-elasticsearch
 
+## 0.1.0-rc.12
+
+### Patch Changes
+
+- ee5ab27: Depends on the 2.x `@crowi/plugin-api` (the range follows the version published with this release), which now shares Crowi's version, so a runner installs a single copy of the plugin SDK.
+- Updated dependencies [e0d7c0b]
+  - @crowi/plugin-api@2.0.0-rc.43
+
+## 0.1.0-rc.11
+
+### Patch Changes
+
+- 12b0f7c: Searching within a page tree on Elasticsearch or OpenSearch now matches the tree path literally. A tree path containing `*`, `?` or a backslash no longer returns pages from a different tree.
+- Updated dependencies [d80a331]
+  - @crowi/plugin-api@1.0.0-rc.14
+
 ## 0.1.0-rc.10
 
 ### Patch Changes

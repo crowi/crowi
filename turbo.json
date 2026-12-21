@@ -76,6 +76,16 @@
         "^build"
       ]
     },
+    "@crowi/plugin-discord#test": {
+      "dependsOn": [
+        "^build"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/crowi-runner/package.json",
+        "$TURBO_ROOT$/apps/crowi-runner/crowi.config.json"
+      ]
+    },
     "@crowi/api-contract#test": {
       "dependsOn": [
         "build",

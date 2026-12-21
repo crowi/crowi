@@ -48,3 +48,16 @@ test('a missing site directory is not an error', () => {
     cleanup(root);
   }
 });
+
+test('the README is scanned too, since it gives the same pull commands', () => {
+  const root = tmpDir('site-tags-');
+  try {
+    write(root, 'README.md', '# Crowi\n\n```bash\ndocker pull crowi/crowi:rc\ndocker pull crowi/crowi-web:rc\n```\n');
+    assert.deepEqual(
+      findRcImageRefs(root).map((r) => `${r.file}:${r.line} ${r.ref}`),
+      ['README.md:4 crowi/crowi:rc', 'README.md:5 crowi/crowi-web:rc'],
+    );
+  } finally {
+    cleanup(root);
+  }
+});

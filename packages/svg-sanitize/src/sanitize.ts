@@ -372,6 +372,26 @@ const URL_VALUED_PRESENTATION_ATTRS = new Set([
 
 const URL_FUNC_PATTERN = /url\(\s*(['"]?)([^'")]*)\1\s*\)/gi;
 
+const CSS_COMMENT_PATTERN = /\/\*[\s\S]*?\*\//g;
+
+/** `url(#id)`: the one resource reference that stays, a fragment in this same document. */
+// Only the CSS whitespace characters: `\s` would also skip a no-break space, which a CSS parser keeps as part of an
+// unquoted URL, turning `url(\u00a0#id)` into a relative URL.
+const LOCAL_URL_FUNC_PATTERN = /url\([ \t\n\r\f]*(['"]?)#[^'"()\s\\]*\1[ \t\n\r\f]*\)/gi;
+const isLocalUrlFunc = (text: string): boolean => {
+  LOCAL_URL_FUNC_PATTERN.lastIndex = 0;
+  const local = LOCAL_URL_FUNC_PATTERN.exec(text);
+  return local !== null && local.index === 0;
+};
+
+/**
+ * Every CSS function that can load a resource. Matching the function name rather than parsing its argument is
+ * what keeps the checks fail-closed: an argument `URL_FUNC_PATTERN` cannot parse (a quoted `)` or the other quote
+ * inside a quoted URL) still leaves its `url(` here to find.
+ */
+const RESOURCE_FUNC_PATTERN = /(?<![-\w])(?:url|image-set|-webkit-image-set|image|cross-fade|element|paint|src)\(/i;
+const RESOURCE_FUNC_PATTERN_GLOBAL = new RegExp(RESOURCE_FUNC_PATTERN.source, 'gi');
+
 /**
  * A presentation-attribute value is safe when it either contains no
  * `url(...)` reference at all (the common case — a plain keyword/color
@@ -388,9 +408,11 @@ function isUrlFuncIriSafe(rawValue: string): boolean {
   // "r" before matching the `url(` function name, so `u\72l(` and `url(` are
   // the same token to it even though they're different substrings to a naive
   // regex on the raw attribute text.
-  const matches = Array.from(cssUnescape(rawValue).matchAll(URL_FUNC_PATTERN));
-  if (matches.length === 0) return true;
-  return matches.every(([, , target]) => target.trim().startsWith('#'));
+  // The attribute is kept as written, and inside an unquoted `url(` a comment is part of the URL, so a value with
+  // a comment is not checked further.
+  const value = cssUnescape(rawValue);
+  if (value.includes('/*')) return false;
+  return !RESOURCE_FUNC_PATTERN.test(value.replace(LOCAL_URL_FUNC_PATTERN, ''));
 }
 
 /** Returns the sanitized value to keep, or `null` if the attribute must be dropped. */
@@ -453,11 +475,20 @@ function sanitizeStyleText(css: string): string {
   // empty string, or a comment sitting between two keyword fragments would
   // splice them into one unmatched token (`@import` + `url` -> `importurl`)
   // and defeat the `@import` match below instead of merely hiding it.
-  const withoutComments = css.replace(/\/\*[\s\S]*?\*\//g, ' ');
+  const withoutComments = css.replace(CSS_COMMENT_PATTERN, ' ');
   let out = cssUnescape(withoutComments);
-  out = out.replace(/@import\b[^;]*;?/gi, '');
-  out = out.replace(URL_FUNC_PATTERN, (match, _quote, target) => (target.trim().startsWith('#') ? match : 'none'));
-  return out;
+  // Renamed, not deleted: deleting a match joins the text around it, and `@im@import;port "x"` would become a new
+  // `@import`. An unknown at-rule is dropped by the browser.
+  out = out.replace(/@import\b/gi, '@blocked-rule');
+  out = out.replace(URL_FUNC_PATTERN, (match) => (isLocalUrlFunc(match) ? match : 'none'));
+  // Whatever resource function is left (an argument the pattern above cannot parse, or `image-set` and the like)
+  // is renamed to an unknown function, which makes the browser drop the whole declaration.
+  out = out.replace(RESOURCE_FUNC_PATTERN_GLOBAL, (match, offset: number) => (isLocalUrlFunc(out.slice(offset)) ? match : `blocked-${match}`));
+  // The text above is decoded once and the browser decodes it again, so a backslash left in it (from `\\`) would
+  // start a new escape such as `u\72l(`. Write every remaining backslash as its own escape.
+  // A backslash before a newline is a line continuation inside a CSS string and stands for nothing, so it is dropped
+  // rather than escaped (escaping it would leave a raw newline that ends the string).
+  return out.replace(/\\(\r\n|[\n\r\f])/g, '').replace(/\\/g, '\\5c ');
 }
 
 /**

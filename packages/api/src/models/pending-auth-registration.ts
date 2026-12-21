@@ -91,6 +91,8 @@ export interface PendingAuthRegistrationProfileSnapshot {
   email: string;
   name?: string;
   imageUrl?: string;
+  /** A normalised external role report. Absent means there was none, which is not the same as `[]` (no roles held). */
+  externalRoles?: string[];
 }
 
 export interface PendingAuthRegistrationDocument extends Document {
@@ -174,16 +176,18 @@ export interface PendingAuthRegistrationModel extends Model<PendingAuthRegistrat
    *  - `PROVISIONING` / `ACTIVE` / `APPROVAL_PENDING` (a `userId` — and,
    *    for the latter two, a real `User` + `UserIdentity` — already
    *    exists) — REISSUE (preserve): `state`/`userId`/the profile snapshot
-   *    are untouched, only the grant/`handoffJkt` rotate (design decision
-   *    2 — a durable row survives grant expiry). `APPROVAL_PENDING` also
-   *    gets its 24h TTL refreshed so a user re-visiting their status page
-   *    doesn't get swept mid-view.
+   *    except its `externalRoles` are preserved while the grant, `handoffJkt`
+   *    and `externalRoles` are replaced (design decision 2 — a durable row
+   *    survives grant expiry). `APPROVAL_PENDING` also gets its 24h TTL
+   *    refreshed so a user re-visiting their status page doesn't get swept
+   *    mid-view.
    *  - `CANCELLED` WITH a `userId` already reserved (a logout — or a
    *    submit's own compensating revert — landed AFTER a real `User` was
    *    already created/linked for this row) — REISSUE (revive): reverts to
    *    `PROVISIONING` (the SAME crash-recovery path a mid-flight process
    *    crash uses — `beginProvisioning` already resumes it), preserving
-   *    `userId` and the profile snapshot. Resetting `userId: null` here
+   *    `userId` and the profile snapshot except its `externalRoles`, which
+   *    are replaced as in the preserve branch. Resetting `userId: null` here
    *    (the FRESH branch) would orphan the already-created account: the
    *    next submit would reserve a BRAND NEW `userId`, and
    *    `createUserForRegistration`'s own content-based pre-check would
@@ -281,6 +285,8 @@ export default (crowi: Crowi) => {
       email: { type: String, required: true },
       name: { type: String, required: false },
       imageUrl: { type: String, required: false },
+      // Without this an array path hydrates as `[]`, turning "no report" into "remove every role".
+      externalRoles: { type: [String], default: undefined },
     },
     grantHash: { type: String, required: true, unique: true },
     grantIssuedAt: { type: Date, required: true },
@@ -306,6 +312,10 @@ export default (crowi: Crowi) => {
     const grant = crypto.randomBytes(GRANT_RANDOM_BYTES).toString('base64url');
     const grantHash = PendingAuthRegistration.hashGrant(grant);
     const now = new Date();
+    // The two reissue branches keep the profile snapshot, except the role report: it is always the latest callback's.
+    const { externalRoles } = input.profile;
+    const reissueUpdate = (set: Record<string, unknown>) =>
+      externalRoles ? { $set: { ...set, 'profile.externalRoles': externalRoles } } : { $set: set, $unset: { 'profile.externalRoles': 1 as const } };
 
     for (let attempt = 0; attempt < ISSUE_GRANT_MAX_ATTEMPTS; attempt += 1) {
       // FRESH: no row yet, or a row that never got past `PENDING`, or was
@@ -356,7 +366,7 @@ export default (crowi: Crowi) => {
       // grant/`handoffJkt` to this fresh proof.
       const reissued = await PendingAuthRegistration.findOneAndUpdate(
         { provider: input.provider, providerUserId: input.providerUserId, state: { $in: ['PROVISIONING', 'ACTIVE', 'APPROVAL_PENDING'] } },
-        { $set: { grantHash, grantIssuedAt: now, handoffJkt: input.handoffJkt } },
+        reissueUpdate({ grantHash, grantIssuedAt: now, handoffJkt: input.handoffJkt }),
         { returnDocument: 'after' },
       );
       if (reissued) {
@@ -382,32 +392,30 @@ export default (crowi: Crowi) => {
       // why this must not fall through to the FRESH branch instead).
       const revived = await PendingAuthRegistration.findOneAndUpdate(
         { provider: input.provider, providerUserId: input.providerUserId, state: 'CANCELLED', userId: { $ne: null } },
-        {
-          $set: {
-            state: 'PROVISIONING',
-            expiresAt: null,
-            grantHash,
-            grantIssuedAt: now,
-            handoffJkt: input.handoffJkt,
-            // AC-2/AC-8 fencing (reviewer 2026-08-06T13:15:00Z): the row
-            // being revived was `CANCELLED` while a PRIOR submit may still
-            // be in-flight and holding `provisioningLeaseToken` from BEFORE
-            // the cancel (its own `finally`/`releaseProvisioningLease` call
-            // has not run yet). Left untouched, that stale token would still
-            // match `provisionClaimedRow`'s fenced finalize filter
-            // (`state !== 'CANCELLED'` now holds again post-revival,
-            // `provisioningLeaseToken: <stale>` still equals the document's
-            // current value) — letting a submit from BEFORE the logout
-            // complete the registration anyway, using the handoffJkt
-            // snapshot it captured before this revival rotated it. Clearing
-            // both lease fields here means that stale token can never match
-            // again: the old caller's finalize write becomes a genuine
-            // no-op (`not_found`), and the newly-revived row starts with no
-            // lease held, so the NEXT (fresh) submit can claim it normally.
-            provisioningLeaseExpiresAt: null,
-            provisioningLeaseToken: null,
-          },
-        },
+        reissueUpdate({
+          state: 'PROVISIONING',
+          expiresAt: null,
+          grantHash,
+          grantIssuedAt: now,
+          handoffJkt: input.handoffJkt,
+          // AC-2/AC-8 fencing (reviewer 2026-08-06T13:15:00Z): the row
+          // being revived was `CANCELLED` while a PRIOR submit may still
+          // be in-flight and holding `provisioningLeaseToken` from BEFORE
+          // the cancel (its own `finally`/`releaseProvisioningLease` call
+          // has not run yet). Left untouched, that stale token would still
+          // match `provisionClaimedRow`'s fenced finalize filter
+          // (`state !== 'CANCELLED'` now holds again post-revival,
+          // `provisioningLeaseToken: <stale>` still equals the document's
+          // current value) — letting a submit from BEFORE the logout
+          // complete the registration anyway, using the handoffJkt
+          // snapshot it captured before this revival rotated it. Clearing
+          // both lease fields here means that stale token can never match
+          // again: the old caller's finalize write becomes a genuine
+          // no-op (`not_found`), and the newly-revived row starts with no
+          // lease held, so the NEXT (fresh) submit can claim it normally.
+          provisioningLeaseExpiresAt: null,
+          provisioningLeaseToken: null,
+        }),
         { returnDocument: 'after' },
       );
       if (revived) return grant;

@@ -39,6 +39,8 @@ import {
   adminAppRoutes,
   adminArtifactRoutes,
   adminAuthRoutes,
+  adminAuthProvidersRoutes,
+  adminAuthTestSignInRoutes,
   adminCryptoRoutes,
   adminMailRoutes,
   adminPageDeletionRoutes,
@@ -493,6 +495,8 @@ const routeGroups = [
   // mirrors the buildHonoApp chain.
   adminAppRoutes,
   adminAuthRoutes,
+  adminAuthProvidersRoutes,
+  adminAuthTestSignInRoutes,
   adminSecurityRoutes,
   adminWikiGuidelinesRoutes,
   adminAiIntegrationsRoutes,

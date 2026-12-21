@@ -384,7 +384,10 @@ skill がやること (= Workflow の外側、人間ゲートを持つ層):
      pipeline は args を構造検証し (malformed JSON / 型違い / autoContinue 欠落は agent を 1 つも起動せず FAILED)、needsPlanner=false のときは validate-implementation-spec.sh を **pipeline 自身が再実行**して呼び出し元の申告を機械検証する (resume 時は --structure-only — 先行 phase が参照 path を計画どおり変更・作成済みのため、staleness と、grounded_at の時点で無かった status: new の path が既に在ることだけを免除)。umbrella spec が万一この経路に来たら fail-fast する (2.2 で needsPlanner=true に倒すのが正規の分岐なので、通常は到達しない)。run 終了時に .reviews/codex-runs/<id>/metrics.jsonl へ実測メトリクスを 1 行追記する (best-effort — 記録失敗は run 結果に影響しない)。
 2.5. Workflow の返り値 status で分岐 (これだけが skill の判断材料):
      - DONE      → 完了報告 (step 4)
-     - GATED     → 「Phase <gatedAt> は要調整。続けるなら `/feature {id} --phase=<gatedAt>`」
+     - GATED     → 「Phase <gatedAt> は要調整。続けるなら `/feature {id} --phase=<gatedAt>`」。
+                   報告の前に `node .claude/scripts/session-recovery.mjs claim --role implementer --task {id} --phase <gatedAt>` で
+                   役割の記録に再開する phase を書く (再起動の後、SessionStart hook が `--phase=<gatedAt>` を知らせる)。
+                   `conflict` や記録の失敗は報告に 1 行書くだけで、GATED の扱いは変えない
      - ESCALATE  → reason を提示して指示を仰ぐ (設計判断 / 曖昧さ / max NEEDS_WORK 超過)
      - FAILED    → reason を提示 (必須チェック失敗 / commitPlan⇄diff 不整合 等)
 ```
@@ -466,7 +469,7 @@ migration skill と同じパターン (migration 側も将来同様に Workflow 
 
 ## 重要な前提
 
-- **判断に詰まったら manager に相談する** (advisor は使わない。sotarok の決定)。kickoff した worktree のセッションは advisor 無しで起動する (`.gw/tmux-claude.sh` が `CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1` を付ける。中の subagent と Workflow のエージェントも同じ)。spec の読み方・設計の選択・ゲートの扱いで迷ったら、`~/.agents/skills/agmsg/scripts/send.sh crowi <自分の role> manager "..."` で manager に聞く。spec が足りないときは、manager が planner に直させる。
+- **判断に詰まったら manager に相談する** (advisor は使わない。sotarok の決定)。kickoff した worktree のセッションと、その中の subagent・Workflow のエージェントは、opus・fable の subagent を自分では呼ばない。spec の読み方・設計の選択・ゲートの扱いで迷ったら、`~/.agents/skills/agmsg/scripts/send.sh crowi <自分の role> manager "..."` で manager に聞く。spec が足りないときは、manager が planner に直させる。
 - **パイプライン本体は `pipeline.workflow.js`** (この skill ディレクトリ)。制御フローはここに集約。
   各 phase のエージェント定義は `.claude/agents/feature-{planner,implementer,reviewer,committer}.md`。
 - **state ディレクトリは `.feature-state/` (root)** ※ `.claude/feature-state/` ではない
@@ -475,6 +478,7 @@ migration skill と同じパターン (migration 側も将来同様に Workflow 
 - 新契約は `packages/api-contract/src/contracts/{feature}.ts` に追加、build 必須
   (`pnpm --filter @crowi/api-contract build`)
 - 新 UI は `packages/web/src/app/(auth or admin)/...` 配下、shadcn/ui + tanstack/react-query
+- `apps/apple` (iOS アプリ) を触る phase では、実装もレビューも `.claude/skills/_shared/apple-swift.md` に従う
 
 ## crowi-site ドキュメント更新
 

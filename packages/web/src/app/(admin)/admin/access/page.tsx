@@ -31,7 +31,7 @@ import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { type NamedUsers, resolveNamed, UserPicker, useKnownUsers, userText } from '@/components/user-picker';
 import { type BindingRow, userIdsOf, withEveryoneFirst } from '@/lib/page-access-bindings';
-import { levelsFor, principalTypeLabel } from '@/lib/page-access-labels';
+import { adminRoleOptionName, levelsFor, principalTypeLabel } from '@/lib/page-access-labels';
 import {
   ADMIN_ROLE_LIST_LIMIT,
   type AdminAuthorizationRequest,
@@ -111,7 +111,7 @@ function RootPolicySection() {
     runner.outcome?.kind === 'failed' && (runner.outcome.details?.bindingErrors ?? []).some((error) => error.code === 'everyone-required');
   const listedUserIds = new Set(userIdsOf(rows));
   const listedRoleIds = new Set(rows.filter((row) => row.principalType === 'role').map((row) => row.principalId));
-  const bindableRoles = roleNames.roles.filter((role) => role.membership !== 'implicit-all').map((role) => ({ id: role.id, name: role.displayName }));
+  const bindableRoles = roleNames.roles.filter((role) => role.membership !== 'implicit-all').map((role) => ({ id: role.id, name: adminRoleOptionName(role) }));
   // A confirmation was asked for the bindings as sent; any edit since withdraws it.
   const edit = (next: BindingRow[]) => {
     setDraft({ rows: next, baseRevision });
@@ -320,6 +320,9 @@ const AUDIT_KIND_LABELS: Record<AuthorizationAuditEvent['kind'], () => string> =
   'link-share.regenerate': () => m['admin.access.audit_kind_link_share_regenerate'](),
 };
 
+/** The audit detail a membership change made by a provider's role sync carries. */
+const EXTERNAL_SYNC_DETAIL = /^external-sync-([a-z0-9][a-z0-9-]{0,49})$/;
+
 const AUDIT_OUTCOME_LABELS: Record<AuthorizationAuditEvent['outcome'], () => string> = {
   succeeded: () => m['admin.access.audit_outcome_succeeded'](),
   failed: () => m['admin.access.audit_outcome_failed'](),
@@ -401,6 +404,7 @@ function AuditUser({ id, userNames, label }: { id: string; userNames: NamedUsers
 
 function AuditRow({ event, roleName, userNames }: { event: AuthorizationAuditEvent; roleName: string | null; userNames: NamedUsers }) {
   const ids = [event.target.roleId, event.target.pageId, event.target.policyId, event.target.provider].filter(Boolean);
+  const syncProvider = event.detail?.match(EXTERNAL_SYNC_DETAIL)?.[1];
   return (
     <li className="grid gap-1 px-3 py-2" data-testid="audit-event">
       <span className="flex flex-wrap items-baseline gap-x-2">
@@ -410,6 +414,8 @@ function AuditRow({ event, roleName, userNames }: { event: AuthorizationAuditEve
         <span className="font-medium">{AUDIT_KIND_LABELS[event.kind]()}</span>
         {roleName && <span>{m['admin.access.audit_target_role']({ name: roleName })}</span>}
         {event.detail === 'password-reset' && <span>{m['admin.access.audit_detail_password_reset']()}</span>}
+        {syncProvider && <span>{m['admin.access.audit_detail_external_sync']({ provider: syncProvider })}</span>}
+        {event.detail === 'label' && <span>{m['admin.access.audit_detail_label']()}</span>}
         <span className={event.outcome === 'succeeded' ? 'text-muted-foreground' : 'text-destructive'}>{AUDIT_OUTCOME_LABELS[event.outcome]()}</span>
       </span>
       <span className="text-muted-foreground flex flex-wrap gap-x-2 text-xs break-all">

@@ -208,10 +208,19 @@ describe('buildSearchBody', () => {
     });
   });
 
-  it('appends pathPrefix as a wildcard filter and strips trailing slash', () => {
-    const body = buildSearchBody({ ...baseArgs, parsed: parseQuery(''), pathPrefix: '/team/eng/' });
+  it('appends pathPrefix as a prefix filter ending in one slash', () => {
+    for (const pathPrefix of ['/team/eng/', '/team/eng']) {
+      const body = buildSearchBody({ ...baseArgs, parsed: parseQuery(''), pathPrefix });
+      const bool = (body.query as { bool: Record<string, unknown[]> }).bool;
+      expect(bool.filter).toContainEqual({ prefix: { 'path.raw': '/team/eng/' } });
+    }
+  });
+
+  it('matches a pathPrefix holding wildcard characters literally', () => {
+    const body = buildSearchBody({ ...baseArgs, parsed: parseQuery(''), pathPrefix: '/a\\b*?/' });
     const bool = (body.query as { bool: Record<string, unknown[]> }).bool;
-    expect(bool.filter).toContainEqual({ wildcard: { 'path.raw': '/team/eng/*' } });
+    expect(bool.filter).toContainEqual({ prefix: { 'path.raw': '/a\\b*?/' } });
+    expect(JSON.stringify(bool.filter)).not.toContain('wildcard');
   });
 
   it('wraps base query with function_score when functionScore is set', () => {
@@ -269,7 +278,7 @@ describe('buildSearchBody', () => {
       { multi_match: { query: 'nope', fields: defaultKeywordQueryFields, operator: 'or' } },
       { prefix: { 'path.raw': '/user/' } },
     ]);
-    expect(bool.filter).toEqual([{ wildcard: { 'path.raw': '/team/eng/*' } }, { regexp: { 'path.raw': '.*/' } }, LEGACY_CLAUSE]);
+    expect(bool.filter).toEqual([{ prefix: { 'path.raw': '/team/eng/' } }, { regexp: { 'path.raw': '.*/' } }, LEGACY_CLAUSE]);
     expect(body.sort).toEqual([{ _score: 'desc' }]);
     expect(body.highlight).toEqual({ pre_tags: ['<mark>'], post_tags: ['</mark>'], fields: { 'path.ja': {}, 'body.ja': {}, body: {} } });
     expect(body._source).toEqual(['path', 'bookmark_count', 'username', 'grant']);

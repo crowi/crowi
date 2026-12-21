@@ -139,6 +139,27 @@ describe('useClaimPageLinkAccess', () => {
     expect(result.current.notGranted).toBe(false);
   });
 
+  it('tells an unusable share URL from a plain refusal by the code of the 403 alone', async () => {
+    const answer = async (json: () => Promise<unknown>) => {
+      claimLinkAccess.mockResolvedValue({ status: 403, json });
+      const { result } = renderHook(() => useClaimPageLinkAccess('p1', KEY), { wrapper: wrapperFor(makeClient()) });
+      await waitFor(() => expect(result.current.answered).toBe(true));
+      return { linkShareUnavailable: result.current.linkShareUnavailable, notGranted: result.current.notGranted };
+    };
+
+    expect(await answer(async () => ({ error: { code: 'PAGE_LINK_SHARE_UNAVAILABLE', message: 'x' } }))).toEqual({
+      linkShareUnavailable: true,
+      notGranted: false,
+    });
+    expect(await answer(async () => ({ error: { code: 'PAGE_NOT_GRANTED', message: 'x' } }))).toEqual({ linkShareUnavailable: false, notGranted: true });
+    expect(await answer(async () => ({}))).toEqual({ linkShareUnavailable: false, notGranted: true });
+    expect(
+      await answer(async () => {
+        throw new Error('not json');
+      }),
+    ).toEqual({ linkShareUnavailable: false, notGranted: true });
+  });
+
   it('surfaces a 403 as notGranted', async () => {
     claimLinkAccess.mockResolvedValue({ status: 403, json: async () => ({}) });
 

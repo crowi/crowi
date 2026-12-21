@@ -13,7 +13,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { UserAvatar } from '@/components/user-avatar';
 import { SearchHitSnippet } from '@/components/search/search-hit-snippet';
 import { formatDistanceToNow } from '@/lib/date-utils';
-import { resolveDisplayUser } from '@/lib/page-display-user';
+import { displayUserName, isDeletedDisplayUser, resolveDisplayUser } from '@/lib/page-display-user';
 import { pageDisplayName, pageDisplayParent, pagePathToHref } from '@/lib/page-path';
 import { HierarchyPendingError, useDeletePage } from '@/lib/use-page-mutations';
 import { canConfirmReview, HierarchyReviewPanel, useReviewedRestore } from '@/components/page-view/hierarchy-review-panel';
@@ -75,7 +75,8 @@ function PageRowBody({ page, isTrash = false, snippet }: { page: PageListRow; is
   // Preserve the legacy '?' placeholder for populated-but-empty users
   // (e.g. legacy rows where both `name` and `username` are blank): a stray
   // empty author column would otherwise misalign neighbouring rows.
-  const displayName = displayUser ? displayUser.name || displayUser.username || '?' : null;
+  const displayName = displayUser ? displayUserName(displayUser, '?') : null;
+  const authorDeleted = isDeletedDisplayUser(displayUser);
 
   const isPortal = page.path.endsWith('/');
   // RESTRICTED = "anyone with the link can view"; SPECIFIED / OWNER =
@@ -160,14 +161,15 @@ function PageRowBody({ page, isTrash = false, snippet }: { page: PageListRow; is
 
         {/* Line 2 — muted directory prefix · author · relative time */}
         <div className="mt-0.5 flex items-center gap-1.5 text-xs text-muted-foreground">
-          {showParent && <span className="truncate font-mono">{parentPath}</span>}
+          {showParent && <span className="min-w-0 truncate font-mono">{parentPath}</span>}
+          {/* Below sm the avatar already names the author, so the name gives its width to the directory, which is what tells rows apart. A deleted author's avatar names nobody, so the label stays visible. */}
           {displayName && (
-            <>
+            <span className={cn('shrink-0 items-center gap-1.5', authorDeleted ? 'flex' : 'hidden sm:flex')}>
               {showParent && <Dot />}
-              <span className="shrink-0">{displayName}</span>
-            </>
+              <span>{displayName}</span>
+            </span>
           )}
-          {(showParent || displayName) && <Dot />}
+          {showParent ? <Dot /> : displayName && <Dot className={authorDeleted ? undefined : 'hidden sm:inline'} />}
           <time dateTime={updatedAt} className="shrink-0">
             {formatDistanceToNow(updatedAt)}
           </time>
@@ -180,9 +182,9 @@ function PageRowBody({ page, isTrash = false, snippet }: { page: PageListRow; is
   );
 }
 
-function Dot() {
+function Dot({ className }: { className?: string }) {
   return (
-    <span aria-hidden className="shrink-0 text-border">
+    <span aria-hidden className={cn('shrink-0 text-border', className)}>
       ·
     </span>
   );

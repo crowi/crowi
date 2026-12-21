@@ -101,6 +101,9 @@ export default (crowi: Crowi) => {
   notificationSchema.set('toObject', { virtuals: true, transform });
   notificationSchema.set('toJSON', { virtuals: true, transform });
   notificationSchema.index({ user: 1, target: 1, action: 1, createdAt: 1 });
+  // The unread badge counts `{ user, status }` and the list reads a user's rows newest first.
+  notificationSchema.index({ user: 1, status: 1 });
+  notificationSchema.index({ user: 1, createdAt: -1 });
 
   notificationSchema.statics.findLatestNotificationsByUser = function (user, limit, offset) {
     limit = limit || 10;

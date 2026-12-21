@@ -300,6 +300,62 @@ describe('GET /api/pages/:pageId/history', () => {
       expect(JSON.stringify(asReader.body)).not.toContain(String(hidden._id));
     });
 
+    it('names a logically deleted user binding as the blank deleted user and a suspended one as usual', async () => {
+      const User = crowi.model('User');
+      const page = await createPageViaApi(ownerToken, `${PATH_PREFIX}acl-gone-users`, '# body');
+      const [deleted, suspended] = await Promise.all([makeUser(crowi), makeUser(crowi)]);
+      await User.collection.updateOne({ _id: deleted._id }, { $set: { status: User.STATUS_DELETED } });
+      await User.collection.updateOne({ _id: suspended._id }, { $set: { status: User.STATUS_SUSPENDED } });
+      await insertEvent(page._id, (page.historySequence ?? 1) + 1, {
+        action: 'install',
+        operationId: new Types.ObjectId().toHexString(),
+        before: { source: 'own', bindings: [] },
+        after: {
+          source: 'own',
+          bindings: [
+            { principalType: 'user', principalId: hexOf(deleted._id), level: 'read' },
+            { principalType: 'user', principalId: hexOf(suspended._id), level: 'read' },
+          ],
+        },
+      });
+
+      const res = await request(app).get(`/api/pages/${page._id}/history`).set(authHeaders(ownerToken));
+
+      expect(res.status).toBe(200);
+      const names = res.body.principalNames.userNames;
+      expect(names[hexOf(deleted._id)]).toMatchObject({ name: '', username: '', deleted: true });
+      expect(names[hexOf(suspended._id)]).not.toHaveProperty('deleted');
+      expect(names[hexOf(suspended._id)].username).toEqual(expect.any(String));
+    });
+
+    it('lists a mixed timeline with deleted, suspended and active authors and keeps contributors that still resolve to a user', async () => {
+      const User = crowi.model('User');
+      const Page = crowi.model('Page');
+      const Revision = crowi.model('Revision');
+      const page = await createPageViaApi(ownerToken, `${PATH_PREFIX}mixed-authors`, '# v1');
+      const [deleted, suspended] = await Promise.all([makeUser(crowi), makeUser(crowi)]);
+      const pageDoc = await Page.findById(page._id);
+      const revision = await Revision.prepareRevision(pageDoc, '# v2', owner, { format: 'markdown' });
+      await pushRevisionForTest(pageDoc, revision, owner);
+      await Revision.collection.updateOne(
+        { _id: revision._id },
+        { $set: { author: deleted._id, savedBy: suspended._id, contributors: [deleted._id, suspended._id, new Types.ObjectId()] } },
+      );
+      await User.collection.updateOne({ _id: deleted._id }, { $set: { status: User.STATUS_DELETED } });
+      await User.collection.updateOne({ _id: suspended._id }, { $set: { status: User.STATUS_SUSPENDED } });
+
+      const res = await request(app).get(`/api/pages/${page._id}/history`).set(authHeaders(ownerToken));
+
+      expect(res.status).toBe(200);
+      const revs = res.body.entries.filter((e: { type: string }) => e.type === 'content_revision');
+      const [latest, first] = revs;
+      expect(first.actor).toMatchObject({ _id: String(owner._id) });
+      expect(latest.actor).toMatchObject({ _id: hexOf(deleted._id), name: '', username: '', deleted: true });
+      expect(latest.savedBy).toMatchObject({ _id: hexOf(suspended._id) });
+      expect(latest.savedBy).not.toHaveProperty('deleted');
+      expect(latest.contributors.map((c: { _id: string }) => c._id)).toEqual([hexOf(deleted._id), hexOf(suspended._id)]);
+    });
+
     it('keeps the recorded bindings and the stored ancestor id out of a pending entry', async () => {
       const page = await createPageViaApi(ownerToken, `${PATH_PREFIX}acl-pending`, '# body');
       const hidden = await createPageViaApi(ownerToken, `${PATH_PREFIX}acl-pending-parent`, '# private', 4);

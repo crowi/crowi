@@ -10,10 +10,7 @@ for the full design and the
 [plugin development guide](https://crowi.wiki/en/docs/develop/plugins-developing)
 for a walkthrough.
 
-> **Alpha notice**: Crowi v2 is under active alpha development and this
-> package is at `0.x`. The API stability guarantee (working across every
-> v2 minor) takes effect once it reaches `2.x`; the contract may still
-> change during the alpha period.
+> **Stability**: `@crowi/plugin-api` is versioned together with Crowi: Crowi 2.0.0 ships `@crowi/plugin-api@2.0.0`, Crowi 2.1.0 ships `2.1.0`, and so on. The API stability guarantee starts at `2.0.0`. Pre-release versions and extension points documented as not yet stable (such as `registerHooks`) are not covered. Within `2.x` the contract only grows: a plugin that works on a Crowi 2.x release keeps working on every later 2.x release. A plugin that uses an API added in Crowi 2.y declares that floor in its peer dependency (for example `"@crowi/plugin-api": "^2.1.0"`). Breaking changes to the contract come only with Crowi 3.0.
 
 ## Minimal plugin
 
@@ -39,6 +36,25 @@ export default myPlugin;
 `name` must match the npm package name — it doubles as the namespace
 prefix for this plugin's config rows (`plugin:<name>:*`) and per-page
 metadata (`page.metadata['<name>']`).
+
+### Optional storage reads (`openRead`)
+
+A `StorageDriver` may also implement `openRead(key)` to let core answer
+conditional (`304`, `HEAD`) and byte-range (`206`) requests without reading the
+whole object. It returns a `StorageReadSnapshot` (`size`, `version`,
+`read(range?)`, `close()`) pinned to the object it found:
+
+- `version` is opaque and must be unique across every location the driver can be
+  pointed at (root path, bucket, prefix, ...) and key; opening the same object
+  again must give the same value. Core adds the driver's registered name itself.
+- `read()` returns that version in full, `read({ start, end })` the inclusive
+  range, at most once per snapshot. Reject with an `Error` whose `code` is
+  `'STORAGE_READ_VERSION_MISMATCH'` when the version changed or the range cannot be
+  honoured; core then falls back to the whole object through `get`.
+- `close()` is idempotent and also releases an unconsumed stream.
+- Return `null` (or leave `openRead` out) when you cannot guarantee the version,
+  size and native range read. Core then serves the whole object through `get`
+  exactly as before.
 
 ## Authoring a config schema
 

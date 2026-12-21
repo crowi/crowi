@@ -1,5 +1,51 @@
 # @crowi/api
 
+## 2.0.0-rc.43
+
+### Patch Changes
+
+- Updated dependencies [e0d7c0b]
+- Updated dependencies [ee5ab27]
+  - @crowi/plugin-api@2.0.0-rc.43
+  - @crowi/runner@0.1.0-rc.4
+  - @crowi/api-contract@2.0.0-rc.43
+
+## 2.0.0-rc.42
+
+### Patch Changes
+
+- 5d4733e: Suspended users' past contributions now show their usual name and avatar in page history and everywhere else, and deleted users' contributions show as "Deleted user" with a neutral avatar and no name, email, image or profile link outside the admin screens.
+- 7c2b260: Bookmarks now record the time they were made, so "My bookmarks" lists them newest first instead of in the order of the server's last restart. The notification list, the unread notification count, the bookmark list and the newest-first page list are now served from database indexes instead of sorting every row in memory.
+- 6e732af: Opening a page and serving its attachments no longer load the page's stored realtime-editing state, which can reach several megabytes; only the realtime editor reads it.
+- Updated dependencies [5d4733e]
+  - @crowi/api-contract@2.0.0-rc.42
+
+## 2.0.0-rc.41
+
+### Patch Changes
+
+- 5576d5c: The rendered page tree returned to API clients and the iOS app no longer lets a link or image keep a `javascript:` URL hidden behind a tab, a newline or a leading control character, and no longer treats a backslash-prefixed host as a relative link. Such links are replaced with `#`, as other disallowed links already were. The web app was not affected.
+- d55c9fa: Page listings and moving a page together with its descendants now match the page path literally. A path containing `.`, `(`, `|` or other regular-expression characters no longer takes in pages outside that path, and a malformed path no longer fails the request with a server error.
+- d80a331: SVG sanitization (diagrams and plugin images) now removes any external resource reference it cannot verify as a local `#id` fragment, including quoted `url(...)` values containing `)` or the other quote, and `image-set()`, `image()`, `cross-fade()` and `src()` in `<style>` text. `@import` written in pieces or behind escaped backslashes in `<style>` text is also neutralised.
+- Updated dependencies [d80a331]
+  - @crowi/plugin-api@1.0.0-rc.14
+  - @crowi/api-contract@2.0.0-rc.41
+
+## 2.0.0-rc.40
+
+### Patch Changes
+
+- @crowi/api-contract@2.0.0-rc.40
+
+## 2.0.0-rc.39
+
+### Patch Changes
+
+- b67d7a0: Changing a page's permissions now asks for confirmation when the change affects link sharing: when people who joined through a shared link would lose access, or when shared links of the pages that switch settings would stop working. The page permission panel and the web approval of a proposed change show how many people lose access at that moment (or that the number could not be determined) and apply the change only after it is confirmed; adding settings of its own to a page or returning it to inherited settings now retires the shared-link registrations and keys of the pages that move, even when the new settings also share by link. Opening a shared URL whose link no longer works, by someone who already knows the page exists, now shows a dedicated "this shared link no longer works" screen instead of the generic permission message.
+- b5b7622: A Page that starts following a different access policy now loses its link share and link claims before it becomes readable under the new policy, whether a move, rename, trash, restore or maintenance recovery repair caused it. Before, a move retired them only after the Page was released and ignored a retirement that could not finish (a Page with more than 200 claimants, or a stop in between), and two recovery repair paths never retired them, so a link key or claim taken under the old policy could keep granting access under the new one when it also shared by link. A retirement that cannot finish now keeps the Page in transition until a resume completes it. A link claim whose key was checked just before the Page moved on is also no longer granted at the Page's new state.
+- Updated dependencies [b67d7a0]
+  - @crowi/api-contract@2.0.0-rc.39
+
 ## 2.0.0-rc.38
 
 ### Patch Changes

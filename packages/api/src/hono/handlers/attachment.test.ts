@@ -841,7 +841,7 @@ describe('Routes /api attachments (Hono)', () => {
       // deterministic; `finally` restores the spy.
       const driver = crowi.getPlugins().active.storage;
       if (!driver) throw new Error('storage driver missing in test env');
-      const getSpy = jest.spyOn(driver, 'get').mockImplementation(() => {
+      const getSpy = jest.spyOn(driver, 'openRead').mockImplementation(() => {
         const err = Object.assign(new Error('The specified key does not exist.'), {
           name: 'NoSuchKey',
           $metadata: { httpStatusCode: 404 },
@@ -1058,8 +1058,8 @@ describe('Routes /api attachments (Hono)', () => {
         // otherwise delegated to the original implementation.
         const driver = crowi.getPlugins().active.storage;
         if (!driver) throw new Error('storage driver missing in test env');
-        const originalGet = driver.get.bind(driver);
-        const getSpy = jest.spyOn(driver, 'get').mockImplementation((key: string) => {
+        const originalGet = driver.openRead!.bind(driver);
+        const getSpy = jest.spyOn(driver, 'openRead').mockImplementation((key: string) => {
           if (key === derivativeFilePath) {
             const err = Object.assign(new Error('The specified key does not exist.'), {
               name: 'NoSuchKey',
@@ -1160,6 +1160,21 @@ describe('Routes /api attachments (Hono)', () => {
         expect(res.headers['content-type']).toBe('image/png');
         expect((res.body as Buffer).equals(fileNotFoundImage)).toBe(true);
       });
+    });
+
+    it('decides each image request on the current authorization, so a later request sees a revoked grant', async () => {
+      const page = await createPageViaApi(accessToken, `${PATH_PREFIX}original-grant-revoked`, '# shared');
+      const upload = await request(app)
+        .post(`/api/pages/${page._id}/attachments`)
+        .set(authHeaders(accessToken))
+        .attach('file', pngBuffer, { filename: 'pixel.png', contentType: 'image/png' });
+      expect(upload.status).toBe(200);
+      const id = upload.body.attachment._id;
+      const fetchOriginal = () => request(app).get(`/api/attachments/${id}/original`).set(authHeaders(otherAccessToken)).buffer(true).parse(bufferParser);
+
+      expect((await fetchOriginal()).body.equals(fileNotFoundImage)).toBe(false);
+      await crowi.model('Page').updateOne({ _id: page._id }, { $set: { grant: 4 /* GRANT_OWNER */ } });
+      expect((await fetchOriginal()).body.equals(fileNotFoundImage)).toBe(true);
     });
 
     it('serves the placeholder when the backing original file is missing (local ENOENT)', async () => {
@@ -1820,6 +1835,35 @@ describe('Routes /api attachments (Hono)', () => {
         expect(res.status).toBe(404);
         expect(res.body.error.code).toBe('ATTACHMENT_NOT_FOUND');
       });
+    });
+
+    it('shows a deleted uploader as the blank deleted user and a suspended one as usual', async () => {
+      const User = crowi.model('User');
+      const [deleted, suspended] = await Promise.all([
+        createTestUser({ name: 'Attach Deleted', username: 'attachDeleted', email: 'attach-deleted@example.com' }),
+        createTestUser({ name: 'Attach Suspended', username: 'attachSuspended', email: 'attach-suspended@example.com' }),
+      ]);
+      const page = await createPageViaApi(accessToken, `${PATH_PREFIX}gone-uploaders`, '# g');
+      const upload = async (token: string) => {
+        const res = await request(app)
+          .post(`/api/pages/${page._id}/attachments`)
+          .set(authHeaders(token))
+          .attach('file', pngBuffer, { filename: 'pixel.png', contentType: 'image/png' });
+        expect(res.status).toBe(200);
+        return res.body.attachment._id as string;
+      };
+      const deletedId = await upload(deleted.accessToken);
+      const suspendedId = await upload(suspended.accessToken);
+      await User.collection.updateOne({ _id: deleted.user._id }, { $set: { status: User.STATUS_DELETED } });
+      await User.collection.updateOne({ _id: suspended.user._id }, { $set: { status: User.STATUS_SUSPENDED } });
+
+      const gone = await request(app).get(`/api/attachments/${deletedId}/meta`).set(authHeaders(accessToken));
+      const stopped = await request(app).get(`/api/attachments/${suspendedId}/meta`).set(authHeaders(accessToken));
+
+      expect(gone.status).toBe(200);
+      expect(gone.body.creator).toMatchObject({ _id: String(deleted.user._id), name: '', username: '', email: '', deleted: true });
+      expect(stopped.body.creator).toMatchObject({ _id: String(suspended.user._id), username: 'attachSuspended' });
+      expect(stopped.body.creator).not.toHaveProperty('deleted');
     });
 
     describe('returns the attachment metadata for a viewer with grant', () => {

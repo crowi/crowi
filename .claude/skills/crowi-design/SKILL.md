@@ -69,6 +69,7 @@ effort(astra=high / sol=high / terra=medium / luna=low)は wrapper に 1 箇所�
 | 設計レビュー(spec ×4 / RFC ×3、並列) | **Codex**(read-only) | terra →(最終 attempt)**sol**。`escalate: true` のときだけ、判定 round の critical レンズ 1 本を **astra** | general-purpose(session / high) |
 | Claude lens(critical 時のみ +1) | general-purpose(session / high)。`escalate: true` のときだけ判定 round で **fable** | — | — |
 | 是正(revise) | **Codex** | terra | general-purpose |
+| 裁定(周回が止まったときだけ 1 回) | general-purpose **fable**(`judgeOnStall`。`escalate` とは別の、唯一の自動の例外) | — | 同じ依頼を session のモデルで 1 回やり直す |
 | spec ready 確定 | haiku/low(機械的 validator 実行) | — | — |
 
 **レビューのエスカレーション**: 設計レビューは早期ラウンドは terra、APPROVED/NEEDS_WORK を
@@ -77,7 +78,7 @@ effort(astra=high / sol=high / terra=medium / luna=low)は wrapper に 1 箇所�
 
 ### 最上位モデルへのエスカレーション (astra / fable)
 
-**既定の上限は Codex は sol、Claude は opus(session)。** astra (Codex の最上位) と fable (Claude の最上位) は、どの stage・どの round でも自動では使わない。main が Workflow B の args に `escalate: true` を立てたときだけ、判定 round の critical レンズ 1 本 (spec は red-team、RFC は completeness) が Codex は astra、Claude lens は fable で走る。
+**既定の上限は Codex は sol、Claude は opus(session)。** astra (Codex の最上位) と fable (Claude の最上位) は、どのレンズ・どの round でも自動では使わない。例外は 1 つだけで、Workflow B の周回が止まったときに 1 回だけ呼ぶ fable の判定役 (`judgeOnStall`、下の NEEDS_WORK 節) である。判定役は文書を読み直すレビューではなく、レンズが出し終えた指摘を 1 件ずつ裁くだけで、ユーザーへの事前の連絡は要らない (裁定は返り値の `judged` で事後に報告する)。手で上げる入口は `escalate: true` だけで、main が Workflow B の args に `escalate: true` を立てたときだけ、判定 round の critical レンズ 1 本 (spec は red-team、RFC は completeness) が Codex は astra、Claude lens は fable で走る。
 
 `escalate: true` を立ててよいのは、sol / opus で回した結果、文書が収束しないと分かったときだけである。
 
@@ -124,6 +125,7 @@ Workflow の返り値 `codexFallbacks[]` に fallback 発動が記録される�
                       decisions: { approach, answers }, maxReviewAttempts: 2,
                       critical: <bool>,        // critical フラグの基準は上記
                       escalate: <bool> } })   // 既定 false。最上位モデルへのエスカレーションの条件を満たしたときだけ true
+                                               // judgeOnStall は既定 true (止まったら裁定)。false で裁定せずに返す
    ```
    **`decisions` の組み立て方** — ここの作り方が、Workflow B が何ラウンドかかるかをほぼ決める:
    - **先頭は「これは何であるか」**。作るものの positive な形を 1 項目目に置く。禁止から始めない。
@@ -146,7 +148,7 @@ Workflow の返り値 `codexFallbacks[]` に fallback 発動が記録される�
    `.claude/skills/_shared/validate-implementation-spec.sh` を実行し、green なら確定、
    red なら draft/false へ戻す。
 
-   返り値 = `{ status, docPath, verdict, residualOpenQuestions, rebutted?, blocking?, preexisting?, findings?, reviewStats?, reviewSummary, codexFallbacks }`。`rebutted[]` は「レビュー指摘自体が誤りだったので実コード反証つきで適用しなかった」もの — 最終報告に載せる。`findings[]` / `preexisting[]` / `reviewStats` の意味は reviewOnly(§reviewOnly 節)と同じ。
+   返り値 = `{ status, docPath, verdict, residualOpenQuestions, rebutted?, judged?, deferred?, settled?, needsHuman?, notConverging?, mustFixCounts?, blocking?, preexisting?, findings?, reviewStats?, reviewSummary, codexFallbacks }`。`rebutted[]` は「レビュー指摘自体が誤りだったので実コード反証つきで適用しなかった」もの — 最終報告に載せる。`judged` は判定役の裁定 (`{ summary, rulings: [{ lens, finding, ruling, reason, instruction }] }`)、`deferred[]` は差分の読み直しで出たが止めなかった指摘、`settled[]` は反証と裁定の台帳 (再実行に渡す)。DONE でも `judged` の中身 (特に risk と reject) と `deferred[]` は最終報告に並べる。人はそれを読んで、合わないものを戻す。`findings[]` / `preexisting[]` / `reviewStats` の意味は reviewOnly(§reviewOnly 節)と同じ。
 5. **報告**(`status` で分岐):
    - **DONE**(verdict APPROVED)→ doc を提示:
      - **spec** → `.feature-state/specs/feature-<slug>.md`(敵対的レビュー済み)。
@@ -162,14 +164,17 @@ Workflow の返り値 `codexFallbacks[]` に fallback 発動が記録される�
      - **RFC** → `docs/rfcs/00NN-<slug>.md`(**未 commit**)。レビューを頼む前に、CLAUDE.md の決まりどおり日本語訳を team wiki の `/crowi/rfc/00NN-<slug>` に書き(`crowi -p crowi-team-wiki create` / `update` → `diff` で一致を確認)、その URL を添えてユーザーにレビューを依頼する。直したら wiki も同じ返信で直す。
        OK をもらったら **`docs(rfc): add RFC-00NN ...` を main 直 commit**(push しない)し、wiki の冒頭の訳した元を commit に書き換える。
        実装パス: RFC → spec(`/crowi-design spec ...`)→ `/crowi-feature`。
-   - **NEEDS_WORK** → 残った `blocking` を提示し、人間の設計判断を仰ぐ(doc は残す。
-     方針が定まったら `/crowi-design review <docPath>` で再レビュー、または手で是正)。
+   - **NEEDS_WORK** → `needsHuman` を提示し、人間の設計判断を仰ぐ (doc は残す)。方針が定まったら、決めたことを spec の決定の欄に書いて `reviseExisting: true` で再実行する (下の §既存 doc の是正)。再実行の args には、前回の返り値の `settled` をそのまま `settled` として渡す。渡さないと、前回 reject した指摘を全文の読み直しがもう一度拾い、裁き直すことになる。
+     - **2 round 目以降のレビューは、直した差分と前の指摘だけを見る。** 全文を毎回新しく読み直すと、読み直すたびに長い裾の新しい指摘が出て、周回が減らない。レンズは改訂前の写し (`.reviews/codex-runs/<slug>/revise_<n>/before.md`) との diff・自分の前の指摘・`settled` を渡され、止めてよいのは `[unresolved]` (直っていない前の指摘)・`[introduced]` (改訂が持ち込んだ問題)・`[new-critical]` (変えていない箇所の、データの消失・権限の突破・データの破損・書いたとおりに実装できない誤り) だけである。ほかの指摘は `deferred[]` に入り、止めない。
+     - **止まった周回は、Workflow の中の裁定で終わる。** `notConverging` (改訂の後も mustFix の件数が減らない) か `maxReviewAttempts` に達したら、Workflow が fable の判定役を 1 回だけ呼び、残った指摘を 1 件ずつ fix / test / risk / reject / human に裁く。fix・test・risk は 1 回の改訂でまとめて反映し (失敗したら改訂前の写しに戻す)、レンズは反映した差分だけを確かめる (反映されていない裁定は `[unapplied]` で止める)。この確認の round は判定 round なので sol で走る。
+     - **人に聞くのは `needsHuman` だけにする。** 裁定が「製品の判断が要る」とした指摘と、裁定の後にも残った指摘が入る。`needsHuman` が空の NEEDS_WORK (改訂の失敗・validator の失敗) は、人に聞かずに原因を直して再実行する。
+     - `judgeOnStall: false` で起動したときだけ、従来どおり残った `blocking` がそのまま返る。
      **大 RFC の収束ルール**: approach が合意済みなら、残 blocking を実装 gate +
      open question に落として **Draft として確定してよい**(指摘ゼロまでレビューループを
      回さない — 大 RFC は long tail になる)。是正必須なのは fundamental な誤りと
      自分の混入誤りのみ。
    - **FAILED** → reason を提示。
-   - **DEGRADED** → この round は独立した codex 判定をほぼ経ていない(`reviewStats` で内訳が見える)ので verdict として採用しない。doc 自体はディスクに残っている(`status: draft` / `implementation_ready: false`)。**単純な再実行は割高** — write-review-revise loop に resume 入口は無いので、再度 Workflow を呼ぶと writer が brief から書き直しになり、それまでの revise round で積んだ修正が失われる。実務上の対処は codex 復旧を待ってから再実行するか、`acceptFallback: true` を args に足して明示的に縮退した判定を受け入れる(spec を approved に上げる根拠にはしない)。
+   - **DEGRADED** → この round は独立した codex 判定をほぼ経ていない(`reviewStats` で内訳が見える)ので verdict として採用しない。doc 自体はディスクに残っている(`status: draft` / `implementation_ready: false`)。**brief からの再実行はしない** — writer が brief から書き直し、それまでの revise round で積んだ修正が失われる。codex の復旧を待ってから、ディスクに残った doc を `reviseExisting: true` (返り値の `settled` を渡す) で再実行するか、`acceptFallback: true` を args に足して明示的に縮退した判定を受け入れる(spec を approved に上げる根拠にはしない)。
    - いずれの分岐でも `codexFallbacks` が非空なら「stage X は Claude fallback で実行」を
      報告に含める。
 
@@ -189,6 +194,7 @@ Workflow の返り値 `codexFallbacks[]` に fallback 発動が記録される�
 /crowi-design spec <topic>     # 出力を spec に固定
 /crowi-design explore <topic>  # Workflow A だけ(brief + 案を提示して止まる)
 /crowi-design review <path>    # 既存 doc に敵対的レビューだけ(Workflow B を reviewOnly で)
+/crowi-design revise <path>    # 既存 doc をレビュー・是正・裁定・確定まで(Workflow B を reviseExisting で)
 ```
 
 `/crowi-design review <path>`:
@@ -209,6 +215,18 @@ Workflow は同一 `{scriptPath, args}` をセッション全体でキャッシ�
 から同じ引数で呼び直すと、**編集前のレビュー結果がそのまま返る**(指摘の行番号が現行 doc と
 合わない、既に直した内容を未修正として指摘する、という形で現れる)。`args` が違えば
 キャッシュは効かない。
+### 既存 doc の是正 (`reviseExisting`)
+
+```
+Workflow({ scriptPath: '.claude/skills/crowi-design/review-document.workflow.js',
+           args: { outputType, reviseExisting: true, docPath: <path>, critical: <bool>,
+                   settled: <前回の返り値の settled。初回は省く>, round: <毎回変える値> } })
+```
+
+既存の spec・RFC を検査が通る形に直すときは、`reviewOnly` を何度も回して指摘を自分で直すのではなく、これで同じ Workflow に差分の読み直し・止まったときの裁定・確定まで任せる。`reviewOnly` と手の修正の往復は、毎回全文を読み直すので収束しない。slug は省くと doc のファイル名から決まり、brief は無くてよい。spec は最初に `status: draft` / `implementation_ready: false` に戻すので、承認されなかった run の後の spec は着手できない (承認されれば finalizer が戻す)。返り値は write path と同じ。
+
+**Workflow の外で spec を直すときは、fork の subagent を使わない。** fork は起動元の会話をまるごと引き継ぐので、planner のように会話が長いセッションほど 1 回の作業が重くなる。spec のパスと直す指摘 (file:line つき) だけを渡した新しい subagent (`model: 'sonnet'`) に任せる。会話の中にしか無い判断が要るなら、先にそれを spec の決定の欄に書けば、新しい subagent に渡せる。
+
 (spec の単体検証は `/crowi-spec-review` が人間入口 — そちらは本質的に
 correctness-critical 用なので `critical: true` 固定で本 Workflow を呼ぶ。)
 
@@ -244,6 +262,11 @@ correctness-critical 用なので `critical: true` 固定で本 Workflow を呼�
 - **main 直コミット運用**(RFC のみ・レビュー後)。`git push` は明示指示まで行わない。
 - crowi commit に `Co-Authored-By` trailer は付けない。
 - HTML・CSS・ブラウザの JS を含む spec を書く前に、`modern-web-guidance` skill の手順で guide を引く。プロジェクトの方針や既存の共通部品と食い違うときはプロジェクトに従う。
+- 画面を作る・変える spec では、次の 3 つを writer への decisions に入れる (基準は `~/.claude/skills/_shared/ui-motion.md` と `ui-robustness.md`。web の共通部品の既定 (`components/ui/` の開閉、`sonner` の toast) があるところはそちらが優先):
+  - 画面ごとに「動き」を 1 行書く (使う頻度の段と目的、または「動かさない」)。
+  - データを表示する画面の AC に「現実の最悪データ (長い名前・0 件・1 件・上限・未設定) と 320px の幅で崩れない」を入れる。
+  - ゲートで見せる画面の案は、名前の付いた軸 (配置・密度・操作の仕方・動き) で分ける。軸を言えない案は 1 つにまとめる。
+- `apps/apple` を触る spec は `.claude/skills/_shared/apple-swift.md` に沿って書く。
 - **設計で新しい環境変数を足さない。** 値が要るときは、まず持ち主が決められる形にする (driver・plugin が自分の性質として申告する定数、plugin の configSchema で管理画面から変える設定、既存の設定への相乗り)。環境変数は起動前に決まっていないと動かない値 (秘密・接続先) に限る。writer への decisions にもこの規則を入れる。
 - **この skill は Claude(Workflow ランタイム)専用**。Codex は `codex-run.sh` 経由で
   「ステージとして呼ばれる側」(research digest / architect / RFC writer / reviewer)。

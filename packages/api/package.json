@@ -1,6 +1,6 @@
 {
   "name": "@crowi/api",
-  "version": "2.0.0-rc.38",
+  "version": "2.0.0-rc.43",
   "main": "dist/app.js",
   "types": "dist/app.d.ts",
   "bin": {
@@ -96,6 +96,7 @@
   "devDependencies": {
     "@aws-sdk/client-s3": "^3.1060.0",
     "@aws-sdk/s3-request-presigner": "^3.1060.0",
+    "@crowi/plugin-discord": "workspace:*",
     "@crowi/plugin-slack": "workspace:*",
     "@crowi/plugin-storage-gcs": "workspace:*",
     "@crowi/tsconfig": "workspace:*",

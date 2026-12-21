@@ -480,3 +480,24 @@ describe('OidcAuthDriver.getConfiguration() — discovery cache (AC-3, AC-4)', (
     expect(mockDiscovery).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('external role sync declaration', () => {
+  const oauth2Options = {
+    buttonLabel: 'GitHub',
+    authorizeUrl: 'https://github.com/login/oauth/authorize',
+    tokenUrl: 'https://github.com/login/oauth/access_token',
+    getClientConfig: () => null,
+    fetchProfile: async () => ({ ok: true as const, profile: { providerUserId: 'user-1', externalRoles: ['role-1'] } }),
+  };
+  const oidcOptions = { buttonLabel: 'Google', discoveryUrl: uniqueDiscoveryUrl(), getClientConfig: () => null };
+
+  it('both factories pass syncsExternalRoles through to the driver', () => {
+    expect(createOAuth2Driver({ ...oauth2Options, syncsExternalRoles: true }).syncsExternalRoles).toBe(true);
+    expect(createOidcDriver({ ...oidcOptions, syncsExternalRoles: true }).syncsExternalRoles).toBe(true);
+  });
+
+  it('a driver that does not declare it has no such key', () => {
+    expect(createOAuth2Driver(oauth2Options)).not.toHaveProperty('syncsExternalRoles');
+    expect(createOidcDriver(oidcOptions)).not.toHaveProperty('syncsExternalRoles');
+  });
+});

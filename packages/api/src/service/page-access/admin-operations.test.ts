@@ -13,8 +13,10 @@ import * as actorModel from 'src/models/user-authorization-state';
 import { readUserAuthorizationState } from 'src/models/user-authorization-state';
 import { binding, clearCollections, collectionOf, hexOf, makeUser, newId, publishPolicy, withPointerGateHeld } from 'src/test/authorization-fixtures';
 import { createRecordingPorts, expireLease } from 'src/test/authorization-operation-fixtures';
+import { insertRoleMapping, useAuthDrivers } from 'src/test/role-sync-fixtures';
 import { crowi } from 'src/test/setup';
 import { ensureAccessPolicyBootstrap } from './access-policy-bootstrap';
+import { readRoleMappingConfirmationFacts } from './admin-role-reads';
 import {
   type AdminOperationContext,
   type AdminOperationOutcome,
@@ -638,7 +640,13 @@ describe('admin operations', () => {
         expect(resumed.body).toEqual({
           operationId: hexOf(op._id),
           outcome: 'applied',
-          externalKey: { provider: 'okta', externalId: 'transfer', roleId: hexOf(roleId), present: action === 'external-key.set' },
+          externalKey: {
+            provider: 'okta',
+            externalId: 'transfer',
+            roleId: hexOf(roleId),
+            present: action === 'external-key.set',
+            ...(action === 'external-key.set' ? { label: null } : {}),
+          },
         });
         expect((await roles().findOne({ _id: roleId }))?.adminWrite).toMatchObject({ operationId: op._id, phase: 'applied' });
         expect(await operationRow(op._id)).toMatchObject({ state: 'succeeded' });
@@ -1440,6 +1448,186 @@ describe('admin operations', () => {
   });
 });
 
+describe('Roles owned by a role-syncing provider', () => {
+  const syncAdd = (roleId: Types.ObjectId, userId: Types.ObjectId, externalSyncProvider = 'fake') => ({
+    action: 'add' as const,
+    roleId,
+    userId,
+    externalSyncProvider,
+  });
+
+  it('lets only a change marked with the owning provider through, and stores the mark as the audit detail', async () => {
+    const { roleId } = await createRoleOp();
+    const user = await makeUser(crowi);
+    await insertRoleMapping(roleId, 'fake');
+    useAuthDrivers(crowi, { syncing: ['fake', 'other'] });
+
+    const refused = failed(await runMembershipChange(crowi, contextOf(), { action: 'add', roleId, userId: user._id }));
+    expect(refused).toMatchObject({ code: 'role-owned', details: { provider: 'fake' } });
+    expect(failed(await runMembershipChange(crowi, contextOf(), syncAdd(roleId, user._id, 'other'))).code).toBe('role-ownership-changed');
+    expect((await readUserAuthorizationState(crowi, user._id)).roleIds).toEqual([]);
+
+    const added = succeeded(await runMembershipChange(crowi, contextOf(), syncAdd(roleId, user._id)));
+    const operationId = oid(added.body.operationId as string);
+    expect((await operationRow(operationId))?.intent.audit.detail).toBe('external-sync-fake');
+    expect(await auditRowsFor(operationId)).toMatchObject([{ kind: 'membership.add', detail: 'external-sync-fake' }]);
+
+    const removal = { action: 'remove' as const, roleId, userId: user._id };
+    expect(failed(await runMembershipChange(crowi, contextOf(), removal)).code).toBe('role-owned');
+    succeeded(await runMembershipChange(crowi, contextOf(), { ...removal, externalSyncProvider: 'fake' }));
+    expect((await readUserAuthorizationState(crowi, user._id)).roleIds).toEqual([]);
+  });
+
+  it('refuses a marked change once nobody owns the Role, and any change while two providers claim it', async () => {
+    const { roleId } = await createRoleOp();
+    const user = await makeUser(crowi);
+    useAuthDrivers(crowi, { syncing: ['fake', 'other'] });
+    expect(failed(await runMembershipChange(crowi, contextOf(), syncAdd(roleId, user._id))).code).toBe('role-ownership-changed');
+
+    await insertRoleMapping(roleId, 'fake');
+    await insertRoleMapping(roleId, 'other');
+    for (const request of [syncAdd(roleId, user._id), { action: 'add' as const, roleId, userId: user._id }]) {
+      expect(failed(await runMembershipChange(crowi, contextOf(), request))).toMatchObject({
+        code: 'role-ownership-conflict',
+        details: { providers: ['fake', 'other'] },
+      });
+    }
+    expect((await readUserAuthorizationState(crowi, user._id)).roleIds).toEqual([]);
+  });
+
+  it('judges a resumed change by the mark stored in its intent', async () => {
+    useAuthDrivers(crowi, { syncing: ['fake', 'other'] });
+    for (const [takenOver, expected] of [
+      [false, 'succeeded'],
+      [true, 'failed'],
+    ] as const) {
+      const { roleId } = await createRoleOp();
+      const user = await makeUser(crowi);
+      await insertRoleMapping(roleId, 'fake', `resume-${takenOver}`);
+      const requestKey = key();
+      const crash = jest.spyOn(actorModel, 'compareAndSetRoleIds').mockRejectedValueOnce(new Error('crash before the write'));
+      await expect(runMembershipChange(crowi, contextOf(undefined, requestKey), syncAdd(roleId, user._id))).rejects.toThrow('crash before the write');
+      crash.mockRestore();
+      const op = await latestOperation('membership-change');
+      if (takenOver) {
+        await collectionOf('roleexternalkeys').deleteMany({ roleId });
+        await insertRoleMapping(roleId, 'other', 'taken-over');
+      }
+
+      const resumed = await resendAfterExpiry(op._id, () => runMembershipChange(crowi, contextOf(undefined, requestKey), syncAdd(roleId, user._id)));
+      expect(resumed.kind).toBe(expected);
+      if (takenOver) expect(failed(resumed).code).toBe('role-ownership-changed');
+      expect((await readUserAuthorizationState(crowi, user._id)).roleIds).toHaveLength(takenOver ? 0 : 1);
+    }
+  });
+
+  it('refuses a mark that is not a role-syncing provider name before anything begins', async () => {
+    const before = await operations().countDocuments({});
+    expect(await runMembershipChange(crowi, contextOf(), syncAdd(newId(), newId(), 'Not A Name'))).toEqual({ kind: 'invalid-request' });
+    expect(await operations().countDocuments({})).toBe(before);
+  });
+
+  it('reports the member count, and managesPolicy when a policy gives the Role manage or cannot be read', async () => {
+    const { roleId } = await createRoleOp();
+    const member = await makeUser(crowi);
+    expect(await readRoleMappingConfirmationFacts(crowi, roleId)).toEqual({ memberCount: 0, managesPolicy: false });
+    await addMember(roleId, member._id);
+    await publishPolicy(crowi, [binding('role', roleId, 'read'), binding('user', member._id, 'manage')]);
+    expect(await readRoleMappingConfirmationFacts(crowi, roleId)).toEqual({ memberCount: 1, managesPolicy: false });
+
+    const managed = (await createRoleOp()).roleId;
+    await publishPolicy(crowi, [binding('role', managed, 'manage')]);
+    expect(await readRoleMappingConfirmationFacts(crowi, managed)).toEqual({ memberCount: 0, managesPolicy: true });
+
+    // The read-only policy's rows are gone: it can no longer be verified, so it is not assumed harmless.
+    await collectionOf('pageaccessgrants').deleteMany({});
+    expect(await readRoleMappingConfirmationFacts(crowi, roleId)).toEqual({ memberCount: 1, managesPolicy: true });
+  });
+});
+
+describe('external key labels', () => {
+  const pairOf = (externalId: string) => ({ provider: 'okta', externalId });
+  const labelOf = async (externalId: string) => (await externalKeyModel.findRoleExternalKey(crowi, pairOf(externalId)))?.label;
+  const externalKeyOf = (response: { body: Record<string, unknown> }) => response.body.externalKey as Record<string, unknown>;
+
+  it('changes only the label, clears it with null, refuses a write that changes nothing and audits one row', async () => {
+    const { roleId } = await createRoleOp();
+    const other = (await createRoleOp()).roleId;
+    const pair = pairOf('labelled');
+    succeeded(await runRoleWrite(crowi, contextOf(), { action: 'external-key.set', roleId, pair, label: 'Alpha' }));
+    expect(await labelOf('labelled')).toBe('Alpha');
+    const row = await collectionOf('roleexternalkeys').findOne({ externalId: 'labelled' });
+
+    const requestKey = key();
+    const relabel = { action: 'external-key.label' as const, roleId, pair, label: 'Beta' };
+    const written = succeeded(await runRoleWrite(crowi, contextOf(undefined, requestKey), relabel));
+    expect(externalKeyOf(written)).toEqual({ ...pair, roleId: hexOf(roleId), present: true, label: 'Beta' });
+    expect(await collectionOf('roleexternalkeys').findOne({ externalId: 'labelled' })).toEqual({ ...row, label: 'Beta' });
+    expect(await auditRowsFor(written.body.operationId as string)).toMatchObject([{ kind: 'external-key.set', detail: 'label' }]);
+
+    // The label is part of the request: the same key with another one, or with null, is a different request.
+    for (const label of ['Gamma', null]) {
+      expect(await runRoleWrite(crowi, contextOf(undefined, requestKey), { ...relabel, label })).toEqual({ kind: 'idempotency-conflict' });
+    }
+    expect(failed(await runRoleWrite(crowi, contextOf(), relabel)).code).toBe('external-key-stale');
+
+    const cleared = succeeded(await runRoleWrite(crowi, contextOf(), { ...relabel, label: null }));
+    expect(externalKeyOf(cleared)).toMatchObject({ present: true, label: null });
+    expect(await collectionOf('roleexternalkeys').findOne({ externalId: 'labelled' })).not.toHaveProperty('label');
+    expect(failed(await runRoleWrite(crowi, contextOf(), { ...relabel, label: null })).code).toBe('external-key-stale');
+
+    expect(failed(await runRoleWrite(crowi, contextOf(), { ...relabel, pair: pairOf('unmapped') })).code).toBe('external-key-stale');
+    expect(failed(await runRoleWrite(crowi, contextOf(), { ...relabel, roleId: other })).code).toBe('external-key-taken');
+  });
+
+  it('answers the same label on the first response, a resend, a resume and a re-entry of the applied record, writing once', async () => {
+    const { roleId } = await createRoleOp();
+    const realApplyRoleWrite = roleModel.applyRoleWrite;
+    const cases = [
+      { request: { action: 'external-key.set' as const, roleId, pair: pairOf('with-label'), label: 'Alpha' }, label: 'Alpha' },
+      { request: { action: 'external-key.set' as const, roleId, pair: pairOf('without-label') }, label: null },
+      { request: { action: 'external-key.label' as const, roleId, pair: pairOf('with-label'), label: 'Beta' }, label: 'Beta' },
+      { request: { action: 'external-key.label' as const, roleId, pair: pairOf('with-label'), label: null }, label: null },
+    ];
+    for (const { request, label } of cases) {
+      const requestKey = key();
+      jest.spyOn(roleModel, 'applyRoleWrite').mockImplementation(async (c, input) => {
+        if ('receipt' in input.intent) throw new Error('crash before transfer');
+        return realApplyRoleWrite(c, input);
+      });
+      await expect(runRoleWrite(crowi, contextOf(undefined, requestKey), request)).rejects.toThrow('crash before transfer');
+      jest.restoreAllMocks();
+      const op = await latestOperation('role-write');
+      const reentry = await externalKeyWriteModel.applyRoleExternalKeyWrite(crowi, {
+        operationId: op._id,
+        roleId,
+        pair: request.pair,
+        action: request.action,
+      });
+      expect(reentry).toMatchObject({ kind: 'applied', result: { label } });
+
+      const Key = crowi.model('RoleExternalKey');
+      const writes = [jest.spyOn(Key.collection, 'insertOne'), jest.spyOn(Key, 'updateOne')];
+      const resumed = succeeded(await resendAfterExpiry(op._id, () => runRoleWrite(crowi, contextOf(undefined, requestKey), request)));
+      for (const write of writes) expect(write).not.toHaveBeenCalled();
+      jest.restoreAllMocks();
+      expect(externalKeyOf(resumed).label).toBe(label);
+      expect(succeeded(await runRoleWrite(crowi, contextOf(undefined, requestKey), request))).toEqual(resumed);
+      expect(await auditRowsFor(op._id)).toHaveLength(1);
+
+      // A first response that was never interrupted carries the same label as the resumed one.
+      const twin = { ...request, pair: pairOf(`${request.pair.externalId}-twin-${String(label)}`) };
+      if (twin.action === 'external-key.label') {
+        succeeded(await runRoleWrite(crowi, contextOf(), { action: 'external-key.set', roleId, pair: twin.pair, label: 'before' }));
+      }
+      const firstKey = key();
+      const first = succeeded(await runRoleWrite(crowi, contextOf(undefined, firstKey), twin));
+      expect(externalKeyOf(first).label).toBe(label);
+      expect(succeeded(await runRoleWrite(crowi, contextOf(undefined, firstKey), twin))).toEqual(first);
+    }
+  });
+});
+
 describe('plan operations: fixed domain expectations', () => {
   const planContext = () => ({ planId: hexOf(newId()), digest: 'a'.repeat(64), executionId: hexOf(newId()), restoreOfOperationId: null });
   const auditOf = (kind: string, target: Record<string, string>) => ({
@@ -1578,6 +1766,20 @@ describe('plan operations: fixed domain expectations', () => {
       const result = await runPlanOperation('membership-change', 'admin.roles.members.add', intent, { code: 'passed', at: new Date(), actorGeneration: 6 });
       expect(result.outcome).toBe('completed');
       expect(result.row).toMatchObject({ state: 'succeeded', result: { kind: 'applied', generation: 7, roleIds: [hexOf(roleId)] } });
+    });
+
+    it('never reads a plan intent as a role sync, whatever its audit detail says', async () => {
+      const { roleId } = await createRoleOp();
+      const user = await makeUser(crowi);
+      await insertRoleMapping(roleId, 'fake');
+      useAuthDrivers(crowi, { syncing: ['fake'] });
+      const intent = addIntent(user._id, roleId, 0, []);
+
+      const result = await runPlanOperation('membership-change', 'admin.roles.members.add', {
+        ...intent,
+        audit: { ...intent.audit, detail: 'external-sync-fake' },
+      });
+      expect(result.row).toMatchObject({ state: 'failed', result: { failure: { code: 'role-owned' } } });
     });
 
     it('a generation that moves after the latch is actor-generation-stale', async () => {

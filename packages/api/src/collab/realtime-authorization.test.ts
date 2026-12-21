@@ -47,6 +47,26 @@ describe('realtime authorization with a real engine (D-2)', () => {
     return client;
   };
 
+  // A re-check whose probe misses the 300 ms deadline keeps the previous decision, and the harness runs no periodic
+  // re-check, so on a loaded test machine a single re-check can leave a loss unapplied forever. Production re-checks
+  // every 15 s; re-checking stands in for that, but only after a re-check that ran past the deadline: a re-check that
+  // answered in time must have applied its decision, so a missing close then still fails the test.
+  const recheckUntil = async (target: unknown, done: () => boolean, label: string, timeoutMs = 10000) => {
+    const deadline = Date.now() + timeoutMs;
+    for (;;) {
+      const started = Date.now();
+      await harness.call('recheck', { target });
+      const missedDeadline = Date.now() - started >= 300;
+      const settle = Date.now() + 500;
+      for (;;) {
+        if (done()) return;
+        if (Date.now() >= settle) break;
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+      if (!missedDeadline || Date.now() >= deadline) throw new Error(`timed out waiting for ${label}`);
+    }
+  };
+
   const serverText = async (pageId: string) => (await harness.call<{ text: string | null }>('document', { pageId })).text;
   type DocumentInstance = { registered: boolean; connections: number; unloadsSettled: number; destroyed: boolean; text: string };
   const instances = (pageId: string) => harness.call<DocumentInstance[]>('documentInstances', { pageId });
@@ -123,8 +143,7 @@ describe('realtime authorization with a real engine (D-2)', () => {
       const b = await connect(other, { socket });
       await Promise.all([a.synced(), b.synced()]);
       await harness.call('decide', { userId: user._id.toHexString(), read: 'deny-forbidden', edit: 'deny-forbidden' });
-      await harness.call('recheck', { target: { pageId: lost } });
-      await until(() => a.closes.length > 0, 10000, 'shared socket closed');
+      await recheckUntil({ pageId: lost }, () => a.closes.length > 0, 'shared socket closed');
       expect(a.closes).toContain(4403);
       expect(b.closes).toContain(4403);
       socket.destroy();
@@ -193,8 +212,7 @@ describe('realtime authorization with a real engine (D-2)', () => {
       const client = await connect(pageId);
       await client.synced();
       await harness.call('decide', { userId: user._id.toHexString(), read: 'deny-forbidden', edit: 'deny-forbidden' });
-      await harness.call('recheck', { target: { pageId } });
-      await until(() => client.closes.length > 0, 10000, 'closed');
+      await recheckUntil({ pageId }, () => client.closes.length > 0, 'closed');
       await new Promise((resolve) => setTimeout(resolve, 200));
       const calls = (await slots()).slice(before);
       expect(calls.filter((call) => call.method === 'release')).toHaveLength(1);
@@ -240,8 +258,7 @@ describe('realtime authorization with a real engine (D-2)', () => {
       expect(client.closes).toEqual([]);
       // pending → deny closes.
       await harness.call('decide', { userId: user._id.toHexString(), read: 'deny-hidden', edit: 'deny-hidden' });
-      await harness.call('recheck', { target: { pageId } });
-      await until(() => client.closes.length > 0, 10000, 'closed on the loss');
+      await recheckUntil({ pageId }, () => client.closes.length > 0, 'closed on the loss');
       expect(client.closes).toEqual([4403]);
       // Everything admitted before the loss was kept: a fresh session loads it back.
       await harness.call('decide', { clear: true, userId: user._id.toHexString() });
@@ -257,8 +274,7 @@ describe('realtime authorization with a real engine (D-2)', () => {
       const client = await connect(pageId);
       await client.synced();
       await harness.call('decide', { userId: user._id.toHexString(), read: 'allow', edit: 'deny-forbidden' });
-      await harness.call('recheck', { target: { userId: user._id.toHexString() } });
-      await until(() => client.closes.length > 0, 10000, 'edit loss closed');
+      await recheckUntil({ userId: user._id.toHexString() }, () => client.closes.length > 0, 'edit loss closed');
       expect(client.closes).toEqual([4403]);
       // Frames the client keeps sending after the close are never applied.
       client.text.insert(0, 'after close');
@@ -282,8 +298,22 @@ describe('realtime authorization with a real engine (D-2)', () => {
       await new Promise((resolve) => setTimeout(resolve, 200));
       expect(viewer.closes).toEqual([]);
       await harness.call('decide', { userId: user._id.toHexString(), read: 'deny-forbidden', edit: 'deny-forbidden' });
+      await recheckUntil({ pageId }, () => viewer.closes.length > 0, 'read loss closed');
+      expect(viewer.closes).toEqual([4403]);
+    });
+
+    it('a read loss whose first re-check fails still closes on the next re-check', async () => {
+      const pageId = await seedPage('');
+      const viewer = await connect(pageId, { readonly: true });
+      await viewer.synced();
+      await harness.call('decide', { userId: user._id.toHexString(), read: 'deny-forbidden', edit: 'deny-forbidden' });
+      await harness.call('fault', { point: 'authorization.probe', fail: 1, reset: true });
       await harness.call('recheck', { target: { pageId } });
-      await until(() => viewer.closes.length > 0, 10000, 'read loss closed');
+      expect(await harness.call('entered', { point: 'authorization.probe' })).toBeGreaterThan(0);
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      // The failed re-check keeps the last definite decision: the connection stays open.
+      expect(viewer.closes).toEqual([]);
+      await recheckUntil({ pageId }, () => viewer.closes.length > 0, 'read loss closed');
       expect(viewer.closes).toEqual([4403]);
     });
   });
@@ -445,8 +475,7 @@ describe('realtime authorization with a real engine (D-2)', () => {
       // A rename landed in another process and its notification was lost.
       await pages().updateOne({ _id: new Types.ObjectId(pageId) }, { $inc: { collabLifecycleVersion: 1 }, $set: { path: `/realtime-authz/moved-${pageId}` } });
       await harness.call('decide', { userId: user._id.toHexString(), read: 'pending', edit: 'pending' });
-      await harness.call('recheck', { target: 'all' });
-      await until(() => [editor, viewer, idle].every((client) => client.closes.length > 0), 10000, 'epoch closes');
+      await recheckUntil('all', () => [editor, viewer, idle].every((client) => client.closes.length > 0), 'epoch closes');
       for (const client of [editor, viewer, idle]) expect(client.closes).toEqual([4409]);
     });
   });

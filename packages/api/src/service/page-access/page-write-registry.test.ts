@@ -11,16 +11,20 @@ import {
   listSourceRoots,
   scanCapabilityReferences,
   scanDeadSymbolCallers,
+  scanBookmarkListRoutes,
+  scanPageRelationWriteRoutes,
   scanPageWriteSites,
   scanPointerDerivedReadArguments,
   scanRevisionReadSites,
 } from 'src/test/page-write-source-scan';
+import * as tsApi from 'typescript';
 import type * as ts from 'typescript';
 import { ACTIVATION_REQUIRED_CLOSURES } from './model-authority-readiness';
 import { evaluateMutationWriteClosure, evaluateUserPinnedWritersInterlocked } from './mutation-write-readiness';
 import {
   markerProducerInterlockSites,
   PAGE_CREATION_PUBLICATION_PROFILE,
+  PAGE_RELATION_WRITE_ROUTES,
   PAGE_WRITE_COMMANDS,
   PAGE_WRITE_DELEGATES,
   deriveLiveCommandStatics,
@@ -88,6 +92,204 @@ describe('Page write and Revision read registry gate', () => {
     program = undefined as unknown as ts.Program;
     pageScan = undefined as unknown as typeof pageScan;
     revisionScan = undefined as unknown as typeof revisionScan;
+  });
+
+  describe('bookmark list routes', () => {
+    const EXPECTED = [
+      { route: 'getUserBookmarksRoute', handler: 'handleUserBookmarks', service: 'services.listUserBookmarks', hasDirectRead: false },
+      { route: 'listMyBookmarksRoute', handler: 'handleMyBookmarks', service: 'listMyBookmarks', hasDirectRead: false },
+    ];
+    const HEADER = `
+      declare const getUserBookmarksRoute: unknown; declare const listMyBookmarksRoute: unknown;
+      declare const handleUserBookmarks: (...a: any[]) => any; declare const handleMyBookmarks: (...a: any[]) => any;
+      declare const debug: (...a: any[]) => void; declare const authorizePagesRead: (...a: any[]) => any;
+      declare const Bookmark: { findByUserId(...a: any[]): any; find(...a: any[]): any };
+      declare const crowi: { model(name: string): any };
+    `;
+    const scanBoth = (userBody: string, bookmarkBody: string) =>
+      scanBookmarkListRoutes(
+        fixture({
+          'packages/api/src/hono/handlers/user.ts': `${HEADER}
+            export const registerUserRoutes = (app: any, services: any) => app
+              .openapi(getUserBookmarksRoute, async (c: any) => { ${userBody} });`,
+          'packages/api/src/hono/handlers/bookmark.ts': `${HEADER}
+            export const registerBookmarkRoutes = (app: any, listMyBookmarks: any) => app
+              .openapi(listMyBookmarksRoute, async (c: any) => { ${bookmarkBody} });`,
+        }),
+        { repoRoot: '/virtual-repo' },
+      );
+    const USER_OK = `const u = c.get('user'); debug('x', u._id); try { const r = await handleUserBookmarks({ id: u._id.toHexString() }, services.listUserBookmarks); return c.json(r.body, 200); } catch (e) { return c.json({}, 500); }`;
+    const MINE_OK = `const u = c.get('user'); try { return c.json(await handleMyBookmarks({ id: u._id.toHexString() }, listMyBookmarks), 200); } catch (e) { return c.json({}, 500); }`;
+
+    it('finds exactly the two list routes of the real tree, each through its handler and injected service with no direct read', () => {
+      expect(scanBookmarkListRoutes(program, { repoRoot: REPO_ROOT })).toEqual(EXPECTED);
+      expect(scanBoth(USER_OK, MINE_OK)).toEqual(EXPECTED);
+    });
+
+    it.each([
+      ['a model call', `${USER_OK} crowi.model('Bookmark');`],
+      ['an old list reader', `${USER_OK} Bookmark.findByUserId(1);`],
+      ['an authorization call', `${USER_OK} authorizePagesRead(1);`],
+      ['a computed member call', `${USER_OK} (Bookmark as any)['find'](1);`],
+      ['an alias of a model call', `${USER_OK} const B = Bookmark; B.find(1);`],
+      ['a local function', `${USER_OK} const f = () => 1;`],
+      ['a second handler call', `${USER_OK} handleUserBookmarks({}, services.listUserBookmarks);`],
+    ])('flags a direct read in the callback: %s', (_name, body) => {
+      expect(scanBoth(body, MINE_OK)[0]).toMatchObject({ route: 'getUserBookmarksRoute', hasDirectRead: true });
+    });
+
+    it('reports a removed handler call and another service as different sites', () => {
+      expect(scanBoth(`return c.json({}, 200);`, MINE_OK)[0]).toEqual({ route: 'getUserBookmarksRoute', handler: '', service: '', hasDirectRead: false });
+      expect(scanBoth(USER_OK.replace('services.listUserBookmarks', 'services.other'), MINE_OK)[0].service).toBe('services.other');
+      expect(scanBoth(USER_OK, MINE_OK.replace('listMyBookmarks)', 'somethingElse)'))[1].service).toBe('somethingElse');
+    });
+  });
+
+  describe('relation write routes', () => {
+    const NL = '\n';
+    const byRoute = (sites: readonly { route: string }[]) => [...sites].sort((a, b) => a.route.localeCompare(b.route));
+    const PAGE_ONLY = PAGE_RELATION_WRITE_ROUTES.filter((site) => site.route !== 'addCommentRoute' && site.route !== 'deleteCommentRoute');
+    const COMMENT_ONLY = PAGE_RELATION_WRITE_ROUTES.filter((site) => site.route === 'addCommentRoute' || site.route === 'deleteCommentRoute');
+    const DECLARATIONS = `
+      declare const likePageRoute: unknown; declare const unlikePageRoute: unknown; declare const setWatchStatusRoute: unknown; declare const seenPageRoute: unknown;
+      declare const addCommentRoute: unknown; declare const listCommentsRoute: unknown; declare const deleteCommentRoute: unknown;
+      declare const handlePageLike: (...a: any[]) => any; declare const handleWatchStatusWrite: (...a: any[]) => any; declare const handlePageSeenWrite: (...a: any[]) => any;
+      declare const handleAddPageComment: (...a: any[]) => any; declare const parseAddPageComment: (...a: any[]) => any; declare const toAddCommentError: (...a: any[]) => any;
+      declare const handleDeletePageComment: (...a: any[]) => any; declare const parseDeletePageComment: (...a: any[]) => any; declare const toDeleteCommentError: (...a: any[]) => any;
+      declare const Seen: { add(...a: any[]): any };
+      declare const Like: { add(...a: any[]): any };
+      declare const Comment: { create(...a: any[]): any };
+      declare const debug: (...a: any[]) => void;
+      declare const c: any;`;
+    const routeFixture = (body: string) =>
+      scanPageRelationWriteRoutes(
+        fixture({
+          'packages/api/src/hono/handlers/page.ts': `${DECLARATIONS}
+            export const registerPageRoutes = (app: any, writes: any) => app${body};`,
+        }),
+        { repoRoot: '/virtual-repo' },
+      );
+    const commentFixture = (listBody: string, postBody: string, deleteBody: string = DELETE_OK) =>
+      scanPageRelationWriteRoutes(
+        fixture({
+          'packages/api/src/hono/handlers/comment.ts': `${DECLARATIONS}
+            export const registerCommentRoutes = (app: any, writes: any) => app
+              .openapi(listCommentsRoute, async (c: any) => { ${listBody} })
+              .openapi(addCommentRoute, async (c: any) => { ${postBody} })
+              .openapi(deleteCommentRoute, async (c: any) => { ${deleteBody} });`,
+        }),
+        { repoRoot: '/virtual-repo' },
+      );
+    const LIST_OK = `return c.json({}, 200);`;
+    const DELETE_OK = `const user = c.get('user'); const { a } = c.req.valid('json'); debug('x'); const parsed = parseDeletePageComment({ actorId: user._id.toString() }); if (parsed.kind === 'invalid') return c.json(parsed.body, 400); try { const result = await handleDeletePageComment(parsed.input, writes.deletePageComment); return c.json(result.body, 200); } catch (err) { const result = toDeleteCommentError(err); return c.json(result.body, 400); }`;
+    const POST_OK = `const user = c.get('user'); const { a } = c.req.valid('json'); debug('x'); const parsed = parseAddPageComment({ actorId: user._id.toString() }); if (parsed.kind === 'invalid') return c.json(parsed.body, 400); try { const result = await handleAddPageComment(parsed.input, writes.addPageComment); return c.json(result.body, 200); } catch (err) { const result = toAddCommentError(err); return c.json(result.body, 400); }`;
+    const GOOD = `
+      .openapi(likePageRoute, async () => handlePageLike({}, writes.setPageLike))
+      .openapi(unlikePageRoute, async () => handlePageLike({}, writes.setPageLike))
+      .openapi(setWatchStatusRoute, async () => handleWatchStatusWrite({}, writes.setWatchStatus))
+      .openapi(seenPageRoute, async () => handlePageSeenWrite({}, writes.markPageSeen))`;
+
+    it('finds exactly the six routes the registry lists, each reaching its service through its handler', () => {
+      expect(byRoute(scanPageRelationWriteRoutes(program, { repoRoot: REPO_ROOT }))).toEqual(byRoute(PAGE_RELATION_WRITE_ROUTES));
+      expect(byRoute(routeFixture(GOOD))).toEqual(byRoute(PAGE_ONLY));
+      expect(commentFixture(LIST_OK, POST_OK)).toEqual(COMMENT_ONLY);
+    });
+
+    it('reports a route that went back to a direct model call as a route without a handler, and an extra handler call as an extra site', () => {
+      const direct = routeFixture(
+        GOOD.replace(
+          'handlePageLike({}, writes.setPageLike))' + NL + '      .openapi(unlikePageRoute',
+          'Like.add({}))' + NL + '      .openapi(unlikePageRoute',
+        ),
+      );
+      expect(direct).not.toEqual(
+        expect.arrayContaining([{ route: 'likePageRoute', handler: 'handlePageLike', service: 'setPageLike', hasDirectWrite: false }]),
+      );
+      expect(direct).toContainEqual({ route: 'likePageRoute', handler: '', service: '', hasDirectWrite: false });
+      const extra = routeFixture(`${GOOD}\n.openapi(otherRoute, async () => handlePageLike({}, writes.setPageLike))`);
+      expect(extra).toContainEqual({ route: 'otherRoute', handler: 'handlePageLike', service: 'setPageLike', hasDirectWrite: false });
+      expect(extra).toHaveLength(5);
+      expect(routeFixture(GOOD.replace('writes.setWatchStatus', 'somethingElse'))).toContainEqual({
+        route: 'setWatchStatusRoute',
+        handler: 'handleWatchStatusWrite',
+        service: '',
+        hasDirectWrite: false,
+      });
+    });
+
+    it('reports a view write that went back to a direct Seen call, and a wrong writes member', () => {
+      const direct = routeFixture(GOOD.replace('handlePageSeenWrite({}, writes.markPageSeen)', 'Seen.add({})'));
+      expect(direct).toContainEqual({ route: 'seenPageRoute', handler: '', service: '', hasDirectWrite: false });
+      expect(routeFixture(GOOD.replace('writes.markPageSeen', 'somethingElse'))).toContainEqual({
+        route: 'seenPageRoute',
+        handler: 'handlePageSeenWrite',
+        service: '',
+        hasDirectWrite: false,
+      });
+    });
+
+    it.each([
+      ['a direct Comment write', POST_OK.replace('debug', 'Comment.create({}); debug')],
+      ['a second handler call', `${POST_OK} handleAddPageComment({}, writes.addPageComment);`],
+      ['a missing parse call', POST_OK.replace('const parsed = parseAddPageComment({ actorId: user._id.toString() });', 'const parsed: any = {};')],
+      ['a local function', `${POST_OK} const f = () => 1;`],
+      ['a computed member call', `${POST_OK} (Comment as any)['create']({});`],
+    ])('flags a comment post callback with %s as a direct write', (_name, post) => {
+      expect(commentFixture(LIST_OK, post)).toContainEqual(expect.objectContaining({ route: 'addCommentRoute', hasDirectWrite: true }));
+    });
+
+    it.each([
+      ['a direct Comment write', DELETE_OK.replace('debug', 'Comment.create({}); debug')],
+      ['a second handler call', `${DELETE_OK} handleDeletePageComment({}, writes.deletePageComment);`],
+      ['a missing parse call', DELETE_OK.replace('const parsed = parseDeletePageComment({ actorId: user._id.toString() });', 'const parsed: any = {};')],
+      ['a local function', `${DELETE_OK} const f = () => 1;`],
+      ['an unknown call', DELETE_OK.replace('debug', 'Comment.removeCommentById({}); debug')],
+    ])('flags a comment delete callback with %s as a direct write', (_name, del) => {
+      expect(commentFixture(LIST_OK, POST_OK, del)).toContainEqual(expect.objectContaining({ route: 'deleteCommentRoute', hasDirectWrite: true }));
+    });
+
+    it('reports a delete handler on another route or another service member', () => {
+      expect(commentFixture(LIST_OK, POST_OK, DELETE_OK.replace('writes.deletePageComment', 'somethingElse'))).toContainEqual({
+        route: 'deleteCommentRoute',
+        handler: 'handleDeletePageComment',
+        service: '',
+        hasDirectWrite: false,
+      });
+      const moved = commentFixture(`${LIST_OK} await handleDeletePageComment({}, writes.deletePageComment);`, POST_OK);
+      expect(moved).toContainEqual(expect.objectContaining({ route: 'listCommentsRoute', handler: 'handleDeletePageComment' }));
+    });
+
+    it('reports another writes member, a missing handler, or the handler on another route', () => {
+      expect(commentFixture(LIST_OK, POST_OK.replace('writes.addPageComment', 'somethingElse'))).toContainEqual({
+        route: 'addCommentRoute',
+        handler: 'handleAddPageComment',
+        service: '',
+        hasDirectWrite: false,
+      });
+      expect(commentFixture(LIST_OK, 'return c.json({}, 200);')).toContainEqual(
+        expect.objectContaining({ route: 'addCommentRoute', handler: '', hasDirectWrite: true }),
+      );
+      const moved = commentFixture(`${LIST_OK} await handleAddPageComment({}, writes.addPageComment);`, POST_OK);
+      expect(moved).toHaveLength(3);
+      expect(moved).toContainEqual(expect.objectContaining({ route: 'listCommentsRoute', handler: 'handleAddPageComment' }));
+    });
+
+    it('keeps relation writes out of the Page write registry', () => {
+      const text = JSON.stringify([...PAGE_WRITE_SITES, ...PAGE_WRITE_COMMANDS]);
+      for (const name of [
+        'setPageLike',
+        'setWatchStatus',
+        'markPageSeen',
+        'addPageComment',
+        'handlePageLike',
+        'handleWatchStatusWrite',
+        'handlePageSeenWrite',
+        'handleAddPageComment',
+        'deletePageComment',
+        'handleDeletePageComment',
+      ])
+        expect(text).not.toContain(name);
+    });
   });
 
   it('builds Page and Revision programs across api collab plugin api and every plugin source root', () => {
@@ -191,6 +393,7 @@ describe('Page write and Revision read registry gate', () => {
         }
         for (const [key, kind, family] of [
           ['packages/api/src/models/backlink.ts#findByPageId:model-access', 'model-access', 'backlink-source-revision'],
+          ['packages/api/src/repository/mongoose/backlink-repository.ts#listReadableBacklinks:model-access', 'model-access', 'backlink-source-revision'],
         ] as const) {
           const site = byKey.get(key);
           expect({
@@ -271,6 +474,171 @@ describe('Page write and Revision read registry gate', () => {
     const find = REVISION_READ_SITES.find((site) => site.key === 'packages/plugin-search-mongo/src/driver.ts#createMongoSearchDriver.query:find');
     expect(find).toMatchObject({ kind: 'terminal-read', class: 'B', family: 'search-plugin-capture' });
     expect(assertRevisionReadRegistryBijection(revisionScan, REVISION_READ_SITES)).toEqual({ extra: [], missing: [], tombstoned: [], mismatches: [] });
+  });
+
+  describe('revision repository adapter typed arguments', () => {
+    const ADAPTER = 'packages/api/src/repository/mongoose/revision-repository.ts';
+    const MODEL_DECL = `
+      export interface RevisionModel { find(filter: unknown): { exec(): Promise<unknown[]> } }
+    `;
+    const adapterSource = (modelImport = 'src/models/revision') => `
+      import type { RevisionModel } from '${modelImport}';
+      export const createRepo = (revisionModel: RevisionModel) => (id: string) => listReachable(revisionModel, id);
+      export const listReachable = async (revisionModel: RevisionModel, _id: string) => revisionModel.find({}).exec();
+    `;
+    const hono = `
+      import { createRepo } from '../repository/mongoose/revision-repository';
+      declare const crowi: { model(name: string): any };
+      export const buildHonoApp = () => createRepo(crowi.model('Revision'));
+    `;
+    const keysOf = (files: Record<string, string>) =>
+      scanRevisionFixture({ 'packages/api/src/models/revision.ts': MODEL_DECL, ...files }).discovered.map((site) => site.key);
+
+    it('classifies the three detail queries of the adapter and the list successor', () => {
+      const discovered = revisionScan.discovered.map((site) => site.key);
+      expect(discovered).toEqual(
+        expect.arrayContaining([
+          `${ADAPTER}#readRevisionOwnerPageId:native-find`,
+          `${ADAPTER}#readReachableRevision:findOne`,
+          `${ADAPTER}#readReachableRevisions:find`,
+        ]),
+      );
+      for (const key of [
+        `${ADAPTER}#readRevisionOwnerPageId:native-find`,
+        `${ADAPTER}#readReachableRevision:findOne`,
+        `${ADAPTER}#readReachableRevisions:find`,
+      ]) {
+        expect(REVISION_READ_SITES.find((site) => site.key === key)).toMatchObject({ expected: 'expected-present', landed: true });
+      }
+      expect(discovered).not.toContain('packages/api/src/hono/handlers/revision.ts#registerRevisionRoutes:findOne');
+    });
+
+    it('classifies the typed parameters of the adapter file and nothing else', () => {
+      const found = keysOf({ [ADAPTER]: adapterSource(), 'packages/api/src/hono/index.ts': hono });
+      expect(found).toEqual(expect.arrayContaining([`${ADAPTER}#listReachable:find`, 'packages/api/src/hono/index.ts#buildHonoApp:model-access']));
+    });
+
+    it.each([
+      ['the same typed function in another file', { 'packages/api/src/repository/other-list.ts': adapterSource() }],
+      [
+        'a schema static typed through this',
+        {
+          'packages/api/src/models/revision-static.ts': `
+            import type { RevisionModel } from 'src/models/revision';
+            declare const revisionSchema: { statics: Record<string, unknown> };
+            revisionSchema.statics.latest = function (this: RevisionModel) { return this.find({}).exec(); };
+          `,
+        },
+      ],
+      [
+        'a same-named interface declared elsewhere',
+        {
+          'packages/api/src/repository/fake-model.ts': 'export interface RevisionModel { find(filter: unknown): { exec(): Promise<unknown[]> } }',
+          [ADAPTER]: adapterSource('../fake-model'),
+        },
+      ],
+    ])('does not discover %s', (_label, files) => {
+      const found = keysOf(files as Record<string, string>);
+      expect(found.filter((key) => /listReachable|createRepo|latest|other-list/.test(key))).toEqual([]);
+    });
+
+    describe('a $lookup that joins the Revision collection', () => {
+      const BACKLINK_ADAPTER = 'packages/api/src/repository/mongoose/backlink-repository.ts';
+      const joinSource = (modelType: string) => `
+        import type { RevisionModel } from 'src/models/revision';
+        interface PageModel { collection: { name: string } }
+        export const listReadableBacklinks = (revisionModel: ${modelType}, pageModel: PageModel) => [
+          { $lookup: { from: pageModel.collection.name, as: 'fromPage' } },
+          { $lookup: { from: revisionModel.collection.name, as: 'fromRevision' } },
+        ];
+      `;
+      const withCollection = MODEL_DECL.replace('find(', 'collection: { name: string };\n      find(');
+
+      it('is discovered as a model access of the function that names the Revision model, and only for the typed parameter', () => {
+        const found = scanRevisionFixture({
+          'packages/api/src/models/revision.ts': withCollection,
+          [BACKLINK_ADAPTER]: joinSource('RevisionModel'),
+        }).discovered.map((site) => site.key);
+        expect(found).toEqual([`${BACKLINK_ADAPTER}#listReadableBacklinks:model-access`]);
+      });
+
+      it('is not discovered when the joined model is not the Revision model or the file is not an adapter', () => {
+        const other = scanRevisionFixture({ 'packages/api/src/models/revision.ts': withCollection, [BACKLINK_ADAPTER]: joinSource('PageModel') }).discovered;
+        expect(other).toEqual([]);
+        const elsewhere = scanRevisionFixture({
+          'packages/api/src/models/revision.ts': withCollection,
+          'packages/api/src/repository/other-join.ts': joinSource('RevisionModel'),
+        }).discovered;
+        expect(elsewhere).toEqual([]);
+      });
+    });
+
+    it('registers the successors, tombstones the old sites and keeps the three unrelated typed readers out of the scan', () => {
+      const discovered = revisionScan.discovered.map((site) => site.key);
+      expect(discovered).toEqual(
+        expect.arrayContaining([`${ADAPTER}#listReachableRevisions:find`, 'packages/api/src/hono/index.ts#buildHonoApp:model-access']),
+      );
+      expect(discovered).not.toContain('packages/api/src/hono/handlers/revision.ts#registerRevisionRoutes:find');
+      expect(discovered).not.toContain('packages/api/src/hono/handlers/revision.ts#registerRevisionRoutes:model-access');
+      for (const key of ['findLatestRevision:findOne', 'collectPrefilteredTargets:find', 'countRemainingEligible:find']) {
+        expect(discovered.filter((found) => found.endsWith(`#${key}`))).toEqual([]);
+      }
+      expect(assertRevisionReadRegistryBijection(revisionScan, REVISION_READ_SITES)).toEqual({ extra: [], missing: [], tombstoned: [], mismatches: [] });
+    });
+
+    it('keeps the list handler on plain inputs: four primitive fields and the ListRevisions function', () => {
+      const checker = program.getTypeChecker();
+      const source = program.getSourceFile(path.join(REPO_ROOT, 'packages/api/src/hono/handlers/revision-list.ts'));
+      expect(source).toBeDefined();
+      let declaration: ts.FunctionLikeDeclaration | undefined;
+      source!.forEachChild((node) => {
+        if (!tsApi.isVariableStatement(node)) return;
+        for (const item of node.declarationList.declarations) {
+          if (tsApi.isIdentifier(item.name) && item.name.text === 'handleRevisionList' && item.initializer && tsApi.isArrowFunction(item.initializer))
+            declaration = item.initializer;
+        }
+      });
+      expect(declaration).toBeDefined();
+      const [input, listRevisions] = declaration!.parameters;
+      const inputType = checker.getTypeAtLocation(input);
+      const props = Object.fromEntries(
+        inputType.getProperties().map((prop) => [prop.name, checker.typeToString(checker.getTypeOfSymbolAtLocation(prop, input))]),
+      );
+      expect(props).toEqual({ pageId: 'string', actorId: 'string', limit: 'number', offset: 'number' });
+      expect(inputType.getStringIndexType()).toBeUndefined();
+      expect(inputType.getNumberIndexType()).toBeUndefined();
+      expect(checker.typeToString(checker.getTypeAtLocation(listRevisions))).toBe('ListRevisions');
+    });
+
+    it('keeps detail and batch handlers on plain inputs and injected functions', () => {
+      const checker = program.getTypeChecker();
+      const source = program.getSourceFile(path.join(REPO_ROOT, 'packages/api/src/hono/handlers/revision-detail.ts'));
+      expect(source).toBeDefined();
+      const declarations = new Map<string, ts.FunctionLikeDeclaration>();
+      source!.forEachChild((node) => {
+        if (!tsApi.isVariableStatement(node)) return;
+        for (const item of node.declarationList.declarations) {
+          if (tsApi.isIdentifier(item.name) && item.initializer && tsApi.isArrowFunction(item.initializer)) declarations.set(item.name.text, item.initializer);
+        }
+      });
+      const describeParams = (name: string) => {
+        const declaration = declarations.get(name);
+        expect(declaration).toBeDefined();
+        return declaration!.parameters.map((parameter) => {
+          const type = checker.getTypeAtLocation(parameter);
+          const props = type.getProperties();
+          return props.length > 0 && !type.getCallSignatures().length
+            ? Object.fromEntries(props.map((prop) => [prop.name, checker.typeToString(checker.getTypeOfSymbolAtLocation(prop, parameter))]))
+            : checker.typeToString(type);
+        });
+      };
+      expect(describeParams('handleRevisionDetail')).toEqual([
+        { id: 'string', actorId: 'string', astVersion: 'number | undefined' },
+        'GetRevision',
+        'PickRenderedAstShape',
+      ]);
+      expect(describeParams('handleRevisionsByIds')).toEqual([{ ids: 'string', actorId: 'string' }, 'GetRevisionsByIds']);
+    });
   });
 
   it('discovers Revision model native alias cursor and populate readers including search mongo and fails on unresolved receivers', () => {

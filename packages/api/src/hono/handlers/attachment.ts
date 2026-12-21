@@ -97,15 +97,16 @@ import type { AttachmentDocument } from 'src/models/attachment';
 import type { PageDocument } from 'src/models/page';
 import { isCanonicalPointerRow, requireRevisionReaderSnapshot, revisionReachabilityClause } from 'src/service/page-access/revision-reachability';
 import { authorizeRevisionPage } from 'src/service/page-authorization-read';
+import { isRawAttachmentDeliveryPath } from 'src/util/attachment-http';
 import FileUploader from 'src/util/file-uploader';
 import { isPopulatedRevision } from 'src/util/page-response';
 import { createRateLimiter } from 'src/util/rate-limit';
 import { resolveRedisKeyspaceIfEnabled } from 'src/util/redis-keyspace';
 import {
-  isPopulatedUser,
   isValidObjectId,
   loadGrantedPage,
   type PopulatedUserPublic,
+  resolveUserPublic,
   toISOStringOrNull,
   toStringId,
   toUserPublic,
@@ -357,12 +358,12 @@ export const attachmentToResponse = (attachment: AttachmentDocument, inUse: bool
   };
 
   const creator = obj.creator;
-  const creatorPublic = isPopulatedUser(creator)
-    ? toUserPublic(creator)
-    : // Fallback when creator is unpopulated (shouldn't happen on our
-      // paths because list / add both populate, but the schema requires
-      // the public shape so synthesize the minimum surface).
-      toUserPublic({ _id: creator ? toStringId(creator as Types.ObjectId | string) : '' });
+  const creatorPublic =
+    resolveUserPublic(creator) ??
+    // Fallback when creator is unpopulated (shouldn't happen on our
+    // paths because list / add both populate, but the schema requires
+    // the public shape so synthesize the minimum surface).
+    toUserPublic({ _id: creator ? toStringId(creator as Types.ObjectId | string) : '', status: undefined });
 
   return {
     _id: toStringId(obj._id as Types.ObjectId | string),
@@ -511,6 +512,16 @@ export const registerAttachmentRoutes = <E extends OpenAPIHono<CrowiHonoBindings
   // `/attachments/*` is OUTSIDE the revision-owned `/pages/*` apply.
   // Install createAttachmentAuth broadly here; the rate limit is
   // per-endpoint (only `uploadAttachment` is throttled).
+  // Failure responses of the raw delivery routes (auth / scope / validation
+  // included) must never be reused by a cache, so this wraps the auth apply
+  // below. A 416 already carries its own `no-store`.
+  app.use('/attachments/*', async (c, next) => {
+    await next();
+    const method = c.req.method;
+    if ((method === 'GET' || method === 'HEAD') && c.res.status >= 400 && isRawAttachmentDeliveryPath(c.req.path)) {
+      c.res.headers.set('Cache-Control', 'private, no-store');
+    }
+  });
   app.use('/attachments/*', createAttachmentAuth(crowi));
   app.use('/attachments/upload', uploadRateLimitMiddleware);
 
@@ -638,9 +649,8 @@ export const registerAttachmentRoutes = <E extends OpenAPIHono<CrowiHonoBindings
               referencingRevisions: refs.map((r) => ({
                 revisionId: r.revisionId,
                 createdAt: r.createdAt,
-                author: isPopulatedUser(r.author)
-                  ? toUserPublic(r.author)
-                  : toUserPublic({ _id: r.author ? toStringId(r.author as Types.ObjectId | string) : '' }),
+                author:
+                  resolveUserPublic(r.author) ?? toUserPublic({ _id: r.author ? toStringId(r.author as Types.ObjectId | string) : '', status: undefined }),
               })),
             });
           }

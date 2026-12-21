@@ -17,6 +17,8 @@ const api = vi.hoisted(() => ({
   usageGet: vi.fn(),
   usersGet: vi.fn(),
   candidatesGet: vi.fn(),
+  externalKeysGet: vi.fn(),
+  providersGet: vi.fn(),
 }));
 
 vi.mock('@/lib/api-client', () => ({
@@ -24,6 +26,7 @@ vi.mock('@/lib/api-client', () => ({
     admin: {
       // A read of active users is the add dialog; an unfiltered read is the user check after a refusal.
       users: { $get: (args: { query: { status?: string } }) => (args.query.status !== undefined ? api.candidatesGet(args) : api.usersGet(args)) },
+      auth: { providers: { $get: api.providersGet } },
       roles: {
         $get: api.rolesGet,
         $post: api.rolePost,
@@ -32,6 +35,7 @@ vi.mock('@/lib/api-client', () => ({
           $delete: api.roleDelete,
           members: { $get: api.membersGet, $post: api.memberPost, ':userId': { $delete: api.memberDelete } },
           usage: { $get: api.usageGet },
+          'external-keys': { $get: api.externalKeysGet },
         },
       },
     },
@@ -62,6 +66,7 @@ const listedUser = (id: string, name: string, username: string) => ({
   home: { state: 'done', code: null },
 });
 const role = (id: string, displayName: string, membership: 'explicit' | 'implicit-all', memberCount = 0) => ({
+  ownership: { kind: 'unowned' } as Record<string, unknown>,
   id,
   displayName,
   normalizedName: displayName.toLowerCase(),
@@ -147,6 +152,8 @@ beforeEach(() => {
     }),
   );
   api.candidatesGet.mockImplementation(() => candidatePage([listedUser(USER, 'Alice', 'alice'), listedUser(NEW_USER, 'Bob', 'bob')], 2));
+  api.externalKeysGet.mockImplementation(() => respond(200, { items: [], next: null }));
+  api.providersGet.mockImplementation(() => respond(200, { items: [] }));
 });
 
 afterEach(() => {
@@ -154,6 +161,46 @@ afterEach(() => {
 });
 
 describe('AdminRolesPage', () => {
+  const openEditorsOwnedBy = async (ownership: Record<string, unknown>) => {
+    api.rolesGet.mockImplementation(() => respond(200, { items: [{ ...role(EDITORS, 'Editors', 'explicit', 2), ownership }], next: null }));
+    renderPage();
+    fireEvent.click(await findRoleRow('Editors'));
+    await screen.findByRole('button', { name: m['admin.roles.remove_member_named']({ name: 'Alice (@alice)' }) });
+  };
+
+  it.each([
+    [
+      'owned',
+      { kind: 'owned', provider: 'discord' },
+      () => m['admin.roles.ownership_owned']({ provider: 'discord' }),
+      () => m['admin.roles.ownership_owned_members']({ provider: 'discord' }),
+    ],
+    [
+      'conflicted',
+      { kind: 'conflicted', providers: ['discord', 'other'] },
+      () => m['admin.roles.ownership_conflicted']({ providers: 'discord, other' }),
+      () => m['admin.roles.ownership_conflicted_members'](),
+    ],
+  ])('marks an %s Role and disables adding and removing members, saying why', async (_kind, ownership, badge, reason) => {
+    await openEditorsOwnedBy(ownership);
+
+    expect(screen.getByTestId('role-ownership')).toHaveTextContent(badge());
+    expect(screen.getByText(reason())).toBeInTheDocument();
+    const add = screen.getByRole('button', { name: m['admin.roles.add_member']() });
+    expect(add).toBeDisabled();
+    expect(add).toHaveAccessibleDescription(reason());
+    expect(removeButton('Alice (@alice)')).toBeDisabled();
+    expect(removeButton('Alice (@alice)')).toHaveAccessibleDescription(reason());
+  });
+
+  it('leaves an unowned Role unmarked, with its member buttons enabled', async () => {
+    await openEditorsOwnedBy({ kind: 'unowned' });
+
+    expect(screen.queryByTestId('role-ownership')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: m['admin.roles.add_member']() })).toBeEnabled();
+    expect(removeButton('Alice (@alice)')).toBeEnabled();
+  });
+
   it('D-2b / D-5 の一覧 / everyone usage / 読み取れない設定の表示。E-1 の failed replay で members / usage / GET /admin/users の全頁 ID・status 照合（後続頁・不在）、再確認と key 維持、202 / 後続409表示', async () => {
     renderPage();
     // everyone: no member operations, "all authenticated users", and its root usage.

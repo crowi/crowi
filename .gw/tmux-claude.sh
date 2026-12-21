@@ -65,11 +65,13 @@ if tmux has-session -t "=$repo" 2>/dev/null; then
   target_args=(-t "=$repo:")
 fi
 
-# Worktree sessions run without the advisor tool (sotarok's decision): an
-# implementation session that gets stuck asks the manager over agmsg instead.
-# The variable reaches the session and every subagent and Workflow agent in it,
-# so a settings.json that sets advisorModel again cannot bring it back.
-env_args=(-e CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1)
+env_args=()
+
+# GW_CLAUDE_CONFIG_DIR picks the Claude Code account the worktree session runs
+# under (its CLAUDE_CONFIG_DIR). crowi-kickoff sets it to the account the
+# manager and planner run under, so artifacts they share stay reachable from
+# the implementation session (sotarok's decision).
+[ -n "${GW_CLAUDE_CONFIG_DIR:-}" ] && env_args+=(-e "CLAUDE_CONFIG_DIR=${GW_CLAUDE_CONFIG_DIR}")
 
 # Hand tmux the argv directly instead of a command string: a string is run
 # through a shell, so a quote inside any value (a model name here) would end
@@ -77,7 +79,7 @@ env_args=(-e CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1)
 if [ "${GW_TMUX_CLAUDE_DRYRUN:-0}" = "1" ]; then
   printf 'tmux new-window'
   [ "${#target_args[@]}" -gt 0 ] && printf ' -t %q' "${target_args[1]}"
-  printf ' %s %q' "${env_args[0]}" "${env_args[1]}"
+  for ((i = 0; i < ${#env_args[@]}; i += 2)); do printf ' %s %q' "${env_args[i]}" "${env_args[i + 1]}"; done
   printf ' -c %q -n %q -- claude --remote-control %q --name %q' "$wt" "$winname" "$name" "$name"
   [ -n "${GW_CLAUDE_MODEL:-}" ] && printf ' --model %q' "$GW_CLAUDE_MODEL"
   [ "${#add_dir_args[@]}" -gt 0 ] && printf ' --add-dir %q' "$main/.feature-state"

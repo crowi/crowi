@@ -371,6 +371,179 @@ status="$(run_validator "$REPO" "$PROSE_QUESTION_SPEC" "$OUTPUT")"
 assert_status 1 "$status" "prose in open questions must be treated as blocking"
 grep -qi 'blocking open question' "$OUTPUT" || fail "prose-question failure must be explicit"
 
+# Draft markers: TBD / TODO / 「実装時に決める」 from the earlier of 実装マップ /
+# 処理・データフロー to the end are rejected, except inside 未確定事項's body.
+MAP_TBD_SPEC="$REPO/specs/map-tbd.md"
+cp "$READY_SPEC" "$MAP_TBD_SPEC"
+sed -i.bak 's/^- changes: バッチ取得をストリームへ順次渡す。/- changes: TBD/' "$MAP_TBD_SPEC"
+status="$(run_validator "$REPO" "$MAP_TBD_SPEC" "$OUTPUT")"
+assert_status 1 "$status" "a TBD left in the implementation map must be rejected"
+grep -q 'unresolved implementation placeholder' "$OUTPUT" || fail "map TBD failure must name the placeholder"
+
+AC_TODO_SPEC="$REPO/specs/ac-todo.md"
+cp "$READY_SPEC" "$AC_TODO_SPEC"
+sed -i.bak 's/^- \[ \] AC-1: 10万件をストリーミングで出力できる。/- [ ] AC-1: TODO 件数の上限を決める/' "$AC_TODO_SPEC"
+status="$(run_validator "$REPO" "$AC_TODO_SPEC" "$OUTPUT")"
+assert_status 1 "$status" "a TODO in the acceptance criteria must be rejected"
+grep -q 'unresolved implementation placeholder' "$OUTPUT" || fail "AC TODO failure must name the placeholder"
+
+FLOW_DEFER_SPEC="$REPO/specs/flow-defer.md"
+cp "$READY_SPEC" "$FLOW_DEFER_SPEC"
+sed -i.bak 's/^2\. cursor でデータを取得する。/2. 取得の単位は実装時に決める。/' "$FLOW_DEFER_SPEC"
+status="$(run_validator "$REPO" "$FLOW_DEFER_SPEC" "$OUTPUT")"
+assert_status 1 "$status" "a decision deferred to implementation in the flow must be rejected"
+grep -q 'unresolved implementation placeholder' "$OUTPUT" || fail "deferred-flow failure must name the placeholder"
+
+OPEN_TBD_SPEC="$REPO/specs/open-tbd.md"
+cp "$READY_SPEC" "$OPEN_TBD_SPEC"
+sed -i.bak 's/^- なし$/- バッチ幅は TBD → 既定: 1000 件/' "$OPEN_TBD_SPEC"
+status="$(run_validator "$REPO" "$OPEN_TBD_SPEC" "$OUTPUT")"
+assert_status 0 "$status" "a TBD inside an open question with a default must be accepted ($(cat "$OUTPUT"))"
+
+ORDINARY_TODO_SPEC="$REPO/specs/ordinary-todo.md"
+cp "$READY_SPEC" "$ORDINARY_TODO_SPEC"
+sed -i.bak 's/^3\. serializer が出力へ順次書き込む。/3. serializer が Todo アプリと同じ順で書き込む。/' "$ORDINARY_TODO_SPEC"
+status="$(run_validator "$REPO" "$ORDINARY_TODO_SPEC" "$OUTPUT")"
+assert_status 0 "$status" "an ordinary word such as Todo must not be read as a placeholder ($(cat "$OUTPUT"))"
+
+# 実装マップ placed last (after 未確定事項) passes, its ### Change: entries are
+# still parsed, and a TBD inside it is still rejected.
+MAP_LAST_SPEC="$REPO/specs/map-last.md"
+awk '
+  /^## / { in_map = (index($0, "## 実装マップ") == 1) }
+  in_map { map = map $0 "\n"; next }
+  { print }
+  END { printf "\n%s", map }
+' "$READY_SPEC" >"$MAP_LAST_SPEC"
+[[ "$(grep '^## ' "$MAP_LAST_SPEC" | tail -1)" == "## 実装マップ (implementation map)" ]] ||
+  fail "map-last fixture must end with the implementation map"
+status="$(run_validator "$REPO" "$MAP_LAST_SPEC" "$OUTPUT")"
+assert_status 0 "$status" "an implementation map placed after the open questions must be accepted ($(cat "$OUTPUT"))"
+# Backticks are literal markdown delimiters in the fixture.
+# shellcheck disable=SC2016
+sed 's/`exportRows`/`missingExportRows`/' "$MAP_LAST_SPEC" >"$REPO/specs/map-last-bad-symbol.md"
+status="$(run_validator "$REPO" "$REPO/specs/map-last-bad-symbol.md" "$OUTPUT")"
+assert_status 1 "$status" "Change entries of an implementation map placed last must still be grounded"
+grep -q 'missingExportRows' "$OUTPUT" || fail "map-last grounding failure must name the symbol"
+sed 's/^- changes: バッチ取得をストリームへ順次渡す。/- changes: TBD/' "$MAP_LAST_SPEC" >"$REPO/specs/map-last-tbd.md"
+status="$(run_validator "$REPO" "$REPO/specs/map-last-tbd.md" "$OUTPUT")"
+assert_status 1 "$status" "a TBD in an implementation map placed last must be rejected"
+grep -q 'unresolved implementation placeholder' "$OUTPUT" || fail "map-last TBD failure must name the placeholder"
+grep -q '10万件を複数バッチ\|TBD$' "$OUTPUT" && fail "the placeholder error must not quote the spec line"
+sed 's/^2\. cursor でデータを取得する。/2. TODO 取得の単位/' "$MAP_LAST_SPEC" >"$REPO/specs/map-last-flow-todo.md"
+status="$(run_validator "$REPO" "$REPO/specs/map-last-flow-todo.md" "$OUTPUT")"
+assert_status 1 "$status" "with the map placed last, a TODO in the flow must still be rejected"
+
+# Before the first operational section a marker is out of range, and a fenced
+# example heading does not start the range early.
+BEFORE_RANGE_SPEC="$REPO/specs/before-range.md"
+awk '
+  { print }
+  $0 == "既存のエクスポート処理を高速化する。" {
+    print ""
+    print "旧 TODO の解消。"
+    print ""
+    print "```markdown"
+    print "## 処理・データフロー (control / data flow)"
+    print "```"
+    print ""
+    print "TBD と書かれた旧メモを置き換える。"
+  }
+' "$READY_SPEC" >"$BEFORE_RANGE_SPEC"
+status="$(run_validator "$REPO" "$BEFORE_RANGE_SPEC" "$OUTPUT")"
+assert_status 0 "$status" "markers before the first operational section must be accepted ($(cat "$OUTPUT"))"
+
+# Test plan files must exist (or be declared status: new) and be collected by a
+# runner, per .claude/dev-cycle.json testCollect in the checkout being validated.
+status="$(run_validator "$REPO" "$READY_SPEC" "$OUTPUT")"
+assert_status 0 "$status" "a checkout without .claude/dev-cycle.json must still be ready ($(cat "$OUTPUT"))"
+[[ "$(grep -c '^WARN: testCollect cannot be checked' "$OUTPUT")" -eq 1 ]] ||
+  fail "a missing manifest must be warned about exactly once ($(cat "$OUTPUT"))"
+
+COLLECT_REPO="$TMP_ROOT/collect-repo"
+cp -R "$REPO" "$COLLECT_REPO"
+git -C "$COLLECT_REPO" reset -q --hard "$BASE_SHA"
+mkdir -p "$COLLECT_REPO/.claude"
+write_manifest() { printf '%s\n' "$1" >"$COLLECT_REPO/.claude/dev-cycle.json"; }
+COLLECT_SPEC="$COLLECT_REPO/specs/ready.md"
+write_ready_spec "$COLLECT_SPEC" "$BASE_SHA" "src/export/export.ts"
+
+write_manifest '{"testCollect": ["src/**/*.test.ts"]}'
+status="$(run_validator "$COLLECT_REPO" "$COLLECT_SPEC" "$OUTPUT")"
+assert_status 0 "$status" "a collected test file must be accepted ($(cat "$OUTPUT"))"
+grep -q '^WARN: testCollect' "$OUTPUT" && fail "a present manifest must not be warned about"
+
+write_manifest '{"testCollect": ["test/**/*.test.ts"]}'
+status="$(run_validator "$COLLECT_REPO" "$COLLECT_SPEC" "$OUTPUT")"
+assert_status 1 "$status" "a test file no runner collects must be rejected"
+grep -q 'not collected by any test runner.*: src/export/export.test.ts$' "$OUTPUT" || fail "uncollected failure must name the file ($(cat "$OUTPUT"))"
+
+# gate / review / manual rows point at sources, not tests: no runner expected.
+GATE_ROW_SPEC="$COLLECT_REPO/specs/gate-row.md"
+# Backticks are literal markdown delimiters in the fixture.
+# shellcheck disable=SC2016
+sed '/^| AC-1 |/a\
+| AC-1 | `src/export/cursor.ts` | cursor の型が変わらない | gate |\
+| AC-1 | `src/export/export.ts` | 出力を目で確かめる | Manual |' "$COLLECT_SPEC" >"$GATE_ROW_SPEC"
+write_manifest '{"testCollect": ["src/**/*.test.ts"]}'
+status="$(run_validator "$COLLECT_REPO" "$GATE_ROW_SPEC" "$OUTPUT")"
+assert_status 0 "$status" "gate and manual rows must not need a runner ($(cat "$OUTPUT"))"
+
+write_manifest '{"testCollect": "src/**/*.test.ts"}'
+status="$(run_validator "$COLLECT_REPO" "$COLLECT_SPEC" "$OUTPUT")"
+assert_status 1 "$status" "a malformed testCollect must be rejected"
+grep -q 'testCollect in .claude/dev-cycle.json cannot be used' "$OUTPUT" || fail "malformed manifest failure must say so"
+
+# A test plan file that does not exist must be declared as a status: new Change.
+write_manifest '{"testCollect": ["src/**/*.test.ts"]}'
+MISSING_TEST_SPEC="$COLLECT_REPO/specs/missing-test.md"
+sed 's#src/export/export.test.ts#src/export/stream.test.ts#' "$COLLECT_SPEC" >"$MISSING_TEST_SPEC"
+status="$(run_validator "$COLLECT_REPO" "$MISSING_TEST_SPEC" "$OUTPUT")"
+assert_status 1 "$status" "a test plan file that does not exist and is not declared new must be rejected"
+grep -q 'does not exist and is not declared as a status: new Change.*src/export/stream.test.ts' "$OUTPUT" || fail "missing test file failure must name the file"
+set +e
+(cd "$COLLECT_REPO" && "$VALIDATOR" --structure-only "$MISSING_TEST_SPEC") >"$OUTPUT" 2>&1
+status=$?
+set -e
+assert_status 0 "$status" "--structure-only must not require the test file to exist ($(cat "$OUTPUT"))"
+
+# add_new_change <spec> <path>: appends a status: new Change to the map.
+add_new_change() {
+  # Backticks are literal markdown delimiters in the fixture.
+  # shellcheck disable=SC2016
+  sed -i.bak "/^- reuse: \`src\/export\/cursor.ts#iterateCursor\`/a\\
+\\
+### Change: \`$2\`\\
+\\
+- status: new\\
+- symbols: \`newEntry\`\\
+- changes: 新しく作る。\\
+- reuse: none — 新設" "$1"
+}
+NEW_TEST_SPEC="$COLLECT_REPO/specs/new-test.md"
+cp "$MISSING_TEST_SPEC" "$NEW_TEST_SPEC"
+add_new_change "$NEW_TEST_SPEC" "src/export/stream.test.ts"
+status="$(run_validator "$COLLECT_REPO" "$NEW_TEST_SPEC" "$OUTPUT")"
+assert_status 0 "$status" "a new test file declared status: new and collected must be accepted ($(cat "$OUTPUT"))"
+
+# A new test outside every glob is accepted only when the spec also changes the
+# package.json of its enclosing package (a new package with its own runner, or
+# a runner that lists its files in a script).
+NEW_PKG_SPEC="$COLLECT_REPO/specs/new-pkg.md"
+sed 's#src/export/stream.test.ts#pkgs/widget/src/widget.test.ts#' "$NEW_TEST_SPEC" >"$NEW_PKG_SPEC"
+status="$(run_validator "$COLLECT_REPO" "$NEW_PKG_SPEC" "$OUTPUT")"
+assert_status 1 "$status" "a new test file outside every glob must be rejected without a package.json change"
+grep -q 'not collected by any test runner.*pkgs/widget/src/widget.test.ts' "$OUTPUT" || fail "new uncollected failure must name the file"
+add_new_change "$NEW_PKG_SPEC" "pkgs/widget/package.json"
+status="$(run_validator "$COLLECT_REPO" "$NEW_PKG_SPEC" "$OUTPUT")"
+assert_status 0 "$status" "a new test registered by a new package.json in the map must be accepted ($(cat "$OUTPUT"))"
+EXISTING_FILE_SPEC="$COLLECT_REPO/specs/existing-uncollected.md"
+write_manifest '{"testCollect": ["test/**/*.test.ts"]}'
+cp "$COLLECT_SPEC" "$EXISTING_FILE_SPEC"
+add_new_change "$EXISTING_FILE_SPEC" "package.json"
+status="$(run_validator "$COLLECT_REPO" "$EXISTING_FILE_SPEC" "$OUTPUT")"
+assert_status 1 "$status" "an existing test file no runner collects must be rejected even with a package.json change"
+
 REUSE_REPO="$TMP_ROOT/reuse-repo"
 cp -R "$REPO" "$REUSE_REPO"
 git -C "$REUSE_REPO" reset -q --hard "$BASE_SHA"
@@ -1370,5 +1543,84 @@ grep -q "^INPUT: head=$expected_head spec=$expected_digest$" "$OUTPUT" \
   || fail "a ready run must report the head and spec digest it read"
 grep -q "^READY: .* head=$expected_head spec=$expected_digest$" "$OUTPUT" \
   || fail "the READY line must carry the head and spec digest"
+
+# The freshness check asks git once for all references, not once per
+# reference: one status (plus the final recheck) and one diff, whatever the
+# number of paths.
+COUNT_REPO="$TMP_ROOT/git-count-repo"
+cp -R "$REPO" "$COUNT_REPO"
+git -C "$COUNT_REPO" reset -q --hard "$BASE_SHA"
+write_ready_spec "$COUNT_REPO/specs/ready.md" "$BASE_SHA" "src/export/export.ts"
+COUNT_SHIM_DIR="$TMP_ROOT/git-count-shim"
+mkdir -p "$COUNT_SHIM_DIR"
+cat >"$COUNT_SHIM_DIR/git" <<'SHIM'
+#!/usr/bin/env bash
+echo "$1" >>"$GIT_CALL_LOG"
+exec "$REAL_GIT_BIN" "$@"
+SHIM
+chmod +x "$COUNT_SHIM_DIR/git"
+GIT_CALL_LOG="$TMP_ROOT/git-call-log"
+rm -f "$GIT_CALL_LOG"
+export GIT_CALL_LOG
+status="$(run_validator_with_path "$COUNT_REPO" "$COUNT_REPO/specs/ready.md" "$OUTPUT" "$COUNT_SHIM_DIR")"
+assert_status 0 "$status" "the git-count fixture must be ready ($(cat "$OUTPUT"))"
+[[ "$(grep -c '^status$' "$GIT_CALL_LOG")" -eq 2 ]] || fail "status must run once for all references plus the final recheck ($(sort "$GIT_CALL_LOG" | uniq -c | tr '\n' ' '))"
+[[ "$(grep -c '^diff$' "$GIT_CALL_LOG")" -eq 1 ]] || fail "diff must run once for all references"
+unset GIT_CALL_LOG
+
+# A path git would read as a pattern keeps its own lookups, and is still found
+# dirty or changed.
+PATTERN_REPO="$TMP_ROOT/pattern-path-repo"
+cp -R "$REPO" "$PATTERN_REPO"
+git -C "$PATTERN_REPO" reset -q --hard "$BASE_SHA"
+mkdir -p "$PATTERN_REPO/src/export/[slug]"
+printf 'export function slugPage() {}\n' >"$PATTERN_REPO/src/export/[slug]/page.ts"
+git -C "$PATTERN_REPO" add "src/export/[slug]/page.ts"
+git -C "$PATTERN_REPO" commit -qm "add bracketed route"
+PATTERN_BASE="$(git -C "$PATTERN_REPO" rev-parse HEAD)"
+write_ready_spec "$PATTERN_REPO/specs/ready.md" "$PATTERN_BASE" "src/export/[slug]/page.ts" "slugPage"
+status="$(run_validator "$PATTERN_REPO" "$PATTERN_REPO/specs/ready.md" "$OUTPUT")"
+assert_status 0 "$status" "a clean bracketed path must be ready ($(cat "$OUTPUT"))"
+printf 'export function slugPage() { return 1 }\n' >"$PATTERN_REPO/src/export/[slug]/page.ts"
+status="$(run_validator "$PATTERN_REPO" "$PATTERN_REPO/specs/ready.md" "$OUTPUT")"
+assert_status 1 "$status" "a dirty bracketed path must be stale"
+grep -q '^ERROR: spec is stale: referenced path has uncommitted changes: src/export/\[slug\]/page.ts$' "$OUTPUT" \
+  || fail "a dirty bracketed path must be named ($(cat "$OUTPUT"))"
+git -C "$PATTERN_REPO" commit -qam "change bracketed route"
+status="$(run_validator "$PATTERN_REPO" "$PATTERN_REPO/specs/ready.md" "$OUTPUT")"
+assert_status 1 "$status" "a bracketed path changed after grounded_at must be stale"
+grep -q 'symbol lines differ: src/export/\[slug\]/page.ts#slugPage$' "$OUTPUT" \
+  || fail "a changed bracketed path must be compared by symbol ($(cat "$OUTPUT"))"
+
+# An untracked file inside an untracked directory is still found dirty when
+# status reports only the directory.
+UNTRACKED_REPO="$TMP_ROOT/untracked-dir-repo"
+cp -R "$REPO" "$UNTRACKED_REPO"
+git -C "$UNTRACKED_REPO" reset -q --hard "$BASE_SHA"
+mkdir -p "$UNTRACKED_REPO/src/fresh"
+printf 'export function freshRows() {}\n' >"$UNTRACKED_REPO/src/fresh/rows.ts"
+write_ready_spec "$UNTRACKED_REPO/specs/ready.md" "$BASE_SHA" "src/fresh/rows.ts" "freshRows"
+status="$(run_validator "$UNTRACKED_REPO" "$UNTRACKED_REPO/specs/ready.md" "$OUTPUT")"
+assert_status 1 "$status" "an untracked referenced file must be stale"
+grep -q '^ERROR: spec is stale: referenced path has uncommitted changes: src/fresh/rows.ts$' "$OUTPUT" \
+  || fail "an untracked file in an untracked directory must be named ($(cat "$OUTPUT"))"
+
+# A failed blob batch falls back to reading each blob, with the same verdict.
+CATFILE_SHIM_DIR="$TMP_ROOT/catfile-shim"
+mkdir -p "$CATFILE_SHIM_DIR"
+cat >"$CATFILE_SHIM_DIR/git" <<'SHIM'
+#!/usr/bin/env bash
+if [[ "$1" == "cat-file" && "$2" == "--batch" ]]; then
+  echo "0000000000000000000000000000000000000000 blob 999"
+  echo "truncated"
+  exit 128
+fi
+exec "$REAL_GIT_BIN" "$@"
+SHIM
+chmod +x "$CATFILE_SHIM_DIR/git"
+status="$(run_validator_with_path "$WARN_CHAIN_REPO" "$WARN_CHAIN_REPO/specs/ready.md" "$OUTPUT" "$CATFILE_SHIM_DIR")"
+assert_status 0 "$status" "a failed blob batch must fall back to per-path reads ($(cat "$OUTPUT"))"
+grep -q '^WARN: referenced path changed but grounded symbol lines are identical: src/export/client-chain.ts (symbols: CrowiApiClient)$' "$OUTPUT" \
+  || fail "the per-path fallback must reach the same WARN ($(cat "$OUTPUT"))"
 
 echo "PASS: validate-implementation-spec"

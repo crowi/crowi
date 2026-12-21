@@ -18,9 +18,16 @@ import { insertHeadedPolicy, type PolicySnapshotHead, readCurrentPolicy } from '
 import { readSnapshotManifest } from 'src/models/page-access-snapshot-manifest';
 import type { PageHistoryEventSource, StoredPageHistoryPayloadByKind } from 'src/models/page-history-event';
 import { acquirePointerOperationGate, readPointerOperationGate, releasePointerOperationGate } from 'src/models/pointer-operation-gate';
-import { loadRawPageVersionEvidence, PageEvidenceMalformedError, type PageVersionEvidence } from 'src/service/page-authorization-evaluator';
+import {
+  loadRawPageVersionEvidence,
+  PageEvidenceMalformedError,
+  type PageVersionEvidence,
+  readRequestAuthority,
+} from 'src/service/page-authorization-evaluator';
 import { runPageEventCommand, toPageHistoryEventSource } from 'src/service/page-history/page-event-command';
+import { createLogger } from 'src/util/logger';
 import { indexPageInSearchByIdStrict } from 'src/util/page-search-index';
+import { checkRestoreSource, newRestoreCheckBudget, runPlanValidationGate } from './access-change-execution';
 import {
   authorizeStructuralPolicy,
   isTopPagePath,
@@ -49,13 +56,13 @@ import {
   failAuthorizationOperationInvalidIntent,
   isRepairContext,
   type OperationHandle,
-  parseCommonIntent,
   type PlanContext,
+  parseCommonIntent,
   prepareRepairObligations,
   RESTORE_RECEIPT_MAX_PAGES,
   type RepairDispatch,
-  type ResumeOutcome,
   type RestoreReceipt,
+  type ResumeOutcome,
   readOperationProgress,
   readPlanContext,
   reclaimAuthorizationOperation,
@@ -65,7 +72,6 @@ import {
   runInvalidationObligation,
   runPolicyHeadStep,
 } from './authorization-operations';
-import { checkRestoreSource, newRestoreCheckBudget, runPlanValidationGate } from './access-change-execution';
 import { fenceProvisionalCreation } from './hierarchy-creation';
 import {
   appliedReleaseExpected,
@@ -161,6 +167,11 @@ export interface PointerOperationIntent {
   actorId: Types.ObjectId;
   source: string;
   historyAction: 'install' | 'remove' | null;
+  /**
+   * The link-claim rule an install or a removal was accepted with: `policy-changed` retires every Page whose pointer it
+   * moves before its marker goes. `null` (an operation accepted before the rule was recorded) retires none there.
+   */
+  linkClaimRetirement: 'policy-changed' | null;
   /**
    * `recovery-pointer`: a `repoint-one` the stopped-maintenance repair began for one Page whose pointer is broken. It is
    * authorized by RFC §9's metadata repair (an active administrator, the maintenance capability and the repair's own
@@ -270,6 +281,7 @@ export function readPointerOperationIntent(operation: Pick<AuthorizationOperatio
     actorId,
     source: typeof pointer.source === 'string' ? pointer.source : 'system',
     historyAction,
+    linkClaimRetirement: pointer.linkClaimRetirement === 'policy-changed' ? 'policy-changed' : null,
     authorization,
     recovery,
     planContext: readPlanContext(intent),
@@ -335,8 +347,8 @@ export interface HierarchyOperationExtension {
   beforeClear(crowi: Crowi, operation: AuthorizationOperationDocument): Promise<'ok' | 'pending'>;
   /**
    * Release one Page this operation marked, at its final: its marker goes at N + 2, with whatever history entry the
-   * Page carries. `sides` is the release pass's shared snapshot reader. `pending` leaves this one Page marked for the
-   * next resume; the pass goes on with the rest.
+   * Page carries, once a Page that follows another policy has lost its link claims. `sides` is the release pass's shared
+   * snapshot reader. `pending` leaves this one Page marked for the next resume; the pass goes on with the rest.
    */
   release(
     crowi: Crowi,
@@ -525,6 +537,7 @@ type CoordinatorIntent =
   | ({ extension: HierarchyOperationExtension } & ExtensionOperationIntent & {
         anchorPath: null;
         historyAction: null;
+        linkClaimRetirement: null;
         authorization: 'manage';
         recovery: null;
         planContext: null;
@@ -1128,6 +1141,25 @@ export async function releaseMarkerWithHistory(
   return judgeContendedRelease(crowi, { pageId: input.pageId, operationId: input.operationId, marker: input.marker, kind: input.kind, final: input.final });
 }
 
+/**
+ * Retire the link share and claims of a Page that follows another policy, before its marker is released: a resumed
+ * release revisits only the Pages still marked, so a retirement left for after the release would be lost by a stop.
+ * Retiring under the marker opens no window, since a marked Page is not readable and a claim's removal never writes
+ * the Page. `false` (some were left, or the attempt threw) keeps the marker for a later attempt to retire again.
+ */
+export async function retirePolicyChangedLinkClaims(crowi: Crowi, input: { pageId: Types.ObjectId; actorId: Types.ObjectId }): Promise<boolean> {
+  try {
+    const { retireLinkClaims } = await import('./link-share');
+    return (await retireLinkClaims(crowi, { pageIds: [input.pageId], rule: 'policy-changed', actorId: input.actorId })).kind === 'complete';
+  } catch (err) {
+    createLogger('crowi:authorization:link-share').warn('link claim retirement failed before a release', {
+      errorName: err instanceof Error ? err.name : 'unknown',
+      pageId: objectIdHex(input.pageId),
+    });
+    return false;
+  }
+}
+
 /** What releasing one core-operation Page answers; `rejected` is the anchor's own entry refused. */
 type CoreReleaseOutcome = HistoryReleaseOutcome | 'rejected';
 
@@ -1148,6 +1180,13 @@ async function releaseCoreMember(
 ): Promise<CoreReleaseOutcome> {
   const { intent, operationId, page, final } = input;
   const operationHex = objectIdHex(operationId);
+  const change = pointerChangeOf(page.marker, final);
+  // Retired under the marker, before any release, so a stop leaves a marked Page to retire again. A repair's re-point
+  // always retires; an install or a removal only when its intent recorded the rule.
+  const retires = intent.mode === 'repoint-one' || intent.linkClaimRetirement === 'policy-changed';
+  if (change && retires && readRequestAuthority(crowi).mode === 'model') {
+    if (!(await retirePolicyChangedLinkClaims(crowi, { pageId: page.pageId, actorId: intent.actorId }))) return 'contended';
+  }
   if (page.pageId.equals(intent.anchorPageId) && intent.historyAction) {
     const event = await pointerHistoryEvent(crowi, intent, intent.historyAction, operationHex);
     const recorded = await runPageEventCommand(crowi, {
@@ -1173,7 +1212,6 @@ async function releaseCoreMember(
     if (recorded.status !== 'contended') return 'rejected';
     return judgeContendedRelease(crowi, { pageId: page.pageId, operationId, marker: page.marker, kind: 'pointer', final });
   }
-  const change = pointerChangeOf(page.marker, final);
   const event = change
     ? await accessPolicyFollowedEvent(input.sides, { operationId: operationHex, ...coreFollowCause(intent), revisions: coreRevisions(intent), change })
     : null;
@@ -1233,8 +1271,9 @@ async function buildRestoreReceipt(exec: Execution, intent: PointerOperationInte
 
 /**
  * Release every marker at N + 2, each with the history entry its Page carries (S-3). A Page whose entry cannot be
- * written yet (a busy outbox) stays marked while the rest are released, and the operation stays pending until a resume
- * releases it with its entry: one busy Page neither holds the region back nor loses its entry.
+ * written yet (a busy outbox), or whose link claims are not all retired yet, stays marked while the rest are released,
+ * and the operation stays pending until a resume releases it: one busy Page neither holds the region back nor loses
+ * its entry or its retirement.
  */
 async function releaseMarkers(exec: Execution): Promise<Step> {
   const { handle, intent } = exec;
@@ -1595,8 +1634,9 @@ export async function finalizePointerOperationRepair(
       if (released === 'conflict') return { kind: 'not-repairable', code: 'diverged' };
       continue;
     }
-    // The repair releases in order and stops at the first Page whose entry cannot be written yet: the Page it was asked
-    // about stays marked until every Page before it is released, so its next run finds the work still to do.
+    // The repair releases in order and stops at the first Page whose entry cannot be written yet or whose link claims are
+    // not all retired: the Page it was asked about stays marked until every Page before it is released, so its next run
+    // finds the work still to do.
     const released = await releaseCoreMember(crowi, { intent, operationId: operation._id, page, final, sides, renew });
     if (released === 'lease-lost') return { kind: 'lease-lost' };
     if (released === 'contended' || released === 'rejected') return { kind: 'pending', code: 'history-pending' };
@@ -1636,7 +1676,16 @@ function readCoordinatorIntent(operation: AuthorizationOperationDocument): Coord
   if (extension) {
     const read = readExtensionOperationIntent(operation, extension);
     return read
-      ? { ...read, extension, anchorPath: null, historyAction: null, authorization: 'manage' as const, recovery: null, planContext: null }
+      ? {
+          ...read,
+          extension,
+          anchorPath: null,
+          historyAction: null,
+          linkClaimRetirement: null,
+          authorization: 'manage' as const,
+          recovery: null,
+          planContext: null,
+        }
       : { invalid: 'pointer-intent-invalid' };
   }
   const core = readPointerOperationIntent(operation);

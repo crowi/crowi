@@ -229,7 +229,7 @@ describe('service/page-history/commands/subtree-rename (RFC-0021 Phase 2c-2b)', 
     revisionSpy.mockRestore();
   });
 
-  test('lists the subtree members with their yjsState', async () => {
+  test('keeps the subtree members’ stored yjsState when it moves them', async () => {
     const root = await createReadyPage('/subtree/yjs');
     const child = await createReadyPage('/subtree/yjs/child');
     await Page.updateOne({ _id: child._id }, { $set: { yjsState: Buffer.from('child-yjs') } });
@@ -245,9 +245,10 @@ describe('service/page-history/commands/subtree-rename (RFC-0021 Phase 2c-2b)', 
     } finally {
       spy.mockRestore();
     }
-    const listedChild = listed.find((page) => String(page._id) === String(child._id));
-    expect(listedChild?.isSelected('yjsState')).toBe(true);
-    expect(listedChild?.yjsState?.toString()).toBe('child-yjs');
+    expect(listed.some((page) => String(page._id) === String(child._id))).toBe(true);
+    const moved = await Page.findById(child._id).select('+yjsState');
+    expect(moved?.path).toBe('/subtree/yjs-moved/child');
+    expect(moved?.yjsState?.toString()).toBe('child-yjs');
   });
 
   test('moves every sealed member through ordinary rename records while grouping subtree events', async () => {

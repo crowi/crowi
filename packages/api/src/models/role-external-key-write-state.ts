@@ -10,7 +10,7 @@ const MODULE = 'role-external-key-write-state';
 /**
  * The private record of administrative writes to one external-key pair. The public `RoleExternalKey`
  * row is only the current mapping, and anything may have written or removed it; this record is what
- * proves that a given operation issued a given insert or delete and saw it take effect.
+ * proves that a given operation issued a given insert, delete or label update and saw it take effect.
  *
  * One record per pair. An operation reserves it, fixes the row it expects (`issuing`) before it issues
  * the one raw command it is allowed, and stores the outcome (`applied` / `not-applied`) with the same
@@ -18,7 +18,7 @@ const MODULE = 'role-external-key-write-state';
  * then unknown, and it is never issued again or guessed at.
  */
 
-export type ExternalKeyAction = 'external-key.set' | 'external-key.unset';
+export type ExternalKeyAction = 'external-key.set' | 'external-key.unset' | 'external-key.label';
 
 type WritePhase = 'reserved' | 'issuing' | 'applied' | 'not-applied';
 
@@ -43,7 +43,7 @@ const writeStateSchema = new Schema<WriteStateFields>(
     provider: { type: String, required: true },
     externalId: { type: String, required: true },
     roleId: { type: Schema.Types.ObjectId, required: true },
-    action: { type: String, enum: ['external-key.set', 'external-key.unset'], required: true },
+    action: { type: String, enum: ['external-key.set', 'external-key.unset', 'external-key.label'], required: true },
     operationId: { type: Schema.Types.ObjectId, required: true },
     phase: { type: String, enum: ['reserved', 'issuing', 'applied', 'not-applied'], required: true },
     expectedRowId: { type: Schema.Types.ObjectId, default: null },
@@ -69,8 +69,11 @@ export async function ensureRoleExternalKeyWriteStateIndexes(crowi: Crowi): Prom
 
 export type ExternalKeyPair = { provider: string; externalId: string };
 
-/** What a successful write reports: the pair, its Role, and whether the mapping now exists. */
-export type ExternalKeyWriteResult = { provider: string; externalId: string; roleId: string; present: boolean };
+/**
+ * What a successful write reports: the pair, its Role, and whether the mapping now exists. `label` is the
+ * label the mapping now has (`null` for none); a result without the key (an unset) says nothing about it.
+ */
+export type ExternalKeyWriteResult = { provider: string; externalId: string; roleId: string; present: boolean; label?: string | null };
 
 const assertPair = (pair: ExternalKeyPair): void => {
   if (typeof pair?.provider !== 'string' || typeof pair.externalId !== 'string')
@@ -172,23 +175,27 @@ const toResult = (record: Pick<WriteStateRow, 'result'>): ExternalKeyWriteResult
   const result = record.result;
   if (!result || typeof result.provider !== 'string' || typeof result.externalId !== 'string' || typeof result.roleId !== 'string') return null;
   if (typeof result.present !== 'boolean') return null;
-  return { provider: result.provider, externalId: result.externalId, roleId: result.roleId, present: result.present };
+  const base = { provider: result.provider, externalId: result.externalId, roleId: result.roleId, present: result.present };
+  if (!('label' in result)) return base;
+  return result.label === null || typeof result.label === 'string' ? { ...base, label: result.label } : null;
 };
 
 /**
  * Issue this operation's one raw command for the pair and store its outcome. A `set` inserts the pre-chosen
- * row id into an absent pair; an `unset` deletes exactly the row captured when the command was fixed. A
- * mapping owned by another Role is `taken`; an existing mapping of this Role, or a mapping already gone, is
- * `stale` — neither is evidence that this operation did anything. A record left `issuing` by a crash is
- * `uncertain` and nothing is issued again.
+ * row id into an absent pair; an `unset` deletes exactly the row captured when the command was fixed; a
+ * `label` changes the label of this Role's existing row. A mapping owned by another Role is `taken`; a `set`
+ * of an existing mapping of this Role, an `unset` or `label` of a mapping already gone, and a `label` that is
+ * already the stored one are `stale` — none is evidence that this operation did anything. A record left
+ * `issuing` by a crash is `uncertain` and nothing is issued again.
  */
 export async function applyRoleExternalKeyWrite(
   crowi: Crowi,
-  input: { operationId: Types.ObjectId; roleId: Types.ObjectId; pair: ExternalKeyPair; action: ExternalKeyAction },
+  input: { operationId: Types.ObjectId; roleId: Types.ObjectId; pair: ExternalKeyPair; action: ExternalKeyAction; label?: string | null },
 ): Promise<ApplyRoleExternalKeyWriteResult> {
   assertPair(input.pair);
   assertIds(input.operationId, input.roleId);
   const { operationId, roleId, pair, action } = input;
+  const label = input.label ?? null;
   return guarded(MODULE, async () => {
     const State = compileRoleExternalKeyWriteState(crowi);
     const Key = crowi.model('RoleExternalKey');
@@ -215,7 +222,7 @@ export async function applyRoleExternalKeyWrite(
 
     const current = await Key.findOne({ provider: pair.provider, externalId: pair.externalId })
       .read('primary')
-      .lean<{ _id: Types.ObjectId; roleId: Types.ObjectId } | null>()
+      .lean<{ _id: Types.ObjectId; roleId: Types.ObjectId; label?: string | null } | null>()
       .exec();
 
     if (action === 'external-key.set') {
@@ -224,7 +231,14 @@ export async function applyRoleExternalKeyWrite(
       const fixed = await State.updateOne({ ...owner, phase: 'reserved' }, { $set: { phase: 'issuing', expectedRowId: null } });
       if (fixed.matchedCount !== 1) return { kind: 'not-reserved' as const };
       try {
-        await Key.collection.insertOne({ _id: record.newRowId, provider: pair.provider, externalId: pair.externalId, roleId, createdAt: new Date() });
+        await Key.collection.insertOne({
+          _id: record.newRowId,
+          provider: pair.provider,
+          externalId: pair.externalId,
+          roleId,
+          ...(label === null ? {} : { label }),
+          createdAt: new Date(),
+        });
       } catch (err) {
         if (!isDuplicateKeyError(err)) throw err;
         const winner = await Key.findOne({ provider: pair.provider, externalId: pair.externalId })
@@ -235,21 +249,32 @@ export async function applyRoleExternalKeyWrite(
         if (!(await settle('not-applied', { code }))) return { kind: 'uncertain' as const };
         return code === 'external-key-taken' ? { kind: 'taken' as const } : { kind: 'stale' as const };
       }
-      const result: ExternalKeyWriteResult = { provider: pair.provider, externalId: pair.externalId, roleId: roleId.toHexString(), present: true };
+      const result: ExternalKeyWriteResult = { provider: pair.provider, externalId: pair.externalId, roleId: roleId.toHexString(), present: true, label };
       if (!(await settle('applied', { result }))) return { kind: 'uncertain' as const };
       return { kind: 'applied' as const, result };
     }
 
     if (!current) return refuse('external-key-stale');
     if (!current.roleId.equals(roleId)) return refuse('external-key-taken');
+    if (action === 'external-key.label' && (current.label ?? null) === label) return refuse('external-key-stale');
     const fixed = await State.updateOne({ ...owner, phase: 'reserved' }, { $set: { phase: 'issuing', expectedRowId: current._id } });
     if (fixed.matchedCount !== 1) return { kind: 'not-reserved' as const };
-    const deleted = await Key.deleteOne({ _id: current._id, provider: pair.provider, externalId: pair.externalId, roleId });
-    if (deleted.deletedCount !== 1) {
+    const target = { _id: current._id, provider: pair.provider, externalId: pair.externalId, roleId };
+    const relabel = action === 'external-key.label';
+    const written = relabel
+      ? (await Key.updateOne(target, label === null ? { $unset: { label: 1 } } : { $set: { label } })).matchedCount
+      : (await Key.deleteOne(target)).deletedCount;
+    if (written !== 1) {
       if (!(await settle('not-applied', { code: 'external-key-stale' }))) return { kind: 'uncertain' as const };
       return { kind: 'stale' as const };
     }
-    const result: ExternalKeyWriteResult = { provider: pair.provider, externalId: pair.externalId, roleId: roleId.toHexString(), present: false };
+    const result: ExternalKeyWriteResult = {
+      provider: pair.provider,
+      externalId: pair.externalId,
+      roleId: roleId.toHexString(),
+      present: relabel,
+      ...(relabel ? { label } : {}),
+    };
     if (!(await settle('applied', { result }))) return { kind: 'uncertain' as const };
     return { kind: 'applied' as const, result };
   });

@@ -25,6 +25,21 @@ export interface AuthProfile {
    * plugin's pageMetadata-style namespace on User.
    */
   extra?: Record<string, unknown>;
+  /**
+   * The provider's own role ids the user currently holds, reported so core
+   * can mirror them onto the Roles an administrator mapped them to. Only read
+   * from a driver that declares `syncsExternalRoles`.
+   *
+   * `undefined` and `[]` mean different things: `undefined` is "no report"
+   * and changes nothing, `[]` is "the user holds no role" and removes every
+   * membership the provider owns. Leave it `undefined` whenever the roles
+   * could not be read.
+   *
+   * At most 250 entries, each 1-256 printable ASCII characters without
+   * spaces. A report with any entry outside those bounds is discarded as a
+   * whole.
+   */
+  externalRoles?: readonly string[];
 }
 
 /**
@@ -77,6 +92,63 @@ export interface OAuthTokens {
   idToken?: string;
 }
 
+/** Why a member or role lookup against the provider could not be answered. */
+export type ExternalDirectoryFailureReason = 'not-configured' | 'unreachable' | 'auth-failed' | 'resource-missing' | 'rate-limited' | 'malformed' | 'unknown';
+
+/**
+ * What the provider says about one user's membership of the group (e.g. a
+ * Discord server) sign-in is limited to.
+ *
+ * - `member` — `externalRoles` means the same as `AuthProfile.externalRoles`:
+ *   every role id the user holds in the group, never truncated and never with
+ *   bad entries silently dropped (a body that cannot be read is `failed` /
+ *   `malformed`). `gate` says whether the plugin's sign-in gate would admit
+ *   this member: `admitted`, `required-role-missing` (holds none of the
+ *   required roles), or `pending` (membership screening not completed).
+ * - `not-a-member` — only for a response in which the provider confirms the
+ *   user is not in the group. It removes every membership the provider owns, so
+ *   an ambiguous response, or a group that cannot be read, must be `failed`.
+ * - `failed` — "unknown". Core never treats it as a report of the user's roles.
+ */
+export type ExternalMemberLookup =
+  | { kind: 'member'; externalRoles: readonly string[]; gate: 'admitted' | 'required-role-missing' | 'pending' }
+  | { kind: 'not-a-member' }
+  | { kind: 'failed'; reason: ExternalDirectoryFailureReason };
+
+/**
+ * `fetchProfile`'s decision together with what it was based on, so that an
+ * administrator's test sign-in can say why an account is or is not admitted.
+ */
+export interface AuthProfileInspection {
+  /** Exactly what `fetchProfile` would return. Core decides the sign-in from this alone. */
+  result: AuthVerifyResult;
+  /** The user's membership of the group, read with the user's own token. Omit when the provider reads none. */
+  group?: ExternalMemberLookup;
+  /** The role ids the plugin's sign-in gate requires (a member needs at least one). Omit when there are none. */
+  requiredExternalRoles?: readonly string[];
+}
+
+/** One role of the group, as offered to an administrator to pick by name. */
+export interface ExternalGroupRole {
+  id: string;
+  name: string;
+}
+
+export type ExternalRoleListResult = { kind: 'ok'; roles: readonly ExternalGroupRole[] } | { kind: 'failed'; reason: ExternalDirectoryFailureReason };
+
+/**
+ * Lets core ask the provider about users who are not signing in right now,
+ * using the plugin's own credentials (e.g. a bot token). The credentials and
+ * the plugin config never reach core. Only used on a driver that declares
+ * `syncsExternalRoles`.
+ */
+export interface ExternalMemberDirectory {
+  /** Performs no I/O. True when the settings the lookups need (e.g. a bot token) are all present. */
+  isConfigured(): boolean;
+  lookupMember(providerUserId: string): Promise<ExternalMemberLookup>;
+  listRoles(): Promise<ExternalRoleListResult>;
+}
+
 /**
  * Redirect/federated auth: the browser bounces to an external IdP using
  * the plain OAuth 2.0 authorization-code flow (no id_token).
@@ -99,12 +171,25 @@ export interface OAuth2AuthDriver {
    */
   getClientConfig(): OAuthClientConfig | null;
   /**
+   * Declare when `fetchProfile` reports `AuthProfile.externalRoles`. The
+   * driver must then be registered under a name of 1-50 lowercase letters,
+   * digits and hyphens that does not start with a hyphen.
+   */
+  syncsExternalRoles?: true;
+  /** Member and role lookups outside of sign-in. See `ExternalMemberDirectory`. */
+  memberDirectory?: ExternalMemberDirectory;
+  /**
    * Exchange completed; fetch the provider profile and map it. Returns
    * `AuthVerifyResult` so the driver can REJECT after a successful
    * exchange (e.g. an org-membership gate) — a successful exchange does
    * not by itself guarantee a successful sign-in.
    */
   fetchProfile(tokens: OAuthTokens): Promise<AuthVerifyResult>;
+  /**
+   * Optional. When declared, core calls this once instead of `fetchProfile`
+   * for every flow and treats `result` as `fetchProfile`'s return value.
+   */
+  inspectProfile?(tokens: OAuthTokens): Promise<AuthProfileInspection>;
 }
 
 /** OIDC = OAuth 2.0 + standardised discovery + id_token claims. */
@@ -120,6 +205,10 @@ export interface OidcAuthDriver {
   pkce: true;
   /** Same lazy contract as `OAuth2AuthDriver.getClientConfig()`. */
   getClientConfig(): OAuthClientConfig | null;
+  /** Declare when `mapClaims` reports `AuthProfile.externalRoles`. Same naming rule as `OAuth2AuthDriver.syncsExternalRoles`. */
+  syncsExternalRoles?: true;
+  /** Member and role lookups outside of sign-in. See `ExternalMemberDirectory`. */
+  memberDirectory?: ExternalMemberDirectory;
   /**
    * Resolve (and cache) the `openid-client` `Configuration` for this
    * driver's current credentials. Returns `null` without performing any
@@ -197,8 +286,11 @@ export interface CreateOAuth2DriverOptions {
   /** Defaults to `[]` when omitted. */
   scopes?: string[];
   pkce?: boolean;
+  syncsExternalRoles?: true;
+  memberDirectory?: ExternalMemberDirectory;
   getClientConfig(): OAuthClientConfig | null;
   fetchProfile(tokens: OAuthTokens): Promise<AuthVerifyResult>;
+  inspectProfile?(tokens: OAuthTokens): Promise<AuthProfileInspection>;
 }
 
 /**
@@ -221,8 +313,11 @@ export function createOAuth2Driver(options: CreateOAuth2DriverOptions): OAuth2Au
     tokenUrl: options.tokenUrl,
     scopes,
     pkce: options.pkce,
+    ...(options.syncsExternalRoles ? { syncsExternalRoles: options.syncsExternalRoles } : {}),
+    ...(options.memberDirectory ? { memberDirectory: options.memberDirectory } : {}),
     getClientConfig: options.getClientConfig,
     fetchProfile: options.fetchProfile,
+    ...(options.inspectProfile ? { inspectProfile: options.inspectProfile } : {}),
   };
 }
 
@@ -234,6 +329,8 @@ export interface CreateOidcDriverOptions {
   discoveryUrl: string;
   /** Defaults to `['openid', 'email', 'profile']` when omitted. */
   scopes?: string[];
+  syncsExternalRoles?: true;
+  memberDirectory?: ExternalMemberDirectory;
   getClientConfig(): OAuthClientConfig | null;
   authorize?(claims: Record<string, unknown>): Promise<{ ok: true } | { ok: false; reason: string }>;
   mapClaims?(claims: Record<string, unknown>): Partial<AuthProfile>;
@@ -259,6 +356,8 @@ export function createOidcDriver(options: CreateOidcDriverOptions): OidcAuthDriv
     discoveryUrl: options.discoveryUrl,
     scopes,
     pkce: true,
+    ...(options.syncsExternalRoles ? { syncsExternalRoles: options.syncsExternalRoles } : {}),
+    ...(options.memberDirectory ? { memberDirectory: options.memberDirectory } : {}),
     getClientConfig: options.getClientConfig,
     getConfiguration: () => resolveOidcConfiguration(options.discoveryUrl, options.getClientConfig),
     authorize: options.authorize,

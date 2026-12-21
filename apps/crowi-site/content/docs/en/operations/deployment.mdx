@@ -100,6 +100,16 @@ Caddy forwards the WebSocket `Upgrade` automatically and provisions TLS for you:
 
 ```
 wiki.example.com {
+	# Compress text responses (API JSON, HTML, JS, CSS). Raw attachment delivery
+	# (GET/HEAD of `/api/attachments/<id>`, `<id>/original` and `by-key/*`) is
+	# excluded: compressing it would make the ETag and byte ranges describe
+	# bytes the browser never receives
+	@compressible not {
+		method GET HEAD
+		path_regexp ^/api/attachments/([0-9a-fA-F]{24}(/original)?|by-key/.+)$
+	}
+	encode @compressible zstd gzip
+
 	# HTTP API + attachments + OAuth/well-known metadata → api
 	# The api serves both OAuth metadata documents
 	# (`oauth-authorization-server` and RFC 9728 `oauth-protected-resource`),
@@ -127,6 +137,16 @@ wiki.example.com {
 ### nginx (Upgrade headers are manual)
 
 ```nginx
+# Compress text responses (API JSON, HTML, JS, CSS). Raw attachment delivery is
+# left uncompressed by the location below so its ETag and byte ranges stay valid
+gzip on;
+gzip_types application/json application/javascript text/css text/plain image/svg+xml;
+gzip_min_length 1024;
+
+location ~ "^/api/attachments/([0-9a-fA-F]{24}(/original)?|by-key/.+)$" {
+  gzip off;
+  proxy_pass http://api:3000;
+}
 location /api/         { proxy_pass http://api:3000; }
 location /files/       { proxy_pass http://api:3000; }
 location /.well-known/ { proxy_pass http://api:3000; }  # OAuth discovery, the MCP metadata (/.well-known/oauth-protected-resource and its /api/mcp form), etc.
@@ -143,6 +163,16 @@ location ~ ^/(collab|presence|notifications)(/|$) {
 
 location / { proxy_pass http://web:3000; }
 ```
+
+Raw attachment delivery (`/api/attachments/<id>`, `<id>/original`, `by-key/*`)
+answers with `Cache-Control: private, no-cache, no-transform` and an `ETag`, and
+supports `Range`. Browsers revalidate with the api on every use and get a
+body-less `304` when nothing changed. The front proxy must pass `ETag`, `Range`,
+`If-None-Match` and `If-Range` through to the api and return `206`, `304` and
+`Content-Range` untouched. It must not compress or transform these responses or
+store them in a shared cache (the api checks permissions on every request).
+If your proxy caches byte ranges, honour `private` and never serve a request that
+carries `Authorization` or a cookie from a shared cache.
 
 <Callout type="warn">
   The three realtime namespaces (`/collab`, `/presence`, `/notifications`)

@@ -18,14 +18,14 @@ import { getFederatedRegistrationRoute, logoutFederatedRegistrationRoute, submit
 import type { OpenAPIHono, RouteHandler } from '@hono/zod-openapi';
 import Debug from 'debug';
 
+import { normalizeExternalRoles } from 'src/auth/external-roles';
 import type Crowi from 'src/crowi';
 import type { FederatedHandoffStore } from 'src/service/federated-handoff';
+import { syncExternalRoles, warnInvalidExternalRoleReport } from 'src/service/page-access/external-role-sync';
 import { provisionPendingRegistration, terminalExpiry } from 'src/services/auth-registration';
-
-import type { CrowiHonoBindings } from '../app';
-
-import { INTERNAL_ERROR_BODY } from './_helpers/errors';
 import { resolveRequestLang } from 'src/util/request-lang';
+import type { CrowiHonoBindings } from '../app';
+import { INTERNAL_ERROR_BODY } from './_helpers/errors';
 
 const debug = Debug('crowi:hono:handlers:federatedRegistration');
 
@@ -104,6 +104,19 @@ export function submitPendingRegistration(deps: FederatedRegistrationRouteDeps):
         case 'approval_required':
           return c.json({ status: 'approval_required' as const }, 200);
         case 'active': {
+          const report = normalizeExternalRoles(outcome.registration.externalRoles);
+          if (report.kind === 'invalid') warnInvalidExternalRoleReport(outcome.identity.provider, outcome.user._id);
+          if (report.kind === 'report') {
+            // Before the handoff, so the new session never runs ahead of the memberships.
+            await syncExternalRoles(crowi, {
+              provider: outcome.identity.provider,
+              userId: outcome.user._id,
+              actorId: outcome.user._id,
+              reported: report.roles,
+              scope: { kind: 'registration', registrationId: outcome.registration.id },
+            });
+          }
+
           // AC-4/AC-8: never return a raw token pair from this endpoint —
           // `token` (this route's own `{token}` path param) reached the
           // browser via a URL redirect from Phase 1's callback, the same

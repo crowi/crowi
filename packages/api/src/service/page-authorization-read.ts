@@ -1,5 +1,5 @@
 import type { PageCallerAccess } from '@crowi/api-contract';
-import { Document, mongo, type QueryFilter, type Types } from 'mongoose';
+import { Document, type QueryFilter, type Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { AuthorizationModelError } from 'src/models/authorization-model-support';
 import { objectIdHex } from 'src/models/page-access-canonical';
@@ -7,20 +7,30 @@ import type { PageDocument } from 'src/models/page';
 import type { PolicySnapshotHead } from 'src/models/page-access-policy';
 import type { PagePermissionLevel } from 'src/models/page-permission-level';
 import {
-  buildReadEvidenceClause,
   type DecisionPageEvidence,
   extractId,
   hasPersistedReferenceShape,
   normalizeDecisionPageEvidence,
   normalizeReadPageEvidence,
 } from 'src/models/page-read-evidence';
-import { visiblePageGrantOr } from 'src/models/page-visibility';
+import {
+  assertAuthorizationFragmentWithinBudget,
+  AuthorizationQueryTooLargeError,
+  buildModelReadFilterFromSets,
+  legacyReadFilter,
+  MATCH_NOTHING,
+  MAX_AUTHORIZATION_QUERY_BSON_BYTES,
+  measureAuthorizationFragmentBytes,
+  pageListScopeToViewer,
+} from 'src/models/page-list-read-filter';
 import { createLogger, type LogData } from 'src/util/logger';
+import type { PageListLifecycle, PageListReadScope } from './page-list-read-scope';
 import { compareQueryAuthorization, isComparing } from './page-access/cutover-compare';
 import {
   AuthorizationUnavailableError,
   buildModelReadPredicate,
   collectModelAuthorizationSets,
+  collectModelReadFilterInputs,
   decideByModel,
   describeModelHandle,
   describeModelPage,
@@ -40,10 +50,10 @@ import { type CallerAccessCredential, projectCallerAccess } from './page-caller-
 import {
   type AuthorizationPageSnapshot,
   AuthorizationUnstableError,
-  buildLifecycleClause,
   type AuthorizePageReadOptions,
   type Decision,
   getPageAuthorizationService,
+  modelHandleOfContext,
   type PageDecisionOptions,
   type ReadViewerOptions,
 } from './page-authorization';
@@ -52,28 +62,8 @@ import {
 // test that replaces `createLogger` after boot must still be the one that receives the warning.
 const log = { warn: (message: string, data?: LogData) => createLogger('crowi:authorization:read').warn(message, data) };
 
-/** Everything an authorization fragment (chunks, transition and lifecycle clauses) may add to a query, in BSON bytes. */
-export const MAX_AUTHORIZATION_QUERY_BSON_BYTES = 8 * 1024 * 1024;
-
-/** The authorization fragment of a query grew past its byte budget. Nothing was truncated and nothing was sent. */
-export class AuthorizationQueryTooLargeError extends AuthorizationModelError {
-  constructor() {
-    super('query-too-large', 'authorization query fragment exceeds its size budget');
-  }
-}
-
-export function measureAuthorizationFragmentBytes(fragment: object): number {
-  return mongo.BSON.calculateObjectSize(fragment as mongo.Document);
-}
-
-/**
- * Refuse a fragment over budget instead of cutting clauses off: a truncated authorization clause would
- * silently widen or narrow what a query returns. The complete command a consumer sends is measured by
- * that consumer; this covers the authorization fragment it composes from.
- */
-export function assertAuthorizationFragmentWithinBudget(fragment: object): void {
-  if (measureAuthorizationFragmentBytes(fragment) > MAX_AUTHORIZATION_QUERY_BSON_BYTES) throw new AuthorizationQueryTooLargeError();
-}
+// The budget and its error class live in the shared list-filter leaf; they are re-exported from here for the existing importers.
+export { AuthorizationQueryTooLargeError, assertAuthorizationFragmentWithinBudget, MAX_AUTHORIZATION_QUERY_BSON_BYTES, measureAuthorizationFragmentBytes };
 
 /**
  * The viewer a list, count or search runs under: whose filter it is, and which authority built it. `authority` is set
@@ -100,8 +90,6 @@ export type PageSearchViewer = {
   shadow?: { viewer: PageViewer; authorization: PageSearchAuthorization };
 };
 
-const MATCH_NOTHING = { _id: { $in: [] } } as unknown as QueryFilter<PageDocument>;
-
 /**
  * The read-level entry flag: a decision reached through one of the adapters below at level `read` applies the
  * read-evidence conditions. Every other level keeps the decision it had.
@@ -109,26 +97,10 @@ const MATCH_NOTHING = { _id: { $in: [] } } as unknown as QueryFilter<PageDocumen
 const readEntryFor = (level: PagePermissionLevel): { readEntry?: true } => (level === 'read' ? { readEntry: true } : {});
 
 /**
- * The legacy list/count filter: real Pages only (no redirect stub), no Page in an authorization transition,
- * readable under the legacy grant rule, inside the lifecycle whitelist — always one `$and`, in this order. A
- * read-level viewer ends it with the read-evidence clause.
+ * Receives the model snapshot (null under legacy authority) that authorized a read, synchronously and only on allow.
+ * It lets the same request project the caller's operations from that snapshot instead of resolving a second one.
  */
-function legacyReadFilter(
-  actorId: Types.ObjectId,
-  level: PagePermissionLevel,
-  lifecycle: 'live' | 'any',
-  opts: { readEntry?: true } = {},
-): QueryFilter<PageDocument> {
-  if (level === 'none') return MATCH_NOTHING;
-  const clauses: Record<string, unknown>[] = [
-    { redirectTo: null },
-    { accessPolicyTransition: null },
-    { $or: visiblePageGrantOr(actorId) },
-    buildLifecycleClause(actorId, lifecycle),
-  ];
-  if (opts.readEntry) clauses.push(buildReadEvidenceClause());
-  return { $and: clauses } as unknown as QueryFilter<PageDocument>;
-}
+export type AuthorizedPageReadCapture = (handle: ModelAccessHandle | null) => void;
 
 /**
  * Point read of one Page. Under legacy authority the caller's snapshot decides for itself — a redirect stub
@@ -142,12 +114,15 @@ export async function authorizePageRead(
   actorId: Types.ObjectId,
   level: PagePermissionLevel = 'read',
   opts?: AuthorizePageReadOptions,
+  onAuthorized?: AuthorizedPageReadCapture,
 ): Promise<Decision> {
   const service = getPageAuthorizationService(crowi);
   const resolved = await service.resolveAccessContext(actorId, { kind: 'page', pageIds: [page._id] });
   if (resolved.kind !== 'ok') return 'deny-hidden';
   const decisionOpts: PageDecisionOptions = { ...opts, ...readEntryFor(level) };
-  return service.decide(page, resolved.context, level, decisionOpts);
+  const decision = await service.decide(page, resolved.context, level, decisionOpts);
+  if (decision === 'allow' && level === 'read') onAuthorized?.(modelHandleOfContext(crowi, resolved.context));
+  return decision;
 }
 
 export type AuthorizedRevisionPage = { decision: 'allow'; evidence: Readonly<PageVersionEvidence> } | { decision: Exclude<Decision, 'allow'> };
@@ -165,6 +140,7 @@ export async function authorizeRevisionPage(
   actorId: Types.ObjectId,
   level: PagePermissionLevel = 'read',
   opts?: AuthorizePageReadOptions,
+  onAuthorized?: AuthorizedPageReadCapture,
 ): Promise<AuthorizedRevisionPage> {
   let loaded: PageVersionEvidence | null;
   try {
@@ -180,6 +156,7 @@ export async function authorizeRevisionPage(
   const resolved = await service.resolveAccessContext(actorId, { kind: 'page', pageIds: [evidence.pageId] });
   if (resolved.kind !== 'ok') return { decision: 'deny-hidden' };
   const decision = await service.decideRevisionPage(evidence, resolved.context, level, { ...opts, ...readEntryFor(level) });
+  if (decision === 'allow' && level === 'read') onAuthorized?.(modelHandleOfContext(crowi, resolved.context));
   return decision === 'allow' ? { decision, evidence } : { decision };
 }
 
@@ -194,14 +171,48 @@ export async function authorizePagesRead(
   level: PagePermissionLevel = 'read',
   opts?: ReadViewerOptions,
 ): Promise<Map<string, Decision>> {
+  const decided = await decidePagesRead(crowi, pages, actorId, level, opts?.lifecycle ?? 'live');
+  if (decided.kind === 'ok') return decided.decisions;
+  return hideAll(pages);
+}
+
+const hideAll = (pages: readonly AuthorizationPageSnapshot[]): Map<string, Decision> => {
+  const hidden = new Map<string, Decision>();
+  for (const page of pages) hidden.set(objectIdHex(page._id), 'deny-hidden');
+  return hidden;
+};
+
+type PagesReadDecided = { kind: 'ok'; decisions: Map<string, Decision> } | { kind: 'denied' } | { kind: 'unstable' };
+
+/** The one resolve-then-decide both batch reads share; it never throws for a denied or unstable resolution, the callers choose. */
+async function decidePagesRead(
+  crowi: Crowi,
+  pages: readonly AuthorizationPageSnapshot[],
+  actorId: Types.ObjectId,
+  level: PagePermissionLevel,
+  lifecycle: NonNullable<ReadViewerOptions['lifecycle']>,
+): Promise<PagesReadDecided> {
   const service = getPageAuthorizationService(crowi);
   const resolved = await service.resolveAccessContext(actorId, { kind: 'page', pageIds: pages.map((p) => p._id) });
-  if (resolved.kind !== 'ok') {
-    const hidden = new Map<string, Decision>();
-    for (const page of pages) hidden.set(objectIdHex(page._id), 'deny-hidden');
-    return hidden;
-  }
-  return service.decideMany(pages, resolved.context, level, { lifecycle: opts?.lifecycle ?? 'live', ...readEntryFor(level) });
+  if (resolved.kind !== 'ok') return { kind: resolved.kind };
+  return { kind: 'ok', decisions: await service.decideMany(pages, resolved.context, level, { lifecycle, ...readEntryFor(level) }) };
+}
+
+/**
+ * Batch read of the Pages a stored list names (a bookmark, say), for one actor, at level `read` and lifecycle `any`
+ * (a readable trashed Page stays). A denied resolution hides every Page; an unstable one throws, so the caller fails
+ * instead of answering with a list nobody can tell is empty by mistake. Nothing is resolved for no Pages.
+ */
+export async function authorizeCandidatePagesRead(
+  crowi: Crowi,
+  pages: readonly AuthorizationPageSnapshot[],
+  actorId: Types.ObjectId,
+): Promise<Map<string, Decision>> {
+  if (pages.length === 0) return new Map();
+  const decided = await decidePagesRead(crowi, pages, actorId, 'read', 'any');
+  if (decided.kind === 'ok') return decided.decisions;
+  if (decided.kind === 'unstable') throw new AuthorizationUnstableError();
+  return hideAll(pages);
 }
 
 /**
@@ -211,21 +222,25 @@ export async function authorizePagesRead(
  */
 const viewerModelContexts = new WeakMap<PageViewer, { handle: ModelAccessHandle; lifecycle: 'live' | 'any' }>();
 
+type ResolvedModelViewer = { search: PageSearchViewer; scope: PageListReadScope | null };
+type ResolvedReadViewer = { viewer: PageViewer; scope: PageListReadScope | null };
+
 async function modelViewer(
   crowi: Crowi,
   actorId: Types.ObjectId,
   level: PagePermissionLevel,
-  lifecycle: 'live' | 'any',
+  lifecycle: PageListLifecycle,
   opts: { readEntry?: true } = {},
-): Promise<PageSearchViewer> {
+): Promise<ResolvedModelViewer> {
   const resolved = await resolveModelAccessContext(crowi, actorId, { kind: 'query' });
   if (resolved.kind === 'unstable') throw new AuthorizationUnstableError();
   if (resolved.kind === 'denied') {
-    return {
-      viewer: { id: actorId, readFilter: MATCH_NOTHING, authority: 'model' },
-      authorization: { allowedPolicyIds: [], allowedClaims: [], modelState: 'ready' },
-      authority: 'model',
-    };
+    const authorization: PageSearchAuthorization = { allowedPolicyIds: [], allowedClaims: [], modelState: 'ready' };
+    if (opts.readEntry) {
+      const scope: PageListReadScope = { kind: 'denied', authority: 'model', actorId: actorId.toHexString(), lifecycle };
+      return { search: { viewer: pageListScopeToViewer(scope), authorization, authority: 'model' }, scope };
+    }
+    return { search: { viewer: { id: actorId, readFilter: MATCH_NOTHING, authority: 'model' }, authorization, authority: 'model' }, scope: null };
   }
   return modelViewerOf(actorId, resolved.handle, level, lifecycle, opts);
 }
@@ -234,33 +249,55 @@ function modelViewerOf(
   actorId: Types.ObjectId,
   handle: ModelAccessHandle,
   level: PagePermissionLevel,
-  lifecycle: 'live' | 'any',
+  lifecycle: PageListLifecycle,
   opts: { readEntry?: true },
-): PageSearchViewer {
-  const readFilter = buildModelReadPredicate(handle, level, { lifecycle, ...opts });
-  assertAuthorizationFragmentWithinBudget(readFilter);
-  const sets = collectModelAuthorizationSets(handle, level);
-  const viewer: PageViewer = { id: actorId, readFilter, authority: 'model' };
+): ResolvedModelViewer {
+  const { actorId: handleActorId, sets } = collectModelReadFilterInputs(handle, level);
+  let viewer: PageViewer;
+  let scope: PageListReadScope | null = null;
+  if (opts.readEntry) {
+    if (!handleActorId.equals(actorId)) throw new Error('the authorization snapshot belongs to another actor');
+    scope = {
+      kind: 'model',
+      authority: 'model',
+      actorId: handleActorId.toHexString(),
+      lifecycle,
+      allowedPolicyIds: [...sets.allowedPolicyIds],
+      allowedClaims: sets.allowedClaims.map((claim) => ({ pageId: claim.pageId, policyId: claim.policyId })),
+    };
+    viewer = pageListScopeToViewer(scope);
+  } else {
+    viewer = { id: actorId, readFilter: buildModelReadFilterFromSets(handleActorId, sets, { lifecycle, ...opts }), authority: 'model' };
+  }
+  assertAuthorizationFragmentWithinBudget(viewer.readFilter);
   viewerModelContexts.set(viewer, { handle, lifecycle });
-  return { viewer, authorization: { ...sets, modelState: 'ready' }, authority: 'model' };
+  return { search: { viewer, authorization: { ...sets, modelState: 'ready' }, authority: 'model' }, scope };
 }
 
 /**
- * The viewer a list or count query runs under. Legacy builds it from the legacy grant rule without touching the database.
- * `sameRequestAs` is a viewer the same request already resolved for the same actor: under model authority the new
- * viewer is built on that viewer's snapshot instead of resolving the actor again.
+ * The viewer, and the list scope it was built from, that a read-level list or count runs under. Legacy builds it from
+ * the legacy grant rule without touching the database. `sameRequestAs` is a viewer the same request already resolved
+ * for the same actor: under model authority the new viewer is built on that viewer's snapshot instead of resolving
+ * the actor again. The scope is issued on read-level entry only; every other level yields `null`.
  */
-export async function readViewer(
+async function resolveReadViewer(
   crowi: Crowi,
   actorId: Types.ObjectId,
-  level: PagePermissionLevel = 'read',
+  level: PagePermissionLevel,
   opts?: ReadViewerOptions,
   sameRequestAs?: PageViewer,
-): Promise<PageViewer> {
+): Promise<ResolvedReadViewer> {
   const lifecycle = opts?.lifecycle ?? 'live';
   const entry = readEntryFor(level);
   if (readRequestAuthority(crowi).mode === 'legacy') {
-    const viewer: PageViewer = { id: actorId, readFilter: legacyReadFilter(actorId, level, lifecycle, entry), authority: 'legacy' };
+    let scope: PageListReadScope | null = null;
+    let viewer: PageViewer;
+    if (entry.readEntry) {
+      scope = { kind: 'legacy', authority: 'legacy', actorId: actorId.toHexString(), lifecycle };
+      viewer = pageListScopeToViewer(scope);
+    } else {
+      viewer = { id: actorId, readFilter: legacyReadFilter(actorId, level, lifecycle, entry), authority: 'legacy' };
+    }
     // While the cutover compares, the same request's model filter is measured against this one and only reported.
     if (isComparing(crowi)) {
       await compareQueryAuthorization(crowi, {
@@ -268,14 +305,64 @@ export async function readViewer(
         level,
         lifecycle,
         legacy: viewer,
-        model: () => modelViewer(crowi, actorId, level, lifecycle, entry).then((resolved) => resolved.viewer),
+        model: () => modelViewer(crowi, actorId, level, lifecycle, entry).then((resolved) => resolved.search.viewer),
       });
     }
-    return viewer;
+    return { viewer, scope };
   }
   const base = sameRequestAs?.authority === 'model' && sameRequestAs.id.equals(actorId) ? viewerModelContexts.get(sameRequestAs) : undefined;
-  if (base) return modelViewerOf(actorId, base.handle, level, lifecycle, entry).viewer;
-  return (await modelViewer(crowi, actorId, level, lifecycle, entry)).viewer;
+  const resolved = base ? modelViewerOf(actorId, base.handle, level, lifecycle, entry) : await modelViewer(crowi, actorId, level, lifecycle, entry);
+  return { viewer: resolved.search.viewer, scope: resolved.scope };
+}
+
+/** The viewer a list or count query runs under (see `resolveReadViewer`). */
+export async function readViewer(
+  crowi: Crowi,
+  actorId: Types.ObjectId,
+  level: PagePermissionLevel = 'read',
+  opts?: ReadViewerOptions,
+  sameRequestAs?: PageViewer,
+): Promise<PageViewer> {
+  return (await resolveReadViewer(crowi, actorId, level, opts, sameRequestAs)).viewer;
+}
+
+/**
+ * The viewer each issued list scope was built with, keyed by the scope object itself: a scope is only trusted when this
+ * resolution issued it, and the access projection reads the snapshot back through the same object.
+ */
+const listScopeViewers = new WeakMap<PageListReadScope, PageViewer>();
+
+/** The viewer an issued list scope was built with, or undefined for a scope no resolution here issued (a copy, a forgery). */
+export const getPageListScopeViewer = (scope: PageListReadScope): PageViewer | undefined => listScopeViewers.get(scope);
+
+/**
+ * What `actorId` may list at read level, as plain values: the authorization is resolved once, here, and the scope is
+ * what a repository filters with. `sameRequestAs` is a scope this request already had issued for the same actor: the new
+ * scope (another lifecycle) is derived from that scope's snapshot instead of resolving the actor again, and rejects if the
+ * authority it was issued under no longer holds.
+ */
+export async function readPageListScope(
+  crowi: Crowi,
+  actorId: Types.ObjectId,
+  lifecycle: PageListLifecycle,
+  sameRequestAs?: PageListReadScope,
+): Promise<PageListReadScope> {
+  let base: PageViewer | undefined;
+  if (sameRequestAs) {
+    base = listScopeViewers.get(sameRequestAs);
+    if (!base || sameRequestAs.actorId !== actorId.toHexString()) throw new Error('the list scope to derive from was not issued for this actor');
+    if (sameRequestAs.kind === 'denied') {
+      const denied: PageListReadScope = { kind: 'denied', authority: sameRequestAs.authority, actorId: sameRequestAs.actorId, lifecycle };
+      const viewer = pageListScopeToViewer(denied);
+      listScopeViewers.set(denied, viewer);
+      return denied;
+    }
+  }
+  const { viewer, scope } = await resolveReadViewer(crowi, actorId, 'read', { lifecycle }, base);
+  if (!scope) throw new Error('a read-level resolution issued no list scope');
+  if (sameRequestAs && scope.authority !== sameRequestAs.authority) throw new Error('the authority changed while the list scopes of one request were derived');
+  listScopeViewers.set(scope, viewer);
+  return scope;
 }
 
 /**
@@ -291,7 +378,7 @@ export async function readSearchViewer(
   opts?: ReadViewerOptions,
 ): Promise<PageSearchViewer> {
   const lifecycle = opts?.lifecycle ?? 'live';
-  if (readRequestAuthority(crowi).mode === 'model') return modelViewer(crowi, actorId, level, lifecycle);
+  if (readRequestAuthority(crowi).mode === 'model') return (await modelViewer(crowi, actorId, level, lifecycle)).search;
 
   const viewer: PageViewer = { id: actorId, readFilter: legacyReadFilter(actorId, level, lifecycle), authority: 'legacy' };
   const unavailable = { allowedPolicyIds: [], allowedClaims: [], modelState: 'unavailable' } as PageSearchAuthorization;
@@ -541,6 +628,22 @@ export async function projectViewerCallerAccess(
   return result;
 }
 
+/**
+ * Whether the snapshot that authorized this Page's read may also decide the caller's operations on it: the same actor,
+ * a model snapshot of the authority in force now, resting on the very evidence the Page was read with. Anything
+ * else is resolved afresh.
+ */
+function reuseApplies(reuse: ModelAccessHandle, actorId: Types.ObjectId, authorityVersion: number, page: PageDocument): boolean {
+  try {
+    const facts = describeModelHandle(reuse);
+    if (!facts.actorId.equals(actorId) || facts.authorityMode !== 'model' || facts.authorityVersion !== authorityVersion) return false;
+    const evidence = evidenceOfPage(page);
+    return evidence !== null && modelHandleRestsOnEvidence(reuse, evidence.pageId, evidence);
+  } catch {
+    return false;
+  }
+}
+
 const LEVELS_BELOW_MANAGE_DESCENDING: readonly PagePermissionLevel[] = ['manage', 'edit', 'comment'];
 
 /**
@@ -555,6 +658,7 @@ export async function readCallerAccessForPages(
   actorId: Types.ObjectId,
   credential: CallerAccessCredential,
   report: CallerAccessNullReporter = createCallerAccessNullReporter(),
+  reuse?: ModelAccessHandle,
 ): Promise<CallerAccessMap> {
   const ids = pages.map(idOf).filter((id): id is string => id !== null);
   const result = nullMap(ids);
@@ -574,16 +678,21 @@ export async function readCallerAccessForPages(
   if (real.length === 0) return result;
 
   let handle: ModelAccessHandle;
-  try {
-    const resolved = await resolveModelAccessContext(crowi, actorId, { kind: 'page', pageIds: real.map((page) => page._id) });
-    if (resolved.kind !== 'ok') {
-      report(resolved.kind === 'denied' ? 'actor-unavailable' : 'snapshot-unstable');
+  const only = real.length === 1 ? real[0] : undefined;
+  if (reuse && only && reuseApplies(reuse, actorId, authorityVersion, only)) {
+    handle = reuse;
+  } else {
+    try {
+      const resolved = await resolveModelAccessContext(crowi, actorId, { kind: 'page', pageIds: real.map((page) => page._id) });
+      if (resolved.kind !== 'ok') {
+        report(resolved.kind === 'denied' ? 'actor-unavailable' : 'snapshot-unstable');
+        return result;
+      }
+      handle = resolved.handle;
+    } catch (err) {
+      report('context-failed', err);
       return result;
     }
-    handle = resolved.handle;
-  } catch (err) {
-    report('context-failed', err);
-    return result;
   }
 
   for (const page of real) {

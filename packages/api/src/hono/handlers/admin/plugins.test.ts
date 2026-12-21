@@ -1475,3 +1475,35 @@ describe('PUT /api/admin/plugins/config — live verification (feature-plugin-co
     expect(res.body.verificationResults).toEqual([{ plugin: dependent.name, status: 'ok' }]);
   });
 });
+
+describe('GET /api/admin/plugins/config — @externalRoles (RFC-0028)', () => {
+  const rolePlugin: CrowiPlugin = {
+    name: '@crowi/plugin-synth-roles-test',
+    version: '0.0.0',
+    configSchema: z.object({
+      own: z.array(z.string()).describe('@externalRoles synth-roles Own roles').default([]),
+      foreign: z.array(z.string()).describe('@externalRoles google Foreign roles').default([]),
+      unregistered: z.array(z.string()).describe('@externalRoles nowhere Unregistered roles').default([]),
+    }),
+  };
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it('keeps the annotation only when it names a driver the plugin itself registered', async () => {
+    const { accessToken } = await createTestUser({ name: 'Roles Field Admin', username: 'rolesFieldAdmin', email: 'roles-field@example.com', admin: true });
+    jest.spyOn(crowi.pluginManager!, 'getLoadedPlugin').mockReturnValue(rolePlugin);
+    jest.spyOn(crowi.getPlugins().auth, 'list').mockReturnValue([
+      { driverName: 'synth-roles', plugin: rolePlugin.name },
+      { driverName: 'google', plugin: googlePlugin.name },
+    ]);
+
+    const res = await request(app).get('/api/admin/plugins/config').query({ name: rolePlugin.name }).set(authHeaders(accessToken));
+
+    expect(res.status).toBe(200);
+    expect(res.body.fields.map((f: { name: string; externalRoles?: unknown }) => [f.name, f.externalRoles])).toEqual([
+      ['own', { provider: 'synth-roles' }],
+      ['foreign', undefined],
+      ['unregistered', undefined],
+    ]);
+  });
+});

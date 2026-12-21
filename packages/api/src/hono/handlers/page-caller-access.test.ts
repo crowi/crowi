@@ -5,6 +5,7 @@ import * as evaluator from 'src/service/page-authorization-evaluator';
 import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
 import * as readAdapter from 'src/service/page-authorization-read';
 import * as callerAccess from 'src/service/page-caller-access';
+import { normalizeReadPageEvidence } from 'src/models/page-read-evidence';
 import * as loggerModule from 'src/util/logger';
 import { binding, collectionOf, publishPolicy, resetNonRootPolicies } from 'src/test/authorization-fixtures';
 import * as cutover from 'src/test/cutover-fixtures';
@@ -302,15 +303,18 @@ describe('caller access on page reads (GET /pages, /pages/list, /pages/children,
       await asModel(async () => {
         // Between the scan and the re-read the page moves to the trash, which the live read filter no longer returns.
         const Page = crowi.model('Page');
-        const scan = Page.findChildSegments.bind(Page);
-        jest.spyOn(Page, 'findChildSegments').mockImplementation(async (path, viewer, depth, options) =>
-          scan(path, viewer, depth, {
-            projectAccess: async (ids) => {
+        const find = Page.find.bind(Page);
+        jest.spyOn(Page, 'find').mockImplementation(((filter: Record<string, unknown>, ...rest: unknown[]) => {
+          const query = (find as (...args: unknown[]) => { exec: () => Promise<unknown> })(filter, ...rest);
+          if (filter && '$and' in filter && '_id' in filter) {
+            const exec = query.exec.bind(query);
+            query.exec = async () => {
               await Page.collection.updateOne({ _id: gone._id }, { $set: { status: 'deleted' } });
-              return options?.projectAccess ? options.projectAccess(ids) : new Map();
-            },
-          }),
-        );
+              return exec();
+            };
+          }
+          return query;
+        }) as never);
         const res = await request(app).get('/api/pages/children').query({ path: PREFIX }).set(authHeaders(reader.accessToken));
         expect(res.status).toBe(200);
         const node = (segment: string) => res.body.children.find((n: { segment: string }) => n.segment === segment);
@@ -360,7 +364,18 @@ describe('caller access on page reads (GET /pages, /pages/list, /pages/children,
       });
     });
 
-    it('returns the body with a null access when the page-scoped snapshot is unstable', async () => {
+    it('projects the access from the snapshot that authorized the body, with no second resolution', async () => {
+      const page = await anchored(`${PREFIX}doc`);
+      await asModel(async () => {
+        const resolve = jest.spyOn(evaluator, 'resolveModelAccessContext');
+        const res = await getById(page.id, reader.accessToken);
+        expect(res.status).toBe(200);
+        expect(res.body.page.access).toMatchObject({ authorityMode: 'model', effectiveLevel: 'read' });
+        expect(resolve).toHaveBeenCalledTimes(1);
+      });
+    });
+
+    it('returns the body with a null access when no snapshot is handed over and the fresh one is unstable', async () => {
       const page = await anchored(`${PREFIX}doc`);
       await asModel(async () => {
         const original = evaluator.resolveModelAccessContext;
@@ -368,10 +383,62 @@ describe('caller access on page reads (GET /pages, /pages/list, /pages/children,
           if (new Error().stack?.includes('readCallerAccessForPages')) return Promise.resolve({ kind: 'unstable' } as never);
           return original(...args);
         });
+        const project = readAdapter.readCallerAccessForPages;
+        jest
+          .spyOn(readAdapter, 'readCallerAccessForPages')
+          .mockImplementation((crowi, pages, actorId, credential, report) => project(crowi, pages, actorId, credential, report));
         const res = await getById(page.id, reader.accessToken);
         expect(res.status).toBe(200);
         expect(res.body.page.revision.body).toBe('body');
         expect(res.body.page.access).toBeNull();
+      });
+    });
+
+    it('starts the access projection and the three relation reads together on a detail read, and returns both', async () => {
+      const page = await anchored(`${PREFIX}doc`);
+      await asModel(async () => {
+        let started = 0;
+        let bothStarted!: () => void;
+        const together = new Promise<void>((resolve) => {
+          bothStarted = resolve;
+        });
+        const gate = async () => {
+          started += 1;
+          if (started === 4) bothStarted();
+          await together;
+        };
+        const project = readAdapter.readCallerAccessForPages;
+        const Like = crowi.model('Like');
+        const Seen = crowi.model('Seen');
+        const likeCounts = Like.getCountsByPageIds.bind(Like);
+        const seenCounts = Seen.getCountsByPageIds.bind(Seen);
+        const likedBy = Like.getLikedPageIdsByUser.bind(Like);
+        jest.spyOn(readAdapter, 'readCallerAccessForPages').mockImplementation(async (...args) => {
+          await gate();
+          return project(...args);
+        });
+        jest.spyOn(Like, 'getCountsByPageIds').mockImplementation(async (...args) => {
+          await gate();
+          return likeCounts(...args);
+        });
+        jest.spyOn(Seen, 'getCountsByPageIds').mockImplementation(async (...args) => {
+          await gate();
+          return seenCounts(...args);
+        });
+        jest.spyOn(Like, 'getLikedPageIdsByUser').mockImplementation(async (...args) => {
+          await gate();
+          return likedBy(...args);
+        });
+        const Page = crowi.model('Page');
+        const evidenceOf = async () => normalizeReadPageEvidence((await Page.findById(page.id)) as unknown as Record<string, unknown>);
+        const before = await evidenceOf();
+        const res = await getById(page.id, reader.accessToken);
+        expect(res.status).toBe(200);
+        expect(started).toBe(4);
+        expect(before).not.toBeNull();
+        expect(await evidenceOf()).toEqual(before);
+        expect(res.body.page.access).toEqual(expect.objectContaining({ effectiveLevel: 'read' }));
+        expect(res.body.page).toEqual(expect.objectContaining({ likerCount: 0, seenUsersCount: 0, isLiked: false }));
       });
     });
 
@@ -415,6 +482,17 @@ describe('caller access on page reads (GET /pages, /pages/list, /pages/children,
         const kept = accesses.find((a: unknown) => a !== null) as PageCallerAccess;
         expect(Object.keys(kept).sort()).toEqual(MODEL_ACCESS_KEYS);
         expect(kept.accountLevel).toBe('read');
+      });
+    });
+
+    it('answers a fixed 500 when the projection function itself rejects, which its contract rules out and no adapter hides', async () => {
+      await anchored(`${PREFIX}doc`);
+      await asModel(async () => {
+        jest.spyOn(readAdapter, 'projectViewerCallerAccess').mockRejectedValue(new Error('secret projection failure'));
+        const res = await request(app).get('/api/pages/list').query({ path: PREFIX }).set(authHeaders(reader.accessToken));
+        expect(res.status).toBe(500);
+        expect(res.body).toEqual({ error: { code: 'INTERNAL_ERROR', message: 'Internal server error' } });
+        expect(JSON.stringify(res.body)).not.toContain('secret');
       });
     });
 
@@ -552,9 +630,27 @@ describe('caller access on page reads (GET /pages, /pages/list, /pages/children,
         expect(segments(afterFailure)).toEqual(['area', 'doc']);
         for (const n of afterFailure.body.children) expect([n.pageAccess, n.portalAccess]).toEqual([null, null]);
 
-        jest.spyOn(crowi.model('Page'), 'findChildSegments').mockRejectedValue(new Error('scan failed'));
+        jest.restoreAllMocks();
+        const Page = crowi.model('Page');
+        const find = Page.find.bind(Page);
+        const failScan = jest.spyOn(Page, 'find').mockImplementation(((filter: Record<string, unknown>, ...rest: unknown[]) => {
+          if (filter && filter.path instanceof RegExp && !('_id' in filter)) throw new Error('scan failed');
+          return (find as (...args: unknown[]) => unknown)(filter, ...rest);
+        }) as never);
         const failedScan = await tree();
         expect([failedScan.status, failedScan.body]).toEqual([200, { children: [] }]);
+        failScan.mockRestore();
+
+        jest.spyOn(readAdapter, 'readPageListScope').mockRejectedValue(new Error('scope failed'));
+        const failedScope = await tree();
+        expect([failedScope.status, failedScope.body]).toEqual([200, { children: [] }]);
+        jest.restoreAllMocks();
+
+        jest.spyOn(crowi.model('User'), 'find').mockImplementation((() => {
+          throw new Error('updater lookup failed');
+        }) as never);
+        const failedUpdaters = await tree();
+        expect([failedUpdaters.status, failedUpdaters.body]).toEqual([200, { children: [] }]);
       });
     });
   });
@@ -578,4 +674,108 @@ describe('caller access on page reads (GET /pages, /pages/list, /pages/children,
       registries.active.search = original;
     }
   }
+  describe('a listing by creator (GET /pages/list?user=)', () => {
+    const byCreator = (token: string, query: Record<string, string | boolean> = {}) =>
+      request(app)
+        .get('/api/pages/list')
+        .query({ user: String(creator.user._id), ...query })
+        .set(authHeaders(token));
+    const idsOf = (res: request.Response) => (res.body.pages as { _id: string }[]).map((row) => row._id).sort();
+
+    it('states the access of every readable row, reports no failure, and tells each credential its own', async () => {
+      const doc = await anchored(`${PREFIX}doc`);
+      const other = await anchored(`${PREFIX}other`);
+      await asModel(async () => {
+        const warn = jest.fn();
+        jest.spyOn(loggerModule, 'createLogger').mockImplementation(() => ({ warn, info: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+        const res = await byCreator(reader.accessToken);
+        expect(res.status).toBe(200);
+        const rows = (res.body.pages as { _id: string; access: PageCallerAccess | null }[]).filter((row) => [doc.id, other.id].includes(row._id));
+        expect(rows).toHaveLength(2);
+        for (const row of rows) {
+          expect(row.access).not.toBeNull();
+          expect(row.access).toMatchObject({ authorityMode: 'model', accountLevel: 'read', effectiveLevel: 'read' });
+        }
+        expect(warn.mock.calls.map(([, data]) => (data as { code: string }).code)).not.toContain('evidence-malformed');
+
+        // The same row for a manager's read-only token: the account may manage, the credential may only read.
+        const narrowed = await byCreator(await pat(manager, ['pages:read']));
+        const row = (narrowed.body.pages as { _id: string; access: PageCallerAccess }[]).find((candidate) => candidate._id === doc.id);
+        expect(row?.access).toMatchObject({ accountLevel: 'manage', effectiveLevel: 'read', operations: ops('readContent') });
+      });
+    });
+
+    it('with include_deleted lists the readable published Page and leaves the trashed one out, with the access of the one it returns', async () => {
+      const published = await anchored(`${PREFIX}published`);
+      const trashed = await anchored(`/trash${PREFIX}trashed`, levels(), { status: 'deleted' });
+      await asModel(async () => {
+        const revalidate = jest.spyOn(evaluator, 'revalidateModelQueryHandle');
+        const res = await byCreator(reader.accessToken, { include_deleted: true });
+        expect(res.status).toBe(200);
+        const mine = (res.body.pages as { _id: string; access: unknown }[]).filter((row) => [published.id, trashed.id].includes(row._id));
+        expect(mine.length).toBeGreaterThanOrEqual(1);
+        expect(mine.map((row) => row._id)).toEqual([published.id]);
+        expect(mine[0].access).not.toBeNull();
+        expect(res.body.total).toBe(res.body.pages.length);
+        expect(revalidate).toHaveBeenCalled();
+      });
+    });
+
+    it('nulls every row when the snapshot moved, keeping the rows and the total', async () => {
+      await anchored(`${PREFIX}doc`);
+      await anchored(`${PREFIX}other`);
+      await asModel(async () => {
+        const before = await byCreator(reader.accessToken);
+        jest.spyOn(evaluator, 'revalidateModelQueryHandle').mockResolvedValue('moved');
+        const after = await byCreator(reader.accessToken);
+        expect(after.status).toBe(200);
+        expect(after.body.total).toBe(before.body.total);
+        expect(idsOf(after)).toEqual(idsOf(before));
+        expect(after.body.pages.every((row: { access: unknown }) => row.access === null)).toBe(true);
+      });
+    });
+
+    it('nulls only the row whose evidence or projection fails, keeping the others and the counts', async () => {
+      const doc = await anchored(`${PREFIX}doc`);
+      const other = await anchored(`${PREFIX}other`);
+      await asModel(async () => {
+        const original = evaluator.describeModelQueryPageAccess;
+        jest
+          .spyOn(evaluator, 'describeModelQueryPageAccess')
+          .mockImplementation((handle, evidence, path, lifecycle) =>
+            String(evidence.pageId) === doc.id ? { kind: 'invalid-read' } : original(handle, evidence, path, lifecycle),
+          );
+        const res = await byCreator(reader.accessToken);
+        expect(res.status).toBe(200);
+        const byId = Object.fromEntries(res.body.pages.map((row: { _id: string; access: unknown }) => [row._id, row.access]));
+        expect(byId[doc.id]).toBeNull();
+        expect(byId[other.id]).toMatchObject({ accountLevel: 'read' });
+        expect(res.body.total).toBe(res.body.pages.length);
+      });
+    });
+
+    it('is null for every row while the cutover is on the earlier authority, compares or is frozen', async () => {
+      await anchored(`${PREFIX}doc`);
+      await helpers.enableArmsForTest('model-authority');
+      for (const mode of ['legacy', 'compare', 'frozen'] as const) {
+        await cutover.withCutoverSnapshot(crowi, { mode }, async () => {
+          const res = await byCreator(reader.accessToken);
+          expect({ mode, status: res.status }).toEqual({ mode, status: 200 });
+          expect(res.body.pages.length).toBeGreaterThan(0);
+          expect({ mode, accesses: [...new Set(res.body.pages.map((row: { access: unknown }) => row.access))] }).toEqual({ mode, accesses: [null] });
+        });
+      }
+    });
+
+    it('answers a fixed 500 when the projection itself rejects', async () => {
+      await anchored(`${PREFIX}doc`);
+      await asModel(async () => {
+        jest.spyOn(readAdapter, 'projectViewerCallerAccess').mockRejectedValue(new Error('secret projection failure'));
+        const res = await byCreator(reader.accessToken);
+        expect(res.status).toBe(500);
+        expect(res.body).toEqual({ error: { code: 'INTERNAL_ERROR', message: 'Internal server error' } });
+        expect(JSON.stringify(res.body)).not.toContain('secret');
+      });
+    });
+  });
 });

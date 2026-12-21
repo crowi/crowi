@@ -8,9 +8,7 @@ This page explains how to build your own Crowi plugin using
 [Plugin architecture](./plugins-overview), and for the design background see
 [RFC-0001](https://github.com/crowi/crowi/blob/main/docs/rfcs/0001-plugin-architecture.md).
 
-> **Caution**: `@crowi/plugin-api` is currently at version `0.x`. The API
-> stability guarantee — working across every v2 minor — takes effect once it
-> reaches `2.x`; until then the contract may change.
+> **Note**: `@crowi/plugin-api` is versioned together with Crowi (Crowi 2.1.0 ships `@crowi/plugin-api@2.1.0`). Its API stability guarantee starts at `2.0.0`; pre-release versions are not covered, nor are extension points documented as not yet stable (such as `registerHooks`). Within `2.x` the contract only grows: a plugin that works on a Crowi 2.x release keeps working on every later 2.x release. If your plugin uses an API added in Crowi 2.y, declare that floor in its peer dependency (for example `"@crowi/plugin-api": "^2.1.0"`). Breaking changes come only with Crowi 3.0.
 
 ## What a plugin really is
 
@@ -100,8 +98,8 @@ const myPlugin: CrowiPlugin = {
 export default myPlugin;
 ```
 
-Two markers placed in a schema field's description — `@sensitive` and
-`@action` — change the admin UI behaviour. Their format and effect are
+Three markers placed in a schema field's description — `@sensitive`,
+`@action` and `@externalRoles` — change the admin UI behaviour. Their format and effect are
 listed in [Plugin SDK](./plugin-api).
 
 

@@ -94,3 +94,6 @@ export function requireProfile(command: Command): { profile: Profile; globals: G
   }
   return { profile, globals };
 }
+
+/** What a logically deleted account is called where its blank profile cannot be shown. */
+export const DELETED_USER_LABEL = '(deleted user)';

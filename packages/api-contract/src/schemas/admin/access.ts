@@ -1,5 +1,6 @@
 import { z } from '@hono/zod-openapi';
 import { ConfirmationDigestSchema, PagePermissionLevelSchema } from './roles';
+import { DeletedUserMarkerSchema } from '../user-public';
 
 /**
  * Wire shapes of the access administration routes (`/admin/access`): the root policy, the administrators'
@@ -27,7 +28,7 @@ export const BoundRoleNamesSchema = z.record(ObjectIdHexSchema, z.string());
  * Name and username of every user a policy binds, keyed by user id, whether or not the user is still active. A bound
  * user missing here no longer exists. Never an email.
  */
-export const BoundUserNamesSchema = z.record(ObjectIdHexSchema, z.object({ name: z.string(), username: z.string() }));
+export const BoundUserNamesSchema = z.record(ObjectIdHexSchema, z.object({ name: z.string(), username: z.string(), deleted: DeletedUserMarkerSchema }));
 
 /**
  * Names for the principals a response binds, resolved when it is read: `everyoneRoleId` labels the implicit Role,

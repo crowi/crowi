@@ -1,6 +1,7 @@
 import type { AccessChangeCommand } from '@crowi/api-contract';
 import { randomBytes } from 'node:crypto';
 import { Types } from 'mongoose';
+import { ROLE_SYNC_PROVIDER_NAME } from 'src/auth/external-roles';
 import type Crowi from 'src/crowi';
 import { type AuthorizationAuditKind, appendAuthorizationAuditEvent } from 'src/models/authorization-audit-event';
 import { type AuthorizationAuditProposal, isAuthorizationAuditProposal } from 'src/models/authorization-audit-proposal';
@@ -40,6 +41,7 @@ import {
   type AcceptedActorCas,
   assessManagerLoss,
   compareAndSetRoleIds,
+  MAX_ROLES_PER_USER,
   type ManagerLossDigest,
   type ManagerLossResult,
   readRoleIdsCasEvidence,
@@ -48,6 +50,7 @@ import {
   replayRoleRemoval,
 } from 'src/models/user-authorization-state';
 import { readRequestAuthority } from '../page-authorization-evaluator';
+import { readRoleMappingConfirmationFacts } from './admin-role-reads';
 import type { AuditAppender, AuthorizationOperationPorts, DurableIntentEvidence, DurableIntentEvidenceInspector } from './authorization-operation-types';
 import {
   type AuthorizationOperationDispatcher,
@@ -88,9 +91,10 @@ import {
   type UnvalidatedBinding,
   validatePageAccessBindings,
 } from './policy-bindings';
+import { isRoleSyncingProvider, type RoleOwnership, readRoleOwnership } from './role-ownership';
 
 /**
- * The four administrative operation kinds: Role writes (create, update, external-key set / unset), Role
+ * The four administrative operation kinds: Role writes (create, update, external-key set / unset / label), Role
  * deletion, membership changes and the root-policy replacement. Each runs on the shared operation protocol:
  * a fixed intent accepted once per idempotency key, a domain compare-and-set that stores its own receipt,
  * then the audit and invalidation obligations, then one terminal result built only from that receipt.
@@ -129,6 +133,8 @@ const AUDIT_KIND_OF: Record<AdminAction, AuthorizationAuditKind> = {
   update: 'role.update',
   'external-key.set': 'external-key.set',
   'external-key.unset': 'external-key.unset',
+  // A label change has no audit kind of its own; its descriptor's `detail` tells it apart.
+  'external-key.label': 'external-key.set',
   delete: 'role.delete',
   add: 'membership.add',
   remove: 'membership.remove',
@@ -138,6 +144,10 @@ const AUDIT_KIND_OF: Record<AdminAction, AuthorizationAuditKind> = {
 const DETAIL_CODE = /^[a-z0-9-]{1,64}$/;
 const CONFIRMATION_DIGEST = /^[0-9a-f]{64}$/;
 export const EXTERNAL_KEY_PROVIDER = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+const EXTERNAL_SYNC_DETAIL_PREFIX = 'external-sync-';
+
+const isExternalKeyAction = (action: unknown): action is ExternalKeyAction =>
+  action === 'external-key.set' || action === 'external-key.unset' || action === 'external-key.label';
 
 const isCanonicalIso = (value: unknown): value is string =>
   typeof value === 'string' && !Number.isNaN(Date.parse(value)) && new Date(value).toISOString() === value;
@@ -301,8 +311,7 @@ export async function convergeClosedAdminOperation(crowi: Crowi, operation: Auth
       const write = readRoleWriteIntent(operation.intent);
       if (!write) return 'done';
       await releaseRoleAdminReservation(crowi, { roleId: write.roleId, operationId: operation._id });
-      if (write.action === 'external-key.set' || write.action === 'external-key.unset')
-        await releaseRoleExternalKeyReservation(crowi, { operationId: operation._id, pair: write.pair });
+      if (isExternalKeyWrite(write)) await releaseRoleExternalKeyReservation(crowi, { operationId: operation._id, pair: write.pair });
       return 'done';
     }
     case 'role-delete': {
@@ -320,10 +329,27 @@ export async function convergeClosedAdminOperation(crowi: Crowi, operation: Auth
 // Intents
 // ---------------------------------------------------------------------------------------------
 
+/** The member count and `manage` flag an administrator was shown before a Role's first mapping to a role-syncing provider. */
+export type RoleMappingConfirmation = { memberCount: number; managesPolicy: boolean };
+
+type ExternalKeyCommand =
+  | { action: 'external-key.set'; roleId: Types.ObjectId; pair: ExternalKeyPair; label?: string; confirmation?: RoleMappingConfirmation }
+  | { action: 'external-key.unset'; roleId: Types.ObjectId; pair: ExternalKeyPair }
+  | { action: 'external-key.label'; roleId: Types.ObjectId; pair: ExternalKeyPair; label: string | null };
+
 type RoleWriteIntent =
   | { action: 'create'; roleId: Types.ObjectId; values: RoleWriteValues & { displayName: string } }
   | { action: 'update'; roleId: Types.ObjectId; expectedNormalizedName?: string; expectedStateRevision?: Types.ObjectId | null; values: RoleWriteValues }
-  | { action: ExternalKeyAction; roleId: Types.ObjectId; pair: ExternalKeyPair };
+  | ExternalKeyCommand;
+
+const isExternalKeyWrite = (write: RoleWriteIntent): write is ExternalKeyCommand => isExternalKeyAction(write.action);
+
+function readMappingConfirmation(raw: unknown): RoleMappingConfirmation | null {
+  if (!isRecord(raw)) return null;
+  const { memberCount, managesPolicy } = raw;
+  if (typeof memberCount !== 'number' || !Number.isSafeInteger(memberCount) || memberCount < 0 || typeof managesPolicy !== 'boolean') return null;
+  return { memberCount, managesPolicy };
+}
 
 /**
  * A plan's captured `stateRevision`, stored as lowercase hex (or `null` for a Role that never had one). `undefined`
@@ -382,12 +408,29 @@ function readRoleWriteIntent(intent: unknown): RoleWriteIntent | null {
       ...(expectedStateRevision !== undefined ? { expectedStateRevision } : {}),
     };
   }
-  if (write.action === 'external-key.set' || write.action === 'external-key.unset') {
-    const pair = write.pair;
-    if (!isRecord(pair) || typeof pair.provider !== 'string' || typeof pair.externalId !== 'string') return null;
-    return { action: write.action, roleId, pair: { provider: pair.provider, externalId: pair.externalId } };
+  if (!isExternalKeyAction(write.action)) return null;
+  const raw = write.pair;
+  if (!isRecord(raw) || typeof raw.provider !== 'string' || typeof raw.externalId !== 'string') return null;
+  const pair = { provider: raw.provider, externalId: raw.externalId };
+  switch (write.action) {
+    case 'external-key.set': {
+      if (write.label !== undefined && typeof write.label !== 'string') return null;
+      const confirmation = write.confirmation === undefined ? undefined : readMappingConfirmation(write.confirmation);
+      if (confirmation === null) return null;
+      return {
+        action: write.action,
+        roleId,
+        pair,
+        ...(typeof write.label === 'string' ? { label: write.label } : {}),
+        ...(confirmation ? { confirmation } : {}),
+      };
+    }
+    case 'external-key.unset':
+      return { action: write.action, roleId, pair };
+    case 'external-key.label':
+      if (write.label !== null && typeof write.label !== 'string') return null;
+      return { action: write.action, roleId, pair, label: write.label };
   }
-  return null;
 }
 
 type MembershipIntent = {
@@ -399,7 +442,21 @@ type MembershipIntent = {
   confirmationDigest: string | null;
   /** A plan's captured role set of the user; the post-acceptance validation compares it, the command itself does not read it. */
   expectedRoleIds: Types.ObjectId[] | null;
+  /** Set when role sync issued this change: the only way it may touch a Role that provider owns. */
+  externalSyncProvider: string | null;
 };
+
+/**
+ * The sync marker is kept in the stored intent, so a resumed operation is judged exactly like a new one. A
+ * plan's intent never carries it, whatever its `detail` says.
+ */
+function readExternalSyncProvider(intent: Record<string, unknown>): string | null {
+  if (readPlanContext(intent) !== null) return null;
+  const detail = isRecord(intent.audit) ? intent.audit.detail : undefined;
+  if (typeof detail !== 'string' || !detail.startsWith(EXTERNAL_SYNC_DETAIL_PREFIX)) return null;
+  const provider = detail.slice(EXTERNAL_SYNC_DETAIL_PREFIX.length);
+  return ROLE_SYNC_PROVIDER_NAME.test(provider) ? provider : null;
+}
 
 function readMembershipIntent(intent: unknown): MembershipIntent | null {
   if (!isRecord(intent) || !isRecord(intent.membership)) return null;
@@ -431,6 +488,7 @@ function readMembershipIntent(intent: unknown): MembershipIntent | null {
     nextRoleIds,
     confirmationDigest: typeof m.confirmationDigest === 'string' ? m.confirmationDigest : null,
     expectedRoleIds,
+    externalSyncProvider: readExternalSyncProvider(intent),
   };
 }
 
@@ -574,7 +632,7 @@ export function mapAdminSuccessResponse(operation: {
         if (!isRecord(result.role)) return null;
         return { status: operation.action === 'create' ? 201 : 200, body: { ...base, role: result.role } };
       }
-      if (operation.action === 'external-key.set' || operation.action === 'external-key.unset') {
+      if (isExternalKeyAction(operation.action)) {
         return isRecord(result.externalKey) ? { status: 200, body: { ...base, externalKey: result.externalKey } } : null;
       }
       return null;
@@ -604,7 +662,7 @@ export const inspectRoleWriteIntentEvidence: DurableIntentEvidenceInspector = as
   const role = await readRoleAdminWriteEvidence(crowi, { roleId: write.roleId, operationId: operation._id });
   if (role.kind === 'applied') return { kind: 'applied-current' };
   if (role.kind === 'corrupt') return corrupt;
-  if (write.action === 'external-key.set' || write.action === 'external-key.unset') {
+  if (isExternalKeyWrite(write)) {
     const pair = await readRoleExternalKeyWriteEvidence(crowi, { pair: write.pair, operationId: operation._id });
     if (pair.kind === 'applied') return { kind: 'applied-current' };
     if (pair.kind === 'issuing') return { kind: 'indeterminate', code: 'external-key-write-uncertain' };
@@ -690,7 +748,13 @@ export type AdminFailureDetails = {
   roleId?: string;
   userId?: string;
   bindingErrors?: { index: number; code: string }[];
+  provider?: string;
+  providers?: string[];
+  memberCount?: number;
+  managesPolicy?: boolean;
 };
+
+type Refusal = { code: string; details?: AdminFailureDetails };
 
 type ExecOutcome =
   | { kind: 'completed' }
@@ -820,7 +884,7 @@ async function executeRoleWrite(exec: Exec): Promise<ExecOutcome> {
     const own = await readRoleAdminWriteEvidence(crowi, { roleId: write.roleId, operationId });
     if (own.kind === 'applied') return finishRoleWrite(exec, write, own.result);
     // The external key applied under the private pair record, and the Role has not taken the receipt yet.
-    if (write.action !== 'external-key.set' && write.action !== 'external-key.unset') return flagForRecovery(exec, 'corrupt-evidence');
+    if (!isExternalKeyWrite(write)) return flagForRecovery(exec, 'corrupt-evidence');
     const pair = await readRoleExternalKeyWriteEvidence(crowi, { pair: write.pair, operationId });
     if (pair.kind !== 'applied') return flagForRecovery(exec, 'corrupt-evidence');
     return transferExternalKeyReceipt(exec, write, pair.result);
@@ -847,7 +911,7 @@ async function executeRoleWrite(exec: Exec): Promise<ExecOutcome> {
   if (state.kind === 'missing') return fail(exec, 'not-found');
   if (state.kind === 'inactive') return fail(exec, 'role-inactive');
 
-  if (write.action === 'external-key.set' || write.action === 'external-key.unset') {
+  if (isExternalKeyWrite(write)) {
     const pairEvidence = await readRoleExternalKeyWriteEvidence(crowi, { pair: write.pair, operationId });
     if (pairEvidence.kind === 'not-applied') {
       await releaseRoleAdminReservation(crowi, { roleId: write.roleId, operationId });
@@ -872,13 +936,29 @@ async function executeRoleWrite(exec: Exec): Promise<ExecOutcome> {
     return code ? fail(exec, code) : { kind: 'pending' };
   }
 
+  // Judged while the Role is reserved, so two providers cannot both find it free and take it.
+  if (write.action === 'external-key.set' && isRoleSyncingProvider(crowi, write.pair.provider)) {
+    const refusal = await roleSyncMappingRefusal(crowi, write);
+    if (refusal) {
+      await releaseRoleExternalKeyReservation(crowi, { operationId, pair: write.pair });
+      await releaseRoleAdminReservation(crowi, { roleId: write.roleId, operationId });
+      return fail(exec, refusal.code, refusal.details);
+    }
+  }
+
   const pairReserved = await reserveRoleExternalKeyWrite(crowi, { operationId, roleId: write.roleId, pair: write.pair, action: write.action });
   if (pairReserved === 'busy') {
     await releaseRoleAdminReservation(crowi, { roleId: write.roleId, operationId });
     return fail(exec, 'authorization-operation-in-progress');
   }
   if (!(await leaseHeld(exec))) return { kind: 'lease-lost' };
-  const written = await applyRoleExternalKeyWrite(crowi, { operationId, roleId: write.roleId, pair: write.pair, action: write.action });
+  const written = await applyRoleExternalKeyWrite(crowi, {
+    operationId,
+    roleId: write.roleId,
+    pair: write.pair,
+    action: write.action,
+    ...(write.action !== 'external-key.unset' ? { label: write.label } : {}),
+  });
   switch (written.kind) {
     case 'applied':
       if (!(await markApplied(exec))) return { kind: 'lease-lost' };
@@ -896,12 +976,26 @@ async function executeRoleWrite(exec: Exec): Promise<ExecOutcome> {
   }
 }
 
+/** Why a Role may not be mapped to this role-syncing provider, or `null` when it may. */
+async function roleSyncMappingRefusal(crowi: Crowi, write: Extract<ExternalKeyCommand, { action: 'external-key.set' }>): Promise<Refusal | null> {
+  const [role] = (await readActiveRoles(crowi, { ids: [write.roleId] })).items;
+  if (!role) return { code: 'role-inactive' };
+  if (role.membership === 'implicit-all') return { code: 'role-implicit' };
+
+  const ownership = await readRoleOwnership(crowi, write.roleId);
+  const owners = ownership.kind === 'owned' ? [ownership.provider] : ownership.kind === 'conflicted' ? ownership.providers : [];
+  const other = owners.find((provider) => provider !== write.pair.provider);
+  if (other !== undefined) return { code: 'external-key-owner-conflict', details: { provider: other } };
+  if (owners.length > 0) return null;
+
+  const facts = await readRoleMappingConfirmationFacts(crowi, write.roleId);
+  if (!write.confirmation) return { code: 'mapping-confirmation-required', details: facts };
+  const current = write.confirmation.memberCount === facts.memberCount && write.confirmation.managesPolicy === facts.managesPolicy;
+  return current ? null : { code: 'mapping-confirmation-stale', details: facts };
+}
+
 /** Copy the pair record's own receipt onto the Role's reservation, then finish from it. */
-async function transferExternalKeyReceipt(
-  exec: Exec,
-  write: Extract<RoleWriteIntent, { pair: ExternalKeyPair }>,
-  receipt: ExternalKeyWriteResult,
-): Promise<ExecOutcome> {
+async function transferExternalKeyReceipt(exec: Exec, write: ExternalKeyCommand, receipt: ExternalKeyWriteResult): Promise<ExecOutcome> {
   const applied = await applyRoleWrite(exec.handle.crowi, {
     operationId: exec.handle.id,
     intent: { action: write.action, roleId: write.roleId, receipt: { ...receipt } },
@@ -1004,8 +1098,6 @@ async function executeRoleDelete(exec: Exec): Promise<ExecOutcome> {
 
 // ---- membership-change ----
 
-const MAX_ROLES_PER_ACTOR = 64;
-
 /**
  * The membership result built from the actor's state as it stands once its relation rows are reconciled. Used
  * where the evidence, not this holder, decides whether the change is still current: an applied change another
@@ -1072,6 +1164,22 @@ async function finishSuperseded(exec: Exec, membership: MembershipIntent): Promi
   });
 }
 
+/**
+ * A Role owned by a role-syncing provider is changed only by that provider's sync. A sync whose provider no
+ * longer owns the Role is refused too: what it computed from no longer holds.
+ */
+function ownershipRefusal(ownership: RoleOwnership, externalSyncProvider: string | null): Refusal | null {
+  switch (ownership.kind) {
+    case 'unowned':
+      return externalSyncProvider === null ? null : { code: 'role-ownership-changed' };
+    case 'owned':
+      if (externalSyncProvider === null) return { code: 'role-owned', details: { provider: ownership.provider } };
+      return externalSyncProvider === ownership.provider ? null : { code: 'role-ownership-changed' };
+    case 'conflicted':
+      return { code: 'role-ownership-conflict', details: { providers: [...ownership.providers] } };
+  }
+}
+
 async function membershipPreflight(exec: Exec, membership: MembershipIntent): Promise<ExecOutcome | null> {
   const crowi = exec.handle.crowi;
   const [active] = (await readActiveRoles(crowi, { ids: [membership.roleId] })).items;
@@ -1088,12 +1196,14 @@ async function membershipPreflight(exec: Exec, membership: MembershipIntent): Pr
     if (state.kind === 'missing') return fail(exec, 'not-found');
     if (active?.membership === 'implicit-all') return fail(exec, 'role-implicit');
   }
+  const refusal = ownershipRefusal(await readRoleOwnership(crowi, membership.roleId), membership.externalSyncProvider);
+  if (refusal) return fail(exec, refusal.code, refusal.details);
   const actor = await readUserAuthorizationState(crowi, membership.userId);
   if (actor.generation !== membership.expectedGeneration) return fail(exec, 'actor-generation-stale');
   const isMember = actor.roleIds.some((id) => id.equals(membership.roleId));
   if (membership.action === 'add' && isMember) return fail(exec, 'already-a-member');
   if (membership.action === 'remove' && !isMember) return fail(exec, 'not-a-member');
-  if (membership.action === 'add' && actor.roleIds.length >= MAX_ROLES_PER_ACTOR) return fail(exec, 'role-limit-exceeded');
+  if (membership.action === 'add' && actor.roleIds.length >= MAX_ROLES_PER_USER) return fail(exec, 'role-limit-exceeded');
   return null;
 }
 
@@ -1466,16 +1576,17 @@ const auditBase = (context: AdminOperationContext, kind: AuthorizationAuditKind,
 export type RoleWriteRequest =
   | { action: 'create'; values: RoleWriteValues & { displayName: string } }
   | { action: 'update'; roleId: Types.ObjectId; expectedNormalizedName?: string; values: RoleWriteValues }
-  | { action: ExternalKeyAction; roleId: Types.ObjectId; pair: ExternalKeyPair };
+  | ExternalKeyCommand;
 
 const ROLE_WRITE_COMMAND: Record<RoleWriteAction, string> = {
   create: 'admin.roles.create',
   update: 'admin.roles.update',
   'external-key.set': 'admin.roles.external-key.set',
   'external-key.unset': 'admin.roles.external-key.unset',
+  'external-key.label': 'admin.roles.external-key.label',
 };
 
-/** Create, update, or set / unset one external key of a Role. */
+/** Create, update, or set / unset / label one external key of a Role. */
 export async function runRoleWrite(crowi: Crowi, context: AdminOperationContext, request: RoleWriteRequest): Promise<AdminOperationOutcome> {
   // A create picks its Role id before begin, so every holder of the operation inserts the same row.
   const roleId = request.action === 'create' ? new Types.ObjectId() : request.roleId;
@@ -1493,14 +1604,27 @@ export async function runRoleWrite(crowi: Crowi, context: AdminOperationContext,
   } else {
     roleWrite.pair = { provider: request.pair.provider, externalId: request.pair.externalId };
     target = { roleId: roleHex, provider: request.pair.provider };
-    fingerprintInput = { roleId: roleHex, pair: request.pair };
+    // What only some requests carry enters the fingerprint only when given, so an operation stored without it still replays.
+    const extra: Record<string, unknown> = {};
+    if (request.action === 'external-key.label') extra.label = request.label;
+    if (request.action === 'external-key.set') {
+      if (request.label !== undefined) extra.label = request.label;
+      if (request.confirmation !== undefined) extra.confirmation = request.confirmation;
+    }
+    Object.assign(roleWrite, extra);
+    fingerprintInput = { roleId: roleHex, pair: request.pair, ...extra };
   }
+  const audit = auditBase(context, AUDIT_KIND_OF[request.action], target);
   return startAdminOperation(crowi, context, {
     kind: 'role-write',
     action: request.action,
     command: ROLE_WRITE_COMMAND[request.action],
     request: fingerprintInput,
-    intent: { roleWrite, audit: auditBase(context, AUDIT_KIND_OF[request.action], target), invalidation: { kind: 'role', roleId: roleHex } },
+    intent: {
+      roleWrite,
+      audit: request.action === 'external-key.label' ? { ...audit, detail: 'label' } : audit,
+      invalidation: { kind: 'role', roleId: roleHex },
+    },
   });
 }
 
@@ -1516,9 +1640,16 @@ export async function runRoleDelete(crowi: Crowi, context: AdminOperationContext
   });
 }
 
-export type MembershipChangeRequest =
+export type MembershipChangeRequest = (
   | { action: 'add'; roleId: Types.ObjectId; userId: Types.ObjectId }
-  | { action: 'remove'; roleId: Types.ObjectId; userId: Types.ObjectId; confirmDestructive?: boolean; confirmationDigest?: string };
+  | { action: 'remove'; roleId: Types.ObjectId; userId: Types.ObjectId; confirmDestructive?: boolean; confirmationDigest?: string }
+) & {
+  /** Role sync only: the provider on whose report the change is made. No HTTP request can set it. */
+  externalSyncProvider?: string;
+};
+
+/** The command name a membership change is stored under: part of the operation's identity. */
+export const membershipCommandOf = (action: MembershipAction): string => (action === 'add' ? 'admin.roles.members.add' : 'admin.roles.members.remove');
 
 const sortedUniqueHex = (ids: readonly Types.ObjectId[]): string[] => [...new Set(ids.map(objectIdHex))].sort();
 
@@ -1526,6 +1657,8 @@ const sortedUniqueHex = (ids: readonly Types.ObjectId[]): string[] => [...new Se
 export async function runMembershipChange(crowi: Crowi, context: AdminOperationContext, request: MembershipChangeRequest): Promise<AdminOperationOutcome> {
   const roleHex = objectIdHex(request.roleId);
   const userHex = objectIdHex(request.userId);
+  const syncProvider = request.externalSyncProvider;
+  if (syncProvider !== undefined && !ROLE_SYNC_PROVIDER_NAME.test(syncProvider)) return { kind: 'invalid-request' };
   // The expected generation and, for an add, the next set are read now and fixed in the intent; the fingerprint
   // is the request alone, so a resend under the same key reaches the stored operation whatever the row reads now.
   const actor = await readUserAuthorizationState(crowi, request.userId);
@@ -1540,14 +1673,16 @@ export async function runMembershipChange(crowi: Crowi, context: AdminOperationC
     if (confirmed) membership.confirmationDigest = request.confirmationDigest;
     fingerprintInput = { ...fingerprintInput, confirmationDigest: confirmed ? request.confirmationDigest : null };
   }
+  if (syncProvider !== undefined) fingerprintInput = { ...fingerprintInput, externalSync: syncProvider };
+  const audit = auditBase(context, AUDIT_KIND_OF[request.action], { roleId: roleHex, userId: userHex });
   return startAdminOperation(crowi, context, {
     kind: 'membership-change',
     action: request.action,
-    command: request.action === 'add' ? 'admin.roles.members.add' : 'admin.roles.members.remove',
+    command: membershipCommandOf(request.action),
     request: fingerprintInput,
     intent: {
       membership,
-      audit: auditBase(context, request.action === 'add' ? 'membership.add' : 'membership.remove', { roleId: roleHex, userId: userHex }),
+      audit: syncProvider === undefined ? audit : { ...audit, detail: `${EXTERNAL_SYNC_DETAIL_PREFIX}${syncProvider}` },
       invalidation: { kind: 'actor', userId: userHex },
     },
   });
@@ -1738,7 +1873,7 @@ export function buildPlanAdminRequest(input: PlanAdminCommand): AdminOperationRe
       return {
         kind: 'membership-change',
         action,
-        command: action === 'add' ? 'admin.roles.members.add' : 'admin.roles.members.remove',
+        command: membershipCommandOf(action),
         request,
         intent: {
           membership,

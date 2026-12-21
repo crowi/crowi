@@ -1,21 +1,31 @@
+import { type PageCallerAccess, PageCallerAccessSchema, PageSchema, PageWithCallerAccessSchema, PageWithRevisionSchema } from '@crowi/api-contract';
 import type { CodeBlockRenderer, PluginLogger, RenderActor } from '@crowi/plugin-api';
 import { Types } from 'mongoose';
 import type { PluginRenderCacheModel } from 'src/models/plugin-render-cache';
 import type { RevisionMetaContent } from 'src/models/revision';
+import type { UserDocument } from 'src/models/user';
 import { renderFallbackCard } from 'src/renderer/core/link-card/render-card';
 import { RENDERER_PIPELINE_VERSION } from 'src/renderer/version';
-import type { UserDocument } from 'src/models/user';
+import { computePageViewArtifacts } from 'src/service/page-view';
 import { crowi } from 'src/test/setup';
+import { pushRevisionForTest } from 'src/test/page-write-helpers';
+import { createPageViaApi, createTestUser } from 'src/test/test-helpers';
+import { toPageMutationResponse } from './page-mutation-response';
+import { toPageViewResponse } from './page-view-response';
+import { pickRenderedAstShape } from './rendered-ast-negotiation';
 import {
-  type EnrichedPage,
-  type PageLike,
-  type PopulatedRevision,
   computeRevisionRenderArtifactsAsync,
+  type EnrichedPage,
+  hasProjectedRevision,
   isPopulatedRevision,
   isPopulatedRevisionListRow,
+  type PageLike,
+  type PopulatedRevision,
   pageToListRowResponse,
   pageToResponse,
   populatePageRelationData,
+  toPageMutationRowSource,
+  toPageViewRowSource,
   toRevisionResponse,
 } from './page-response';
 
@@ -796,6 +806,7 @@ describe('RFC-0020 §1 — content type discriminator', () => {
     const page = makePage({ contentType: 'markdown', revision: makeRevision({ contentType: 'artifact' }) } as Partial<EnrichedPage>);
     const response = pageToResponse(page);
     expect(response.contentType).toBe('markdown');
+    if (!hasProjectedRevision(response)) throw new Error('expected a projected revision');
     expect(response.revision.contentType).toBe('artifact');
   });
 });
@@ -957,5 +968,433 @@ describe('list-row guard and serializer', () => {
     expect(legacy.revision).toMatchObject({ contentType: 'markdown', author: null, format: 'markdown' });
     expect(pageToListRowResponse(enriched(revisionId)).revision).toBeUndefined();
     expect(pageToListRowResponse(enriched(undefined)).revision).toBeUndefined();
+  });
+});
+
+describe('pageToResponse — public projection', () => {
+  const PAGE_ID = new Types.ObjectId('64b000000000000000000001');
+  const REV_ID = new Types.ObjectId('64b000000000000000000002');
+  const LATEST_ID = new Types.ObjectId('64b000000000000000000003');
+  const USER_ID = new Types.ObjectId('64b000000000000000000004');
+  const CREATED = new Date('2024-01-02T03:04:05.000Z');
+  const UPDATED = new Date('2024-02-03T04:05:06.000Z');
+  const ACCESS: PageCallerAccess = {
+    authorityMode: 'model',
+    accountLevel: 'edit',
+    effectiveLevel: 'edit',
+    operations: { readContent: true, addComment: true, editContent: true, revertRevision: false, writeAttachments: true, changePolicy: false },
+  };
+
+  const user = () => ({
+    _id: USER_ID,
+    username: 'alice',
+    name: 'Alice',
+    email: 'alice@example.com',
+    image: null,
+    createdAt: CREATED,
+    status: 1,
+    password: 'secret-hash',
+    apiToken: 'tok',
+    $__: { internal: true },
+    __v: 3,
+  });
+
+  const revision = (overrides: Partial<PopulatedRevision> = {}) =>
+    ({
+      _id: REV_ID,
+      path: '/proj',
+      body: '# body',
+      format: 'markdown',
+      author: user(),
+      createdAt: CREATED,
+      meta: { toc: [{ text: 'h', anchorId: 'h', level: 1 }], secretInternal: 'x' },
+      renderedAst: { type: 'root', children: [] },
+      rendererVersion: '9.9.9',
+      editVia: 'pat',
+      contentType: 'markdown',
+      page: PAGE_ID,
+      parentRevisionId: LATEST_ID,
+      savedBy: USER_ID,
+      contributors: [USER_ID],
+      message: 'm',
+      __v: 1,
+      ...overrides,
+    }) as unknown as PopulatedRevision;
+
+  const page = (overrides: Record<string, unknown> = {}) => {
+    const base = {
+      _id: PAGE_ID,
+      path: '/proj',
+      revision: revision(),
+      redirectTo: null,
+      status: 'published',
+      grant: 1,
+      grantedUsers: [USER_ID],
+      creator: user(),
+      lastUpdateUser: user(),
+      commentCount: 2,
+      extended: { custom: { nested: [1, 2] } },
+      createdAt: CREATED,
+      updatedAt: UPDATED,
+      contentType: 'markdown',
+      yjsState: Buffer.from('x'),
+      effectiveAccessPolicyId: new Types.ObjectId(),
+      accessGeneration: 4,
+      historyTracking: 'on',
+      __v: 7,
+      likerCount: 5,
+      seenUsersCount: 6,
+      isLiked: true,
+      latestRevision: LATEST_ID,
+      ...overrides,
+    };
+    return base as unknown as EnrichedPage;
+  };
+
+  const PUBLIC_USER = {
+    _id: USER_ID.toString(),
+    id: USER_ID.toString(),
+    username: 'alice',
+    name: 'Alice',
+    email: 'alice@example.com',
+    image: null,
+    createdAt: CREATED.toISOString(),
+  };
+
+  const json = (value: unknown) => JSON.parse(JSON.stringify(value));
+
+  it('emits only public page, revision and user fields', () => {
+    const response = json(pageToResponse(page(), { withMeta: true, withRenderedAst: true }));
+
+    expect(response).toEqual({
+      _id: PAGE_ID.toString(),
+      path: '/proj',
+      revision: {
+        _id: REV_ID.toString(),
+        path: '/proj',
+        format: 'markdown',
+        author: PUBLIC_USER,
+        createdAt: CREATED.toISOString(),
+        contentType: 'markdown',
+        body: '# body',
+        editVia: 'pat',
+        meta: { toc: [{ text: 'h', anchorId: 'h', level: 1 }] },
+        renderedAst: { type: 'root', children: [] },
+        rendererVersion: '9.9.9',
+      },
+      redirectTo: null,
+      status: 'published',
+      grant: 1,
+      creator: PUBLIC_USER,
+      lastUpdateUser: PUBLIC_USER,
+      commentCount: 2,
+      extended: { custom: { nested: [1, 2] } },
+      createdAt: CREATED.toISOString(),
+      updatedAt: UPDATED.toISOString(),
+      latestRevision: LATEST_ID.toString(),
+      likerCount: 5,
+      seenUsersCount: 6,
+      isLiked: true,
+      contentType: 'markdown',
+    });
+    expect(PageWithRevisionSchema.safeParse(response).success).toBe(true);
+  });
+
+  it('omits the Markdown-derived revision fields unless asked for', () => {
+    const response = json(pageToResponse(page()));
+    expect(Object.keys(response.revision).sort()).toEqual(['_id', 'author', 'body', 'contentType', 'createdAt', 'editVia', 'format', 'path']);
+  });
+
+  it('keeps the current revision id and counts on the original page', () => {
+    // `toObject()` drops the dynamic properties, so they must be read off the original page.
+    const withToObject = (dynamic: Record<string, unknown>) => {
+      const plain = page({ latestRevision: undefined, likerCount: undefined, seenUsersCount: undefined, isLiked: undefined }) as unknown as Record<
+        string,
+        unknown
+      >;
+      return { ...plain, toObject: () => ({ ...plain }), ...dynamic } as unknown as EnrichedPage;
+    };
+    const cases: Array<[string, Record<string, unknown>, Record<string, unknown>]> = [
+      [
+        'ObjectId',
+        { latestRevision: LATEST_ID, likerCount: 1, seenUsersCount: 2, isLiked: true },
+        { latestRevision: LATEST_ID.toString(), likerCount: 1, seenUsersCount: 2, isLiked: true },
+      ],
+      [
+        'string',
+        { latestRevision: 'abc', likerCount: 0, seenUsersCount: 0, isLiked: false },
+        { latestRevision: 'abc', likerCount: 0, seenUsersCount: 0, isLiked: false },
+      ],
+      ['absent', { likerCount: 3, seenUsersCount: 4, isLiked: false }, { likerCount: 3, seenUsersCount: 4, isLiked: false }],
+    ];
+    for (const [, dynamic, expected] of cases) {
+      const response = json(pageToResponse(withToObject(dynamic)));
+      expect(response).toMatchObject(expected);
+      if (!('latestRevision' in expected)) expect('latestRevision' in response).toBe(false);
+      // The displayed (past) revision and the latest one are distinct ids.
+      if (expected.latestRevision) expect(response.revision._id).not.toBe(response.latestRevision);
+    }
+  });
+
+  it('omits unpopulated revision refs and keeps legacy defaults', () => {
+    const light = { _id: REV_ID, path: '/proj', createdAt: CREATED };
+    for (const value of [REV_ID, null, undefined, light]) {
+      const response = json(pageToResponse(page({ revision: value })));
+      expect('revision' in response).toBe(false);
+      expect(PageSchema.safeParse(response).success).toBe(true);
+    }
+
+    const legacy = json(
+      pageToResponse(
+        page({
+          creator: USER_ID,
+          lastUpdateUser: null,
+          createdAt: undefined,
+          updatedAt: undefined,
+          contentType: undefined,
+          status: undefined,
+          redirectTo: undefined,
+          commentCount: undefined,
+          revision: revision({ contentType: undefined, format: undefined, createdAt: undefined }),
+        }),
+      ),
+    );
+    expect(legacy.creator).toBeNull();
+    expect(legacy.lastUpdateUser).toBeNull();
+    expect(legacy.createdAt).toBe(new Date(0).toISOString());
+    expect('updatedAt' in legacy).toBe(false);
+    expect('status' in legacy).toBe(false);
+    expect(legacy.redirectTo).toBeNull();
+    expect(legacy.commentCount).toBe(0);
+    expect(legacy.contentType).toBe('markdown');
+    expect(legacy.revision).toMatchObject({ contentType: 'markdown', format: 'markdown', createdAt: new Date(0).toISOString() });
+
+    const deleted = json(pageToResponse(page({ creator: { ...user(), status: 4, username: undefined, email: undefined } })));
+    expect(deleted.creator.deleted).toBe(true);
+  });
+
+  it('keeps explicit caller access and omits absent access', () => {
+    const absent = json(pageToResponse(page()));
+    expect('access' in absent).toBe(false);
+    expect('access' in json(pageToResponse(page(), {}))).toBe(false);
+    expect('access' in json(pageToResponse(page(), { access: undefined }))).toBe(false);
+
+    const unknown = json(pageToResponse(page(), { access: null }));
+    expect(unknown.access).toBeNull();
+    expect(PageWithCallerAccessSchema.safeParse(unknown).success).toBe(true);
+
+    const value = json(pageToResponse(page(), { access: ACCESS }));
+    expect(value.access).toEqual(ACCESS);
+    expect(PageCallerAccessSchema.safeParse(value.access).success).toBe(true);
+    expect(PageWithCallerAccessSchema.safeParse(value).success).toBe(true);
+
+    const projected = pageToResponse(page(), { access: ACCESS });
+    expect(hasProjectedRevision(projected)).toBe(true);
+    expect(hasProjectedRevision(pageToResponse(page({ revision: null })))).toBe(false);
+  });
+});
+
+describe('populatePageRelationData — the model statics receive the same arguments through the shared relation read', () => {
+  it('passes string page ids, the viewer as an ObjectId and a primary read to all three statics', async () => {
+    const Like = crowi.model('Like');
+    const Seen = crowi.model('Seen');
+    const likeSpy = jest.spyOn(Like, 'getCountsByPageIds');
+    const seenSpy = jest.spyOn(Seen, 'getCountsByPageIds');
+    const likedSpy = jest.spyOn(Like, 'getLikedPageIdsByUser');
+    const viewer = { _id: new Types.ObjectId() } as unknown as UserDocument;
+    const first = new Types.ObjectId();
+    const second = new Types.ObjectId();
+    try {
+      await populatePageRelationData(
+        crowi,
+        [
+          { _id: first, path: '/a' },
+          { _id: second, path: '/b' },
+          { _id: first, path: '/a' },
+        ],
+        viewer,
+      );
+      const ids = [first.toString(), second.toString()];
+      expect(likeSpy.mock.calls).toEqual([[ids, { readPreference: 'primary' }]]);
+      expect(seenSpy.mock.calls).toEqual([[ids, { readPreference: 'primary' }]]);
+      expect(likedSpy.mock.calls).toHaveLength(1);
+      const [likedIds, actor, options] = likedSpy.mock.calls[0];
+      expect(likedIds).toEqual(ids);
+      expect(String(actor)).toBe(viewer._id.toString());
+      expect(options).toEqual({ readPreference: 'primary' });
+    } finally {
+      likeSpy.mockRestore();
+      seenSpy.mockRestore();
+      likedSpy.mockRestore();
+    }
+  });
+});
+
+describe('toPageViewRowSource — the same page JSON as the document mapper', () => {
+  const viewJson = (page: Parameters<typeof toPageViewRowSource>[0], relations = { likerCount: 0, seenUsersCount: 0, isLiked: false }) =>
+    JSON.parse(
+      JSON.stringify(
+        toPageViewResponse({ kind: 'ok', row: toPageViewRowSource(page), relations, access: null, artifacts: null }, undefined, pickRenderedAstShape),
+      ),
+    );
+  const documentJson = (page: EnrichedPage) => JSON.parse(JSON.stringify(pageToResponse(page, { withMeta: true, withRenderedAst: true, access: null })));
+
+  it('is equal for a populated page with its users and revision, and carries the latest revision id', async () => {
+    const { user, accessToken } = await createTestUser({ name: 'pvr', username: `pvr-${Date.now()}`, email: `pvr-${Date.now()}@example.test` });
+    const created = await createPageViaApi(accessToken, `/user/${user.username}/pvr`, '# Head\n\ntext [[Link]]');
+    const page = await crowi.model('Page').findPageByIdAndGrantedUser(created._id, user);
+    const enriched = Object.assign(page, { likerCount: 0, seenUsersCount: 0, isLiked: false }) as unknown as EnrichedPage;
+    expect(viewJson(page)).toEqual(documentJson(enriched));
+    expect(viewJson(page).latestRevision).toBe(viewJson(page).revision._id);
+  });
+
+  it('is equal when the creator is a deleted user and when the revision is gone', async () => {
+    const { user, accessToken } = await createTestUser({ name: 'pvr2', username: `pvr2-${Date.now()}`, email: `pvr2-${Date.now()}@example.test` });
+    const created = await createPageViaApi(accessToken, `/user/${user.username}/pvr2`, 'text');
+    const Page = crowi.model('Page');
+    const page = await Page.findPageByIdAndGrantedUser(created._id, user);
+    (page.creator as unknown as { status: number }).status = 4;
+    const deleted = Object.assign(page, { likerCount: 0, seenUsersCount: 0, isLiked: false }) as unknown as EnrichedPage;
+    expect(viewJson(page)).toEqual(documentJson(deleted));
+    expect(viewJson(page).creator).toMatchObject({ deleted: true });
+
+    const unpopulated = await Page.findOne({ _id: created._id });
+    const bare = Object.assign(unpopulated as NonNullable<typeof unpopulated>, { likerCount: 0, seenUsersCount: 0, isLiked: false }) as unknown as EnrichedPage;
+    expect(viewJson(unpopulated as NonNullable<typeof unpopulated>)).toEqual(documentJson(bare));
+    expect(viewJson(unpopulated as NonNullable<typeof unpopulated>)).not.toHaveProperty('revision');
+  });
+
+  it('shared detail conversion preserves stored render source and legacy dates', async () => {
+    const { user, accessToken } = await createTestUser({ name: 'pvr3', username: `pvr3-${Date.now()}`, email: `pvr3-${Date.now()}@example.test` });
+    const created = await createPageViaApi(accessToken, `/user/${user.username}/pvr3`, '# Head\n\ntext');
+    const Page = crowi.model('Page');
+    const page = await Page.findPageByIdAndGrantedUser(created._id, user);
+    const row = toPageViewRowSource(page);
+    const mutation = toPageMutationRowSource(page);
+
+    // The live Revision's stored AST is the same object, not a copy; meta comes from the plain revision.
+    const live = page.revision as unknown as PopulatedRevision;
+    expect(row.renderSource?.renderedAst).toBe(live.renderedAst);
+    expect(row.revision?.renderedAst).toBe(live.renderedAst);
+    expect(row.renderSource?.body).toBe(live.body);
+    expect(row.revision?.meta).toEqual(row.renderSource?.meta);
+    // The mutation row is the view row's common part: same base and revision, no render properties.
+    expect(mutation.revision).toEqual(expect.objectContaining({ id: row.revision?.id, body: row.revision?.body }));
+    for (const key of ['meta', 'renderedAst', 'rendererVersion', 'renderSource']) expect(mutation).not.toHaveProperty(key);
+    expect(mutation.revision).not.toHaveProperty('renderedAst');
+    expect(mutation.createdAt).toEqual(row.createdAt);
+
+    // A legacy row without dates keeps both projections at null, and a missing Revision leaves both without one.
+    const bare = (await Page.findOne({ _id: created._id })) as NonNullable<Awaited<ReturnType<typeof Page.findOne>>>;
+    bare.set('createdAt', undefined);
+    bare.set('updatedAt', undefined);
+    expect(toPageViewRowSource(bare)).toMatchObject({ createdAt: null, updatedAt: null, revision: null, renderSource: null });
+    expect(toPageMutationRowSource(bare)).toMatchObject({ createdAt: null, updatedAt: null });
+    expect(toPageMutationRowSource(bare)).not.toHaveProperty('revision');
+  });
+
+  it('preserves populated revisions without stored meta', async () => {
+    const stamp = Date.now();
+    const { user, accessToken } = await createTestUser({ name: 'pvr4', username: `pvr4-${stamp}`, email: `pvr4-${stamp}@example.test` });
+    const Page = crowi.model('Page');
+    const Revision = crowi.model('Revision');
+    const relations = { likerCount: 1, seenUsersCount: 2, isLiked: false };
+    const legacy = await createPageViaApi(accessToken, `/user/${user.username}/pvr4-md`, '# Legacy Heading\n\nbody text');
+    const artifactBody = '<html><body>artifact</body></html>';
+    const artifactPage = await Page.create({
+      path: `/user/${user.username}/pvr4-artifact`,
+      creator: user._id,
+      lastUpdateUser: user._id,
+      grant: 1,
+      grantedUsers: [],
+    });
+    const artifactRevision = await Revision.prepareRevision(artifactPage, artifactBody, user, {
+      contentType: 'artifact',
+      artifactPreWrite: { ok: true, body: artifactBody },
+    });
+    await pushRevisionForTest(artifactPage, artifactRevision, user);
+
+    // The legacy Markdown Revision predates stored meta, AST and renderer version.
+    await Revision.collection.updateOne({ _id: new Types.ObjectId(legacy.revision._id) }, { $unset: { meta: 1, renderedAst: 1, rendererVersion: 1 } });
+    for (const id of [legacy._id, String(artifactPage._id)]) {
+      const page = await Page.findPageByIdAndGrantedUser(id, user);
+      const revisionId = (page.revision as unknown as PopulatedRevision & { _id: Types.ObjectId })._id;
+      const stored = await Revision.collection.findOne({ _id: revisionId });
+      expect(stored).not.toBeNull();
+      expect(stored).not.toHaveProperty('meta');
+      expect((page.toObject().revision as PopulatedRevision).meta).toBeUndefined();
+
+      const row = toPageViewRowSource(page);
+      expect(row.revision?.meta).toBeUndefined();
+      expect(row.renderSource?.meta).toBeUndefined();
+      expect(row.revision?.body).toBe((page.revision as unknown as PopulatedRevision).body);
+
+      const artifacts = await computePageViewArtifacts(
+        async ({ storedMeta, storedAst, body, actor, storedRendererVersion, pageId }) =>
+          computeRevisionRenderArtifactsAsync(crowi, storedMeta, storedAst, body, actor, storedRendererVersion, pageId),
+        row,
+        String(user._id),
+      );
+      const json = JSON.parse(JSON.stringify(toPageViewResponse({ kind: 'ok', row, relations, access: null, artifacts }, undefined, pickRenderedAstShape)));
+      if (id === legacy._id) {
+        // Rendered on the fly from the body: the heading is in the supplied meta and AST, nothing is written back.
+        expect(artifacts?.meta?.toc?.[0]?.anchorId).toBe(firstHeadingId(artifacts?.renderedAst));
+        expect(json.revision.meta.toc[0].text).toBe('Legacy Heading');
+        expect(json.revision.renderedAst).toBeDefined();
+      } else {
+        expect(artifacts).toBeNull();
+        expect(json.revision.contentType).toBe('artifact');
+        expect(json.revision).not.toHaveProperty('meta');
+        expect(json.revision).not.toHaveProperty('renderedAst');
+        expect(json.revision.body).toBe(artifactBody);
+      }
+      expect(await Revision.collection.findOne({ _id: revisionId, meta: { $exists: true } })).toBeNull();
+
+      // The mutation response carries the same Revision body and the same fields as the document mapper.
+      const mutationJson = JSON.parse(JSON.stringify(toPageMutationResponse({ kind: 'ok', row: toPageMutationRowSource(page), relations })));
+      expect(mutationJson).toEqual(JSON.parse(JSON.stringify(pageToResponse(Object.assign(page, relations) as unknown as EnrichedPage))));
+      expect(mutationJson.revision.body).toBe(json.revision.body);
+    }
+  });
+});
+
+describe('toPageMutationRowSource — the default page JSON of the document mapper', () => {
+  const relations = { likerCount: 3, seenUsersCount: 2, isLiked: true };
+  const mutationJson = (page: Parameters<typeof toPageMutationRowSource>[0]) =>
+    JSON.parse(JSON.stringify(toPageMutationResponse({ kind: 'ok', row: toPageMutationRowSource(page), relations })));
+  const documentJson = (page: EnrichedPage) => JSON.parse(JSON.stringify(pageToResponse(page)));
+  const enrich = (page: object) => Object.assign(page, relations) as unknown as EnrichedPage;
+
+  it('is equal for a populated page, carries the revision body and no meta, AST or access', async () => {
+    const { user, accessToken } = await createTestUser({ name: 'pmr', username: `pmr-${Date.now()}`, email: `pmr-${Date.now()}@example.test` });
+    const created = await createPageViaApi(accessToken, `/user/${user.username}/pmr`, '# Head\n\ntext [[Link]]');
+    const page = await crowi.model('Page').findPageByIdAndGrantedUser(created._id, user);
+    const json = mutationJson(page);
+    expect(json).toEqual(documentJson(enrich(page)));
+    expect(json.revision.body).toContain('text');
+    for (const key of ['meta', 'renderedAst', 'rendererVersion']) expect(json.revision).not.toHaveProperty(key);
+    expect(json).not.toHaveProperty('access');
+    expect(PageWithRevisionSchema.safeParse(json).success).toBe(true);
+  });
+
+  it('is equal when the creator is a deleted user, when the revision is gone and for a legacy page without dates', async () => {
+    const { user, accessToken } = await createTestUser({ name: 'pmr2', username: `pmr2-${Date.now()}`, email: `pmr2-${Date.now()}@example.test` });
+    const created = await createPageViaApi(accessToken, `/user/${user.username}/pmr2`, 'text');
+    const Page = crowi.model('Page');
+    const page = await Page.findPageByIdAndGrantedUser(created._id, user);
+    (page.creator as unknown as { status: number }).status = 4;
+    expect(mutationJson(page)).toEqual(documentJson(enrich(page)));
+    expect(mutationJson(page).creator).toMatchObject({ deleted: true });
+
+    const unpopulated = (await Page.findOne({ _id: created._id })) as NonNullable<Awaited<ReturnType<typeof Page.findOne>>>;
+    expect(mutationJson(unpopulated)).toEqual(documentJson(enrich(unpopulated)));
+    expect(mutationJson(unpopulated)).not.toHaveProperty('revision');
+
+    // Dates missing from the stored row fall back to the epoch, as the document mapper does.
+    const bare = (await Page.findOne({ _id: created._id })) as NonNullable<typeof unpopulated>;
+    bare.set('createdAt', undefined);
+    bare.set('updatedAt', undefined);
+    expect(mutationJson(bare)).toEqual(documentJson(enrich(bare)));
+    expect(mutationJson(bare).createdAt).toBe(new Date(0).toISOString());
   });
 });

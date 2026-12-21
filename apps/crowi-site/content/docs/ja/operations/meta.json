@@ -23,6 +23,8 @@
     "---管理画面---",
     "admin",
     "federated-auth",
+    "discord",
+    "external-role-sync",
     "ai-integrations",
     "slack",
     "---保守---",

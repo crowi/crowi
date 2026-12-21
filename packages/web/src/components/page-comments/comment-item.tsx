@@ -6,6 +6,7 @@ import { Loader2, Trash2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { UserAvatar } from '@/components/user-avatar';
 import { formatDistanceToNow } from '@/lib/date-utils';
+import { displayUserName } from '@/lib/page-display-user';
 
 interface CommentItemProps {
   comment: Comment;
@@ -37,7 +38,7 @@ export function CommentItem({ comment, canDelete, isDeleting, onDelete, isNew }:
       <div className="flex-1 min-w-0">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2 text-sm">
-            <span className="font-medium">{creator?.name ?? creator?.username ?? m['page_comments.unknown_user']()}</span>
+            <span className="font-medium">{creator ? displayUserName(creator, m['page_comments.unknown_user']()) : m['page_comments.unknown_user']()}</span>
             <span className="text-muted-foreground text-xs">{formatDistanceToNow(comment.createdAt)}</span>
           </div>
           {canDelete && onDelete && (

@@ -9,6 +9,7 @@ import {
 } from '@crowi/api-contract';
 import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
+import { nullOrValue } from 'src/models/access-components';
 import { type AuthorizationAuditKind, appendAuthorizationAuditEvent, readAuthorizationAuditEventByOperationId } from 'src/models/authorization-audit-event';
 import { canonicalJson, isObjectId, isRecord, SnapshotIntegrityError, sha256Hex } from 'src/models/authorization-model-support';
 import {
@@ -30,7 +31,7 @@ import { readCurrentPolicy } from 'src/models/page-access-policy';
 import { readSnapshotManifest } from 'src/models/page-access-snapshot-manifest';
 import { acquirePointerOperationGate, readPointerOperationGate, releasePointerOperationGate } from 'src/models/pointer-operation-gate';
 import { reconcileActorRelations } from 'src/models/user-authorization-state';
-import { loadRawPageVersionEvidence, type PageVersionEvidence } from 'src/service/page-authorization-evaluator';
+import { loadRawPageVersionEvidence, type PageVersionEvidence, readRequestAuthority } from 'src/service/page-authorization-evaluator';
 import { indexPageInSearchByIdStrict } from 'src/util/page-search-index';
 import { getActivationSnapshot } from './activation-snapshot';
 import { recordRecoveryPolicyHistory } from './anchor-ops';
@@ -74,9 +75,10 @@ import {
   readPointerOperationFinal,
   readPreparedPolicySnapshotRef,
   releaseMarkerWithHistory,
+  retirePolicyChangedLinkClaims,
 } from './pointer-operation';
-import { accessPolicyFollowedEvent, createPolicySideReader, pointerChangeOf } from './policy-history-sides';
 import { createSnapshot, type DestructiveReason, isLegacyPublicGrant, validateRecoveryManagerAddition } from './policy-bindings';
+import { accessPolicyFollowedEvent, createPolicySideReader, pointerChangeOf } from './policy-history-sides';
 import {
   adoptionSourceOf,
   adoptOrphanPageMarker,
@@ -1465,6 +1467,11 @@ type AdoptReceipt = {
   observedGeneration: number;
   final: { policyId: string; headRevision: string; authorizationPath: string };
   source: Record<string, unknown>;
+  /**
+   * Whether the Page followed the final policy both before the adopted operation and when it was adopted. Only then are
+   * its link claims kept; a receipt without it retires them.
+   */
+  keepsLinkClaims?: boolean;
 };
 
 const readAdoptReceipt = (progress: RecoveryRepairProgress): AdoptReceipt | null => {
@@ -1473,6 +1480,16 @@ const readAdoptReceipt = (progress: RecoveryRepairProgress): AdoptReceipt | null
     return null;
   if (!isRecord(raw.final) || !isRecord(raw.source)) return null;
   return raw as unknown as AdoptReceipt;
+};
+
+/**
+ * Whether a marked Page followed `policyId` before the operation that marked it and still does: the stored pointer and
+ * the marker's sealed source both name it. An unreadable marker proves nothing about the policy before.
+ */
+const followsBeforeAndNow = (meta: Extract<Awaited<ReturnType<typeof readRecoveryPageMetadata>>, { kind: 'readable' }>, policyId: Types.ObjectId): boolean => {
+  const raw = meta.marker?.sourceDigestInputs.effectiveAccessPolicyId;
+  const before = isRecord(raw) ? nullOrValue(raw) : null;
+  return !!meta.evidence.effectiveAccessPolicyId?.equals(policyId) && isObjectId(before) && before.equals(policyId);
 };
 
 const adoptSteps = (progress: RecoveryRepairProgress): Record<string, unknown> => (isRecord(progress.adoptSteps) ? progress.adoptSteps : {});
@@ -1546,6 +1563,7 @@ async function adoptMarker(
       observedGeneration: meta.evidence.accessGeneration,
       final: { policyId: fixed.targetPolicyId, headRevision: expected.targetRevision, authorizationPath: meta.evidence.path },
       source: adoptionSourceOf(meta.evidence, meta.evidence.accessGeneration) as unknown as Record<string, unknown>,
+      keepsLinkClaims: followsBeforeAndNow(meta, id(fixed.targetPolicyId)),
     };
     const recorded = await advanceOperationProgress(repair, {
       firstDurableStep: true,
@@ -1611,6 +1629,17 @@ async function adoptMarker(
       const indexed = await indexPageInSearchByIdStrict(crowi, fixed.pageId);
       if (!indexed.ok) return pending('REPAIR_CHILD_PENDING');
       if (!(await step({ strict: true }))) return LEASE_LOST;
+    }
+    // Claims taken under the policy before are retired while the marker is still held, so a stop cannot skip them. Under
+    // the legacy authority no claim grants and the step is not recorded, so an adoption resumed after the cutover retires.
+    if (
+      receipt.keepsLinkClaims !== true &&
+      readRequestAuthority(crowi).mode === 'model' &&
+      adoptSteps(repair.progress as RecoveryRepairProgress).linkClaimsRetired !== true
+    ) {
+      if (!(await retirePolicyChangedLinkClaims(crowi, { pageId, actorId: id(repair.operation.actorKey) })))
+        return pending('AUTHORIZATION_INVALIDATION_PENDING');
+      if (!(await step({ linkClaimsRetired: true }))) return LEASE_LOST;
     }
     // At least one invalidation attempt before the release; whether it was accepted is the obligation's own business.
     if ((await runInvalidationObligation(repair, repairContextOf(repair, deps))) === 'lease-lost') return LEASE_LOST;

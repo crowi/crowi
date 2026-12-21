@@ -302,6 +302,7 @@ describe('authorization model boundary', () => {
         'MAX_CLAIMS_PER_USER',
         'MAX_ROLES_PER_USER',
         'assessManagerLoss',
+        'captureConfirmedLinkClaimantIds',
         'compareAndSetClaims',
         'compareAndSetRoleIds',
         'countClaimReservationsPrimary',
@@ -353,6 +354,7 @@ describe('authorization model boundary', () => {
       'scanPageLinkClaimActors',
     ]);
     expect(exportsOf(shareModule)).toEqual([
+      'capturePageLinkSharePresence',
       'deletePageLinkShare',
       'ensurePageLinkShare',
       'ensurePageLinkShareIndexes',
@@ -448,11 +450,14 @@ describe('authorization model boundary', () => {
     ]);
     // The mapping module keeps its registered Model and gains only sanctioned reads and the delete cleanup.
     expect(exportsOf(externalKeyModule)).toEqual([
+      'EXTERNAL_KEY_LABEL_MAX',
       'RoleExternalKey',
       'cleanupRoleExternalKeys',
       'ensureRoleExternalKeyIndexes',
       'findRoleExternalKey',
+      'readProviderMappings',
       'readRoleExternalKeys',
+      'readRoleMappingProviders',
     ]);
 
     // The source gate polices the two new names exactly like the eight: one owner compile, no lookup, no handle import.

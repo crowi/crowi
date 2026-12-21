@@ -159,6 +159,28 @@ describe('Routes /api/notifications (Hono)', () => {
       expect(n.actionUsers[0].username).toBe('honoNotifActor');
     });
 
+    it('shows a deleted actor as the blank deleted user and a suspended one as usual, once each', async () => {
+      const User = crowi.model('User');
+      const suspended = await createTestUser({ name: 'Notif Suspended', username: 'honoNotifSuspended', email: 'hono-notif-suspended@example.com' });
+      const page = await createPageViaApi(recipientToken, `${PATH_PREFIX}gone-actors`, '# n');
+      await seedNotification({ recipient: recipient._id, actor: actor._id, pageId: page._id, action: 'COMMENT' });
+      await seedNotification({ recipient: recipient._id, actor: suspended.user._id, pageId: page._id, action: 'LIKE' });
+      await User.collection.updateOne({ _id: actor._id }, { $set: { status: User.STATUS_DELETED } });
+      await User.collection.updateOne({ _id: suspended.user._id }, { $set: { status: User.STATUS_SUSPENDED } });
+      try {
+        const res = await request(app).get('/api/notifications').set(authHeaders(recipientToken));
+
+        expect(res.status).toBe(200);
+        const byAction = (action: string) => res.body.notifications.find((n: { action: string }) => n.action === action);
+        expect(byAction('COMMENT').actionUsers).toHaveLength(1);
+        expect(byAction('COMMENT').actionUsers[0]).toMatchObject({ _id: String(actor._id), name: '', username: '', email: '', deleted: true });
+        expect(byAction('LIKE').actionUsers[0]).toMatchObject({ _id: String(suspended.user._id), username: 'honoNotifSuspended' });
+        expect(byAction('LIKE').actionUsers[0]).not.toHaveProperty('deleted');
+      } finally {
+        await User.collection.updateOne({ _id: actor._id }, { $set: { status: User.STATUS_ACTIVE } });
+      }
+    });
+
     it('honors limit / offset and computes pager.next correctly', async () => {
       const pages = await Promise.all([
         createPageViaApi(recipientToken, `${PATH_PREFIX}p-a`, '# a'),

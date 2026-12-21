@@ -38,6 +38,21 @@ export const SENSITIVE_FIELD_MARKER = '@sensitive';
 export const ACTION_FIELD_MARKER = '@action';
 
 /**
+ * Marker for a string-array field holding role IDs of an auth provider.
+ * Usage:
+ *
+ *   z.array(z.string()).describe('@externalRoles discord Roles allowed to sign in')
+ *
+ * The admin form then lets the operator pick the roles by name, read through
+ * the `memberDirectory` of the named driver, which must be registered by the
+ * same plugin.
+ */
+export const EXTERNAL_ROLES_FIELD_MARKER = '@externalRoles';
+
+/** The driver names a role-syncing provider can be registered under. */
+const EXTERNAL_ROLES_PROVIDER_NAME = /^[a-z0-9][a-z0-9-]{0,49}$/;
+
+/**
  * True if the schema field is marked `@sensitive`.
  *
  * `field` is `z.ZodTypeAny` (intentionally loose); call sites pass the
@@ -88,4 +103,16 @@ export function getActionAnnotation(field: z.ZodTypeAny): ActionAnnotation | nul
 
   const [, label, method, path] = match;
   return { label, method: method as ActionAnnotation['method'], path };
+}
+
+/**
+ * Parse an `@externalRoles <driver name>` annotation off a field, or return
+ * null if it is absent or the name is not a valid driver name.
+ */
+export function getExternalRolesAnnotation(field: z.ZodTypeAny): { provider: string } | null {
+  const description = field.description;
+  if (typeof description !== 'string') return null;
+  const [marker, provider] = description.trimStart().split(/\s+/);
+  if (marker !== EXTERNAL_ROLES_FIELD_MARKER || !provider || !EXTERNAL_ROLES_PROVIDER_NAME.test(provider)) return null;
+  return { provider };
 }

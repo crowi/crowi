@@ -8,6 +8,18 @@
 #
 # Caddy forwards the WebSocket `Upgrade` automatically — no extra config needed.
 :80 {
+	# Compress text responses (API JSON, HTML, JS, CSS). Responses that the
+	# upstream already encoded (Next.js gzips its own) and WebSocket upgrades
+	# pass through unchanged. Raw attachment delivery (GET/HEAD of
+	# `/api/attachments/<id>`, `<id>/original` and `by-key/*`) is excluded: the
+	# api answers it with ETag / Range, and compressing it would make the ETag
+	# and byte offsets describe bytes the browser never receives.
+	@compressible not {
+		method GET HEAD
+		path_regexp ^/api/attachments/([0-9a-fA-F]{24}(/original)?|by-key/.+)$
+	}
+	encode @compressible zstd gzip
+
 	# HTTP API + attachments + OAuth/well-known metadata → api. The api serves
 	# both OAuth metadata documents (`oauth-authorization-server` and RFC 9728
 	# `oauth-protected-resource`); the matcher takes all of `/.well-known/*` —

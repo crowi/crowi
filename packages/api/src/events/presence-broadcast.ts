@@ -121,7 +121,7 @@ export function registerPresencePageBroadcast(crowi: Crowi): void {
   // feature-live-page-comment-sync — the sibling of the page-updated
   // fan-out above, but on the Comment event stream: a new comment
   // (`'add'`, emitted from the Comment post-save hook) or a deleted one
-  // (`'remove'`, emitted from `Comment.removeCommentById`) fans a
+  // (`'remove'`, emitted from `Comment.removeCommentById` and by the comment delete service) fans a
   // `comment-changed` signal out to every viewer socket on the page so
   // the reader's comment list stays live. Best-effort / swallow, same as
   // the page-updated path — a fan-out problem must never break the
@@ -153,8 +153,8 @@ export function registerPresencePageBroadcast(crowi: Crowi): void {
   });
 
   commentEvent.on('remove', (removedCommentRaw: unknown) => {
-    // `removeCommentById` emits the pre-delete document (or null when the
-    // id did not resolve) — guard both.
+    // Both removal paths emit the pre-delete document after the row is gone
+    // (a null when the id did not resolve) — guard both.
     const comment = (removedCommentRaw ?? undefined) as CommentLike | undefined;
     if (!comment) return;
     const pageId = toIdString(comment.page);

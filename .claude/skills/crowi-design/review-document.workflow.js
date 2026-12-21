@@ -1,11 +1,12 @@
 export const meta = {
   name: 'crowi-design-review-document',
   description:
-    'Phase B of crowi-design: write the final RFC or an implementation-ready spec from the approved design brief + locked human decisions, then adversarially review it with independent code-grounded lenses and revise until it passes (bounded). RFC/spec writing, all codex review lenses, and revision run through .claude/scripts/codex-run.sh and fail open to Claude. Specs are finalized as implementation_ready only after review + deterministic validation pass. With critical=true a Claude red-team lens is added. With reviewOnly=true it skips writing and just reviews an existing doc.',
+    'Phase B of crowi-design: write the final RFC or an implementation-ready spec from the approved design brief + locked human decisions, then adversarially review it with independent code-grounded lenses and revise until it passes (bounded). RFC/spec writing, all codex review lenses, and revision run through .claude/scripts/codex-run.sh and fail open to Claude. Specs are finalized as implementation_ready only after review + deterministic validation pass. With critical=true a Claude red-team lens is added. After a revision the lenses re-review only what changed; when the loop stalls, one judge rules on what is left and only product decisions reach a person. With reviewOnly=true it skips writing and just reviews an existing doc; with reviseExisting=true it runs the review/revise loop on an existing doc.',
   phases: [
     { title: 'Write', detail: 'sol writer turns the brief + locked decisions into the RFC or code-grounded spec v2' },
     { title: 'Review', detail: 'parallel adversarial codex lenses (+1 Claude lens when critical), code-grounded' },
     { title: 'Revise', detail: 'writer fixes blocking issues in place (rebutting factually-wrong ones); loop bounded by maxReviewAttempts' },
+    { title: 'Judge', detail: 'only when the loop stalls: one fable ruling per remaining finding (fix / test / risk / reject / human)' },
     { title: 'Finalize', detail: 'approved spec only: deterministic validator green, then mark implementation_ready' },
   ],
 }
@@ -23,6 +24,11 @@ export const meta = {
 //     escalate?: boolean,        // the main session sets this only after sol/opus rounds failed
 //                                // to resolve the document (see SKILL.md); never on a first pass
 //     reviewOnly?: true, docPath?: '<existing doc>' } // review an existing RFC/spec only
+//     reviseExisting?: true      // with docPath: run the review -> revise loop (and the judge)
+//                                // on an existing doc instead of writing one from a brief
+//     judgeOnStall?: boolean     // default true: when the loop stalls, one judge rules on what
+//                                // is left instead of handing every finding back to a person
+//     settled?: string[]         // the previous run's `settled`, so a re-run does not judge again
 // ----------------------------------------------------------------------------
 // NOTE: in this runtime the workflow `args` input arrives as a JSON STRING
 // (verified by probe: typeof args === 'string'), NOT a parsed object. Reading
@@ -40,14 +46,18 @@ function parseArgs(a) {
   return {}
 }
 const A = parseArgs(args)
-const SLUG = A.slug
+const SLUG = A.slug || (typeof A.docPath === 'string' ? A.docPath.split('/').pop().replace(/\.md$/, '') : undefined)
 const TITLE = A.title || SLUG
 const OUTPUT = A.outputType === 'rfc' ? 'rfc' : 'spec'
 const BRIEF = A.briefPath || `.feature-state/design/${SLUG}.brief.md`
+// Only the write path is guaranteed a brief; an existing doc may have none.
+const HAS_BRIEF = Boolean(A.briefPath) || (A.reviewOnly !== true && A.reviseExisting !== true)
 const SCOPE = A.scope || 'medium'
 const DECISIONS = JSON.stringify(A.decisions || {}, null, 2)
 const MAX = A.maxReviewAttempts ?? 2
 const REVIEW_ONLY = A.reviewOnly === true
+const REVISE_EXISTING = !REVIEW_ONLY && A.reviseExisting === true
+const JUDGE_ON_STALL = A.judgeOnStall !== false
 const CRITICAL = A.critical === true
 const ESCALATE = A.escalate === true
 // 縮退した round (codex 判定をほぼ経ていない) を明示的に受け入れる escape hatch。
@@ -78,6 +88,9 @@ if (!Number.isInteger(MAX) || MAX < 1) {
   }
 } else if (REVIEW_ONLY) {
   if (!A.docPath) return { status: 'FAILED', reason: 'crowi-design review: reviewOnly requires docPath' }
+} else if (REVISE_EXISTING) {
+  if (typeof A.docPath !== 'string' || !A.docPath || /[\n\r\0]/.test(A.docPath))
+    return { status: 'FAILED', reason: 'crowi-design review: reviseExisting requires docPath' }
 } else if (!SLUG || !A.briefPath) {
   return {
     status: 'FAILED',
@@ -314,10 +327,11 @@ const lenses = isRfc
 // lenses[1] is completeness (rfc) / red-team (spec).
 const claudeCriticalLens = lenses[1]
 
-function lensPrompt(l, doc) {
+function lensPrompt(l, doc, ctx = null) {
   return (
-    `crowi-design REVIEWER [${l.key}] of the ${isRfc ? 'RFC' : 'spec'} at ${doc} ` +
-    `(the design brief is at ${BRIEF} for context). ${l.task}\n` +
+    `crowi-design REVIEWER [${l.key}] of the ${isRfc ? 'RFC' : 'spec'} at ${doc}` +
+    (HAS_BRIEF ? ` (the design brief is at ${BRIEF} for context)` : '') +
+    `. ${l.task}\n` +
     `SCOPE CONTRACT — the human locked these decisions at the design gate; they are settled, not ` +
     `up for re-litigation:\n${DECISIONS}\n` +
     `The document's out-of-scope section ("やらないこと" / non-goals) is part of that contract. Do NOT ` +
@@ -331,8 +345,67 @@ function lensPrompt(l, doc) {
     `Be adversarial and code-grounded: do NOT rubber-stamp, anchor every claim with file:line, ` +
     `read dependency code if needed. Analysis only — do NOT edit the document. Return ` +
     `verdict=ISSUES with a concrete blocking[] list when material problems remain, else ` +
-    `verdict=OK with blocking=[].`
+    `verdict=OK with blocking=[].` +
+    (SETTLED.length
+      ? `\nSETTLED — rebutted with evidence or ruled on by the judge. Do not raise these again unless you can ` +
+        `show against the code (file:line) that the rebuttal or ruling is itself wrong:\n- ${SETTLED.join('\n- ')}`
+      : '') +
+    reReviewBlock(doc, ctx)
   )
+}
+
+// ---- convergence: after a revision a lens re-reviews what changed ----
+// A fresh read of the whole document turns up new long-tail concerns every
+// round, so a loop of full reads never runs dry: the bound is reached and every
+// finding goes back to a person. After a revision a lens therefore gets the diff
+// against the pre-revision copy, its own earlier findings and what is already
+// settled, and may block only on what the revision left unresolved or broke, or
+// on a critical problem. Anything else it notices is kept in deferred[] for the
+// report and does not block.
+// Seeded from args.settled: a re-run after a person decided something passes the
+// previous run's `settled` back, so what was already ruled is not judged again.
+const SETTLED = Array.isArray(A.settled) ? A.settled.filter((x) => typeof x === 'string') : []
+const APPLIED = [] // the judge's fix / test / risk rulings the judged revision had to apply
+const DEFERRED = [] // untagged findings of re-reviews: reported, never looped on
+const PREVIOUS = new Map() // lens name -> its blocking[] on the text before the latest revision
+const RE_REVIEW_TAGS = {
+  delta: ['unresolved', 'introduced', 'new-critical'],
+  postJudge: ['unapplied', 'introduced', 'new-critical'],
+}
+const shq = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`
+const snapPath = (attempt) => `.reviews/codex-runs/${RUN_SCOPE}/revise_${attempt}/before.md`
+// A tag may follow a list marker or bold, in any case: "- **[Unresolved]** ...".
+const tagOf = (b) => (String(b).match(/^\s*(?:[-*•]\s*|\d+[.)]\s*)?(?:\*\*|__)?\s*\[([a-z-]+)\]/i) || [])[1]?.toLowerCase()
+function reReviewBlock(doc, ctx) {
+  if (!ctx) return ''
+  return (
+    `\nRE-REVIEW — this is not a fresh review: the document was revised after you last read it. See exactly what ` +
+    `changed with: diff -u ${shq(ctx.diffFrom)} ${shq(doc)} (run it as written).\n` +
+    (ctx.previous.length ? `Your findings on the earlier text:\n- ${ctx.previous.join('\n- ')}\n` : '') +
+    (ctx.mode === 'postJudge' && APPLIED.length
+      ? `The revision had to apply these rulings of the judge:\n- ${APPLIED.join('\n- ')}\n`
+      : '') +
+    `Report as blocking ONLY items that start with one of these tags:\n` +
+    (ctx.mode === 'delta' ? `- "[unresolved] " — one of your earlier findings that the revision did not resolve;\n` : '') +
+    (ctx.mode === 'postJudge' ? `- "[unapplied] " — one of the rulings above that the document does not reflect;\n` : '') +
+    `- "[introduced] " — a problem that a changed passage introduced (quote the changed line);\n` +
+    `- "[new-critical] " — a new problem in unchanged text, ONLY when it means data loss, an authorization or ` +
+    `security bypass, corrupted data, or that the document cannot be implemented as written, with a concrete ` +
+    `failure scenario (file:line).\n` +
+    `Anything else you notice, put in blocking WITHOUT a tag: it is kept as a deferred note for the people who ` +
+    `read the result, and it does not block.`
+  )
+}
+// Untagged findings of a re-review are deferred, not blocking.
+function gateReReview(r, ctx) {
+  if (!r || !ctx || r.verdict !== 'ISSUES') return r
+  const allowed = RE_REVIEW_TAGS[ctx.mode]
+  const keep = []
+  for (const b of r.blocking || []) {
+    if (allowed.includes(tagOf(b))) keep.push(b)
+    else DEFERRED.push(`[${r.lens}] ${b}`)
+  }
+  return { ...r, blocking: keep, verdict: keep.length ? 'ISSUES' : 'OK' }
 }
 
 // ---- structured findings + degraded-round accounting ----------------------
@@ -389,21 +462,27 @@ function roundStats(reviews, attempt) {
 }
 const isDegradedRound = (stats) => stats.nonIndependent >= DEGRADED_THRESHOLD
 
-async function runReview(doc, attempt) {
+// `reReview` = { mode: 'delta' | 'postJudge', diffFrom: <pre-revision snapshot> }
+// makes every lens re-review the change instead of reading the text afresh.
+// `decisive` marks the verify round after the judge, which also decides the
+// verdict. `attempt` is a round number, or 'judged' for that verify round.
+async function runReview(doc, attempt, { reReview = null, decisive = false } = {}) {
   phase('Review')
+  const deciding = REVIEW_ONLY || attempt === MAX || decisive
   // Escalation (crowi-design decision 2026-07-13): reviewers run on the
-  // general tier (terra) for early rounds, but the DECISIVE final round
-  // (attempt === MAX — the one that flips APPROVED vs NEEDS_WORK) runs on the
-  // hardest default tier (sol). So a doc that terra keeps bouncing gets one
-  // stronger judgment before we give up, without paying sol on every round.
-  const reviewTier = attempt === MAX ? 'sol' : 'terra'
+  // general tier (terra) for early rounds, but the DECISIVE round (the one that
+  // flips APPROVED vs NEEDS_WORK) runs on the hardest default tier (sol). So a
+  // doc that terra keeps bouncing gets one stronger judgment before we give up,
+  // without paying sol on every round.
+  const reviewTier = attempt === MAX || decisive ? 'sol' : 'terra'
   // The frontier tiers (codex astra, claude fable) are the most expensive, so
-  // they never run by default: sol and opus are the ceiling. Only when the main
-  // session passes `escalate` (sol/opus rounds already failed to settle the
-  // document) does the critical lens (lenses[1] — red-team for a spec,
-  // completeness for an RFC) of the deciding round get one frontier read.
-  const decisive = REVIEW_ONLY || attempt === MAX
-  const frontier = ESCALATE && decisive
+  // no lens ever reaches them by default: sol and opus are the ceiling. Only
+  // when the main session passes `escalate` (sol/opus rounds already failed to
+  // settle the document) does the critical lens (lenses[1] — red-team for a
+  // spec, completeness for an RFC) of the deciding round get one frontier read.
+  // The stall judge (judgeStall below) is the one automatic exception, and it
+  // reviews nothing: it rules once on findings the lenses already made.
+  const frontier = ESCALATE && deciding
   // `args.reviewTier` forces a tier for EVERY lens of EVERY round, overriding
   // both the escalation and the frontier read above. Use it when the caller
   // already knows the doc needs a specific tier — e.g. a /crowi-spec-review
@@ -411,37 +490,50 @@ async function runReview(doc, attempt) {
   // waiting for attempt === MAX would just burn terra rounds on a doc that has
   // already been through one pass.
   const tierFor = (l) => A.reviewTier || (frontier && l.key === claudeCriticalLens.key ? 'astra' : reviewTier)
-  const jobs = lenses.map((l) => () =>
-    codexStage({
-      label: `review_${l.key}_${attempt}`,
-      phase: 'Review',
-      sandbox: 'read-only',
-      tier: tierFor(l),
-      schema: REVIEW,
-      prompt: lensPrompt(l, doc) + `\nReturn your final answer as JSON matching the output schema.`,
-      fallback: () =>
-        agent(lensPrompt(l, doc), {
-          agentType: 'general-purpose',
-          effort: 'high',
-          label: `review:${SLUG}:${l.key}#${attempt}`,
-          phase: 'Review',
-          schema: REVIEW,
-        }),
-    }).then((r) => (r ? { ...r, lens: l.key } : null)),
-  )
+  const ctxFor = (name) =>
+    reReview
+      ? { mode: reReview.mode, diffFrom: reReview.diffFrom, previous: reReview.mode === 'delta' ? PREVIOUS.get(name) || [] : [] }
+      : null
+  const ctxs = []
+  const jobs = lenses.map((l) => {
+    const ctx = ctxFor(l.key)
+    ctxs.push(ctx)
+    return () =>
+      codexStage({
+        label: `review_${l.key}_${attempt}`,
+        phase: 'Review',
+        sandbox: 'read-only',
+        tier: tierFor(l),
+        schema: REVIEW,
+        prompt: lensPrompt(l, doc, ctx) + `\nReturn your final answer as JSON matching the output schema.`,
+        fallback: () =>
+          agent(lensPrompt(l, doc, ctx), {
+            agentType: 'general-purpose',
+            effort: 'high',
+            label: `review:${SLUG}:${l.key}#${attempt}`,
+            phase: 'Review',
+            schema: REVIEW,
+          }),
+      }).then((r) => (r ? { ...r, lens: l.key } : null))
+  })
   if (CRITICAL) {
+    const name = `claude-${claudeCriticalLens.key}`
+    const ctx = ctxFor(name)
+    ctxs.push(ctx)
     jobs.push(() =>
-      agent(lensPrompt({ key: `claude-${claudeCriticalLens.key}`, task: claudeCriticalLens.task }, doc), {
+      agent(lensPrompt({ key: name, task: claudeCriticalLens.task }, doc, ctx), {
         agentType: 'general-purpose',
         effort: 'high',
         ...(frontier ? { model: 'fable' } : {}),
         label: `review:${SLUG}:claude-critical#${attempt}`,
         phase: 'Review',
         schema: REVIEW,
-      }).then((r) => (r ? { ...r, lens: `claude-${claudeCriticalLens.key}` } : null)),
+      }).then((r) => (r ? { ...r, lens: name } : null)),
     )
   }
-  return (await parallel(jobs)).filter(Boolean)
+  // Gate each result against its own lens's context before dropping dead
+  // lenses, so the two lists stay aligned and deferred notes never reach findings.
+  return (await parallel(jobs)).map((r, i) => gateReReview(r, ctxs[i])).filter(Boolean)
 }
 
 // ---- review-only path: skip writing, run one adversarial round, report ----
@@ -473,7 +565,7 @@ if (REVIEW_ONLY) {
 }
 
 // ---- write -> review -> revise loop ----
-phase('Write')
+if (!REVISE_EXISTING) phase('Write')
 const TARGET = isRfc ? `docs/rfcs/00NN-${SLUG}.md (you choose NN = the next free number)` : `.feature-state/specs/feature-${SLUG}.md`
 const writerBody =
   `crowi-design WRITER for "${TITLE}" (${SLUG}).\n` +
@@ -512,23 +604,25 @@ const writerBody =
 // The authoritative RFC/spec is a hardest-tier stage. For specs this is the
 // targeted, post-human-gate implementation plan; using a cheaper writer here
 // would discard the code-level detail that kickoff relies on.
-let draft = await codexStage({
-  label: 'write',
-  phase: 'Write',
-  sandbox: 'workspace-write',
-  tier: 'sol',
-  schema: WRITE_RESULT,
-  docPathCheck: true,
-  prompt: writerBody + `\nReturn your final answer as JSON matching the output schema.`,
-  fallback: () =>
-    agent(writerBody, {
-      agentType: 'general-purpose',
-      effort: 'high',
-      label: `write:${SLUG}`,
+let draft = REVISE_EXISTING
+  ? { wrote: true, docPath: A.docPath, rfcNumber: null, residualOpenQuestions: [], rebutted: [] }
+  : await codexStage({
+      label: 'write',
       phase: 'Write',
+      sandbox: 'workspace-write',
+      tier: 'sol',
       schema: WRITE_RESULT,
-    }),
-})
+      docPathCheck: true,
+      prompt: writerBody + `\nReturn your final answer as JSON matching the output schema.`,
+      fallback: () =>
+        agent(writerBody, {
+          agentType: 'general-purpose',
+          effort: 'high',
+          label: `write:${SLUG}`,
+          phase: 'Write',
+          schema: WRITE_RESULT,
+        }),
+    })
 if (draft === null) return { status: 'FAILED', reason: 'writer did not complete', slug: SLUG, codexFallbacks: FALLBACKS }
 if (draft.wrote === false)
   return {
@@ -540,10 +634,257 @@ if (draft.wrote === false)
 const DOC = draft.docPath
 if (!DOC) return { status: 'FAILED', reason: 'writer set wrote=true but returned no docPath', slug: SLUG, codexFallbacks: FALLBACKS }
 
+const RUNNER_RESULT = {
+  type: 'object',
+  required: ['ok', 'note'],
+  additionalProperties: false,
+  properties: { ok: { type: 'boolean' }, note: { type: 'string' } },
+}
+// A spec under revision is no longer approved: put it back to draft first, so a
+// run that ends without approval cannot leave it marked ready for kickoff. The
+// finalizer sets it back to approved once the review passes.
+if (REVISE_EXISTING && !isRfc) {
+  const reopened = await agent(
+    `You are a MECHANICAL EDITOR. In the YAML frontmatter of ${DOC}, set status: draft and implementation_ready: false. ` +
+      `Change nothing else in the file (no other field, no body text). If the fields already have these values, change ` +
+      `nothing. Return ok=true when the file now has both values, else ok=false with what happened in note.`,
+    { model: 'haiku', effort: 'low', label: `reopen:${SLUG}`, phase: 'Review', schema: RUNNER_RESULT },
+  )
+  if (!reopened || reopened.ok !== true)
+    return {
+      status: 'FAILED',
+      reason: `could not put the spec back to draft before revising it: ${reopened ? reopened.note : 'the editor returned nothing'}`,
+      docPath: DOC,
+      slug: SLUG,
+      codexFallbacks: FALLBACKS,
+    }
+}
+
+// The pre-revision copy is what a re-review diffs against, and what a failed
+// judged revision is restored from. Returns the snapshot path, or null when the
+// copy could not be confirmed (the next round then reads the text afresh).
+async function runCommand(label, command) {
+  const r = await agent(
+    `You are a MECHANICAL RUNNER. Run exactly this one command with Bash, from the repository root, and nothing else:\n` +
+      `${command}\nReturn ok=true when it exits 0, else ok=false with the last line of its output in note.`,
+    { model: 'haiku', effort: 'low', label, phase: 'Revise', schema: RUNNER_RESULT },
+  )
+  return Boolean(r && r.ok === true)
+}
+async function snapshotDoc(attempt) {
+  const dest = snapPath(attempt)
+  const dir = dest.slice(0, dest.lastIndexOf('/'))
+  const ok = await runCommand(`snapshot:${SLUG}#${attempt}`, `mkdir -p ${shq(dir)} && cp ${shq(DOC)} ${shq(dest)} && test -s ${shq(dest)}`)
+  return ok ? dest : null
+}
+const restoreDoc = (attempt) => runCommand(`restore:${SLUG}#${attempt}`, `cp ${shq(snapPath(attempt))} ${shq(DOC)}`)
+
+const summaryOf = (reviews) => reviews.map((r) => ({ lens: r.lens, verdict: r.verdict, blocking: r.blocking, preexisting: r.preexisting || [] }))
+const mustFixOf = (reviews) =>
+  reviews.flatMap((r) => (r.verdict === 'ISSUES' && MUST_FIX_LENSES.has(r.lens.replace(/^claude-/, '')) ? r.blocking : []))
+const mustFixCounts = []
+let JUDGED = null
+// The fields every NEEDS_WORK carries, whichever way the loop stopped.
+function needsWork({ blocking, reviews, notConverging = false, needsHuman = [], reason = null }) {
+  return {
+    status: 'NEEDS_WORK',
+    ...(reason ? { reason } : {}),
+    docPath: DOC,
+    rfcNumber: draft.rfcNumber,
+    outputType: OUTPUT,
+    residualOpenQuestions: draft.residualOpenQuestions || [],
+    rebutted: REBUTTED,
+    blocking,
+    needsHuman,
+    notConverging,
+    mustFixCounts,
+    judged: JUDGED,
+    deferred: DEFERRED,
+    settled: SETTLED,
+    preexisting: dedupe(PREEXISTING),
+    findings: ALL_FINDINGS,
+    reviewSummary: summaryOf(reviews),
+    codexFallbacks: FALLBACKS,
+  }
+}
+const degraded = (stats, reviews) => ({
+  status: 'DEGRADED',
+  reason: 'codex_degraded_this_round',
+  docPath: DOC,
+  rfcNumber: draft.rfcNumber,
+  outputType: OUTPUT,
+  reviewStats: stats,
+  judged: JUDGED,
+  deferred: DEFERRED,
+  settled: SETTLED,
+  findings: ALL_FINDINGS,
+  preexisting: dedupe(PREEXISTING),
+  reviewSummary: summaryOf(reviews),
+  codexFallbacks: FALLBACKS,
+})
+
+// ---- the judge: one ruling per remaining finding when the loop stalls ----
+// Handing every remaining finding back to a person turns each long-tail concern
+// into a question for them. The judge rules on each finding once; only the
+// product decisions it cannot make (human) reach a person. This is the one
+// place the workflow reaches the frontier claude model without `escalate`: it
+// runs at most once per run, only after the sol/terra rounds stopped converging.
+const JUDGE = {
+  type: 'object',
+  required: ['rulings', 'summary'],
+  additionalProperties: false,
+  properties: {
+    rulings: {
+      type: 'array',
+      items: {
+        type: 'object',
+        required: ['index', 'ruling', 'reason', 'instruction'],
+        additionalProperties: false,
+        properties: {
+          index: { type: 'integer', description: 'the number of the finding in the list' },
+          ruling: { type: 'string', enum: ['fix', 'test', 'risk', 'reject', 'human'] },
+          reason: { type: 'string', description: 'why, with file:line or the section of the document' },
+          instruction: {
+            type: 'string',
+            description: 'fix: the exact edit; test: the AC / test-plan row to add; risk: the default and where it goes; otherwise empty',
+          },
+        },
+      },
+    },
+    summary: { type: 'string' },
+  },
+}
+function judgePrompt(findings) {
+  return (
+    `crowi-design JUDGE for the ${isRfc ? 'RFC' : 'spec'} at ${DOC}. The adversarial review -> revision loop ` +
+    `stopped converging (must-fix findings per round: ${mustFixCounts.join(', ')}). Re-reading a whole document keeps ` +
+    `producing new long-tail concerns, so another round would not settle it. End the loop with one ruling per ` +
+    `remaining finding, so the document can be finalized now.\n` +
+    `LOCKED DECISIONS (settled, not up for re-litigation):\n${DECISIONS}\n` +
+    `${DEPLOYMENT_SCALE}\n` +
+    (SETTLED.length ? `ALREADY SETTLED:\n- ${SETTLED.join('\n- ')}\n` : '') +
+    `REMAINING FINDINGS:\n${findings.map((f, i) => `${i + 1}. [${f.lens}] ${f.text}`).join('\n')}\n` +
+    `Read the document and the code it names (file:line) before ruling. Rulings:\n` +
+    `- fix: a real defect in what the document says that would make the implementation wrong, with a concrete ` +
+    `failure scenario. instruction = the exact edit.\n` +
+    `- test: the concern is real and is best settled by a check the implementation must pass. instruction = the ` +
+    `acceptance criterion / test-plan row to add.\n` +
+    `- risk: real but acceptable for this scope, or a long-tail case. instruction = the one-line default and that ` +
+    `it goes to the open questions.\n` +
+    `- reject: not a defect — wrong against the code (cite file:line), contradicts a locked decision, the ` +
+    `deployment scale or the non-goals, already settled, or not material.\n` +
+    `- human: ONLY when settling it needs a product decision (what users see, scope, cost) that the locked ` +
+    `decisions do not cover. A technical choice you can make is not human.\n` +
+    `Prefer the smallest ruling that makes the implementation correct. Analysis only — do not edit anything.`
+  )
+}
+// Returns { status: 'APPROVED', reviews } or a finished result (NEEDS_WORK / DEGRADED / FAILED).
+async function judgeStall(reviews, notConverging) {
+  phase('Judge')
+  const findings = reviews.filter((r) => r.verdict === 'ISSUES').flatMap((r) => r.blocking.map((text) => ({ lens: r.lens, text })))
+  const prompt = judgePrompt(findings)
+  const opts = { agentType: 'general-purpose', effort: 'high', phase: 'Judge', schema: JUDGE }
+  const valid = (r) => r && Array.isArray(r.rulings)
+  let r = await agent(prompt, { ...opts, model: 'fable', label: `judge:${SLUG}` })
+  if (!valid(r)) r = await agent(prompt, { ...opts, label: `judge:${SLUG}:retry` })
+  const byIndex = new Map()
+  if (valid(r))
+    for (const x of r.rulings)
+      if (Number.isInteger(x.index) && x.index >= 1 && x.index <= findings.length && !byIndex.has(x.index)) byIndex.set(x.index, x)
+  // A finding the judge did not rule on is not settled: it goes to a person.
+  const rulings = findings.map((f, i) => {
+    const x = byIndex.get(i + 1)
+    return x
+      ? { lens: f.lens, finding: f.text, ruling: x.ruling, reason: x.reason, instruction: x.instruction }
+      : { lens: f.lens, finding: f.text, ruling: 'human', reason: 'the judge returned no ruling for this finding', instruction: '' }
+  })
+  JUDGED = { summary: valid(r) ? r.summary : 'the judge did not answer', rulings }
+  SETTLED.push(...rulings.map((x) => `ruled ${x.ruling}: ${x.finding}${x.reason ? ` — ${x.reason}` : ''}`))
+  const humanRulings = rulings.filter((x) => x.ruling === 'human')
+  const human = humanRulings.map((x) => `[${x.lens}] ${x.finding}${x.reason ? ` — ${x.reason}` : ''}`)
+  const humanBlocking = humanRulings.map((x) => x.finding)
+  const apply = rulings.filter((x) => x.ruling === 'fix' || x.ruling === 'test' || x.ruling === 'risk')
+  // Nothing to change in the text (every ruling is reject or human): the rejected
+  // findings are settled as they stand, and the ones for a person stay open.
+  if (apply.length === 0) {
+    if (human.length === 0) return { status: 'APPROVED', reviews }
+    return needsWork({ blocking: humanBlocking, reviews, notConverging, needsHuman: human })
+  }
+  phase('Revise')
+  const snap = await snapshotDoc('judged')
+  if (!snap)
+    return needsWork({
+      blocking: findings.map((f) => f.text),
+      reviews,
+      notConverging,
+      needsHuman: human,
+      reason: 'could not snapshot the document before applying the rulings; nothing was applied',
+    })
+  const body =
+    `crowi-design WRITER (judged revision) for the ${isRfc ? 'RFC' : 'spec'} at ${DOC}. A judge ruled on the ` +
+    `findings the review loop could not settle. Apply exactly these rulings and nothing else:\n` +
+    apply.map((x) => `- ${x.ruling}: ${x.instruction || x.finding}`).join('\n') +
+    `\nfix = make the edit; test = add the acceptance criterion / test-plan row (keep the AC ID scheme and the ` +
+    `AC-to-test mapping consistent); risk = record it in the open questions section with the default.\n` +
+    `Apply each as a targeted in-place edit of the passage it concerns. Never rewrite or regenerate the whole ` +
+    `document: everything you are not changing stays as it is.` +
+    (isRfc ? ` ` : ` Set (or keep) status: draft and implementation_ready: false; only the finalizer may mark it ready. `) +
+    `Return wrote=true, the (unchanged) doc path, any residual open questions, and rebutted=[].`
+  const revised = await codexStage({
+    label: 'revise_judged',
+    phase: 'Revise',
+    sandbox: 'workspace-write',
+    schema: WRITE_RESULT,
+    docPathCheck: true,
+    prompt: body + `\nReturn your final answer as JSON matching the output schema.`,
+    fallback: () => agent(body, { agentType: 'general-purpose', label: `revise:${SLUG}#judged`, phase: 'Revise', schema: WRITE_RESULT }),
+  })
+  if (revised === null || revised.wrote !== true) {
+    // It may have written part of the document before failing; do not keep it.
+    const what = revised === null ? 'the revision returned nothing' : `the reviser did not write (${revised.blockedReason || 'no reason given'})`
+    if (!(await restoreDoc('judged')))
+      return {
+        status: 'FAILED',
+        reason: `applying the judge's rulings did not complete (${what}) and the document could not be restored from ${snap}`,
+        docPath: DOC,
+        slug: SLUG,
+        judged: JUDGED,
+        codexFallbacks: FALLBACKS,
+      }
+    return needsWork({
+      blocking: findings.map((f) => f.text),
+      reviews,
+      notConverging,
+      needsHuman: human,
+      reason: `applying the judge's rulings did not complete (${what}); the document was restored`,
+    })
+  }
+  if (revised.residualOpenQuestions) draft.residualOpenQuestions = revised.residualOpenQuestions
+  APPLIED.push(...apply.map((x) => `${x.ruling}: ${x.instruction || x.finding}`))
+  // The lenses check only what the rulings changed; an earlier finding is
+  // settled by its ruling and cannot be raised again as [unresolved].
+  const verify = await runReview(DOC, 'judged', { reReview: { mode: 'postJudge', diffFrom: snap }, decisive: true })
+  if (verify.length === 0)
+    return { status: 'FAILED', reason: 'all reviewers failed after the judged revision', docPath: DOC, slug: SLUG, judged: JUDGED, codexFallbacks: FALLBACKS }
+  collectRound(verify)
+  const stats = roundStats(verify, 'judged')
+  if (isDegradedRound(stats) && !ACCEPT_FALLBACK) return degraded(stats, verify)
+  mustFixCounts.push(mustFixOf(verify).length)
+  const after = verify.flatMap((r) => (r.verdict === 'ISSUES' ? r.blocking : []))
+  if (after.length === 0 && human.length === 0) return { status: 'APPROVED', reviews: verify }
+  return needsWork({
+    blocking: [...humanBlocking, ...after],
+    reviews: verify,
+    notConverging,
+    needsHuman: [...human, ...after.map((b) => `after the judge: ${b}`)],
+  })
+}
+
 let verdict = null
 let lastReviews = []
+let reReview = null // set after an accepted revision: the next round re-reviews the diff
 for (let attempt = 1; attempt <= MAX; attempt++) {
-  const reviews = await runReview(DOC, attempt)
+  const reviews = await runReview(DOC, attempt, { reReview })
   if (reviews.length === 0)
     return { status: 'FAILED', reason: 'all reviewers failed', docPath: DOC, slug: SLUG, codexFallbacks: FALLBACKS }
   lastReviews = reviews
@@ -552,42 +893,29 @@ for (let attempt = 1; attempt <= MAX; attempt++) {
   // 縮退 round は APPROVED にも NEEDS_WORK にも進めない — この round の verdict
   // 自体が独立した codex 判定をほぼ経ていないため。呼び出し側が codex 復旧後に
   // 再実行するか、acceptFallback: true で明示的に受け入れる。
-  if (isDegradedRound(stats) && !ACCEPT_FALLBACK) {
-    return {
-      status: 'DEGRADED',
-      reason: 'codex_degraded_this_round',
-      docPath: DOC,
-      rfcNumber: draft.rfcNumber,
-      outputType: OUTPUT,
-      reviewStats: stats,
-      findings: ALL_FINDINGS,
-      preexisting: dedupe(PREEXISTING),
-      reviewSummary: reviews.map((r) => ({ lens: r.lens, verdict: r.verdict, blocking: r.blocking, preexisting: r.preexisting || [] })),
-      codexFallbacks: FALLBACKS,
-    }
-  }
+  if (isDegradedRound(stats) && !ACCEPT_FALLBACK) return degraded(stats, reviews)
   const blocking = reviews.flatMap((r) => (r.verdict === 'ISSUES' ? r.blocking : []))
+  const mustFix = mustFixOf(reviews)
+  const baseline = mustFixCounts.length ? mustFixCounts[mustFixCounts.length - 1] : null
+  mustFixCounts.push(mustFix.length)
   log(`[${SLUG}] review ${attempt}/${MAX}: ${blocking.length} blocking issue(s) across ${reviews.length} lenses`)
   if (blocking.length === 0) {
     verdict = 'APPROVED'
     break
   }
-  if (attempt === MAX) {
-    return {
-      status: 'NEEDS_WORK',
-      docPath: DOC,
-      rfcNumber: draft.rfcNumber,
-      outputType: OUTPUT,
-      residualOpenQuestions: draft.residualOpenQuestions || [],
-      rebutted: REBUTTED,
-      blocking,
-      preexisting: dedupe(PREEXISTING),
-      findings: ALL_FINDINGS,
-      reviewSummary: reviews.map((r) => ({ lens: r.lens, verdict: r.verdict, blocking: r.blocking, preexisting: r.preexisting || [] })),
-      codexFallbacks: FALLBACKS,
-    }
+  // The must-fix count did not go down after a revision: another round of the
+  // same kind will not settle it.
+  const notConverging = baseline !== null && mustFix.length > 0 && mustFix.length >= baseline
+  if (attempt === MAX || notConverging) {
+    if (!JUDGE_ON_STALL) return needsWork({ blocking, reviews, notConverging })
+    const j = await judgeStall(reviews, notConverging)
+    if (j.status !== 'APPROVED') return j
+    verdict = 'APPROVED'
+    lastReviews = j.reviews
+    break
   }
   phase('Revise')
+  const snap = await snapshotDoc(attempt)
   // Rebuttal rule (independent hardening): a factually-wrong blocking finding
   // must be refuted with file:line evidence and reported in rebutted[], never
   // appeased with bolted-on caveats. Fresh run each time (no codex resume —
@@ -602,8 +930,9 @@ for (let attempt = 1; attempt <= MAX; attempt++) {
     `wrong finding by adding caveats to the document is forbidden.\n` +
     `A finding that asks for a runtime fleet mechanism is answered under this rule, not by building one:\n` +
     `${DEPLOYMENT_SCALE}\n` +
-    `Keep the document's format / schema intact.` +
-    (isRfc ? ` ` : ` Keep status: draft and implementation_ready: false; only the finalizer may mark it ready. `) +
+    `Keep the document's format / schema intact. Edit the passages the findings concern in place; do not ` +
+    `regenerate the whole document, so the next review can read the change as a diff.` +
+    (isRfc ? ` ` : ` Set (or keep) status: draft and implementation_ready: false; only the finalizer may mark it ready. `) +
     `Return wrote=true, the (unchanged) doc path, any ` +
     `residual open questions, and rebutted[].`
   const revised = await codexStage({
@@ -623,7 +952,14 @@ for (let attempt = 1; attempt <= MAX; attempt++) {
   })
   if (revised === null) return { status: 'FAILED', reason: 'revision did not complete', docPath: DOC, slug: SLUG, codexFallbacks: FALLBACKS }
   if (revised.residualOpenQuestions) draft.residualOpenQuestions = revised.residualOpenQuestions
-  if (Array.isArray(revised.rebutted) && revised.rebutted.length) REBUTTED.push(...revised.rebutted)
+  const rebuttedNow = Array.isArray(revised.rebutted) ? revised.rebutted : []
+  if (rebuttedNow.length) REBUTTED.push(...rebuttedNow)
+  // Only rebuttals settle here. A finding the reviser says it fixed is checked by
+  // the next re-review ([unresolved]); settling it now would hide a failed fix.
+  SETTLED.push(...rebuttedNow.map((b) => `rebutted: ${b}`))
+  PREVIOUS.clear()
+  for (const r of reviews) if (r.verdict === 'ISSUES') PREVIOUS.set(r.lens, r.blocking)
+  reReview = snap ? { mode: 'delta', diffFrom: snap } : null
 }
 
 if (verdict !== 'APPROVED') {
@@ -655,18 +991,7 @@ if (!isRfc) {
   )
   if (!finalize || !finalize.ready) {
     const reason = finalize?.blockedReason || 'implementation-ready validator did not pass'
-    return {
-      status: 'NEEDS_WORK',
-      docPath: DOC,
-      outputType: OUTPUT,
-      residualOpenQuestions: draft.residualOpenQuestions || [],
-      rebutted: REBUTTED,
-      blocking: [reason],
-      preexisting: dedupe(PREEXISTING),
-      findings: ALL_FINDINGS,
-      reviewSummary: lastReviews.map((r) => ({ lens: r.lens, verdict: r.verdict, blocking: r.blocking, preexisting: r.preexisting || [] })),
-      codexFallbacks: FALLBACKS,
-    }
+    return needsWork({ blocking: [reason], reviews: lastReviews })
   }
 }
 
@@ -680,6 +1005,10 @@ return {
   findings: ALL_FINDINGS,
   residualOpenQuestions: draft.residualOpenQuestions || [],
   rebutted: REBUTTED,
-  reviewSummary: lastReviews.map((r) => ({ lens: r.lens, verdict: r.verdict, blocking: r.blocking, preexisting: r.preexisting || [] })),
+  mustFixCounts,
+  judged: JUDGED,
+  deferred: DEFERRED,
+  settled: SETTLED,
+  reviewSummary: summaryOf(lastReviews),
   codexFallbacks: FALLBACKS,
 }

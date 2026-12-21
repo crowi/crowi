@@ -647,14 +647,20 @@ describe('protected Page write gateway', () => {
       const other = await makeRole(crowi);
       const before = await actorStateModel.readUserAuthorizationState(crowi, actor._id);
 
-      const saves = ids.map(async (pageId) => {
+      const save = async (pageId: Types.ObjectId) => {
         const begun = await begin(pageId);
         const validation = await revalidate(pageId, begun);
         if (validation.kind !== 'ok') return validation.kind;
         await commitProtectedPageUpdate(crowi, { validation, command: 'push-revision', commandSet: contentSet(), write: rawUpdate as never });
         return 'saved';
-      });
+      };
+
+      // With nothing moving underneath them, all forty concurrent saves land: no cap turns any of them away.
+      expect(await Promise.all(ids.map(save))).toEqual(ids.map(() => 'saved'));
+
+      const saves = ids.map(save);
       // While the saves are in flight the actor generation and the policy head both advance, without waiting for any of them.
+      // Whether a given save read its snapshot before or after a move depends on timing, so each one may land or conflict.
       const actorMove = actorStateModel.compareAndSetRoleIds(crowi, {
         kind: 'add-only',
         operationId: newId(),
@@ -669,7 +675,6 @@ describe('protected Page write gateway', () => {
       // No coordination cap rejected any save: every attempt ended as saved or as a versioned conflict, never as busy or capacity.
       expect(outcomes).toHaveLength(40);
       for (const outcome of outcomes) expect(['saved', 'conflict']).toContain(outcome);
-      expect(outcomes.filter((outcome) => outcome === 'saved').length).toBeGreaterThan(0);
       expect(actorResult.kind).toBe('accepted');
       expect((await policyModel.readCurrentPolicy(crowi, head._id))?.authorizationEpoch).toBe(head.authorizationEpoch + 1);
 
@@ -1342,10 +1347,50 @@ describe('protected Page write gateway', () => {
         });
     });
 
-    it('serves detail and byIds through the reachable helpers and removes the evidence-free lookups', () => {
-      const route = REVISION_STAGING_ENTRY('packages/api/src/hono/handlers/revision.ts#registerRevisionRoutes:model-access');
-      expect(route).toMatchObject({ class: 'A', ownerLeaf: PHASE3, landed: true, expected: 'expected-present' });
-      expect(route.closure).toMatch(/reachability helpers/);
+    it('serves detail and byIds through the repository and preserves the reachable helpers', () => {
+      const ADAPTER = 'packages/api/src/repository/mongoose/revision-repository.ts';
+      for (const key of [`${ADAPTER}#readReachableRevision:findOne`, `${ADAPTER}#readReachableRevisions:find`]) {
+        expect(REVISION_STAGING_ENTRY(key)).toMatchObject({
+          class: 'A',
+          family: 'revision-detail-byids',
+          ownerLeaf: PHASE3,
+          landed: true,
+          expected: 'expected-present',
+        });
+      }
+      expect(REVISION_STAGING_ENTRY(`${ADAPTER}#readRevisionOwnerPageId:native-find`)).toMatchObject({
+        class: 'D',
+        family: 'revision-owner-ref',
+        ownerLeaf: PHASE3,
+        landed: true,
+        expected: 'expected-present',
+      });
+      for (const key of [
+        'packages/api/src/service/page-access/revision-reachability.ts#findReachableRevision:findOne',
+        'packages/api/src/service/page-access/revision-reachability.ts#findReachableRevisions:find',
+      ]) {
+        expect(REVISION_STAGING_ENTRY(key)).toMatchObject({ ownerLeaf: PHASE3, landed: true, expected: 'expected-present' });
+      }
+      // The route no longer reads the model itself: its old registrations are tombstones and the list's successors are registered.
+      for (const key of [
+        'packages/api/src/hono/handlers/revision.ts#registerRevisionRoutes:model-access',
+        'packages/api/src/hono/handlers/revision.ts#registerRevisionRoutes:find',
+        'packages/api/src/repository/mongoose-revision-list.ts#listReachableRevisions:find',
+      ]) {
+        expect(REVISION_STAGING_ENTRY(key)).toMatchObject({ ownerLeaf: PHASE3, landed: true, expected: 'expected-absent' });
+      }
+      for (const key of [
+        'packages/api/src/hono/index.ts#buildHonoApp:model-access',
+        'packages/api/src/repository/mongoose/revision-repository.ts#listReachableRevisions:find',
+      ]) {
+        expect(REVISION_STAGING_ENTRY(key)).toMatchObject({
+          class: 'C',
+          family: 'revision-list',
+          ownerLeaf: PHASE3,
+          landed: true,
+          expected: 'expected-present',
+        });
+      }
       for (const helper of REVISION_HELPER_TOMBSTONES) {
         const sites = REVISION_READ_SITES.filter((site) => site.symbol === helper.symbol);
         expect({ helper: helper.symbol, sites: sites.map((site) => site.expected) }).toEqual({ helper: helper.symbol, sites: ['expected-absent'] });
@@ -1416,7 +1461,7 @@ describe('protected Page write gateway', () => {
     });
 
     it('lands the revision list C readers on the shared reachability query', () => {
-      const list = revisionSites('revision-list');
+      const list = revisionSites('revision-list').filter(present);
       expect(list.length).toBeGreaterThanOrEqual(3);
       for (const site of list) {
         expect(site).toMatchObject({ class: 'C', ownerLeaf: PHASE3, landed: true });

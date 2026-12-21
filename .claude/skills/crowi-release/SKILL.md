@@ -177,7 +177,7 @@ Bash({ command: 'bash .claude/scripts/pr-merge-watch.sh <N>', description: 'Vers
 8. **X への投稿文を作る。** 7 と同じ条件で、英語の本投稿と、そこへ返信 (add post) でつなぐ日本語の投稿の 2 つを作り、報告に添える。投稿はしない (公開の投稿は人が行う)。
    - 英語: 1 行目に `Crowi <tag> is out.`、続けてカテゴリ別の箇条書き (7 と同じ CHANGELOG 由来の事実だけ)、GitHub Release の URL、最後に `#crowi`。
    - 日本語: 1 行目に `Crowi <tag> をリリースしました。`、英語と同じ中身を日本語で書き、最後に `#crowi`。URL は本投稿にあるので付けない。
-   - どちらも X の上限 (280。URL は 23、日本語などの全角文字は 2 と数える) に収め、数えた結果を確かめてから出す。超えたら補足から削る。
+   - どちらも X の上限 (280。URL は 23、日本語などの全角文字は 2 と数える) に収める。目で数えず、それぞれをファイルに書いて `node .claude/skills/crowi-release/scripts/count-x-chars.mjs <英語> <日本語>` で数え、exit 0 (両方 280 以下) を確かめてから出す。超えたら補足から削って数え直す。報告には数えた値を添える。
    - セキュリティ修正は、何が直ったかと更新の推奨だけを書き、攻撃の手順は書かない。
 
 ## 予行 (release-rehearsal.mjs)
@@ -197,10 +197,10 @@ node scripts/release-rehearsal.mjs --line dev-2.1
 
 1. 予行 (移行の段階) が全場面で通ることを確かめる。
 2. main で `pnpm changeset pre exit` を実行し、**同じ commit で** `release-line.sh` の `RC_LINE` を `dev-2.1` にし、`release.yml` の `on.push.branches` に `dev-2.1` を足す (trigger は `main` と `RC_LINE` だけ。`check-release-line-state.mjs` の G-T が検査する)。同じ commit で、`release.yml` の `Point latest at the published versions` の手順と、`scripts/npm-dist-tags.mjs` の `apply` とそのテスト、`scripts/release-workflows.test.mjs` のその手順のテストを消し、`develop/release-runbook.mdx` (ja / en) の「pre mode の間、`latest` は CI が付け替えます」の Callout を外す (pre mode の外では main が自分で `latest` に出す。`docker.yml` の `npm-dist-tags` job は残す)。push は指示を待つ。
-3. release の gate は `mode: exit` を通し、manifest が `2.0.0-rc.N` → `2.0.0` (prerelease の package はすべて stable) を通して Version PR を作る。job summary で固定 3 つが `2.0.0` であることを確かめる。
+3. release の gate は `mode: exit` を通し、manifest が `2.0.0-rc.N` → `2.0.0` (prerelease の package はすべて stable) を通して Version PR を作る。job summary で `fixed` の組の 4 つ (api・web・api-contract・plugin-api) が `2.0.0` であることを確かめる。
 4. Version PR の merge (GO) で publish。npm は `latest`、配布版は `v2.0.0`、GitHub Release は `--latest`、Docker は `2.0.0` と `latest`。
 5. verify。wiki は `## v2.0.x` の節を作って行を足す。
-6. Docker の image が出たのを確かめてから、site の `:rc` の参照 (`apps/crowi-site/public/compose.yaml`、`install-docker.mdx`・`aws-lightsail.mdx`・`realtime-collab.mdx` の ja / en) をすべて `latest` に替える 1 commit を作り、`install-docker.mdx` に「`rc` は次の minor の最初の RC が出るまで、最後に出た 2.0 の RC を指す」と書く (`scripts/release-tags.mjs` は stable の公開で `latest` だけを動かす)。image より先にこの commit を push しない (site は main の push で deploy される)。`node scripts/check-site-image-tags.mjs` が通るまで 2.0.0 のリリースを終わったと扱わない。
+6. Docker の image が出たのを確かめてから、site の `:rc` の参照 (`apps/crowi-site/public/compose.yaml`、`install-docker.mdx`・`aws-lightsail.mdx`・`realtime-collab.mdx` の ja / en) をすべて `latest` に替える 1 commit を作り (README の冒頭の RC の注意書きを消し、`SECURITY.md` の Supported versions を stable の案内に書き直す)、`install-docker.mdx` に「`rc` は次の minor の最初の RC が出るまで、最後に出た 2.0 の RC を指す」と書く (`scripts/release-tags.mjs` は stable の公開で `latest` だけを動かす)。image より先にこの commit を push しない (site は main の push で deploy される)。`node scripts/check-site-image-tags.mjs` が通るまで 2.0.0 のリリースを終わったと扱わない。
    同じ 1 commit で、次も確認する。
    - [ ] 辞書 (`apps/crowi-site/src/dictionaries/{ja,en}.json`) の `release.announce` と、`roadmap` の 2.0 の `statusLabel` を stable の文言に替える。
    - [ ] `operations/install-docker.mdx` (ja / en) の冒頭の Callout から RC の告知の文だけを外す。同じ Callout にある更新前のバックアップの案内と、更新手順への導線は残す。23 行目のタグの説明は、`latest` と固定の版のタグ (例は `2.0.0`) の説明に書き直し、本番では版を固定する案内は残す。
@@ -215,7 +215,7 @@ node scripts/release-rehearsal.mjs --line dev-2.1
 
 ## RC の線を有効にする (A、S0 か S の後に 1 回)
 
-その線の checkout で: (1) `git merge origin/main` (pre.json の削除と固定 3 パッケージの stable の版が入る。衝突したら `node scripts/release-line-merge.mjs`。有効化のときだけ pre.json の削除を手で採る) → (2) `pnpm changeset pre enter rc` を実行して commit → (3) `node scripts/check-release-line-state.mjs --branch <線> --rc-line-from origin/main` が通ることを確かめる → (4) push。(1) の後 (2) の前に push すると pre.json が無く G-L1 で、S0-2 の後 (1) の前に push すると版が `2.0.0-rc.N` で G-L2 で止まる (どちらも何も出ない)。
+その線の checkout で: (1) `git merge origin/main` (pre.json の削除と `fixed` の組のパッケージの stable の版が入る。衝突したら `node scripts/release-line-merge.mjs`。有効化のときだけ pre.json の削除を手で採る) → (2) `pnpm changeset pre enter rc` を実行して commit → (3) `node scripts/check-release-line-state.mjs --branch <線> --rc-line-from origin/main` が通ることを確かめる → (4) push。(1) の後 (2) の前に push すると pre.json が無く G-L1 で、S0-2 の後 (1) の前に push すると版が `2.0.0-rc.N` で G-L2 で止まる (どちらも何も出ない)。
 
 ## 線に main を取り込む (C、取り込みのたび)
 

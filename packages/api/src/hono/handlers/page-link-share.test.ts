@@ -229,6 +229,18 @@ describe('/api/pages/{pageId}/access/link-share', () => {
     expect((await claim(outsider, pageId, await keyOf(pageId))).status).toBe(200);
     expect(await readByOutsider()).toBe(200);
 
+    // A claimant's cached attachment keeps revalidating only while the claim exists.
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkAAIAAAoAAv/lxKUAAAAASUVORK5CYII=', 'base64');
+    const uploaded = await request(app)
+      .post(`/api/pages/${pageId}/attachments`)
+      .set(authHeaders(manager.token))
+      .attach('file', png, { filename: 'p.png', contentType: 'image/png' });
+    expect(uploaded.status).toBe(200);
+    const attachmentUrl = `/api/attachments/${uploaded.body.attachment._id}`;
+    const tag = (await request(app).get(attachmentUrl).set(authHeaders(outsider.token))).headers.etag;
+    expect(tag).toBeTruthy();
+    expect((await request(app).get(attachmentUrl).set(authHeaders(outsider.token)).set('If-None-Match', tag)).status).toBe(304);
+
     expect((await claimants(manager, pageId)).body).toEqual({
       claimantCount: 1,
       claimants: [{ userId: String(outsider._id), username: outsider.username, name: 'PLS outsider' }],
@@ -243,8 +255,31 @@ describe('/api/pages/{pageId}/access/link-share', () => {
     expect(await holdsClaim(outsider._id, pageId)).toBe(false);
     expect((await claimants(manager, pageId)).body.claimantCount).toBe(0);
     expect(await readByOutsider()).toBe(unclaimed);
+    for (const suffix of ['', '/original']) {
+      const afterRevoke = await request(app).get(`${attachmentUrl}${suffix}`).set(authHeaders(outsider.token)).set('If-None-Match', tag);
+      expect([afterRevoke.status, afterRevoke.headers.etag]).toEqual([200, undefined]);
+    }
     const rows = await audits().find({ kind: 'link-claim.remove' }).toArray();
     expect(rows.map((row) => [String(row.actorId), String(row.target.userId), row.detail])).toEqual([[String(manager._id), String(outsider._id), 'revoked']]);
+  });
+
+  it('lists a deleted claimant as the blank deleted user and still revokes them by id', async () => {
+    await armOn('model');
+    const pageId = await anchored(true);
+    expect((await claim(outsider, pageId, await keyOf(pageId))).status).toBe(200);
+    await collectionOf('users').updateOne({ _id: outsider._id }, { $set: { status: crowi.model('User').STATUS_DELETED } });
+
+    try {
+      expect((await claimants(manager, pageId)).body).toEqual({
+        claimantCount: 1,
+        claimants: [{ userId: String(outsider._id), username: '', name: '', deleted: true }],
+        claimantsTruncated: false,
+      });
+      expect((await revoke(manager, pageId, outsider._id)).body).toEqual({ revoked: true });
+      expect((await claimants(manager, pageId)).body.claimantCount).toBe(0);
+    } finally {
+      await collectionOf('users').updateOne({ _id: outsider._id }, { $set: { status: crowi.model('User').STATUS_ACTIVE } });
+    }
   });
 
   it('legacy authority needs the key and a grant change deletes the share record', async () => {

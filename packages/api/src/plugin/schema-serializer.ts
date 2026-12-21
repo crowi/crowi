@@ -13,7 +13,14 @@
 // sidesteps any hoisting-induced prototype mismatch across duplicate
 // `zod/v3` copies in node_modules).
 import { type ZodTypeAny, z } from 'zod/v3';
-import { ACTION_FIELD_MARKER, SENSITIVE_FIELD_MARKER, getActionAnnotation, isSensitiveField } from '@crowi/plugin-api';
+import {
+  ACTION_FIELD_MARKER,
+  EXTERNAL_ROLES_FIELD_MARKER,
+  SENSITIVE_FIELD_MARKER,
+  getActionAnnotation,
+  getExternalRolesAnnotation,
+  isSensitiveField,
+} from '@crowi/plugin-api';
 
 /**
  * Serialised shape of a single plugin config field. The web admin
@@ -33,6 +40,8 @@ export interface SerializedPluginField {
   options?: string[];
   /** Action button annotation (parsed from `@action ...` description). */
   action?: { label: string; method: string; path: string };
+  /** Role ids of a sign-in provider (parsed from `@externalRoles ...`; `string-array` fields only). */
+  externalRoles?: { provider: string };
   /** True when the field was declared as optional (`z.…optional()`). */
   optional: boolean;
 }
@@ -55,10 +64,12 @@ export function serializeConfigSchema(schema: z.ZodObject<Record<string, ZodType
 function serializeField(name: string, raw: ZodTypeAny): SerializedPluginField {
   const metadata = inspectConfigFieldMetadata(raw);
   const { unwrapped, optional, defaultValue, sensitive } = metadata;
-  const cleanedDescription = stripMarkers(metadata.description);
   const action = getActionAnnotation(raw) ?? getActionAnnotation(unwrapped) ?? undefined;
 
   const kindResult = detectKind(unwrapped, sensitive);
+  const externalRoles =
+    kindResult.kind === 'string-array' ? (getExternalRolesAnnotation(raw) ?? getExternalRolesAnnotation(unwrapped) ?? undefined) : undefined;
+  const cleanedDescription = stripMarkers(metadata.description, externalRoles);
 
   return {
     name,
@@ -68,6 +79,7 @@ function serializeField(name: string, raw: ZodTypeAny): SerializedPluginField {
     defaultValue: sensitive ? undefined : defaultValue,
     options: kindResult.options,
     action,
+    ...(externalRoles ? { externalRoles } : {}),
     optional,
   };
 }
@@ -166,11 +178,12 @@ function detectKind(unwrapped: ZodTypeAny, sensitive: boolean): { kind: Serializ
 }
 
 /**
- * Remove the leading `@sensitive` / `@action ...` marker from a
- * description so the admin form can render it as plain help text.
- * The marker payload is already extracted into `kind`/`action`.
+ * Remove the leading `@sensitive` / `@action ...` / `@externalRoles ...`
+ * marker from a description so the admin form can render it as plain help
+ * text. The marker payload is already extracted into
+ * `kind`/`action`/`externalRoles`.
  */
-function stripMarkers(description: string | undefined): string | undefined {
+function stripMarkers(description: string | undefined, externalRoles: SerializedPluginField['externalRoles']): string | undefined {
   if (!description) return undefined;
   const trimmed = description.trimStart();
   if (trimmed.startsWith(SENSITIVE_FIELD_MARKER)) {
@@ -181,6 +194,10 @@ function stripMarkers(description: string | undefined): string | undefined {
     // `action`; the leftover after parsing is rarely useful for help
     // text, so omit it entirely.
     return undefined;
+  }
+  if (externalRoles && trimmed.startsWith(EXTERNAL_ROLES_FIELD_MARKER)) {
+    const rest = trimmed.slice(EXTERNAL_ROLES_FIELD_MARKER.length).trimStart();
+    return rest.slice(externalRoles.provider.length).trim() || undefined;
   }
   return description;
 }

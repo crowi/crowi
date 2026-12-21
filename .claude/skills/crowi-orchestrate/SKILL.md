@@ -5,12 +5,13 @@ description: |
   (A) ready for merge になった worktree を裏取りして integrate-worktree で取り込む、
   (B) specs/ を groom して着手 ready / 不足要素 / 削除候補を報告する、
   (C) main に直接積まれた作業が意味のある塊になったら code-review をかける、
-  (D) GitHub Dependabot security alerts を確認して新規 advisory のみ報告する、
+  (D) GitHub Dependabot security alerts を確認し、新規 advisory が出たら /crowi-deps で直す (判断が要るものは報告して止まる)、
   (E) 統合 signal の立っていない停滞 worktree を検知して報告する、
   (F) flake-report が起票した flaky-test issue の新規/更新を検知して報告する、
   (G) main の基盤 (skill・hook・workflow・lockfile) の変更を、まだ取り込んでいない worktree の role に知らせる、
-  の 7 系統を実行する。push しない・spec を自動削除しない・dirty な main に勝手に
-  commit しない・dep を自動 bump しない・詰まったら ping して待つ。
+  (H) team wiki の backlog (/crowi/backlog/) を 1 日 1 回と実装の枠が空いたときに見て、着手するかを決める、
+  の 8 系統を実行する。push しない・spec を自動削除しない・dirty な main に勝手に
+  commit しない・判断が要る dep の更新 (major など) を強行しない・詰まったら ping して待つ。
   キーワード: orchestrate, loop, watcher, integrate, groom, spec 整理, code-review, dependabot, security, 停滞, stalled, 統合漏れ, flaky, flake-report, flaky-test
 ---
 
@@ -20,12 +21,11 @@ main セッションで `/loop /crowi-orchestrate` として **1 tick ごとに�
 skill。単発 (`/crowi-orchestrate`) でも動く。6 系統 (A〜F) を順に実行する。
 
 **鉄則 (毎 tick 守る):**
-- **push しない** (常にユーザー指示待ち)。
+- **push しない** (常にユーザー指示待ち)。例外は D 系統が起動した `/crowi-deps` の commit で、そのセッションが main の push を任されていれば送る (`/crowi-deps` の鉄則)。
 - **spec を自動削除しない** (削除は提案のみ、user 承認を待つ)。
 - **main が dirty なら integrate しない / dirty な main に勝手に commit しない**
   (skip して報告)。
-- **依存の自動 bump をしない** (D 系統。影響範囲が広く、lint/test 通る保証もなく、
-  判断系。報告のみで user の判断を待つ)。
+- **依存の更新は `/crowi-deps` の自動実行の範囲だけ行う** (D 系統)。`/crowi-deps` の「自動で進めず判断を仰ぐもの」に当たる alert は直さずに報告し、user の判断を待つ。
 - **不可逆 / 判断系で詰まったら強行せず ping して待つ**。
 
 ## 運用モード: watch(推奨・event-driven)と /loop(polling)
@@ -48,8 +48,9 @@ event → 対応(各 lane の実行手順・鉄則は下記の従来定義のま
 | `READY_TO_INTEGRATE: <id>` | A | A の裏取り → `/integrate-worktree <id>` |
 | `STALLED: <id> (...)` | E | 報告のみ(割り込まない) |
 | `REVIEW_THRESHOLD: <n> impl commits since <sha>` | C | `/crowi-review <sha>..main` → 完了後 `lastReviewedMainSha` を更新 |
-| `NEW_DEPENDABOT: #<n> <sev> <pkg>` | D | 報告(fix は `/crowi-deps`)。`knownDependabotAlerts` の更新は act 時 |
+| `NEW_DEPENDABOT: #<n> <sev> <pkg>` | D | 確認を挟まず `/crowi-deps` を実行する (判断を仰ぐものだけ報告して止まる)。`knownDependabotAlerts` の更新は act 時 |
 | `NEW_FLAKY_ISSUE: #<n> <title>` / `UPDATED_FLAKY_ISSUE: #<n> <title>` | F | 報告のみ(fix は manager 判断で `/crowi-fix`)。`knownFlakyTestIssues` の更新は act 時 |
+| `BACKLOG_REVIEW_DUE: daily <date>` / `BACKLOG_REVIEW_DUE: slot-free (<n>/<上限> active)` | H | backlog を見て 1 件ごとに着手・判断を仰ぐ・まだ、を決める (下記 H) |
 | `MAIN_INFRA_CHANGED: <sha> [<areas>] -> <ids>` | G | 列挙された worktree の role に、そのラインの取り込みを頼む(下記 G。dev-2.1 の worktree は `<id>@dev-2.1` と出る) |
 
 B(spec groom)は分析仕事なので watch に含めない — 単発 `/crowi-orchestrate` で
@@ -162,11 +163,7 @@ reuse / simplify / efficiency)。手段は **`crowi-review` が既定** (その�
 ## D. Dependabot security alerts watcher (品質系)
 
 GitHub Dependabot の open security alerts を定期チェックし、**前回の tick 時点から
-新しく出てきた advisory のみ** を簡潔に報告する **watcher**。**自動 bump はしない**
-(deps 更新は影響範囲が広く、lint/test の検証と判断を伴う行動)。実際の fix
-(direct bump / parent bump / per-major override / major-upgrade 待ちは報告のみ +
-検証 + commit)は **`/crowi-deps` skill に集約**してあるので、新規が出たら user が
-`/crowi-deps` を打つ(D は検知・報告に徹する)。
+新しく出てきた advisory** を見つけ、**ユーザーに確かめずに `/crowi-deps` を実行して直す** (sotarok の決定)。直し方 (direct bump / parent bump / per-major override)・検証・commit は `/crowi-deps` に集約してあり、D は検知と起動だけを持つ。`/crowi-deps` の「自動で進めず判断を仰ぐもの」に当たる alert (major の更新が要る、patched 版が無い、製品のコードの変更が要る、dismiss する、など) は直さずに報告し、user の判断を待つ。
 
 ### 取得
 
@@ -197,9 +194,7 @@ gh api repos/crowi/crowi/dependabot/alerts --paginate -X GET -f state=open \
 - **新規あり**: severity / package / first_patched をテーブルで列挙。
   - **direct dep** か **transitive** かを `grep -E '"<pkg>"\s*:' packages/*/package.json
     apps/*/package.json package.json` で簡易判定 (見つかれば direct)。
-  - **直し方は `/crowi-deps` に集約**(direct は version bump / transitive は親 bump →
-    不可なら per-major override / major upgrade 待ちは報告のみ)。報告には
-    「`/crowi-deps` で対応可」と一言添える。
+  - 報告の後、同じ返信の中で `/crowi-deps` を実行する。報告するのは、直した結果と、判断を仰ぐものに当たって止めた alert (何を決めるかと推奨を 1 件 1 行)。
   - **high / critical** が混じってる、または **prod scope** だけで 3件以上溜まったら
     `PushNotification` で ping。
 
@@ -344,6 +339,38 @@ worktree のセッションは、自分の checkout にある skill・hook・wor
 - 同じ worktree に複数の commit が続いたら 1 通にまとめる (commit を列挙する)。
 - worktree のセッションが動いていない (role が agmsg に居ない) ときは送らずに、報告にその id を書く。
 - worktree の作業そのものには割り込まない。取り込む時機は worktree 側が決める。
+
+## H. backlog の見直し (判断系)
+
+team wiki の `/crowi/backlog/YYYY/MM/DD/<name>` に溜まったアイデアは、放っておくと着手を考える場面が無い。manager が定期的に見て、取り掛かるかを決める (sotarok の決定)。
+
+### いつ見るか
+
+watch の `BACKLOG_REVIEW_DUE` が合図になる。
+
+- `daily <date>`: 1 日 1 回。
+- `slot-free (<n>/<上限> active)`: 実装の worktree が上限 (`DEV_MAX_PARALLEL`、未設定なら 2) を下回り (数えるのは crowi-kickoff の Step 3 と同じ `task-state.sh slots`)、`kickoff-chain.json` も無くなったとき。同じ空き方では 1 回だけ出る。
+
+### 何を見るか
+
+1. `crowi -p crowi-team-wiki ls /crowi/backlog/` から年・月・日を下りて、ページを集める。
+2. `.feature-state/backlog-reviewed.json` (`{ "pages": { "<path>": { "revision": "<id>", "decision": "start|ask|later", "note": "<1 行>", "at": "<UTC>" } } }`) と突き合わせる。ページの今の revision は `crowi -p crowi-team-wiki get <path> --json` の `revisionId` で読む。
+3. 新しいページと、記録した revision から更新されたページだけを判断する。変わっていないページは読み直さない。
+4. 判断したら、そのページの revision・判断・1 行の理由を記録に書く (tmp+rename で atomic に)。
+
+### 1 件ごとに 3 つから選ぶ
+
+今の線 (2.0 は凍結。新機能は dev-2.1 以降。CLAUDE.md の「Release lines」節) と、公開のロードマップ (`apps/crowi-site/src/dictionaries/ja.json` の `roadmap.items`) に照らして選ぶ。
+
+- **着手 (`start`)**: planner に agmsg で spec 化を頼む。ページの path、狙う線、ロードマップのどの項目に当たるかを書く。kickoff は、承認済みの spec ができてから通常どおり行う。
+- **sotarok の判断が要る (`ask`)**: 何を決めるか・今どうなっているか・推奨とその理由を、1 回だけ中身つきで示す。同じページを毎日示し直さない (ページが更新されたときだけもう一度判断する)。
+- **まだ (`later`)**: 理由を 1 行で記録に残す。報告には件数だけを書く。
+
+### 鉄則
+
+- 承認済みの spec が無いまま kickoff しない。
+- 判断の結果は、着手と判断を仰ぐものだけを報告する。新しいページも更新されたページも無ければ、報告は書かない。
+- backlog のページそのものは書き換えない (アイデアの持ち主は sotarok と planner)。
 
 ## 出力
 

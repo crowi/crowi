@@ -1,5 +1,17 @@
 # @crowi/plugin-api
 
+## 2.0.0-rc.43
+
+### Patch Changes
+
+- e0d7c0b: `@crowi/plugin-api` now shares Crowi's version: it is released as `2.0.0` together with Crowi 2.0.0, and its API stability guarantee starts there. A plugin that uses an API added in Crowi 2.y declares `^2.y.0` as its peer dependency floor.
+
+## 1.0.0-rc.14
+
+### Patch Changes
+
+- d80a331: SVG sanitization (diagrams and plugin images) now removes any external resource reference it cannot verify as a local `#id` fragment, including quoted `url(...)` values containing `)` or the other quote, and `image-set()`, `image()`, `cross-fade()` and `src()` in `<style>` text. `@import` written in pieces or behind escaped backslashes in `<style>` text is also neutralised.
+
 ## 1.0.0-rc.13
 
 ### Patch Changes

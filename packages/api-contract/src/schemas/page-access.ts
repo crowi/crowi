@@ -1,4 +1,5 @@
 import { z } from '@hono/zod-openapi';
+import { DeletedUserMarkerSchema } from './user-public';
 import { DestructiveReasonSchema, PageAccessBindingSchema, PrincipalNamesSchema, UpdateRootPolicyRequestSchema } from './admin/access';
 import { PageOperationsSchema } from './page-caller-access';
 import { ADMIN_AUTHORIZATION_ERROR_CODES, AdminRoleErrorSchema, ConfirmationDigestSchema, PagePermissionLevelSchema } from './admin/roles';
@@ -129,16 +130,37 @@ export type PageAccessPolicy = z.infer<typeof PageAccessPolicySchema>;
 
 /**
  * Why a page policy write asks to be confirmed: the reasons every policy write shares, plus `caller-loses-manage`
- * — the change leaves someone able to manage the Page, but no longer the person sending it.
+ * — the change leaves someone able to manage the Page, but no longer the person sending it — and
+ * `link-claims-retired`, which tells that people who joined through a shared link lose access or that shared links
+ * stop working.
  */
-export const PageAccessDestructiveReasonSchema = z.enum([...DestructiveReasonSchema.options, 'caller-loses-manage']);
+export const PageAccessDestructiveReasonSchema = z.enum([...DestructiveReasonSchema.options, 'caller-loses-manage', 'link-claims-retired']);
 export type PageAccessDestructiveReason = z.infer<typeof PageAccessDestructiveReasonSchema>;
 
 const confirmationFields = {
   confirmDestructive: z.boolean().optional(),
   confirmationDigest: ConfirmationDigestSchema.optional(),
   confirmationReason: PageAccessDestructiveReasonSchema.optional(),
+  /** The link-claim confirmation carried along with a confirmation of another reason. */
+  linkClaimConfirmationDigest: ConfirmationDigestSchema.optional(),
 };
+
+/**
+ * What a `link-claims-retired` refusal tells: how many people who joined through a shared link lose access (`null`
+ * when it could not be counted), and whether shared links of the re-pointed Pages stop working (`null` when it could
+ * not be checked). `digest` is what the resend confirms. A count of 0 is only reported when shared links stop working.
+ */
+export const LinkClaimRetirementConfirmationSchema = z
+  .object({
+    reason: z.literal('link-claims-retired'),
+    digest: ConfirmationDigestSchema,
+    linkClaimantCount: z.number().int().min(0).nullable(),
+    linkShareRevoked: z.boolean().nullable(),
+  })
+  .refine((details) => details.linkClaimantCount !== 0 || details.linkShareRevoked === true, {
+    message: 'a count of 0 is only reported when shared links stop working',
+  });
+export type LinkClaimRetirementConfirmation = z.infer<typeof LinkClaimRetirementConfirmationSchema>;
 
 /**
  * Set the Page's own policy. With `expectedRevision: null` the Page is inherited now and the request carries the
@@ -222,8 +244,19 @@ export const PAGE_ACCESS_ERROR_CODES = [...ADMIN_AUTHORIZATION_ERROR_CODES, 'POL
  * deployment still runs legacy authority. `ROOT_PAGE_FOLLOWS_DEFAULT` refuses any write on the top page `/`. A first destructive-confirmation refusal carries `details.digest` and
  * `details.reason`; a replayed refusal carries its code only.
  */
+const existingAccessErrorDetails = AdminRoleErrorSchema.shape.error.shape.details.unwrap().extend({
+  // A link-claim refusal is only the shape above: one that lost a field must not pass as an ordinary detail.
+  reason: z
+    .string()
+    .refine((reason) => reason !== 'link-claims-retired')
+    .optional(),
+});
+
 export const PageAccessErrorSchema = z.object({
-  error: AdminRoleErrorSchema.shape.error.extend({ code: z.enum(PAGE_ACCESS_ERROR_CODES) }),
+  error: AdminRoleErrorSchema.shape.error.extend({
+    code: z.enum(PAGE_ACCESS_ERROR_CODES),
+    details: z.union([LinkClaimRetirementConfirmationSchema, existingAccessErrorDetails]).optional(),
+  }),
 });
 export type PageAccessError = z.infer<typeof PageAccessErrorSchema>;
 
@@ -246,7 +279,7 @@ export type PageLinkShareKey = z.infer<typeof PageLinkShareKeySchema>;
 /** Who joined the Page through its link: the count, and up to 100 of them in `userId` order. */
 export const PageLinkClaimantsSchema = z.object({
   claimantCount: z.number().int(),
-  claimants: z.array(z.object({ userId: z.string(), username: z.string(), name: z.string() })),
+  claimants: z.array(z.object({ userId: z.string(), username: z.string(), name: z.string(), deleted: DeletedUserMarkerSchema })),
   claimantsTruncated: z.boolean(),
 });
 export type PageLinkClaimants = z.infer<typeof PageLinkClaimantsSchema>;

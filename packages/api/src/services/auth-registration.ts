@@ -186,7 +186,12 @@ export function createAuthRegistrationTerminal(crowi: Crowi): FederatedProfileTe
           provider,
           providerUserId: profile.providerUserId,
           providerLabel,
-          profile: { email, name: profile.name, imageUrl: profile.imageUrl },
+          profile: {
+            email,
+            name: profile.name,
+            imageUrl: profile.imageUrl,
+            ...(profile.externalRoles ? { externalRoles: [...profile.externalRoles] } : {}),
+          },
           handoffJkt,
         });
         return { kind: 'registration', token };
@@ -333,6 +338,8 @@ export type ProvisionPendingRegistrationOutcome =
       handoffJkt: string;
       /** RFC-0014 phase 3 (AC-7) — the identity this registration just created, pinned into the handoff so an unlink before redemption revokes the pending code. */
       identity: { provider: string; providerUserId: string };
+      /** The journal row's id and the external role report its last callback stored, for the caller to sync from. */
+      registration: { id: string; externalRoles?: readonly string[] };
     }
   | { kind: 'approval_required' };
 
@@ -664,7 +671,14 @@ async function provisionClaimedRow(
   // AC-4/AC-8: never mint tokens here — the caller (`federated-registration.ts`)
   // issues a Phase 1 sender-constrained handoff code instead, redeemed via
   // the existing `POST /auth/handoff` (see that handler's comment for why).
-  return { kind: 'active', user: reloaded, handoffJkt: row.handoffJkt, identity: { provider: row.provider, providerUserId: row.providerUserId } };
+  const { externalRoles } = row.profile;
+  return {
+    kind: 'active',
+    user: reloaded,
+    handoffJkt: row.handoffJkt,
+    identity: { provider: row.provider, providerUserId: row.providerUserId },
+    registration: { id: row._id.toHexString(), ...(externalRoles ? { externalRoles: [...externalRoles] } : {}) },
+  };
 }
 
 /** "24h from now" — the expiry every terminal state (ACTIVE / APPROVAL_PENDING / CANCELLED) is set to. Exported so `hono/handlers/federated-registration.ts`'s own CANCELLED write computes the same value rather than re-deriving it from `TERMINAL_TTL_MS`. */

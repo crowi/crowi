@@ -1,6 +1,16 @@
 import { Types } from 'mongoose';
 import { crowi } from 'src/test/setup';
-import { actorFromUser, isDraftHiddenFrom, resolveGrantedRevisionOwner } from './ts-rest-helpers';
+import { PageUserSchema, UserPublicSchema, UserPublicStatus } from '@crowi/api-contract';
+import {
+  actorFromUser,
+  isDraftHiddenFrom,
+  isPopulatedUserRef,
+  resolveGrantedRevisionOwner,
+  resolvePageUser,
+  toAdminUserPublic,
+  toPageUser,
+  toUserPublic,
+} from './ts-rest-helpers';
 
 /**
  * feature-plugin-renderer-mermaid spec §6 — every authenticated renderer
@@ -109,5 +119,90 @@ describe('isDraftHiddenFrom (RFC-0026 draft helper)', () => {
     expect(isDraftHiddenFrom({ status: 'draft', creator: new Types.ObjectId() } as never, viewer)).toBe(true);
     expect(isDraftHiddenFrom({ status: 'draft' } as never, viewer)).toBe(true);
     expect(isDraftHiddenFrom({ status: 'published' } as never, null)).toBe(false);
+  });
+});
+
+describe('deleted user display (toPageUser / toUserPublic)', () => {
+  const stored = (status: number | undefined, overrides: Record<string, unknown> = {}) => ({
+    _id: new Types.ObjectId(),
+    username: 'old-name',
+    name: 'Old Name',
+    email: 'old@example.com',
+    image: 'https://example.com/old.png',
+    introduction: 'old intro',
+    createdAt: new Date('2026-01-01T00:00:00.000Z'),
+    admin: false,
+    status,
+    ...overrides,
+  });
+  const DELETED_PROFILE = { name: '', username: '', email: '', image: null, deleted: true };
+
+  it.each([
+    UserPublicStatus.REGISTERED,
+    UserPublicStatus.ACTIVE,
+    UserPublicStatus.SUSPENDED,
+    UserPublicStatus.INVITED,
+    undefined,
+  ])('returns the stored profile and no deleted marker for status %s', (status) => {
+    const user = stored(status);
+    const page = toPageUser(user);
+    expect(page).toMatchObject({
+      _id: String(user._id),
+      id: String(user._id),
+      username: 'old-name',
+      name: 'Old Name',
+      email: 'old@example.com',
+      image: user.image,
+    });
+    expect(page).not.toHaveProperty('deleted');
+    const pub = toUserPublic(user);
+    expect(pub).toMatchObject({ username: 'old-name', introduction: 'old intro', status });
+    expect(pub).not.toHaveProperty('deleted');
+    expect(PageUserSchema.parse(page)).toBeTruthy();
+    expect(UserPublicSchema.parse(pub)).toBeTruthy();
+  });
+
+  it('blanks the profile of a deleted user, keeps the real id, and gives two deleted users different ids', () => {
+    const a = stored(UserPublicStatus.DELETED);
+    const b = stored(UserPublicStatus.DELETED, { admin: true });
+    expect(toPageUser(a)).toEqual({ _id: String(a._id), id: String(a._id), ...DELETED_PROFILE, createdAt: '2026-01-01T00:00:00.000Z' });
+    expect(toUserPublic(b)).toMatchObject({ _id: String(b._id), ...DELETED_PROFILE, introduction: '', admin: true, status: UserPublicStatus.DELETED });
+    expect(toPageUser(a)._id).not.toBe(toPageUser(b)._id);
+    expect(PageUserSchema.parse(toPageUser(a))).toBeTruthy();
+    expect(UserPublicSchema.parse(toUserPublic(a))).toBeTruthy();
+  });
+
+  it('treats a deleted row that lost its username and email as deleted', () => {
+    const { username: _u, email: _e, ...row } = stored(UserPublicStatus.DELETED);
+    expect(toPageUser(row)).toMatchObject(DELETED_PROFILE);
+    expect(resolvePageUser(row)).toMatchObject(DELETED_PROFILE);
+  });
+
+  it('blanks an email that is not email-shaped (a legacy suspend wrote "-") without touching other users', () => {
+    expect(toPageUser(stored(UserPublicStatus.SUSPENDED, { email: '-' })).email).toBe('');
+    expect(toUserPublic(stored(UserPublicStatus.SUSPENDED, { email: '-' })).email).toBe('');
+    expect(toPageUser(stored(UserPublicStatus.ACTIVE)).email).toBe('old@example.com');
+  });
+
+  it('does not change its input', () => {
+    const user = stored(UserPublicStatus.DELETED);
+    const snapshot = structuredClone(user);
+    toPageUser(user);
+    toUserPublic(user);
+    expect(user).toEqual(snapshot);
+  });
+
+  it('toAdminUserPublic keeps the stored identity of a deleted user and its raw email', () => {
+    const user = stored(UserPublicStatus.DELETED, { email: '-' });
+    const admin = toAdminUserPublic(user);
+    expect(admin).toMatchObject({ username: 'old-name', name: 'Old Name', email: '-', status: UserPublicStatus.DELETED });
+    expect(admin).not.toHaveProperty('deleted');
+  });
+
+  it('isPopulatedUserRef rejects ObjectId, string and null', () => {
+    expect(isPopulatedUserRef(new Types.ObjectId())).toBe(false);
+    expect(isPopulatedUserRef(String(new Types.ObjectId()))).toBe(false);
+    expect(isPopulatedUserRef(null)).toBe(false);
+    expect(isPopulatedUserRef(stored(undefined))).toBe(true);
   });
 });

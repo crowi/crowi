@@ -3,9 +3,11 @@
 Slack integration for Crowi 2.0. **Phase 1 (link unfurling)**: when a
 Crowi page link is shared in Slack, the bot replaces it with a rich
 preview (title, excerpt, breadcrumb, last-updated). Only pages that every
-signed-in user can read get it — links to any other page, and to pages that
-do not exist, get one identical "This page is restricted or does not exist."
-card, so the card does not tell whether the page exists.
+signed-in user can read get it. A link to a folder with no page of its own gets
+a card with the folder name, breadcrumb, and a count of the pages below it that
+every signed-in user can read (up to "More than 10"). Every other link, and
+page-ID-shaped paths (`/<24 lowercase hex>`), get one identical "No preview
+available for this link." card, so the card does not tell whether a page exists.
 
 See [RFC-0013](https://github.com/crowi/crowi/blob/main/docs/rfcs/0013-slack-plugin.md)
 for the full design, and the operator setup guide at
@@ -36,6 +38,8 @@ for the full design, and the operator setup guide at
 4. Paste the **Bot User OAuth token** and **Signing secret** into the
    admin form and save. `reconfigure` rebuilds the Slack client live.
 5. Share a link to a page every signed-in user can read in Slack — it unfurls.
+   A folder URL with such pages below it shows a folder card whose title links to
+   the URL as posted.
 
 ### Dev tunnel
 

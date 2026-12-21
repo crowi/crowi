@@ -3,8 +3,19 @@
 import type { AccessChangeAcknowledgement, AccessChangeBlocker, AccessChangePlan, AccessChangePlanDetails, PrincipalNames } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import { type ReactNode, useState } from 'react';
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
+import { linkClaimRetirementCopy } from '@/lib/link-claim-retirement-copy';
 import { levelLabel, principalTypeLabel } from '@/lib/page-access-labels';
+import { displayUserName, isDeletedDisplayUser } from '@/lib/page-display-user';
 import { type LastResult, type ReviewDisplay, useAccessChangePlanRunner } from '@/lib/use-access-change-plans';
 import { useAuth } from '@/lib/use-auth';
 
@@ -80,7 +91,8 @@ const roleLabel = (id: string, names: Names): string => {
 
 const userLabel = (id: string, names: Names): string => {
   const user = names.userNames[id];
-  return user ? `${user.name || user.username} (@${user.username})` : m['access_plan.no_name']({ id });
+  if (user && isDeletedDisplayUser(user)) return displayUserName(user);
+  return user ? `${displayUserName(user)} (@${user.username})` : m['access_plan.no_name']({ id });
 };
 
 const principalText = (binding: { principalType: string; principalId: string }, names: Names): string => {
@@ -193,7 +205,11 @@ function RiskView({ risk }: { risk: Risk }) {
   );
 }
 
-export function AccessChangeImpactSummary({ impact }: { impact: Impact }) {
+/**
+ * `linkClaimRetirementExcluded` marks a change of what a Page follows: the evaluation counts the same readers before and
+ * after, so it does not tell that people who joined through a shared link are removed when the Pages move.
+ */
+export function AccessChangeImpactSummary({ impact, linkClaimRetirementExcluded = false }: { impact: Impact; linkClaimRetirementExcluded?: boolean }) {
   const counts = (Object.keys(COUNT_LABELS) as (keyof Impact['counts'])[]).flatMap((name) => {
     const value = impact.counts[name];
     return value === null ? [] : [COUNT_LABELS[name](value)];
@@ -204,6 +220,7 @@ export function AccessChangeImpactSummary({ impact }: { impact: Impact }) {
       <p className="text-sm">{impact.complete ? m['access_plan.impact_complete']() : m['access_plan.impact_incomplete']()}</p>
       {impact.truncated && <p className="text-sm">{m['access_plan.impact_truncated']()}</p>}
       {impact.unstable && <p className="text-sm">{m['access_plan.impact_unstable']()}</p>}
+      {linkClaimRetirementExcluded && <p className="text-sm">{m['access_plan.impact_excludes_link_claim_retirement']()}</p>}
       {impact.countsVisibility === 'admin-only' && impact.counts.usersLosingRead === null ? (
         <p className="text-muted-foreground text-sm">{m['access_plan.counts_hidden']()}</p>
       ) : (
@@ -365,7 +382,11 @@ export function AccessChangePlanReview({ planId }: { planId: string }) {
   const { user } = useAuth();
   const actorId = user?.id ?? null;
   const runner = useAccessChangePlanRunner({ actorId, planId });
-  const { status, review, reviewDisplay, heldSend, lastResult } = runner;
+  const { status, review, reviewDisplay, heldSend, lastResult, linkClaimConfirmation } = runner;
+  // The last warning asked, latched so the dialog keeps its wording while it closes.
+  const [lastWarning, setLastWarning] = useState(linkClaimConfirmation);
+  if (linkClaimConfirmation && linkClaimConfirmation !== lastWarning) setLastWarning(linkClaimConfirmation);
+  const warningCopy = lastWarning ? linkClaimRetirementCopy({ count: lastWarning.linkClaimantCount, linkShareRevoked: lastWarning.linkShareRevoked }) : null;
   const [busy, setBusy] = useState(false);
   const [ticked, setTicked] = useState<{ key: string; ids: AccessChangeAcknowledgement[] }>({ key: '', ids: [] });
 
@@ -453,7 +474,7 @@ export function AccessChangePlanReview({ planId }: { planId: string }) {
       </div>
 
       {status.isError && <p role="alert">{m['access_plan.transient_read_failed']()}</p>}
-      {lastResult && <LastResultNotice result={lastResult} />}
+      {lastResult && !linkClaimConfirmation && <LastResultNotice result={lastResult} />}
 
       <AccessChangeStatusPanel plan={plan} truncated={(view?.impact.truncated ?? false) && plan.state !== 'completed'} />
 
@@ -465,7 +486,10 @@ export function AccessChangePlanReview({ planId }: { planId: string }) {
           {target && <p className="text-sm">{target}</p>}
           <AccessChangeDiffView diff={view.diff} names={names} />
           <RiskView risk={view.risk} />
-          <AccessChangeImpactSummary impact={view.impact} />
+          <AccessChangeImpactSummary
+            impact={view.impact}
+            linkClaimRetirementExcluded={view.diff.kind === 'page-policy' && view.diff.policyState.before !== view.diff.policyState.after}
+          />
           {plan.state === 'proposed' && details && !details.hasChanges && <p className="text-sm font-medium">{m['access_plan.no_changes']()}</p>}
           {plan.state === 'proposed' && details && !details.approvable && details.hasChanges && (
             <div className="space-y-1 text-sm">
@@ -512,6 +536,26 @@ export function AccessChangePlanReview({ planId }: { planId: string }) {
         {plan.state === 'executing' && reload}
       </div>
       {busy && <p className="text-muted-foreground text-sm">{m['access_plan.busy']()}</p>}
+
+      <AlertDialog open={linkClaimConfirmation !== null} onOpenChange={(next) => !next && runner.dismissLinkClaimConfirmation()}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{warningCopy?.title}</AlertDialogTitle>
+            <AlertDialogDescription className="whitespace-pre-line">{warningCopy?.body}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{m['common.cancel']()}</AlertDialogCancel>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={busy || !linkClaimConfirmation}
+              onClick={() => linkClaimConfirmation && void run(() => runner.approve([...selected], linkClaimConfirmation.digest))}
+            >
+              {m['access_plan.approve_button']()}
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </main>
   );
 }

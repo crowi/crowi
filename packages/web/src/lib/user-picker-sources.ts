@@ -3,7 +3,7 @@ import { adminUsersKeys, fetchAdminUsers } from './use-admin-users';
 import { fetchUserList } from './use-user-list';
 
 /** A user as the picker shows it. `email` is present only where the source may expose it. */
-export type PickerUser = { _id: string; name: string; username: string; email?: string | null; image?: string | null };
+export type PickerUser = { _id: string; name: string; username: string; email?: string | null; image?: string | null; deleted?: true };
 
 /** Where a user picker searches for users. */
 export interface UserSource {

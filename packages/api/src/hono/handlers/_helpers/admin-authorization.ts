@@ -10,6 +10,7 @@ import { SnapshotIntegrityError } from 'src/models/authorization-model-support';
 import { isLowercaseObjectIdHex, objectIdHex } from 'src/models/page-access-canonical';
 import type { AdminFailureDetails, AdminOperationContext, AdminOperationOutcome } from 'src/service/page-access/admin-operations';
 import type { AuthorizationOperationDispatcher } from 'src/service/page-access/authorization-operations';
+import { EXTERNAL_SYNC_KEY_PREFIX } from 'src/service/page-access/external-role-sync';
 import type { createLogger } from 'src/util/logger';
 
 import type { CrowiHonoBindings } from '../../app';
@@ -47,6 +48,11 @@ const MESSAGES: Record<string, string> = {
   IDEMPOTENCY_KEY_CONFLICT: 'This Idempotency-Key was already used for a different request',
   EXTERNAL_KEY_STALE: 'The external key changed since it was read',
   EXTERNAL_KEY_TAKEN: 'The external key belongs to another Role',
+  ROLE_OWNED: 'The members of this Role are managed by an external provider',
+  ROLE_OWNERSHIP_CONFLICT: 'More than one external provider is mapped to this Role',
+  EXTERNAL_KEY_OWNER_CONFLICT: 'This Role is already mapped to another role-syncing provider',
+  MAPPING_CONFIRMATION_REQUIRED: 'Mapping this Role to the provider needs a confirmation',
+  MAPPING_CONFIRMATION_STALE: 'The Role changed since the mapping was confirmed',
   ROOT_PAGE_FOLLOWS_DEFAULT: 'The top page follows the wiki-wide default and cannot hold its own policy',
   CONFLICT: 'The change could not be applied',
 };
@@ -132,11 +138,11 @@ const hasControlCharacter = (value: string): boolean => {
 /** The execution key of an approved permission-change plan lives in this namespace; a raw request never gets to use it. */
 export const PLAN_EXECUTION_KEY_PREFIX = 'accessplan_';
 
-/** The request's idempotency key: 1..256 characters without control characters and outside the plan namespace, or `null`. */
+/** The request's idempotency key: 1..256 characters without control characters and outside the plan and role-sync namespaces, or `null`. */
 export function readIdempotencyKey(c: Context): string | null {
   const key = c.req.header('idempotency-key');
   if (typeof key !== 'string' || key.length === 0 || key.length > IDEMPOTENCY_KEY_MAX || hasControlCharacter(key)) return null;
-  if (key.startsWith(PLAN_EXECUTION_KEY_PREFIX)) return null;
+  if (key.startsWith(PLAN_EXECUTION_KEY_PREFIX) || key.startsWith(EXTERNAL_SYNC_KEY_PREFIX)) return null;
   return key;
 }
 

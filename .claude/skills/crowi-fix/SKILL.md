@@ -28,6 +28,7 @@ description: |
 
 - **修正より先に、失敗するテストを書く**(api は jest + supertest + mongodb-memory-server)。
   「バグが直るとこのテストが green になる」が完了の定義。
+- **テストで再現できない変更** (設定例・index・圧縮などの性能の改善): 失敗するテストの代わりに、変更が効いていることを確かめる手順 (例: ローカルの Caddy を通した JSON が圧縮されて返る) を決め、修正前の結果を記録する。Step 3 の後に同じ手順で効いたことを確かめ、手順と結果を commit message に書く。ゲート・Codex のレビュー・changeset の判断はそのまま行う。
 - テストで再現しづらい UI バグ: 再現手順を記録し、クリティカルフロー
   (feature-planner.md の表)に該当し小さく書けるなら `packages/e2e/tests/` に足す(無理はしない)。
 - **再現できないバグは直さない** — 推測修正は禁止。再現条件をユーザーに確認して止まる。
@@ -44,6 +45,7 @@ description: |
 - ゲート: `pnpm --filter @crowi/api type-check`(web を触ったら +web)/
   該当テスト(Step 1 のテスト含む)/ `pnpm lint`(errors=0)/
   契約を触ったら `pnpm --filter @crowi/api-contract build` + `pnpm check:openapi`。
+- ゲートが通ったら、Step 4 の前に `/simplify` を修正の差分にかけ、指摘は fix or drop にしてゲートを回し直す。差分が数行なら省いてよい (省いたことを報告に 1 行書く)。
 
 ### Step 4: codex 1 パスレビュー(fix or drop)
 
@@ -62,13 +64,14 @@ bash .claude/scripts/codex-run.sh --sandbox read-only --tier terra \
   その場で直してゲート再走。誤り・過大なら捨てる(報告に 1 行)。
   **どこかへの退避は禁止**(fix or drop — 退避先は存在しない)。
 - exit 2(codex 不可)/ exit 3(出力が不正 — codex が exit 0 で何も書かなかった場合もここに来る)
-  なら skip して報告(レビュー無しで止めない)。どちらも fix の進行を止めない。
+  なら、同じ prompt で general-purpose subagent に 1 パスのレビューをさせて代わりにする
+  (レビュー無しで commit しない)。報告に「Codex 不可のため Claude で実施」と 1 行書く。
 
 ### Step 5: commit
 
 - `fix(<scope>): <what>` + 本文に root cause を 1-3 行。テストは同 commit か
   `test(<scope>)` 分割(diff サイズで判断)。
-- **ユーザー可視のバグ修正なら changeset(patch)を追加**。内部のみなら不要。
+- **changeset は `crowi-changesets` の基準で判断する** (ユーザーに見える修正・性能の改善・デプロイ設定の改善は patch を足す)。内部のみなら不要。
 - main 直でも worktree でも可。**main 直の場合は commit 前に main write lock を取得し
   commit 後に解放**(CLAUDE.md「main write lock」参照)。worktree の場合、完了後は
   `/crowi-complete-feature`(task ファイル無し → synthesize が signal を立てる — 既存互換)。

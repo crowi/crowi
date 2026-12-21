@@ -351,7 +351,16 @@ PHASE_DIGESTS=()
       else
         VALIDATED_PHASES=$((VALIDATED_PHASES + 1))
         while IFS= read -r line; do
-          [[ "$line" == WARN:\ * ]] && add_warning "phase $phase: ${line#WARN: }"
+          [[ "$line" == WARN:\ * ]] || continue
+          # Every phase runs in the same checkout, so a missing manifest is
+          # one fact, reported once rather than once per phase.
+          if [[ "$line" == "WARN: testCollect cannot be checked:"* ]]; then
+            [[ -n "${TEST_COLLECT_WARNED:-}" ]] && continue
+            TEST_COLLECT_WARNED=1
+            add_warning "${line#WARN: }"
+            continue
+          fi
+          add_warning "phase $phase: ${line#WARN: }"
         done <"$phase_stderr_file"
       fi
     done
@@ -451,6 +460,7 @@ if [[ -n "$MAP_ERRORS" ]]; then
 fi
 
 CHANGE_PATHS=()
+declare -A NEW_CHANGE_PATHS=()
 REFERENCE_PATHS=()
 REFERENCE_SYMBOLS=()
 declare -A SEEN_REFERENCE_PAIRS=()
@@ -512,6 +522,7 @@ while IFS=$'\034' read -r path status symbols reuse; do
       )
     fi
   elif [[ "$status" == "new" ]]; then
+    NEW_CHANGE_PATHS["$path"]=1
     # A resumed pipeline (--structure-only) re-validates after earlier phases
     # of the same spec have already created their `new` files. Such a path is
     # accepted only when it did not exist at grounded_at, so a spec that marks
@@ -679,6 +690,7 @@ fi
 
 TEST_AC_IDS=""
 TEST_ROW_ERRORS=""
+TEST_FILES=()
 while IFS=$'\034' read -r ac_id test_file test_case test_level; do
   [[ -z "$ac_id" ]] && continue
   TEST_AC_IDS="${TEST_AC_IDS}${TEST_AC_IDS:+$'\n'}${ac_id}"
@@ -693,6 +705,19 @@ while IFS=$'\034' read -r ac_id test_file test_case test_level; do
       # Test file is always a strict record (design decision 2) — freshness
       # for it stays the existing whole-file diff/dirty check.
       add_reference "$test_file" ""
+      # gate / review / manual rows point at a source, a document or a human
+      # check rather than at a test, so no runner is expected to collect them.
+      case "$(printf '%s' "$test_level" | tr '[:upper:]' '[:lower:]')" in
+        gate | review | manual) ;;
+        *) TEST_FILES+=("$test_file") ;;
+      esac
+      # A test plan row pointing at a file that does not exist maps the AC to
+      # nothing. A test the spec creates is declared as a `status: new` Change
+      # in the implementation map. Skipped under --structure-only, where an
+      # earlier phase may already have created or moved the file.
+      if [[ "$STRUCTURE_ONLY" -eq 0 && ! -f "$test_file" && -z "${NEW_CHANGE_PATHS[$test_file]:-}" ]]; then
+        TEST_ROW_ERRORS="${TEST_ROW_ERRORS}${TEST_ROW_ERRORS:+$'\n'}test plan Test file does not exist and is not declared as a status: new Change in the implementation map for $ac_id: $test_file"
+      fi
     fi
   fi
   if [[ -z "$test_case" ]]; then
@@ -732,6 +757,60 @@ if [[ -n "$TEST_ROW_ERRORS" ]]; then
   while IFS= read -r error; do
     [[ -n "$error" ]] && add_error "$error"
   done <<<"$TEST_ROW_ERRORS"
+fi
+
+# A test plan file that exists but that no runner collects maps the AC to a
+# test that never runs. Which files each runner collects is declared once, as
+# globs in .claude/dev-cycle.json `testCollect`, read from the repository the
+# validator runs in. Without that file there is nothing to check against, so
+# it only warns.
+# test_file_registered_by_package_change <file>: 0 when <file> is a new test
+# (a status: new Change) and the package.json of its nearest enclosing package
+# is itself a Change in the implementation map. That is how a spec registers a
+# test with a runner that testCollect cannot know about yet: a new package
+# bringing its own runner, or a runner that lists its files one by one in a
+# package.json script. testCollect learns the file once it lands (the
+# manifest's own tests compare it with those scripts).
+declare -A CHANGE_PATH_SET=()
+for change_path in "${CHANGE_PATHS[@]:-}"; do
+  [[ -n "$change_path" ]] && CHANGE_PATH_SET["$change_path"]=1
+done
+test_file_registered_by_package_change() {
+  local file="$1" dir manifest
+  [[ -n "${NEW_CHANGE_PATHS[$file]:-}" ]] || return 1
+  dir="$(dirname -- "$file")"
+  while :; do
+    if [[ "$dir" == "." ]]; then manifest="package.json"; else manifest="$dir/package.json"; fi
+    [[ -n "${CHANGE_PATH_SET[$manifest]:-}" ]] && return 0
+    [[ -f "$manifest" || "$dir" == "." ]] && return 1
+    dir="$(dirname -- "$dir")"
+  done
+}
+
+if [[ "${#TEST_FILES[@]}" -gt 0 ]]; then
+  TEST_COLLECT_MANIFEST="$(git rev-parse --show-toplevel 2>/dev/null || pwd)/.claude/dev-cycle.json"
+  TEST_COLLECT_SCRIPT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/test-collect.mjs"
+  UNIQUE_TEST_FILES=()
+  while IFS= read -r test_file; do
+    [[ -n "$test_file" ]] && UNIQUE_TEST_FILES+=("$test_file")
+  done < <(printf '%s\n' "${TEST_FILES[@]}" | awk '!seen[$0]++')
+  TEST_UNCOLLECTED="$(node "$TEST_COLLECT_SCRIPT" "$TEST_COLLECT_MANIFEST" "${UNIQUE_TEST_FILES[@]}" 2>&1)"
+  case "$?" in
+    0) ;;
+    1)
+      while IFS= read -r test_file; do
+        [[ -z "$test_file" ]] && continue
+        test_file_registered_by_package_change "$test_file" && continue
+        add_error "test plan Test file is not collected by any test runner (no testCollect glob in .claude/dev-cycle.json matches it): $test_file"
+      done <<<"$TEST_UNCOLLECTED"
+      ;;
+    3)
+      add_warning "testCollect cannot be checked: .claude/dev-cycle.json does not exist in this checkout"
+      ;;
+    *)
+      add_error "testCollect in .claude/dev-cycle.json cannot be used: $TEST_UNCOLLECTED"
+      ;;
+  esac
 fi
 
 if [[ -z "$AC_IDS" ]]; then
@@ -778,6 +857,46 @@ if [[ -n "$OPEN_QUESTION_ERRORS" ]]; then
   while IFS= read -r error; do
     [[ -n "$error" ]] && add_error "$error"
   done <<<"$OPEN_QUESTION_ERRORS"
+fi
+
+# A decision left as TBD / TODO / 「実装時に決める」 in the operational part of
+# the spec is a design decision handed to the cheap implementation model, which
+# is exactly what an implementation-ready spec must not do. The range starts at
+# whichever of 実装マップ / 処理・データフロー comes first and runs to the end,
+# so it does not depend on section order; only the body of 未確定事項 is
+# skipped, since an open question may name a deferred point once it carries a
+# default. TBD / TODO match only as uppercase words, so an ordinary word such
+# as "Todo" (a todo app) is not rejected.
+UNRESOLVED_PLACEHOLDERS="$(awk '
+  function check(line) {
+    if (line ~ /(^|[^[:alnum:]_])(TBD|TODO)([^[:alnum:]_]|$)/ ||
+        line ~ /実装時に(決める|判断|検討)/) {
+      print NR ": " line
+    }
+  }
+  # A heading inside a fenced example is text, not a section boundary.
+  /^[[:space:]]*(```|~~~)/ { in_fence = !in_fence }
+  !in_fence && /^## / {
+    heading = $0
+    sub(/^## /, "", heading)
+    in_open = 0
+    if (index(heading, "実装マップ") == 1 || index(heading, "Implementation map") == 1 ||
+        index(heading, "処理・データフロー") == 1 || index(heading, "Control / data flow") == 1) in_operational = 1
+    # Only the first open-questions section is excluded: it is the one whose
+    # items the open-question check above holds to "→ 既定:".
+    if (!seen_open && (index(heading, "未確定事項") == 1 || index(heading, "Open questions") == 1)) {
+      seen_open = 1
+      in_open = 1
+    }
+    if (in_operational) check($0)
+    next
+  }
+  in_operational && !in_open { check($0) }
+' "$SPEC_SNAPSHOT")"
+if [[ -n "$UNRESOLVED_PLACEHOLDERS" ]]; then
+  while IFS= read -r line; do
+    [[ -n "$line" ]] && add_error "unresolved implementation placeholder at line ${line%%:*}: decide it in the spec or move it to 未確定事項 with a default"
+  done <<<"$UNRESOLVED_PLACEHOLDERS"
 fi
 
 # 0 = grounded_at exists as a commit and is an ancestor of VALIDATION_HEAD.
@@ -859,11 +978,206 @@ if [[ "$GROUNDED_AT" =~ ^[0-9a-fA-F]{7,64}$ ]]; then
       SUCCESS_CANDIDATE_PATHS=()
       declare -A WARN_SYMBOLS_FOR_PATH=()
 
+      # The questions below (dirty? changed since grounded_at? tree entry and
+      # content at both commits?) are answered for every batchable path with
+      # a fixed number of git calls, instead of several calls per path. A path
+      # git would read as a pattern, or would name back in another spelling
+      # (./, //, a trailing /), keeps the per-path calls, since its batch output
+      # cannot be matched back to it exactly. A batch call that fails also
+      # falls back to the per-path calls, so its error reads as before.
+      BATCH_PATHS=()
+      declare -A IS_BATCH_PATH=()
+      # Batch output names paths from the repository root, and pathspec
+      # environment switches change how git matches a name; in either case the
+      # output cannot be matched back to the spec's spelling, so every path
+      # keeps its own lookups.
+      batch_disabled=0
+      [[ -n "${GIT_ICASE_PATHSPECS:-}${GIT_GLOB_PATHSPECS:-}${GIT_NOGLOB_PATHSPECS:-}${GIT_LITERAL_PATHSPECS:-}" ]] && batch_disabled=1
+      [[ "$batch_disabled" -eq 0 && -n "$(git rev-parse --show-prefix 2>/dev/null)" ]] && batch_disabled=1
       for ref_path in "${UNIQUE_REFERENCE_PATHS[@]}"; do
+        [[ "$batch_disabled" -eq 0 ]] || break
+        case "$ref_path" in
+          *[][*?\\]* | . | .. | ./* | */. | */.. | */./* | */../* | *//* | */ | *$'\n'*) ;;
+          *)
+            BATCH_PATHS+=("$ref_path")
+            IS_BATCH_PATH["$ref_path"]=1
+            ;;
+        esac
+      done
+
+      # batch_mark <set-name> <path>: records <path> and each of its parent
+      # directories, so a reference to a directory is found by its contents.
+      batch_mark() {
+        local -n batch_set="$1"
+        local p="$2"
+        while [[ -n "$p" ]]; do
+          batch_set["$p"]=1
+          [[ "$p" == */* ]] || break
+          p="${p%/*}"
+        done
+      }
+
+      # batch_lookup <set-name> <lower-set-name> <path>: prints "1" when <path>
+      # is in the set, nothing when neither it nor any spelling of it differing
+      # only in case is, and returns 1 when only such a spelling is: git may
+      # have matched it case-insensitively (core.ignorecase), so the caller
+      # asks git about that path alone.
+      batch_lookup() {
+        local -n exact_set="$1"
+        local -n lower_set="$2"
+        local p="$3"
+        if [[ -n "${exact_set[$p]:-}" ]]; then
+          echo 1
+          return 0
+        fi
+        [[ -z "${lower_set[${p,,}]:-}" ]]
+      }
+
+      declare -A BATCH_DIRTY=()
+      declare -A BATCH_DIRTY_LOWER=()
+      declare -A BATCH_CHANGED=()
+      declare -A BATCH_CHANGED_LOWER=()
+      # Untracked directories that status shows as one entry ("dir/"): a
+      # reference inside one keeps its own lookup, since the entry may stand
+      # for a sibling file rather than the referenced one.
+      BATCH_COLLAPSED_DIRS=()
+      BATCH_STATUS_OK=0
+      BATCH_DIFF_OK=0
+      if [[ "${#BATCH_PATHS[@]}" -gt 0 ]]; then
+        if git status --porcelain -z --no-renames -- "${BATCH_PATHS[@]}" \
+          >"$STALENESS_TMP_DIR/batch-status" 2>/dev/null; then
+          BATCH_STATUS_OK=1
+          while IFS= read -r -d '' entry; do
+            [[ -n "$entry" ]] || continue
+            entry="${entry:3}"
+            [[ "$entry" == */ ]] && BATCH_COLLAPSED_DIRS+=("$entry")
+            entry="${entry%/}"
+            batch_mark BATCH_DIRTY "$entry"
+            batch_mark BATCH_DIRTY_LOWER "${entry,,}"
+          done <"$STALENESS_TMP_DIR/batch-status"
+        fi
+        # --no-renames: a per-path diff never pairs a rename (its pathspec
+        # holds one side), so the batch must not pair them either.
+        if git diff --name-only -z --no-renames "$GROUNDED_AT".."$VALIDATION_HEAD" -- "${BATCH_PATHS[@]}" \
+          >"$STALENESS_TMP_DIR/batch-diff" 2>/dev/null; then
+          BATCH_DIFF_OK=1
+          while IFS= read -r -d '' entry; do
+            [[ -n "$entry" ]] || continue
+            batch_mark BATCH_CHANGED "$entry"
+            batch_mark BATCH_CHANGED_LOWER "${entry,,}"
+          done <"$STALENESS_TMP_DIR/batch-diff"
+        fi
+      fi
+
+      # Tree entries and blobs are only needed for symbol paths that are clean
+      # and changed, which the two batches above already tell.
+      BATCH_SYMBOL_PATHS=()
+      if [[ "$BATCH_STATUS_OK" -eq 1 && "$BATCH_DIFF_OK" -eq 1 ]]; then
+        for ref_path in "${BATCH_PATHS[@]}"; do
+          [[ -z "${BATCH_DIRTY_LOWER[${ref_path,,}]:-}" && -n "${BATCH_CHANGED[$ref_path]:-}" && -z "${IS_STRICT_PATH[$ref_path]:-}" ]] &&
+            BATCH_SYMBOL_PATHS+=("$ref_path")
+        done
+      fi
+      declare -A IS_BATCH_SYMBOL_PATH=()
+      if [[ "${#BATCH_SYMBOL_PATHS[@]}" -gt 0 ]]; then
+        for ref_path in "${BATCH_SYMBOL_PATHS[@]}"; do
+          IS_BATCH_SYMBOL_PATH["$ref_path"]=1
+        done
+      fi
+      declare -A BATCH_GROUNDED_ENTRY=()
+      declare -A BATCH_HEAD_ENTRY=()
+      BATCH_GROUNDED_TREE_OK=0
+      BATCH_HEAD_TREE_OK=0
+      declare -A BATCH_GROUNDED_BLOB=()
+      declare -A BATCH_HEAD_BLOB=()
+      # batch_read_tree <commit> <set-name>: <set>[path] = "<mode> <oid>".
+      batch_read_tree() {
+        local -n tree_set="$2"
+        local entry meta
+        git ls-tree -z "$1" -- "${BATCH_SYMBOL_PATHS[@]}" >"$STALENESS_TMP_DIR/batch-tree" 2>/dev/null || return 1
+        while IFS= read -r -d '' entry; do
+          [[ "$entry" == *$'\t'* ]] || continue
+          meta="${entry%%$'\t'*}"
+          read -r mode _ oid <<<"$meta"
+          tree_set["${entry#*$'\t'}"]="$mode $oid"
+        done <"$STALENESS_TMP_DIR/batch-tree"
+      }
+      if [[ "${#BATCH_SYMBOL_PATHS[@]}" -gt 0 ]]; then
+        batch_read_tree "$GROUNDED_AT" BATCH_GROUNDED_ENTRY && BATCH_GROUNDED_TREE_OK=1
+        batch_read_tree "$VALIDATION_HEAD" BATCH_HEAD_ENTRY && BATCH_HEAD_TREE_OK=1
+      fi
+      # One cat-file call reads every blob the symbol comparison will need:
+      # paths that are regular files of the same mode at both commits.
+      if [[ "$BATCH_GROUNDED_TREE_OK" -eq 1 && "$BATCH_HEAD_TREE_OK" -eq 1 ]]; then
+        BATCH_BLOB_NAMES=()
+        BATCH_BLOB_OIDS=()
+        blob_idx=0
+        for ref_path in "${BATCH_SYMBOL_PATHS[@]}"; do
+          g_entry="${BATCH_GROUNDED_ENTRY[$ref_path]:-}"
+          h_entry="${BATCH_HEAD_ENTRY[$ref_path]:-}"
+          [[ -n "$g_entry" && -n "$h_entry" ]] || continue
+          case "${g_entry%% *}" in 100644 | 100755) ;; *) continue ;; esac
+          [[ "${g_entry%% *}" == "${h_entry%% *}" ]] || continue
+          blob_idx=$((blob_idx + 1))
+          BATCH_BLOB_NAMES+=("g-$blob_idx" "h-$blob_idx")
+          BATCH_BLOB_OIDS+=("${g_entry#* }" "${h_entry#* }")
+          BATCH_GROUNDED_BLOB["$ref_path"]="$STALENESS_TMP_DIR/blob-g-$blob_idx"
+          BATCH_HEAD_BLOB["$ref_path"]="$STALENESS_TMP_DIR/blob-h-$blob_idx"
+        done
+        if [[ "${#BATCH_BLOB_OIDS[@]}" -gt 0 ]]; then
+          # Splits the cat-file stream (<oid> <type> <size>\n<bytes>\n per
+          # object) into one file per object; a missing object writes nothing,
+          # and the per-path read below reports it.
+          if ! (
+            set -o pipefail
+            printf '%s\n' "${BATCH_BLOB_OIDS[@]}" | git cat-file --batch 2>/dev/null |
+            node -e '
+              const fs = require("fs");
+              const [dir, ...names] = process.argv.slice(1);
+              const buf = fs.readFileSync(0);
+              let off = 0;
+              for (const name of names) {
+                const nl = buf.indexOf(10, off);
+                if (nl < 0) process.exit(1);
+                const header = buf.subarray(off, nl).toString();
+                off = nl + 1;
+                if (/^\S+ missing$/.test(header)) continue;
+                const m = /^\S+ blob (\d+)$/.exec(header);
+                if (!m) process.exit(1);
+                const size = Number(m[1]);
+                if (off + size >= buf.length || buf[off + size] !== 10) process.exit(1);
+                fs.writeFileSync(`${dir}/blob-${name}`, buf.subarray(off, off + size));
+                off += size + 1;
+              }
+              if (off !== buf.length) process.exit(1);
+            ' "$STALENESS_TMP_DIR" "${BATCH_BLOB_NAMES[@]}"
+          ); then
+            # A partial stream must not pass for content: read every blob
+            # one by one instead.
+            for batch_blob in "${BATCH_GROUNDED_BLOB[@]:-}" "${BATCH_HEAD_BLOB[@]:-}"; do
+              rm -f "$batch_blob"
+            done
+            BATCH_GROUNDED_BLOB=()
+            BATCH_HEAD_BLOB=()
+          fi
+        fi
+      fi
+
+      for ref_path in "${UNIQUE_REFERENCE_PATHS[@]}"; do
+        is_batch="${IS_BATCH_PATH[$ref_path]:-}"
+        batch_status_known=0
+        if [[ -n "$is_batch" && "$BATCH_STATUS_OK" -eq 1 ]]; then
+          batch_status_known=1
+          for collapsed_dir in "${BATCH_COLLAPSED_DIRS[@]:-}"; do
+            [[ -n "$collapsed_dir" && "$ref_path" == "$collapsed_dir"* ]] && batch_status_known=0
+          done
+        fi
         # dirty は参照 path ごとに判定する (作業ツリー全体の dirty 状態では判断
         # しない) — index-only/working-tree-only/両方を区別せず、そのまま
         # file-level stale にする。
-        if ! path_status="$(git status --porcelain -- "$ref_path" 2>/dev/null)"; then
+        if [[ "$batch_status_known" -eq 1 ]] && path_status="$(batch_lookup BATCH_DIRTY BATCH_DIRTY_LOWER "$ref_path")"; then
+          :
+        elif ! path_status="$(git status --porcelain -- "$ref_path" 2>/dev/null)"; then
           add_error "staleness check failed: git rejected the spec's reference paths"
           continue
         fi
@@ -872,7 +1186,9 @@ if [[ "$GROUNDED_AT" =~ ^[0-9a-fA-F]{7,64}$ ]]; then
           continue
         fi
 
-        if ! path_diff="$(git diff --name-only "$GROUNDED_AT".."$VALIDATION_HEAD" -- "$ref_path" 2>/dev/null)"; then
+        if [[ -n "$is_batch" && "$BATCH_DIFF_OK" -eq 1 ]] && path_diff="$(batch_lookup BATCH_CHANGED BATCH_CHANGED_LOWER "$ref_path")"; then
+          :
+        elif ! path_diff="$(git diff --name-only "$GROUNDED_AT".."$VALIDATION_HEAD" -- "$ref_path" 2>/dev/null)"; then
           add_error "staleness check failed: git rejected the spec's reference paths"
           continue
         fi
@@ -890,8 +1206,16 @@ if [[ "$GROUNDED_AT" =~ ^[0-9a-fA-F]{7,64}$ ]]; then
         # read_tree_entry distinguishes "git ran fine, no entry" (exit 1 —
         # file-level fallback, condition 2 genuinely fails) from "git itself
         # failed" (exit 2 — inspection-failed, not a mode mismatch).
-        grounded_mode="$(read_tree_entry "$GROUNDED_AT" "$ref_path")"
-        grounded_entry_status=$?
+        is_batch_symbol="${IS_BATCH_SYMBOL_PATH[$ref_path]:-}"
+        if [[ -n "$is_batch_symbol" && "$BATCH_GROUNDED_TREE_OK" -eq 1 ]]; then
+          grounded_mode="${BATCH_GROUNDED_ENTRY[$ref_path]:-}"
+          grounded_mode="${grounded_mode%% *}"
+          grounded_entry_status=0
+          [[ -n "$grounded_mode" ]] || grounded_entry_status=1
+        else
+          grounded_mode="$(read_tree_entry "$GROUNDED_AT" "$ref_path")"
+          grounded_entry_status=$?
+        fi
         if [[ "$grounded_entry_status" -eq 2 ]]; then
           add_error "staleness check failed: unable to inspect tree entry for $ref_path at grounded_at"
           continue
@@ -899,8 +1223,15 @@ if [[ "$GROUNDED_AT" =~ ^[0-9a-fA-F]{7,64}$ ]]; then
           STALE_REFERENCE_PATHS+=("$ref_path")
           continue
         fi
-        head_mode="$(read_tree_entry "$VALIDATION_HEAD" "$ref_path")"
-        head_entry_status=$?
+        if [[ -n "$is_batch_symbol" && "$BATCH_HEAD_TREE_OK" -eq 1 ]]; then
+          head_mode="${BATCH_HEAD_ENTRY[$ref_path]:-}"
+          head_mode="${head_mode%% *}"
+          head_entry_status=0
+          [[ -n "$head_mode" ]] || head_entry_status=1
+        else
+          head_mode="$(read_tree_entry "$VALIDATION_HEAD" "$ref_path")"
+          head_entry_status=$?
+        fi
         if [[ "$head_entry_status" -eq 2 ]]; then
           add_error "staleness check failed: unable to inspect tree entry for $ref_path at HEAD"
           continue
@@ -920,18 +1251,26 @@ if [[ "$GROUNDED_AT" =~ ^[0-9a-fA-F]{7,64}$ ]]; then
           continue
         fi
 
-        if ! read_git_blob "$GROUNDED_AT" "$ref_path" "$GROUNDED_BLOB_FILE"; then
-          add_error "staleness check failed: unable to read $ref_path at grounded_at"
-          continue
+        grounded_blob="${BATCH_GROUNDED_BLOB[$ref_path]:-}"
+        head_blob="${BATCH_HEAD_BLOB[$ref_path]:-}"
+        if [[ -z "$grounded_blob" || ! -f "$grounded_blob" ]]; then
+          grounded_blob="$GROUNDED_BLOB_FILE"
+          if ! read_git_blob "$GROUNDED_AT" "$ref_path" "$grounded_blob"; then
+            add_error "staleness check failed: unable to read $ref_path at grounded_at"
+            continue
+          fi
         fi
-        if ! read_git_blob "$VALIDATION_HEAD" "$ref_path" "$HEAD_BLOB_FILE"; then
-          add_error "staleness check failed: unable to read $ref_path at HEAD"
-          continue
+        if [[ -z "$head_blob" || ! -f "$head_blob" ]]; then
+          head_blob="$HEAD_BLOB_FILE"
+          if ! read_git_blob "$VALIDATION_HEAD" "$ref_path" "$head_blob"; then
+            add_error "staleness check failed: unable to read $ref_path at HEAD"
+            continue
+          fi
         fi
 
-        blob_has_nul "$GROUNDED_BLOB_FILE"
+        blob_has_nul "$grounded_blob"
         grounded_nul_status=$?
-        blob_has_nul "$HEAD_BLOB_FILE"
+        blob_has_nul "$head_blob"
         head_nul_status=$?
         if [[ "$grounded_nul_status" -eq 2 || "$head_nul_status" -eq 2 ]]; then
           add_error "staleness check failed: unable to inspect $ref_path for binary content"
@@ -948,9 +1287,9 @@ if [[ "$GROUNDED_AT" =~ ^[0-9a-fA-F]{7,64}$ ]]; then
         matched_symbols=()
         for symbol in "${path_symbols[@]}"; do
           [[ -z "$symbol" ]] && continue
-          extract_matching_lines "$GROUNDED_BLOB_FILE" "$symbol" "$GROUNDED_MATCH_FILE"
+          extract_matching_lines "$grounded_blob" "$symbol" "$GROUNDED_MATCH_FILE"
           grounded_grep_status=$?
-          extract_matching_lines "$HEAD_BLOB_FILE" "$symbol" "$HEAD_MATCH_FILE"
+          extract_matching_lines "$head_blob" "$symbol" "$HEAD_MATCH_FILE"
           head_grep_status=$?
           if [[ "$grounded_grep_status" -gt 1 || "$head_grep_status" -gt 1 ]]; then
             add_error "staleness check failed: symbol grep failed for $ref_path#$symbol"

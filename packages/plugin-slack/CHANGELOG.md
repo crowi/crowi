@@ -1,5 +1,19 @@
 # @crowi/plugin-slack
 
+## 0.1.0-rc.12
+
+### Patch Changes
+
+- ee5ab27: Depends on the 2.x `@crowi/plugin-api` (the range follows the version published with this release), which now shares Crowi's version, so a runner installs a single copy of the plugin SDK.
+- Updated dependencies [e0d7c0b]
+  - @crowi/plugin-api@2.0.0-rc.43
+
+## 0.1.0-rc.11
+
+### Patch Changes
+
+- 797d849: Slack link previews now show how many pages in a folder every signed-in user can read, up to 10, and use neutral wording when no preview is available.
+
 ## 0.1.0-rc.10
 
 ### Patch Changes

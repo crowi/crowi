@@ -71,8 +71,9 @@ description: |
     `feature-project-local-config` 機能。未対応バイナリでは global の素 `claude` 起動に
     fall back = RC/name 無し)。`.gwrc` を編集すると direnv 式 trust hash が変わるので、
     次の `gw start` で trust 再承認プロンプトが出る(承認まで global 値に fall back)。
-  - なお claude は RC/name 付きでも `pane_current_command` は version 文字列(`2.x.x`)の
-    ままなので、Step 5 の pane 検出は不変。
+  - claude の `pane_current_command` は、Claude Code の版によってバージョン文字列(`2.1.346` など)か
+    `claude` のどちらかになる(2.1.351 以降は `claude`。古い session はバージョンのまま残るので両方が混ざる)。
+    RC/name 付きでも変わらない。Step 5 の pane 検出は両方を受ける。
 - hook 構成によってはさらに **右 pane に `pnpm dev` が自動分割起動**される
   (`split-window -d` — dev-portal の anchor 自動採番で port 衝突しない。
   `GW_NO_DEV=1 gw start <id>` でスキップ可)。このため**指示の投入先は
@@ -163,7 +164,11 @@ planner fallback で実装できるが、安価なモデルへ設計判断を残
 - `.feature-state/tasks/<id>.json` が存在し status が
   `PLANNED / IN_PROGRESS / REVIEW / NEEDS_WORK / READY_TO_INTEGRATE` なら中止(進行中 or 統合待ち)。
   `COMMITTED` / `INTEGRATED` の化石なら警告つきで続行可(再着手のケース)。
-- **同時に動く実装の worktree は 2 本まで** (sotarok の決定。crowi のテストは CPU とメモリを大きく使い、並べるとマシンが重くなり、負荷で落ちるテストも増える)。数えるのは、tasks の status が `PLANNED / IN_PROGRESS / REVIEW / NEEDS_WORK / APPROVED / COMMITTED` の worktree (取り込み待ちの `READY_TO_INTEGRATE` と、待機の印 `crowiHold` を付けた worktree は数えない)。2 本に達していたら、worktree を作らずに `kickoff-chain.json` の待ち行列に足し、空いたら integrate-worktree の Step 9 で順に着手する。planner から何本届いても、同時に起動しない。
+- **同時に動く実装の worktree は環境変数 `DEV_MAX_PARALLEL` の本数まで (未設定なら 2 本)** (sotarok の決定。crowi のテストは CPU とメモリを大きく使い、並べすぎるとマシンが重くなり、負荷で落ちるテストも増える。何本まで耐えるかはマシンによるので、マシンごとに環境変数で決める)。数えるのは `bash .claude/scripts/task-state.sh slots` で、手で数えない。1 行目が `FREE <n>/<上限>` か `FULL <n>/<上限>`、続く行が数えた task id で、満杯なら exit 3 になる (数え方の正本は `task-state.sh --help` の SLOTS)。task がまだ無い worktree (kickoff した直後で、パイプラインが task を書く前) と task が読めない worktree も数え、取り込み待ちの `READY_TO_INTEGRATE`・リリースラインの checkout・待機の印 `crowiHold` を付けた worktree は数えない。exit 3 なら worktree を作らずに `kickoff-chain.json` の待ち行列に足し、空いたら integrate-worktree の Step 9 で順に着手する。exit 0・3 以外は数えられていないので、着手せずに報告する。planner から何本届いても、同時に起動しない。
+
+```bash
+bash .claude/scripts/task-state.sh slots   # FREE 1/4 → 着手してよい / FULL 4/4 (exit 3) → 待ち行列へ
+```
 
 ### Step 3.5: main を origin と揃える (取り込みと送信)
 
@@ -221,7 +226,7 @@ main を揃えた後に続けて行う。main の取り込みと送信は上の�
 
 ```bash
 git config "branch.<id>/impl.crowiLine" <line>
-GW_CLAUDE_MODEL=sonnet gw start <id> <line>   # hook が .feature-state 配線 + tmux window + claude 起動までやる
+GW_CLAUDE_MODEL=sonnet GW_CLAUDE_CONFIG_DIR="$HOME/.claude-p2b" gw start <id> <line>   # hook が .feature-state 配線 + tmux window + claude 起動までやる
 ```
 
 - `<line>` が main のときも記録する (記録の無いブランチも main として扱われるが、明示しておくと読み違えない)。
@@ -231,6 +236,7 @@ GW_CLAUDE_MODEL=sonnet gw start <id> <line>   # hook が .feature-state 配線 +
   `claude --model <name>` に変換する。実装は sonnet で十分(spec が
   implementation-ready であることは Step 2 で判定済み)。**セッション起動後に
   `/model` を送ってはいけない** — 理由は Step 5 の 3。
+- **実装のセッションは p2b のアカウントで起動する** (sotarok の決定)。`GW_CLAUDE_CONFIG_DIR` は `.gw/tmux-claude.sh` が window の `CLAUDE_CONFIG_DIR` に渡す (`claude-p2b` と同じ `~/.claude-p2b`)。manager と planner も同じ p2b のアカウントで動かす (artifact はアカウントの中でしか共有できないため)。
 - **gw が無い環境では中止**(`git worktree add` 直呼びはしない — 既存規約)。
 - hook が seed した worktree 側 `queue.json` の `currentTask` を上書き。
   `queue.json` への直接 Write/Edit は PreToolUse hook が拒否するので、
@@ -258,8 +264,11 @@ bash "$WT/.claude/scripts/task-state.sh" queue set-current "<id>"
 2. **claude の pane を特定して起動完了を待つ**: hook 構成によっては window に
    dev pane(右・`pnpm dev`)が併設されるため、**window 宛(= アクティブ pane 宛)の
    send-keys は使わない**。`tmux list-panes -t <window> -F '#{pane_id}|#{pane_current_command}'`
-   で `pane_current_command` がバージョン形式(`2.x.x`)の pane が現れるまで
-   2 秒間隔で poll(上限 60 秒)し、その **pane_id** を投入先にする。
+   で `pane_current_command` がバージョン形式(`2.1.346` など)か `claude` の pane が現れるまで
+   2 秒間隔で poll(上限 60 秒)し、その **pane_id** を投入先にする。判定は
+   `grep -E '\|([0-9]+\.[0-9]+\.[0-9]+|claude)$'` のように両方を受ける(片方だけにすると、
+   Claude Code の版によって起動した session を見つけられず止まる)。
+   見つけたら、その pane のプロセスが p2b のアカウントで動いていることを確かめる: `ps eww -o command= -p "$(tmux display -p -t <pane_id> '#{pane_pid}')" | tr ' ' '\n' | grep -qx "CLAUDE_CONFIG_DIR=$HOME/.claude-p2b"`。通らなければ (project-local の `.gwrc` が未承認で global の hook が起動した、など) 指示を投入せず、6 の手動手順を表示して報告する。
 3. **モデルの切り替えは送らない**。実装モデルは Step 4 の `GW_CLAUDE_MODEL=sonnet`
    が起動フラグとして渡しているので、この段階での操作は不要。**`/model sonnet` を
    send-keys してはいけない** — Claude Code はその選択を `~/.claude/settings.json` の
@@ -286,7 +295,7 @@ printf '%s\n' "/agmsg actas <id>" > <scratch>/kickoff-actas.txt
 
 ```bash
 cat > <scratch>/kickoff-instruction.txt <<'MSG'
-crowi-kickoff からの指示です。まず `~/.agents/skills/agmsg/scripts/actas-claim.sh "$(pwd)" claude-code <id> "$CLAUDE_CODE_SESSION_ID"` を実行し、出力に delivery=native があれば agmsg の新着はそのまま届くので、何も起動しないでください。無いときだけ ~/.dotfiles/bin/agmsg-wait <id> を Bash の run_in_background: true・timeout: 2147483647 で起動してください (Monitor は使わない。新着で終了したら対応する前に同じコマンドで起動し直す)。次に /crowi-feature <id> を実行してください。COMMITTED まで完走したら /crowi-complete-feature、中断・引き継ぎ時は /crowi-handoff を実行。push は禁止(ユーザー指示待ち)。判断に詰まったら advisor ではなく manager に agmsg で相談してください。
+crowi-kickoff からの指示です。まず `~/.agents/skills/agmsg/scripts/actas-claim.sh "$(pwd)" claude-code <id> "$CLAUDE_CODE_SESSION_ID"` を実行し、出力に delivery=native があれば agmsg の新着はそのまま届くので、何も起動しないでください。無いときだけ ~/.dotfiles/bin/agmsg-wait <id> を Bash の run_in_background: true・timeout: 2147483647 で起動してください (Monitor は使わない。新着で終了したら対応する前に同じコマンドで起動し直す)。続けて node .claude/scripts/session-recovery.mjs claim --role implementer --task <id> で役割を記録してください (再起動の後、SessionStart hook がこの task の続け方を知らせます。出力の status が conflict なら別のセッションが同じ task を持っているので、実装に入らず manager に知らせる。このスクリプトがまだ無いラインの checkout なら飛ばす)。次に /crowi-feature <id> を実行してください。COMMITTED まで完走したら /crowi-complete-feature、中断・引き継ぎ時は /crowi-handoff を実行。push は禁止(ユーザー指示待ち)。判断に詰まったら、opus・fable の subagent を呼ばずに manager に agmsg で相談してください。
 MSG
 ~/.dotfiles/bin/tmux-submit "<claude の pane_id>" <scratch>/kickoff-instruction.txt
 ```
@@ -298,9 +307,10 @@ MSG
    作成済みなので Step 6 の報告に含める):
 
 ```
-cd <worktree-abs-path> && claude
+cd <worktree-abs-path> && CLAUDE_CONFIG_DIR="$HOME/.claude-p2b" claude --model sonnet
 → 最初に: /agmsg actas <id>        (受信を自分宛に絞る。省くと他 role 宛まで流れ込む)
 → 続けて: actas-claim.sh で delivery=native を確かめ、出ないときだけ ~/.dotfiles/bin/agmsg-wait <id> を background Bash (timeout 2147483647) で起動 (Monitor は使わない)
+→ 記録:   node .claude/scripts/session-recovery.mjs claim --role implementer --task <id>
 → 次に:   /crowi-feature <id>
 → 完了時: /crowi-complete-feature / 中断時: /crowi-handoff
 ```
@@ -334,7 +344,7 @@ WARN: referenced path changed but grounded symbol lines are identical: <path> (s
 
 ## 鉄則
 
-- **worktree のセッションには advisor を付けない** (sotarok の決定)。`.gw/tmux-claude.sh` が `CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1` で起動し、セッションと中の subagent・Workflow のエージェントのすべてで advisor が無くなる。advisor を使うのは、spec を書く・設計する・manager として判断するセッションだけ。実装中に判断に詰まったセッションは manager に agmsg で相談し、spec の不足なら manager が planner に直させる (指示文にもそう書く)。
+- **worktree のセッションは上位のモデルに相談しない** (sotarok の決定。advisor は使わない)。実装のセッションと、その中の subagent・Workflow のエージェントは、opus・fable の subagent を自分では呼ばない。実装中に判断に詰まったセッションは manager に agmsg で相談し、spec の不足なら manager が planner に直させる (指示文にもそう書く)。難しい判断 1 つを `model: "fable"` の subagent に相談するのは、ユーザーが起動したセッション (manager・planner・設計) だけで、それも skill・Workflow の手順として毎回呼ぶ段にはしない。
 - **push しない** (例外は Step 3.5 の main と dev-2.1 の送信だけ) / **spec を書き換えない** / **not ready を勝手に ready 扱いしない**
 - dev-2.1 に main を取り込むのは merge だけ。dev-2.1 を rebase しない・main に dev-2.1 を merge しない
 - worktree は gw 経由のみ(`git worktree add/remove` 直呼び禁止)

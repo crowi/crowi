@@ -105,6 +105,7 @@ describe('createPluginContext — ctx.model() authorization model deny (RFC-0026
     'AuthorizationOperation',
     'AuthorizationAuditEvent',
     'RoleExternalKeyWriteState',
+    'RoleExternalKey',
   ];
 
   it('keeps the accidental use denial for every authority model declared in modelAccess without treating it as in process plugin isolation', () => {
@@ -122,9 +123,9 @@ describe('createPluginContext — ctx.model() authorization model deny (RFC-0026
     }
   });
 
-  it('D-2 / D-2a の modelAccess 宣言付き private model 取得拒否、registry lookup 0回、RoleExternalKey は取得可', () => {
-    // The audit trail and the external-key write evidence are refused like the authority models, before the registry is consulted.
-    for (const name of ['AuthorizationAuditEvent', 'RoleExternalKeyWriteState']) {
+  it('D-2 / D-2a の modelAccess 宣言付き private model と RoleExternalKey の取得拒否、registry lookup 0回', () => {
+    // The audit trail, the external-key write evidence and the mappings are refused like the authority models, before the registry is consulted.
+    for (const name of ['AuthorizationAuditEvent', 'RoleExternalKeyWriteState', 'RoleExternalKey']) {
       const modelSpy = jest.fn(() => ({ find: jest.fn() }));
       const crowi = makeFakeCrowi();
       crowi.model = modelSpy;
@@ -132,22 +133,13 @@ describe('createPluginContext — ctx.model() authorization model deny (RFC-0026
       expect(() => ctx.model(name)).toThrow('authorization models cannot be granted to plugins');
       expect(modelSpy).not.toHaveBeenCalled();
     }
-    const RoleExternalKey = { find: jest.fn() };
-    const ctx = createPluginContext(
-      stubPlugin({ name: '@crowi/plugin-mapping', modelAccess: ['RoleExternalKey'] }),
-      makeFakeCrowi({ RoleExternalKey }),
-      noopLookup,
-    );
-    expect(ctx.model('RoleExternalKey')).toBe(RoleExternalKey);
   });
 
-  it('keeps ordinary models, including the non-authoritative RoleExternalKey, grantable through modelAccess', () => {
-    const RoleExternalKey = { find: jest.fn() };
+  it('keeps ordinary models grantable through modelAccess', () => {
     const Page = { find: jest.fn() };
-    const plugin = stubPlugin({ name: '@crowi/plugin-ordinary', modelAccess: ['Page', 'RoleExternalKey'] });
-    const ctx = createPluginContext(plugin, makeFakeCrowi({ Page, RoleExternalKey }), noopLookup);
+    const plugin = stubPlugin({ name: '@crowi/plugin-ordinary', modelAccess: ['Page'] });
+    const ctx = createPluginContext(plugin, makeFakeCrowi({ Page }), noopLookup);
     expect(ctx.model('Page')).toBe(Page);
-    expect(ctx.model('RoleExternalKey')).toBe(RoleExternalKey);
     // An undeclared authority model reports the authorization denial, not the generic missing-declaration error.
     const undeclared = createPluginContext(stubPlugin({ name: '@crowi/plugin-undeclared' }), makeFakeCrowi(), noopLookup);
     expect(() => undeclared.model('Role')).toThrow('authorization models cannot be granted to plugins');
@@ -330,7 +322,10 @@ describe('isReadableByEveryoneがlegacyはPUBLIC/live、modelはeveryone READ、
         effectiveAccessPolicyId: head._id,
       });
     };
-    const ownerShared = await anchored('owner-shared', 4, [fixtures.binding('role', everyone, 'read'), fixtures.binding('user', creator._id, 'manage')]);
+    const ownerShared = await anchored('public-closed/owner-shared', 4, [
+      fixtures.binding('role', everyone, 'read'),
+      fixtures.binding('user', creator._id, 'manage'),
+    ]);
     const publicClosed = await anchored('public-closed', 1, [fixtures.binding('user', creator._id, 'manage')]);
     const excluded = await fixtures.makeUser(crowi);
     // An exact user binding overrides the user's Roles, so `none` for one user means not everyone may read.
@@ -354,6 +349,16 @@ describe('isReadableByEveryoneがlegacyはPUBLIC/live、modelはeveryone READ、
       effectiveAccessPolicyId: root?._id,
       accessPolicyTransition: { operationId: fixtures.newId() },
     });
+    // Rows written before `status` existed carry no such field; the draft and renaming rows share the same policy.
+    const unsetStatus = await fixtures.insertRawPage({ path: `${PREFIX}/unset-status`, grant: 1, redirectTo: null, effectiveAccessPolicyId: root?._id });
+    const draft = await fixtures.insertRawPage({ path: `${PREFIX}/draft`, grant: 1, status: 'draft', redirectTo: null, effectiveAccessPolicyId: root?._id });
+    const renaming = await fixtures.insertRawPage({
+      path: `${PREFIX}/renaming`,
+      grant: 1,
+      status: 'renaming',
+      redirectTo: null,
+      effectiveAccessPolicyId: root?._id,
+    });
     const unpointed = await fixtures.insertRawPage({ path: `${PREFIX}/unpointed`, grant: 1, status: 'published', redirectTo: null });
     const trashed = await fixtures.insertRawPage({
       path: `/trash${PREFIX}/t`,
@@ -365,10 +370,9 @@ describe('isReadableByEveryoneがlegacyはPUBLIC/live、modelはeveryone READ、
     const read = async () =>
       Object.fromEntries(
         await Promise.all(
-          Object.entries({ ownerShared, publicClosed, everyoneButOne, publicRoot, marked, unpointed, trashed }).map(async ([name, id]) => [
-            name,
-            await ctx.pageAccess.isReadableByEveryone(String(id)),
-          ]),
+          Object.entries({ ownerShared, publicClosed, everyoneButOne, publicRoot, marked, unsetStatus, draft, renaming, unpointed, trashed }).map(
+            async ([name, id]) => [name, await ctx.pageAccess.isReadableByEveryone(String(id))],
+          ),
         ),
       );
 
@@ -378,6 +382,9 @@ describe('isReadableByEveryoneがlegacyはPUBLIC/live、modelはeveryone READ、
       everyoneButOne: true,
       publicRoot: true,
       marked: false,
+      unsetStatus: true,
+      draft: false,
+      renaming: false,
       unpointed: true,
       trashed: false,
     });
@@ -388,6 +395,9 @@ describe('isReadableByEveryoneがlegacyはPUBLIC/live、modelはeveryone READ、
       everyoneButOne: false,
       publicRoot: true,
       marked: false,
+      unsetStatus: true,
+      draft: false,
+      renaming: false,
       unpointed: false,
       trashed: false,
     });

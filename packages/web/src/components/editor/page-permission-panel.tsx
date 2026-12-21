@@ -1,18 +1,19 @@
 'use client';
 
-import type {
-  PageAccessAffectedGroup,
+import {
+  LinkClaimRetirementConfirmationSchema,
+  type PageAccessAffectedGroup,
   PageAccessDestructiveReason,
-  PageAccessInheritedFrom,
-  PageAccessInheritedPolicy,
-  PageAccessInheritedSource,
-  PageAccessPolicy,
-  PrincipalNames,
+  type PageAccessInheritedFrom,
+  type PageAccessInheritedPolicy,
+  type PageAccessInheritedSource,
+  type PageAccessPolicy,
+  type PrincipalNames,
 } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import { Plus } from 'lucide-react';
 import Link from 'next/link';
-import { type ReactNode, useId, useMemo, useState } from 'react';
+import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   DiscardLink,
   EveryoneLevelField,
@@ -38,7 +39,8 @@ import { Button } from '@/components/ui/button';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { type ResolvedUser, UserPicker, useKnownUsers } from '@/components/user-picker';
 import { type BindingRow, withEveryoneFirst } from '@/lib/page-access-bindings';
-import { levelLabel, levelsFor, principalLabel } from '@/lib/page-access-labels';
+import { linkClaimRetirementCopy } from '@/lib/link-claim-retirement-copy';
+import { adminRoleOptionName, levelLabel, levelsFor, principalLabel } from '@/lib/page-access-labels';
 import type { HeldPageAccessOperation, PageAccessOutcome, PageAccessRequest } from '@/lib/page-access-operation-store';
 import { pageDisplayName, pageDisplayParent, pagePathToHref } from '@/lib/page-path';
 import { ADMIN_ROLE_LIST_LIMIT, useAdminRoles } from '@/lib/use-admin-access';
@@ -61,31 +63,64 @@ type Draft = { kind: 'install'; rows: Row[]; source: PageAccessInheritedSource }
 /** A removal under review: the current own revision and the inherited policy it lands on, captured together. */
 type Removal = { expectedRevision: string; preview: PageAccessInheritedPolicy };
 
-/** A refusal that asked for a destructive confirmation, bound to the exact request, digest and reason it named. */
-type Confirmation = { request: PageAccessRequest; digest: string; reason: PageAccessDestructiveReason };
+/** A confirmation held back for the request it was given for: its digest and the reason it named. */
+type CarriedConfirmation = { digest: string; reason: PageAccessDestructiveReason };
+
+/**
+ * A refusal that asked for a destructive confirmation, bound to the exact request, digest and reason it named. The
+ * link-claim warning also says how many people who joined by link lose access and whether shared links stop working,
+ * and the two kinds are asked one after the other: `carried` is the confirmation of the other kind given earlier, sent
+ * together with this one.
+ */
+type Confirmation = {
+  request: PageAccessRequest;
+  digest: string;
+  reason: PageAccessDestructiveReason;
+  linkClaimantCount?: number | null;
+  linkShareRevoked?: boolean | null;
+  carried?: CarriedConfirmation;
+};
 
 type ManagerPolicy = Extract<PageAccessPolicy, { view: 'manager' }>;
 
 /** The wording of a confirmation: losing one's own MANAGE is a request to whoever still manages the Page, not an operator's recovery. */
 const confirmationCopy = (confirmation: Confirmation) => {
   const removal = confirmation.request.method === 'delete';
+  if (confirmation.reason === 'link-claims-retired') {
+    const { title, body } = linkClaimRetirementCopy({
+      count: confirmation.linkClaimantCount ?? null,
+      linkShareRevoked: confirmation.linkShareRevoked ?? null,
+    });
+    return { guidance: false, title, body, apply: m['edit.page_access.confirm_link_claims_apply']() };
+  }
   if (confirmation.reason !== 'caller-loses-manage') {
     return {
-      self: false,
+      guidance: true,
       title: m['edit.page_access.confirm_title'](),
       body: m['edit.page_access.confirm_body'](),
       apply: m['edit.page_access.confirm_apply'](),
     };
   }
   return {
-    self: true,
+    guidance: false,
     title: m['edit.page_access.confirm_self_title'](),
     body: removal ? m['edit.page_access.confirm_self_remove_body']() : m['edit.page_access.confirm_self_body'](),
     apply: removal ? m['edit.page_access.confirm_self_remove_apply']() : m['edit.page_access.confirm_self_apply'](),
   };
 };
 
-type NoticeKind = 'saved' | 'stale' | 'forbidden' | 'not-found' | 'model-required' | 'root-follows-default' | 'held' | 'blocked';
+type NoticeKind =
+  | 'saved'
+  | 'stale'
+  | 'forbidden'
+  | 'not-found'
+  | 'model-required'
+  | 'root-follows-default'
+  | 'held'
+  | 'blocked'
+  | 'link-claims-resubmit'
+  | 'link-claims-remove-again'
+  | 'link-claims-redo';
 type Notice = { kind: NoticeKind } | { kind: 'failed'; code: string };
 
 /** The refusals that end the edit: what was not sent is dropped, the notice says why, and the Page is read again. */
@@ -105,6 +140,9 @@ const NOTICE_TEXT: Record<NoticeKind, () => string> = {
   'root-follows-default': () => m['edit.page_access.root_refused'](),
   held: () => m['edit.page_access.held_pending'](),
   blocked: () => m['edit.page_access.held_blocked'](),
+  'link-claims-resubmit': () => m['edit.page_access.link_claims_resubmit'](),
+  'link-claims-remove-again': () => m['edit.page_access.link_claims_remove_again'](),
+  'link-claims-redo': () => m['edit.page_access.link_claims_redo'](),
 };
 
 const inheritedFromText = (from: PageAccessInheritedFrom | null): string | null => {
@@ -147,15 +185,46 @@ const removalRequestOf = (removal: Removal): PageAccessRequest => ({
 });
 
 /** The same request without its confirmation: what a code-only refusal is sent again as, under a new key. */
-const CONFIRMATION_FIELDS = new Set(['confirmDestructive', 'confirmationDigest', 'confirmationReason']);
+const CONFIRMATION_FIELDS = new Set(['confirmDestructive', 'confirmationDigest', 'confirmationReason', 'linkClaimConfirmationDigest']);
 const unconfirmed = (request: PageAccessRequest): PageAccessRequest =>
   ({ method: request.method, body: Object.fromEntries(Object.entries(request.body).filter(([key]) => !CONFIRMATION_FIELDS.has(key))) }) as PageAccessRequest;
 
-const confirmed = (confirmation: Confirmation): PageAccessRequest =>
-  ({
+/** The confirmations a request was sent with: the link-claim digest, and the one of any other reason. */
+const heldConfirmations = (request: PageAccessRequest): { existing?: CarriedConfirmation; link?: CarriedConfirmation } => {
+  const body = request.body as Record<string, unknown>;
+  if (body.confirmDestructive !== true || typeof body.confirmationDigest !== 'string' || typeof body.confirmationReason !== 'string') return {};
+  const first = { digest: body.confirmationDigest, reason: body.confirmationReason as PageAccessDestructiveReason };
+  if (first.reason === 'link-claims-retired') return { link: first };
+  const carried =
+    typeof body.linkClaimConfirmationDigest === 'string' ? { digest: body.linkClaimConfirmationDigest, reason: 'link-claims-retired' as const } : undefined;
+  return { existing: first, ...(carried ? { link: carried } : {}) };
+};
+
+/** The request with only the link-claim confirmation: what a refusal that gave no digest of its own asks again with. */
+const withLinkConfirmation = (request: PageAccessRequest, link: CarriedConfirmation | undefined): PageAccessRequest =>
+  link
+    ? ({
+        method: request.method,
+        body: { ...request.body, confirmDestructive: true, confirmationDigest: link.digest, confirmationReason: 'link-claims-retired' },
+      } as PageAccessRequest)
+    : request;
+
+const confirmed = (confirmation: Confirmation): PageAccessRequest => {
+  const own = { digest: confirmation.digest, reason: confirmation.reason };
+  const [existing, link]: (CarriedConfirmation | undefined)[] =
+    confirmation.reason === 'link-claims-retired' ? [confirmation.carried, own] : [own, confirmation.carried];
+  const first = (existing ?? link) as CarriedConfirmation;
+  return {
     method: confirmation.request.method,
-    body: { ...confirmation.request.body, confirmDestructive: true, confirmationDigest: confirmation.digest, confirmationReason: confirmation.reason },
-  }) as PageAccessRequest;
+    body: {
+      ...confirmation.request.body,
+      confirmDestructive: true,
+      confirmationDigest: first.digest,
+      confirmationReason: first.reason,
+      ...(existing && link ? { linkClaimConfirmationDigest: link.digest } : {}),
+    },
+  } as PageAccessRequest;
+};
 
 interface PagePermissionPanelProps {
   pageId: string | null;
@@ -184,6 +253,15 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
   const [notice, setNotice] = useState<Notice | null>(null);
   const [bindingErrors, setBindingErrors] = useState<{ index: number; code: string }[]>([]);
   const [sending, setSending] = useState(false);
+  // What a late answer is checked against: the turn the panel was opened in and the edit it was sent for.
+  const openTurn = useRef(0);
+  const edit = useRef({ draft, removal });
+  useEffect(() => {
+    if (open) openTurn.current += 1;
+  }, [open]);
+  useEffect(() => {
+    edit.current = { draft, removal };
+  }, [draft, removal]);
 
   const discardLocal = () => {
     setDraft(null);
@@ -214,6 +292,7 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
   }
 
   const send = async (request: PageAccessRequest): Promise<void> => {
+    const sentFor = { turn: openTurn.current, ...edit.current };
     setSending(true);
     setBindingErrors([]);
     try {
@@ -222,14 +301,24 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
         setNotice({ kind: 'blocked' });
         return;
       }
-      await followUp(request, result.outcome);
+      await followUp(request, result.outcome, sentFor);
     } finally {
       setSending(false);
     }
   };
 
-  /** What an answer leads to, from a first send or from a status check that resent it. */
-  const followUp = async (request: PageAccessRequest, outcome: PageAccessOutcome): Promise<void> => {
+  /**
+   * What an answer leads to, from a first send or from a status check that resent it. A confirmation is asked only
+   * while the panel is still in the turn and on the edit the request was sent for: an answer that arrives after the
+   * panel was closed, or the edit changed, is a late refusal and asks nothing.
+   */
+  const followUp = async (
+    request: PageAccessRequest,
+    outcome: PageAccessOutcome,
+    sentFor?: { turn: number; draft: Draft | null; removal: Removal | null },
+  ): Promise<void> => {
+    const stillCurrent = () =>
+      sentFor === undefined || (sentFor.turn === openTurn.current && sentFor.draft === edit.current.draft && sentFor.removal === edit.current.removal);
     if (outcome.kind === 'succeeded') {
       discardLocal();
       setNotice({ kind: 'saved' });
@@ -246,15 +335,36 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
     }
     switch (outcome.code) {
       case 'DESTRUCTIVE_CONFIRMATION_REQUIRED': {
+        const held = heldConfirmations(request);
+        if (outcome.details?.reason === 'link-claims-retired') {
+          const warning = LinkClaimRetirementConfirmationSchema.safeParse(outcome.details);
+          // A warning that lost a field is shown as an ordinary failure and never asked again on its own.
+          if (!warning.success) {
+            setNotice({ kind: 'failed', code: outcome.code });
+            return;
+          }
+          if (!stillCurrent()) return;
+          setConfirmation({
+            request: unconfirmed(request),
+            digest: warning.data.digest,
+            reason: 'link-claims-retired',
+            linkClaimantCount: warning.data.linkClaimantCount,
+            linkShareRevoked: warning.data.linkShareRevoked,
+            ...(held.existing ? { carried: held.existing } : {}),
+          });
+          return;
+        }
         const digest = outcome.details?.digest;
         const reason = outcome.details?.reason as PageAccessDestructiveReason | undefined;
         if (digest && reason) {
-          setConfirmation({ request: unconfirmed(request), digest, reason });
+          if (!stillCurrent()) return;
+          setConfirmation({ request: unconfirmed(request), digest, reason, ...(held.link ? { carried: held.link } : {}) });
           return;
         }
-        // A replayed refusal names no digest: read again, then ask anew under a new key.
+        // A replayed refusal names no digest: read again, then ask anew under a new key. The link-claim confirmation
+        // already given goes along; the question about it is not asked twice.
         reload();
-        await send(unconfirmed(request));
+        await send(withLinkConfirmation(unconfirmed(request), held.link));
         return;
       }
       case 'POLICY_REVISION_STALE':
@@ -279,6 +389,13 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
   };
 
   const onRecheckOutcome = (entry: HeldPageAccessOperation, outcome: PageAccessOutcome) => {
+    // The request that was checked is gone from the store, and so is the dialog it would have asked in: say that the
+    // change was not applied, and where to start it again from what is still on the panel.
+    if (outcome.kind === 'failed' && outcome.code === 'DESTRUCTIVE_CONFIRMATION_REQUIRED' && outcome.details?.reason === 'link-claims-retired') {
+      const kept = entry.method === 'put' ? edit.current.draft !== null : edit.current.removal !== null;
+      setNotice({ kind: !kept ? 'link-claims-redo' : entry.method === 'put' ? 'link-claims-resubmit' : 'link-claims-remove-again' });
+      return;
+    }
     void followUp({ method: entry.method, body: entry.body } as PageAccessRequest, outcome);
   };
 
@@ -394,14 +511,14 @@ export function PagePermissionPanel({ pageId, pagePath, open }: PagePermissionPa
       {/* Below the editor and apart from it, so a long list never pushes the settings out of view. */}
       {showAffected && <AffectedPages pageId={pageId} />}
 
-      <AlertDialog open={confirmation !== null} onOpenChange={(next) => !next && setConfirmation(null)}>
+      <AlertDialog open={confirmation !== null && open} onOpenChange={(next) => !next && setConfirmation(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{copy?.title}</AlertDialogTitle>
-            <AlertDialogDescription>{copy?.body}</AlertDialogDescription>
+            <AlertDialogDescription className="whitespace-pre-line">{copy?.body}</AlertDialogDescription>
           </AlertDialogHeader>
-          {/* Someone else still manages the Page when only the caller loses MANAGE, so no operator recovery is offered then. */}
-          {copy && !copy.self && <RecoveryGuidance admin={user?.admin === true} />}
+          {/* Someone else still manages the Page when only the caller loses MANAGE, and a link-claim warning is no recovery matter, so no operator recovery is offered then. */}
+          {copy?.guidance && <RecoveryGuidance admin={user?.admin === true} />}
           <AlertDialogFooter>
             <AlertDialogCancel>{m['common.cancel']()}</AlertDialogCancel>
             <Button
@@ -869,7 +986,7 @@ function useBindableRoles(enabled: boolean): BindableRoles {
   const source = admin ? all : mine;
   // A user's own Roles never include everyone: membership of it is implicit, so it is never listed as theirs.
   const roles = admin
-    ? (all.data?.items ?? []).filter((role) => role.membership !== 'implicit-all').map((role) => ({ id: role.id, name: role.displayName }))
+    ? (all.data?.items ?? []).filter((role) => role.membership !== 'implicit-all').map((role) => ({ id: role.id, name: adminRoleOptionName(role) }))
     : (mine.data ?? []);
   return { roles, isPending: source.isPending, isError: source.isError, anyRole: admin };
 }

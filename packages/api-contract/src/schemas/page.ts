@@ -4,7 +4,7 @@ import { RevisionTypeSchema } from './collab';
 import { ApiErrorSchema } from './common';
 import { PageCallerAccessSchema } from './page-caller-access';
 import { RenderedAstArtifactKeySchema, RenderedAstValueSchema } from './rendered-ast';
-import { UserPublicSchema } from './user-public';
+import { DeletedUserMarkerSchema, UserEmailSchema, UserPublicSchema } from './user-public';
 
 // Page grant enum - matches Page model constants
 export const PageGrantSchema = z.enum(['1', '2', '3', '4']).transform((val) => Number(val));
@@ -50,9 +50,10 @@ export const PageUserSchema = z.object({
   id: z.string().optional(), // for compatibility
   username: z.string(),
   name: z.string(),
-  email: z.string().email(),
+  email: UserEmailSchema,
   image: z.string().nullable().optional(),
   createdAt: z.string(),
+  deleted: DeletedUserMarkerSchema,
 });
 export type PageUser = z.infer<typeof PageUserSchema>;
 
@@ -787,6 +788,17 @@ export const PageNotGrantedErrorSchema = z.object({
 });
 
 /**
+ * A shared URL whose link no longer works (a stale key, or the Page no longer shares by link), answered only to a
+ * caller the Page's existence is already known to.
+ */
+export const PageLinkShareUnavailableErrorSchema = z.object({
+  error: z.object({
+    code: z.literal('PAGE_LINK_SHARE_UNAVAILABLE'),
+    message: z.literal('This shared link is no longer available'),
+  }),
+});
+
+/**
  * What a readable-but-not-writable refusal tells the caller: the level the write needs. Taken from the same table the
  * route guards read, so the advertised level and the enforced level cannot drift.
  */
@@ -966,6 +978,7 @@ export type PageNotFoundError = z.infer<typeof PageNotFoundErrorSchema>;
 export type PageNotGrantedError = z.infer<typeof PageNotGrantedErrorSchema>;
 export type PageSectionNotFoundError = z.infer<typeof PageSectionNotFoundErrorSchema>;
 export type PageContentTypeUnsupportedError = z.infer<typeof PageContentTypeUnsupportedErrorSchema>;
+export type PageLinkShareUnavailableError = z.infer<typeof PageLinkShareUnavailableErrorSchema>;
 export type PageWriteRefusalDetails = Readonly<z.infer<typeof PageWriteRefusalDetailsSchema>>;
 export type PageWriteNotGrantedError = z.infer<typeof PageWriteNotGrantedErrorSchema>;
 export type PageRevisionError = z.infer<typeof PageRevisionErrorSchema>;

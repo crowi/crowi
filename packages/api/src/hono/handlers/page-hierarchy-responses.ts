@@ -2,7 +2,7 @@ import { HIERARCHY_CONFLICT_MESSAGES, type HierarchyConflictCode } from '@crowi/
 import type { Context } from 'hono';
 import type { HierarchyCommandOutcome } from 'src/service/page-access/hierarchy-operations';
 import type { HierarchyRefusal } from 'src/service/page-access/move-preview';
-import { INTERNAL_ERROR_BODY, PAGE_NOT_FOUND_BODY } from './_helpers/errors';
+import { INTERNAL_ERROR_BODY, PAGE_NOT_FOUND_BODY, PAGE_NOT_GRANTED_BODY } from './_helpers/errors';
 
 /**
  * The wire answers of a path operation under the activation arm (RFC-0026 E-6 / E-7), shared by the preview and the
@@ -11,9 +11,7 @@ import { INTERNAL_ERROR_BODY, PAGE_NOT_FOUND_BODY } from './_helpers/errors';
  * names a Page id, a path, a count, a policy or an operation it was not asked about.
  */
 
-export const PAGE_NOT_GRANTED_BODY = {
-  error: { code: 'PAGE_NOT_GRANTED' as const, message: 'Page is not granted for the user' as const },
-};
+export { PAGE_NOT_GRANTED_BODY };
 
 const PAGE_TRANSITION_IN_PROGRESS_BODY = {
   error: { code: 'PAGE_TRANSITION_IN_PROGRESS' as const, message: 'This page is being moved by another operation.' },
