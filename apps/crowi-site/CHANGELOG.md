@@ -1,5 +1,9 @@
 # @crowi/site
 
+## 0.1.1
+
+No changes in this release.
+
 ## 0.1.1-alpha.2
 
 ### Patch Changes

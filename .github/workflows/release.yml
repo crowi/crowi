@@ -56,6 +56,7 @@ on:
   push:
     branches:
       - main
+      - dev-2.1
 
 concurrency: ${{ github.workflow }}-${{ github.ref }}
 
@@ -176,10 +177,7 @@ jobs:
       # `latest` dist-tag, in which case it goes to `latest`. After 2.0.0 every
       # public package has a stable version, so the RC line's `rc` never takes
       # `latest`; only a package published for the first time on the line can
-      # (the manifest names it). Before 2.0.0, packages that moved from alpha
-      # to rc, and `@crowi/plugin-slack` (a hand-published `0.1.0-dev` predates
-      # its alphas), go only to the pre tag; the last step of this job points
-      # their `latest` at the new version, while main is still in pre mode.
+      # (the manifest names it).
       #
       # changesets/action refuses to run unless the repo's @changesets/cli is
       # v3; the two move together. The action is pinned to a commit because its
@@ -292,27 +290,3 @@ jobs:
             dist-version.txt
             release-record.json
           if-no-files-found: warn
-
-      # In pre mode changesets puts a prerelease on its channel tag and leaves
-      # `latest` on an older version whenever the package already has versions
-      # under another channel (every package that went alpha -> rc), so
-      # `npm i @crowi/<pkg>` would install a stale release. Point `latest` at
-      # what was just published. Only while main is in pre mode (RC_LINE empty):
-      # after 2.0.0 main publishes to `latest` itself, and on the RC line this
-      # would point `latest` at a release candidate. Delete this step in the
-      # commit that leaves pre mode.
-      #
-      # npm moves a dist-tag over OIDC trusted publishing only from 11.21.0 on,
-      # and each package's trusted publisher must allow `npm dist-tag`. The
-      # script waits for the published versions to appear on the registry
-      # (they have lagged the publish by up to ~9 minutes) before moving them.
-      # The step never fails the run, because Docker only builds after a
-      # successful Release; docker.yml's npm dist-tag check is what goes red
-      # when `latest` was not moved.
-      - name: Point latest at the published versions
-        if: steps.changesets.outputs.published == 'true' && needs.gate.outputs.kind == 'main' && needs.gate.outputs.rc_line == ''
-        continue-on-error: true
-        timeout-minutes: 25
-        run: |
-          npm install -g npm@11.21.3
-          node scripts/npm-dist-tags.mjs apply --record release-record.json --summary "$GITHUB_STEP_SUMMARY"

@@ -1,4 +1,5 @@
 import { Command } from 'commander';
+import { version as ADMIN_CLI_VERSION } from '../package.json';
 import { registerAccess } from './commands/access';
 import { registerAccessRepair } from './commands/access-repair';
 import { registerMigrate } from './commands/migrate';
@@ -30,7 +31,7 @@ export function createProgram(): Command {
   program
     .name('crowi-admin')
     .description('Operator-side admin CLI for Crowi 2.0. Talks directly to MongoDB; intended for use inside the server (ssh / kubectl exec).')
-    .version('0.1.0-dev');
+    .version(ADMIN_CLI_VERSION);
 
   // RFC-0008: the unified migration framework namespaces. The wikilink
   // migration lives under `migrate apply --id wikilink-format` (phase 3); the
