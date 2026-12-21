@@ -1,5 +1,11 @@
 # @crowi/plugin-search-opensearch
 
+## 0.1.0
+
+### Patch Changes
+
+- @crowi/plugin-api@2.0.0
+
 ## 0.1.0-rc.10
 
 ### Patch Changes

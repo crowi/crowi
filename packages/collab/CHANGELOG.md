@@ -1,5 +1,11 @@
 # @crowi/collab
 
+## 0.1.0
+
+### Patch Changes
+
+- @crowi/api-contract@2.0.0
+
 ## 0.1.0-rc.10
 
 ### Patch Changes
