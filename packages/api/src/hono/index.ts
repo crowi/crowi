@@ -22,6 +22,7 @@ import { createDispatchAuthMiddleware } from '../mcp/dispatch';
 import { createPluginContext } from '../plugin/plugin-context';
 import { makePluginRouterScope } from '../plugin/registries';
 import { createMongooseActivityRepository } from '../repository/mongoose/activity-repository';
+import { createMongooseBacklinkRepository } from '../repository/mongoose/backlink-repository';
 import { createMongooseBookmarkRepository } from '../repository/mongoose/bookmark-repository';
 import { createMongooseCommentRepository, toCommentRow } from '../repository/mongoose/comment-repository';
 import { createMongooseLegacyProfileBookmarkReader } from '../repository/mongoose/legacy-profile-bookmark-reader';
@@ -32,6 +33,7 @@ import { createMongooseRevisionRepository } from '../repository/mongoose/revisio
 import { createMongooseSeenRepository } from '../repository/mongoose/seen-repository';
 import { createMongooseUserRepository } from '../repository/mongoose/user-repository';
 import { createMongooseWatcherRepository } from '../repository/mongoose/watcher-repository';
+import { createBacklinkListService } from '../service/backlink-list';
 import { createCreatorPageListService } from '../service/creator-page-list';
 import { createFederatedHandoffStore } from '../service/federated-handoff';
 import { createMemberListService } from '../service/member-list';
@@ -319,12 +321,15 @@ export const buildHonoApp = (crowi: Crowi) => {
   const listMembers = createMemberListService({ members: createMongooseMemberListRepository(crowi.model('User')) });
   const withMemberList = registerMemberListRoutes(withUser, crowi, listMembers);
   const withBookmark = registerBookmarkRoutes(withMemberList, crowi);
-  const withBacklink = registerBacklinkRoutes(withBookmark, crowi);
+  const pageReadAuthorizers = createPageReadAuthorizer(crowi, pageRepository.viewStorage, pageRepository.mutationStorage);
+  const pageReadAuthorizer = pageReadAuthorizers.authorizeRelated;
+  const revisionModel = crowi.model('Revision');
+  const backlinkRepository = createMongooseBacklinkRepository(crowi.model('Backlink'), crowi.model('Page'), revisionModel, crowi.model('User'));
+  const listBacklinks = createBacklinkListService({ authorizer: pageReadAuthorizer, listAuthorizer: pageListReadAuthorizer, backlinks: backlinkRepository });
+  const withBacklink = registerBacklinkRoutes(withBookmark, crowi, listBacklinks);
   const withWikiGuidelines = registerWikiGuidelinesRoutes(withBacklink, crowi);
   // The reads below are built once, before the first register call that takes them (comment registers ahead of
   // page and presence).
-  const pageReadAuthorizers = createPageReadAuthorizer(crowi, pageRepository.viewStorage, pageRepository.mutationStorage);
-  const pageReadAuthorizer = pageReadAuthorizers.authorizeRelated;
   const listSeenUsers = createSeenUsersLister({ users: userRepository });
   const pageRelationReads = {
     getSeenUsers: createSeenUsersService({ authorizer: pageReadAuthorizer, seen: seenRepository, listSeenUsers }),
@@ -345,7 +350,7 @@ export const buildHonoApp = (crowi: Crowi) => {
   // already-installed middleware (Hono does not dedupe middleware by
   // reference — re-installing would cost a second JWT verify +
   // User.findById per request).
-  const revisionRepository = createMongooseRevisionRepository(crowi.model('Revision'), () => requireRevisionReaderSnapshot(crowi));
+  const revisionRepository = createMongooseRevisionRepository(revisionModel, () => requireRevisionReaderSnapshot(crowi));
   const pageRevisionReadAuthorizer = createPageRevisionReadAuthorizer(crowi);
   const computeRenderArtifacts: ComputeRevisionRenderArtifacts = ({ storedMeta, storedAst, body, actor, storedRendererVersion, pageId }) =>
     computeRevisionRenderArtifactsAsync(crowi, storedMeta, storedAst, body, actor, storedRendererVersion, pageId);

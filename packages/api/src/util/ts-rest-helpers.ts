@@ -98,8 +98,14 @@ export const toBookmarkListMetadata = (source: Readonly<{ _id: Types.ObjectId | 
 
 /** `resolvePageUser`'s counterpart for responses that carry a UserPublic. */
 export const resolveUserPublic = (value: unknown): UserPublic | null => {
+  const source = resolveUserPublicSource(value);
+  return source ? toUserPublicResponse(source) : null;
+};
+
+/** `resolveUserPublic`'s decision (what counts as a populated User) with the user left as plain values, not yet a response. */
+export const resolveUserPublicSource = (value: unknown): UserPublicSource | null => {
   if (!isPopulatedUserRef(value)) return null;
-  return isDeletedUserStatus(value.status) || isPopulatedUser(value) ? toUserPublic(value) : null;
+  return isDeletedUserStatus(value.status) || isPopulatedUser(value) ? toUserPublicSource(value) : null;
 };
 
 export { isValidObjectId };
