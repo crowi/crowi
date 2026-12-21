@@ -1846,7 +1846,7 @@ describe('read layer dependency guard — page like, watch and seen writes (pack
     expect(relationMessages(await lintAt(watcher, PAGE_ROUTES)).length).toBeGreaterThan(0);
   });
 
-  it('keeps the comment routes off the post writes while the read and delete calls stay allowed', async () => {
+  it('keeps the comment routes off the post and delete writes while the revision read stays allowed', async () => {
     const POST_GUARD = 'page-comment-write service';
     const postMessages = async (code: string) => (await lintAt(code, COMMENT_ROUTES)).filter((m) => m.message.includes(POST_GUARD));
     for (const code of [
@@ -1860,14 +1860,16 @@ describe('read layer dependency guard — page like, watch and seen writes (pack
       'void Activity.createCommentForService(comment);\n',
       'void Activity.startWatcherFanOut(activity);\n',
       'void Comment.startCommentCountRecalculation(page);\n',
+      'void Comment.findOne({ _id: id });\n',
+      'void Comment.removeCommentById(id);\n',
+      'void Comment.removeCommentForService(id);\n',
+      'void Activity.removeByPageCommentDelete(comment);\n',
+      'void Page.findPageByIdAndGrantedUser(id, user);\n',
+      "import { authorizePageMutation } from 'src/service/page-authorization-write';\nvoid authorizePageMutation;\n",
     ]) {
       expect((await postMessages(code)).length).toBeGreaterThan(0);
     }
-    for (const code of [
-      "const Comment = crowi.model('Comment');\nvoid Comment.getCommentsByRevisionId(id);\nvoid Comment.findOne({ _id: id });\nvoid Comment.removeCommentById(id);\n",
-      "const Page = crowi.model('Page');\nvoid Page.findPageByIdAndGrantedUser(id, user);\n",
-      'const id = new Types.ObjectId(x);\n',
-    ]) {
+    for (const code of ["const Comment = crowi.model('Comment');\nvoid Comment.getCommentsByRevisionId(id);\n", 'const id = new Types.ObjectId(x);\n']) {
       expect(await postMessages(code)).toEqual([]);
     }
     expect(duplicateGuardMessages(await lintAt('void client.duplicate();\n', COMMENT_ROUTES)).length).toBeGreaterThan(0);

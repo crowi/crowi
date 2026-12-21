@@ -117,6 +117,89 @@ describe('Activity', function () {
         expect(deletedCount).toBe(1);
       });
     });
+
+    describe('every matching row', () => {
+      const user = new ObjectId();
+      const target = new ObjectId();
+      const comment = new ObjectId();
+      const parameters = { user, targetModel: 'Page', target, eventModel: 'Comment', event: comment, action: 'COMMENT' };
+
+      afterEach(async () => {
+        await Activity.deleteMany({ user });
+      });
+
+      it('announces each row it deletes and deletes exactly those rows, not one added after the search', async () => {
+        const first = await Activity.createByParameters(parameters);
+        const second = await Activity.createByParameters(parameters);
+        const other = await Activity.createByParameters({ ...parameters, action: 'LIKE' });
+        const announced: string[] = [];
+        const lateId = new ObjectId();
+        let late: Promise<unknown> | undefined;
+        // A listener runs after the search and before the delete: the row it adds was not announced, so it must stay.
+        const onRemove = (activity: { _id: { toHexString: () => string } }) => {
+          announced.push(activity._id.toHexString());
+          late ??= Activity.collection.insertOne({ ...parameters, _id: lateId, createdAt: new Date() } as never);
+        };
+        const activityEvent = crowi.event('Activity');
+        activityEvent.on('remove', onRemove);
+        try {
+          const { deletedCount } = await Activity.removeByParameters(parameters);
+          await late;
+          expect(deletedCount).toBe(2);
+          expect(announced.sort()).toEqual([first._id.toHexString(), second._id.toHexString()].sort());
+        } finally {
+          activityEvent.off('remove', onRemove);
+        }
+        expect(await Activity.exists({ _id: lateId })).toBeTruthy();
+        await crowi.drainSideEffects();
+        expect(await Activity.exists({ _id: { $in: [first._id, second._id] } })).toBeNull();
+        expect(await Activity.exists({ _id: other._id })).toBeTruthy();
+      });
+    });
+  });
+
+  describe('.removeByPageCommentDelete', () => {
+    const user = new ObjectId();
+    const page = new ObjectId();
+    const comment = new ObjectId();
+    const source = { _id: comment, page, creator: user };
+
+    afterEach(async () => {
+      await Activity.deleteMany({ user });
+    });
+
+    it('removes every COMMENT row of the comment, announcing each, and keeps rows of other comments, actions and creators', async () => {
+      const mine = await Promise.all([Activity.createByPageComment(source), Activity.createByPageComment(source)]);
+      const otherComment = await Activity.createByPageComment({ ...source, _id: new ObjectId() });
+      const otherAction = await Activity.createByParameters({
+        user,
+        targetModel: 'Page',
+        target: page,
+        eventModel: 'Comment',
+        event: comment,
+        action: 'MENTION',
+      });
+      await crowi.drainSideEffects();
+      const announced: string[] = [];
+      const onRemove = (activity: { _id: { toHexString: () => string } }) => announced.push(activity._id.toHexString());
+      const activityEvent = crowi.event('Activity');
+      activityEvent.on('remove', onRemove);
+      let result: { deletedCount: number };
+      try {
+        result = await Activity.removeByPageCommentDelete(source);
+      } finally {
+        activityEvent.off('remove', onRemove);
+      }
+      await crowi.drainSideEffects();
+      expect(result.deletedCount).toBe(2);
+      expect(announced.sort()).toEqual(mine.map((row) => row._id.toHexString()).sort());
+      expect(await Activity.countDocuments({ _id: { $in: [otherComment._id, otherAction._id] } })).toBe(2);
+    });
+
+    it('removes nothing when no row matches', async () => {
+      const { deletedCount } = await Activity.removeByPageCommentDelete(source);
+      expect(deletedCount).toBe(0);
+    });
   });
 
   describe('Target users', () => {

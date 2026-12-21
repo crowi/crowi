@@ -3,7 +3,9 @@ import { Types } from 'mongoose';
 import type { CommentDocument } from 'src/models/comment';
 import { captureQueries } from 'src/test/authorization-fixtures';
 import {
+  type CommentDeleteRepositoryHarness,
   type CommentPostRepositoryHarness,
+  describeCommentDeleteRepositoryContract,
   describeCommentPostRepositoryContract,
   describeCommentRepositoryContract,
   type PageRelationsFixture,
@@ -12,6 +14,7 @@ import {
 } from 'src/test/page-relations-repository-contract';
 import { crowi } from 'src/test/setup';
 
+import { createMongooseActivityRepository } from './activity-repository';
 import { createMongooseCommentRepository, toCommentRow } from './comment-repository';
 
 const HEX_ID = /^[0-9a-f]{24}$/;
@@ -54,6 +57,41 @@ const seedPost = async (fixture: PageRelationsFixture): Promise<CommentPostRepos
 };
 
 describeCommentPostRepositoryContract('mongoose', seedPost);
+
+const makeDeleteRepositoryHarness = async (fixture: PageRelationsFixture): Promise<CommentDeleteRepositoryHarness> => {
+  await cleanup(fixture);
+  await crowi.model('Comment').collection.insertMany(fixture.comments.map(nativeRow) as never);
+  const Comment = crowi.model('Comment');
+  const Activity = crowi.model('Activity');
+  const seeded: Types.ObjectId[] = [];
+  const objectId = (value: string | null | undefined) => (value == null ? value : new Types.ObjectId(value));
+  return {
+    comments: createMongooseCommentRepository(Comment),
+    activities: createMongooseActivityRepository(Activity),
+    seedActivity: async ({ id, subject, action, targetModel, eventModel }) => {
+      const _id = new Types.ObjectId(id);
+      seeded.push(_id);
+      await Activity.collection.insertOne({
+        _id,
+        user: objectId(subject.creatorId),
+        target: objectId(subject.pageId),
+        event: new Types.ObjectId(subject.commentId),
+        action,
+        targetModel,
+        eventModel,
+        createdAt: new Date(),
+      } as never);
+    },
+    hasComment: async (id) => (await Comment.exists({ _id: new Types.ObjectId(id) })) !== null,
+    hasActivity: async (id) => (await Activity.exists({ _id: new Types.ObjectId(id) })) !== null,
+    cleanup: async () => {
+      await Activity.collection.deleteMany({ _id: { $in: seeded } } as never);
+      await cleanup(fixture);
+    },
+  };
+};
+
+describeCommentDeleteRepositoryContract('mongoose', makeDeleteRepositoryHarness);
 
 describe('mongoose comment repository', () => {
   const fixture = pageRelationsFixture();
@@ -232,5 +270,84 @@ describe('mongoose comment repository', () => {
       expect(capture.records.filter((record) => record.model === 'User')).toHaveLength(1);
       expect(repository.readPostRow(reference).creator).toMatchObject({ kind: 'user', user: { id: input.actorId } });
     });
+  });
+});
+
+describe('mongoose comment repository removal', () => {
+  const Comment = () => crowi.model('Comment');
+  const page = new Types.ObjectId();
+  const creator = new Types.ObjectId();
+  const insert = async (patch: object = {}) =>
+    (
+      await Comment().collection.insertOne({
+        page,
+        creator,
+        revision: new Types.ObjectId(),
+        comment: 'x',
+        commentPosition: -1,
+        createdAt: new Date(),
+        ...patch,
+      } as never)
+    ).insertedId;
+  afterEach(async () => {
+    await Comment().deleteMany({ page });
+  });
+
+  it('finds a comment only on its own page and reports a missing creator as null', async () => {
+    const repository = createMongooseCommentRepository(Comment());
+    const own = await insert();
+    const orphan = await insert({ creator: undefined });
+    const capture = captureQueries();
+    try {
+      expect(await repository.findForDelete(page.toHexString(), own.toHexString())).toEqual({ id: own.toHexString(), creatorId: creator.toHexString() });
+    } finally {
+      capture.restore();
+    }
+    const queries = capture.records.filter((record) => record.model === 'Comment');
+    expect(queries).toHaveLength(1);
+    expect(queries[0].filter).toEqual({ _id: own, page });
+    expect(await repository.findForDelete(page.toHexString(), orphan.toHexString())).toEqual({ id: orphan.toHexString(), creatorId: null });
+    expect(await repository.findForDelete(new Types.ObjectId().toHexString(), own.toHexString())).toBeNull();
+    expect(await repository.findForDelete(page.toHexString(), new Types.ObjectId().toHexString())).toBeNull();
+  });
+
+  it('removes the row by id with one read and one delete, and starts no effect and emits no event', async () => {
+    const repository = createMongooseCommentRepository(Comment());
+    const id = await insert();
+    const other = await insert();
+    const removedEvents: unknown[] = [];
+    const onRemove = (comment: unknown) => removedEvents.push(comment);
+    crowi.event('Comment').on('remove', onRemove);
+    const countSpy = jest.spyOn(Comment(), 'countCommentByPageId');
+    const capture = captureQueries();
+    let removed: Awaited<ReturnType<typeof repository.removeForDelete>>;
+    try {
+      removed = await repository.removeForDelete(id.toHexString());
+    } finally {
+      capture.restore();
+      crowi.event('Comment').off('remove', onRemove);
+    }
+    try {
+      await crowi.drainSideEffects();
+      expect(countSpy).not.toHaveBeenCalled();
+      expect(removedEvents).toEqual([]);
+    } finally {
+      countSpy.mockRestore();
+    }
+    expect(capture.records.filter((record) => record.model === 'Comment').map((record) => record.op)).toEqual(['findOne', 'deleteOne']);
+    expect(removed?.subject).toEqual({ commentId: id.toHexString(), pageId: page.toHexString(), creatorId: creator.toHexString() });
+    expect(removed && repository.commentStorage.get(removed.reference)._id.equals(id)).toBe(true);
+    expect(await Comment().exists({ _id: id })).toBeNull();
+    expect(await Comment().exists({ _id: other })).toBeTruthy();
+    expect(await repository.removeForDelete(id.toHexString())).toBeNull();
+  });
+
+  it('keeps a missing page or creator as the value the row held', async () => {
+    const repository = createMongooseCommentRepository(Comment());
+    const id = await insert({ creator: null });
+    expect((await repository.removeForDelete(id.toHexString()))?.subject).toEqual({ commentId: id.toHexString(), pageId: page.toHexString(), creatorId: null });
+    const bare = await insert({ page: undefined, creator: undefined });
+    const subject = (await repository.removeForDelete(bare.toHexString()))?.subject;
+    expect(subject?.pageId == null && subject?.creatorId == null).toBe(true);
   });
 });

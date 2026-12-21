@@ -322,6 +322,84 @@ describe('mongoose page relation query shapes', () => {
     await crowi.drainSideEffects();
   });
 
+  it('finds the COMMENT activities of a comment by the six stored conditions and deletes exactly the found ids', async () => {
+    const Activity = crowi.model('Activity');
+    const repository = createMongooseActivityRepository(Activity);
+    const page = new Types.ObjectId();
+    const actor = new Types.ObjectId();
+    const comment = new Types.ObjectId();
+    const row = (patch: object = {}) => ({
+      user: actor,
+      targetModel: 'Page',
+      target: page,
+      eventModel: 'Comment',
+      event: comment,
+      action: 'COMMENT',
+      ...patch,
+    });
+    const inserted = await Activity.collection.insertMany([
+      row(),
+      row(),
+      row({ action: 'LIKE' }),
+      row({ event: new Types.ObjectId() }),
+      row({ target: page.toHexString() }),
+    ] as never);
+    const keep = Object.values(inserted.insertedIds).slice(2);
+    const subject = { commentId: comment.toHexString(), pageId: page.toHexString(), creatorId: actor.toHexString() };
+    try {
+      const found = await recorded(() => repository.findPageCommentActivities(subject), 'Activity');
+      expect(found).toHaveLength(1);
+      expect(found[0].op).toBe('find');
+      expect(found[0].filter).toEqual({ user: actor, targetModel: 'Page', target: page, eventModel: 'Comment', event: comment, action: 'COMMENT' });
+      expect(readPreferenceMode(found[0])).toBeUndefined();
+
+      const references = await repository.findPageCommentActivities(subject);
+      expect(references).toHaveLength(2);
+      // A row that appears after the lookup is not part of what is deleted.
+      const late = (await Activity.collection.insertOne(row() as never)).insertedId;
+      const deleted = await recorded(() => repository.deletePageCommentActivities(references), 'Activity');
+      expect(deleted).toHaveLength(1);
+      expect(deleted[0].op).toBe('deleteMany');
+      expect(Object.keys(deleted[0].filter as object)).toEqual(['_id']);
+      const remaining = (await Activity.find({ _id: { $in: [...keep, late] } }).lean()).map((doc) => String(doc._id)).sort();
+      expect(remaining).toEqual([...keep, late].map(String).sort());
+      expect(await Activity.countDocuments({ _id: { $in: references.map((r) => new Types.ObjectId(r.id)) } })).toBe(0);
+    } finally {
+      await Activity.deleteMany({ event: comment });
+      await crowi.drainSideEffects();
+    }
+  });
+
+  it('matches the stored shape of a comment whose refs are missing, and makes no query for an empty delete', async () => {
+    const Activity = crowi.model('Activity');
+    const repository = createMongooseActivityRepository(Activity);
+    const comment = new Types.ObjectId();
+    const found = await recorded(
+      () => repository.findPageCommentActivities({ commentId: comment.toHexString(), pageId: undefined, creatorId: null }),
+      'Activity',
+    );
+    expect(found[0].filter).toEqual({ user: null, targetModel: 'Page', target: undefined, eventModel: 'Comment', event: comment, action: 'COMMENT' });
+    expect(await recorded(() => repository.deletePageCommentActivities([]), 'Activity')).toEqual([]);
+  });
+
+  it('refuses to delete a reference it did not find as a comment activity, deleting nothing', async () => {
+    const Activity = crowi.model('Activity');
+    const repository = createMongooseActivityRepository(Activity);
+    const page = new Types.ObjectId().toHexString();
+    const actor = new Types.ObjectId().toHexString();
+    const liked = await repository.savePageLike(page, actor);
+    const other = createMongooseActivityRepository(Activity);
+    try {
+      await expect(repository.deletePageCommentActivities([liked])).rejects.toThrow('Unknown comment activity reference');
+      await expect(repository.deletePageCommentActivities([{ id: liked.id }])).rejects.toThrow('Unknown comment activity reference');
+      await expect(other.deletePageCommentActivities([liked])).rejects.toThrow('Unknown comment activity reference');
+      expect(await Activity.countDocuments({ _id: new Types.ObjectId(liked.id) })).toBe(1);
+    } finally {
+      await Activity.deleteMany({ target: new Types.ObjectId(page) });
+      await crowi.drainSideEffects();
+    }
+  });
+
   it('checks that a like still exists on the primary', async () => {
     const Like = crowi.model('Like');
     const [query] = await recorded(() => createMongooseLikeRepository(Like).existsByPageAndUser(data.pages.like, data.users.first), 'Like');
