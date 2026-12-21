@@ -16,6 +16,7 @@
  */
 import type { Context, Next } from 'hono';
 import { requestId } from 'hono/request-id';
+import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { attachMcp } from '../mcp/attach';
 import { createDispatchAuthMiddleware } from '../mcp/dispatch';
@@ -24,6 +25,7 @@ import { makePluginRouterScope } from '../plugin/registries';
 import { createMongooseActivityRepository } from '../repository/mongoose/activity-repository';
 import { createMongooseBacklinkRepository } from '../repository/mongoose/backlink-repository';
 import { createMongooseBookmarkRepository } from '../repository/mongoose/bookmark-repository';
+import { createMongooseCommentEffects } from '../repository/mongoose/comment-effects';
 import { createMongooseCommentRepository, toCommentRow } from '../repository/mongoose/comment-repository';
 import { createMongooseLikeRepository } from '../repository/mongoose/like-repository';
 import { createMongooseMemberListRepository } from '../repository/mongoose/member-list-repository';
@@ -122,8 +124,11 @@ import { createSecurityHeaders } from './middleware/security-headers';
 import { createPageListAccessAuthorizer, createPageListReadAuthorizer } from './page-list-read-authorizer';
 import { createBookmarkCandidateReadAuthorizer } from './page-candidate-read-authorizer';
 import { createPageReadAuthorizer } from './page-read-authorizer';
+import { createPageCommentAuthorizer } from './page-comment-authorizer';
 import { createPageLikeEffects } from './page-like-effects';
 import { createPageLikeService } from 'src/service/page-like';
+import { createPageCommentWriteService } from 'src/service/page-comment-write';
+import { autoWatchPage } from 'src/util/auto-watch';
 import { createPageSeenWriteService } from 'src/service/page-seen-write';
 import { createWatchStatusWriteService } from 'src/service/page-watch-write';
 import { createPageRevisionReadAuthorizer } from './revision-list-authorizer';
@@ -361,7 +366,20 @@ export const buildHonoApp = (crowi: Crowi) => {
     }),
     listPageComments: createPageCommentsService({ authorizer: pageReadAuthorizer, comments: commentRepository }),
   };
-  const withComment = registerCommentRoutes(withWikiGuidelines, crowi, { listPageComments: pageRelationReads.listPageComments, toCommentRow });
+  const addPageComment = createPageCommentWriteService({
+    authorizer: createPageCommentAuthorizer(crowi),
+    pages: pageRepository,
+    comments: commentRepository,
+    activities: activityRepository,
+    effects: createMongooseCommentEffects(crowi, commentRepository.commentStorage, activityRepository.activityStorage),
+    autoWatch: (pageId, actorId) => autoWatchPage(crowi.model('Watcher'), new Types.ObjectId(actorId), new Types.ObjectId(pageId)),
+  });
+  const withComment = registerCommentRoutes(
+    withWikiGuidelines,
+    crowi,
+    { listPageComments: pageRelationReads.listPageComments, toCommentRow },
+    { addPageComment },
+  );
   // Revision MUST register before page / page-preview / pageCollab /
   // presence: it owns the `app.use('/pages/*', createJwtAuth(crowi))`
   // broad apply, and the downstream `/pages/*` handlers rely on that

@@ -148,28 +148,49 @@ describe('Page write and Revision read registry gate', () => {
   describe('relation write routes', () => {
     const NL = '\n';
     const byRoute = (sites: readonly { route: string }[]) => [...sites].sort((a, b) => a.route.localeCompare(b.route));
+    const PAGE_ONLY = PAGE_RELATION_WRITE_ROUTES.filter((site) => site.route !== 'addCommentRoute');
+    const COMMENT_ONLY = PAGE_RELATION_WRITE_ROUTES.filter((site) => site.route === 'addCommentRoute');
+    const DECLARATIONS = `
+      declare const likePageRoute: unknown; declare const unlikePageRoute: unknown; declare const setWatchStatusRoute: unknown; declare const seenPageRoute: unknown;
+      declare const addCommentRoute: unknown; declare const listCommentsRoute: unknown; declare const deleteCommentRoute: unknown;
+      declare const handlePageLike: (...a: any[]) => any; declare const handleWatchStatusWrite: (...a: any[]) => any; declare const handlePageSeenWrite: (...a: any[]) => any;
+      declare const handleAddPageComment: (...a: any[]) => any; declare const parseAddPageComment: (...a: any[]) => any; declare const toAddCommentError: (...a: any[]) => any;
+      declare const Seen: { add(...a: any[]): any };
+      declare const Like: { add(...a: any[]): any };
+      declare const Comment: { create(...a: any[]): any };
+      declare const debug: (...a: any[]) => void;
+      declare const c: any;`;
     const routeFixture = (body: string) =>
       scanPageRelationWriteRoutes(
         fixture({
-          'packages/api/src/hono/handlers/page.ts': `
-            declare const likePageRoute: unknown; declare const unlikePageRoute: unknown; declare const setWatchStatusRoute: unknown; declare const seenPageRoute: unknown;
-            declare const handlePageLike: (...a: any[]) => any; declare const handleWatchStatusWrite: (...a: any[]) => any; declare const handlePageSeenWrite: (...a: any[]) => any;
-            declare const Seen: { add(...a: any[]): any };
-            declare const Like: { add(...a: any[]): any };
-            export const registerPageRoutes = (app: any, writes: any) => app${body};
-          `,
+          'packages/api/src/hono/handlers/page.ts': `${DECLARATIONS}
+            export const registerPageRoutes = (app: any, writes: any) => app${body};`,
         }),
         { repoRoot: '/virtual-repo' },
       );
+    const commentFixture = (listBody: string, postBody: string) =>
+      scanPageRelationWriteRoutes(
+        fixture({
+          'packages/api/src/hono/handlers/comment.ts': `${DECLARATIONS}
+            export const registerCommentRoutes = (app: any, writes: any) => app
+              .openapi(listCommentsRoute, async (c: any) => { ${listBody} })
+              .openapi(addCommentRoute, async (c: any) => { ${postBody} })
+              .openapi(deleteCommentRoute, async () => 1);`,
+        }),
+        { repoRoot: '/virtual-repo' },
+      );
+    const LIST_OK = `return c.json({}, 200);`;
+    const POST_OK = `const user = c.get('user'); const { a } = c.req.valid('json'); debug('x'); const parsed = parseAddPageComment({ actorId: user._id.toString() }); if (parsed.kind === 'invalid') return c.json(parsed.body, 400); try { const result = await handleAddPageComment(parsed.input, writes.addPageComment); return c.json(result.body, 200); } catch (err) { const result = toAddCommentError(err); return c.json(result.body, 400); }`;
     const GOOD = `
       .openapi(likePageRoute, async () => handlePageLike({}, writes.setPageLike))
       .openapi(unlikePageRoute, async () => handlePageLike({}, writes.setPageLike))
       .openapi(setWatchStatusRoute, async () => handleWatchStatusWrite({}, writes.setWatchStatus))
       .openapi(seenPageRoute, async () => handlePageSeenWrite({}, writes.markPageSeen))`;
 
-    it('finds exactly the four routes the registry lists, each reaching its service through its handler', () => {
+    it('finds exactly the five routes the registry lists, each reaching its service through its handler', () => {
       expect(byRoute(scanPageRelationWriteRoutes(program, { repoRoot: REPO_ROOT }))).toEqual(byRoute(PAGE_RELATION_WRITE_ROUTES));
-      expect(byRoute(routeFixture(GOOD))).toEqual(byRoute(PAGE_RELATION_WRITE_ROUTES));
+      expect(byRoute(routeFixture(GOOD))).toEqual(byRoute(PAGE_ONLY));
+      expect(commentFixture(LIST_OK, POST_OK)).toEqual(COMMENT_ONLY);
     });
 
     it('reports a route that went back to a direct model call as a route without a handler, and an extra handler call as an extra site', () => {
@@ -179,31 +200,69 @@ describe('Page write and Revision read registry gate', () => {
           'Like.add({}))' + NL + '      .openapi(unlikePageRoute',
         ),
       );
-      expect(direct).not.toEqual(expect.arrayContaining([{ route: 'likePageRoute', handler: 'handlePageLike', service: 'setPageLike' }]));
-      expect(direct).toContainEqual({ route: 'likePageRoute', handler: '', service: '' });
+      expect(direct).not.toEqual(
+        expect.arrayContaining([{ route: 'likePageRoute', handler: 'handlePageLike', service: 'setPageLike', hasDirectWrite: false }]),
+      );
+      expect(direct).toContainEqual({ route: 'likePageRoute', handler: '', service: '', hasDirectWrite: false });
       const extra = routeFixture(`${GOOD}\n.openapi(otherRoute, async () => handlePageLike({}, writes.setPageLike))`);
-      expect(extra).toContainEqual({ route: 'otherRoute', handler: 'handlePageLike', service: 'setPageLike' });
+      expect(extra).toContainEqual({ route: 'otherRoute', handler: 'handlePageLike', service: 'setPageLike', hasDirectWrite: false });
       expect(extra).toHaveLength(5);
       expect(routeFixture(GOOD.replace('writes.setWatchStatus', 'somethingElse'))).toContainEqual({
         route: 'setWatchStatusRoute',
         handler: 'handleWatchStatusWrite',
         service: '',
+        hasDirectWrite: false,
       });
     });
 
     it('reports a view write that went back to a direct Seen call, and a wrong writes member', () => {
       const direct = routeFixture(GOOD.replace('handlePageSeenWrite({}, writes.markPageSeen)', 'Seen.add({})'));
-      expect(direct).toContainEqual({ route: 'seenPageRoute', handler: '', service: '' });
+      expect(direct).toContainEqual({ route: 'seenPageRoute', handler: '', service: '', hasDirectWrite: false });
       expect(routeFixture(GOOD.replace('writes.markPageSeen', 'somethingElse'))).toContainEqual({
         route: 'seenPageRoute',
         handler: 'handlePageSeenWrite',
         service: '',
+        hasDirectWrite: false,
       });
+    });
+
+    it.each([
+      ['a direct Comment write', POST_OK.replace('debug', 'Comment.create({}); debug')],
+      ['a second handler call', `${POST_OK} handleAddPageComment({}, writes.addPageComment);`],
+      ['a missing parse call', POST_OK.replace('const parsed = parseAddPageComment({ actorId: user._id.toString() });', 'const parsed: any = {};')],
+      ['a local function', `${POST_OK} const f = () => 1;`],
+      ['a computed member call', `${POST_OK} (Comment as any)['create']({});`],
+    ])('flags a comment post callback with %s as a direct write', (_name, post) => {
+      expect(commentFixture(LIST_OK, post)).toContainEqual(expect.objectContaining({ route: 'addCommentRoute', hasDirectWrite: true }));
+    });
+
+    it('reports another writes member, a missing handler, or the handler on another route', () => {
+      expect(commentFixture(LIST_OK, POST_OK.replace('writes.addPageComment', 'somethingElse'))).toContainEqual({
+        route: 'addCommentRoute',
+        handler: 'handleAddPageComment',
+        service: '',
+        hasDirectWrite: false,
+      });
+      expect(commentFixture(LIST_OK, 'return c.json({}, 200);')).toContainEqual(
+        expect.objectContaining({ route: 'addCommentRoute', handler: '', hasDirectWrite: true }),
+      );
+      const moved = commentFixture(`${LIST_OK} await handleAddPageComment({}, writes.addPageComment);`, POST_OK);
+      expect(moved).toHaveLength(2);
+      expect(moved).toContainEqual(expect.objectContaining({ route: 'listCommentsRoute', handler: 'handleAddPageComment' }));
     });
 
     it('keeps relation writes out of the Page write registry', () => {
       const text = JSON.stringify([...PAGE_WRITE_SITES, ...PAGE_WRITE_COMMANDS]);
-      for (const name of ['setPageLike', 'setWatchStatus', 'markPageSeen', 'handlePageLike', 'handleWatchStatusWrite', 'handlePageSeenWrite'])
+      for (const name of [
+        'setPageLike',
+        'setWatchStatus',
+        'markPageSeen',
+        'addPageComment',
+        'handlePageLike',
+        'handleWatchStatusWrite',
+        'handlePageSeenWrite',
+        'handleAddPageComment',
+      ])
         expect(text).not.toContain(name);
     });
   });

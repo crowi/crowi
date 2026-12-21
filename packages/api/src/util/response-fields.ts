@@ -1,7 +1,7 @@
 import type { PageUser } from '@crowi/api-contract';
 import { UserEmailSchema, UserPublicStatus } from '@crowi/api-contract';
 
-export const toISOStringOrNull = (date: Date | string | null | undefined): string | null => {
+export const toISOStringOrNull = (date: unknown): string | null => {
   if (!date) return null;
   return date instanceof Date ? date.toISOString() : String(date);
 };

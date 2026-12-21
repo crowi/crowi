@@ -1,6 +1,7 @@
 import { Types } from 'mongoose';
 
 import type { ActivityDocument, ActivityModel } from 'src/models/activity';
+import type { CommentDocument } from 'src/models/comment';
 import ActivityDefine from 'src/util/activity-define';
 
 import type { ActivityReference, ActivityRepository } from '../activity-repository';
@@ -17,7 +18,15 @@ const pageLikeFilter = (pageId: string, actorId: string) => ({
   action: ActivityDefine.ACTION_LIKE,
 });
 
-export const createMongooseActivityRepository = (activities: ActivityModel): ActivityRepository & { activityStorage: MongooseActivityStorage } => {
+/** The repository's own operations that a document-holding caller (the legacy Comment save hook) needs beyond the port. */
+export type MongooseActivityDocumentOperations = Readonly<{
+  /** Saves the COMMENT Activity of a Comment as its stored document holds it (refs may be populated or missing), without starting the fan-out. */
+  savePageCommentFromDocument: (source: Pick<CommentDocument, '_id' | 'page' | 'creator'>) => Promise<ActivityReference>;
+}>;
+
+export const createMongooseActivityRepository = (
+  activities: ActivityModel,
+): ActivityRepository & { activityStorage: MongooseActivityStorage } & MongooseActivityDocumentOperations => {
   const documents = new WeakMap<ActivityReference, ActivityDocument>();
   const activityStorage: MongooseActivityStorage = {
     get: (reference) => {
@@ -32,8 +41,14 @@ export const createMongooseActivityRepository = (activities: ActivityModel): Act
     return reference;
   };
 
+  const savePageCommentFromDocument: MongooseActivityDocumentOperations['savePageCommentFromDocument'] = async (source) =>
+    issue(await activities.createCommentForService(source));
+
   return {
     activityStorage,
+    savePageCommentFromDocument,
+    savePageComment: (pageId, actorId, commentId) =>
+      savePageCommentFromDocument({ _id: new Types.ObjectId(commentId), page: new Types.ObjectId(pageId), creator: new Types.ObjectId(actorId) }),
     listPageLikeTimestamps: async (pageId, userIds) => {
       const rows = await activities
         .find({

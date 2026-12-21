@@ -1839,12 +1839,39 @@ describe('read layer dependency guard — page like, watch and seen writes (pack
     expect(pageReadGuardMessages(await lintAt("const Page = crowi.model('Page');\nvoid Page.findById(id);\n", PAGE_ROUTES)).length).toBeGreaterThan(0);
   });
 
-  it('lets the comment and user routes keep their own use of the relation models', async () => {
+  it('lets the user routes keep their own use of the relation models, and refuses the Watcher on the page routes', async () => {
     const watcher = "const Watcher = crowi.model('Watcher');\nvoid autoWatchPage(Watcher, user, page);\n";
     const like = "const Like = crowi.model('Like');\nvoid Like.countByUserId(id);\n";
-    expect(relationMessages(await lintAt(watcher, COMMENT_ROUTES))).toEqual([]);
     expect(relationMessages(await lintAt(like, USER_ROUTES))).toEqual([]);
     expect(relationMessages(await lintAt(watcher, PAGE_ROUTES)).length).toBeGreaterThan(0);
+  });
+
+  it('keeps the comment routes off the post writes while the read and delete calls stay allowed', async () => {
+    const POST_GUARD = 'page-comment-write service';
+    const postMessages = async (code: string) => (await lintAt(code, COMMENT_ROUTES)).filter((m) => m.message.includes(POST_GUARD));
+    for (const code of [
+      "const Watcher = crowi.model('Watcher');\n",
+      "const Activity = crowi.model('Activity');\n",
+      "import { autoWatchPage } from 'src/util/auto-watch';\nvoid autoWatchPage;\n",
+      'const draft = new Comment({ page });\n',
+      'void Comment.create({ page });\n',
+      'void draft.save();\n',
+      'void Activity.createByPageComment(comment);\n',
+      'void Activity.createCommentForService(comment);\n',
+      'void Activity.startWatcherFanOut(activity);\n',
+      'void Comment.startCommentCountRecalculation(page);\n',
+    ]) {
+      expect((await postMessages(code)).length).toBeGreaterThan(0);
+    }
+    for (const code of [
+      "const Comment = crowi.model('Comment');\nvoid Comment.getCommentsByRevisionId(id);\nvoid Comment.findOne({ _id: id });\nvoid Comment.removeCommentById(id);\n",
+      "const Page = crowi.model('Page');\nvoid Page.findPageByIdAndGrantedUser(id, user);\n",
+      'const id = new Types.ObjectId(x);\n',
+    ]) {
+      expect(await postMessages(code)).toEqual([]);
+    }
+    expect(duplicateGuardMessages(await lintAt('void client.duplicate();\n', COMMENT_ROUTES)).length).toBeGreaterThan(0);
+    expect(pageReadGuardMessages(await lintAt('void page.isGrantedFor(user);\n', COMMENT_ROUTES))).toHaveLength(1);
   });
 
   it('keeps the real comment and user route files free of lint errors', async () => {
@@ -1959,5 +1986,69 @@ describe('backlink read layer dependency guard (packages/api/eslint.config.mjs)'
   it('keeps the real handler free of lint errors', async () => {
     const [result] = await eslint.lintText(readFileSync(HANDLER, 'utf8'), { filePath: HANDLER });
     expect(result.messages.filter((m) => m.severity === 2)).toEqual([]);
+  });
+});
+
+describe('page comment write layer dependency guard (packages/api/eslint.config.mjs)', () => {
+  const guard = async (code: string, filePath: string) =>
+    (await lintAt(code, filePath)).filter((m) => m.ruleId === 'no-restricted-imports' || m.ruleId === 'no-restricted-syntax');
+  const at = (...segments: string[]) => path.join(API_ROOT, 'src', ...segments);
+
+  const PORT = at('service', 'page-comment-authorizer.ts');
+  const SERVICE = at('service', 'page-comment-write.ts');
+  const HANDLER = at('hono', 'handlers', 'page-comment-write.ts');
+  const SERVICE_UNIT = at('service', 'page-comment-write.unit.test.ts');
+  const HANDLER_UNIT = at('hono', 'handlers', 'page-comment-write.unit.test.ts');
+  const TYPE_TEST = at('service', 'page-comment-write.test-d.ts');
+
+  const ALLOWED: ReadonlyArray<[string, string, 'value' | 'type']> = [
+    [PORT, 'src/repository/page-repository', 'type'],
+    [SERVICE, 'debug', 'value'],
+    [SERVICE, 'src/repository/activity-repository', 'type'],
+    [SERVICE, 'src/repository/comment-repository', 'type'],
+    [SERVICE, 'src/repository/page-repository', 'type'],
+    [SERVICE, 'src/service/page-comment-authorizer', 'type'],
+    [HANDLER, 'debug', 'value'],
+    [HANDLER, './_helpers/errors', 'value'],
+    [HANDLER, 'src/util/object-id', 'value'],
+    [HANDLER, 'src/util/comment-response', 'value'],
+    [HANDLER, '@crowi/api-contract', 'type'],
+    [HANDLER, 'src/service/page-comment-write', 'type'],
+    [SERVICE_UNIT, './page-comment-write', 'value'],
+    [SERVICE_UNIT, 'src/test/page-relations-repository-contract', 'value'],
+    [SERVICE_UNIT, 'src/service/page-comment-authorizer', 'type'],
+    [HANDLER_UNIT, './page-comment-write', 'value'],
+    [HANDLER_UNIT, 'src/service/page-comment-write', 'type'],
+    [TYPE_TEST, 'src/service/page-comment-write', 'type'],
+    [TYPE_TEST, 'src/repository/comment-repository', 'type'],
+  ];
+
+  it.each(ALLOWED)('lets %s import %s (%s)', async (file, source, kind) => {
+    const code = kind === 'type' ? `import type { X } from '${source}';\nexport type T = X;\n` : `import { x } from '${source}';\nexport const v = x;\n`;
+    expect(await guard(code, file)).toHaveLength(0);
+  });
+
+  it.each(ALLOWED.filter(([, , kind]) => kind === 'type'))('refuses %s importing %s at runtime', async (file, source) => {
+    expect((await guard(`import { x } from '${source}';\nexport const v = x;\n`, file)).length).toBeGreaterThan(0);
+  });
+
+  it.each([PORT, SERVICE, HANDLER, SERVICE_UNIT, HANDLER_UNIT, TYPE_TEST])('refuses models, adapters, Crowi and Hono in %s', async (file) => {
+    for (const code of [
+      "import { Types } from 'mongoose';\nexport const t = Types;\n",
+      "import type { CommentModel } from 'src/models/comment';\nexport type T = CommentModel;\n",
+      "import { createMongooseCommentRepository } from 'src/repository/mongoose/comment-repository';\nexport const r = createMongooseCommentRepository;\n",
+      "import type Crowi from 'src/crowi';\nexport type T = Crowi;\n",
+      "import type { Context } from 'hono';\nexport type T = Context;\n",
+      "export const load = () => import('mongoose');\n",
+    ]) {
+      expect((await guard(code, file)).length).toBeGreaterThan(0);
+    }
+  });
+
+  it('keeps the unit tests database-free', async () => {
+    for (const file of [SERVICE_UNIT, HANDLER_UNIT]) {
+      expect((await guard("import { crowi } from 'src/test/setup';\nexport const c = crowi;\n", file)).length).toBeGreaterThan(0);
+      expect((await guard('mongoose.connect(uri);\n', file)).length).toBeGreaterThan(0);
+    }
   });
 });

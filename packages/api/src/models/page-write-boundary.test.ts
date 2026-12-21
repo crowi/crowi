@@ -2,6 +2,10 @@ import { readFileSync } from 'node:fs';
 import mongoose, { Schema, Types } from 'mongoose';
 import { createPluginContext } from 'src/plugin/plugin-context';
 import type Crowi from 'src/crowi';
+import { createMongooseActivityRepository } from 'src/repository/mongoose/activity-repository';
+import { createMongooseCommentEffects } from 'src/repository/mongoose/comment-effects';
+import { createMongooseCommentRepository } from 'src/repository/mongoose/comment-repository';
+import { startCommentPostEffects } from 'src/service/page-comment-write';
 import { deriveLiveCommandStatics, PAGE_WRITE_COMMANDS, PAGE_WRITE_SITES } from 'src/service/page-access/page-write-registry';
 import { claimWithKey } from 'src/test/authorization-fixtures';
 import { creationFor, updatePageForTest } from 'src/test/page-write-helpers';
@@ -1039,6 +1043,25 @@ describe('closedと全arm onでcreatePage/createDraftPage/finish再開/updatePag
 
     // A comment recounts the Page's comments.
     await crowi.model('Comment').create({ page: editable._id, creator: alice._id, revision: updated.revision, comment: 'hi' });
+    await crowi.drainSideEffects();
+    expect((await pages().findOne({ _id: editable._id }))?.commentCount).toBe(1);
+
+    // A comment posted through the service and one removed through the old path recount through the same command.
+    const commentRepository = createMongooseCommentRepository(crowi.model('Comment'));
+    const activityRepository = createMongooseActivityRepository(crowi.model('Activity'));
+    const posted = await commentRepository.insertForPost({
+      pageId: editable._id.toHexString(),
+      revisionId: new Types.ObjectId().toHexString(),
+      actorId: alice._id.toHexString(),
+      comment: 'by service',
+      commentPosition: -1,
+    });
+    startCommentPostEffects(posted, true, createMongooseCommentEffects(crowi, commentRepository.commentStorage, activityRepository.activityStorage), () =>
+      activityRepository.savePageComment(editable._id.toHexString(), alice._id.toHexString(), posted.id),
+    );
+    await crowi.drainSideEffects();
+    expect((await pages().findOne({ _id: editable._id }))?.commentCount).toBe(2);
+    await crowi.model('Comment').removeCommentById(new Types.ObjectId(posted.id));
     await crowi.drainSideEffects();
     expect((await pages().findOne({ _id: editable._id }))?.commentCount).toBe(1);
 

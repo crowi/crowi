@@ -1312,7 +1312,7 @@ export function assertPluginModelAccessReady(loadedPlugins: readonly LoadedPlugi
 export const SITE_WRITER_KEYS = Object.keys(PAGE_WRITE_SITE_PROFILES) as PageWriteSiteKey[];
 
 /**
- * A like, an unlike, a watch change or a recorded view is a relation write, not a Page write: it never touches the Page collection, so it
+ * A like, an unlike, a watch change, a recorded view or a comment post is a relation write, not a Page write: it never touches the Page collection, so it
  * is not in `PAGE_WRITE_SITES` or `PAGE_WRITE_COMMANDS`. Its HTTP boundary is listed here instead: each route reaches the
  * relation only through its pure handler and the injected service.
  */
@@ -1320,11 +1320,14 @@ export interface PageRelationWriteRouteSite {
   readonly route: string;
   readonly handler: string;
   readonly service: string;
+  /** True when the route's callback does anything beyond handing the request to its pure handler (only a comment post is inspected for this). */
+  readonly hasDirectWrite: boolean;
 }
 
 export const PAGE_RELATION_WRITE_ROUTES: readonly PageRelationWriteRouteSite[] = [
-  { route: 'likePageRoute', handler: 'handlePageLike', service: 'setPageLike' },
-  { route: 'unlikePageRoute', handler: 'handlePageLike', service: 'setPageLike' },
-  { route: 'setWatchStatusRoute', handler: 'handleWatchStatusWrite', service: 'setWatchStatus' },
-  { route: 'seenPageRoute', handler: 'handlePageSeenWrite', service: 'markPageSeen' },
+  { route: 'likePageRoute', handler: 'handlePageLike', service: 'setPageLike', hasDirectWrite: false },
+  { route: 'unlikePageRoute', handler: 'handlePageLike', service: 'setPageLike', hasDirectWrite: false },
+  { route: 'setWatchStatusRoute', handler: 'handleWatchStatusWrite', service: 'setWatchStatus', hasDirectWrite: false },
+  { route: 'seenPageRoute', handler: 'handlePageSeenWrite', service: 'markPageSeen', hasDirectWrite: false },
+  { route: 'addCommentRoute', handler: 'handleAddPageComment', service: 'addPageComment', hasDirectWrite: false },
 ];
