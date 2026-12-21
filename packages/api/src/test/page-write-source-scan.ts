@@ -172,7 +172,10 @@ export function createFixtureProgram(files: Readonly<Record<string, string>>, re
 // Shared machinery
 // ---------------------------------------------------------------------------------------------
 
-const REVISION_REPOSITORY_ADAPTER_FILES: ReadonlySet<string> = new Set(['packages/api/src/repository/mongoose/revision-repository.ts']);
+const REVISION_REPOSITORY_ADAPTER_FILES: ReadonlySet<string> = new Set([
+  'packages/api/src/repository/mongoose/revision-repository.ts',
+  'packages/api/src/repository/mongoose/backlink-repository.ts',
+]);
 
 type ReceiverClass = 'page-model' | 'page-document' | 'page-native' | 'revision-model' | 'revision-native' | 'site-writer' | 'other' | 'unresolved';
 
@@ -1409,6 +1412,21 @@ export function scanRevisionReadSites(program: ts.Program, options: { repoRoot: 
           }
         }
       }
+      // A `$lookup` that joins the Revision collection by name (`from: <RevisionModel>.collection.name`) reads Revisions
+      // without calling any Revision model method.
+      if (
+        ts.isPropertyAssignment(node) &&
+        ts.isIdentifier(node.name) &&
+        node.name.text === 'from' &&
+        ts.isPropertyAccessExpression(node.initializer) &&
+        node.initializer.name.text === 'name' &&
+        ts.isPropertyAccessExpression(node.initializer.expression) &&
+        node.initializer.expression.name.text === 'collection' &&
+        scanner.classify(node.initializer.expression.expression) === 'revision-model'
+      ) {
+        const symbol = scanner.symbolAt(node);
+        add({ key: `${relative}#${symbol}:model-access`, kind: 'model-access', file: relative, symbol, operation: 'model-access' });
+      }
       // opts.models.Revision / deps.models.Revision as a value.
       if ((ts.isPropertyAccessExpression(node) || ts.isPropertyAssignment(node)) && !ts.isCallExpression(node.parent)) {
         const name = ts.isPropertyAccessExpression(node)
@@ -1721,4 +1739,74 @@ export function scanPageRelationWriteRoutes(program: ts.Program, options: { repo
     visit(file, false);
   }
   return sites.sort((a, b) => `${a.route}#${a.handler}`.localeCompare(`${b.route}#${b.handler}`));
+}
+
+// ---------------------------------------------------------------------------------------------
+// Bookmark list routes
+// ---------------------------------------------------------------------------------------------
+
+export interface BookmarkListRouteSite {
+  route: string;
+  handler: string;
+  service: string;
+  hasDirectRead: boolean;
+}
+
+const BOOKMARK_LIST_ROUTE_NAMES = new Set(['getUserBookmarksRoute', 'listMyBookmarksRoute']);
+const BOOKMARK_LIST_HANDLER_NAMES = new Set(['handleUserBookmarks', 'handleMyBookmarks']);
+const BOOKMARK_LIST_REGISTRATIONS = new Set(['registerUserRoutes', 'registerBookmarkRoutes']);
+// The only calls a list callback may make besides its one handler: the request context, the debug log and the actor id.
+const BOOKMARK_LIST_ALLOWED_CALLS = /^(c\.get|c\.req\.valid|debug|c\.json|[A-Za-z]+\._id\.toHexString)$/;
+
+/**
+ * The two bookmark list routes of `registerUserRoutes` and `registerBookmarkRoutes`: each `.openapi` call for one of
+ * them, the pure handler its callback calls, and the service passed to that handler (as written). `hasDirectRead` is
+ * true when the callback does anything beyond the context reads, the log, the actor id, that one handler and the
+ * response: any other call (a model, an authorization, a relation read, a pager), a computed or aliased member call, or
+ * a function defined inside the callback.
+ */
+export function scanBookmarkListRoutes(program: ts.Program, options: { repoRoot: string }): BookmarkListRouteSite[] {
+  const scanner = scannerFor(program, options.repoRoot);
+  const sites: BookmarkListRouteSite[] = [];
+  for (const file of scanner.files) {
+    const visit = (node: ts.Node, inRegistration: boolean) => {
+      const entering =
+        ts.isFunctionLike(node) &&
+        ts.isVariableDeclaration(node.parent) &&
+        ts.isIdentifier(node.parent.name) &&
+        BOOKMARK_LIST_REGISTRATIONS.has(node.parent.name.text);
+      const registering = inRegistration || entering;
+      if (registering && ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'openapi') {
+        const [routeArg, callback] = node.arguments;
+        const route = routeArg && ts.isIdentifier(routeArg) ? routeArg.text : '';
+        if (BOOKMARK_LIST_ROUTE_NAMES.has(route)) {
+          let handler = '';
+          let service = '';
+          let handlerCalls = 0;
+          let hasDirectRead = false;
+          const inspect = (inner: ts.Node) => {
+            if (inner !== callback && ts.isFunctionLike(inner)) hasDirectRead = true;
+            if (ts.isCallExpression(inner)) {
+              const callee = stripWrappers(inner.expression);
+              const text = callee.getText(file).replace(/\s+/g, '');
+              if (ts.isIdentifier(callee) && BOOKMARK_LIST_HANDLER_NAMES.has(callee.text)) {
+                handlerCalls += 1;
+                handler = callee.text;
+                service = inner.arguments[1]?.getText(file).replace(/\s+/g, '') ?? '';
+              } else if (!BOOKMARK_LIST_ALLOWED_CALLS.test(text) || ts.isElementAccessExpression(callee)) {
+                hasDirectRead = true;
+              }
+            }
+            ts.forEachChild(inner, inspect);
+          };
+          if (callback) inspect(callback);
+          if (handlerCalls > 1) hasDirectRead = true;
+          sites.push({ route, handler, service, hasDirectRead });
+        }
+      }
+      ts.forEachChild(node, (child) => visit(child, registering));
+    };
+    visit(file, false);
+  }
+  return sites.sort((a, b) => a.route.localeCompare(b.route));
 }

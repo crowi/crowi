@@ -162,10 +162,16 @@ describe('page-visibility', () => {
           expect(deleteBranch).toContain('Page.findPageByIdAndGrantedUser(page_id, user)');
           expect(comment).not.toMatch(/isGrantedFor\(|isDraftHiddenFrom\(/);
 
-          // The backlink source is authorized by the viewer the join runs under, never per row.
+          // The backlink source is authorized by the scope the service issues and the adapter joins under, never per row.
           const backlink = stripComments(read('hono/handlers/backlink.ts'));
-          expect(backlink).toContain('readViewer(crowi');
-          expect(backlink).not.toMatch(/isGrantedFor\(|isDraftStatusHiddenFrom\(/);
+          expect(backlink).toContain('listBacklinks(');
+          expect(backlink).not.toMatch(/readViewer\(|loadGrantedPage\(|crowi\.model\(|isGrantedFor\(|isDraftStatusHiddenFrom\(/);
+          const backlinkService = stripComments(read('service/backlink-list.ts'));
+          expect(backlinkService).toContain('authorizeRelatedPageRead(');
+          expect(backlinkService).toContain("issuePageListScope(deps.listAuthorizer, { actorId, lifecycle: 'any' })");
+          const backlinkAdapter = stripComments(read('repository/mongoose/backlink-repository.ts'));
+          expect(backlinkAdapter).toContain('buildPageListReadFilter(scope)');
+          expect(backlinkAdapter).not.toMatch(/isGrantedFor\(|isDraftStatusHiddenFrom\(/);
 
           // The collab token decides through the collab probe, whose read entry applies the draft rule.
           const pageCollab = stripComments(read('hono/handlers/page-collab.ts'));
@@ -245,8 +251,8 @@ describe('page-visibility', () => {
           expect(visiblePageStatusOr(viewer)).toEqual([{ status: null }, { status: 'published' }, { status: 'draft', creator: viewer }]);
 
           // `page.ts` re-exports the very same functions, so existing importers are unaffected.
+          expect((pageModule as Record<string, unknown>).creatorPageListMatch).toBeUndefined();
           for (const name of [
-            'creatorPageListMatch',
             'readStartWithPageListMatch',
             'startWithPageListMatch',
             'visiblePageGrantOr',
@@ -396,13 +402,44 @@ describe('the path list route and the shared pager arithmetic (source gates)', (
     );
   });
 
+  it('keeps both bookmark list routes behind the bookmark list service: no model, authorization, enrichment or pager in the routes', () => {
+    const userRoutes = stripComments(read('hono/handlers/user.ts'));
+    const userRoute = sliceBetween(userRoutes, /\.openapi\(getUserBookmarksRoute, async/, /\.openapi\(getUserPagesRoute, async/);
+    expect(userRoute).toContain('handleUserBookmarks(');
+    expect(userRoute).toContain('services.listUserBookmarks');
+    const bookmarkRoutes = stripComments(read('hono/handlers/bookmark.ts'));
+    const mineRoute = sliceBetween(bookmarkRoutes, /\.openapi\(listMyBookmarksRoute, async/, /\.openapi\(addBookmarkRoute, async/);
+    expect(mineRoute).toContain('handleMyBookmarks(');
+    expect(mineRoute).toContain('listMyBookmarks');
+    for (const route of [userRoute, mineRoute]) {
+      expect(route).not.toMatch(
+        /(Page|User|Bookmark|Like)\.(find|findOne|countDocuments|populate|findByUserId|findByUser|populatePage|findUserByUsername)|readViewer\(|authorizePagesRead\(|populatePageRelationData\(|pagerByTotal\(/,
+      );
+    }
+    // The old list helpers and the temporary profile reader are gone from production code.
+    for (const file of [
+      'hono/handlers/_helpers/bookmark-response.ts',
+      'hono/handlers/user.ts',
+      'hono/handlers/bookmark.ts',
+      'hono/index.ts',
+      'service/user-page.ts',
+    ]) {
+      expect({
+        file,
+        stale: /bookmarksToResponseList|bookmarksToListRows|LegacyProfileBookmark|legacy-profile-bookmark/.test(stripComments(read(file))),
+      }).toEqual({
+        file,
+        stale: false,
+      });
+    }
+  });
+
   it('computes every pager through the helpers: no inline offset arithmetic is left in any list', () => {
     const sites: Array<[string, string, RegExp | null]> = [
       ['service/creator-page-list.ts', 'createCreatorPageListService', /pagerByFullPage\(/],
       ['service/creator-page-list.ts', 'createCreatorPageListService', /pagerFromHasNext\(/],
-      ['hono/handlers/user.ts', 'registerUserRoutes', /pagerByTotal\(/],
+      ['service/bookmark-list.ts', 'createBookmarkListServices', /pagerByTotal\(/],
       ['service/user-page-list.ts', 'createUserPageListServices', /pagerByTotal\(/],
-      ['hono/handlers/bookmark.ts', 'registerBookmarkRoutes', /pagerByTotal\(/],
       ['service/member-list.ts', 'createMemberListService', /pagerByTotal\(/],
       ['service/revision-list.ts', 'createRevisionListService', /pagerFromHasNext\(/],
       ['hono/handlers/notification.ts', 'registerNotificationRoutes', /pagerFromHasNext\(/],

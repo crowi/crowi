@@ -58,6 +58,19 @@ const PAGE_RELATION_MODEL_GUARD_SELECTORS = [
   "CallExpression[callee.type='MemberExpression'][callee.object.name=/^(Like|Watcher|Activity)$/][callee.property.name=/^(add|remove|existsByPageAndUser|watchByPageId|upsertWatcher|createByPageLike|removeByPageUnlike|createLikeForService|startWatcherFanOut|removeByParameters|removeByPage|createByParameters)$/]",
 ].map((selector) => ({ selector, message: PAGE_RELATION_MODEL_GUARD_MESSAGE }));
 
+// The backlink route registration takes the Crowi only to install its JWT middleware: taking a model from it, or
+// calling a static of the backlink, Page, Revision or User model, is refused.
+const BACKLINK_HANDLER_MODEL_GUARD_SELECTORS = [
+  {
+    selector: "CallExpression[callee.type='MemberExpression'][callee.property.name='model']",
+    message: 'The backlink route registration does not read a model; the injected backlink service and its repository do.',
+  },
+  {
+    selector: "CallExpression[callee.type='MemberExpression'][callee.object.name=/^(Backlink|Page|Revision|User)$/]",
+    message: 'The backlink route registration does not call a model; the injected backlink service and its repository do.',
+  },
+];
+
 // The revision-list slice keeps its dependency direction by file: each path may import only the listed modules
 // (a negated whole-match regex over the import source), and the escape hatches that would bypass an import
 // (require, dynamic import, `import x = require()`, `typeof import()`) are refused. The `no-restricted-syntax`
@@ -232,7 +245,7 @@ export default defineConfig([
   // H: production handlers. It overlaps D and comes after it, so it has to
   // restate `DUPLICATE_GUARD_SELECTOR` or handlers would lose that guard.
   {
-    files: ['src/hono/handlers/**/*.ts', 'src/hono/page-read-authorizer.ts', 'src/hono/page-list-read-authorizer.ts'],
+    files: ['src/hono/handlers/**/*.ts', 'src/hono/page-read-authorizer.ts', 'src/hono/page-list-read-authorizer.ts', 'src/hono/page-candidate-read-authorizer.ts'],
     ignores: ['**/*.test.ts'],
     rules: {
       'no-restricted-syntax': ['error', DUPLICATE_GUARD_SELECTOR, ...PAGE_READ_GUARD_SELECTORS],
@@ -274,6 +287,45 @@ export default defineConfig([
       ],
     },
   },
+  // The backlink list: the handler only wires auth, validated input and the injected service; the service decides in
+  // the shared authorizers and the repository port; the adapter alone reads the models.
+  readLayerDependencyGuard(
+    ['src/repository/backlink-repository.ts'],
+    [],
+    'The backlink repository type',
+    ['src/service/page-list-read-scope', 'src/util/user-public-response'],
+  ),
+  readLayerDependencyGuard(
+    ['src/service/backlink-list.ts'],
+    ['src/service/page-list-read-authorizer', 'src/service/page-read-authorizer'],
+    'The backlink list service',
+    ['src/repository/backlink-repository'],
+  ),
+  readLayerDependencyGuard(
+    ['src/util/backlink-list-response.ts'],
+    ['src/util/response-fields', 'src/util/user-public-response'],
+    'The backlink response projection',
+    ['@crowi/api-contract', 'src/repository/backlink-repository'],
+  ),
+  readLayerDependencyGuard(
+    ['src/hono/handlers/backlink.ts'],
+    ['@crowi/api-contract', 'debug', 'src/util/object-id', 'src/util/backlink-list-response', '../middleware/auth', '../middleware/require-scope', './_helpers/errors'],
+    'The backlink handler',
+    ['@hono/zod-openapi', 'src/crowi', '../app', 'src/service/backlink-list'],
+    BACKLINK_HANDLER_MODEL_GUARD_SELECTORS,
+  ),
+  readLayerDependencyGuard(
+    ['src/test/backlink-repository-contract.ts'],
+    [],
+    'The backlink repository contract',
+    ['src/repository/backlink-repository', 'src/service/page-list-read-scope'],
+  ),
+  readLayerDependencyGuard(
+    ['src/service/backlink-list.test-d.ts'],
+    [],
+    'The backlink list type test',
+    ['src/repository/backlink-repository', 'src/service/backlink-list', 'src/service/page-list-read-scope', 'src/util/user-public-response'],
+  ),
   readLayerDependencyGuard(['src/repository/member-list-repository.ts'], [], 'The member list repository type'),
   readLayerDependencyGuard(['src/service/member-list.ts'], ['src/util/pagination'], 'The member list service', ['src/repository/member-list-repository']),
   readLayerDependencyGuard(['src/util/pagination.ts'], [], 'The pagination helper'),
@@ -413,6 +465,7 @@ export default defineConfig([
     ['src/test/revision-list-repository-contract'],
     'The page relations repository contract',
     [
+      'src/repository/page-repository',
       'src/repository/bookmark-repository',
       'src/repository/seen-repository',
       'src/repository/like-repository',
@@ -422,6 +475,42 @@ export default defineConfig([
       'src/repository/comment-repository',
     ],
   ),
+  // The bookmark list routes take their reads by injection: the route registrations bind no User or Bookmark model
+  // for a list and call no model-side list reader.
+  {
+    files: ['src/hono/handlers/user.ts'],
+    ignores: ['**/*.test.ts'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        DUPLICATE_GUARD_SELECTOR,
+        ...PAGE_READ_GUARD_SELECTORS,
+        {
+          selector: "CallExpression[callee.type='MemberExpression'][callee.property.name='model'][arguments.0.value=/^(User|Bookmark)$/]",
+          message: 'The user routes read bookmarks and users through the injected services, not a model.',
+        },
+        {
+          selector: "CallExpression[callee.type='MemberExpression'][callee.property.name=/^(findUserByUsername|findByUserId)$/]",
+          message: 'The user routes read bookmarks and users through the injected services, not a model.',
+        },
+      ],
+    },
+  },
+  {
+    files: ['src/hono/handlers/bookmark.ts'],
+    ignores: ['**/*.test.ts'],
+    rules: {
+      'no-restricted-syntax': [
+        'error',
+        DUPLICATE_GUARD_SELECTOR,
+        ...PAGE_READ_GUARD_SELECTORS,
+        {
+          selector: "CallExpression[callee.type='MemberExpression'][callee.property.name=/^(findByUserId|findByUser|populatePage)$/]",
+          message: 'The bookmark list is read through the injected service, not a model static.',
+        },
+      ],
+    },
+  },
   readLayerDependencyGuard(['src/service/page-list-read-scope.ts'], [], 'The page list read scope'),
   readLayerDependencyGuard(['src/service/page-list-read-authorizer.ts'], [], 'The page list read authorizer port', [
     '@crowi/api-contract',
@@ -472,16 +561,31 @@ export default defineConfig([
     ],
   ),
   readLayerDependencyGuard(['src/service/user-profile-status.ts'], ['@crowi/api-contract'], 'The user profile status predicate'),
-  readLayerDependencyGuard(['src/repository/bookmark-repository.ts'], [], 'The bookmark repository type', ['src/util/response-fields']),
+  readLayerDependencyGuard(['src/repository/bookmark-repository.ts'], [], 'The bookmark repository type', ['src/util/response-fields', 'src/repository/page-repository']),
+  readLayerDependencyGuard(['src/service/page-candidate-read-authorizer.ts'], [], 'The page candidate read authorizer port'),
+  // The mongoose bookmark adapter never reaches the service, hono or authorization layers: authorization is injected
+  // between its locate and complete, so it cannot be skipped from inside.
   readLayerDependencyGuard(
-    ['src/service/legacy-profile-bookmark-reader.ts'],
-    [],
-    'The legacy profile bookmark reader port',
-    ['src/repository/bookmark-repository', 'src/repository/page-repository'],
+    ['src/repository/mongoose/bookmark-repository.ts'],
+    ['mongoose', 'src/util/page-list-projection', 'src/util/page-response', 'src/util/ts-rest-helpers'],
+    'The mongoose bookmark repository',
+    ['src/models/bookmark', 'src/models/page', '../bookmark-repository', 'src/repository/page-repository'],
+  ),
+  readLayerDependencyGuard(
+    ['src/service/bookmark-list.ts'],
+    ['src/service/page-list-relations', 'src/service/user-profile-status', 'src/util/pagination'],
+    'The bookmark list service',
+    ['src/repository/bookmark-repository', 'src/repository/page-repository', 'src/repository/user-repository', 'src/service/page-candidate-read-authorizer'],
+  ),
+  readLayerDependencyGuard(
+    ['src/hono/handlers/bookmark-list.ts'],
+    ['./user-page-list', 'src/util/bookmark-list-response', 'src/util/page-list-response'],
+    'The bookmark list handler',
+    ['@crowi/api-contract', 'src/service/bookmark-list'],
   ),
   readLayerDependencyGuard(
     ['src/service/user-page.ts'],
-    ['src/service/user-profile-status', 'src/service/page-list-relations', 'src/service/page-list-read-authorizer'],
+    ['src/service/user-profile-status', 'src/service/page-list-relations', 'src/service/page-list-read-authorizer', 'src/service/bookmark-list'],
     'The user page service',
     [
       'src/repository/user-repository',
@@ -489,7 +593,7 @@ export default defineConfig([
       'src/repository/bookmark-repository',
       'src/repository/like-repository',
       'src/repository/comment-repository',
-      'src/service/legacy-profile-bookmark-reader',
+      'src/service/page-candidate-read-authorizer',
     ],
   ),
   readLayerDependencyGuard(
@@ -526,7 +630,9 @@ export default defineConfig([
       '@crowi/api-contract',
       'src/service/user-page',
       'src/service/creator-page-list',
-      'src/service/legacy-profile-bookmark-reader',
+      './bookmark-list',
+      'src/service/bookmark-list',
+      'src/service/page-candidate-read-authorizer',
       'src/repository/page-repository',
       'src/repository/bookmark-repository',
       'mongoose',
@@ -646,6 +752,12 @@ export default defineConfig([
     'src/service/member-list',
   ]),
   readLayerUnitTestDependencyGuard(
+    ['src/service/backlink-list.unit.test.ts'],
+    ['./backlink-list', 'src/util/backlink-list-response'],
+    'The backlink list service unit test',
+    ['src/repository/backlink-repository', 'src/service/page-list-read-authorizer', 'src/service/page-list-read-scope', 'src/service/page-read-authorizer'],
+  ),
+  readLayerUnitTestDependencyGuard(
     ['src/service/revision-list.unit.test.ts'],
     ['./revision-list', 'src/test/revision-list-repository-contract'],
     'The revision list service unit test',
@@ -724,13 +836,32 @@ export default defineConfig([
     [
       'src/service/page-list-read-scope',
       'src/service/page-list-read-authorizer',
-      'src/service/legacy-profile-bookmark-reader',
+      'src/service/page-candidate-read-authorizer',
       'src/repository/page-repository',
       'src/repository/user-repository',
       'src/repository/bookmark-repository',
       'src/repository/like-repository',
       'src/repository/comment-repository',
     ],
+  ),
+  readLayerUnitTestDependencyGuard(
+    ['src/service/bookmark-list.unit.test.ts'],
+    ['./bookmark-list', 'src/service/page-list-relations', 'src/test/page-list-repository-contract'],
+    'The bookmark list service unit test',
+    [
+      'src/service/page-candidate-read-authorizer',
+      'src/repository/bookmark-repository',
+      'src/repository/page-repository',
+      'src/repository/user-repository',
+      'src/repository/like-repository',
+      'src/repository/seen-repository',
+    ],
+  ),
+  readLayerUnitTestDependencyGuard(
+    ['src/hono/handlers/bookmark-list.unit.test.ts'],
+    ['./bookmark-list', './user-page-list', 'src/util/bookmark-list-response'],
+    'The bookmark list handler unit test',
+    ['src/service/bookmark-list', 'src/repository/bookmark-repository', 'src/repository/page-repository', 'src/service/page-list-relations', '@crowi/api-contract'],
   ),
   readLayerUnitTestDependencyGuard(
     ['src/service/creator-page-list.unit.test.ts'],

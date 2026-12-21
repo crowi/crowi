@@ -71,7 +71,6 @@ const STREAM_REVISION_BATCH = 200;
 // leaf (the authorization facade shares it without importing this module); it is
 // re-exported unchanged so every existing `from 'src/models/page'` import keeps working.
 export {
-  creatorPageListMatch,
   GRANT_OWNER,
   GRANT_PUBLIC,
   GRANT_RESTRICTED,

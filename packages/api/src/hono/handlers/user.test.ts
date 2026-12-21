@@ -1,7 +1,12 @@
 import { Types } from 'mongoose';
 import type { UserDocument } from 'src/models/user';
 import { seedStoredArtifactPage } from 'src/test/artifact-fixtures';
-import { captureQueries } from 'src/test/authorization-fixtures';
+import * as evaluator from 'src/service/page-authorization-evaluator';
+import * as readAdapter from 'src/service/page-authorization-read';
+import { binding, captureQueries, collectionOf, publishPolicy, resetNonRootPolicies } from 'src/test/authorization-fixtures';
+import * as cutover from 'src/test/cutover-fixtures';
+import * as hierarchy from 'src/test/hierarchy-fixtures';
+import * as pageWriteHelpers from 'src/test/page-write-helpers';
 import { type ConfigRow, restoreCrowiConfig, snapshotCrowiConfig } from 'src/test/config-snapshot';
 import { memberListFixture, memberListLegacyFixture, memberListUnicodeFixture, MEMBER_LIST_ORDER } from 'src/test/member-list-repository-contract';
 import { seedMemberListFixture } from 'src/test/member-list-seed';
@@ -9,6 +14,7 @@ import { app, crowi, Fixture } from 'src/test/setup';
 import { createTestUser } from 'src/test/test-helpers';
 import { createJwtUtil } from 'src/util/jwt';
 import { creationFor } from 'src/test/page-write-helpers';
+import * as bookmarkListResponse from 'src/util/bookmark-list-response';
 import request from 'supertest';
 
 /**
@@ -442,6 +448,174 @@ describe('Routes /api/user (Hono)', () => {
     });
   });
 
+  describe('GET /user/:username/bookmarks — window, authority and failure boundaries', () => {
+    const ROOT = `/user/${TARGET_USERNAME}/bl-`;
+    let n = 0;
+    const get = (query: Record<string, unknown> = { limit: 50, offset: 0 }, username = TARGET_USERNAME, token = viewerToken) =>
+      request(app).get(`/api/user/${username}/bookmarks`).query(query).set('Authorization', `Bearer ${token}`);
+    const seed = async (fields: Record<string, unknown> = {}) => {
+      n += 1;
+      const _id = new Types.ObjectId();
+      await collectionOf('pages').insertOne({
+        _id,
+        path: `${ROOT}${n}`,
+        status: 'published',
+        grant: 1,
+        creator: targetUser._id,
+        redirectTo: null,
+        ...fields,
+      });
+      await collectionOf('bookmarks').insertOne({ page: _id, user: targetUser._id, createdAt: new Date(Date.UTC(2033, 0, 1) + n * 1000) });
+      return { _id, path: `${ROOT}${n}` };
+    };
+    const paths = (body: { bookmarks: { page: { path: string } }[] }) => body.bookmarks.map((b) => b.page.path);
+
+    afterEach(async () => {
+      jest.restoreAllMocks();
+      await collectionOf('pages').deleteMany({ path: { $regex: `^${ROOT}` } });
+      await collectionOf('bookmarks').deleteMany({
+        user: targetUser._id,
+        page: { $nin: [(await Page().findOne({ path: `/user/${TARGET_USERNAME}/notes` }))?._id] },
+      });
+    });
+
+    it('lists the owner’s bookmarks for the viewer with the stored total, and keeps the stored window arithmetic', async () => {
+      const first = await seed();
+      const second = await seed();
+      await seed({ grant: 4 });
+      const all = await get();
+      expect(paths(all.body).slice(0, 2)).toEqual([second.path, first.path]);
+      const before = all.body.total;
+      // The newest stored row is private, so the first window of 1 is empty yet has a next window.
+      const short = await get({ limit: 1, offset: 0 });
+      expect(short.body.bookmarks).toEqual([]);
+      expect(short.body.total).toBe(before);
+      expect(short.body.pager).toEqual({ prev: null, next: 1, offset: 0 });
+      const past = await get({ limit: 5, offset: before + 10 });
+      expect(past.body.bookmarks).toEqual([]);
+      expect((await get({ limit: 'x' })).status).toBe(400);
+    });
+
+    it('answers 404 before reading anything for an unknown or non-viewable owner', async () => {
+      const find = jest.spyOn(Bookmark(), 'find');
+      expect((await get({}, 'no-such-user')).status).toBe(404);
+      expect(find).not.toHaveBeenCalled();
+    });
+
+    it('drops a row with an unusable stored user or id when its Page is not readable, and still lists the rest', async () => {
+      const ok = await seed();
+      const priv = await seed({ grant: 4 });
+      await collectionOf('bookmarks').deleteOne({ page: priv._id });
+      await collectionOf('bookmarks').insertOne({ page: priv._id, user: [targetUser._id, new Types.ObjectId()], createdAt: new Date(Date.UTC(2034, 0, 1)) });
+      const draft = new Types.ObjectId();
+      await collectionOf('pages').insertOne({ _id: draft, path: `${ROOT}draft`, status: 'draft', grant: 1, creator: new Types.ObjectId(), redirectTo: null });
+      await collectionOf('bookmarks').insertOne({
+        _id: 'not-an-object-id' as never,
+        page: draft,
+        user: targetUser._id,
+        createdAt: new Date(Date.UTC(2034, 0, 2)),
+      });
+      const res = await get();
+      expect(res.status).toBe(200);
+      expect(paths(res.body)).toContain(ok.path);
+      expect(paths(res.body)).not.toContain(priv.path);
+    });
+
+    it('is the same fixed 500 whichever read fails, without the failure text', async () => {
+      await seed();
+      const failures: Array<[string, () => jest.SpyInstance]> = [
+        ['the authorization', () => jest.spyOn(readAdapter, 'authorizeCandidatePagesRead').mockRejectedValueOnce(new Error('secret failure'))],
+        ['the relation counts', () => jest.spyOn(crowi.model('Like'), 'getCountsByPageIds').mockRejectedValueOnce(new Error('secret failure'))],
+        [
+          'the row mapper',
+          () =>
+            jest.spyOn(bookmarkListResponse, 'toBookmarkListRowResponse').mockImplementationOnce(() => {
+              throw new Error('secret failure');
+            }),
+        ],
+        [
+          'the window read',
+          () =>
+            jest.spyOn(Bookmark(), 'find').mockImplementationOnce(() => {
+              throw new Error('secret failure');
+            }),
+        ],
+      ];
+      for (const [name, inject] of failures) {
+        const spy = inject();
+        try {
+          const res = await get();
+          expect({ name, status: res.status }).toEqual({ name, status: 500 });
+          expect(res.body).toEqual({ error: { code: 'INTERNAL_ERROR', message: expect.any(String) } });
+          expect(JSON.stringify(res.body)).not.toContain('secret');
+        } finally {
+          spy.mockRestore();
+        }
+      }
+    });
+
+    it('answers 500 for the bookmark list and the profile when the model authority is unstable for the bookmarked Pages, and an empty list when denied', async () => {
+      await seed();
+      const realResolve = evaluator.resolveModelAccessContext;
+      const resolveWith = (answer: unknown) =>
+        jest
+          .spyOn(evaluator, 'resolveModelAccessContext')
+          .mockImplementation(async (...args) => (args[2].kind === 'page' ? (answer as never) : realResolve(...args)));
+      await pageWriteHelpers.enableArmsForTest('model-authority');
+      evaluator.setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+      try {
+        await cutover.withCutoverSnapshot(crowi, { mode: 'model' }, async () => {
+          const unstable = resolveWith({ kind: 'unstable' });
+          for (const res of [await get(), await request(app).get(`/api/user/${TARGET_USERNAME}`).set('Authorization', `Bearer ${viewerToken}`)]) {
+            expect(res.status).toBe(500);
+            expect(res.body).toEqual({ error: { code: 'INTERNAL_ERROR', message: expect.any(String) } });
+          }
+          unstable.mockRestore();
+          const denied = resolveWith({ kind: 'denied' });
+          const empty = await get();
+          expect(empty.status).toBe(200);
+          expect(empty.body.bookmarks).toEqual([]);
+          expect(empty.body.total).toBeGreaterThanOrEqual(1);
+          denied.mockRestore();
+        });
+      } finally {
+        evaluator.setRequestAuthorityForTests(crowi, null);
+        await cutover.resetCutover(crowi);
+        await pageWriteHelpers.resetArmsForTest();
+        await resetNonRootPolicies();
+      }
+    });
+
+    it('lists the healthy Pages and drops only the one whose policy cannot be resolved, under model authority', async () => {
+      // The Pages are written before the model authority is armed: a protected write is refused once it is.
+      const everyone = (await collectionOf('roles').findOne({ normalizedName: 'everyone' }))?._id as Types.ObjectId;
+      const healthy = await publishPolicy(crowi, [binding('role', everyone, 'read'), binding('user', targetUser._id, 'manage')]);
+      const broken = await publishPolicy(crowi, [binding('role', everyone, 'read'), binding('user', targetUser._id, 'manage')]);
+      await collectionOf('pageaccessgrants').updateOne({ policyId: broken._id, principalType: 'user' }, { $set: { level: 'read' } });
+      const good = await hierarchy.readyPage(`${ROOT}good`, targetUser, { head: healthy });
+      const bad = await hierarchy.readyPage(`${ROOT}bad`, targetUser, { head: broken });
+      await collectionOf('bookmarks').insertOne({ page: good._id, user: targetUser._id, createdAt: new Date(Date.UTC(2035, 0, 1)) });
+
+      await pageWriteHelpers.enableArmsForTest('model-authority');
+      evaluator.setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+      try {
+        await cutover.withCutoverSnapshot(crowi, { mode: 'model' }, async () => {
+          expect(paths((await get()).body)).toContain(`${ROOT}good`);
+          await collectionOf('bookmarks').insertOne({ page: bad._id, user: targetUser._id, createdAt: new Date(Date.UTC(2035, 0, 2)) });
+          const res = await get();
+          expect(res.status).toBe(200);
+          expect(paths(res.body)).toContain(`${ROOT}good`);
+          expect(paths(res.body)).not.toContain(`${ROOT}bad`);
+        });
+      } finally {
+        evaluator.setRequestAuthorityForTests(crowi, null);
+        await cutover.resetCutover(crowi);
+        await pageWriteHelpers.resetArmsForTest();
+        await resetNonRootPolicies();
+      }
+    });
+  });
+
   describe('GET /user/:username/pages', () => {
     it('returns paginated pages with pager + total', async () => {
       const res = await request(app).get(`/api/user/${TARGET_USERNAME}/pages`).query({ limit: 10, offset: 0 }).set('Authorization', `Bearer ${viewerToken}`);
@@ -598,7 +772,13 @@ describe('Routes /api/user (Hono)', () => {
     it.each([
       ['a count', () => jest.spyOn(crowi.model('Comment'), 'countDocuments')],
       ['the like total', () => jest.spyOn(crowi.model('Like'), 'countByUserId')],
-      ['the recent bookmarks', () => jest.spyOn(Bookmark(), 'findByUserId')],
+      [
+        'the recent bookmarks',
+        () =>
+          jest.spyOn(Bookmark(), 'find').mockImplementationOnce(() => {
+            throw new Error('secret failure');
+          }),
+      ],
       ['the relation counts', () => jest.spyOn(crowi.model('Like'), 'getCountsByPageIds')],
       ['the created pages', () => jest.spyOn(Page(), 'findListByCreator')],
     ] as const)('answers a fixed 500 without a partial body when %s fails', async (_name, spy) => {

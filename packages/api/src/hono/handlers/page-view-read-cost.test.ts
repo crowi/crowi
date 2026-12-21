@@ -291,11 +291,15 @@ describe('GET /api/pages: database reads per page view', () => {
     const ROWS = 10;
     let target: Seeded;
     let empty: Seeded;
+    let dangling: Seeded;
+    let unreadable: Seeded;
     let trashedId: string;
 
     beforeAll(async () => {
       target = await createTestUser({ name: 'SC Target', username: 'screenCostTarget', email: 'screen-cost-target@example.com' });
       empty = await createTestUser({ name: 'SC Empty', username: 'screenCostEmpty', email: 'screen-cost-empty@example.com' });
+      dangling = await createTestUser({ name: 'SC Dangling', username: 'screenCostDangling', email: 'screen-cost-dangling@example.com' });
+      unreadable = await createTestUser({ name: 'SC Unreadable', username: 'screenCostUnreadable', email: 'screen-cost-unreadable@example.com' });
       const role = await makeRole(crowi);
       await joinRole(crowi, role, reader.user._id);
       const head = await publishPolicy(crowi, [binding('role', role, 'read'), binding('user', target.user._id, 'manage')], {
@@ -310,17 +314,24 @@ describe('GET /api/pages: database reads per page view', () => {
       const Bookmark = crowi.model('Bookmark');
       await Bookmark.add(pages[ROWS - 1], target.user);
       await Bookmark.add(pages[ROWS - 2], target.user);
+      // The reader's own list: one readable Page and one whose Page is gone. `dangling` names nothing that exists, and
+      // `unreadable` bookmarks a Page the reader may not read.
+      await Bookmark.add(pages[0], reader.user);
+      await collectionOf('bookmarks').insertOne({ page: new Types.ObjectId(), user: reader.user._id, createdAt: new Date(Date.UTC(2020, 0, 1)) });
+      await collectionOf('bookmarks').insertOne({ page: new Types.ObjectId(), user: dangling.user._id, createdAt: new Date() });
+      const hidden = await hierarchy.readyPage(`${ROOT}/hidden`, target.user, { grant: crowi.model('Page').GRANT_OWNER });
+      await Bookmark.add(hidden, unreadable.user);
       await crowi.model('Like').add(pages[0]._id, target.user._id);
       await crowi.model('Like').add(pages[0]._id, reader.user._id);
     });
 
     afterAll(async () => {
       await collectionOf('pages').deleteMany({ path: { $regex: `^(/trash)?${ROOT}` } });
-      await collectionOf('bookmarks').deleteMany({ user: target.user._id });
+      await collectionOf('bookmarks').deleteMany({ user: { $in: [target.user._id, reader.user._id, dangling.user._id, unreadable.user._id] } });
       await collectionOf('likes').deleteMany({ user: { $in: [target.user._id, reader.user._id] } });
     });
 
-    async function measure(url: string, query: Record<string, unknown>, status: number) {
+    async function measure(url: string, query: Record<string, unknown>, status: number, token = reader.accessToken) {
       const capture = captureQueries();
       const resolutions = { query: 0, page: 0 };
       const realResolve = evaluator.resolveModelAccessContext;
@@ -343,7 +354,7 @@ describe('GET /api/pages: database reads per page view', () => {
         return (realAggregate as (...a: unknown[]) => unknown).apply(this, args) as never;
       } as never);
       try {
-        const res = await request(app).get(url).query(query).set(authHeaders(reader.accessToken));
+        const res = await request(app).get(url).query(query).set(authHeaders(token));
         expect(res.status).toBe(status);
         const byModelOp: Record<string, number> = {};
         for (const r of capture.records) byModelOp[`${r.model}.${r.op}`] = (byModelOp[`${r.model}.${r.op}`] ?? 0) + 1;
@@ -356,7 +367,7 @@ describe('GET /api/pages: database reads per page view', () => {
     }
 
     type Observed = Awaited<ReturnType<typeof measure>>;
-    type Scenario = { name: string; url: string; query: Record<string, unknown>; status: number; check: (observed: Observed) => void };
+    type Scenario = { name: string; url: string; query: Record<string, unknown>; status: number; check: (observed: Observed) => void; token?: () => string };
     const idOf = (user: Seeded) => String(user.user._id);
     const scenarios = (): Scenario[] => [
       {
@@ -383,6 +394,63 @@ describe('GET /api/pages: database reads per page view', () => {
         },
       },
       { name: 'unknown profile', url: '/api/user/no-such-screen-cost-user', query: {}, status: 404, check: () => undefined },
+      {
+        name: 'user bookmarks of 2 rows',
+        url: `/api/user/${target.user.username}/bookmarks`,
+        query: { limit: 50 },
+        status: 200,
+        check: ({ body }) => {
+          expect(body.bookmarks).toHaveLength(2);
+          expect(body.total).toBe(2);
+        },
+      },
+      {
+        name: 'user bookmarks of an owner with none',
+        url: `/api/user/${empty.user.username}/bookmarks`,
+        query: { limit: 50 },
+        status: 200,
+        check: ({ body }) => expect({ rows: body.bookmarks, total: body.total }).toEqual({ rows: [], total: 0 }),
+      },
+      {
+        name: 'user bookmarks of dangling rows only',
+        url: `/api/user/${dangling.user.username}/bookmarks`,
+        query: { limit: 50 },
+        status: 200,
+        check: ({ body }) => expect({ rows: body.bookmarks, total: body.total }).toEqual({ rows: [], total: 1 }),
+      },
+      {
+        name: 'user bookmarks of an unreadable Page only',
+        url: `/api/user/${unreadable.user.username}/bookmarks`,
+        query: { limit: 50 },
+        status: 200,
+        check: ({ body }) => expect({ rows: body.bookmarks, total: body.total }).toEqual({ rows: [], total: 1 }),
+      },
+      {
+        name: 'user bookmarks past the last row',
+        url: `/api/user/${target.user.username}/bookmarks`,
+        query: { limit: 50, offset: 50 },
+        status: 200,
+        check: ({ body }) => expect(body.bookmarks).toEqual([]),
+      },
+      { name: 'user bookmarks of an unknown user', url: '/api/user/no-such-screen-cost-user/bookmarks', query: {}, status: 404, check: () => undefined },
+      {
+        name: 'my bookmarks of 1 row and a dangling one',
+        url: '/api/bookmarks/me',
+        query: { limit: 50 },
+        status: 200,
+        check: ({ body }) => {
+          expect(body.bookmarks).toHaveLength(1);
+          expect(body.total).toBe(2);
+        },
+      },
+      {
+        name: 'my bookmarks of none',
+        url: '/api/bookmarks/me',
+        query: { limit: 50 },
+        status: 200,
+        token: () => empty.accessToken,
+        check: ({ body }) => expect(body.bookmarks).toEqual([]),
+      },
       {
         name: 'creator list of 1 row',
         url: '/api/pages/list',
@@ -438,6 +506,14 @@ describe('GET /api/pages: database reads per page view', () => {
         'profile with recent pages and bookmarks': { queries: 43, aggregate: 3, likeTotal: 1, relation: 2, query: 1, page: 1, revalidations: 0 },
         'profile with nothing recent': { queries: 20, aggregate: 1, likeTotal: 1, relation: 0, query: 1, page: 0, revalidations: 0 },
         'unknown profile': { queries: 2, aggregate: 0, likeTotal: 0, relation: 0, query: 0, page: 0, revalidations: 0 },
+        'user bookmarks of 2 rows': { queries: 25, aggregate: 2, likeTotal: 0, relation: 2, query: 0, page: 1, revalidations: 0 },
+        'user bookmarks of an owner with none': { queries: 4, aggregate: 0, likeTotal: 0, relation: 0, query: 0, page: 0, revalidations: 0 },
+        'user bookmarks of dangling rows only': { queries: 5, aggregate: 0, likeTotal: 0, relation: 0, query: 0, page: 0, revalidations: 0 },
+        'user bookmarks of an unreadable Page only': { queries: 20, aggregate: 0, likeTotal: 0, relation: 0, query: 0, page: 1, revalidations: 0 },
+        'user bookmarks past the last row': { queries: 4, aggregate: 0, likeTotal: 0, relation: 0, query: 0, page: 0, revalidations: 0 },
+        'user bookmarks of an unknown user': { queries: 2, aggregate: 0, likeTotal: 0, relation: 0, query: 0, page: 0, revalidations: 0 },
+        'my bookmarks of 1 row and a dangling one': { queries: 24, aggregate: 2, likeTotal: 0, relation: 2, query: 0, page: 1, revalidations: 0 },
+        'my bookmarks of none': { queries: 3, aggregate: 0, likeTotal: 0, relation: 0, query: 0, page: 0, revalidations: 0 },
         'creator list of 1 row': { queries: 26, aggregate: 2, likeTotal: 0, relation: 2, query: 1, page: 0, revalidations: 1 },
         'creator list of 10 rows': { queries: 26, aggregate: 2, likeTotal: 0, relation: 2, query: 1, page: 0, revalidations: 1 },
         'creator list with include_deleted': { queries: 26, aggregate: 2, likeTotal: 0, relation: 2, query: 1, page: 0, revalidations: 1 },
@@ -448,6 +524,14 @@ describe('GET /api/pages: database reads per page view', () => {
         'profile with recent pages and bookmarks': { queries: 18, aggregate: 3, likeTotal: 1, relation: 2, query: 0, page: 0, revalidations: 0 },
         'profile with nothing recent': { queries: 8, aggregate: 1, likeTotal: 1, relation: 0, query: 0, page: 0, revalidations: 0 },
         'unknown profile': { queries: 2, aggregate: 0, likeTotal: 0, relation: 0, query: 0, page: 0, revalidations: 0 },
+        'user bookmarks of 2 rows': { queries: 10, aggregate: 2, likeTotal: 0, relation: 2, query: 0, page: 0, revalidations: 0 },
+        'user bookmarks of an owner with none': { queries: 4, aggregate: 0, likeTotal: 0, relation: 0, query: 0, page: 0, revalidations: 0 },
+        'user bookmarks of dangling rows only': { queries: 5, aggregate: 0, likeTotal: 0, relation: 0, query: 0, page: 0, revalidations: 0 },
+        'user bookmarks of an unreadable Page only': { queries: 9, aggregate: 0, likeTotal: 0, relation: 0, query: 0, page: 0, revalidations: 0 },
+        'user bookmarks past the last row': { queries: 4, aggregate: 0, likeTotal: 0, relation: 0, query: 0, page: 0, revalidations: 0 },
+        'user bookmarks of an unknown user': { queries: 2, aggregate: 0, likeTotal: 0, relation: 0, query: 0, page: 0, revalidations: 0 },
+        'my bookmarks of 1 row and a dangling one': { queries: 9, aggregate: 2, likeTotal: 0, relation: 2, query: 0, page: 0, revalidations: 0 },
+        'my bookmarks of none': { queries: 3, aggregate: 0, likeTotal: 0, relation: 0, query: 0, page: 0, revalidations: 0 },
         'creator list of 1 row': { queries: 9, aggregate: 2, likeTotal: 0, relation: 2, query: 0, page: 0, revalidations: 0 },
         'creator list of 10 rows': { queries: 9, aggregate: 2, likeTotal: 0, relation: 2, query: 0, page: 0, revalidations: 0 },
         'creator list with include_deleted': { queries: 9, aggregate: 2, likeTotal: 0, relation: 2, query: 0, page: 0, revalidations: 0 },
@@ -458,6 +542,14 @@ describe('GET /api/pages: database reads per page view', () => {
         'profile with recent pages and bookmarks': { queries: 18, aggregate: 3, likeTotal: 1, relation: 2, query: 0, page: 0, revalidations: 0 },
         'profile with nothing recent': { queries: 8, aggregate: 1, likeTotal: 1, relation: 0, query: 0, page: 0, revalidations: 0 },
         'unknown profile': { queries: 2, aggregate: 0, likeTotal: 0, relation: 0, query: 0, page: 0, revalidations: 0 },
+        'user bookmarks of 2 rows': { queries: 10, aggregate: 2, likeTotal: 0, relation: 2, query: 0, page: 0, revalidations: 0 },
+        'user bookmarks of an owner with none': { queries: 4, aggregate: 0, likeTotal: 0, relation: 0, query: 0, page: 0, revalidations: 0 },
+        'user bookmarks of dangling rows only': { queries: 5, aggregate: 0, likeTotal: 0, relation: 0, query: 0, page: 0, revalidations: 0 },
+        'user bookmarks of an unreadable Page only': { queries: 9, aggregate: 0, likeTotal: 0, relation: 0, query: 0, page: 0, revalidations: 0 },
+        'user bookmarks past the last row': { queries: 4, aggregate: 0, likeTotal: 0, relation: 0, query: 0, page: 0, revalidations: 0 },
+        'user bookmarks of an unknown user': { queries: 2, aggregate: 0, likeTotal: 0, relation: 0, query: 0, page: 0, revalidations: 0 },
+        'my bookmarks of 1 row and a dangling one': { queries: 9, aggregate: 2, likeTotal: 0, relation: 2, query: 0, page: 0, revalidations: 0 },
+        'my bookmarks of none': { queries: 3, aggregate: 0, likeTotal: 0, relation: 0, query: 0, page: 0, revalidations: 0 },
         'creator list of 1 row': { queries: 9, aggregate: 2, likeTotal: 0, relation: 2, query: 0, page: 0, revalidations: 0 },
         'creator list of 10 rows': { queries: 9, aggregate: 2, likeTotal: 0, relation: 2, query: 0, page: 0, revalidations: 0 },
         'creator list with include_deleted': { queries: 9, aggregate: 2, likeTotal: 0, relation: 2, query: 0, page: 0, revalidations: 0 },
@@ -468,6 +560,14 @@ describe('GET /api/pages: database reads per page view', () => {
         'profile with recent pages and bookmarks': { queries: 47, aggregate: 3, likeTotal: 1, relation: 2, query: 1, page: 1, revalidations: 0 },
         'profile with nothing recent': { queries: 24, aggregate: 1, likeTotal: 1, relation: 0, query: 1, page: 0, revalidations: 0 },
         'unknown profile': { queries: 2, aggregate: 0, likeTotal: 0, relation: 0, query: 0, page: 0, revalidations: 0 },
+        'user bookmarks of 2 rows': { queries: 25, aggregate: 2, likeTotal: 0, relation: 2, query: 0, page: 1, revalidations: 0 },
+        'user bookmarks of an owner with none': { queries: 4, aggregate: 0, likeTotal: 0, relation: 0, query: 0, page: 0, revalidations: 0 },
+        'user bookmarks of dangling rows only': { queries: 5, aggregate: 0, likeTotal: 0, relation: 0, query: 0, page: 0, revalidations: 0 },
+        'user bookmarks of an unreadable Page only': { queries: 20, aggregate: 0, likeTotal: 0, relation: 0, query: 0, page: 1, revalidations: 0 },
+        'user bookmarks past the last row': { queries: 4, aggregate: 0, likeTotal: 0, relation: 0, query: 0, page: 0, revalidations: 0 },
+        'user bookmarks of an unknown user': { queries: 2, aggregate: 0, likeTotal: 0, relation: 0, query: 0, page: 0, revalidations: 0 },
+        'my bookmarks of 1 row and a dangling one': { queries: 24, aggregate: 2, likeTotal: 0, relation: 2, query: 0, page: 1, revalidations: 0 },
+        'my bookmarks of none': { queries: 3, aggregate: 0, likeTotal: 0, relation: 0, query: 0, page: 0, revalidations: 0 },
         'creator list of 1 row': { queries: 25, aggregate: 2, likeTotal: 0, relation: 2, query: 1, page: 0, revalidations: 0 },
         'creator list of 10 rows': { queries: 25, aggregate: 2, likeTotal: 0, relation: 2, query: 1, page: 0, revalidations: 0 },
         'creator list with include_deleted': { queries: 25, aggregate: 2, likeTotal: 0, relation: 2, query: 1, page: 0, revalidations: 0 },
@@ -480,7 +580,7 @@ describe('GET /api/pages: database reads per page view', () => {
       const run = async () => {
         for (const scenario of scenarios()) {
           clearVerifiedBindingsForTests(crowi);
-          const observed = await measure(scenario.url, scenario.query, scenario.status);
+          const observed = await measure(scenario.url, scenario.query, scenario.status, scenario.token?.());
           scenario.check(observed);
           if (mode === 'model' && scenario.name === 'creator list with include_deleted') expect(observed.revalidations).toBeGreaterThanOrEqual(1);
           const budget = BASELINE[mode]?.[scenario.name];
@@ -513,8 +613,240 @@ describe('GET /api/pages: database reads per page view', () => {
         await asModel(async () => {
           setPageWriteBoundaryMode(crowi, 'closed');
           for (const scenario of scenarios()) {
-            const observed = await measure(scenario.url, scenario.query, scenario.status);
+            const observed = await measure(scenario.url, scenario.query, scenario.status, scenario.token?.());
             scenario.check(observed);
+          }
+        });
+      } finally {
+        setPageWriteBoundaryMode(crowi, before);
+      }
+    });
+  });
+
+  describe('GET /api/backlinks: database reads per backlink listing', () => {
+    const ROOT = '/backlink-read-cost';
+    const SOURCES = 10;
+    let hiddenHead: Awaited<ReturnType<typeof publishPolicy>>;
+    let sources: Awaited<ReturnType<typeof hierarchy.readyPage>>[] = [];
+    let hiddenSource: Awaited<ReturnType<typeof hierarchy.readyPage>>;
+    let secondAuthor: Seeded;
+    const targets: Record<string, string> = {};
+    const edges = () => collectionOf('backlinks');
+
+    const addEdges = async (target: string, from: typeof sources, at = Date.UTC(2026, 0, 1)) => {
+      await edges().insertMany(
+        from.map((page, i) => ({ page: new Types.ObjectId(target), fromPage: page._id, fromRevision: page.revision, updatedAt: new Date(at - i * 1000) })),
+      );
+    };
+
+    beforeAll(async () => {
+      secondAuthor = await createTestUser({ name: 'BL Author', username: 'backlinkCostAuthor', email: 'backlink-cost-author@example.com' });
+      const role = await makeRole(crowi);
+      await joinRole(crowi, role, reader.user._id);
+      const head = await publishPolicy(crowi, [binding('role', role, 'read'), binding('user', creator.user._id, 'manage')], {
+        kind: 'page',
+        anchorPageId: new Types.ObjectId(),
+      });
+      hiddenHead = await publishPolicy(crowi, [binding('user', creator.user._id, 'manage')], { kind: 'page', anchorPageId: new Types.ObjectId() });
+      const target = (name: string) => hierarchy.readyPage(`${ROOT}/target-${name}`, creator.user, { head });
+      for (const name of ['empty', 'one', 'ten', 'tenHidden', 'tenAuthors']) targets[name] = String((await target(name))._id);
+      targets.unreadable = String((await hierarchy.readyPage(`${ROOT}/target-unreadable`, creator.user, { head: hiddenHead, grant: 4 }))._id);
+      targets.missing = String(new Types.ObjectId());
+      for (let i = 0; i < SOURCES; i++) sources.push(await hierarchy.readyPage(`${ROOT}/source-${String(i).padStart(2, '0')}`, creator.user, { head }));
+      hiddenSource = await hierarchy.readyPage(`${ROOT}/source-hidden`, creator.user, { head: hiddenHead, grant: 4 });
+      await addEdges(targets.one, sources.slice(0, 1));
+      await addEdges(targets.ten, sources);
+      await addEdges(targets.tenHidden, [hiddenSource, ...sources], Date.UTC(2026, 0, 1) + 5000);
+      await addEdges(targets.tenAuthors, sources);
+      await collectionOf('revisions').updateMany(
+        { _id: { $in: sources.slice(0, 5).map((page) => page.revision) } },
+        { $set: { author: secondAuthor.user._id } },
+      );
+      sources = sources.map((page) => page);
+    });
+
+    afterAll(async () => {
+      await edges().deleteMany({ page: { $in: Object.values(targets).map((id) => new Types.ObjectId(id)) } });
+      await collectionOf('pages').deleteMany({ path: { $regex: `^${ROOT}` } });
+    });
+
+    type Observed = Awaited<ReturnType<typeof measureBacklinkReads>>;
+
+    /** One real GET with every logical read, the aggregates (the backlink join counted apart), model resolutions and revalidations. */
+    async function measureBacklinkReads(pageId: string, status: number) {
+      const capture = captureQueries();
+      const resolutions = { query: 0, page: 0 };
+      const realResolve = evaluator.resolveModelAccessContext;
+      jest.spyOn(evaluator, 'resolveModelAccessContext').mockImplementation(async (...args) => {
+        resolutions[args[2].kind] += 1;
+        return realResolve(...args);
+      });
+      let revalidations = 0;
+      const realRevalidate = evaluator.revalidateModelQueryHandle;
+      jest.spyOn(evaluator, 'revalidateModelQueryHandle').mockImplementation(async (...args) => {
+        revalidations += 1;
+        return realRevalidate(...args);
+      });
+      const realAggregate = mongoose.Aggregate.prototype.exec;
+      let aggregates = 0;
+      let backlinkAggregates = 0;
+      jest.spyOn(mongoose.Aggregate.prototype, 'exec').mockImplementation(function (this: { _model?: { modelName: string } }, ...args: unknown[]) {
+        aggregates += 1;
+        if (this._model?.modelName === 'BackLink') backlinkAggregates += 1;
+        return (realAggregate as (...a: unknown[]) => unknown).apply(this, args) as never;
+      } as never);
+      try {
+        const res = await request(app).get('/api/backlinks').query({ page_id: pageId, limit: 100 }).set(authHeaders(reader.accessToken));
+        expect(res.status).toBe(status);
+        const byModelOp: Record<string, number> = {};
+        for (const r of capture.records) byModelOp[`${r.model}.${r.op}`] = (byModelOp[`${r.model}.${r.op}`] ?? 0) + 1;
+        return {
+          body: res.body,
+          queries: capture.records.length,
+          userQueries: capture.records.filter((r) => r.model === 'User').length,
+          aggregates,
+          backlinkAggregates,
+          query: resolutions.query,
+          page: resolutions.page,
+          revalidations,
+          byModelOp,
+        };
+      } finally {
+        jest.restoreAllMocks();
+        capture.restore();
+      }
+    }
+
+    const scenarios = (): { name: string; pageId: string; status: number; rows: number }[] => [
+      { name: 'no edge', pageId: targets.empty, status: 200, rows: 0 },
+      { name: 'one readable edge', pageId: targets.one, status: 200, rows: 1 },
+      { name: 'ten readable edges', pageId: targets.ten, status: 200, rows: SOURCES },
+      { name: 'ten readable edges and one unreadable', pageId: targets.tenHidden, status: 200, rows: SOURCES },
+      { name: 'ten readable edges by two authors', pageId: targets.tenAuthors, status: 200, rows: SOURCES },
+      { name: 'unreadable target', pageId: targets.unreadable, status: 404, rows: 0 },
+      { name: 'missing target', pageId: targets.missing, status: 404, rows: 0 },
+    ];
+
+    // Recorded on the route before it moved behind its service (`PRINT_BASELINE=1` prints these): the most one GET may cost.
+    // `queries` counts logical reads, `backlinkAggregates` the backlink join, `userQueries` the User reads (the caller's and the authors').
+    type Budget = { queries: number; aggregates: number; backlinkAggregates: number; userQueries: number; query: number; page: number; revalidations: number };
+    const BACKLINK_BASELINE: Record<string, Record<string, Budget>> = {
+      model: {
+        'no edge': { queries: 34, aggregates: 1, backlinkAggregates: 1, userQueries: 9, query: 1, page: 1, revalidations: 0 },
+        'no edge (warm)': { queries: 30, aggregates: 1, backlinkAggregates: 1, userQueries: 9, query: 1, page: 1, revalidations: 0 },
+        'one readable edge': { queries: 35, aggregates: 1, backlinkAggregates: 1, userQueries: 10, query: 1, page: 1, revalidations: 0 },
+        'one readable edge (warm)': { queries: 31, aggregates: 1, backlinkAggregates: 1, userQueries: 10, query: 1, page: 1, revalidations: 0 },
+        'ten readable edges': { queries: 35, aggregates: 1, backlinkAggregates: 1, userQueries: 10, query: 1, page: 1, revalidations: 0 },
+        'ten readable edges (warm)': { queries: 31, aggregates: 1, backlinkAggregates: 1, userQueries: 10, query: 1, page: 1, revalidations: 0 },
+        'ten readable edges and one unreadable': { queries: 35, aggregates: 1, backlinkAggregates: 1, userQueries: 10, query: 1, page: 1, revalidations: 0 },
+        'ten readable edges and one unreadable (warm)': {
+          queries: 31,
+          aggregates: 1,
+          backlinkAggregates: 1,
+          userQueries: 10,
+          query: 1,
+          page: 1,
+          revalidations: 0,
+        },
+        'ten readable edges by two authors': { queries: 35, aggregates: 1, backlinkAggregates: 1, userQueries: 10, query: 1, page: 1, revalidations: 0 },
+        'ten readable edges by two authors (warm)': { queries: 31, aggregates: 1, backlinkAggregates: 1, userQueries: 10, query: 1, page: 1, revalidations: 0 },
+        'unreadable target': { queries: 22, aggregates: 0, backlinkAggregates: 0, userQueries: 7, query: 0, page: 1, revalidations: 0 },
+        'unreadable target (warm)': { queries: 20, aggregates: 0, backlinkAggregates: 0, userQueries: 7, query: 0, page: 1, revalidations: 0 },
+        'missing target': { queries: 3, aggregates: 0, backlinkAggregates: 0, userQueries: 2, query: 0, page: 0, revalidations: 0 },
+        'missing target (warm)': { queries: 3, aggregates: 0, backlinkAggregates: 0, userQueries: 2, query: 0, page: 0, revalidations: 0 },
+      },
+      legacy: {
+        'no edge': { queries: 7, aggregates: 1, backlinkAggregates: 1, userQueries: 5, query: 0, page: 0, revalidations: 0 },
+        'one readable edge': { queries: 8, aggregates: 1, backlinkAggregates: 1, userQueries: 6, query: 0, page: 0, revalidations: 0 },
+        'ten readable edges': { queries: 8, aggregates: 1, backlinkAggregates: 1, userQueries: 6, query: 0, page: 0, revalidations: 0 },
+        'ten readable edges and one unreadable': { queries: 8, aggregates: 1, backlinkAggregates: 1, userQueries: 6, query: 0, page: 0, revalidations: 0 },
+        'ten readable edges by two authors': { queries: 8, aggregates: 1, backlinkAggregates: 1, userQueries: 6, query: 0, page: 0, revalidations: 0 },
+        'unreadable target': { queries: 7, aggregates: 0, backlinkAggregates: 0, userQueries: 5, query: 0, page: 0, revalidations: 0 },
+        'missing target': { queries: 3, aggregates: 0, backlinkAggregates: 0, userQueries: 2, query: 0, page: 0, revalidations: 0 },
+      },
+      frozen: {
+        'no edge': { queries: 7, aggregates: 1, backlinkAggregates: 1, userQueries: 5, query: 0, page: 0, revalidations: 0 },
+        'one readable edge': { queries: 8, aggregates: 1, backlinkAggregates: 1, userQueries: 6, query: 0, page: 0, revalidations: 0 },
+        'ten readable edges': { queries: 8, aggregates: 1, backlinkAggregates: 1, userQueries: 6, query: 0, page: 0, revalidations: 0 },
+        'ten readable edges and one unreadable': { queries: 8, aggregates: 1, backlinkAggregates: 1, userQueries: 6, query: 0, page: 0, revalidations: 0 },
+        'ten readable edges by two authors': { queries: 8, aggregates: 1, backlinkAggregates: 1, userQueries: 6, query: 0, page: 0, revalidations: 0 },
+        'unreadable target': { queries: 7, aggregates: 0, backlinkAggregates: 0, userQueries: 5, query: 0, page: 0, revalidations: 0 },
+        'missing target': { queries: 3, aggregates: 0, backlinkAggregates: 0, userQueries: 2, query: 0, page: 0, revalidations: 0 },
+      },
+      compare: {
+        'no edge': { queries: 38, aggregates: 1, backlinkAggregates: 1, userQueries: 9, query: 1, page: 1, revalidations: 0 },
+        'one readable edge': { queries: 39, aggregates: 1, backlinkAggregates: 1, userQueries: 10, query: 1, page: 1, revalidations: 0 },
+        'ten readable edges': { queries: 39, aggregates: 1, backlinkAggregates: 1, userQueries: 10, query: 1, page: 1, revalidations: 0 },
+        'ten readable edges and one unreadable': { queries: 39, aggregates: 1, backlinkAggregates: 1, userQueries: 10, query: 1, page: 1, revalidations: 0 },
+        'ten readable edges by two authors': { queries: 39, aggregates: 1, backlinkAggregates: 1, userQueries: 10, query: 1, page: 1, revalidations: 0 },
+        'unreadable target': { queries: 22, aggregates: 0, backlinkAggregates: 0, userQueries: 7, query: 0, page: 1, revalidations: 0 },
+        'missing target': { queries: 3, aggregates: 0, backlinkAggregates: 0, userQueries: 2, query: 0, page: 0, revalidations: 0 },
+      },
+    };
+
+    const modes = ['model', 'legacy', 'frozen', 'compare'] as const;
+
+    it.each(modes)('%s authority: backlinks stay within the recorded reads', async (mode) => {
+      const run = async () => {
+        const seen: Record<string, Observed> = {};
+        for (const scenario of scenarios()) {
+          // model: the cold read first, then the warm one once the bindings are verified.
+          for (const phase of mode === 'model' ? (['cold', 'warm'] as const) : (['cold'] as const)) {
+            if (phase === 'cold') clearVerifiedBindingsForTests(crowi);
+            const observed = await measureBacklinkReads(scenario.pageId, scenario.status);
+            expect(observed.body.backlinks?.length ?? 0).toBe(scenario.rows);
+            const key = phase === 'cold' ? scenario.name : `${scenario.name} (warm)`;
+            seen[key] = observed;
+            const record: Budget = {
+              queries: observed.queries,
+              aggregates: observed.aggregates,
+              backlinkAggregates: observed.backlinkAggregates,
+              userQueries: observed.userQueries,
+              query: observed.query,
+              page: observed.page,
+              revalidations: observed.revalidations,
+            };
+            if (process.env.PRINT_BASELINE) console.log(`BASELINE ${mode} | ${key} | ${JSON.stringify(record)}`);
+            else {
+              const budget = BACKLINK_BASELINE[mode][key];
+              expect(budget).toBeDefined();
+              for (const field of Object.keys(record) as (keyof Budget)[])
+                expect({ key, field, within: record[field] <= budget[field] }).toEqual({ key, field, within: true });
+            }
+            // A readable target costs one backlink join whatever its rows; a refused target never reaches it.
+            expect(observed.backlinkAggregates).toBe(scenario.status === 200 ? 1 : 0);
+          }
+        }
+        // The row count and the author count move no read: one join and one author read for one edge, ten, or ten by two authors.
+        for (const name of ['ten readable edges', 'ten readable edges and one unreadable', 'ten readable edges by two authors']) {
+          expect({ name, queries: seen[name].queries, byModelOp: seen[name].byModelOp }).toEqual({
+            name,
+            queries: seen['one readable edge'].queries,
+            byModelOp: seen['one readable edge'].byModelOp,
+          });
+        }
+        expect(seen['ten readable edges'].userQueries).toBe(seen['ten readable edges by two authors'].userQueries);
+      };
+      if (mode === 'model') await asModel(run);
+      else await cutover.withCutoverSnapshot(crowi, { mode }, run);
+    });
+
+    it('backlinks read with the Page model closed: the same responses, the same reads', async () => {
+      const before = getPageWriteBoundaryMode(crowi);
+      try {
+        await asModel(async () => {
+          const open: Record<string, Observed> = {};
+          for (const scenario of scenarios()) open[scenario.name] = await measureBacklinkReads(scenario.pageId, scenario.status);
+          setPageWriteBoundaryMode(crowi, 'closed');
+          for (const scenario of scenarios()) {
+            const closed = await measureBacklinkReads(scenario.pageId, scenario.status);
+            // An author's projected `createdAt` is not stored in the limited projection, so each response stamps its own time.
+            const stable = (body: unknown) => JSON.parse(JSON.stringify(body).replace(/"createdAt":"[^"]*"/g, '"createdAt":"-"'));
+            expect({ name: scenario.name, body: stable(closed.body) }).toEqual({ name: scenario.name, body: stable(open[scenario.name].body) });
+            expect({ name: scenario.name, backlinkAggregates: closed.backlinkAggregates }).toEqual({
+              name: scenario.name,
+              backlinkAggregates: scenario.status === 200 ? 1 : 0,
+            });
           }
         });
       } finally {

@@ -1,9 +1,10 @@
-import type { BookmarkListMetadata, BookmarkRepository } from 'src/repository/bookmark-repository';
+import type { BookmarkCandidate, BookmarkRepository } from 'src/repository/bookmark-repository';
 import type { CommentRepository } from 'src/repository/comment-repository';
 import type { LikeRepository } from 'src/repository/like-repository';
 import type { PageRepository } from 'src/repository/page-repository';
 import type { UserProfileRow, UserRepository } from 'src/repository/user-repository';
-import type { LegacyProfileBookmarkReader } from 'src/service/legacy-profile-bookmark-reader';
+import { type EnrichedBookmarkRow, matchEnrichedBookmarks, readReadableBookmarks } from 'src/service/bookmark-list';
+import type { PageCandidateReadAuthorizer } from 'src/service/page-candidate-read-authorizer';
 import { issuePageListScope, type PageListReadAuthorizer } from 'src/service/page-list-read-authorizer';
 import { type EnrichedPageListRow, enrichPageListRows, type PageListRelationDependencies } from 'src/service/page-list-relations';
 import { isViewableUserStatus } from 'src/service/user-profile-status';
@@ -20,7 +21,7 @@ export type UserPageResult =
       likesCount: number;
       commentsCount: number;
       recentPages: readonly EnrichedPageListRow[];
-      recentBookmarks: readonly (BookmarkListMetadata & { page: EnrichedPageListRow })[];
+      recentBookmarks: readonly EnrichedBookmarkRow[];
     }>;
 
 export type GetUserPage = (input: UserPageInput) => Promise<UserPageResult>;
@@ -30,10 +31,10 @@ export type UserPageDependencies = PageListRelationDependencies &
     users: Pick<UserRepository, 'findByUsername'>;
     authorizer: PageListReadAuthorizer;
     pages: Pick<PageRepository, 'listByCreator'>;
-    bookmarks: Pick<BookmarkRepository, 'countByUserId'>;
+    bookmarks: Pick<BookmarkRepository, 'countByUserId' | 'locateWindowByUser' | 'completeReadable'>;
+    bookmarkAuthorizer: PageCandidateReadAuthorizer<BookmarkCandidate>;
     likes: Pick<LikeRepository, 'countByUserId' | 'countByPageIds' | 'findLikedPageIds'>;
     comments: Pick<CommentRepository, 'countByCreatorId'>;
-    recentBookmarks: LegacyProfileBookmarkReader;
   }>;
 
 const RECENT_WINDOW = { limit: 10, offset: 0 } as const;
@@ -50,21 +51,18 @@ export const createUserPageService =
     if (!target || !isViewableUserStatus(target.status)) return { kind: 'user-not-found' };
 
     const scope = await issuePageListScope(deps.authorizer, { actorId, lifecycle: 'live' });
-    const [created, bookmarksCount, likesCount, commentsCount] = await Promise.all([
+    // The bookmark list authorizes its own candidates (its Pages are not the creator list's), so the live scope above is only the creator list's.
+    const [created, bookmarksCount, likesCount, commentsCount, bookmarked] = await Promise.all([
       deps.pages.listByCreator(target.id, scope, RECENT_WINDOW),
       deps.bookmarks.countByUserId(target.id),
       deps.likes.countByUserId(target.id),
       deps.comments.countByCreatorId(target.id),
+      readReadableBookmarks(deps, { ownerId: target.id, actorId, window: RECENT_WINDOW }),
     ]);
 
-    const bookmarked = await deps.recentBookmarks({ ownerId: target.id, actorId, window: RECENT_WINDOW });
     const enriched = await enrichPageListRows(deps, [...created.rows, ...bookmarked.map(({ page }) => page)], actorId);
-    // A Page in both lists keeps one entry here (the last): each bookmark is matched to its Page by id, never by position.
-    const enrichedById = new Map(enriched.map((row) => [row.id, row]));
-    const recentBookmarks = bookmarked.flatMap(({ page, ...metadata }) => {
-      const row = enrichedById.get(page.id);
-      return row ? [{ ...metadata, page: row }] : [];
-    });
+    // A Page in both lists keeps one entry (the last): each bookmark is matched to its Page by id, never by position.
+    const recentBookmarks = matchEnrichedBookmarks(bookmarked, enriched);
     return {
       kind: 'ok',
       user: target,

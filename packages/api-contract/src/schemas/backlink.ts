@@ -6,7 +6,7 @@ import { UserPublicSchema } from './user-public';
 // non-ObjectId strings at the contract boundary.
 const ObjectIdString = z.string().regex(/^[0-9a-f]{24}$/, 'Invalid ObjectId');
 
-// `fromPage` is populated by Backlink.findByPageId; only the `path` is used
+// `fromPage` is populated by the backlink repository (createMongooseBacklinkRepository); only the `path` is used
 // by the legacy UI. Keep the shape minimal so we don't lock in fields the
 // API may stop populating later.
 export const BacklinkFromPageSchema = z.object({

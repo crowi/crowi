@@ -64,6 +64,11 @@ export interface InstallPageWriteBoundaryOptions {
  * they have no entry in the sanctioned commands. What they need of the Page model is on this list: the by-id
  * authorized read (`findPageByIdAndGrantedUser` and its `locatePageForRead` / `authorizeLocatedPageRead` /
  * `completeLocatedPageRead` steps), the primary existence count, and `populatePageData`.
+ *
+ * The backlink list adds nothing to it: its repository adapter reads source Pages by joining the Page collection
+ * (named from `collection.name`) inside one aggregation, and calls no Page static.
+ * The bookmark lists read their Pages through the Bookmark model's `populate` and the Page `find` of that populate,
+ * both already read-only here, so they add no static to this list.
  */
 export const PAGE_MODEL_READ_STATICS: ReadonlySet<string> = new Set([
   // Mongoose reads and non-writing helpers

@@ -171,14 +171,48 @@ export async function authorizePagesRead(
   level: PagePermissionLevel = 'read',
   opts?: ReadViewerOptions,
 ): Promise<Map<string, Decision>> {
+  const decided = await decidePagesRead(crowi, pages, actorId, level, opts?.lifecycle ?? 'live');
+  if (decided.kind === 'ok') return decided.decisions;
+  return hideAll(pages);
+}
+
+const hideAll = (pages: readonly AuthorizationPageSnapshot[]): Map<string, Decision> => {
+  const hidden = new Map<string, Decision>();
+  for (const page of pages) hidden.set(objectIdHex(page._id), 'deny-hidden');
+  return hidden;
+};
+
+type PagesReadDecided = { kind: 'ok'; decisions: Map<string, Decision> } | { kind: 'denied' } | { kind: 'unstable' };
+
+/** The one resolve-then-decide both batch reads share; it never throws for a denied or unstable resolution, the callers choose. */
+async function decidePagesRead(
+  crowi: Crowi,
+  pages: readonly AuthorizationPageSnapshot[],
+  actorId: Types.ObjectId,
+  level: PagePermissionLevel,
+  lifecycle: NonNullable<ReadViewerOptions['lifecycle']>,
+): Promise<PagesReadDecided> {
   const service = getPageAuthorizationService(crowi);
   const resolved = await service.resolveAccessContext(actorId, { kind: 'page', pageIds: pages.map((p) => p._id) });
-  if (resolved.kind !== 'ok') {
-    const hidden = new Map<string, Decision>();
-    for (const page of pages) hidden.set(objectIdHex(page._id), 'deny-hidden');
-    return hidden;
-  }
-  return service.decideMany(pages, resolved.context, level, { lifecycle: opts?.lifecycle ?? 'live', ...readEntryFor(level) });
+  if (resolved.kind !== 'ok') return { kind: resolved.kind };
+  return { kind: 'ok', decisions: await service.decideMany(pages, resolved.context, level, { lifecycle, ...readEntryFor(level) }) };
+}
+
+/**
+ * Batch read of the Pages a stored list names (a bookmark, say), for one actor, at level `read` and lifecycle `any`
+ * (a readable trashed Page stays). A denied resolution hides every Page; an unstable one throws, so the caller fails
+ * instead of answering with a list nobody can tell is empty by mistake. Nothing is resolved for no Pages.
+ */
+export async function authorizeCandidatePagesRead(
+  crowi: Crowi,
+  pages: readonly AuthorizationPageSnapshot[],
+  actorId: Types.ObjectId,
+): Promise<Map<string, Decision>> {
+  if (pages.length === 0) return new Map();
+  const decided = await decidePagesRead(crowi, pages, actorId, 'read', 'any');
+  if (decided.kind === 'ok') return decided.decisions;
+  if (decided.kind === 'unstable') throw new AuthorizationUnstableError();
+  return hideAll(pages);
 }
 
 /**
