@@ -1,5 +1,9 @@
 # @crowi/plugin-api
 
+## 2.0.0-rc.44
+
+No changes in this release.
+
 ## 2.0.0-rc.43
 
 ### Patch Changes

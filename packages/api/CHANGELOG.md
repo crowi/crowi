@@ -1,5 +1,14 @@
 # @crowi/api
 
+## 2.0.0-rc.44
+
+### Patch Changes
+
+- ac197a3: Comments can be posted again on pages carried over from older data that have no status recorded. Posting there was rolled back right after saving and answered "Page not found".
+- bb436e8: Liking a page now notifies the people watching it (the page creator watches it unless they stopped), and the notification reaches the notifier plugins. Unliking removes the like from those notifications in Crowi again; messages a notifier plugin already delivered elsewhere are not withdrawn.
+- @crowi/api-contract@2.0.0-rc.44
+  - @crowi/plugin-api@2.0.0-rc.44
+
 ## 2.0.0-rc.43
 
 ### Patch Changes
