@@ -70,6 +70,16 @@ pnpm dev:web     # the Next.js frontend only
 pnpm dev:site    # the crowi.wiki landing page and docs (:4303)
 ```
 
+### Editing a library or a plugin
+
+`pnpm dev` watches only api, web and api-contract. The other packages are built once at startup, so name the ones you are editing with `--watch`.
+
+```bash
+pnpm dev --watch plugin-slack            # or @crowi/plugin-slack
+pnpm dev --watch collab --watch runner   # repeatable
+pnpm dev --watch @crowi/api-contract     # also regenerates its type definitions
+```
+
 ## Running the whole stack in Docker
 
 To run api and web in containers as well, use the `app` profile.
