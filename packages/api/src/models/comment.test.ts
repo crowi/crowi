@@ -332,6 +332,20 @@ describe('Comment', () => {
       expect(remaining).toBe(0);
     });
 
+    test('a legacy page with no status field is not compensated: addComment snapshots its status as null (the read evidence normalizes a missing status)', async () => {
+      const creator = await User.findUserByUsername('anonymous1');
+      const [page] = await Fixture.generate('Page', [
+        { path: '/grant/history-phase1-legacy-status', grant: Page.GRANT_PUBLIC, grantedUsers: [creator], creator },
+      ]);
+      await Page.collection.updateOne({ _id: page._id }, { $unset: { status: '' } });
+
+      const draft = new Comment({ page: page._id, creator, revision: undefined, comment: 'on a legacy page', commentPosition: undefined });
+      draft.$locals.authSnapshot = { status: null, path: page.path };
+      const created = await draft.save();
+      expect(created.comment).toBe('on a legacy page');
+      expect(await Comment.countDocuments({ _id: created._id })).toBe(1);
+    });
+
     test('a trash-then-restore round trip that lands back on the IDENTICAL {status, path} authorized is NOT compensated — no lifecycle churn was actually lost', async () => {
       const creator = await User.findUserByUsername('anonymous1');
       const [page] = await Fixture.generate('Page', [{ path: '/grant/history-phase1-roundtrip', grant: Page.GRANT_PUBLIC, grantedUsers: [creator], creator }]);

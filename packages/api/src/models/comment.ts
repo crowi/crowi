@@ -222,8 +222,10 @@ export default (crowi: Crowi) => {
     const page = await Page.findById(resolvePageRefId(savedComment.page)).select('status path').lean().exec();
     const authSnapshot = savedComment.$locals.authSnapshot as CommentAuthSnapshot | undefined;
 
+    // A legacy page has no status field; the read evidence the snapshot is taken from reports that as null.
     const needsCompensation =
-      page == null || (authSnapshot != null ? page.status !== authSnapshot.status || page.path !== authSnapshot.path : page.status === STATUS_DELETED);
+      page == null ||
+      (authSnapshot != null ? (page.status ?? null) !== (authSnapshot.status ?? null) || page.path !== authSnapshot.path : page.status === STATUS_DELETED);
 
     if (needsCompensation) {
       await Comment.deleteOne({ _id: savedComment._id }).exec();
