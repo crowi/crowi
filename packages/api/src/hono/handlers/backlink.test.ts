@@ -1,4 +1,5 @@
-import { Types } from 'mongoose';
+import mongoose, { Types } from 'mongoose';
+import { failQueriesOf } from 'src/test/authorization-fixtures';
 import { app, crowi } from 'src/test/setup';
 import { authHeaders, createPageViaApi, createTestUser } from 'src/test/test-helpers';
 import request from 'supertest';
@@ -79,6 +80,19 @@ describe('Routes /api/backlinks (Hono)', () => {
     it('returns 400 when page_id is not a valid ObjectId', async () => {
       const res = await request(app).get('/api/backlinks').set(authHeaders(accessToken)).query({ page_id: 'not-an-objectid' });
       expect(res.status).toBe(400);
+    });
+
+    it('keeps a failed target read hidden', async () => {
+      const target = await createPageViaApi(accessToken, `${PATH_PREFIX}target-failed-read`, '# target');
+      const failure = failQueriesOf('Page');
+      let res;
+      try {
+        res = await request(app).get('/api/backlinks').set(authHeaders(accessToken)).query({ page_id: target._id });
+      } finally {
+        failure.restore();
+      }
+      expect(res.status).toBe(404);
+      expect(res.body).toEqual({ error: { code: 'PAGE_NOT_FOUND', message: 'Page not found' } });
     });
 
     it('returns 404 for a non-existent page_id (SEC-BACKLINK-LEAK: target page must be granted to the caller)', async () => {
@@ -297,15 +311,32 @@ describe('Routes /api/backlinks (Hono)', () => {
     });
 
     /** A backlink row from a new source shaped by `fields`; each row is older than the one before, so rows list in insertion order. */
-    const link = async (fields: Record<string, unknown>, opts: { page?: boolean; revision?: boolean } = {}) => {
+    const link = async (
+      fields: Record<string, unknown>,
+      opts: { page?: boolean; revision?: boolean; author?: unknown; updatedAt?: unknown; edgeId?: unknown } = {},
+    ) => {
       n += 1;
       const pageId = new Types.ObjectId();
       const revisionId = new Types.ObjectId();
       if (opts.page !== false) {
         await pages().insertOne({ _id: pageId, path: `${PATH_PREFIX}paging-${n}`, status: 'published', grant: 1, redirectTo: null, ...fields });
       }
-      if (opts.revision !== false) await revisions().insertOne({ _id: revisionId, path: `${PATH_PREFIX}paging-${n}`, body: 'b', page: pageId });
-      await backlinks().insertOne({ page: target, fromPage: pageId, fromRevision: revisionId, updatedAt: new Date(Date.UTC(2026, 0, 1) - n * 1000) });
+      if (opts.revision !== false) {
+        await revisions().insertOne({
+          _id: revisionId,
+          path: `${PATH_PREFIX}paging-${n}`,
+          body: 'b',
+          page: pageId,
+          ...('author' in opts ? { author: opts.author } : {}),
+        });
+      }
+      await backlinks().insertOne({
+        ...('edgeId' in opts ? { _id: opts.edgeId } : {}),
+        page: target,
+        fromPage: pageId,
+        fromRevision: revisionId,
+        ...(opts.updatedAt === undefined ? { updatedAt: new Date(Date.UTC(2026, 0, 1) - n * 1000) } : { updatedAt: opts.updatedAt }),
+      });
       return `${PATH_PREFIX}paging-${n}`;
     };
 
@@ -345,6 +376,115 @@ describe('Routes /api/backlinks (Hono)', () => {
           expect(paths(after)).toEqual([readable]);
           expect(after.body.hasNext).toBe(false);
         });
+      });
+    });
+
+    describe('keeps backlink query bounds and defaults', () => {
+      it('keeps backlink query bounds and defaults', async () => {
+        const raw = (query: Record<string, string | number>) =>
+          request(app)
+            .get('/api/backlinks')
+            .set(authHeaders(accessToken))
+            .query({ page_id: target.toString(), ...query });
+        for (const query of [{ limit: 0 }, { limit: 101 }, { limit: 1.5 }, { limit: 'x' }, { offset: -1 }, { offset: 1.5 }]) {
+          expect({ query, status: (await raw(query)).status }).toEqual({ query, status: 400 });
+        }
+        for (let i = 0; i < 22; i += 1) await link({});
+        const defaults = await raw({});
+        expect(defaults.status).toBe(200);
+        expect(defaults.body.backlinks).toHaveLength(20);
+        expect(defaults.body.hasNext).toBe(true);
+        expect((await raw({ limit: 100 })).body.backlinks).toHaveLength(22);
+        expect((await raw({ limit: 1, offset: 21 })).body).toMatchObject({ hasNext: false });
+        expect((await raw({ limit: 1, offset: 21 })).body.backlinks).toHaveLength(1);
+      });
+    });
+
+    describe('keeps uncaught listing failures as internal errors', () => {
+      it('keeps uncaught listing failures as internal errors', async () => {
+        await link({});
+        const expected = { error: { code: 'INTERNAL_ERROR', message: 'Internal server error' } };
+        const scopeSpy = jest.spyOn(await import('src/service/page-authorization-read'), 'readPageListScope').mockRejectedValueOnce(new Error('scope broke'));
+        const scopeRes = await get(10, 0);
+        expect({ status: scopeRes.status, body: scopeRes.body }).toEqual({ status: 500, body: expected });
+        scopeSpy.mockRestore();
+
+        const aggregateSpy = jest.spyOn(mongoose.Aggregate.prototype, 'exec').mockRejectedValueOnce(new Error('aggregate broke'));
+        const aggregateRes = await get(10, 0);
+        aggregateSpy.mockRestore();
+        expect({ status: aggregateRes.status, body: aggregateRes.body }).toEqual({ status: 500, body: expected });
+      });
+    });
+
+    describe('keeps the limited author projection and null for missing authors', () => {
+      it('keeps the limited author projection and null for missing authors', async () => {
+        const authorId = new Types.ObjectId();
+        await crowi.model('User').collection.insertOne({
+          _id: authorId,
+          username: 'bl-projected',
+          name: 'Projected',
+          email: 'private-email@example.com',
+          introduction: 'private introduction',
+          admin: true,
+          status: 2,
+          createdAt: new Date('2020-01-01T00:00:00Z'),
+        });
+        try {
+          await link({}, { author: authorId });
+          await link({}, { author: undefined });
+          await link({}, { author: new Types.ObjectId() });
+          const res = await get(10, 0);
+          expect(res.status).toBe(200);
+          const [withAuthor, ...missing] = res.body.backlinks;
+          expect(withAuthor.fromRevision.author).toMatchObject({
+            _id: String(authorId),
+            username: 'bl-projected',
+            name: 'Projected',
+            email: '',
+            introduction: '',
+            admin: false,
+          });
+          expect(JSON.stringify(withAuthor)).not.toContain('private');
+          expect(missing.map((b: { fromRevision: { author: unknown } }) => b.fromRevision.author)).toEqual([null, null]);
+        } finally {
+          await crowi.model('User').collection.deleteOne({ _id: authorId });
+        }
+      });
+    });
+
+    describe('keeps stored timestamps and the public response shape', () => {
+      it('keeps stored timestamps and the public response shape', async () => {
+        const at = new Date('2026-06-07T08:09:10.000Z');
+        await link({}, { updatedAt: at });
+        await link({}, { updatedAt: '2026-01-01' });
+        await link({}, { updatedAt: null });
+        await link({}, { updatedAt: 12345 });
+        const res = await get(10, 0);
+        expect(res.status).toBe(200);
+        // A stored string is kept as it is and a stored null sorts first; a number is turned into text; nothing else is invented.
+        const byPath = Object.fromEntries(res.body.backlinks.map((b: { fromPage: { path: string }; updatedAt: string }) => [b.fromPage.path, b.updatedAt]));
+        expect(Object.values(byPath).sort()).toEqual(['1970-01-01T00:00:00.000Z', '2026-01-01', '2026-06-07T08:09:10.000Z', '12345'].sort());
+        const [first] = res.body.backlinks;
+        expect(Object.keys(first).sort()).toEqual(['_id', 'fromPage', 'fromRevision', 'page', 'updatedAt']);
+        expect(Object.keys(first.fromPage).sort()).toEqual(['_id', 'path']);
+        expect(Object.keys(first.fromRevision).sort()).toEqual(['_id', 'author']);
+        expect(JSON.stringify(res.body)).not.toMatch(/"body"|"ast"|"meta"/);
+      });
+    });
+
+    describe('keeps an unconvertible stored id in the lookahead and fails only when selected', () => {
+      it('keeps an unconvertible stored id in the lookahead and fails only when selected', async () => {
+        const healthy = await link({}, { updatedAt: new Date('2026-07-02T00:00:00Z') });
+        await link({}, { updatedAt: new Date('2026-07-01T00:00:00Z'), edgeId: { toString: 0 } });
+
+        const first = await get(1, 0);
+        expect(first.status).toBe(200);
+        expect(paths(first)).toEqual([healthy]);
+        expect(first.body.hasNext).toBe(true);
+
+        const selected = await get(1, 1);
+        expect(selected.status).toBe(500);
+        expect(selected.body).toEqual({ error: { code: 'INTERNAL_ERROR', message: 'Internal server error' } });
       });
     });
 

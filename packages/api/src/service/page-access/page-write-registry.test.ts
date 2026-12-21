@@ -244,6 +244,7 @@ describe('Page write and Revision read registry gate', () => {
         }
         for (const [key, kind, family] of [
           ['packages/api/src/models/backlink.ts#findByPageId:model-access', 'model-access', 'backlink-source-revision'],
+          ['packages/api/src/repository/mongoose/backlink-repository.ts#listReadableBacklinks:model-access', 'model-access', 'backlink-source-revision'],
         ] as const) {
           const site = byKey.get(key);
           expect({
@@ -390,6 +391,37 @@ describe('Page write and Revision read registry gate', () => {
     ])('does not discover %s', (_label, files) => {
       const found = keysOf(files as Record<string, string>);
       expect(found.filter((key) => /listReachable|createRepo|latest|other-list/.test(key))).toEqual([]);
+    });
+
+    describe('a $lookup that joins the Revision collection', () => {
+      const BACKLINK_ADAPTER = 'packages/api/src/repository/mongoose/backlink-repository.ts';
+      const joinSource = (modelType: string) => `
+        import type { RevisionModel } from 'src/models/revision';
+        interface PageModel { collection: { name: string } }
+        export const listReadableBacklinks = (revisionModel: ${modelType}, pageModel: PageModel) => [
+          { $lookup: { from: pageModel.collection.name, as: 'fromPage' } },
+          { $lookup: { from: revisionModel.collection.name, as: 'fromRevision' } },
+        ];
+      `;
+      const withCollection = MODEL_DECL.replace('find(', 'collection: { name: string };\n      find(');
+
+      it('is discovered as a model access of the function that names the Revision model, and only for the typed parameter', () => {
+        const found = scanRevisionFixture({
+          'packages/api/src/models/revision.ts': withCollection,
+          [BACKLINK_ADAPTER]: joinSource('RevisionModel'),
+        }).discovered.map((site) => site.key);
+        expect(found).toEqual([`${BACKLINK_ADAPTER}#listReadableBacklinks:model-access`]);
+      });
+
+      it('is not discovered when the joined model is not the Revision model or the file is not an adapter', () => {
+        const other = scanRevisionFixture({ 'packages/api/src/models/revision.ts': withCollection, [BACKLINK_ADAPTER]: joinSource('PageModel') }).discovered;
+        expect(other).toEqual([]);
+        const elsewhere = scanRevisionFixture({
+          'packages/api/src/models/revision.ts': withCollection,
+          'packages/api/src/repository/other-join.ts': joinSource('RevisionModel'),
+        }).discovered;
+        expect(elsewhere).toEqual([]);
+      });
     });
 
     it('registers the successors, tombstones the old sites and keeps the three unrelated typed readers out of the scan', () => {

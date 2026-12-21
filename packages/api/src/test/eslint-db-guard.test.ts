@@ -189,7 +189,8 @@ function duplicateGuardMessages(messages: LintMessage[]): LintMessage[] {
 }
 
 const HANDLERS_DIR = path.join(API_ROOT, 'src', 'hono', 'handlers');
-const HANDLER_FIXTURE_PATH = path.join(HANDLERS_DIR, 'backlink.ts');
+const HANDLER_FIXTURE_PATH = path.join(HANDLERS_DIR, 'page-history.ts');
+const BACKLINK_HANDLER_PATH = path.join(HANDLERS_DIR, 'backlink.ts');
 const REVISION_LIST_HANDLER_PATH = path.join(HANDLERS_DIR, 'revision-list.ts');
 const REVISION_LIST_SERVICE_PATH = path.join(API_ROOT, 'src', 'service', 'revision-list.ts');
 const REVISION_REPOSITORY_PATH = path.join(API_ROOT, 'src', 'repository', 'revision-repository.ts');
@@ -289,6 +290,7 @@ const WARMUP_PATHS = [
   DUPLICATE_GUARD_FIXTURE_PATH,
   REDIS_OPTS_PATH,
   HANDLER_FIXTURE_PATH,
+  BACKLINK_HANDLER_PATH,
   SERVICE_FIXTURE_PATH,
   MEMBER_LIST_REPOSITORY_PATH,
   MEMBER_LIST_SERVICE_PATH,
@@ -1589,5 +1591,112 @@ describe('read layer dependency guard — page like and watch writes (packages/a
       const [result] = await eslint.lintText(readFileSync(file, 'utf8'), { filePath: file });
       expect(result.messages.filter((m) => m.severity === 2)).toEqual([]);
     }
+  });
+});
+
+describe('backlink read layer dependency guard (packages/api/eslint.config.mjs)', () => {
+  const guard = async (code: string, filePath: string) =>
+    (await lintAt(code, filePath)).filter((m) => m.ruleId === 'no-restricted-imports' || m.ruleId === 'no-restricted-syntax');
+  const at = (...segments: string[]) => path.join(API_ROOT, 'src', ...segments);
+
+  const PORT = at('repository', 'backlink-repository.ts');
+  const SERVICE = at('service', 'backlink-list.ts');
+  const MAPPER = at('util', 'backlink-list-response.ts');
+  const HANDLER = BACKLINK_HANDLER_PATH;
+  const CONTRACT = at('test', 'backlink-repository-contract.ts');
+  const TYPE_TEST = at('service', 'backlink-list.test-d.ts');
+  const UNIT = at('service', 'backlink-list.unit.test.ts');
+
+  const ALLOWED: ReadonlyArray<[string, string, 'value' | 'type']> = [
+    [PORT, 'src/service/page-list-read-scope', 'type'],
+    [PORT, 'src/util/user-public-response', 'type'],
+    [SERVICE, 'src/service/page-list-read-authorizer', 'value'],
+    [SERVICE, 'src/service/page-read-authorizer', 'value'],
+    [SERVICE, 'src/repository/backlink-repository', 'type'],
+    [MAPPER, 'src/util/response-fields', 'value'],
+    [MAPPER, 'src/util/user-public-response', 'value'],
+    [MAPPER, '@crowi/api-contract', 'type'],
+    [MAPPER, 'src/repository/backlink-repository', 'type'],
+    [HANDLER, '@crowi/api-contract', 'value'],
+    [HANDLER, 'debug', 'value'],
+    [HANDLER, 'src/util/object-id', 'value'],
+    [HANDLER, 'src/util/backlink-list-response', 'value'],
+    [HANDLER, '../middleware/auth', 'value'],
+    [HANDLER, '../middleware/require-scope', 'value'],
+    [HANDLER, './_helpers/errors', 'value'],
+    [HANDLER, '@hono/zod-openapi', 'type'],
+    [HANDLER, 'src/crowi', 'type'],
+    [HANDLER, '../app', 'type'],
+    [HANDLER, 'src/service/backlink-list', 'type'],
+    [CONTRACT, 'src/repository/backlink-repository', 'type'],
+    [CONTRACT, 'src/service/page-list-read-scope', 'type'],
+    [TYPE_TEST, 'src/repository/backlink-repository', 'type'],
+    [TYPE_TEST, 'src/service/backlink-list', 'type'],
+    [TYPE_TEST, 'src/service/page-list-read-scope', 'type'],
+    [TYPE_TEST, 'src/util/user-public-response', 'type'],
+    [UNIT, './backlink-list', 'value'],
+    [UNIT, 'src/util/backlink-list-response', 'value'],
+    [UNIT, 'src/repository/backlink-repository', 'type'],
+    [UNIT, 'src/service/page-list-read-authorizer', 'type'],
+    [UNIT, 'src/service/page-list-read-scope', 'type'],
+    [UNIT, 'src/service/page-read-authorizer', 'type'],
+  ];
+
+  it.each(ALLOWED)('lets %s import %s (%s)', async (file, source, kind) => {
+    const code = kind === 'type' ? `import type { X } from '${source}';\nexport type T = X;\n` : `import { x } from '${source}';\nexport const v = x;\n`;
+    expect(await guard(code, file)).toHaveLength(0);
+  });
+
+  it.each(ALLOWED.filter(([, , kind]) => kind === 'type'))('refuses %s importing %s at runtime', async (file, source) => {
+    expect((await guard(`import { x } from '${source}';\nexport const v = x;\n`, file)).length).toBeGreaterThan(0);
+  });
+
+  it.each([
+    PORT,
+    SERVICE,
+    MAPPER,
+    HANDLER,
+    CONTRACT,
+    TYPE_TEST,
+    UNIT,
+  ])('refuses the database, models, adapters, helpers and import escapes in %s', async (file) => {
+    for (const code of [
+      "import { Types } from 'mongoose';\nexport const t = Types;\n",
+      "import type { BacklinkModel } from 'src/models/backlink';\nexport type T = BacklinkModel;\n",
+      "import { createMongooseBacklinkRepository } from 'src/repository/mongoose/backlink-repository';\nexport const r = createMongooseBacklinkRepository;\n",
+      "import { toStringId } from 'src/util/ts-rest-helpers';\nexport const v = toStringId;\n",
+      "const m = require('mongoose');\nexport const v = m;\n",
+      "export const load = () => import('mongoose');\n",
+      "export type T = typeof import('mongoose');\n",
+    ]) {
+      expect((await guard(code, file)).length).toBeGreaterThan(0);
+    }
+  });
+
+  it('refuses a model lookup and a model call in the handler, and allows the Crowi for middleware only', async () => {
+    for (const code of [
+      "const Backlink = crowi.model('Backlink');\n",
+      "void crowi.model('Page');\n",
+      'void Backlink.findByPageId(id, 1, 0, viewer);\n',
+      'void Revision.find({});\n',
+    ]) {
+      expect((await guard(code, HANDLER)).length).toBeGreaterThan(0);
+    }
+    expect(await guard('void createJwtAuth(crowi);\n', HANDLER)).toHaveLength(0);
+  });
+
+  it('keeps the Page read guard and the duplicate guard on the handler', async () => {
+    expect(pageReadGuardMessages(await lintAt('void page.isGrantedFor(user);\n', HANDLER))).toHaveLength(1);
+    expect(duplicateGuardMessages(await lintAt('void client.duplicate();\n', HANDLER)).length).toBeGreaterThan(0);
+  });
+
+  it('keeps the unit test database-free', async () => {
+    expect((await guard("import { crowi } from 'src/test/setup';\nexport const c = crowi;\n", UNIT)).length).toBeGreaterThan(0);
+    expect((await guard('mongoose.connect(uri);\n', UNIT)).length).toBeGreaterThan(0);
+  });
+
+  it('keeps the real handler free of lint errors', async () => {
+    const [result] = await eslint.lintText(readFileSync(HANDLER, 'utf8'), { filePath: HANDLER });
+    expect(result.messages.filter((m) => m.severity === 2)).toEqual([]);
   });
 });

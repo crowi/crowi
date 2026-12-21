@@ -58,6 +58,19 @@ const PAGE_RELATION_MODEL_GUARD_SELECTORS = [
   "CallExpression[callee.type='MemberExpression'][callee.object.name=/^(Like|Watcher|Activity)$/][callee.property.name=/^(add|remove|existsByPageAndUser|watchByPageId|upsertWatcher|createByPageLike|removeByPageUnlike|createLikeForService|startWatcherFanOut|removeByParameters|removeByPage|createByParameters)$/]",
 ].map((selector) => ({ selector, message: PAGE_RELATION_MODEL_GUARD_MESSAGE }));
 
+// The backlink route registration takes the Crowi only to install its JWT middleware: taking a model from it, or
+// calling a static of the backlink, Page, Revision or User model, is refused.
+const BACKLINK_HANDLER_MODEL_GUARD_SELECTORS = [
+  {
+    selector: "CallExpression[callee.type='MemberExpression'][callee.property.name='model']",
+    message: 'The backlink route registration does not read a model; the injected backlink service and its repository do.',
+  },
+  {
+    selector: "CallExpression[callee.type='MemberExpression'][callee.object.name=/^(Backlink|Page|Revision|User)$/]",
+    message: 'The backlink route registration does not call a model; the injected backlink service and its repository do.',
+  },
+];
+
 // The revision-list slice keeps its dependency direction by file: each path may import only the listed modules
 // (a negated whole-match regex over the import source), and the escape hatches that would bypass an import
 // (require, dynamic import, `import x = require()`, `typeof import()`) are refused. The `no-restricted-syntax`
@@ -247,6 +260,45 @@ export default defineConfig([
       'no-restricted-syntax': ['error', DUPLICATE_GUARD_SELECTOR, ...PAGE_READ_GUARD_SELECTORS, ...PAGE_RELATION_MODEL_GUARD_SELECTORS],
     },
   },
+  // The backlink list: the handler only wires auth, validated input and the injected service; the service decides in
+  // the shared authorizers and the repository port; the adapter alone reads the models.
+  readLayerDependencyGuard(
+    ['src/repository/backlink-repository.ts'],
+    [],
+    'The backlink repository type',
+    ['src/service/page-list-read-scope', 'src/util/user-public-response'],
+  ),
+  readLayerDependencyGuard(
+    ['src/service/backlink-list.ts'],
+    ['src/service/page-list-read-authorizer', 'src/service/page-read-authorizer'],
+    'The backlink list service',
+    ['src/repository/backlink-repository'],
+  ),
+  readLayerDependencyGuard(
+    ['src/util/backlink-list-response.ts'],
+    ['src/util/response-fields', 'src/util/user-public-response'],
+    'The backlink response projection',
+    ['@crowi/api-contract', 'src/repository/backlink-repository'],
+  ),
+  readLayerDependencyGuard(
+    ['src/hono/handlers/backlink.ts'],
+    ['@crowi/api-contract', 'debug', 'src/util/object-id', 'src/util/backlink-list-response', '../middleware/auth', '../middleware/require-scope', './_helpers/errors'],
+    'The backlink handler',
+    ['@hono/zod-openapi', 'src/crowi', '../app', 'src/service/backlink-list'],
+    BACKLINK_HANDLER_MODEL_GUARD_SELECTORS,
+  ),
+  readLayerDependencyGuard(
+    ['src/test/backlink-repository-contract.ts'],
+    [],
+    'The backlink repository contract',
+    ['src/repository/backlink-repository', 'src/service/page-list-read-scope'],
+  ),
+  readLayerDependencyGuard(
+    ['src/service/backlink-list.test-d.ts'],
+    [],
+    'The backlink list type test',
+    ['src/repository/backlink-repository', 'src/service/backlink-list', 'src/service/page-list-read-scope', 'src/util/user-public-response'],
+  ),
   readLayerDependencyGuard(['src/repository/member-list-repository.ts'], [], 'The member list repository type'),
   readLayerDependencyGuard(['src/service/member-list.ts'], ['src/util/pagination'], 'The member list service', ['src/repository/member-list-repository']),
   readLayerDependencyGuard(['src/util/pagination.ts'], [], 'The pagination helper'),
@@ -618,6 +670,12 @@ export default defineConfig([
   readLayerUnitTestDependencyGuard(['src/hono/handlers/member-list.unit.test.ts'], ['./member-list'], 'The member list handler unit test', [
     'src/service/member-list',
   ]),
+  readLayerUnitTestDependencyGuard(
+    ['src/service/backlink-list.unit.test.ts'],
+    ['./backlink-list', 'src/util/backlink-list-response'],
+    'The backlink list service unit test',
+    ['src/repository/backlink-repository', 'src/service/page-list-read-authorizer', 'src/service/page-list-read-scope', 'src/service/page-read-authorizer'],
+  ),
   readLayerUnitTestDependencyGuard(
     ['src/service/revision-list.unit.test.ts'],
     ['./revision-list', 'src/test/revision-list-repository-contract'],

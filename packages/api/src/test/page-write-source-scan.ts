@@ -172,7 +172,10 @@ export function createFixtureProgram(files: Readonly<Record<string, string>>, re
 // Shared machinery
 // ---------------------------------------------------------------------------------------------
 
-const REVISION_REPOSITORY_ADAPTER_FILES: ReadonlySet<string> = new Set(['packages/api/src/repository/mongoose/revision-repository.ts']);
+const REVISION_REPOSITORY_ADAPTER_FILES: ReadonlySet<string> = new Set([
+  'packages/api/src/repository/mongoose/revision-repository.ts',
+  'packages/api/src/repository/mongoose/backlink-repository.ts',
+]);
 
 type ReceiverClass = 'page-model' | 'page-document' | 'page-native' | 'revision-model' | 'revision-native' | 'site-writer' | 'other' | 'unresolved';
 
@@ -1406,6 +1409,21 @@ export function scanRevisionReadSites(program: ts.Program, options: { repoRoot: 
             }
           }
         }
+      }
+      // A `$lookup` that joins the Revision collection by name (`from: <RevisionModel>.collection.name`) reads Revisions
+      // without calling any Revision model method.
+      if (
+        ts.isPropertyAssignment(node) &&
+        ts.isIdentifier(node.name) &&
+        node.name.text === 'from' &&
+        ts.isPropertyAccessExpression(node.initializer) &&
+        node.initializer.name.text === 'name' &&
+        ts.isPropertyAccessExpression(node.initializer.expression) &&
+        node.initializer.expression.name.text === 'collection' &&
+        scanner.classify(node.initializer.expression.expression) === 'revision-model'
+      ) {
+        const symbol = scanner.symbolAt(node);
+        add({ key: `${relative}#${symbol}:model-access`, kind: 'model-access', file: relative, symbol, operation: 'model-access' });
       }
       // opts.models.Revision / deps.models.Revision as a value.
       if ((ts.isPropertyAccessExpression(node) || ts.isPropertyAssignment(node)) && !ts.isCallExpression(node.parent)) {
