@@ -133,13 +133,11 @@ reference).
 </Callout>
 
 <Callout type="info">
-  **While in pre mode, CI moves `latest`.**
+  **CI checks the npm dist-tags after every release.**
 
-  In pre mode changesets puts a package on `latest` only when every version it has published is a prerelease under the same pre tag; any other package goes only to the pre tag (`rc` and so on). Packages that moved from alpha to rc are the latter, and so is `@crowi/plugin-slack`, which has a hand-published `0.1.0-dev` from before its alphas; left alone, `npm i @crowi/<package>` would install an old version. The last step of the Release workflow therefore points `latest` at the new version of each package it just published that changesets did not put on `latest`. A new version can take several minutes to appear on npm after the publish, so the step waits up to 15 minutes, then moves `latest` and reads it back. It leaves alone a deprecated version and a package whose `latest` already points at a newer version. The move also goes through trusted publishing: for each package, npm obtains an OIDC token and exchanges it for an npm token. The permission to move dist-tags is separate from the permission to publish, so each package's trusted publisher on npm must have "Allow npm dist-tag" enabled.
+  The `npm-dist-tags` job in `docker.yml` reads the dist-tags of the packages just published back from npm. For a stable release from main, `latest` must be the new version; for the RC line, `rc` must be the new version and `latest` a stable one. When they are not, that job fails and lists the `npm dist-tag add` commands that fix them in its job summary; only then run those commands by hand. The job does not stop the image build.
 
-  The `npm-dist-tags` job in `docker.yml` reads the dist-tags back from npm. When they are not what the release expects, that job fails and lists the `npm dist-tag add` commands that fix them in its job summary; only then run those commands by hand. The job does not stop the image build.
-
-  Adding `--tag` to the publish command is not a workaround: in pre mode `changeset publish` rejects an explicit tag and exits 1, so nothing publishes at all.
+  Do not add `--tag` to the publish command on the RC line: in pre mode `changeset publish` rejects an explicit tag and exits 1, so nothing publishes at all.
 </Callout>
 
 ## Distribution version model
@@ -201,15 +199,15 @@ as a PR exits pre mode and produces stable versions.
 To release 2.0.0, do the following once, on main:
 
 1. Run `node scripts/release-rehearsal.mjs --line dev-2.1` (the rehearsal; it publishes nothing).
-2. On main, run `pnpm changeset pre exit` and, **in the same commit**, set `RC_LINE` in `.claude/scripts/release-line.sh` to `dev-2.1` and add `dev-2.1` to `on.push.branches` of `release.yml`.
-3. After the push, the release gate accepts leaving pre mode and the manifest checks the move from `2.0.0-rc.N` to `2.0.0` before the Version PR opens. In the job summary, check that the fixed trio is `2.0.0` and that every prerelease package becomes stable.
+2. On main, run `pnpm changeset pre exit` and, **in the same commit**, set `RC_LINE` in `.claude/scripts/release-line.sh` to `dev-2.1` add `dev-2.1` to `on.push.branches` of `release.yml`, and replace `.changeset/pre/` with one changeset written for users. The collected prerelease notes exceed GitHub's limit for a release body (125,000 characters), and the run would stop after npm has already published. The versions stay the same, and each change remains under its prerelease version in the changelogs.
+3. After the push, the release gate accepts leaving pre mode and the manifest checks the move from `2.0.0-rc.N` to `2.0.0` before the Version PR opens. In the job summary, check that the four packages of the `fixed` group are `2.0.0` and that every prerelease package becomes stable.
 4. Merging the Version PR (GO) publishes to npm `latest`, the distribution version `v2.0.0`, a GitHub Release marked Latest, and Docker `2.0.0` and `latest`.
 5. Once the Docker images are out, make one commit that replaces every `:rc` image reference on the site (`apps/crowi-site/public/compose.yaml`, and `install-docker`, `aws-lightsail` and `realtime-collab` in ja and en) with `latest`. Do not push it before the images exist: the site is published on every push to main, and it would send quick-start users to an old image before `latest` points at 2.0.0. The 2.0.0 release is not finished until `node scripts/check-site-image-tags.mjs` passes.
 
 <Callout type="warn">
   **`latest` points to v2 only at stable** (prereleases do not take `latest`).
-  Flipping the bare npm `crowi` package and Docker `latest` / `latest-slim` to v2
-  happens together with the bare-package cleanup at the stable release.
+  Docker `latest` / `latest-slim` move to v2 when the stable version is published.
+  The bare npm `crowi` package is not released from this repository and does not change.
 </Callout>
 
 <Callout type="info">
@@ -268,7 +266,7 @@ In a throwaway clone (no remote; npm is only read) it plays what would be releas
 1. Check that the successor line (`dev-2.2`) is in `KNOWN_LINES` and that the rehearsal passes.
 2. If a Version PR is open on `dev-2.1`, merge it to release the last RC or close it. Merge main into `dev-2.1` one last time, push, and wait for CI.
 3. On main, check that `git merge-base --is-ancestor origin/main origin/dev-2.1` is true (if it is false, main moved: go back to step 2), then `git merge --no-ff origin/dev-2.1`.
-4. Then run `pnpm changeset pre exit`, set `RC_LINE` to `dev-2.2`, replace `dev-2.1` with `dev-2.2` in the trigger of `release.yml`, and push everything as one commit.
+4. Then run `pnpm changeset pre exit`, set `RC_LINE` to `dev-2.2`, replace `dev-2.1` with `dev-2.2` in the trigger of `release.yml`, replace `.changeset/pre/` with one changeset written for users (for the same reason as step 2 of 2.0.0), and push everything as one commit.
 5. The manifest checks the move from `2.1.0-rc.N` to `2.1.0` and the Version PR opens. Merging it (GO) publishes to `latest` (distribution version `v2.1.0`, a GitHub Release marked Latest, Docker `2.1.0` and `latest`).
 6. 2.0.x ends here. Activate the RC line on `dev-2.2`.
 

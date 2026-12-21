@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { copyFileSync, mkdirSync } from 'node:fs';
+import { mkdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import { REPO_ROOT, compareVersions, lineBase, ofVersion, parseVersion, pendingChangesets, readPreState, readRcLineFromRef, trioNames, workspacePackages } from './release-line-info.mjs';
@@ -75,8 +75,8 @@ test('readRcLineFromRef reads RC_LINE as the ref has it, not the working tree', 
   try {
     initRepo(dir);
     mkdirSync(path.join(dir, '.claude/scripts'), { recursive: true });
-    const script = path.join(REPO_ROOT, '.claude/scripts/release-line.sh');
-    copyFileSync(script, path.join(dir, '.claude/scripts/release-line.sh'));
+    const script = readFileSync(path.join(REPO_ROOT, '.claude/scripts/release-line.sh'), 'utf8');
+    write(dir, '.claude/scripts/release-line.sh', script.replace(/^RC_LINE=".*"$/m, 'RC_LINE=""'));
     commitAll(dir, 'empty RC_LINE');
     git(dir, 'update-ref', 'refs/remotes/origin/main', 'HEAD');
     assert.equal(readRcLineFromRef('origin/main', { cwd: dir }), '');
