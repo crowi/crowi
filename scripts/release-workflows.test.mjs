@@ -129,6 +129,8 @@ describe('ci.yml and release-line-state.yml', () => {
     assert.doesNotMatch(activeLines(wf).join('\n'), /paths-ignore/);
     assert.match(wf, /push:\n\s+branches: \[main, 'dev-\[0-9\]\*'\]/);
     assert.match(wf, /pull_request:\n\s+branches: \[main, 'dev-\[0-9\]\*'\]/);
+    assert.match(wf, /types: \[opened, synchronize, reopened, ready_for_review, converted_to_draft\]/, 'marking a draft ready runs the check');
+    assert.match(wf, /if: \$\{\{ !\(github\.event_name == 'pull_request' && github\.event\.pull_request\.draft && startsWith\(github\.head_ref, 'dev-'\)\) \}\}/, 'only a line\'s draft PR is skipped');
     assert.match(wf, /check-release-line-state\.mjs --branch "\$BRANCH" --rc-line-from origin\/main/);
     assert.match(wf, /BRANCH: \$\{\{ github\.event_name == 'pull_request' && github\.base_ref \|\| github\.ref_name \}\}/);
     assert.match(wf, /permissions:\n\s+contents: read/);
