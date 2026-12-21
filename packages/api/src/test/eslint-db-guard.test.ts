@@ -275,6 +275,17 @@ const MEMBER_LIST_ROUTE_PATH = path.join(HANDLERS_DIR, 'member-list-route.ts');
 const MEMBER_LIST_CONTRACT_PATH = path.join(API_ROOT, 'src', 'test', 'member-list-repository-contract.ts');
 const MEMBER_LIST_UNIT_TEST_PATH = path.join(API_ROOT, 'src', 'service', 'member-list.unit.test.ts');
 const MEMBER_LIST_HANDLER_UNIT_TEST_PATH = path.join(HANDLERS_DIR, 'member-list.unit.test.ts');
+const ADAPTER_BOUNDARY_WARMUP_PATHS = [
+  ['service', 'adapter-boundary-fixture.ts'],
+  ['adapters', 'mongoose', 'adapter-boundary-fixture.ts'],
+  ['repository', 'mongoose', 'adapter-boundary-fixture.ts'],
+  ['hono', 'index.ts'],
+  ['models', 'comment.ts'],
+  ['models', 'backlink.ts'],
+  ['util', 'page-response.ts'],
+  ['service', 'adapter-boundary-fixture.test.ts'],
+  ['test', 'adapter-boundary-fixture.ts'],
+].map((segments) => path.join(API_ROOT, 'src', ...segments));
 const SERVICE_FIXTURE_PATH = path.join(API_ROOT, 'src', 'service', 'page-authorization-read.ts');
 
 /** `no-restricted-syntax` is shared with the DB and `.duplicate()` guards, so match this guard by its message. */
@@ -327,6 +338,7 @@ const WARMUP_PATHS = [
   ...PAGE_LIST_PATHS,
   ...PAGE_VIEW_PATHS,
   ...PAGE_RELATION_WRITE_PATHS,
+  ...ADAPTER_BOUNDARY_WARMUP_PATHS,
   path.join(API_ROOT, 'src', 'test', '__eslint-warmup-fixture__.ts'),
 ];
 
@@ -2052,5 +2064,80 @@ describe('page comment write layer dependency guard (packages/api/eslint.config.
       expect((await guard("import { crowi } from 'src/test/setup';\nexport const c = crowi;\n", file)).length).toBeGreaterThan(0);
       expect((await guard('mongoose.connect(uri);\n', file)).length).toBeGreaterThan(0);
     }
+  });
+});
+
+describe('adapter import boundary (crowi-layers/adapter-import-boundary)', () => {
+  const at = (...segments: string[]) => path.join(API_ROOT, 'src', ...segments);
+  const boundary = async (code: string, filePath: string) => (await lintAt(code, filePath)).filter((m) => m.ruleId === 'crowi-layers/adapter-import-boundary');
+  const VIOLATOR = at('service', 'adapter-boundary-fixture.ts');
+  const REPOSITORY_FILE = at('repository', 'mongoose', 'adapter-boundary-fixture.ts');
+
+  const FORMS: Array<[string, (source: string) => string]> = [
+    ['import', (s) => `import { x } from '${s}';\nexport const v = x;\n`],
+    ['import type', (s) => `import type { X } from '${s}';\nexport type T = X;\n`],
+    ['export from', (s) => `export { x } from '${s}';\n`],
+    ['export *', (s) => `export * from '${s}';\n`],
+    ['export type from', (s) => `export type { X } from '${s}';\n`],
+    ['import()', (s) => `export const load = () => import('${s}');\n`],
+    ['require()', (s) => `export const m = require('${s}');\n`],
+    ['import = require()', (s) => `import x = require('${s}');\nexport { x };\n`],
+    ['typeof import()', (s) => `export type T = typeof import('${s}');\n`],
+  ];
+  const TARGETS = [
+    ['relative to repository', '../repository/mongoose/comment-repository'],
+    ['src/ to repository', 'src/repository/mongoose/comment-repository'],
+    ['relative to adapters', '../adapters/mongoose/comment-effects'],
+    ['src/ to adapters', 'src/adapters/mongoose/comment-effects'],
+  ] as const;
+
+  for (const [formName, build] of FORMS) {
+    it.each(TARGETS)(`refuses ${formName} from a non-allowed file: %s`, async (_label, source) => {
+      expect(await boundary(build(source), VIOLATOR)).toHaveLength(1);
+    });
+  }
+
+  it('refuses repository/mongoose importing adapters/mongoose, but not itself', async () => {
+    expect(await boundary("import { x } from 'src/adapters/mongoose/comment-effects';\nexport const v = x;\n", REPOSITORY_FILE)).toHaveLength(1);
+    expect(await boundary("import { x } from '../../adapters/mongoose/comment-effects';\nexport const v = x;\n", REPOSITORY_FILE)).toHaveLength(1);
+    expect(await boundary("import { x } from './comment-repository';\nexport const v = x;\n", REPOSITORY_FILE)).toHaveLength(0);
+    expect(await boundary("import { x } from 'src/repository/mongoose/comment-repository';\nexport const v = x;\n", REPOSITORY_FILE)).toHaveLength(0);
+  });
+
+  it.each([
+    ['adapters/mongoose', at('adapters', 'mongoose', 'adapter-boundary-fixture.ts')],
+    ['hono/index.ts', at('hono', 'index.ts')],
+    ['a test file', at('service', 'adapter-boundary-fixture.test.ts')],
+    ['src/test/**', at('test', 'adapter-boundary-fixture.ts')],
+  ])('lets %s import both directories', async (_label, file) => {
+    for (const source of ['src/repository/mongoose/comment-repository', 'src/adapters/mongoose/comment-effects']) {
+      expect(await boundary(`import { x } from '${source}';\nexport const v = x;\n`, file)).toHaveLength(0);
+    }
+  });
+
+  it.each(['models/comment.ts', 'models/backlink.ts', 'util/page-response.ts'])('lets the named exception %s import the repository', async (file) => {
+    expect(await boundary("import { x } from 'src/repository/mongoose/comment-repository';\nexport const v = x;\n", at(...file.split('/')))).toHaveLength(0);
+  });
+
+  it('does not look at package names or non-literal specifiers', async () => {
+    expect(await boundary("import { x } from 'mongoose';\nconst n = 'src/repository/mongoose/x';\nexport const m = [x, require(n)];\n", VIOLATOR)).toHaveLength(
+      0,
+    );
+  });
+
+  it('stacks with the existing guards instead of replacing them', async () => {
+    const handler = at('hono', 'handlers', 'comment.ts');
+    const messages = await lintAt("import { x } from 'src/repository/mongoose/comment-repository';\nexport const v = x;\n", handler);
+    expect(messages.some((m) => m.ruleId === 'crowi-layers/adapter-import-boundary')).toBe(true);
+    expect(messages.some((m) => m.ruleId === 'no-restricted-imports')).toBe(true);
+  });
+
+  it.each([
+    'page-read-authorizer.ts',
+    'page-list-read-authorizer.ts',
+    'page-candidate-read-authorizer.ts',
+  ])('keeps the page read guard on adapters/mongoose/%s', async (file) => {
+    const messages = await lintAt("const Page = crowi.model('Page');\nvoid Page.findListByCreator(user, o, viewer);\n", at('adapters', 'mongoose', file));
+    expect(pageReadGuardMessages(messages).length).toBeGreaterThan(0);
   });
 });

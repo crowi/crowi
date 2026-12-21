@@ -1,6 +1,10 @@
 import { defineConfig, globalIgnores } from 'eslint/config';
 import js from '@eslint/js';
 import tsPlugin from '@typescript-eslint/eslint-plugin';
+import { readFileSync } from 'node:fs';
+import { adapterImportBoundary } from './eslint-rules/adapter-import-boundary.mjs';
+
+const ADAPTER_IMPORT_EXCEPTIONS = JSON.parse(readFileSync(new URL('./eslint-rules/adapter-import-exceptions.json', import.meta.url), 'utf8')).map((entry) => entry.file);
 
 // feature-redis-subscriber-crash-fix: shared by every `no-restricted-syntax`
 // config object below that needs to flag a direct `.duplicate()` call. Flat
@@ -1121,4 +1125,11 @@ export default defineConfig([
     'The page comment write type test',
     ['src/service/page-comment-write', 'src/service/page-comment-authorizer', 'src/repository/comment-repository', 'src/repository/page-repository', 'src/repository/activity-repository'],
   ),
+  {
+    // Default-deny: which files may import the Mongoose implementation directories. A rule name no other block
+    // uses, so it stacks with every `no-restricted-imports` / `no-restricted-syntax` block instead of replacing it.
+    files: ['src/**/*.ts'],
+    plugins: { 'crowi-layers': { rules: { 'adapter-import-boundary': adapterImportBoundary } } },
+    rules: { 'crowi-layers/adapter-import-boundary': ['error', { exceptions: ADAPTER_IMPORT_EXCEPTIONS }] },
+  },
 ]);
