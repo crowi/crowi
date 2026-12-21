@@ -1,6 +1,7 @@
 import request from 'supertest';
 
 import { app, crowi } from 'src/test/setup';
+import { createPageViaApi } from 'src/test/test-helpers';
 import type { UserDocument } from 'src/models/user';
 import { createJwtUtil } from 'src/util/jwt';
 
@@ -162,6 +163,35 @@ describe('requireScope (Hono scope-aware auth)', () => {
         .get('/api/user/scope-test')
         .set('Authorization', `Bearer ${oauthToken(['profile:read', 'pages:read'])}`);
       expect(res.status).toBe(200);
+    });
+  });
+  describe('GET /backlinks (pages:read)', () => {
+    let pageId: string;
+
+    beforeAll(async () => {
+      pageId = (await createPageViaApi(webToken, '/require-scope-backlinks/target', '# target'))._id;
+    });
+
+    afterAll(async () => {
+      await crowi.model('Page').deleteMany({ path: { $regex: '^/require-scope-backlinks/' } });
+    });
+
+    const backlinks = (token: string) => request(app).get('/api/backlinks').query({ page_id: pageId }).set('Authorization', `Bearer ${token}`);
+
+    it('passes with the web session, pages:read, and pages:write (write implies read)', async () => {
+      for (const token of [webToken, oauthToken(['pages:read']), oauthToken(['pages:write'])]) {
+        const res = await backlinks(token);
+        expect(res.status).toBe(200);
+        expect(res.body).toEqual({ backlinks: [], hasNext: false });
+      }
+    });
+
+    it('rejects an unrelated scope with the usual 403 shape', async () => {
+      const res = await backlinks(oauthToken(['profile:read']));
+      expect(res.status).toBe(403);
+      expect(res.body.error.code).toBe('INSUFFICIENT_SCOPE');
+      expect(res.body.error.details).toEqual({ requiredScope: 'pages:read' });
+      expect(res.headers['www-authenticate']).toContain('insufficient_scope');
     });
   });
 });

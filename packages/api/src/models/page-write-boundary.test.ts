@@ -837,6 +837,18 @@ describe('実repoのsource scanでPage view receiverの全member呼出しがread
     expect(calls).toEqual([{ file: 'packages/api/src/repository/fixture.ts', symbol: 'createRepo.list', member: 'find', line: 5 }]);
   });
 
+  it('keeps the backlink list off the Page view: no Page call from its handler, service or adapter, and findPageByIdAndGrantedUser stays a read static', () => {
+    const repoRoot = nodePath.resolve(__dirname, '../../../..');
+    expect(boundary.PAGE_MODEL_READ_STATICS.has('findPageByIdAndGrantedUser')).toBe(true);
+    const backlinkFiles = new Set([
+      'packages/api/src/hono/handlers/backlink.ts',
+      'packages/api/src/service/backlink-list.ts',
+      'packages/api/src/repository/mongoose/backlink-repository.ts',
+    ]);
+    const calls = scan.scanPageViewMemberCalls(scan.createRepoProgram(repoRoot), { repoRoot });
+    expect(calls.filter((call) => backlinkFiles.has(call.file))).toEqual([]);
+  });
+
   it('reports pushRevision, removePage and deleteOne reached through a binding, a chain, a PageModel argument and crowi.model inside page.ts, and not the raw Model', () => {
     const program = scan.createFixtureProgram({
       'packages/api/src/models/page.ts': `

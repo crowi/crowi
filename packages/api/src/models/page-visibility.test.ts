@@ -162,10 +162,16 @@ describe('page-visibility', () => {
           expect(deleteBranch).toContain('Page.findPageByIdAndGrantedUser(page_id, user)');
           expect(comment).not.toMatch(/isGrantedFor\(|isDraftHiddenFrom\(/);
 
-          // The backlink source is authorized by the viewer the join runs under, never per row.
+          // The backlink source is authorized by the scope the service issues and the adapter joins under, never per row.
           const backlink = stripComments(read('hono/handlers/backlink.ts'));
-          expect(backlink).toContain('readViewer(crowi');
-          expect(backlink).not.toMatch(/isGrantedFor\(|isDraftStatusHiddenFrom\(/);
+          expect(backlink).toContain('listBacklinks(');
+          expect(backlink).not.toMatch(/readViewer\(|loadGrantedPage\(|crowi\.model\(|isGrantedFor\(|isDraftStatusHiddenFrom\(/);
+          const backlinkService = stripComments(read('service/backlink-list.ts'));
+          expect(backlinkService).toContain('authorizeRelatedPageRead(');
+          expect(backlinkService).toContain("issuePageListScope(deps.listAuthorizer, { actorId, lifecycle: 'any' })");
+          const backlinkAdapter = stripComments(read('repository/mongoose/backlink-repository.ts'));
+          expect(backlinkAdapter).toContain('buildPageListReadFilter(scope)');
+          expect(backlinkAdapter).not.toMatch(/isGrantedFor\(|isDraftStatusHiddenFrom\(/);
 
           // The collab token decides through the collab probe, whose read entry applies the draft rule.
           const pageCollab = stripComments(read('hono/handlers/page-collab.ts'));
