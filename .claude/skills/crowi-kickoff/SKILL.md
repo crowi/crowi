@@ -236,7 +236,7 @@ GW_CLAUDE_MODEL=sonnet GW_CLAUDE_CONFIG_DIR="$HOME/.claude-p2b" gw start <id> <l
   `claude --model <name>` に変換する。実装は sonnet で十分(spec が
   implementation-ready であることは Step 2 で判定済み)。**セッション起動後に
   `/model` を送ってはいけない** — 理由は Step 5 の 3。
-- **実装のセッションは p2b のアカウントで起動する** (sotarok の決定)。`GW_CLAUDE_CONFIG_DIR` は `.gw/tmux-claude.sh` が window の `CLAUDE_CONFIG_DIR` に渡す (`claude-p2b` と同じ `~/.claude-p2b`)。manager と planner のセッションは既定のアカウントのまま。
+- **実装のセッションは p2b のアカウントで起動する** (sotarok の決定)。`GW_CLAUDE_CONFIG_DIR` は `.gw/tmux-claude.sh` が window の `CLAUDE_CONFIG_DIR` に渡す (`claude-p2b` と同じ `~/.claude-p2b`)。manager と planner も同じ p2b のアカウントで動かす (artifact はアカウントの中でしか共有できないため)。
 - **gw が無い環境では中止**(`git worktree add` 直呼びはしない — 既存規約)。
 - hook が seed した worktree 側 `queue.json` の `currentTask` を上書き。
   `queue.json` への直接 Write/Edit は PreToolUse hook が拒否するので、
@@ -295,7 +295,7 @@ printf '%s\n' "/agmsg actas <id>" > <scratch>/kickoff-actas.txt
 
 ```bash
 cat > <scratch>/kickoff-instruction.txt <<'MSG'
-crowi-kickoff からの指示です。まず `~/.agents/skills/agmsg/scripts/actas-claim.sh "$(pwd)" claude-code <id> "$CLAUDE_CODE_SESSION_ID"` を実行し、出力に delivery=native があれば agmsg の新着はそのまま届くので、何も起動しないでください。無いときだけ ~/.dotfiles/bin/agmsg-wait <id> を Bash の run_in_background: true・timeout: 2147483647 で起動してください (Monitor は使わない。新着で終了したら対応する前に同じコマンドで起動し直す)。続けて node .claude/scripts/session-recovery.mjs claim --role implementer --task <id> で役割を記録してください (再起動の後、SessionStart hook がこの task の続け方を知らせます。出力の status が conflict なら別のセッションが同じ task を持っているので、実装に入らず manager に知らせる。このスクリプトがまだ無いラインの checkout なら飛ばす)。次に /crowi-feature <id> を実行してください。COMMITTED まで完走したら /crowi-complete-feature、中断・引き継ぎ時は /crowi-handoff を実行。push は禁止(ユーザー指示待ち)。判断に詰まったら advisor ではなく manager に agmsg で相談してください。
+crowi-kickoff からの指示です。まず `~/.agents/skills/agmsg/scripts/actas-claim.sh "$(pwd)" claude-code <id> "$CLAUDE_CODE_SESSION_ID"` を実行し、出力に delivery=native があれば agmsg の新着はそのまま届くので、何も起動しないでください。無いときだけ ~/.dotfiles/bin/agmsg-wait <id> を Bash の run_in_background: true・timeout: 2147483647 で起動してください (Monitor は使わない。新着で終了したら対応する前に同じコマンドで起動し直す)。続けて node .claude/scripts/session-recovery.mjs claim --role implementer --task <id> で役割を記録してください (再起動の後、SessionStart hook がこの task の続け方を知らせます。出力の status が conflict なら別のセッションが同じ task を持っているので、実装に入らず manager に知らせる。このスクリプトがまだ無いラインの checkout なら飛ばす)。次に /crowi-feature <id> を実行してください。COMMITTED まで完走したら /crowi-complete-feature、中断・引き継ぎ時は /crowi-handoff を実行。push は禁止(ユーザー指示待ち)。判断に詰まったら、opus・fable の subagent を呼ばずに manager に agmsg で相談してください。
 MSG
 ~/.dotfiles/bin/tmux-submit "<claude の pane_id>" <scratch>/kickoff-instruction.txt
 ```
@@ -344,7 +344,7 @@ WARN: referenced path changed but grounded symbol lines are identical: <path> (s
 
 ## 鉄則
 
-- **worktree のセッションには advisor を付けない** (sotarok の決定)。`.gw/tmux-claude.sh` が `CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1` で起動し、セッションと中の subagent・Workflow のエージェントのすべてで advisor が無くなる。advisor を使うのは、spec を書く・設計する・manager として判断するセッションだけ。実装中に判断に詰まったセッションは manager に agmsg で相談し、spec の不足なら manager が planner に直させる (指示文にもそう書く)。
+- **worktree のセッションは上位のモデルに相談しない** (sotarok の決定。advisor は使わない)。実装のセッションと、その中の subagent・Workflow のエージェントは、opus・fable の subagent を自分では呼ばない。実装中に判断に詰まったセッションは manager に agmsg で相談し、spec の不足なら manager が planner に直させる (指示文にもそう書く)。難しい判断 1 つを `model: "fable"` の subagent に相談するのは、ユーザーが起動したセッション (manager・planner・設計) だけで、それも skill・Workflow の手順として毎回呼ぶ段にはしない。
 - **push しない** (例外は Step 3.5 の main と dev-2.1 の送信だけ) / **spec を書き換えない** / **not ready を勝手に ready 扱いしない**
 - dev-2.1 に main を取り込むのは merge だけ。dev-2.1 を rebase しない・main に dev-2.1 を merge しない
 - worktree は gw 経由のみ(`git worktree add/remove` 直呼び禁止)

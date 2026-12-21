@@ -70,6 +70,8 @@ Codex 不可時は各レンズが Claude に fail-open)。
    red なら draft/false へ戻す。問題なければ現状 marker を維持する。ユーザーへ verdict を報告し、
    `codexFallbacks` が非空なら
    「レンズ X は Claude fallback で実行」も明記する。
+   - **直した後に、もう一度 reviewOnly を回して指摘を直す、を繰り返さない。** 全文を読み直すレビューは、読み直すたびに新しい指摘を出すので収束しない。検査が通るまで直すときは、`args: { reviseExisting: true, docPath, outputType: 'spec', slug, critical: true, round }` で起動し、差分だけの読み直し・止まったときの裁定・承認までを Workflow に任せる (crowi-design の §既存 doc の是正)。人に聞くのは返り値の `needsHuman` だけにする。
+   - Workflow の外で直すときは、自分 (main) で直すか、spec のパスと直す指摘 (file:line つき) だけを渡した新しい subagent (`model: 'sonnet'`) に任せる。fork の subagent は使わない (起動元の会話をまるごと引き継ぐので、1 回の作業が重くなる)。
 
 ## 観点(定義の正本は `review-document.workflow.js` の spec 用 lenses)
 
