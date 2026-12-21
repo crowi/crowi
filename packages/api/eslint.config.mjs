@@ -245,7 +245,7 @@ export default defineConfig([
   // H: production handlers. It overlaps D and comes after it, so it has to
   // restate `DUPLICATE_GUARD_SELECTOR` or handlers would lose that guard.
   {
-    files: ['src/hono/handlers/**/*.ts', 'src/hono/page-read-authorizer.ts', 'src/hono/page-list-read-authorizer.ts', 'src/hono/page-candidate-read-authorizer.ts'],
+    files: ['src/hono/handlers/**/*.ts', 'src/adapters/mongoose/page-read-authorizer.ts', 'src/adapters/mongoose/page-list-read-authorizer.ts', 'src/adapters/mongoose/page-candidate-read-authorizer.ts'],
     ignores: ['**/*.test.ts'],
     rules: {
       'no-restricted-syntax': ['error', DUPLICATE_GUARD_SELECTOR, ...PAGE_READ_GUARD_SELECTORS],
@@ -263,7 +263,7 @@ export default defineConfig([
   // The completion route and the list access adapter take no Page query of their own: candidates come from the
   // repository, and the one re-read of the sidebar's output rows is the single exception in the adapter.
   {
-    files: ['src/hono/handlers/autocomplete.ts', 'src/hono/page-list-read-authorizer.ts'],
+    files: ['src/hono/handlers/autocomplete.ts', 'src/adapters/mongoose/page-list-read-authorizer.ts'],
     ignores: ['**/*.test.ts'],
     rules: {
       'no-restricted-syntax': [

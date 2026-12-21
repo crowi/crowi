@@ -210,7 +210,7 @@ const PAGE_LIST_PATHS = [
   ['test', 'page-list-repository-contract.ts'],
   ['service', 'user-page-list.unit.test.ts'],
   ['hono', 'handlers', 'user-page-list.unit.test.ts'],
-  ['hono', 'page-list-read-authorizer.ts'],
+  ['adapters', 'mongoose', 'page-list-read-authorizer.ts'],
   ['util', 'pagination.ts'],
   ['util', 'pagination.unit.test.ts'],
   ['service', 'page-list.ts'],
@@ -225,7 +225,7 @@ const PAGE_LIST_PATHS = [
   ['service', 'bookmark-list.unit.test.ts'],
   ['hono', 'handlers', 'bookmark-list.ts'],
   ['hono', 'handlers', 'bookmark-list.unit.test.ts'],
-  ['hono', 'page-candidate-read-authorizer.ts'],
+  ['adapters', 'mongoose', 'page-candidate-read-authorizer.ts'],
   ['repository', 'mongoose', 'bookmark-repository.ts'],
   ['service', 'user-page.ts'],
   ['service', 'creator-page-list.ts'],
@@ -603,7 +603,7 @@ describe('read layer dependency guard — revision list (packages/api/eslint.con
     ],
     [
       'the authorizer adapter',
-      "import { createPageRevisionReadAuthorizer } from 'src/hono/revision-list-authorizer';\nexport const r = createPageRevisionReadAuthorizer;\n",
+      "import { createPageRevisionReadAuthorizer } from 'src/adapters/mongoose/revision-list-authorizer';\nexport const r = createPageRevisionReadAuthorizer;\n",
     ],
     ['Crowi', "import type Crowi from 'src/crowi';\nexport type T = Crowi;\n"],
     ['a DB-backed helper', "import { loadGrantedPage } from 'src/util/ts-rest-helpers';\nexport const v = loadGrantedPage;\n"],
@@ -934,7 +934,7 @@ describe('read layer dependency guard — page relations read (packages/api/esli
       "import type { SeenModel } from 'src/models/seen';\nexport type T = SeenModel;\n",
       "import type Crowi from 'src/crowi';\nexport type T = Crowi;\n",
       "import { createMongooseSeenRepository } from 'src/repository/mongoose/seen-repository';\nexport const r = createMongooseSeenRepository;\n",
-      "import { createPageReadAuthorizer } from 'src/hono/page-read-authorizer';\nexport const r = createPageReadAuthorizer;\n",
+      "import { createPageReadAuthorizer } from 'src/adapters/mongoose/page-read-authorizer';\nexport const r = createPageReadAuthorizer;\n",
       "import type { Context } from 'hono';\nexport type T = Context;\n",
       "import { loadGrantedPage } from 'src/util/ts-rest-helpers';\nexport const l = loadGrantedPage;\n",
       "import { x } from 'src/service/page-read-authorizer-extra';\nexport const v = x;\n",
@@ -954,14 +954,14 @@ describe('read layer dependency guard — page relations read (packages/api/esli
   });
 
   it('keeps the .duplicate() and Page read guards on the new production files', async () => {
-    for (const file of [HANDLER, COMMENTS_HANDLER, SERVICE, at('hono', 'page-read-authorizer.ts')]) {
+    for (const file of [HANDLER, COMMENTS_HANDLER, SERVICE, at('adapters', 'mongoose', 'page-read-authorizer.ts')]) {
       expect(duplicateGuardMessages(await lintAt('void client.duplicate();\n', file)).length).toBeGreaterThan(0);
       expect(pageReadGuardMessages(await lintAt('void page.isGrantedFor(user);\n', file))).toHaveLength(1);
     }
   });
 
   it('applies the Page read guard to the adapter outside handlers: findById is refused, the authorized read is not', async () => {
-    const adapter = at('hono', 'page-read-authorizer.ts');
+    const adapter = at('adapters', 'mongoose', 'page-read-authorizer.ts');
     const bound = (statement: string) => `const Page = crowi.model('Page');\n${statement}\n`;
     expect(pageReadGuardMessages(await lintAt(bound('void Page.findById(id);'), adapter))).toHaveLength(1);
     expect(pageReadGuardMessages(await lintAt(bound('void Page.findPageByIdAndGrantedUser(id, user);'), adapter))).toHaveLength(0);
@@ -1010,7 +1010,7 @@ describe('read layer dependency guard — page view (packages/api/eslint.config.
       "import { Types } from 'mongoose';\nexport const t = Types;\n",
       "import type { PageModel } from 'src/models/page';\nexport type T = PageModel;\n",
       "import { createMongoosePageRepository } from 'src/repository/mongoose/page-repository';\nexport const r = createMongoosePageRepository;\n",
-      "import { createPageReadAuthorizer } from 'src/hono/page-read-authorizer';\nexport const r = createPageReadAuthorizer;\n",
+      "import { createPageReadAuthorizer } from 'src/adapters/mongoose/page-read-authorizer';\nexport const r = createPageReadAuthorizer;\n",
       "import { pickRenderedAstShape } from 'src/util/rendered-ast-negotiation';\nexport const r = pickRenderedAstShape;\n",
       "export const load = () => import('mongoose');\n",
     ]) {
@@ -1114,7 +1114,7 @@ describe('read layer dependency guard — page list scope and user page lists (p
       "import type { PageModel } from 'src/models/page';\nexport type T = PageModel;\n",
       "import type Crowi from 'src/crowi';\nexport type T = Crowi;\n",
       "import { createMongoosePageRepository } from 'src/repository/mongoose/page-repository';\nexport const r = createMongoosePageRepository;\n",
-      "import { createPageListReadAuthorizer } from 'src/hono/page-list-read-authorizer';\nexport const r = createPageListReadAuthorizer;\n",
+      "import { createPageListReadAuthorizer } from 'src/adapters/mongoose/page-list-read-authorizer';\nexport const r = createPageListReadAuthorizer;\n",
       "import { buildPageListReadFilter } from 'src/models/page-list-read-filter';\nexport const f = buildPageListReadFilter;\n",
       "import type { Context } from 'hono';\nexport type T = Context;\n",
       "import { x } from 'src/service/page-list-read-scope-extra';\nexport const v = x;\n",
@@ -1136,7 +1136,7 @@ describe('read layer dependency guard — page list scope and user page lists (p
   });
 
   it('keeps the .duplicate() and Page read guards on the new production files, and on the concrete authorizer', async () => {
-    for (const file of [HANDLER, SERVICE, at('hono', 'page-list-read-authorizer.ts')]) {
+    for (const file of [HANDLER, SERVICE, at('adapters', 'mongoose', 'page-list-read-authorizer.ts')]) {
       expect(duplicateGuardMessages(await lintAt('void client.duplicate();\n', file)).length).toBeGreaterThan(0);
       expect(pageReadGuardMessages(await lintAt('void page.isGrantedFor(user);\n', file))).toHaveLength(1);
     }
@@ -1320,7 +1320,7 @@ describe('read layer dependency guard — path lists (packages/api/eslint.config
       "import type { PageModel } from 'src/models/page';\nexport type T = PageModel;\n",
       "import type Crowi from 'src/crowi';\nexport type T = Crowi;\n",
       "import { createMongoosePageRepository } from 'src/repository/mongoose/page-repository';\nexport const r = createMongoosePageRepository;\n",
-      "import { createPageListAccessAuthorizer } from 'src/hono/page-list-read-authorizer';\nexport const r = createPageListAccessAuthorizer;\n",
+      "import { createPageListAccessAuthorizer } from 'src/adapters/mongoose/page-list-read-authorizer';\nexport const r = createPageListAccessAuthorizer;\n",
       "import { buildPageListReadFilter } from 'src/models/page-list-read-filter';\nexport const f = buildPageListReadFilter;\n",
       "import type { Context } from 'hono';\nexport type T = Context;\n",
       "const m = require('mongoose');\nexport const v = m;\n",
@@ -1342,7 +1342,7 @@ describe('read layer dependency guard — path lists (packages/api/eslint.config
   });
 
   describe('the three reasoned exceptions of the concrete access authorizer', () => {
-    const AUTHORIZER = at('hono', 'page-list-read-authorizer.ts');
+    const AUTHORIZER = at('adapters', 'mongoose', 'page-list-read-authorizer.ts');
     const AUTHORIZE_REASON =
       '// eslint-disable-next-line no-restricted-syntax -- the historical portal revision is authorized for the exact candidate the list scope just located; only a boolean leaves this adapter';
     const OCCUPANCY_REASON = '// eslint-disable-next-line no-restricted-syntax -- decided by authorizePageRead right below; only a boolean leaves this helper';
@@ -1557,7 +1557,7 @@ describe('read layer dependency guard — bookmark list adapter and routes (pack
     (await lintAt(code, filePath)).filter((m) => m.ruleId === 'no-restricted-imports' || m.ruleId === 'no-restricted-syntax');
   const at = (...segments: string[]) => path.join(API_ROOT, 'src', ...segments);
   const ADAPTER = at('repository', 'mongoose', 'bookmark-repository.ts');
-  const HONO_ADAPTER = at('hono', 'page-candidate-read-authorizer.ts');
+  const HONO_ADAPTER = at('adapters', 'mongoose', 'page-candidate-read-authorizer.ts');
 
   it.each([
     ['mongoose', 'value'],
@@ -1577,7 +1577,7 @@ describe('read layer dependency guard — bookmark list adapter and routes (pack
     "import { authorizePagesRead } from 'src/service/page-authorization-read';\nexport const a = authorizePagesRead;\n",
     "import type { X } from 'src/service/page-authorization-read';\nexport type T = X;\n",
     "import { authorizePagesRead } from '../../service/page-authorization-read';\nexport const a = authorizePagesRead;\n",
-    "import { createBookmarkCandidateReadAuthorizer } from '../../hono/page-candidate-read-authorizer';\nexport const a = createBookmarkCandidateReadAuthorizer;\n",
+    "import { createBookmarkCandidateReadAuthorizer } from '../../adapters/mongoose/page-candidate-read-authorizer';\nexport const a = createBookmarkCandidateReadAuthorizer;\n",
     "export const load = () => import('src/service/page-authorization-read');\n",
     "const a = require('src/service/page-authorization-read');\nexport const v = a;\n",
     "import { x } from 'src/models/bookmark';\nexport const v = x;\n",

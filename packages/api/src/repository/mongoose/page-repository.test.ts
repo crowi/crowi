@@ -1,7 +1,7 @@
 import request from 'supertest';
 import { Types } from 'mongoose';
-import { createPageListAccessAuthorizer } from 'src/hono/page-list-read-authorizer';
-import { createPageReadAuthorizer } from 'src/hono/page-read-authorizer';
+import { createPageListAccessAuthorizer } from 'src/adapters/mongoose/page-list-read-authorizer';
+import { createPageReadAuthorizer } from 'src/adapters/mongoose/page-read-authorizer';
 import { pageListScopeToViewer } from 'src/models/page-list-read-filter';
 import { creatorPageListMatch } from 'src/models/page-visibility';
 import { readPageListScope, readViewer } from 'src/service/page-authorization-read';

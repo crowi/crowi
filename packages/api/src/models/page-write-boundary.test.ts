@@ -3,7 +3,7 @@ import mongoose, { Schema, Types } from 'mongoose';
 import { createPluginContext } from 'src/plugin/plugin-context';
 import type Crowi from 'src/crowi';
 import { createMongooseActivityRepository } from 'src/repository/mongoose/activity-repository';
-import { createMongooseCommentEffects } from 'src/repository/mongoose/comment-effects';
+import { createMongooseCommentEffects } from 'src/adapters/mongoose/comment-effects';
 import { createMongooseCommentRepository } from 'src/repository/mongoose/comment-repository';
 import { createPageCommentDeleteService, startCommentPostEffects } from 'src/service/page-comment-write';
 import { deriveLiveCommandStatics, PAGE_WRITE_COMMANDS, PAGE_WRITE_SITES } from 'src/service/page-access/page-write-registry';
@@ -805,7 +805,7 @@ describe('実repoのsource scanでPage view receiverの全member呼出しがread
     expect(reads('packages/api/src/repository/mongoose/page-repository.ts').sort()).toEqual(
       expect.arrayContaining(['createMongoosePageRepository.listChildDescendants', 'createMongoosePageRepository.findAutocompleteCandidates']),
     );
-    expect(reads('packages/api/src/hono/page-list-read-authorizer.ts')).toHaveLength(1);
+    expect(reads('packages/api/src/adapters/mongoose/page-list-read-authorizer.ts')).toHaveLength(1);
     expect(reads('packages/api/src/hono/handlers/autocomplete.ts')).toEqual([]);
   });
 
@@ -1199,7 +1199,7 @@ describe('deleteOneは_id欠落/operator付き_id/historyTransition欠落/両tra
 
 describe('the like and unlike relation-write path under the closed Page view', () => {
   /* eslint-disable @typescript-eslint/no-require-imports */
-  const { createPageReadAuthorizer } = require('src/hono/page-read-authorizer') as typeof import('src/hono/page-read-authorizer');
+  const { createPageReadAuthorizer } = require('src/adapters/mongoose/page-read-authorizer') as typeof import('src/adapters/mongoose/page-read-authorizer');
   const { createMongoosePageRepository } = require('src/repository/mongoose/page-repository') as typeof import('src/repository/mongoose/page-repository');
   const { createPageViaApi, createTestUser } = require('src/test/test-helpers') as typeof import('src/test/test-helpers');
   const { createMongooseSeenRepository } = require('src/repository/mongoose/seen-repository') as typeof import('src/repository/mongoose/seen-repository');
