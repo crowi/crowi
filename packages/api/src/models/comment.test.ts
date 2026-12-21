@@ -2,7 +2,7 @@ import mongoose from 'mongoose';
 import { removeRestoreOccupantStub, restorePageCommand } from 'src/service/page-history/commands/restore';
 import { trashPageCommand } from 'src/service/page-history/commands/trash';
 import { createMongooseActivityRepository } from 'src/repository/mongoose/activity-repository';
-import { createMongooseCommentEffects } from 'src/repository/mongoose/comment-effects';
+import { createMongooseCommentEffects } from 'src/adapters/mongoose/comment-effects';
 import { createMongooseCommentRepository } from 'src/repository/mongoose/comment-repository';
 import { startCommentDeleteEffects, startCommentPostEffects } from 'src/service/page-comment-write';
 import { crowi, Fixture } from 'src/test/setup';

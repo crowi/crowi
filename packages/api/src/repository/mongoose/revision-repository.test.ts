@@ -1,7 +1,7 @@
 import { Types } from 'mongoose';
 
 import CrowiClass from 'src/crowi';
-import { createPageRevisionReadAuthorizer } from 'src/hono/revision-list-authorizer';
+import { createPageRevisionReadAuthorizer } from 'src/adapters/mongoose/revision-list-authorizer';
 import { requireRevisionReaderSnapshot } from 'src/service/page-access/revision-reachability';
 import { createRevisionListService } from 'src/service/revision-list';
 import { captureNativeCalls, captureQueries, readPreferenceMode } from 'src/test/authorization-fixtures';

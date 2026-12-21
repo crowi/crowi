@@ -4,7 +4,7 @@ import { type PageCallerAccess, RESERVED_TOP_LEVEL_NAMES, USER_TAB_NAMES } from 
 import mongoose, { Types } from 'mongoose';
 import { ArtifactInternalError } from 'src/artifact/ingest';
 import { toPageChildrenResponse } from 'src/hono/handlers/page-children';
-import { createPageListReadAuthorizer } from 'src/hono/page-list-read-authorizer';
+import { createPageListReadAuthorizer } from 'src/adapters/mongoose/page-list-read-authorizer';
 import {
   ensurePageIndexes,
   isTransitionalPageStatus,

@@ -69,6 +69,16 @@ pnpm dev:web     # Next.js フロントエンドのみ
 pnpm dev:site    # crowi.wiki の LP + ドキュメント (:4303)
 ```
 
+### ライブラリやプラグインを編集する
+
+`pnpm dev` が変更を監視するのは api・web・api-contract だけです。ほかのパッケージは起動時に 1 回だけビルドするので、編集するものを `--watch` で指定します。
+
+```bash
+pnpm dev --watch plugin-slack            # @crowi/plugin-slack とも書ける
+pnpm dev --watch collab --watch runner   # 複数指定できる
+pnpm dev --watch @crowi/api-contract     # 型定義も作り直す
+```
+
 ## 全スタックを Docker で動かす
 
 api と web もコンテナで動かしたい場合は `app` プロファイルを使います。

@@ -202,21 +202,23 @@ export function AccessTokensSection() {
 
               <div className="space-y-2">
                 <Label>{m['me.access_tokens.scopes_label']()}</Label>
-                <div className="grid grid-cols-2 gap-2 rounded-md border p-3">
+                <div className="grid gap-x-4 gap-y-2 rounded-md border p-3 sm:grid-cols-2">
                   {ISSUABLE_SCOPES.map((scope) => {
                     const implied = isScopeImplied(scope, selectedScopes);
                     const hint = scopeHint(scope);
                     return (
-                      <label key={scope} className={`flex items-center gap-2 text-sm ${implied ? 'text-muted-foreground' : ''}`}>
+                      <label key={scope} className={`flex items-start gap-2 text-sm ${implied ? 'text-muted-foreground' : ''}`}>
                         <input
                           type="checkbox"
-                          className="size-4 rounded border-input"
+                          className="mt-0.5 size-4 shrink-0 rounded border-input"
                           checked={implied || selectedScopes.has(scope)}
                           disabled={implied}
                           onChange={() => toggleScope(scope)}
                         />
-                        <span className="font-mono">{scope}</span>
-                        {hint && <span className="text-xs text-muted-foreground">{hint}</span>}
+                        <span className="min-w-0">
+                          <span className="block break-words font-mono">{scope}</span>
+                          {hint && <span className="block text-xs text-muted-foreground">{hint}</span>}
+                        </span>
                       </label>
                     );
                   })}
