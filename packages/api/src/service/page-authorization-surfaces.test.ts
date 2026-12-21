@@ -548,6 +548,33 @@ describe('read surfaces through one authorization facade (RFC-0026 read surfaces
               const populated = await Bookmark.populatePage(stored, actor as never);
               const bookmarked = populated.map((bookmark) => String((bookmark.page as { _id: Types.ObjectId })._id));
 
+              // The formal list entry points answer the readable public Pages only, and the compatibility statics keep
+              // their old shape for a plugin still calling them. The newest row is the public `target`.
+              await Bookmark.collection.insertOne({ page: target, user: actor._id, createdAt: new Date(Date.UTC(2030, 0, 1) + 10_000) });
+              const mine = await request(app).get('/api/bookmarks/me').set(headers);
+              const username = (await collectionOf('users').findOne({ _id: actor._id })) as { username: string };
+              const others = await request(app).get(`/api/user/${username.username}/bookmarks`).set(headers);
+              const listedIds = (body: { bookmarks: { page: { _id: string } }[] }) => body.bookmarks.map((b) => b.page._id);
+              const compat = await Bookmark.findByUserId(actor._id, { limit: 10, offset: 0 }, actor as never);
+              const compatUser = await Bookmark.findByUser(actor, { requestUser: actor, populatePage: true });
+              expect({
+                authority,
+                mine: listedIds(mine.body),
+                others: listedIds(others.body),
+                compatTotal: compat.meta.total,
+                compat: compat.data.map((bookmark) => String((bookmark.page as { _id: Types.ObjectId })._id)),
+                compatUser: compatUser.map((bookmark) => String((bookmark.page as { _id: Types.ObjectId })._id)),
+              }).toEqual({
+                authority,
+                mine: [String(target)],
+                others: [String(target)],
+                compatTotal: 3,
+                compat: [String(target)],
+                compatUser: [String(target), String(granted)],
+              });
+              await expect(Bookmark.findByUser(actor, { populatePage: true })).rejects.toThrow('populatePage requires requestUser');
+              await Bookmark.collection.deleteMany({ page: target, user: actor._id });
+
               const lru = jest.spyOn(crowi.lru, 'get').mockResolvedValueOnce(sources.map(String));
               const recent = await request(app).get('/api/me/recently-viewed-pages').set(headers);
               lru.mockRestore();

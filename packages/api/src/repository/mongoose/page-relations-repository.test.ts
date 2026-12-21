@@ -41,11 +41,14 @@ const seed = async (fixture: PageRelationsFixture): Promise<void> => {
   await crowi.model('Activity').collection.insertMany(fixture.activities.map(nativeRow) as never);
   await crowi.model('Bookmark').collection.insertMany(fixture.bookmarks.map(nativeRow) as never);
   // The pages a like or bookmark names that still exist; `deleted` has no row. Each has a path of its own.
-  await crowi
-    .model('Page')
-    .collection.insertMany(
-      fixture.storedPages.map((id) => ({ _id: new Types.ObjectId(id), path: `/relations-contract-${id}`, status: 'published', grant: 1 })) as never,
-    );
+  await crowi.model('Page').collection.insertMany(
+    fixture.storedPages.map((id) => ({
+      _id: new Types.ObjectId(id),
+      path: `/relations-contract-${id}`,
+      status: 'published',
+      grant: fixture.nonPublicPages.includes(id) ? 4 : 1,
+    })) as never,
+  );
 };
 
 const cleanup = async (fixture: PageRelationsFixture): Promise<void> => {
@@ -85,7 +88,17 @@ describeUserRepositoryContract(
 );
 describeBookmarkRepositoryContract(
   'mongoose',
-  harness(() => createMongooseBookmarkRepository(crowi.model('Bookmark'))),
+  // The contract holds no authorization: every located candidate is marked before it is completed.
+  harness(() => {
+    const repository = createMongooseBookmarkRepository(crowi.model('Bookmark'));
+    return {
+      ...repository,
+      completeReadable: async (candidates) => {
+        for (const candidate of candidates) repository.candidateStorage.markAuthorized(candidate);
+        return repository.completeReadable(candidates);
+      },
+    };
+  }),
 );
 describeActivityRepositoryContract(
   'mongoose',

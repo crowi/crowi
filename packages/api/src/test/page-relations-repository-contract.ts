@@ -5,7 +5,7 @@
  * harness converts them to its storage representation.
  */
 import type { ActivityReference, ActivityRepository, PageLikeActivityRow } from 'src/repository/activity-repository';
-import type { BookmarkRepository } from 'src/repository/bookmark-repository';
+import type { BookmarkCandidate, BookmarkRepository } from 'src/repository/bookmark-repository';
 import type { CommentRepository, PageCommentRow } from 'src/repository/comment-repository';
 import type { LikeRepository, LikeRow } from 'src/repository/like-repository';
 import type { SeenRepository } from 'src/repository/seen-repository';
@@ -28,7 +28,7 @@ export type RawUser = Readonly<{
   status: number;
   createdAt: Date;
 }>;
-export type RawBookmark = Readonly<{ _id: Id; page: Id; user: Id }>;
+export type RawBookmark = Readonly<{ _id: Id; page: Id; user: Id; createdAt: Date }>;
 export type RawSeen = Readonly<{ _id: Id; page: Id; user: Id }>;
 /** A `createdAt` that is absent from the object is stored absent. */
 export type RawLike = Readonly<{ _id: Id; page: Id; user: Id; createdAt?: Date | null }>;
@@ -45,9 +45,11 @@ export type RawComment = Readonly<{
 }>;
 
 export type PageRelationsFixture = Readonly<{
-  pages: Readonly<{ seen: Id; emptySeen: Id; like: Id; emptyLike: Id; watch: Id; other: Id; comment: Id; emptyComment: Id; deleted: Id }>;
-  /** The pages that exist as stored rows: `like` and `other`. `deleted` is named by likes and bookmarks but has no row. */
+  pages: Readonly<{ seen: Id; emptySeen: Id; like: Id; emptyLike: Id; watch: Id; other: Id; comment: Id; emptyComment: Id; deleted: Id; private: Id }>;
+  /** The pages that exist as stored rows: `like`, `other` and `private`. `deleted` is named by likes and bookmarks but has no row. */
   storedPages: readonly Id[];
+  /** The stored pages that are not public, so a bookmark of one is stored but never listed. */
+  nonPublicPages: readonly Id[];
   bookmarks: readonly RawBookmark[];
   users: Readonly<{ first: Id; second: Id; third: Id; suspended: Id; deleted: Id; invited: Id; missing: Id; stranger: Id }>;
   userRows: readonly RawUser[];
@@ -84,6 +86,7 @@ export function pageRelationsFixture(): PageRelationsFixture {
     comment: pageId(7),
     emptyComment: pageId(8),
     deleted: pageId(9),
+    private: pageId(10),
   } as const;
   const users = {
     first: userId(1),
@@ -135,10 +138,12 @@ export function pageRelationsFixture(): PageRelationsFixture {
   ];
 
   const bookmarks: RawBookmark[] = [
-    { _id: rowId(51), page: pages.like, user: users.first },
-    { _id: rowId(52), page: pages.other, user: users.first },
-    { _id: rowId(53), page: pages.deleted, user: users.first },
-    { _id: rowId(54), page: pages.like, user: users.second },
+    // Distinct times, so the newest-first order of one user's bookmarks is fully determined.
+    { _id: rowId(51), page: pages.like, user: users.first, createdAt: at(10) },
+    { _id: rowId(52), page: pages.other, user: users.first, createdAt: at(30) },
+    { _id: rowId(53), page: pages.deleted, user: users.first, createdAt: at(20) },
+    { _id: rowId(54), page: pages.like, user: users.second, createdAt: at(5) },
+    { _id: rowId(55), page: pages.private, user: users.first, createdAt: at(40) },
   ];
 
   const watchers: RawWatcher[] = [
@@ -189,7 +194,8 @@ export function pageRelationsFixture(): PageRelationsFixture {
   return {
     pages,
     users,
-    storedPages: [pages.like, pages.other],
+    storedPages: [pages.like, pages.other, pages.private],
+    nonPublicPages: [pages.private],
     bookmarks,
     userRows,
     seen,
@@ -261,7 +267,38 @@ export function createInMemoryUserRepository(fixture: PageRelationsFixture): Pic
 }
 
 export function createInMemoryBookmarkRepository(fixture: PageRelationsFixture): BookmarkRepository {
-  return { countByUserId: async (userId) => fixture.bookmarks.filter((row) => row.user === userId).length };
+  const located = new WeakMap<BookmarkCandidate, RawBookmark>();
+  return {
+    countByUserId: async (userId) => fixture.bookmarks.filter((row) => row.user === userId).length,
+    locateWindowByUser: async ({ ownerId, window }) => {
+      const offset = window.offset || 0;
+      const stored = fixture.bookmarks
+        .filter((row) => row.user === ownerId)
+        .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+        .slice(offset, offset + (window.limit || 50));
+      return stored
+        .filter((row) => fixture.storedPages.includes(row.page))
+        .map((row) => {
+          const candidate: BookmarkCandidate = { pageId: row.page };
+          located.set(candidate, row);
+          return candidate;
+        });
+    },
+    completeReadable: async (authorized) =>
+      authorized.flatMap((candidate) => {
+        const row = located.get(candidate);
+        if (!row) throw new Error('Unknown bookmark candidate');
+        if (fixture.nonPublicPages.includes(row.page)) return [];
+        return [
+          {
+            id: row._id,
+            user: { kind: 'reference' as const, value: row.user },
+            createdAt: row.createdAt,
+            page: { id: row.page, path: `/relations-contract-${row.page}`, creator: null, lastUpdateUser: null },
+          },
+        ];
+      }),
+  };
 }
 
 export function createInMemoryActivityRepository(fixture: PageRelationsFixture): Pick<ActivityRepository, 'listPageLikeTimestamps'> {
@@ -501,12 +538,49 @@ export function describeCommentRepositoryContract(name: string, makeHarness: Mak
 
 export function describeBookmarkRepositoryContract(name: string, makeHarness: Maker<BookmarkRepository>): void {
   withHarness(name, 'bookmark', makeHarness, (get) => {
+    const window = (limit: number, offset = 0) => ({ limit, offset });
     it('counts every stored bookmark row of the user, whether or not its Page still exists', async () => {
       const { fixture, repository } = get();
       const { users } = fixture;
-      expect(await repository.countByUserId(users.first)).toBe(3);
+      expect(await repository.countByUserId(users.first)).toBe(4);
       expect(await repository.countByUserId(users.second)).toBe(1);
       expect(await repository.countByUserId(users.stranger)).toBe(0);
+    });
+
+    it('locates the newest window of stored bookmarks whose Page exists, as candidates holding the Page id alone', async () => {
+      const { fixture, repository } = get();
+      const { pages, users } = fixture;
+      const candidates = await repository.locateWindowByUser({ ownerId: users.first, window: window(10) });
+      expect(candidates).toEqual([{ pageId: pages.private }, { pageId: pages.other }, { pageId: pages.like }]);
+      expect(await repository.locateWindowByUser({ ownerId: users.stranger, window: window(10) })).toEqual([]);
+    });
+
+    it('cuts the window over the stored rows first and leaves a bookmark of a missing Page out without making room for another', async () => {
+      const { fixture, repository } = get();
+      const { pages, users } = fixture;
+      // Stored newest first: private, other, deleted (no Page), like.
+      expect(await repository.locateWindowByUser({ ownerId: users.first, window: window(2, 1) })).toEqual([{ pageId: pages.other }]);
+      expect(await repository.locateWindowByUser({ ownerId: users.first, window: window(2, 2) })).toEqual([{ pageId: pages.like }]);
+      expect(await repository.locateWindowByUser({ ownerId: users.first, window: window(2, 4) })).toEqual([]);
+    });
+
+    it('completes the given candidates in order as plain rows, leaving a Page that is not public out', async () => {
+      const { fixture, repository } = get();
+      const { pages, users } = fixture;
+      const candidates = await repository.locateWindowByUser({ ownerId: users.first, window: window(10) });
+      const rows = await repository.completeReadable(candidates);
+      expect(rows.map((row) => row.page.id)).toEqual([pages.other, pages.like]);
+      expect(rows[0]).toMatchObject({ user: { kind: 'reference', value: users.first }, createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, 30)) });
+      expect(typeof rows[0].id).toBe('string');
+      expect((await repository.completeReadable([candidates[2], candidates[1]])).map((row) => row.page.id)).toEqual([pages.like, pages.other]);
+      expect(await repository.completeReadable([])).toEqual([]);
+    });
+
+    it('refuses a candidate it did not locate, even a copy of one it did', async () => {
+      const { fixture, repository } = get();
+      const [candidate] = await repository.locateWindowByUser({ ownerId: fixture.users.first, window: window(10) });
+      await expect(repository.completeReadable([{ ...candidate }])).rejects.toThrow();
+      await expect(repository.completeReadable([{ pageId: fixture.pages.like }])).rejects.toThrow();
     });
   });
 }

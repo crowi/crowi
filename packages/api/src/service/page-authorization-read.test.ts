@@ -28,12 +28,14 @@ import { loadLivePageEvidence } from './page-access/inherited-from';
 import { readPolicyByScope } from 'src/models/page-access-policy';
 import { assessManagerLoss, compareAndSetRoleIds, readUserAuthorizationState } from 'src/models/user-authorization-state';
 import { buildReadEvidenceClause } from 'src/models/page-read-evidence';
-import type { Decision } from './page-authorization';
+import { type Decision, AuthorizationUnstableError } from './page-authorization';
+import * as evaluatorSpy from './page-authorization-evaluator';
 import { describeModelPage, resolveModelAccessContext, setRequestAuthorityForTests } from './page-authorization-evaluator';
 import {
   assertAuthorizationFragmentWithinBudget,
   authorizePageAccessView,
   authorizePageRead,
+  authorizeCandidatePagesRead,
   authorizePagesRead,
   evaluatePageAccessLevel,
   AuthorizationQueryTooLargeError,
@@ -572,6 +574,41 @@ describe('page authorization read adapter', () => {
         expect(scopeOf(hiddenHead._id)).toEqual({ anchorPageId: hidden, path: null });
         expect(scopeOf(shownHead._id)).toEqual({ anchorPageId: shown, path: '/usage/shown' });
       });
+    });
+  });
+
+  describe('authorizeCandidatePagesRead', () => {
+    it('judges at read level and lifecycle any: a trashed Page stays readable where the live batch hides it, and a stub never is', async () => {
+      const trash = await rawRow(await insertRawPage({ status: 'deleted', grant: 1 }));
+      const live = await rawRow(await insertRawPage({ status: 'published', grant: 1 }));
+      const decisions = await authorizeCandidatePagesRead(crowi, [trash, live], actor._id);
+      expect([...decisions.values()]).toEqual(['allow', 'allow']);
+      expect([...(await authorizePagesRead(crowi, [trash, live], actor._id)).values()]).toEqual(['deny-hidden', 'allow']);
+      // The read-evidence conditions of the read level apply: a private Page naming no creator is hidden.
+      const creatorless = await rawRow(await insertRawPage({ status: 'published', grant: 2, grantedUsers: [actor._id] }));
+      expect((await authorizeCandidatePagesRead(crowi, [creatorless], actor._id)).get(hexOf((creatorless as { _id: Types.ObjectId })._id))).toBe('deny-hidden');
+    });
+
+    it('resolves nothing for no Pages', async () => {
+      setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+      const resolve = jest.spyOn(evaluatorSpy, 'resolveModelAccessContext');
+      expect((await authorizeCandidatePagesRead(crowi, [], actor._id)).size).toBe(0);
+      expect(resolve).not.toHaveBeenCalled();
+    });
+
+    it('hides every Page for an explicit denial, where an unstable resolution throws and the older batch still hides them', async () => {
+      setRequestAuthorityForTests(crowi, { mode: 'model', version: 1 });
+      const live = await rawRow(await insertRawPage({ status: 'published', grant: 1 }));
+      const id = hexOf((live as { _id: Types.ObjectId })._id);
+      const resolve = jest.spyOn(evaluatorSpy, 'resolveModelAccessContext');
+
+      resolve.mockResolvedValue({ kind: 'denied' } as never);
+      expect((await authorizeCandidatePagesRead(crowi, [live], actor._id)).get(id)).toBe('deny-hidden');
+
+      resolve.mockResolvedValue({ kind: 'unstable' } as never);
+      await expect(authorizeCandidatePagesRead(crowi, [live], actor._id)).rejects.toBeInstanceOf(AuthorizationUnstableError);
+      expect((await authorizePagesRead(crowi, [live], actor._id)).get(id)).toBe('deny-hidden');
+      expect((await authorizePagesRead(crowi, [live], actor._id, 'read', { lifecycle: 'any' })).get(id)).toBe('deny-hidden');
     });
   });
 
