@@ -11,6 +11,7 @@ import {
   listSourceRoots,
   scanCapabilityReferences,
   scanDeadSymbolCallers,
+  scanBookmarkListRoutes,
   scanPageRelationWriteRoutes,
   scanPageWriteSites,
   scanPointerDerivedReadArguments,
@@ -91,6 +92,57 @@ describe('Page write and Revision read registry gate', () => {
     program = undefined as unknown as ts.Program;
     pageScan = undefined as unknown as typeof pageScan;
     revisionScan = undefined as unknown as typeof revisionScan;
+  });
+
+  describe('bookmark list routes', () => {
+    const EXPECTED = [
+      { route: 'getUserBookmarksRoute', handler: 'handleUserBookmarks', service: 'services.listUserBookmarks', hasDirectRead: false },
+      { route: 'listMyBookmarksRoute', handler: 'handleMyBookmarks', service: 'listMyBookmarks', hasDirectRead: false },
+    ];
+    const HEADER = `
+      declare const getUserBookmarksRoute: unknown; declare const listMyBookmarksRoute: unknown;
+      declare const handleUserBookmarks: (...a: any[]) => any; declare const handleMyBookmarks: (...a: any[]) => any;
+      declare const debug: (...a: any[]) => void; declare const authorizePagesRead: (...a: any[]) => any;
+      declare const Bookmark: { findByUserId(...a: any[]): any; find(...a: any[]): any };
+      declare const crowi: { model(name: string): any };
+    `;
+    const scanBoth = (userBody: string, bookmarkBody: string) =>
+      scanBookmarkListRoutes(
+        fixture({
+          'packages/api/src/hono/handlers/user.ts': `${HEADER}
+            export const registerUserRoutes = (app: any, services: any) => app
+              .openapi(getUserBookmarksRoute, async (c: any) => { ${userBody} });`,
+          'packages/api/src/hono/handlers/bookmark.ts': `${HEADER}
+            export const registerBookmarkRoutes = (app: any, listMyBookmarks: any) => app
+              .openapi(listMyBookmarksRoute, async (c: any) => { ${bookmarkBody} });`,
+        }),
+        { repoRoot: '/virtual-repo' },
+      );
+    const USER_OK = `const u = c.get('user'); debug('x', u._id); try { const r = await handleUserBookmarks({ id: u._id.toHexString() }, services.listUserBookmarks); return c.json(r.body, 200); } catch (e) { return c.json({}, 500); }`;
+    const MINE_OK = `const u = c.get('user'); try { return c.json(await handleMyBookmarks({ id: u._id.toHexString() }, listMyBookmarks), 200); } catch (e) { return c.json({}, 500); }`;
+
+    it('finds exactly the two list routes of the real tree, each through its handler and injected service with no direct read', () => {
+      expect(scanBookmarkListRoutes(program, { repoRoot: REPO_ROOT })).toEqual(EXPECTED);
+      expect(scanBoth(USER_OK, MINE_OK)).toEqual(EXPECTED);
+    });
+
+    it.each([
+      ['a model call', `${USER_OK} crowi.model('Bookmark');`],
+      ['an old list reader', `${USER_OK} Bookmark.findByUserId(1);`],
+      ['an authorization call', `${USER_OK} authorizePagesRead(1);`],
+      ['a computed member call', `${USER_OK} (Bookmark as any)['find'](1);`],
+      ['an alias of a model call', `${USER_OK} const B = Bookmark; B.find(1);`],
+      ['a local function', `${USER_OK} const f = () => 1;`],
+      ['a second handler call', `${USER_OK} handleUserBookmarks({}, services.listUserBookmarks);`],
+    ])('flags a direct read in the callback: %s', (_name, body) => {
+      expect(scanBoth(body, MINE_OK)[0]).toMatchObject({ route: 'getUserBookmarksRoute', hasDirectRead: true });
+    });
+
+    it('reports a removed handler call and another service as different sites', () => {
+      expect(scanBoth(`return c.json({}, 200);`, MINE_OK)[0]).toEqual({ route: 'getUserBookmarksRoute', handler: '', service: '', hasDirectRead: false });
+      expect(scanBoth(USER_OK.replace('services.listUserBookmarks', 'services.other'), MINE_OK)[0].service).toBe('services.other');
+      expect(scanBoth(USER_OK, MINE_OK.replace('listMyBookmarks)', 'somethingElse)'))[1].service).toBe('somethingElse');
+    });
   });
 
   describe('relation write routes', () => {

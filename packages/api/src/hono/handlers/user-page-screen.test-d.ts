@@ -1,13 +1,15 @@
-import type { ListPagesResponse, UserPageResponse } from '@crowi/api-contract';
+import type { ListMyBookmarksResponse, ListPagesResponse, UserBookmarksResponse, UserPageResponse } from '@crowi/api-contract';
 import type { Types } from 'mongoose';
 
-import type { BookmarkListMetadata } from 'src/repository/bookmark-repository';
+import type { BookmarkCandidate, BookmarkListMetadata, BookmarkListRowSource, BookmarkRepository } from 'src/repository/bookmark-repository';
 import type { PageListRowSource } from 'src/repository/page-repository';
 import type { CreatorPageListResult } from 'src/service/creator-page-list';
-import type { LegacyProfileBookmarkReader, LegacyProfileBookmarkRow } from 'src/service/legacy-profile-bookmark-reader';
+import type { BookmarkListResult, EnrichedBookmarkRow, ListMyBookmarks, ListUserBookmarks } from 'src/service/bookmark-list';
+import type { PageCandidateReadAuthorizer } from 'src/service/page-candidate-read-authorizer';
 import type { UserPageResult } from 'src/service/user-page';
 
 import type { CreatorPageListHttpResult } from './page-list';
+import type { UserBookmarksHttpResult } from './bookmark-list';
 import type { UserPageHttpResult } from './user-page';
 
 // Compile-only checks: nothing here runs. `@ts-expect-error` lines must keep failing to compile.
@@ -44,16 +46,34 @@ export const withoutAccess: CreatorRow = {
 type ProfileRow = Extract<UserPageResult, { kind: 'ok' }>['recentPages'][number];
 assertType<Equal<'access' extends keyof ProfileRow ? true : false, false>>();
 
-// Ids are strings and times are Date or null: the bridge's rows and the stored-bookmark metadata hold no Mongo value.
+// Ids are strings and times are Date or null: a bookmark's rows and its stored-bookmark metadata hold no Mongo value.
 assertType<Equal<BookmarkListMetadata['id'], string>>();
 assertType<Equal<BookmarkListMetadata['createdAt'], Date | null>>();
-assertType<Equal<LegacyProfileBookmarkRow['page'], PageListRowSource>>();
-declare const read: LegacyProfileBookmarkReader;
-void read({ ownerId: 'a', actorId: 'b', window: { limit: 10, offset: 0 } });
+assertType<Equal<BookmarkListRowSource['page'], PageListRowSource>>();
+// A candidate holds the Page's id alone; the repository's operations take no actor and no Mongo option.
+assertType<Equal<BookmarkCandidate, Readonly<{ pageId: string }>>>();
+declare const bookmarks: BookmarkRepository;
+void bookmarks.locateWindowByUser({ ownerId: 'a', window: { limit: 10, offset: 0 } });
 // @ts-expect-error an owner is a string id, not an ObjectId
-void read({ ownerId: {} as Types.ObjectId, actorId: 'b', window: { limit: 10, offset: 0 } });
+void bookmarks.locateWindowByUser({ ownerId: {} as Types.ObjectId, window: { limit: 10, offset: 0 } });
 // @ts-expect-error the window is limit and offset, not a Mongo option
-void read({ ownerId: 'a', actorId: 'b', window: { sort: { createdAt: -1 } } });
+void bookmarks.locateWindowByUser({ ownerId: 'a', window: { sort: { createdAt: -1 } } });
+// @ts-expect-error the repository is not told who is reading
+void bookmarks.locateWindowByUser({ ownerId: 'a', actorId: 'b', window: { limit: 10, offset: 0 } });
+// The authorizer hands back the same candidate type it was given.
+declare const authorizer: PageCandidateReadAuthorizer<BookmarkCandidate>;
+assertType<Equal<Awaited<ReturnType<typeof authorizer.authorizeCandidates>>, readonly BookmarkCandidate[]>>();
+// The list rows are enriched page rows without an access.
+assertType<Equal<'access' extends keyof EnrichedBookmarkRow['page'] ? true : false, false>>();
+declare const listMine: ListMyBookmarks;
+declare const listOthers: ListUserBookmarks;
+assertType<Equal<Awaited<ReturnType<typeof listMine>>, BookmarkListResult>>();
+void listMine({ actorId: 'a', window: { limit: 10, offset: 0 } });
+void listOthers({ actorId: 'a', username: 'b', window: { limit: 10, offset: 0 } });
+// A bookmark list answers a body of the public type, or the fixed not-found body.
+declare const others: UserBookmarksHttpResult;
+export const othersBody: UserBookmarksResponse | { error: { code: 'USER_NOT_FOUND'; message: 'User not found' } } = others.body;
+assertType<Equal<UserBookmarksResponse, ListMyBookmarksResponse>>();
 export const withMongoUser: BookmarkListMetadata = {
   id: 'a',
   // @ts-expect-error a reference is a string, not an ObjectId

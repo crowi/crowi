@@ -88,6 +88,9 @@ export default (crowi: Crowi) => {
    * One page of a user's bookmarks, as seen by `requestUser`: public Pages the requester may read. `total` counts
    * the stored bookmark rows, not the readable ones — paging runs over the rows, and a page of results may come
    * back shorter than `limit`.
+   *
+   * Kept for plugins that call it through the declared Bookmark model. Core's own lists (the profile, the user's and
+   * my bookmark lists) read through the Bookmark repository and the bookmark list service instead.
    */
   BookmarkSchema.statics.findByUserId = async function (userId, option: { limit?: number; offset?: number }, requestUser: Pick<UserDocument, '_id'>) {
     const limit = option.limit || 50;

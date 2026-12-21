@@ -1,6 +1,7 @@
 import type { PageListRowSource } from 'src/repository/page-repository';
 import type { UserProfileRow } from 'src/repository/user-repository';
-import type { LegacyProfileBookmarkReader, LegacyProfileBookmarkRow } from 'src/service/legacy-profile-bookmark-reader';
+import type { BookmarkCandidate, BookmarkListRowSource } from 'src/repository/bookmark-repository';
+import type { PageCandidateReadAuthorizer } from 'src/service/page-candidate-read-authorizer';
 import type { PageListReadAuthorizer } from 'src/service/page-list-read-authorizer';
 import type { PageListReadScope } from 'src/service/page-list-read-scope';
 import { PAGE_LIST_USERS as U } from 'src/test/page-list-repository-contract';
@@ -12,7 +13,7 @@ const OWNER = U.alice;
 const VIEWER = U.bob;
 const row = (id: string): PageListRowSource => ({ id, path: `/p/${id}`, creator: null, lastUpdateUser: null });
 const scopeOf = (actorId: string, lifecycle: 'live' | 'any' = 'live'): PageListReadScope => ({ kind: 'legacy', authority: 'legacy', actorId, lifecycle });
-const bookmarkRow = (id: string, pageId: string, extra: Partial<LegacyProfileBookmarkRow> = {}): LegacyProfileBookmarkRow => ({
+const bookmarkRow = (id: string, pageId: string, extra: Partial<BookmarkListRowSource> = {}): BookmarkListRowSource => ({
   id,
   user: { kind: 'reference', value: OWNER },
   createdAt: new Date('2026-01-01T00:00:00Z'),
@@ -24,7 +25,7 @@ const profile = (status: number | undefined = 2): UserProfileRow => ({ id: OWNER
 type Calls = string[];
 const build = (
   overrides: Partial<UserPageDependencies> = {},
-  state: { created?: PageListRowSource[]; bookmarks?: LegacyProfileBookmarkRow[]; user?: UserProfileRow | null } = {},
+  state: { created?: PageListRowSource[]; bookmarks?: BookmarkListRowSource[]; user?: UserProfileRow | null } = {},
 ) => {
   const calls: Calls = [];
   const likedBy = new Set<string>();
@@ -36,9 +37,14 @@ const build = (
       calls.push('created'), { rows: state.created ?? [], total: 42 }
     ),
   );
-  const recentBookmarks = jest.fn<ReturnType<LegacyProfileBookmarkReader>, Parameters<LegacyProfileBookmarkReader>>(
-    async () => (calls.push('bookmarks'), state.bookmarks ?? []),
+  // The stored window: one candidate per row, authorized as a whole and completed to the rows given.
+  const candidates: BookmarkCandidate[] = (state.bookmarks ?? []).map(({ page }) => ({ pageId: page.id }));
+  const recentBookmarks = jest.fn(async (_input: { ownerId: string; window: { limit: number; offset: number } }) => (calls.push('bookmarks'), candidates));
+  const authorizeCandidates = jest.fn<Promise<readonly BookmarkCandidate[]>, [string, readonly BookmarkCandidate[]]>(
+    async (_actorId, given) => (calls.push('bookmarks-authorize'), given),
   );
+  const completeReadable = jest.fn(async (_authorized: readonly BookmarkCandidate[]) => (calls.push('bookmarks-complete'), state.bookmarks ?? []));
+  const bookmarkAuthorizer: PageCandidateReadAuthorizer<BookmarkCandidate> = { authorizeCandidates };
   const likes: UserPageDependencies['likes'] = {
     countByUserId: async () => (calls.push('likes-count'), 7),
     countByPageIds: jest.fn(async (ids: readonly string[]) => (calls.push('like-counts'), new Map(ids.map((id) => [id, 2])))),
@@ -48,14 +54,26 @@ const build = (
     users: { findByUsername: jest.fn(async () => (calls.push('user'), state.user === undefined ? profile() : state.user)) },
     authorizer,
     pages: { listByCreator },
-    bookmarks: { countByUserId: async () => (calls.push('bookmarks-count'), 5) },
+    bookmarks: { countByUserId: async () => (calls.push('bookmarks-count'), 5), locateWindowByUser: recentBookmarks, completeReadable },
+    bookmarkAuthorizer,
     likes,
     seen: { countByPageIds: jest.fn(async (ids: readonly string[]) => (calls.push('seen-counts'), new Map(ids.map((id) => [id, 3])))) },
     comments: { countByCreatorId: async () => (calls.push('comments-count'), 9) },
-    recentBookmarks,
     ...overrides,
   };
-  return { service: createUserPageService(deps), calls, authorizer, listByCreator, recentBookmarks, likes, likedBy, deps };
+  return {
+    service: createUserPageService(deps),
+    calls,
+    authorizer,
+    listByCreator,
+    recentBookmarks,
+    authorizeCandidates,
+    completeReadable,
+    candidates,
+    likes,
+    likedBy,
+    deps,
+  };
 };
 
 describe('isViewableUserStatus', () => {
@@ -92,13 +110,17 @@ describe('user page service', () => {
     expect((await service({ username: 'owner', actorId: VIEWER })).kind).toBe('ok');
   });
 
-  it('looks the user up once, issues one live scope for the viewer, and starts the four reads before awaiting any', async () => {
+  it('looks the user up once, issues one live scope for the viewer, and starts the five reads before awaiting any', async () => {
     const gates: (() => void)[] = [];
     const wait = () => new Promise<void>((resolve) => gates.push(resolve));
     const started: string[] = [];
     const t = build({
       pages: { listByCreator: jest.fn(async () => (started.push('created'), await wait(), { rows: [], total: 1 })) },
-      bookmarks: { countByUserId: async () => (started.push('bookmarks'), await wait(), 1) },
+      bookmarks: {
+        countByUserId: async () => (started.push('bookmarks'), await wait(), 1),
+        locateWindowByUser: async () => (started.push('recent'), await wait(), []),
+        completeReadable: async () => [],
+      },
       likes: {
         countByUserId: async () => (started.push('likes'), await wait(), 1),
         countByPageIds: async () => new Map(),
@@ -108,8 +130,7 @@ describe('user page service', () => {
     });
     const pending = t.service({ username: 'owner', actorId: VIEWER });
     await new Promise((resolve) => setImmediate(resolve));
-    expect(started.sort()).toEqual(['bookmarks', 'comments', 'created', 'likes']);
-    expect(t.recentBookmarks).not.toHaveBeenCalled();
+    expect(started.sort()).toEqual(['bookmarks', 'comments', 'created', 'likes', 'recent']);
     gates.forEach((open) => open());
     expect((await pending).kind).toBe('ok');
     expect(t.authorizer).toHaveBeenCalledTimes(1);
@@ -121,11 +142,20 @@ describe('user page service', () => {
     const result = await t.service({ username: 'owner', actorId: VIEWER });
     if (result.kind !== 'ok') throw new Error('expected ok');
     expect(t.listByCreator).toHaveBeenCalledWith(OWNER, expect.objectContaining({ actorId: VIEWER, lifecycle: 'live' }), { limit: 10, offset: 0 });
-    expect(t.recentBookmarks).toHaveBeenCalledWith({ ownerId: OWNER, actorId: VIEWER, window: { limit: 10, offset: 0 } });
+    expect(t.recentBookmarks).toHaveBeenCalledWith({ ownerId: OWNER, window: { limit: 10, offset: 0 } });
     expect(result).toMatchObject({ createdPagesCount: 42, bookmarksCount: 5, likesCount: 7, commentsCount: 9 });
   });
 
-  it('reads the recent bookmarks only after every count and the creator list succeeded', async () => {
+  it('authorizes the bookmark candidates for the viewer on their own, not through the creator list scope', async () => {
+    const t = build({}, { bookmarks: [bookmarkRow('b1', 'q1')] });
+    await t.service({ username: 'owner', actorId: VIEWER });
+    expect(t.authorizeCandidates).toHaveBeenCalledTimes(1);
+    expect(t.authorizeCandidates).toHaveBeenCalledWith(VIEWER, t.candidates);
+    expect(t.authorizeCandidates.mock.calls[0][1][0]).toBe(t.candidates[0]);
+    expect(t.completeReadable.mock.calls[0][0][0]).toBe(t.candidates[0]);
+  });
+
+  it('keeps the profile failing when a read fails', async () => {
     const t = build({
       comments: {
         countByCreatorId: async () => {
@@ -134,7 +164,6 @@ describe('user page service', () => {
       },
     });
     await expect(t.service({ username: 'owner', actorId: VIEWER })).rejects.toThrow('count failed');
-    expect(t.recentBookmarks).not.toHaveBeenCalled();
   });
 
   it('rejects a scope issued for another actor or lifecycle before any read', async () => {
@@ -142,6 +171,7 @@ describe('user page service', () => {
       const t = build({ authorizer: async () => scope });
       await expect(t.service({ username: 'owner', actorId: VIEWER })).rejects.toThrow();
       expect(t.listByCreator).not.toHaveBeenCalled();
+      expect(t.recentBookmarks).not.toHaveBeenCalled();
       expect(t.calls).toEqual(['user']);
     }
   });
@@ -193,6 +223,6 @@ describe('user page service', () => {
     const [a, b] = await Promise.all([t.service({ username: 'owner', actorId: VIEWER }), t.service({ username: 'owner', actorId: U.carol })]);
     expect(a.kind === 'ok' && b.kind === 'ok').toBe(true);
     expect(t.listByCreator.mock.calls.map((call) => call[1].actorId).sort()).toEqual([VIEWER, U.carol].sort());
-    expect(t.recentBookmarks.mock.calls.map((call) => call[0].actorId).sort()).toEqual([VIEWER, U.carol].sort());
+    expect(t.recentBookmarks).toHaveBeenCalledTimes(2);
   });
 });

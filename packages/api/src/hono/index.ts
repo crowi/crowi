@@ -25,7 +25,6 @@ import { createMongooseActivityRepository } from '../repository/mongoose/activit
 import { createMongooseBacklinkRepository } from '../repository/mongoose/backlink-repository';
 import { createMongooseBookmarkRepository } from '../repository/mongoose/bookmark-repository';
 import { createMongooseCommentRepository, toCommentRow } from '../repository/mongoose/comment-repository';
-import { createMongooseLegacyProfileBookmarkReader } from '../repository/mongoose/legacy-profile-bookmark-reader';
 import { createMongooseLikeRepository } from '../repository/mongoose/like-repository';
 import { createMongooseMemberListRepository } from '../repository/mongoose/member-list-repository';
 import { createMongoosePageRepository } from '../repository/mongoose/page-repository';
@@ -34,6 +33,7 @@ import { createMongooseSeenRepository } from '../repository/mongoose/seen-reposi
 import { createMongooseUserRepository } from '../repository/mongoose/user-repository';
 import { createMongooseWatcherRepository } from '../repository/mongoose/watcher-repository';
 import { createBacklinkListService } from '../service/backlink-list';
+import { createBookmarkListServices } from '../service/bookmark-list';
 import { createCreatorPageListService } from '../service/creator-page-list';
 import { createPageAutocompleteService } from '../service/page-autocomplete';
 import { createPageChildrenService } from '../service/page-children';
@@ -117,6 +117,7 @@ import { createCors } from './middleware/cors';
 import { createRequestScope, REQUEST_ID_HEADER } from './middleware/request-scope';
 import { createSecurityHeaders } from './middleware/security-headers';
 import { createPageListAccessAuthorizer, createPageListReadAuthorizer } from './page-list-read-authorizer';
+import { createBookmarkCandidateReadAuthorizer } from './page-candidate-read-authorizer';
 import { createPageReadAuthorizer } from './page-read-authorizer';
 import { createPageLikeEffects } from './page-like-effects';
 import { createPageLikeService } from 'src/service/page-like';
@@ -301,7 +302,15 @@ export const buildHonoApp = (crowi: Crowi) => {
   const pageRepository = createMongoosePageRepository(crowi.model('Page'));
   const pageListReadAuthorizer = createPageListReadAuthorizer(crowi);
   const commentRepository = createMongooseCommentRepository(crowi.model('Comment'));
-  const bookmarkModel = crowi.model('Bookmark');
+  const bookmarkRepository = createMongooseBookmarkRepository(crowi.model('Bookmark'));
+  const bookmarkAuthorizer = createBookmarkCandidateReadAuthorizer(crowi, bookmarkRepository.candidateStorage);
+  const bookmarkListServices = createBookmarkListServices({
+    users: userRepository,
+    bookmarks: bookmarkRepository,
+    bookmarkAuthorizer,
+    likes: likeRepository,
+    seen: seenRepository,
+  });
   const userPageListServices = createUserPageListServices({
     users: userRepository,
     authorizer: pageListReadAuthorizer,
@@ -313,16 +322,16 @@ export const buildHonoApp = (crowi: Crowi) => {
     users: userRepository,
     authorizer: pageListReadAuthorizer,
     pages: pageRepository,
-    bookmarks: createMongooseBookmarkRepository(bookmarkModel),
+    bookmarks: bookmarkRepository,
+    bookmarkAuthorizer,
     likes: likeRepository,
     comments: commentRepository,
     seen: seenRepository,
-    recentBookmarks: createMongooseLegacyProfileBookmarkReader(bookmarkModel),
   });
-  const withUser = registerUserRoutes(withOAuth, crowi, { ...userPageListServices, getUserPage });
+  const withUser = registerUserRoutes(withOAuth, crowi, { ...userPageListServices, getUserPage, listUserBookmarks: bookmarkListServices.listUserBookmarks });
   const listMembers = createMemberListService({ members: createMongooseMemberListRepository(crowi.model('User')) });
   const withMemberList = registerMemberListRoutes(withUser, crowi, listMembers);
-  const withBookmark = registerBookmarkRoutes(withMemberList, crowi);
+  const withBookmark = registerBookmarkRoutes(withMemberList, crowi, bookmarkListServices.listMyBookmarks);
   const pageReadAuthorizers = createPageReadAuthorizer(crowi, pageRepository.viewStorage, pageRepository.mutationStorage);
   const pageReadAuthorizer = pageReadAuthorizers.authorizeRelated;
   const revisionModel = crowi.model('Revision');
