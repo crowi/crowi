@@ -65,11 +65,7 @@ if tmux has-session -t "=$repo" 2>/dev/null; then
   target_args=(-t "=$repo:")
 fi
 
-# Worktree sessions run without the advisor tool (sotarok's decision): an
-# implementation session that gets stuck asks the manager over agmsg instead.
-# The variable reaches the session and every subagent and Workflow agent in it,
-# so a settings.json that sets advisorModel again cannot bring it back.
-env_args=(-e CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1)
+env_args=()
 
 # GW_CLAUDE_CONFIG_DIR picks the Claude Code account the worktree session runs
 # under (its CLAUDE_CONFIG_DIR). crowi-kickoff sets it so implementation
