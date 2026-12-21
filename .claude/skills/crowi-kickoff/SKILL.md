@@ -226,7 +226,7 @@ main を揃えた後に続けて行う。main の取り込みと送信は上の�
 
 ```bash
 git config "branch.<id>/impl.crowiLine" <line>
-GW_CLAUDE_MODEL=sonnet gw start <id> <line>   # hook が .feature-state 配線 + tmux window + claude 起動までやる
+GW_CLAUDE_MODEL=sonnet GW_CLAUDE_CONFIG_DIR="$HOME/.claude-p2b" gw start <id> <line>   # hook が .feature-state 配線 + tmux window + claude 起動までやる
 ```
 
 - `<line>` が main のときも記録する (記録の無いブランチも main として扱われるが、明示しておくと読み違えない)。
@@ -236,6 +236,7 @@ GW_CLAUDE_MODEL=sonnet gw start <id> <line>   # hook が .feature-state 配線 +
   `claude --model <name>` に変換する。実装は sonnet で十分(spec が
   implementation-ready であることは Step 2 で判定済み)。**セッション起動後に
   `/model` を送ってはいけない** — 理由は Step 5 の 3。
+- **実装のセッションは p2b のアカウントで起動する** (sotarok の決定)。`GW_CLAUDE_CONFIG_DIR` は `.gw/tmux-claude.sh` が window の `CLAUDE_CONFIG_DIR` に渡す (`claude-p2b` と同じ `~/.claude-p2b`)。manager と planner のセッションは既定のアカウントのまま。
 - **gw が無い環境では中止**(`git worktree add` 直呼びはしない — 既存規約)。
 - hook が seed した worktree 側 `queue.json` の `currentTask` を上書き。
   `queue.json` への直接 Write/Edit は PreToolUse hook が拒否するので、
@@ -267,6 +268,7 @@ bash "$WT/.claude/scripts/task-state.sh" queue set-current "<id>"
    2 秒間隔で poll(上限 60 秒)し、その **pane_id** を投入先にする。判定は
    `grep -E '\|([0-9]+\.[0-9]+\.[0-9]+|claude)$'` のように両方を受ける(片方だけにすると、
    Claude Code の版によって起動した session を見つけられず止まる)。
+   見つけたら、その pane のプロセスが p2b のアカウントで動いていることを確かめる: `ps eww -o command= -p "$(tmux display -p -t <pane_id> '#{pane_pid}')" | tr ' ' '\n' | grep -qx "CLAUDE_CONFIG_DIR=$HOME/.claude-p2b"`。通らなければ (project-local の `.gwrc` が未承認で global の hook が起動した、など) 指示を投入せず、6 の手動手順を表示して報告する。
 3. **モデルの切り替えは送らない**。実装モデルは Step 4 の `GW_CLAUDE_MODEL=sonnet`
    が起動フラグとして渡しているので、この段階での操作は不要。**`/model sonnet` を
    send-keys してはいけない** — Claude Code はその選択を `~/.claude/settings.json` の
@@ -305,7 +307,7 @@ MSG
    作成済みなので Step 6 の報告に含める):
 
 ```
-cd <worktree-abs-path> && claude
+cd <worktree-abs-path> && CLAUDE_CONFIG_DIR="$HOME/.claude-p2b" claude --model sonnet
 → 最初に: /agmsg actas <id>        (受信を自分宛に絞る。省くと他 role 宛まで流れ込む)
 → 続けて: actas-claim.sh で delivery=native を確かめ、出ないときだけ ~/.dotfiles/bin/agmsg-wait <id> を background Bash (timeout 2147483647) で起動 (Monitor は使わない)
 → 記録:   node .claude/scripts/session-recovery.mjs claim --role implementer --task <id>

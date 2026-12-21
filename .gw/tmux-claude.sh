@@ -71,13 +71,19 @@ fi
 # so a settings.json that sets advisorModel again cannot bring it back.
 env_args=(-e CLAUDE_CODE_DISABLE_ADVISOR_TOOL=1)
 
+# GW_CLAUDE_CONFIG_DIR picks the Claude Code account the worktree session runs
+# under (its CLAUDE_CONFIG_DIR). crowi-kickoff sets it so implementation
+# sessions run on a different account from the manager and planner sessions,
+# which keep the default one (sotarok's decision).
+[ -n "${GW_CLAUDE_CONFIG_DIR:-}" ] && env_args+=(-e "CLAUDE_CONFIG_DIR=${GW_CLAUDE_CONFIG_DIR}")
+
 # Hand tmux the argv directly instead of a command string: a string is run
 # through a shell, so a quote inside any value (a model name here) would end
 # the quoting and the rest would be read as shell syntax.
 if [ "${GW_TMUX_CLAUDE_DRYRUN:-0}" = "1" ]; then
   printf 'tmux new-window'
   [ "${#target_args[@]}" -gt 0 ] && printf ' -t %q' "${target_args[1]}"
-  printf ' %s %q' "${env_args[0]}" "${env_args[1]}"
+  for ((i = 0; i < ${#env_args[@]}; i += 2)); do printf ' %s %q' "${env_args[i]}" "${env_args[i + 1]}"; done
   printf ' -c %q -n %q -- claude --remote-control %q --name %q' "$wt" "$winname" "$name" "$name"
   [ -n "${GW_CLAUDE_MODEL:-}" ] && printf ' --model %q' "$GW_CLAUDE_MODEL"
   [ "${#add_dir_args[@]}" -gt 0 ] && printf ' --add-dir %q' "$main/.feature-state"
