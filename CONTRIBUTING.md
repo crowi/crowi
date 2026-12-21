@@ -60,7 +60,8 @@ become issues or PRs.
 
 ## Development basics
 
-See [CLAUDE.md](CLAUDE.md) and [README](README.md) for the monorepo layout and
-dev commands. In short: `docker compose up -d` for infra, `pnpm dev` for
+See [Set up a development environment](https://crowi.wiki/en/docs/develop/dev-setup)
+and [Architecture](https://crowi.wiki/en/docs/develop/architecture) for the dev
+commands and the monorepo layout, and [CLAUDE.md](CLAUDE.md) for the conventions. In short: `docker compose up -d` for infra, `pnpm dev` for
 api+web, `pnpm test` / `pnpm lint` must be green, commit messages follow
 Conventional Commits in English.
