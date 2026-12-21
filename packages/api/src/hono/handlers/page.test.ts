@@ -11,7 +11,14 @@ import { PageContentTypeConflictError } from 'src/models/page';
 import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
 import * as deletionModule from 'src/service/page-history/deletion';
 import { VALID_ARTIFACT_HTML, validArtifactHtml } from 'src/test/artifact-fixtures';
-import { accessKeyFor, deletePageRowAfterPrepareRevision, failNativeCalls, newDriverFailure, withPointerGateHeld } from 'src/test/authorization-fixtures';
+import {
+  accessKeyFor,
+  captureQueries,
+  deletePageRowAfterPrepareRevision,
+  failNativeCalls,
+  newDriverFailure,
+  withPointerGateHeld,
+} from 'src/test/authorization-fixtures';
 import { type ConfigRow, restoreCrowiConfig, snapshotCrowiConfig } from 'src/test/config-snapshot';
 import { enableArmsForTest, pushRevisionForTest, resetArmsForTest, updatePageForTest } from 'src/test/page-write-helpers';
 import { app, crowi, Fixture, responseBarrier } from 'src/test/setup';
@@ -7117,6 +7124,151 @@ describe('Routes /api/pages/children (Hono listPageChildren — depth)', () => {
     const res = await request(app).get('/api/pages/children').set(authHeaders(accessToken)).query({ path: MONTH, depth: 5 });
     expect(res.status).toBe(400);
     expect(res.body.error.code).toBe('VALIDATION_ERROR');
+  });
+});
+
+describe('Routes /api/pages/children (Hono listPageChildren — contract and stored legacy values)', () => {
+  const PATH_PREFIX = '/hono-page-children-legacy-test/';
+  let accessToken: string;
+  let userId: string;
+  let userDoc: { _id: Types.ObjectId; email: string };
+
+  beforeAll(async () => {
+    const seeded = await createTestUser({ name: 'ChildrenLegacy Test', username: 'childrenLegacyTester', email: 'children-legacy-tester@example.com' });
+    accessToken = seeded.accessToken;
+    userId = seeded.user._id.toString();
+    userDoc = { _id: seeded.user._id, email: 'children-legacy-tester@example.com' };
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await cleanupPathPrefix(PATH_PREFIX);
+  });
+
+  const children = (query: Record<string, unknown>, token = accessToken) => request(app).get('/api/pages/children').set(authHeaders(token)).query(query);
+  /** A stored row with only the fields the read filter and the sidebar use, so an unusual stored value can be set without a model cast. */
+  const store = (path: string, fields: Record<string, unknown> = {}) =>
+    crowi.model('Page').collection.insertOne({
+      path,
+      status: 'published',
+      grant: 1,
+      redirectTo: null,
+      creator: new Types.ObjectId(userId),
+      lastUpdateUser: new Types.ObjectId(userId),
+      updatedAt: new Date('2026-03-04T05:06:07Z'),
+      ...fields,
+    });
+  const without = (field: string) => ({ [field]: undefined });
+  const userFinds = (records: ReturnType<typeof captureQueries>['records']) =>
+    records.filter((record) => record.model === 'User' && record.op === 'find' && '_id' in record.filter);
+
+  it('answers 401 without a token, 403 for an OAuth token without pages:read, and the same tree for one with it', async () => {
+    await store(`${PATH_PREFIX}c1/leaf`);
+    expect((await request(app).get('/api/pages/children').query({ path: PATH_PREFIX })).status).toBe(401);
+    const util = createJwtUtil(crowi);
+    expect(
+      (await children({ path: PATH_PREFIX }, util.signOauthAccessToken({ user: userDoc, scopes: ['attachments:read'], clientId: 'crowi-cli' }))).status,
+    ).toBe(403);
+    const allowed = await children({ path: PATH_PREFIX }, util.signOauthAccessToken({ user: userDoc, scopes: ['pages:read'], clientId: 'crowi-cli' }));
+    expect(allowed.status).toBe(200);
+    expect(allowed.body.children.map((child: { path: string }) => child.path)).toEqual([`${PATH_PREFIX}c1/`]);
+  });
+
+  it('answers an empty tree for a path with nothing readable and for the root, and a 400 for a depth the contract does not know', async () => {
+    const none = await children({ path: `${PATH_PREFIX}nothing-here` });
+    expect([none.status, none.body]).toEqual([200, { children: [] }]);
+    await store(`${PATH_PREFIX}root-check/x`);
+    const root = await children({ path: '/' });
+    expect(root.status).toBe(200);
+    expect(root.body.children.some((child: { path: string }) => child.path === PATH_PREFIX)).toBe(true);
+    expect((await children({ path: PATH_PREFIX, depth: 0 })).status).toBe(400);
+  });
+
+  it('keeps every node and every count when the stored last editors are missing, null or empty, and shows the editor of a valid one', async () => {
+    await store(`${PATH_PREFIX}ed/missing`, without('lastUpdateUser'));
+    await store(`${PATH_PREFIX}ed/null`, { lastUpdateUser: null });
+    await store(`${PATH_PREFIX}ed/empty`, { lastUpdateUser: '' });
+    await store(`${PATH_PREFIX}ed/valid`);
+    const capture = captureQueries();
+    let res: Awaited<ReturnType<typeof children>>;
+    try {
+      res = await children({ path: `${PATH_PREFIX}ed` });
+    } finally {
+      capture.restore();
+    }
+    expect(res.status).toBe(200);
+    const byName = Object.fromEntries(res.body.children.map((child: { segment: string }) => [child.segment, child]));
+    expect(Object.keys(byName).sort()).toEqual(['empty', 'missing', 'null', 'valid']);
+    for (const name of ['missing', 'null', 'empty'])
+      expect({ name, updater: byName[name].updater, at: byName[name].lastUpdatedAt }).toEqual({ name, updater: null, at: '2026-03-04T05:06:07.000Z' });
+    expect(byName.valid.updater).toMatchObject({ id: userId, username: 'childrenLegacyTester' });
+    // One lookup, for the one valid id only.
+    const lookups = userFinds(capture.records);
+    expect(lookups).toHaveLength(1);
+    expect(JSON.stringify(lookups[0].filter)).toContain(userId);
+    expect(JSON.stringify(lookups[0].filter)).not.toContain('""');
+  });
+
+  it('looks no editor up when every representative has none', async () => {
+    await store(`${PATH_PREFIX}none/missing`, without('lastUpdateUser'));
+    await store(`${PATH_PREFIX}none/null`, { lastUpdateUser: null });
+    await store(`${PATH_PREFIX}none/empty`, { lastUpdateUser: '' });
+    const capture = captureQueries();
+    let res: Awaited<ReturnType<typeof children>>;
+    try {
+      res = await children({ path: `${PATH_PREFIX}none` });
+    } finally {
+      capture.restore();
+    }
+    expect(res.body.children).toHaveLength(3);
+    expect(res.body.children.every((child: { updater: unknown }) => child.updater === null)).toBe(true);
+    expect(userFinds(capture.records)).toHaveLength(0);
+  });
+
+  it('does not read the stored editor of a row that is not the representative: a bad value in a portal, a deeper page or a malformed path changes nothing', async () => {
+    await store(`${PATH_PREFIX}rep/page`);
+    await store(`${PATH_PREFIX}rep/page/`, { lastUpdateUser: 'not-an-object-id' });
+    await store(`${PATH_PREFIX}rep/page/deeper`, { lastUpdateUser: 123 });
+    await store(`${PATH_PREFIX}rep/page//malformed`, { lastUpdateUser: 'also-not-an-id' });
+    const res = await children({ path: `${PATH_PREFIX}rep` });
+    expect(res.status).toBe(200);
+    expect(res.body.children).toHaveLength(1);
+    expect(res.body.children[0]).toMatchObject({ isPage: true, hasPortal: true, count: 1, updater: { id: userId } });
+  });
+
+  it('answers the empty tree, as before, when the representative editor is a value that is no ObjectId', async () => {
+    await store(`${PATH_PREFIX}bad/page`, { lastUpdateUser: 'not-an-object-id' });
+    const res = await children({ path: `${PATH_PREFIX}bad` });
+    expect([res.status, res.body]).toEqual([200, { children: [] }]);
+  });
+
+  it('writes the representative time as before from a stored string, and shows no time for an empty one', async () => {
+    await store(`${PATH_PREFIX}time/iso`, { updatedAt: '2026-02-03T04:05:06.000Z' });
+    await store(`${PATH_PREFIX}time/plain`, { updatedAt: 'tuesday' });
+    await store(`${PATH_PREFIX}time/empty`, { updatedAt: '' });
+    await store(`${PATH_PREFIX}time/missing`, without('updatedAt'));
+    const res = await children({ path: `${PATH_PREFIX}time` });
+    expect(res.status).toBe(200);
+    expect(
+      Object.fromEntries(res.body.children.map((child: { segment: string; lastUpdatedAt: string | null }) => [child.segment, child.lastUpdatedAt])),
+    ).toEqual({
+      iso: '2026-02-03T04:05:06.000Z',
+      plain: 'tuesday',
+      empty: null,
+      missing: null,
+    });
+  });
+
+  it('answers the empty tree, as before, when a portal or deeper page that competes for the representative stored its time as a string', async () => {
+    await store(`${PATH_PREFIX}cmp/folder/`, { updatedAt: '2026-02-03T04:05:06.000Z' });
+    await store(`${PATH_PREFIX}cmp/folder/page`);
+    const res = await children({ path: `${PATH_PREFIX}cmp` });
+    expect([res.status, res.body]).toEqual([200, { children: [] }]);
+    // A page of its own at the node is the representative and takes no part in the comparison.
+    await store(`${PATH_PREFIX}cmp2/node`, { updatedAt: '2026-02-03T04:05:06.000Z' });
+    await store(`${PATH_PREFIX}cmp2/node/page`);
+    const own = await children({ path: `${PATH_PREFIX}cmp2` });
+    expect(own.body.children[0]).toMatchObject({ segment: 'node', lastUpdatedAt: '2026-02-03T04:05:06.000Z' });
   });
 });
 

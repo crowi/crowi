@@ -154,7 +154,7 @@ export function useCreateDraft() {
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: draftsKeys.all });
       // A draft is visible to its author in the parent's child listing
-      // (`findChildSegments` includes own drafts), so the sidebar tree
+      // (the listing includes the author's own drafts), so the sidebar tree
       // (`pageChildrenKeys`) and any page list (`pageListKeys`) must
       // refresh too — both live under `PAGE_LIST_FAMILY_ROOT`. Without
       // this, returning to an already-cached parent omits the just-created

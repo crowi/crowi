@@ -34,6 +34,8 @@ import { createMongooseUserRepository } from '../repository/mongoose/user-reposi
 import { createMongooseWatcherRepository } from '../repository/mongoose/watcher-repository';
 import { createAuthTestResultStoreGetter } from '../service/auth-test-sign-in-store';
 import { createCreatorPageListService } from '../service/creator-page-list';
+import { createPageAutocompleteService } from '../service/page-autocomplete';
+import { createPageChildrenService } from '../service/page-children';
 import { createFederatedHandoffStore } from '../service/federated-handoff';
 import { createMemberListService } from '../service/member-list';
 import { requireRevisionReaderSnapshot } from '../service/page-access/revision-reachability';
@@ -394,6 +396,13 @@ export const buildHonoApp = (crowi: Crowi) => {
     likes: likeRepository,
     seen: seenRepository,
   });
+  const listPageChildren = createPageChildrenService({
+    authorizer: pageListReadAuthorizer,
+    pages: pageRepository,
+    users: userRepository,
+    access: pageListAccessAuthorizer,
+  });
+  const autocompletePages = createPageAutocompleteService({ authorizer: pageListReadAuthorizer, pages: pageRepository });
   const writes = {
     setPageLike: createPageLikeService({
       authorizer: pageReadAuthorizers.authorizeMutation,
@@ -414,6 +423,7 @@ export const buildHonoApp = (crowi: Crowi) => {
       recordRecentlyViewedPage,
       listPagesByPath,
       listPagesByCreator,
+      listPageChildren,
     },
     writes,
   );
@@ -441,7 +451,7 @@ export const buildHonoApp = (crowi: Crowi) => {
   // `middleware/auth.ts`'s doc comment). Rate limiting wraps the two
   // autocomplete endpoints (60/min) and `uploadAttachment` (20/min).
   const withDraft = registerDraftRoutes(withPresence, crowi);
-  const withAutocomplete = registerAutocompleteRoutes(withDraft, crowi);
+  const withAutocomplete = registerAutocompleteRoutes(withDraft, crowi, autocompletePages);
   const withAttachment = registerAttachmentRoutes(withAutocomplete, crowi);
   // Signed-URL upload: begin (`/pages/:pageId/attachment-uploads`) rides on
   // the revision-owned `/pages/*` jwtAuth apply; the PUT

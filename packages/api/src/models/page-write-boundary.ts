@@ -120,7 +120,6 @@ export const PAGE_MODEL_READ_STATICS: ReadonlySet<string> = new Set([
   'findReadableList',
   'findChildrenByPath',
   'findSubpagesByUserNamespace',
-  'findChildSegments',
   'findUnfurlablePages',
   'findUnfurlablePagesByIds',
   'findUnfurlablePagesByPaths',

@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import mongoose, { Schema, Types } from 'mongoose';
 import { createPluginContext } from 'src/plugin/plugin-context';
 import type Crowi from 'src/crowi';
@@ -786,9 +787,54 @@ describe('実repoのsource scanでPage view receiverの全member呼出しがread
     const repoRoot = nodePath.resolve(__dirname, '../../../..');
     const names = ['locatePageForRead', 'authorizeLocatedPageRead', 'completeLocatedPageRead', 'findReadableList', 'locateListPortalForRead'];
     expect(boundary.PAGE_MODEL_READ_STATICS.has('findPortalPage')).toBe(false);
+    expect(boundary.PAGE_MODEL_READ_STATICS.has('findChildSegments')).toBe(false);
     for (const name of names) expect(boundary.PAGE_MODEL_READ_STATICS.has(name)).toBe(true);
     const called = new Set(scan.scanPageViewMemberCalls(scan.createRepoProgram(repoRoot), { repoRoot }).map((call) => call.member));
     for (const name of names) expect(called.has(name)).toBe(true);
+  });
+
+  it('calls no static of the old sidebar read, and reads the Page rows of the sidebar and the completion only in the repository and the access adapter', () => {
+    const repoRoot = nodePath.resolve(__dirname, '../../../..');
+    const calls = scan.scanPageViewMemberCalls(scan.createRepoProgram(repoRoot), { repoRoot });
+    expect(calls.filter((call) => call.member === 'findChildSegments')).toEqual([]);
+    const reads = (file: string) => calls.filter((call) => call.file === file && call.member === 'find').map((call) => call.symbol);
+    expect(reads('packages/api/src/repository/mongoose/page-repository.ts').sort()).toEqual(
+      expect.arrayContaining(['createMongoosePageRepository.listChildDescendants', 'createMongoosePageRepository.findAutocompleteCandidates']),
+    );
+    expect(reads('packages/api/src/hono/page-list-read-authorizer.ts')).toHaveLength(1);
+    expect(reads('packages/api/src/hono/handlers/autocomplete.ts')).toEqual([]);
+  });
+
+  it('keeps the children branch of the page routes free of Page model calls', () => {
+    const repoRoot = nodePath.resolve(__dirname, '../../../..');
+    const file = 'packages/api/src/hono/handlers/page.ts';
+    const lines = readFileSync(nodePath.join(repoRoot, file), 'utf8').split('\n');
+    const start = lines.findIndex((line) => line.includes('.openapi(listPageChildrenRoute, async')) + 1;
+    const end = lines.findIndex((line) => line.includes('.openapi(createPageRoute, async')) + 1;
+    expect(start).toBeGreaterThan(0);
+    expect(end).toBeGreaterThan(start);
+    const calls = scan.scanPageViewMemberCalls(scan.createRepoProgram(repoRoot), { repoRoot });
+    // The scan sees this file's other branches, so an empty answer here is about the branch and not a blind scan.
+    expect(calls.filter((call) => call.file === file).length).toBeGreaterThan(0);
+    expect(calls.filter((call) => call.file === file && call.line >= start && call.line < end)).toEqual([]);
+  });
+
+  it('reports a find in a property arrow a PageModel-typed repository factory returns, with the line of the call', () => {
+    const program = scan.createFixtureProgram({
+      'packages/api/src/models/page.ts': `
+        export interface PageModel { find(...a: any[]): any }
+      `,
+      'packages/api/src/repository/fixture.ts': `
+        import type { PageModel } from '../models/page';
+        export const createRepo = (pages: PageModel) => ({
+          list: async () => {
+            return pages.find({});
+          },
+        });
+      `,
+    });
+    const calls = scan.scanPageViewMemberCalls(program, { repoRoot: '/virtual-repo' });
+    expect(calls).toEqual([{ file: 'packages/api/src/repository/fixture.ts', symbol: 'createRepo.list', member: 'find', line: 5 }]);
   });
 
   it('reports pushRevision, removePage and deleteOne reached through a binding, a chain, a PageModel argument and crowi.model inside page.ts, and not the raw Model', () => {

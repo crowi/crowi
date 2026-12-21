@@ -1,6 +1,6 @@
 import type { PageCallerAccess } from '@crowi/api-contract';
 
-import type { PageListRowSource, PageViewRow, PortalCandidate } from 'src/repository/page-repository';
+import type { PageChildDescendantRow, PageListRowSource, PageViewRow, PortalCandidate } from 'src/repository/page-repository';
 import type { CallerAccessCredential } from 'src/service/page-caller-access';
 import type { PageListLifecycle, PageListReadScope } from 'src/service/page-list-read-scope';
 
@@ -14,7 +14,10 @@ export type PageListReadAuthorizer = (
 
 /** A row the repository returned, which the access projection finds the very record it was read from by identity. */
 export type ListAccessTarget = PageListRowSource | PageViewRow;
-export type ListAccessBatch = Readonly<{ scope: PageListReadScope; rows: readonly ListAccessTarget[] }>;
+export type ListAccessBatch =
+  | Readonly<{ kind?: never; scope: PageListReadScope; rows: readonly ListAccessTarget[] }>
+  /** Sidebar rows: only the ones a scan of the very scope returned are projected, from a fresh read of their ids. */
+  | Readonly<{ kind: 'children'; scope: PageListReadScope; rows: readonly PageChildDescendantRow[] }>;
 export type ListAccessMap = ReadonlyMap<string, PageCallerAccess | null>;
 
 export type PageListAccessAuthorizer = Readonly<{

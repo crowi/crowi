@@ -303,15 +303,18 @@ describe('caller access on page reads (GET /pages, /pages/list, /pages/children,
       await asModel(async () => {
         // Between the scan and the re-read the page moves to the trash, which the live read filter no longer returns.
         const Page = crowi.model('Page');
-        const scan = Page.findChildSegments.bind(Page);
-        jest.spyOn(Page, 'findChildSegments').mockImplementation(async (path, viewer, depth, options) =>
-          scan(path, viewer, depth, {
-            projectAccess: async (ids) => {
+        const find = Page.find.bind(Page);
+        jest.spyOn(Page, 'find').mockImplementation(((filter: Record<string, unknown>, ...rest: unknown[]) => {
+          const query = (find as (...args: unknown[]) => { exec: () => Promise<unknown> })(filter, ...rest);
+          if (filter && '$and' in filter && '_id' in filter) {
+            const exec = query.exec.bind(query);
+            query.exec = async () => {
               await Page.collection.updateOne({ _id: gone._id }, { $set: { status: 'deleted' } });
-              return options?.projectAccess ? options.projectAccess(ids) : new Map();
-            },
-          }),
-        );
+              return exec();
+            };
+          }
+          return query;
+        }) as never);
         const res = await request(app).get('/api/pages/children').query({ path: PREFIX }).set(authHeaders(reader.accessToken));
         expect(res.status).toBe(200);
         const node = (segment: string) => res.body.children.find((n: { segment: string }) => n.segment === segment);
@@ -627,9 +630,27 @@ describe('caller access on page reads (GET /pages, /pages/list, /pages/children,
         expect(segments(afterFailure)).toEqual(['area', 'doc']);
         for (const n of afterFailure.body.children) expect([n.pageAccess, n.portalAccess]).toEqual([null, null]);
 
-        jest.spyOn(crowi.model('Page'), 'findChildSegments').mockRejectedValue(new Error('scan failed'));
+        jest.restoreAllMocks();
+        const Page = crowi.model('Page');
+        const find = Page.find.bind(Page);
+        const failScan = jest.spyOn(Page, 'find').mockImplementation(((filter: Record<string, unknown>, ...rest: unknown[]) => {
+          if (filter && filter.path instanceof RegExp && !('_id' in filter)) throw new Error('scan failed');
+          return (find as (...args: unknown[]) => unknown)(filter, ...rest);
+        }) as never);
         const failedScan = await tree();
         expect([failedScan.status, failedScan.body]).toEqual([200, { children: [] }]);
+        failScan.mockRestore();
+
+        jest.spyOn(readAdapter, 'readPageListScope').mockRejectedValue(new Error('scope failed'));
+        const failedScope = await tree();
+        expect([failedScope.status, failedScope.body]).toEqual([200, { children: [] }]);
+        jest.restoreAllMocks();
+
+        jest.spyOn(crowi.model('User'), 'find').mockImplementation((() => {
+          throw new Error('updater lookup failed');
+        }) as never);
+        const failedUpdaters = await tree();
+        expect([failedUpdaters.status, failedUpdaters.body]).toEqual([200, { children: [] }]);
       });
     });
   });
