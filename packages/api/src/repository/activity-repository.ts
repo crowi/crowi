@@ -11,6 +11,8 @@ export type ActivityRepository = Readonly<{
   listPageLikeTimestamps: (pageId: string, userIds: readonly string[]) => Promise<readonly PageLikeActivityRow[]>;
   /** Saves the actor's LIKE of the page. Starting its notifications is left to the caller. */
   savePageLike: (pageId: string, actorId: string) => Promise<ActivityReference>;
+  /** Saves the actor's COMMENT activity for the comment on the page. Starting its notifications is left to the caller. */
+  savePageComment: (pageId: string, actorId: string, commentId: string) => Promise<ActivityReference>;
   /** Every LIKE of the page by the actor whose target is the page's id, on the connection's default read preference. */
   findPageLikes: (pageId: string, actorId: string) => Promise<readonly ActivityReference[]>;
   /** Deletes exactly `activities`, which `findPageLikes` returned for this page and actor. */

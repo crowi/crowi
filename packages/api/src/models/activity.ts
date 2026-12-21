@@ -1,6 +1,7 @@
 import Debug from 'debug';
 import { Document, Model, model, Schema, Types } from 'mongoose';
 import Crowi from 'src/crowi';
+import type { CommentDocument } from 'src/models/comment';
 import ActivityDefine from 'src/util/activity-define';
 import { selectReadableRecipients } from 'src/util/notification-recipients';
 
@@ -24,6 +25,8 @@ export interface ActivityModel extends Model<ActivityDocument> {
   createByParameters(parameters: any): Promise<ActivityDocument>;
   removeByParameters(parameters: any): any;
   createByPageComment(comment: any): Promise<ActivityDocument>;
+  /** Saves a COMMENT like `createByPageComment`, but leaves starting the watcher fan-out to the caller (`startWatcherFanOut`). */
+  createCommentForService(source: Pick<CommentDocument, '_id' | 'page' | 'creator'>): Promise<ActivityDocument>;
   removeByPageCommentDelete(comment: any): Promise<{ deletedCount: number }>;
   createByPageLike(page: any, user: any): Promise<ActivityDocument>;
   removeByPageUnlike(page: any, user: any): Promise<{ deletedCount: number }>;
@@ -81,6 +84,29 @@ export default (crowi: Crowi) => {
   activitySchema.index({ target: 1, action: 1 });
   activitySchema.index({ user: 1, createdAt: -1 });
 
+  /** The COMMENT Activity row of a Comment: shared by its creation, its explicit save and its removal. */
+  const pageCommentParameters = (comment: Pick<CommentDocument, '_id' | 'page' | 'creator'>) => ({
+    user: comment.creator,
+    targetModel: ActivityDefine.MODEL_PAGE,
+    target: comment.page,
+    eventModel: ActivityDefine.MODEL_COMMENT,
+    event: comment._id,
+    action: ActivityDefine.ACTION_COMMENT,
+  });
+
+  /**
+   * Saves an Activity without the post-save fan-out. The flag lives only on this Document instance, for this save, and
+   * is never stored.
+   */
+  const saveForService = async (activity: ActivityDocument): Promise<ActivityDocument> => {
+    activity.$locals.skipServiceWatcherFanOut = true;
+    try {
+      return await activity.save();
+    } finally {
+      delete activity.$locals.skipServiceWatcherFanOut;
+    }
+  };
+
   /**
    * @param {object} parameters
    * @return {Promise}
@@ -109,16 +135,15 @@ export default (crowi: Crowi) => {
    * @return {Promise}
    */
   activitySchema.statics.createByPageComment = function (comment) {
-    const parameters = {
-      user: comment.creator,
-      targetModel: ActivityDefine.MODEL_PAGE,
-      target: comment.page,
-      eventModel: ActivityDefine.MODEL_COMMENT,
-      event: comment._id,
-      action: ActivityDefine.ACTION_COMMENT,
-    };
+    return this.createByParameters(pageCommentParameters(comment));
+  };
 
-    return this.createByParameters(parameters);
+  /**
+   * The service-owned comment: the same row `createByPageComment` saves, without the post-save fan-out. The service
+   * starts the fan-out itself once the save has returned.
+   */
+  activitySchema.statics.createCommentForService = function (source) {
+    return saveForService(new Activity(pageCommentParameters(source)));
   };
 
   /**
@@ -126,16 +151,7 @@ export default (crowi: Crowi) => {
    * @return {Promise}
    */
   activitySchema.statics.removeByPageCommentDelete = function (comment) {
-    const parameters = {
-      user: comment.creator,
-      targetModel: ActivityDefine.MODEL_PAGE,
-      target: comment.page,
-      eventModel: ActivityDefine.MODEL_COMMENT,
-      event: comment._id,
-      action: ActivityDefine.ACTION_COMMENT,
-    };
-
-    return this.removeByParameters(parameters);
+    return this.removeByParameters(pageCommentParameters(comment));
   };
 
   /**
@@ -176,18 +192,14 @@ export default (crowi: Crowi) => {
    * fan-out itself once the save has returned. The flag lives only on this Document instance and is never stored.
    */
   activitySchema.statics.createLikeForService = async function (pageId, actorId) {
-    const activity = new Activity({
-      user: actorId,
-      targetModel: ActivityDefine.MODEL_PAGE,
-      target: pageId,
-      action: ActivityDefine.ACTION_LIKE,
-    });
-    activity.$locals.skipServiceLikeFanOut = true;
-    try {
-      return await activity.save();
-    } finally {
-      delete activity.$locals.skipServiceLikeFanOut;
-    }
+    return saveForService(
+      new Activity({
+        user: actorId,
+        targetModel: ActivityDefine.MODEL_PAGE,
+        target: pageId,
+        action: ActivityDefine.ACTION_LIKE,
+      }),
+    );
   };
 
   /**
@@ -333,7 +345,7 @@ export default (crowi: Crowi) => {
   activitySchema.statics.startWatcherFanOut = startWatcherFanOut;
 
   activitySchema.post('save', (savedActivity: ActivityDocument) => {
-    if (savedActivity.action === ActivityDefine.ACTION_MENTION || savedActivity.$locals.skipServiceLikeFanOut === true) {
+    if (savedActivity.action === ActivityDefine.ACTION_MENTION || savedActivity.$locals.skipServiceWatcherFanOut === true) {
       return;
     }
     startWatcherFanOut(savedActivity);

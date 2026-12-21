@@ -66,6 +66,9 @@ export interface InstallPageWriteBoundaryOptions {
  * `completeLocatedPageRead` steps), the primary existence count (all a recorded view needs besides the read), and
  * `populatePageData`.
  *
+ * A comment post needs only the read `findById` (the status and path it compares) and the sanctioned `updateCommentCount`
+ * command that every Comment save and removal already used; it adds nothing to either list.
+ *
  * The backlink list adds nothing to it: its repository adapter reads source Pages by joining the Page collection
  * (named from `collection.name`) inside one aggregation, and calls no Page static.
  * The bookmark lists read their Pages through the Bookmark model's `populate` and the Page `find` of that populate,

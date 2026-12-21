@@ -165,6 +165,11 @@ export const createMongoosePageRepository = (
         .countDocuments({ _id: new Types.ObjectId(pageId) })
         .read('primary')
         .exec()) > 0,
+    // Primary-pinned: the comparison must see a trash or rename that committed after the Comment was inserted.
+    readCommentPostSnapshot: async (pageId) => {
+      const page = await pages.findById(new Types.ObjectId(pageId)).select('status path').read('primary').lean().exec();
+      return page == null ? null : { status: page.status ?? null, path: page.path };
+    },
     // The Page the authorization allowed is populated again as it stands; it is neither read nor authorized anew.
     readMutationResponse: async (scope) => toPageMutationRowSource(await pages.populatePageData(mutationStorage.get(scope), null)),
     findView: async (scope) => {
