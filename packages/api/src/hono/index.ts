@@ -124,6 +124,7 @@ import { createBookmarkCandidateReadAuthorizer } from './page-candidate-read-aut
 import { createPageReadAuthorizer } from './page-read-authorizer';
 import { createPageLikeEffects } from './page-like-effects';
 import { createPageLikeService } from 'src/service/page-like';
+import { createPageSeenWriteService } from 'src/service/page-seen-write';
 import { createWatchStatusWriteService } from 'src/service/page-watch-write';
 import { createPageRevisionReadAuthorizer } from './revision-list-authorizer';
 
@@ -351,7 +352,6 @@ export const buildHonoApp = (crowi: Crowi) => {
   const listSeenUsers = createSeenUsersLister({ users: userRepository });
   const pageRelationReads = {
     getSeenUsers: createSeenUsersService({ authorizer: pageReadAuthorizer, seen: seenRepository, listSeenUsers }),
-    listSeenUsers,
     getWatchStatus: createWatchStatusService({ authorizer: pageReadAuthorizer, watchers: watcherRepository }),
     getLikers: createLikersService({
       authorizer: pageReadAuthorizer,
@@ -427,6 +427,7 @@ export const buildHonoApp = (crowi: Crowi) => {
       ...createPageLikeEffects(crowi, activityRepository.activityStorage),
     }),
     setWatchStatus: createWatchStatusWriteService({ authorizer: pageReadAuthorizer, watchers: watcherRepository }),
+    markPageSeen: createPageSeenWriteService({ authorizer: pageReadAuthorizer, pages: pageRepository, seen: seenRepository, listSeenUsers }),
   };
   const withPage = registerPageRoutes(
     withPageHistory,

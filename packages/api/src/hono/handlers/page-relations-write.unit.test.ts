@@ -1,8 +1,10 @@
 import type { PageMutationRow } from 'src/repository/page-repository';
+import type { UserProfileRow } from 'src/repository/user-repository';
 import type { SetPageLike } from 'src/service/page-like';
+import type { MarkPageSeen } from 'src/service/page-seen-write';
 import type { SetWatchStatus } from 'src/service/page-watch-write';
 
-import { handlePageLike, handleWatchStatusWrite } from './page-relations-write';
+import { handlePageLike, handlePageSeenWrite, handleWatchStatusWrite } from './page-relations-write';
 
 const PAGE = 'a'.repeat(24);
 const ACTOR = 'b'.repeat(24);
@@ -41,6 +43,50 @@ describe('page like handler', () => {
   it('lets a failure of the service propagate', async () => {
     await expect(
       handlePageLike({ pageId: PAGE, actorId: ACTOR, liked: true }, async () => {
+        throw new Error('down');
+      }),
+    ).rejects.toThrow('down');
+  });
+});
+
+describe('page seen write handler', () => {
+  const user = {
+    id: ACTOR,
+    username: 'ann',
+    name: 'Ann',
+    email: 'ann@example.com',
+    image: null,
+    introduction: '',
+    admin: false,
+    status: 2,
+    createdAt: null,
+  } as unknown as UserProfileRow;
+  const ok: MarkPageSeen = async () => ({ kind: 'ok', users: [user], count: 3 });
+
+  it('refuses a malformed or upper-case id with 400 before the service is called', async () => {
+    const service = jest.fn(ok);
+    expect(await handlePageSeenWrite({ pageId: 'not-an-id', actorId: ACTOR }, service)).toMatchObject({ status: 400 });
+    expect(await handlePageSeenWrite({ pageId: PAGE.toUpperCase(), actorId: ACTOR }, service)).toMatchObject({ status: 400 });
+    expect(service).not.toHaveBeenCalled();
+  });
+
+  it('answers a hidden page with the one 404', async () => {
+    expect(await handlePageSeenWrite({ pageId: PAGE, actorId: ACTOR }, async () => ({ kind: 'hidden' }))).toMatchObject({ status: 404 });
+  });
+
+  it('passes the input as it is and projects the viewers as public users with the full count', async () => {
+    const service = jest.fn(ok);
+    const result = await handlePageSeenWrite({ pageId: PAGE, actorId: ACTOR }, service);
+    expect(result).toMatchObject({ status: 200, body: { seenUsersCount: 3 } });
+    if (result.status !== 200) return;
+    expect(result.body.seenUsers).toHaveLength(1);
+    expect(result.body.seenUsers[0]).toMatchObject({ _id: ACTOR, username: 'ann', name: 'Ann' });
+    expect(service).toHaveBeenCalledWith({ pageId: PAGE, actorId: ACTOR });
+  });
+
+  it('lets a failure of the service propagate', async () => {
+    await expect(
+      handlePageSeenWrite({ pageId: PAGE, actorId: ACTOR }, async () => {
         throw new Error('down');
       }),
     ).rejects.toThrow('down');

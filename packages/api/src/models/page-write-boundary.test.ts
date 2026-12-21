@@ -1152,9 +1152,38 @@ describe('the like and unlike relation-write path under the closed Page view', (
   const { createPageReadAuthorizer } = require('src/hono/page-read-authorizer') as typeof import('src/hono/page-read-authorizer');
   const { createMongoosePageRepository } = require('src/repository/mongoose/page-repository') as typeof import('src/repository/mongoose/page-repository');
   const { createPageViaApi, createTestUser } = require('src/test/test-helpers') as typeof import('src/test/test-helpers');
+  const { createMongooseSeenRepository } = require('src/repository/mongoose/seen-repository') as typeof import('src/repository/mongoose/seen-repository');
+  const { createMongooseUserRepository } = require('src/repository/mongoose/user-repository') as typeof import('src/repository/mongoose/user-repository');
+  const { createSeenUsersLister } = require('src/service/page-relations-read') as typeof import('src/service/page-relations-read');
+  const { createPageSeenWriteService } = require('src/service/page-seen-write') as typeof import('src/service/page-seen-write');
   /* eslint-enable @typescript-eslint/no-require-imports */
 
   afterEach(() => setPageWriteBoundaryMode(crowi, 'compatibility'));
+
+  it('records a view through the closed Page model', async () => {
+    const stamp = Date.now();
+    const { user, accessToken } = await createTestUser({ name: 'seen', username: `seen-${stamp}`, email: `seen-${stamp}@example.test` });
+    const page = await createPageViaApi(accessToken, `/user/${user.username}/seen-closed`, 'body');
+    const Seen = crowi.model('Seen');
+    const repository = createMongoosePageRepository(crowi.model('Page'));
+    const authorizers = createPageReadAuthorizer(crowi, repository.viewStorage, repository.mutationStorage);
+    const markPageSeen = createPageSeenWriteService({
+      authorizer: authorizers.authorizeRelated,
+      pages: repository,
+      seen: createMongooseSeenRepository(Seen),
+      listSeenUsers: createSeenUsersLister({ users: createMongooseUserRepository(crowi.model('User')) }),
+    });
+
+    try {
+      setPageWriteBoundaryMode(crowi, 'closed');
+      const result = await markPageSeen({ pageId: page._id, actorId: user._id.toString() });
+      expect(result).toMatchObject({ kind: 'ok', count: 1 });
+      expect(result.kind === 'ok' && result.users.map((viewer) => viewer.id)).toEqual([user._id.toString()]);
+      expect(() => crowi.model('Page').updateOne({ _id: page._id }, { $set: { path: '/x' } })).toThrow(PageWriteBoundaryError);
+    } finally {
+      await Seen.removeByPageId(page._id);
+    }
+  });
 
   it('authorizes, checks existence and reads the response through the real repository while a raw Page write is still refused', async () => {
     const stamp = Date.now();

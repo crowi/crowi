@@ -6,7 +6,9 @@ import type { RevisionMetaContent } from 'src/models/revision';
 import type { UserDocument } from 'src/models/user';
 import { renderFallbackCard } from 'src/renderer/core/link-card/render-card';
 import { RENDERER_PIPELINE_VERSION } from 'src/renderer/version';
+import { computePageViewArtifacts } from 'src/service/page-view';
 import { crowi } from 'src/test/setup';
+import { pushRevisionForTest } from 'src/test/page-write-helpers';
 import { createPageViaApi, createTestUser } from 'src/test/test-helpers';
 import { toPageMutationResponse } from './page-mutation-response';
 import { toPageViewResponse } from './page-view-response';
@@ -1260,6 +1262,99 @@ describe('toPageViewRowSource — the same page JSON as the document mapper', ()
     const bare = Object.assign(unpopulated as NonNullable<typeof unpopulated>, { likerCount: 0, seenUsersCount: 0, isLiked: false }) as unknown as EnrichedPage;
     expect(viewJson(unpopulated as NonNullable<typeof unpopulated>)).toEqual(documentJson(bare));
     expect(viewJson(unpopulated as NonNullable<typeof unpopulated>)).not.toHaveProperty('revision');
+  });
+
+  it('shared detail conversion preserves stored render source and legacy dates', async () => {
+    const { user, accessToken } = await createTestUser({ name: 'pvr3', username: `pvr3-${Date.now()}`, email: `pvr3-${Date.now()}@example.test` });
+    const created = await createPageViaApi(accessToken, `/user/${user.username}/pvr3`, '# Head\n\ntext');
+    const Page = crowi.model('Page');
+    const page = await Page.findPageByIdAndGrantedUser(created._id, user);
+    const row = toPageViewRowSource(page);
+    const mutation = toPageMutationRowSource(page);
+
+    // The live Revision's stored AST is the same object, not a copy; meta comes from the plain revision.
+    const live = page.revision as unknown as PopulatedRevision;
+    expect(row.renderSource?.renderedAst).toBe(live.renderedAst);
+    expect(row.revision?.renderedAst).toBe(live.renderedAst);
+    expect(row.renderSource?.body).toBe(live.body);
+    expect(row.revision?.meta).toEqual(row.renderSource?.meta);
+    // The mutation row is the view row's common part: same base and revision, no render properties.
+    expect(mutation.revision).toEqual(expect.objectContaining({ id: row.revision?.id, body: row.revision?.body }));
+    for (const key of ['meta', 'renderedAst', 'rendererVersion', 'renderSource']) expect(mutation).not.toHaveProperty(key);
+    expect(mutation.revision).not.toHaveProperty('renderedAst');
+    expect(mutation.createdAt).toEqual(row.createdAt);
+
+    // A legacy row without dates keeps both projections at null, and a missing Revision leaves both without one.
+    const bare = (await Page.findOne({ _id: created._id })) as NonNullable<Awaited<ReturnType<typeof Page.findOne>>>;
+    bare.set('createdAt', undefined);
+    bare.set('updatedAt', undefined);
+    expect(toPageViewRowSource(bare)).toMatchObject({ createdAt: null, updatedAt: null, revision: null, renderSource: null });
+    expect(toPageMutationRowSource(bare)).toMatchObject({ createdAt: null, updatedAt: null });
+    expect(toPageMutationRowSource(bare)).not.toHaveProperty('revision');
+  });
+
+  it('preserves populated revisions without stored meta', async () => {
+    const stamp = Date.now();
+    const { user, accessToken } = await createTestUser({ name: 'pvr4', username: `pvr4-${stamp}`, email: `pvr4-${stamp}@example.test` });
+    const Page = crowi.model('Page');
+    const Revision = crowi.model('Revision');
+    const relations = { likerCount: 1, seenUsersCount: 2, isLiked: false };
+    const legacy = await createPageViaApi(accessToken, `/user/${user.username}/pvr4-md`, '# Legacy Heading\n\nbody text');
+    const artifactBody = '<html><body>artifact</body></html>';
+    const artifactPage = await Page.create({
+      path: `/user/${user.username}/pvr4-artifact`,
+      creator: user._id,
+      lastUpdateUser: user._id,
+      grant: 1,
+      grantedUsers: [],
+    });
+    const artifactRevision = await Revision.prepareRevision(artifactPage, artifactBody, user, {
+      contentType: 'artifact',
+      artifactPreWrite: { ok: true, body: artifactBody },
+    });
+    await pushRevisionForTest(artifactPage, artifactRevision, user);
+
+    // The legacy Markdown Revision predates stored meta, AST and renderer version.
+    await Revision.collection.updateOne({ _id: new Types.ObjectId(legacy.revision._id) }, { $unset: { meta: 1, renderedAst: 1, rendererVersion: 1 } });
+    for (const id of [legacy._id, String(artifactPage._id)]) {
+      const page = await Page.findPageByIdAndGrantedUser(id, user);
+      const revisionId = (page.revision as unknown as PopulatedRevision & { _id: Types.ObjectId })._id;
+      const stored = await Revision.collection.findOne({ _id: revisionId });
+      expect(stored).not.toBeNull();
+      expect(stored).not.toHaveProperty('meta');
+      expect((page.toObject().revision as PopulatedRevision).meta).toBeUndefined();
+
+      const row = toPageViewRowSource(page);
+      expect(row.revision?.meta).toBeUndefined();
+      expect(row.renderSource?.meta).toBeUndefined();
+      expect(row.revision?.body).toBe((page.revision as unknown as PopulatedRevision).body);
+
+      const artifacts = await computePageViewArtifacts(
+        async ({ storedMeta, storedAst, body, actor, storedRendererVersion, pageId }) =>
+          computeRevisionRenderArtifactsAsync(crowi, storedMeta, storedAst, body, actor, storedRendererVersion, pageId),
+        row,
+        String(user._id),
+      );
+      const json = JSON.parse(JSON.stringify(toPageViewResponse({ kind: 'ok', row, relations, access: null, artifacts }, undefined, pickRenderedAstShape)));
+      if (id === legacy._id) {
+        // Rendered on the fly from the body: the heading is in the supplied meta and AST, nothing is written back.
+        expect(artifacts?.meta?.toc?.[0]?.anchorId).toBe(firstHeadingId(artifacts?.renderedAst));
+        expect(json.revision.meta.toc[0].text).toBe('Legacy Heading');
+        expect(json.revision.renderedAst).toBeDefined();
+      } else {
+        expect(artifacts).toBeNull();
+        expect(json.revision.contentType).toBe('artifact');
+        expect(json.revision).not.toHaveProperty('meta');
+        expect(json.revision).not.toHaveProperty('renderedAst');
+        expect(json.revision.body).toBe(artifactBody);
+      }
+      expect(await Revision.collection.findOne({ _id: revisionId, meta: { $exists: true } })).toBeNull();
+
+      // The mutation response carries the same Revision body and the same fields as the document mapper.
+      const mutationJson = JSON.parse(JSON.stringify(toPageMutationResponse({ kind: 'ok', row: toPageMutationRowSource(page), relations })));
+      expect(mutationJson).toEqual(JSON.parse(JSON.stringify(pageToResponse(Object.assign(page, relations) as unknown as EnrichedPage))));
+      expect(mutationJson.revision.body).toBe(json.revision.body);
+    }
   });
 });
 

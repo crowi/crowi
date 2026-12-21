@@ -2764,6 +2764,7 @@ describe('Routes /api/pages/seen + /pages/seen-users (Hono seen)', () => {
   let otherAccessToken: string;
   let userId: string;
   let otherUserId: string;
+  let ownerUser: Awaited<ReturnType<typeof createTestUser>>['user'];
 
   beforeAll(async () => {
     Page = crowi.model('Page');
@@ -2778,6 +2779,7 @@ describe('Routes /api/pages/seen + /pages/seen-users (Hono seen)', () => {
     otherAccessToken = other.accessToken;
     userId = owner.user._id.toString();
     otherUserId = other.user._id.toString();
+    ownerUser = owner.user;
   });
 
   afterEach(() => cleanupPathPrefix(PATH_PREFIX));
@@ -2905,6 +2907,85 @@ describe('Routes /api/pages/seen + /pages/seen-users (Hono seen)', () => {
         seenSpy.mockRestore();
         likeSpy.mockRestore();
       }
+    });
+
+    it('seen respects the read scope: pages:read records and lists, the write routes are refused, an unrelated scope gets 403 and no row', async () => {
+      const page = await createPageViaApi(accessToken, `${PATH_PREFIX}scope`, '# scope');
+      const readToken = createJwtUtil(crowi).signOauthAccessToken({ user: ownerUser, scopes: ['pages:read'], clientId: 'crowi-cli' });
+      const profileToken = createJwtUtil(crowi).signOauthAccessToken({ user: ownerUser, scopes: ['profile:read'], clientId: 'crowi-cli' });
+
+      const posted = await request(app).post('/api/pages/seen').set(authHeaders(readToken)).send({ page_id: page._id });
+      expect(posted.status).toBe(200);
+      expect((await request(app).get('/api/pages/seen-users').set(authHeaders(readToken)).query({ page_id: page._id })).status).toBe(200);
+      expect((await request(app).post('/api/pages/like').set(authHeaders(readToken)).send({ page_id: page._id })).status).toBe(403);
+      expect((await request(app).post('/api/pages/unlike').set(authHeaders(readToken)).send({ page_id: page._id })).status).toBe(403);
+      expect((await request(app).put('/api/pages/watch').set(authHeaders(readToken)).send({ page_id: page._id, watching: true })).status).toBe(403);
+
+      await Seen.removeByPageId(new Types.ObjectId(page._id));
+      expect((await request(app).post('/api/pages/seen').set(authHeaders(profileToken)).send({ page_id: page._id })).status).toBe(403);
+      expect((await request(app).get('/api/pages/seen-users').set(authHeaders(profileToken)).query({ page_id: page._id })).status).toBe(403);
+      expect(await Seen.countDocuments({ page: new Types.ObjectId(page._id) })).toBe(0);
+    });
+
+    it('seen hides an authorization failure as a 404 and stores nothing', async () => {
+      const page = await createPageViaApi(accessToken, `${PATH_PREFIX}auth-failure`, '# fail');
+      const spy = jest.spyOn(Page, 'findPageByIdAndGrantedUser').mockRejectedValueOnce(new Error('authorization down'));
+      try {
+        const res = await request(app).post('/api/pages/seen').set(authHeaders(otherAccessToken)).send({ page_id: page._id });
+        expect(res.status).toBe(404);
+        expect(res.body.error.code).toBe('PAGE_NOT_FOUND');
+      } finally {
+        spy.mockRestore();
+      }
+      expect(await Seen.countDocuments({ page: new Types.ObjectId(page._id) })).toBe(0);
+    });
+
+    it('seen runs one authorization, one upsert, one existence count, one Seen read and one User read, and counts every row including gone viewers', async () => {
+      const User = crowi.model('User');
+      const gone = await createTestUser({ name: 'Seen Gone', username: 'seenPageGone', email: 'seen-page-gone@example.com' });
+      const page = await createPageViaApi(accessToken, `${PATH_PREFIX}c7`, '# c7');
+      const pageObjectId = new Types.ObjectId(page._id);
+      await Seen.add(pageObjectId, gone.user._id);
+      await Seen.add(pageObjectId, new Types.ObjectId());
+      await User.collection.updateOne({ _id: gone.user._id }, { $set: { status: User.STATUS_DELETED } });
+
+      const authorize = jest.spyOn(Page, 'findPageByIdAndGrantedUser');
+      const add = jest.spyOn(Seen, 'add');
+      const find = jest.spyOn(Seen, 'findByPageId');
+      const users = jest.spyOn(User, 'findUsersByIds');
+      const counts = jest.spyOn(Page, 'countDocuments');
+      try {
+        const res = await request(app).post('/api/pages/seen').set(authHeaders(otherAccessToken)).send({ page_id: page._id });
+        expect(res.status).toBe(200);
+        expect(res.body.seenUsersCount).toBe(3);
+        expect(res.body.seenUsers.map((u: { _id: string }) => u._id)).toEqual([otherUserId]);
+        expect(authorize).toHaveBeenCalledTimes(1);
+        expect(add).toHaveBeenCalledTimes(1);
+        expect(find).toHaveBeenCalledTimes(1);
+        expect(find.mock.calls[0][1]).toEqual({ readPreference: 'primary' });
+        expect(users).toHaveBeenCalledTimes(1);
+        expect(counts.mock.calls.filter(([filter]) => String((filter as { _id?: unknown })?._id) === page._id)).toHaveLength(1);
+      } finally {
+        for (const spy of [authorize, add, find, users, counts]) spy.mockRestore();
+      }
+    });
+
+    it('seen keeps the stored row when reading the viewers back fails, and a retry ends with one row', async () => {
+      const page = await createPageViaApi(accessToken, `${PATH_PREFIX}readback-fail`, '# fail');
+      const pageObjectId = new Types.ObjectId(page._id);
+      const spy = jest.spyOn(Seen, 'findByPageId').mockRejectedValueOnce(new Error('read down'));
+      try {
+        const res = await request(app).post('/api/pages/seen').set(authHeaders(otherAccessToken)).send({ page_id: page._id });
+        expect(res.status).toBe(500);
+        expect(res.body).toEqual({ error: { code: 'INTERNAL_ERROR', message: 'Internal server error' } });
+      } finally {
+        spy.mockRestore();
+      }
+      expect(await Seen.countDocuments({ page: pageObjectId, user: new Types.ObjectId(otherUserId) })).toBe(1);
+      const retry = await request(app).post('/api/pages/seen').set(authHeaders(otherAccessToken)).send({ page_id: page._id });
+      expect(retry.status).toBe(200);
+      expect(retry.body.seenUsersCount).toBe(1);
+      expect(await Seen.countDocuments({ page: pageObjectId })).toBe(1);
     });
   });
 
@@ -3398,6 +3479,10 @@ describe('Routes /api/pages/like and /api/pages/unlike (Hono)', () => {
       const page = await createPageViaApi(accessToken, `${PATH_PREFIX}race-seen`, '# race');
       const pageObjectId = new Types.ObjectId(page._id);
       const Seen = crowi.model('Seen');
+      const bystander = new Types.ObjectId();
+      const elsewhere = { page: new Types.ObjectId(), user: new Types.ObjectId() };
+      await Seen.add(pageObjectId, bystander);
+      await Seen.add(elsewhere.page, elsewhere.user);
 
       const originalCountDocuments = Page.countDocuments.bind(Page);
       const spy = jest.spyOn(Page, 'countDocuments').mockImplementationOnce(() => {
@@ -3409,12 +3494,16 @@ describe('Routes /api/pages/like and /api/pages/unlike (Hono)', () => {
       try {
         const res = await request(app).post('/api/pages/seen').set(authHeaders(accessToken)).send({ page_id: page._id });
         expect(res.status).toBe(500);
+        expect(res.body).toEqual({ error: { code: 'INTERNAL_ERROR', message: 'Internal server error' } });
+        expect(res.headers['x-content-type-options']).toBe('nosniff');
       } finally {
         spy.mockRestore();
       }
 
-      // The compensating removal must have taken back the row this request wrote.
-      expect(await Seen.countDocuments({ page: pageObjectId, user: userId })).toBe(0);
+      // The compensation clears the whole page (the Page is gone, so every row is an orphan) and nothing of another page.
+      expect(await Seen.countDocuments({ page: pageObjectId })).toBe(0);
+      expect(await Seen.countDocuments({ page: elsewhere.page, user: elsewhere.user })).toBe(1);
+      await Seen.removeByPageId(elsewhere.page);
     });
 
     // AC-10 (row 2/2) — the guard must also fire when `Like.add` itself

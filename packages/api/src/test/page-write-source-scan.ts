@@ -1699,12 +1699,12 @@ export function scanPointerDerivedReadArguments(
 // Relation write routes
 // ---------------------------------------------------------------------------------------------
 
-const RELATION_WRITE_ROUTE_NAMES = new Set(['likePageRoute', 'unlikePageRoute', 'setWatchStatusRoute']);
-const RELATION_WRITE_HANDLER_NAMES = new Set(['handlePageLike', 'handleWatchStatusWrite']);
+const RELATION_WRITE_ROUTE_NAMES = new Set(['likePageRoute', 'unlikePageRoute', 'setWatchStatusRoute', 'seenPageRoute']);
+const RELATION_WRITE_HANDLER_NAMES = new Set(['handlePageLike', 'handleWatchStatusWrite', 'handlePageSeenWrite']);
 
 /**
- * The route registrations of `registerPageRoutes` that belong to a like, an unlike or a watch change: each `.openapi`
- * call whose route is one of the three, or whose callback calls one of their pure handlers. A site names the route, the
+ * The route registrations of `registerPageRoutes` that belong to a like, an unlike, a watch change or a recorded view: each
+ * `.openapi` call whose route is one of the four, or whose callback calls one of their pure handlers. A site names the route, the
  * handler the callback calls (empty when it calls none, e.g. after a return to a direct model call) and the `writes`
  * member passed to that handler (empty when it is not one). The gate requires this list to equal the registry's.
  */

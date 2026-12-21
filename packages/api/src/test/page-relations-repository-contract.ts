@@ -590,6 +590,7 @@ export function describeBookmarkRepositoryContract(name: string, makeHarness: Ma
 // ---------------------------------------------------------------------------------------------
 
 export type PageRelationsWriteRepositories = Readonly<{
+  seen: Pick<SeenRepository, 'add' | 'removeByPageId' | 'listUserIdsByPageId' | 'listUserIdsAfterWrite' | 'countByPageIds'>;
   likes: Pick<LikeRepository, 'add' | 'remove' | 'existsByPageAndUser'>;
   watchers: Pick<WatcherRepository, 'setWatching' | 'isWatching'>;
   activities: Pick<ActivityRepository, 'savePageLike' | 'findPageLikes' | 'deletePageLikes'>;
@@ -608,6 +609,8 @@ export type PageRelationsWriteHarness = Readonly<{
 export function createInMemoryPageRelationsWriteHarness(): PageRelationsWriteHarness {
   let counter = 0;
   const likes = new Set<string>();
+  // page id -> actor ids in first-insertion order
+  const viewers = new Map<Id, Id[]>();
   const watching = new Map<string, boolean>();
   const stored = new Map<string, { id: string; page: Id; actor: Id }>();
   const issued = new WeakMap<ActivityReference, string>();
@@ -617,7 +620,21 @@ export function createInMemoryPageRelationsWriteHarness(): PageRelationsWriteHar
     return reference;
   };
   const key = (a: Id, b: Id) => `${a}:${b}`;
+  const listViewers = async (pageId: Id): Promise<readonly Id[]> => [...(viewers.get(pageId) ?? [])];
   const repositories: PageRelationsWriteRepositories = {
+    seen: {
+      add: async (pageId, actorId) => {
+        const row = viewers.get(pageId) ?? [];
+        const inserted = !row.includes(actorId);
+        if (inserted) viewers.set(pageId, [...row, actorId]);
+        return { inserted, rowPresent: true };
+      },
+      removeByPageId: async (pageId) => void viewers.delete(pageId),
+      listUserIdsByPageId: listViewers,
+      listUserIdsAfterWrite: listViewers,
+      countByPageIds: async (pageIds) =>
+        new Map(pageIds.flatMap((id) => ((viewers.get(id)?.length ?? 0) > 0 ? [[id, viewers.get(id)?.length ?? 0] as const] : []))),
+    },
     likes: {
       add: async (pageId, actorId) => {
         const inserted = !likes.has(key(pageId, actorId));
@@ -674,6 +691,32 @@ export function describePageRelationsWriteRepositoryContract(
     });
     afterAll(async () => {
       await harness?.cleanup();
+    });
+
+    it('records a view once: the first add inserts, a repeat finds the row without inserting, another actor is added', async () => {
+      const { seen } = harness.repositories;
+      const { page, actor, otherActor } = harness.freshIds();
+      expect(await seen.listUserIdsAfterWrite(page)).toEqual([]);
+      expect(await seen.add(page, actor)).toEqual({ inserted: true, rowPresent: true });
+      expect(await seen.add(page, actor)).toEqual({ inserted: false, rowPresent: true });
+      expect(await seen.add(page, otherActor)).toEqual({ inserted: true, rowPresent: true });
+      expect(await seen.listUserIdsAfterWrite(page)).toEqual([actor, otherActor]);
+      expect(await seen.listUserIdsByPageId(page)).toEqual([actor, otherActor]);
+      expect((await seen.countByPageIds([page])).get(page)).toBe(2);
+    });
+
+    it('removes every view row of one page only, and removing again is a no-op', async () => {
+      const { seen } = harness.repositories;
+      const { page, otherPage, actor, otherActor } = harness.freshIds();
+      await seen.add(page, actor);
+      await seen.add(page, otherActor);
+      await seen.add(otherPage, actor);
+      await seen.removeByPageId(page);
+      expect(await seen.listUserIdsAfterWrite(page)).toEqual([]);
+      expect((await seen.countByPageIds([page, otherPage])).has(page)).toBe(false);
+      expect(await seen.listUserIdsAfterWrite(otherPage)).toEqual([actor]);
+      await seen.removeByPageId(page);
+      expect(await seen.listUserIdsAfterWrite(otherPage)).toEqual([actor]);
     });
 
     it('adds a like once: the first add inserts, a repeat finds the row without inserting', async () => {

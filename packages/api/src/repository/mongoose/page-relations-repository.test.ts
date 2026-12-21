@@ -18,6 +18,7 @@ import { crowi } from 'src/test/setup';
 import { createMongooseActivityRepository } from './activity-repository';
 import { createMongooseBookmarkRepository } from './bookmark-repository';
 import { createMongooseLikeRepository } from './like-repository';
+import { createMongoosePageRepository } from './page-repository';
 import { createMongooseSeenRepository } from './seen-repository';
 import { createMongooseUserRepository } from './user-repository';
 import { createMongooseWatcherRepository } from './watcher-repository';
@@ -107,13 +108,16 @@ describeActivityRepositoryContract(
 
 describePageRelationsWriteRepositoryContract('mongoose', async () => {
   const Like = crowi.model('Like');
+  const Seen = crowi.model('Seen');
   const Activity = crowi.model('Activity');
   await Like.ensureUniqueIndex();
+  await Seen.ensureUniqueIndex();
   const created = { pages: new Set<string>(), actors: new Set<string>() };
   const fresh = () => new Types.ObjectId().toHexString();
   const activityRepository = createMongooseActivityRepository(Activity);
   return {
     repositories: {
+      seen: createMongooseSeenRepository(Seen),
       likes: createMongooseLikeRepository(Like),
       watchers: createMongooseWatcherRepository(crowi.model('Watcher')),
       activities: activityRepository,
@@ -130,6 +134,7 @@ describePageRelationsWriteRepositoryContract('mongoose', async () => {
       const pages = ids([...created.pages]);
       await Promise.all([
         Like.deleteMany({ page: { $in: pages } }),
+        Seen.deleteMany({ page: { $in: pages } }),
         Activity.deleteMany({ target: { $in: pages } }),
         crowi.model('Watcher').deleteMany({ target: { $in: pages } }),
       ]);
@@ -164,6 +169,38 @@ describe('mongoose page relation query shapes', () => {
     expect(query.filter).toEqual({ page: new Types.ObjectId(data.pages.seen) });
     expect(query.options.sort).toEqual({ _id: 1 });
     expect(readPreferenceMode(query)).toBeUndefined();
+  });
+
+  it('reads the seen rows after a write from the primary, once, in ascending id order', async () => {
+    const [query, ...rest] = await recorded(() => createMongooseSeenRepository(crowi.model('Seen')).listUserIdsAfterWrite(data.pages.seen), 'Seen');
+    expect(rest).toEqual([]);
+    expect(query.op).toBe('find');
+    expect(query.filter).toEqual({ page: new Types.ObjectId(data.pages.seen) });
+    expect(query.options.sort).toEqual({ _id: 1 });
+    expect(readPreferenceMode(query)).toBe('primary');
+  });
+
+  it('checks that a Page row exists with one primary count of that _id', async () => {
+    const [query, ...rest] = await recorded(() => createMongoosePageRepository(crowi.model('Page')).existsForRelationWrite(data.pages.like), 'Page');
+    expect(rest).toEqual([]);
+    expect(query.op).toBe('countDocuments');
+    expect(query.filter).toEqual({ _id: new Types.ObjectId(data.pages.like) });
+    expect(readPreferenceMode(query)).toBe('primary');
+  });
+
+  it('reports a missing row from the upsert as rowPresent false, whether or not it inserted', async () => {
+    const Seen = crowi.model('Seen');
+    const spy = jest.spyOn(Seen, 'add');
+    const page = new Types.ObjectId().toHexString();
+    const actor = new Types.ObjectId().toHexString();
+    try {
+      spy.mockResolvedValueOnce({ document: null, inserted: false });
+      expect(await createMongooseSeenRepository(Seen).add(page, actor)).toEqual({ inserted: false, rowPresent: false });
+      spy.mockResolvedValueOnce({ document: { user: new Types.ObjectId(actor) } as never, inserted: false });
+      expect(await createMongooseSeenRepository(Seen).add(page, actor)).toEqual({ inserted: false, rowPresent: true });
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   it('matches the watcher by user and target ObjectIds in one findOne', async () => {

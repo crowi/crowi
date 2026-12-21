@@ -51,11 +51,11 @@ const PAGE_READ_GUARD_SELECTORS = [
 // Like, unlike and watch go through injected services; the registration that wires them may not reach the relation
 // models itself, whether by `crowi.model(...)`, a binding of the result, or a call of the statics that write them.
 const PAGE_RELATION_MODEL_GUARD_MESSAGE =
-  'Like, unlike and watch go through the injected page-like / watch-status services (src/service/page-like.ts, page-watch-write.ts); do not take the Like, Watcher or Activity model or call their statics in the page route registration.';
+  'Like, unlike, watch and recording a view go through the injected page-like / watch-status / page-seen-write services (src/service/page-like.ts, page-watch-write.ts, page-seen-write.ts); do not take the Like, Watcher, Seen or Activity model or call their statics in the page route registration.';
 // Taking the model at all is refused (a call of it, or a binding of the result, both start from this call).
 const PAGE_RELATION_MODEL_GUARD_SELECTORS = [
-  "CallExpression[callee.type='MemberExpression'][callee.property.name='model'][arguments.0.value=/^(Like|Watcher|Activity)$/]",
-  "CallExpression[callee.type='MemberExpression'][callee.object.name=/^(Like|Watcher|Activity)$/][callee.property.name=/^(add|remove|existsByPageAndUser|watchByPageId|upsertWatcher|createByPageLike|removeByPageUnlike|createLikeForService|startWatcherFanOut|removeByParameters|removeByPage|createByParameters)$/]",
+  "CallExpression[callee.type='MemberExpression'][callee.property.name='model'][arguments.0.value=/^(Like|Watcher|Seen|Activity)$/]",
+  "CallExpression[callee.type='MemberExpression'][callee.object.name=/^(Like|Watcher|Seen|Activity)$/][callee.property.name=/^(add|remove|findByPageId|getCountsByPageIds|removeByPageId|existsByPageAndUser|watchByPageId|upsertWatcher|createByPageLike|removeByPageUnlike|createLikeForService|startWatcherFanOut|removeByParameters|removeByPage|createByParameters)$/]",
 ].map((selector) => ({ selector, message: PAGE_RELATION_MODEL_GUARD_MESSAGE }));
 
 // The backlink route registration takes the Crowi only to install its JWT middleware: taking a model from it, or
@@ -1014,6 +1014,12 @@ export default defineConfig([
     ['src/service/page-relations-read', 'src/repository/watcher-repository'],
   ),
   readLayerDependencyGuard(
+    ['src/service/page-seen-write.ts'],
+    ['src/service/page-read-authorizer'],
+    'The page seen write service',
+    ['src/repository/page-repository', 'src/repository/seen-repository', 'src/service/page-relations-read'],
+  ),
+  readLayerDependencyGuard(
     ['src/util/page-mutation-response.ts'],
     ['src/util/page-list-response', 'src/util/page-view-response'],
     'The page mutation response projection',
@@ -1021,15 +1027,16 @@ export default defineConfig([
   ),
   readLayerDependencyGuard(
     ['src/hono/handlers/page-relations-write.ts'],
-    ['./_helpers/errors', './_helpers/related-page-read', 'src/util/page-mutation-response'],
+    ['./_helpers/errors', './_helpers/related-page-read', './page-relations-read', 'src/util/page-mutation-response'],
     'The page relations write handler',
-    ['./page-relations-read', 'src/service/page-like', 'src/service/page-watch-write', 'src/util/page-view-response'],
+    ['src/service/page-like', 'src/service/page-seen-write', 'src/service/page-watch-write', 'src/util/page-view-response'],
   ),
   readLayerUnitTestDependencyGuard(
     ['src/service/page-relations-write.unit.test.ts'],
-    ['./page-like', './page-watch-write', 'src/service/page-read-authorizer', 'src/test/page-relations-repository-contract'],
+    ['./page-like', './page-seen-write', './page-relations-read', './page-watch-write', 'src/service/page-read-authorizer', 'src/test/page-relations-repository-contract'],
     'The page relations write service unit test',
     [
+      'src/repository/user-repository',
       'src/repository/page-repository',
       'src/repository/like-repository',
       'src/repository/seen-repository',
@@ -1042,7 +1049,7 @@ export default defineConfig([
     ['src/hono/handlers/page-relations-write.unit.test.ts'],
     ['./page-relations-write'],
     'The page relations write handler unit test',
-    ['src/service/page-like', 'src/service/page-watch-write', 'src/repository/page-repository'],
+    ['src/service/page-like', 'src/service/page-seen-write', 'src/service/page-watch-write', 'src/repository/page-repository', 'src/repository/user-repository'],
   ),
   readLayerDependencyGuard(
     ['src/service/page-relations-write.test-d.ts'],
@@ -1050,6 +1057,7 @@ export default defineConfig([
     'The page relations write type test',
     [
       'src/service/page-like',
+      'src/service/page-seen-write',
       'src/service/page-watch-write',
       'src/repository/page-repository',
       'src/repository/activity-repository',

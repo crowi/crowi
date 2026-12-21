@@ -127,9 +127,10 @@ import {
 import { toPageHistoryEventSource } from 'src/service/page-history/page-event-command';
 import { classifyPageReadError } from 'src/service/page-read-authorizer';
 import type { SetPageLike } from 'src/service/page-like';
-import type { GetSeenUsers, GetWatchStatus, ListSeenUsers } from 'src/service/page-relations-read';
+import type { GetSeenUsers, GetWatchStatus } from 'src/service/page-relations-read';
 import type { ListPagesByCreator } from 'src/service/creator-page-list';
 import type { ListPageChildren } from 'src/service/page-children';
+import type { MarkPageSeen } from 'src/service/page-seen-write';
 import type { SetWatchStatus } from 'src/service/page-watch-write';
 import { type ListPagesByPath, selectPageListMode } from 'src/service/page-list';
 import type { GetPageView, RecordRecentlyViewedPage } from 'src/service/page-view';
@@ -139,7 +140,7 @@ import { createRateLimiter } from 'src/util/rate-limit';
 import { resolveRedisKeyspaceIfEnabled } from 'src/util/redis-keyspace';
 import { withRequiredRevisionForResponse } from 'src/util/page-view-response';
 import { pickRenderedAstShape, varyOnAstVersion } from 'src/util/rendered-ast-negotiation';
-import { isValidObjectId, loadGrantedPage } from 'src/util/ts-rest-helpers';
+import { isValidObjectId } from 'src/util/ts-rest-helpers';
 
 import type { CrowiHonoBindings } from '../app';
 import { withRateLimit } from '../middleware/rate-limit';
@@ -151,8 +152,8 @@ import { creationCancelledBody, creationConflictBody, creationPendingBody, creat
 import { answerOutcome, answerRefusal, hierarchyConflictBody, sendHierarchyAnswer } from './page-hierarchy-responses';
 import { handlePageChildren } from './page-children';
 import { handleCreatorPageList, handlePageList, validateListPagesQuery } from './page-list';
-import { handleSeenUsers, handleWatchStatus, toSeenUsersBody } from './page-relations-read';
-import { handlePageLike, handleWatchStatusWrite } from './page-relations-write';
+import { handleSeenUsers, handleWatchStatus } from './page-relations-read';
+import { handlePageLike, handlePageSeenWrite, handleWatchStatusWrite } from './page-relations-write';
 import { finishPageViewResponse, handlePageView } from './page-view';
 
 const debug = Debug('crowi:hono:handlers:page');
@@ -452,7 +453,6 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(
   crowi: Crowi,
   reads: Readonly<{
     getSeenUsers: GetSeenUsers;
-    listSeenUsers: ListSeenUsers;
     getWatchStatus: GetWatchStatus;
     getPageView: GetPageView;
     recordRecentlyViewedPage: RecordRecentlyViewedPage;
@@ -460,16 +460,9 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(
     listPagesByCreator: ListPagesByCreator;
     listPageChildren: ListPageChildren;
   }>,
-  writes: Readonly<{ setPageLike: SetPageLike; setWatchStatus: SetWatchStatus }>,
+  writes: Readonly<{ setPageLike: SetPageLike; setWatchStatus: SetWatchStatus; markPageSeen: MarkPageSeen }>,
 ) => {
   const Page = crowi.model('Page');
-  const Seen = crowi.model('Seen');
-
-  // D-6/F-1: post-write existence guard shared by like/unlike/seen — a
-  // hard delete can race between `loadGrantedPage` and the relation
-  // write. Primary-pinned (spec D-2/D-6): a secondary read could still
-  // see the just-deleted Page as present.
-  const pageStillExists = async (pageId: Types.ObjectId): Promise<boolean> => (await Page.countDocuments({ _id: pageId }).read('primary').exec()) > 0;
 
   // M-4: a new delete / rename / restore needs `manage` on the Page (over every lifecycle, so a trashed Page can be
   // restored). A replay or resume of the caller's own matching operation is the continuation of an accepted request
@@ -1104,26 +1097,10 @@ export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(
 
         debug('seenPage called with:', { page_id, userId: user._id });
 
-        if (!isValidObjectId(page_id)) {
-          return c.json(INVALID_PAGE_ID_BODY, 400);
-        }
-        const loaded = await loadGrantedPage(Page, page_id, user);
-        if ('error' in loaded) return c.json(PAGE_NOT_FOUND_BODY, 404);
-
-        const { document: seenDoc } = await Seen.add(loaded.page._id, user._id);
-
-        // D-6/F-1: delete/insert race — the Page may have been hard-deleted
-        // between `loadGrantedPage` and this write.
-        if (!(await pageStillExists(loaded.page._id))) {
-          if (seenDoc != null) await Seen.removeByPageId(loaded.page._id);
-          throw new Error('Page not found (deleted during seen)');
-        }
-
-        // AC-13: this is a read-back of the write this same request just
-        // made — primary-pinned, unlike the separate GET /pages/seen-users
-        // request (F-1).
-        const seenRows = await Seen.findByPageId(loaded.page._id, { readPreference: 'primary' });
-        return c.json(toSeenUsersBody(await reads.listSeenUsers({ userIds: seenRows.map((row) => row.user.toString()) })), 200);
+        const result = await handlePageSeenWrite({ pageId: page_id, actorId: user._id.toString() }, writes.markPageSeen);
+        if (result.status === 400) return c.json(result.body, 400);
+        if (result.status === 404) return c.json(result.body, 404);
+        return c.json(result.body, 200);
       })
       // --------------------------------------------------------------
       // GET /pages/seen-users — getSeenUsers
