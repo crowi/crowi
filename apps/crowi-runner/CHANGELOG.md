@@ -1,5 +1,30 @@
 # @crowi/runner-app
 
+## 2.0.0
+
+### Patch Changes
+
+- Updated dependencies [e21e836]
+  - @crowi/api@2.0.0
+  - @crowi/admin-cli@2.0.0
+  - @crowi/plugin-api@2.0.0
+  - @crowi/plugin-google@0.1.0
+  - @crowi/plugin-mail-aws-ses@0.1.0
+  - @crowi/plugin-mail-resend@0.1.0
+  - @crowi/plugin-mail-smtp@0.1.0
+  - @crowi/plugin-renderer-crowi-legacy@0.1.0
+  - @crowi/plugin-renderer-katex@1.0.0
+  - @crowi/plugin-renderer-mermaid@0.1.0
+  - @crowi/plugin-renderer-plantuml@0.1.0
+  - @crowi/plugin-search-elasticsearch@0.1.0
+  - @crowi/plugin-search-mongo@0.1.0
+  - @crowi/plugin-search-opensearch@0.1.0
+  - @crowi/plugin-slack@0.1.0
+  - @crowi/plugin-storage-aws-s3@0.1.0
+  - @crowi/plugin-storage-gcs@0.1.0
+  - @crowi/plugin-storage-local@0.1.0
+  - @crowi/runner@0.1.0
+
 ## 2.0.0-alpha.3
 
 ### Patch Changes

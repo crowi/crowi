@@ -1,5 +1,11 @@
 # @crowi/plugin-storage-gcs
 
+## 0.1.0
+
+### Patch Changes
+
+- @crowi/plugin-api@2.0.0
+
 ## 0.1.0-rc.2
 
 ### Patch Changes
