@@ -2,6 +2,7 @@ import type { ActivityReference } from 'src/repository/activity-repository';
 import type { PageMutationRow } from 'src/repository/page-repository';
 
 import type { PageLikeDependencies } from 'src/service/page-like';
+import type { MarkPageSeen, PageSeenWriteDependencies } from 'src/service/page-seen-write';
 import type { SetWatchStatus } from 'src/service/page-watch-write';
 
 declare const deps: PageLikeDependencies;
@@ -37,4 +38,29 @@ setWatch({ pageId: 'a', actorId: 'b', watching: true });
 // @ts-expect-error watching is a boolean
 setWatch({ pageId: 'a', actorId: 'b', watching: 'yes' });
 
-export { asString, created, meta, updated };
+declare const seenDeps: PageSeenWriteDependencies;
+seenDeps.seen.add('a'.repeat(24), 'b'.repeat(24));
+// @ts-expect-error a Mongo ObjectId is not a port id
+seenDeps.seen.add({ toHexString: () => 'a' }, 'b'.repeat(24));
+// @ts-expect-error the actor id is a string
+seenDeps.seen.add('a', 1);
+// @ts-expect-error the repository takes no read preference: the freshness is its own
+seenDeps.seen.listUserIdsAfterWrite('a', { readPreference: 'primary' });
+// @ts-expect-error no Mongo condition is accepted
+seenDeps.seen.removeByPageId({ page: 'a' });
+// @ts-expect-error the write listing takes no limit
+seenDeps.listSeenUsers({ userIds: [], limit: 1, readPreference: 'primary' });
+
+declare const markSeen: MarkPageSeen;
+markSeen({ pageId: 'a', actorId: 'b' });
+// @ts-expect-error the actor id is a string
+markSeen({ pageId: 'a', actorId: 1 });
+// @ts-expect-error a view write takes no limit
+markSeen({ pageId: 'a', actorId: 'b', limit: 1 });
+const markedCount = async (): Promise<number> => {
+  const result = await markSeen({ pageId: 'a', actorId: 'b' });
+  if (result.kind === 'hidden') return 0;
+  return result.count + result.users.length;
+};
+
+export { markedCount, asString, created, meta, updated };
