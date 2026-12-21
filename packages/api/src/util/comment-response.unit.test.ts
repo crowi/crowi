@@ -65,4 +65,20 @@ describe('comment response projection', () => {
     });
     expect(JSON.stringify(row)).toBe(snapshot);
   });
+
+  it('converts a legacy stored time at projection time: a Date and a string pass, a falsy value is the epoch', () => {
+    expect(toCommentResponse({ ...base, createdAt: '2026-02-03T00:00:00.000Z' }).createdAt).toBe('2026-02-03T00:00:00.000Z');
+    expect(toCommentResponse({ ...base, createdAt: 0 }).createdAt).toBe(new Date(0).toISOString());
+    expect(toCommentResponse({ ...base, createdAt: '' }).createdAt).toBe(new Date(0).toISOString());
+  });
+
+  it('converts a legacy creator time of a user to the same string as before', () => {
+    const creator = (createdAt: unknown) =>
+      toCommentResponse({
+        ...base,
+        creator: { kind: 'user', user: { id: creatorId, username: 'ann', name: 'Ann', email: 'ann@example.com', createdAt, status: 2 } },
+      }).creator;
+    expect(creator(new Date(Date.UTC(2025, 5, 1))) as { createdAt: string }).toMatchObject({ createdAt: '2025-06-01T00:00:00.000Z' });
+    expect(creator('2025-06-01T00:00:00.000Z') as { createdAt: string }).toMatchObject({ createdAt: '2025-06-01T00:00:00.000Z' });
+  });
 });

@@ -188,6 +188,42 @@ describe('mongoose page relation query shapes', () => {
     expect(readPreferenceMode(query)).toBe('primary');
   });
 
+  it('reads the status and path a comment post compares in one lean primary find, and null for a missing page', async () => {
+    const pages = createMongoosePageRepository(crowi.model('Page'));
+    const [query, ...rest] = await recorded(() => pages.readCommentPostSnapshot(data.pages.like), 'Page');
+    expect(rest).toEqual([]);
+    expect(query.op).toBe('findOne');
+    expect(query.filter).toEqual({ _id: new Types.ObjectId(data.pages.like) });
+    expect(readPreferenceMode(query)).toBe('primary');
+    const snapshot = await pages.readCommentPostSnapshot(data.pages.like);
+    expect(snapshot).not.toBeNull();
+    expect(Object.keys(snapshot ?? {}).sort()).toEqual(['path', 'status']);
+    expect(await pages.readCommentPostSnapshot(new Types.ObjectId().toHexString())).toBeNull();
+  });
+
+  it('saves a COMMENT activity of the comment without starting its fan-out and without storing the local mark', async () => {
+    const Activity = crowi.model('Activity');
+    const repository = createMongooseActivityRepository(Activity);
+    const page = new Types.ObjectId().toHexString();
+    const actor = new Types.ObjectId().toHexString();
+    const comment = new Types.ObjectId().toHexString();
+    const fanOut = jest.spyOn(Activity, 'startWatcherFanOut');
+    try {
+      const reference = await repository.savePageComment(page, actor, comment);
+      expect(repository.activityStorage.get(reference).$locals.skipServiceWatcherFanOut).toBeUndefined();
+      expect(fanOut).not.toHaveBeenCalled();
+    } finally {
+      fanOut.mockRestore();
+    }
+    const stored = await Activity.findOne({ target: new Types.ObjectId(page) }).lean();
+    expect(stored).toMatchObject({ action: 'COMMENT', targetModel: 'Page', eventModel: 'Comment' });
+    expect(String(stored?.user)).toBe(actor);
+    expect(String(stored?.event)).toBe(comment);
+    expect(stored?.target).toBeInstanceOf(Types.ObjectId);
+    expect(JSON.stringify(stored)).not.toContain('skipServiceWatcherFanOut');
+    await Activity.deleteMany({ target: new Types.ObjectId(page) });
+  });
+
   it('reports a missing row from the upsert as rowPresent false, whether or not it inserted', async () => {
     const Seen = crowi.model('Seen');
     const spy = jest.spyOn(Seen, 'add');
@@ -265,7 +301,7 @@ describe('mongoose page relation query shapes', () => {
     expect(stored?.target).toBeInstanceOf(Types.ObjectId);
     expect(stored?.targetModel).toBe('Page');
     expect(stored?.action).toBe('LIKE');
-    expect(JSON.stringify(stored)).not.toContain('skipServiceLikeFanOut');
+    expect(JSON.stringify(stored)).not.toContain('skipServiceWatcherFanOut');
 
     const found = await recorded(() => repository.findPageLikes(page, actor), 'Activity');
     expect(found).toHaveLength(1);
