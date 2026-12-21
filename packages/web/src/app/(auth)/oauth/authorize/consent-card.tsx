@@ -55,7 +55,7 @@ export function ConsentCard({ clientName, scopes, error, isApproving, onApprove,
           <p className="text-sm font-medium">{m['oauth.consent.scopes_heading']()}</p>
           <ul className="divide-y rounded-md border">
             {scopes.map((scope) => (
-              <li key={scope} className="flex items-center justify-between gap-4 px-3 py-2 text-sm">
+              <li key={scope} className="flex flex-wrap items-center justify-between gap-x-4 gap-y-0.5 px-3 py-2 text-sm">
                 <span className="font-mono">{scope}</span>
                 <span className="text-muted-foreground">{scopeLabel(scope)}</span>
               </li>
