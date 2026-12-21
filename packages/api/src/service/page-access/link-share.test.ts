@@ -179,13 +179,7 @@ describe('retirement when link sharing is disabled', () => {
     expect(await write(replaced.pageId, owner, confirming(closing, warningOf(warned)))).toMatchObject({ outcome: 'applied' });
     expect(await holdsClaim(replacedUser, replaced.pageId)).toBe(false);
     expect(await readPageLinkShare(crowi, replaced.pageId)).toBeNull();
-    expect(
-      await collectionOf('authorizationauditevents').countDocuments({
-        kind: 'link-claim.remove',
-        detail: 'link-share-disabled',
-        'target.userId': replacedUser,
-      }),
-    ).toBe(1);
+    expect(await auditCount('link-share-disabled', replacedUser)).toBe(1);
 
     const removed = await anchor(`/ls-${tag}/removed`, owner, sharing(owner));
     const removedUser = await claimant(removed.pageId);
@@ -536,8 +530,11 @@ describe('retirement when a Page follows another policy', () => {
   });
 });
 
-const auditCount = (detail: string, userId: Types.ObjectId) =>
-  collectionOf('authorizationauditevents').countDocuments({ kind: 'link-claim.remove', detail, 'target.userId': userId });
+/** A claim removal returns before its audit row is written, so the tracked follow-up work is awaited first. */
+const auditCount = async (detail: string, userId: Types.ObjectId) => {
+  await crowi.drainSideEffects();
+  return collectionOf('authorizationauditevents').countDocuments({ kind: 'link-claim.remove', detail, 'target.userId': userId });
+};
 
 /** Whether the key that was issued before still claims the Page for a new user. */
 const oldKeyClaims = async (pageId: Types.ObjectId, accessKey: string) => {
