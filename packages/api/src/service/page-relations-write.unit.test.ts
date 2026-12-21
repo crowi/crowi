@@ -1,8 +1,11 @@
 import type { ActivityReference } from 'src/repository/activity-repository';
 import type { PageMutationRow } from 'src/repository/page-repository';
+import type { UserProfileRow } from 'src/repository/user-repository';
 import type { PageMutationReadScope, PageReadAuthorizer, PageReadResult } from 'src/service/page-read-authorizer';
 import { createInMemoryPageRelationsWriteHarness, describePageRelationsWriteRepositoryContract } from 'src/test/page-relations-repository-contract';
 
+import { createSeenUsersLister } from './page-relations-read';
+import { createPageSeenWriteService, type PageSeenWriteDependencies } from './page-seen-write';
 import { createPageLikeService, type PageLikeDependencies, type PageLikeResult } from './page-like';
 import { createWatchStatusWriteService } from './page-watch-write';
 
@@ -188,6 +191,36 @@ describe('page like service', () => {
     expect(emit.calls.some((call) => call.startsWith('delete'))).toBe(false);
   });
 
+  it.each([true, false])('starts the response read and the three relation reads before either finishes (liked=%s)', async (liked) => {
+    const started: string[] = [];
+    let releasePage: (row: PageMutationRow) => void = () => undefined;
+    const pageRead = new Promise<PageMutationRow>((resolve) => {
+      releasePage = resolve;
+    });
+    const { calls, service } = setup({
+      pages: { readMutationResponse: () => (started.push('page'), pageRead) },
+      likes: {
+        countByPageIds: async () => (started.push('likes'), new Map([[CANONICAL, 3]])),
+        findLikedPageIds: async () => (started.push('liked'), new Set([CANONICAL])),
+      },
+      seen: { countByPageIds: async () => (started.push('seen'), new Map([[CANONICAL, 2]])) },
+    });
+    const pending = service({ pageId: PAGE, actorId: ACTOR, liked });
+    await new Promise((resolve) => setImmediate(resolve));
+    // The Activity side effects are done before any read starts; the page read is still open while the relation reads ran.
+    expect(started).toEqual(['page', 'likes', 'seen', 'liked']);
+    releasePage(ROW);
+    const result = ok(await pending);
+    expect(result.row).toBe(ROW);
+    expect(result.relations).toEqual({ likerCount: 3, seenUsersCount: 2, isLiked: true });
+    expect(calls.length).toBeGreaterThan(0);
+  });
+
+  it('propagates a failing response read even when the relation reads succeeded', async () => {
+    const { service } = setup({ pages: { readMutationResponse: async () => Promise.reject(new Error('page down')) } });
+    await expect(service({ pageId: PAGE, actorId: ACTOR, liked: true })).rejects.toThrow('page down');
+  });
+
   it.each([
     ['the like write', { likes: { add: async () => Promise.reject(new Error('down')) } }],
     ['the existence check', { pages: { existsForRelationWrite: async () => Promise.reject(new Error('down')) } }],
@@ -196,6 +229,115 @@ describe('page like service', () => {
   ])('propagates a failure of %s', async (_name, overrides) => {
     const { service } = setup(overrides as never);
     await expect(service({ pageId: PAGE, actorId: ACTOR, liked: true })).rejects.toThrow('down');
+  });
+});
+
+describe('page seen write service', () => {
+  const USER = (id: string): UserProfileRow =>
+    ({
+      id,
+      username: `u-${id}`,
+      name: `n-${id}`,
+      email: `${id}@example.test`,
+      image: null,
+      introduction: '',
+      admin: false,
+      createdAt: null,
+    }) as unknown as UserProfileRow;
+  const OTHER = 'd'.repeat(24);
+  const MISSING = 'e'.repeat(24);
+
+  const setup = (overrides: { [K in keyof PageSeenWriteDependencies]?: Partial<PageSeenWriteDependencies[K]> } & { authorize?: PageReadAuthorizer } = {}) => {
+    const calls: string[] = [];
+    const deps: PageSeenWriteDependencies = {
+      authorizer: overrides.authorize ?? (async (input) => (calls.push(`authorize ${input.pageId} ${input.actorId}`), { kind: 'allowed', pageId: CANONICAL })),
+      pages: { existsForRelationWrite: async (id) => (calls.push(`exists ${id}`), true), ...overrides.pages },
+      seen: {
+        add: async (...a) => (calls.push(`add ${a}`), { inserted: true, rowPresent: true }),
+        removeByPageId: async (id) => void calls.push(`remove ${id}`),
+        listUserIdsAfterWrite: async (id) => (calls.push(`list ${id}`), [ACTOR, OTHER, MISSING]),
+        ...overrides.seen,
+      },
+      listSeenUsers:
+        overrides.listSeenUsers ??
+        createSeenUsersLister({ users: { findActiveByIds: async (ids) => (calls.push(`users ${ids}`), [USER(ACTOR), USER(OTHER)]) } }),
+    };
+    return { calls, service: createPageSeenWriteService(deps) };
+  };
+
+  it('authorizes once, writes, confirms the page, reads every viewer back and counts all rows', async () => {
+    const { calls, service } = setup();
+    const result = await service({ pageId: PAGE, actorId: ACTOR });
+    expect(calls).toEqual([
+      `authorize ${PAGE} ${ACTOR}`,
+      `add ${CANONICAL},${ACTOR}`,
+      `exists ${CANONICAL}`,
+      `list ${CANONICAL}`,
+      `users ${[ACTOR, OTHER, MISSING]}`,
+    ]);
+    expect(result).toMatchObject({ kind: 'ok', count: 3 });
+    expect(result.kind === 'ok' && result.users.map((user) => user.id)).toEqual([ACTOR, OTHER]);
+  });
+
+  it('skips the user lookup when nobody is listed', async () => {
+    const { calls, service } = setup({ seen: { listUserIdsAfterWrite: async () => [] } });
+    expect(await service({ pageId: PAGE, actorId: ACTOR })).toEqual({ kind: 'ok', users: [], count: 0 });
+    expect(calls.some((call) => call.startsWith('users'))).toBe(false);
+  });
+
+  it.each([
+    ['hidden', async () => ({ kind: 'hidden' }) as const],
+    ['forbidden', async () => ({ kind: 'forbidden' }) as const],
+    [
+      'a failed authorization',
+      async (): Promise<never> => {
+        throw new Error('boom');
+      },
+    ],
+  ])('answers hidden for %s and touches nothing', async (_name, authorize) => {
+    const { calls, service } = setup({ authorize });
+    expect(await service({ pageId: PAGE, actorId: ACTOR })).toEqual({ kind: 'hidden' });
+    expect(calls).toEqual([]);
+  });
+
+  it.each([
+    ['a row it inserted', { inserted: true, rowPresent: true }, true],
+    ['a row that was already there', { inserted: false, rowPresent: true }, true],
+    ['no row at all', { inserted: false, rowPresent: false }, false],
+  ])('after the page was deleted: %s is %s taken back, then the request fails without reading viewers', async (_name, outcome, compensates) => {
+    const { calls, service } = setup({ seen: { add: async () => outcome }, pages: { existsForRelationWrite: async () => false } });
+    await expect(service({ pageId: PAGE, actorId: ACTOR })).rejects.toThrow('deleted during seen');
+    expect(calls.includes(`remove ${CANONICAL}`)).toBe(compensates);
+    expect(calls.some((call) => call.startsWith('list') || call.startsWith('users'))).toBe(false);
+  });
+
+  it('reads the viewers back even when the upsert returned no row but the page exists', async () => {
+    const { calls, service } = setup({ seen: { add: async () => ({ inserted: false, rowPresent: false }) } });
+    expect(await service({ pageId: PAGE, actorId: ACTOR })).toMatchObject({ kind: 'ok' });
+    expect(calls).toContain(`list ${CANONICAL}`);
+  });
+
+  it('propagates a failing compensation', async () => {
+    const { service } = setup({
+      pages: { existsForRelationWrite: async () => false },
+      seen: {
+        removeByPageId: async () => {
+          throw new Error('compensation failed');
+        },
+      },
+    });
+    await expect(service({ pageId: PAGE, actorId: ACTOR })).rejects.toThrow('compensation failed');
+  });
+
+  it.each([
+    ['the write', { seen: { add: async () => Promise.reject(new Error('down')) } }, ['exists', 'list', 'users']],
+    ['the existence check', { pages: { existsForRelationWrite: async () => Promise.reject(new Error('down')) } }, ['remove', 'list', 'users']],
+    ['the viewer read', { seen: { listUserIdsAfterWrite: async () => Promise.reject(new Error('down')) } }, ['remove', 'users']],
+    ['the user lookup', { listSeenUsers: async () => Promise.reject(new Error('down')) }, ['remove']],
+  ])('propagates a failure of %s without running later steps or taking the row back', async (_name, overrides, notCalled) => {
+    const { calls, service } = setup(overrides as never);
+    await expect(service({ pageId: PAGE, actorId: ACTOR })).rejects.toThrow('down');
+    for (const prefix of notCalled) expect(calls.some((call) => call.startsWith(prefix))).toBe(false);
   });
 });
 

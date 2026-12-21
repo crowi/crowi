@@ -72,7 +72,10 @@ export const createPageLikeService =
       }
     }
 
-    const row = await deps.pages.readMutationResponse(scope);
-    const relationsOf = await readPageRelationCounts({ likes: deps.likes, seen: deps.seen }, [page], actorId);
+    // Neither read uses the other's result, so both start now, after every write and side effect above has finished.
+    const [row, relationsOf] = await Promise.all([
+      deps.pages.readMutationResponse(scope),
+      readPageRelationCounts({ likes: deps.likes, seen: deps.seen }, [page], actorId),
+    ]);
     return { kind: 'ok', row, relations: relationsOf(page) };
   };

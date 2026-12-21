@@ -24,7 +24,14 @@ import { coreLogger } from 'src/renderer';
 import { hasPendingRenderMarker, redispatchPendingCodeBlocks } from 'src/renderer/core';
 import { RENDERER_PIPELINE_VERSION } from 'src/renderer/version';
 import { type RevisionResponseSource, toRevisionBaseResponse, toRevisionBodyResponse } from './revision-response';
-import type { PageListRowSource, PageMutationRow, PageViewAuthorRow, PageViewRevisionRow, PageViewRow } from 'src/repository/page-repository';
+import type {
+  PageListRowSource,
+  PageMutationRevisionRow,
+  PageMutationRow,
+  PageViewAuthorRow,
+  PageViewRevisionRow,
+  PageViewRow,
+} from 'src/repository/page-repository';
 import { type PageResponseFields, toPageCommonResponseFields, toPageListRowResponse } from './page-list-response';
 import {
   hasProjectedRevision,
@@ -393,25 +400,47 @@ const asDateOrNull = (value: unknown): Date | null => (value instanceof Date ? v
 const toPageViewAuthor = (user: NonNullable<PageListRowSource['creator']>): PageViewAuthorRow => ({ ...user, createdAt: asDateOrNull(user.createdAt) });
 
 /**
+ * What a view and a like/unlike answer share: the base row with its dates and authors as Dates, and the populated
+ * Revision with its body (null when the Page has none). Nothing here reads the Revision's meta, AST or renderer
+ * version; the view adds those on top.
+ */
+const toPageDetailRowParts = (
+  page: PageDocument,
+): { base: Omit<PageMutationRow, 'revision'>; plainRevision: PopulatedRevision | null; revision: PageMutationRevisionRow | null } => {
+  const pageObj = toPlainPageLike(page);
+  const base = toPageBaseSource(pageObj, page as PageLike);
+  const plainRevision = pageObj.revision && isPopulatedRevision(pageObj.revision) ? pageObj.revision : null;
+  const source = plainRevision ? toRevisionResponseSource(plainRevision) : null;
+  return {
+    base: {
+      ...base,
+      createdAt: asDateOrNull(base.createdAt),
+      updatedAt: asDateOrNull(base.updatedAt),
+      creator: base.creator ? toPageViewAuthor(base.creator) : null,
+      lastUpdateUser: base.lastUpdateUser ? toPageViewAuthor(base.lastUpdateUser) : null,
+    },
+    plainRevision,
+    revision:
+      plainRevision && source
+        ? { ...source, author: source.author ? toPageViewAuthor(source.author) : null, createdAt: asDateOrNull(source.createdAt), body: plainRevision.body }
+        : null,
+  };
+};
+
+/**
  * A viewed Page document as plain values: the common source of the list rows plus the selected Revision with its body.
  * The Revision's `meta` comes from the plain (`toObject()`) revision, never the Document's, so no Mongoose
  * subdocument array reaches a row; `renderedAst` is the stored Mixed value itself, untouched.
  */
 export const toPageViewRowSource = (page: PageDocument): PageViewRow => {
-  const pageObj = toPlainPageLike(page);
-  const base = toPageBaseSource(pageObj, page as PageLike);
-  const plainRevision = pageObj.revision && isPopulatedRevision(pageObj.revision) ? pageObj.revision : null;
+  const { base, plainRevision, revision: commonRevision } = toPageDetailRowParts(page);
   const liveRevision = page.revision as unknown;
   const storedRevision = plainRevision && isPopulatedRevision(liveRevision) ? liveRevision : null;
   const plainMeta = plainRevision?.meta ? pickStoredMeta(plainRevision.meta) : undefined;
-  const source = plainRevision ? toRevisionResponseSource(plainRevision) : null;
   const revision: PageViewRevisionRow | null =
-    plainRevision && source
+    plainRevision && commonRevision
       ? {
-          ...source,
-          author: source.author ? toPageViewAuthor(source.author) : null,
-          createdAt: asDateOrNull(source.createdAt),
-          body: plainRevision.body,
+          ...commonRevision,
           meta: plainMeta,
           renderedAst: storedRevision ? storedRevision.renderedAst : plainRevision.renderedAst,
           rendererVersion: plainRevision.rendererVersion,
@@ -430,10 +459,6 @@ export const toPageViewRowSource = (page: PageDocument): PageViewRow => {
             contentType: storedRevision.contentType,
           }
         : null,
-    createdAt: asDateOrNull(base.createdAt),
-    updatedAt: asDateOrNull(base.updatedAt),
-    creator: base.creator ? toPageViewAuthor(base.creator) : null,
-    lastUpdateUser: base.lastUpdateUser ? toPageViewAuthor(base.lastUpdateUser) : null,
   };
 };
 
@@ -442,27 +467,8 @@ export const toPageViewRowSource = (page: PageDocument): PageViewRow => {
  * (or null) and no Revision meta or AST, which that response never carries.
  */
 export const toPageMutationRowSource = (page: PageDocument): PageMutationRow => {
-  const pageObj = toPlainPageLike(page);
-  const base = toPageBaseSource(pageObj, page as PageLike);
-  const plainRevision = pageObj.revision && isPopulatedRevision(pageObj.revision) ? pageObj.revision : null;
-  const source = plainRevision ? toRevisionResponseSource(plainRevision) : null;
-  return {
-    ...base,
-    ...(plainRevision && source
-      ? {
-          revision: {
-            ...source,
-            author: source.author ? toPageViewAuthor(source.author) : null,
-            createdAt: asDateOrNull(source.createdAt),
-            body: plainRevision.body,
-          },
-        }
-      : {}),
-    createdAt: asDateOrNull(base.createdAt),
-    updatedAt: asDateOrNull(base.updatedAt),
-    creator: base.creator ? toPageViewAuthor(base.creator) : null,
-    lastUpdateUser: base.lastUpdateUser ? toPageViewAuthor(base.lastUpdateUser) : null,
-  };
+  const { base, revision } = toPageDetailRowParts(page);
+  return revision ? { ...base, revision } : base;
 };
 
 // Page fields shared by the detail and list-row serializers (everything

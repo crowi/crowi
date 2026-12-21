@@ -152,8 +152,9 @@ describe('Page write and Revision read registry gate', () => {
       scanPageRelationWriteRoutes(
         fixture({
           'packages/api/src/hono/handlers/page.ts': `
-            declare const likePageRoute: unknown; declare const unlikePageRoute: unknown; declare const setWatchStatusRoute: unknown;
-            declare const handlePageLike: (...a: any[]) => any; declare const handleWatchStatusWrite: (...a: any[]) => any;
+            declare const likePageRoute: unknown; declare const unlikePageRoute: unknown; declare const setWatchStatusRoute: unknown; declare const seenPageRoute: unknown;
+            declare const handlePageLike: (...a: any[]) => any; declare const handleWatchStatusWrite: (...a: any[]) => any; declare const handlePageSeenWrite: (...a: any[]) => any;
+            declare const Seen: { add(...a: any[]): any };
             declare const Like: { add(...a: any[]): any };
             export const registerPageRoutes = (app: any, writes: any) => app${body};
           `,
@@ -163,9 +164,10 @@ describe('Page write and Revision read registry gate', () => {
     const GOOD = `
       .openapi(likePageRoute, async () => handlePageLike({}, writes.setPageLike))
       .openapi(unlikePageRoute, async () => handlePageLike({}, writes.setPageLike))
-      .openapi(setWatchStatusRoute, async () => handleWatchStatusWrite({}, writes.setWatchStatus))`;
+      .openapi(setWatchStatusRoute, async () => handleWatchStatusWrite({}, writes.setWatchStatus))
+      .openapi(seenPageRoute, async () => handlePageSeenWrite({}, writes.markPageSeen))`;
 
-    it('finds exactly the three routes the registry lists, each reaching its service through its handler', () => {
+    it('finds exactly the four routes the registry lists, each reaching its service through its handler', () => {
       expect(byRoute(scanPageRelationWriteRoutes(program, { repoRoot: REPO_ROOT }))).toEqual(byRoute(PAGE_RELATION_WRITE_ROUTES));
       expect(byRoute(routeFixture(GOOD))).toEqual(byRoute(PAGE_RELATION_WRITE_ROUTES));
     });
@@ -181,7 +183,7 @@ describe('Page write and Revision read registry gate', () => {
       expect(direct).toContainEqual({ route: 'likePageRoute', handler: '', service: '' });
       const extra = routeFixture(`${GOOD}\n.openapi(otherRoute, async () => handlePageLike({}, writes.setPageLike))`);
       expect(extra).toContainEqual({ route: 'otherRoute', handler: 'handlePageLike', service: 'setPageLike' });
-      expect(extra).toHaveLength(4);
+      expect(extra).toHaveLength(5);
       expect(routeFixture(GOOD.replace('writes.setWatchStatus', 'somethingElse'))).toContainEqual({
         route: 'setWatchStatusRoute',
         handler: 'handleWatchStatusWrite',
@@ -189,9 +191,20 @@ describe('Page write and Revision read registry gate', () => {
       });
     });
 
+    it('reports a view write that went back to a direct Seen call, and a wrong writes member', () => {
+      const direct = routeFixture(GOOD.replace('handlePageSeenWrite({}, writes.markPageSeen)', 'Seen.add({})'));
+      expect(direct).toContainEqual({ route: 'seenPageRoute', handler: '', service: '' });
+      expect(routeFixture(GOOD.replace('writes.markPageSeen', 'somethingElse'))).toContainEqual({
+        route: 'seenPageRoute',
+        handler: 'handlePageSeenWrite',
+        service: '',
+      });
+    });
+
     it('keeps relation writes out of the Page write registry', () => {
       const text = JSON.stringify([...PAGE_WRITE_SITES, ...PAGE_WRITE_COMMANDS]);
-      for (const name of ['setPageLike', 'setWatchStatus', 'handlePageLike', 'handleWatchStatusWrite']) expect(text).not.toContain(name);
+      for (const name of ['setPageLike', 'setWatchStatus', 'markPageSeen', 'handlePageLike', 'handleWatchStatusWrite', 'handlePageSeenWrite'])
+        expect(text).not.toContain(name);
     });
   });
 

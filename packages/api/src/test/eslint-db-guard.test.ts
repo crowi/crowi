@@ -1722,13 +1722,14 @@ describe('read layer dependency guard — page children and autocomplete (packag
   });
 });
 
-describe('read layer dependency guard — page like and watch writes (packages/api/eslint.config.mjs)', () => {
+describe('read layer dependency guard — page like, watch and seen writes (packages/api/eslint.config.mjs)', () => {
   const guard = async (code: string, filePath: string) =>
     (await lintAt(code, filePath)).filter((m) => m.ruleId === 'no-restricted-imports' || m.ruleId === 'no-restricted-syntax');
   const at = (...segments: string[]) => path.join(API_ROOT, 'src', ...segments);
 
   const SERVICE = at('service', 'page-like.ts');
   const WATCH = at('service', 'page-watch-write.ts');
+  const SEEN_WRITE = at('service', 'page-seen-write.ts');
   const RESPONSE = at('util', 'page-mutation-response.ts');
   const HANDLER = at('hono', 'handlers', 'page-relations-write.ts');
   const SERVICE_UNIT = at('service', 'page-relations-write.unit.test.ts');
@@ -1737,7 +1738,7 @@ describe('read layer dependency guard — page like and watch writes (packages/a
   const PAGE_ROUTES = at('hono', 'handlers', 'page.ts');
   const COMMENT_ROUTES = at('hono', 'handlers', 'comment.ts');
   const USER_ROUTES = at('hono', 'handlers', 'user.ts');
-  const RELATION_GUARD = 'page-like / watch-status services';
+  const RELATION_GUARD = 'page-like / watch-status / page-seen-write services';
   const relationMessages = (messages: LintMessage[]) => messages.filter((m) => m.message.includes(RELATION_GUARD));
 
   const ALLOWED: ReadonlyArray<[string, string, string]> = [
@@ -1751,17 +1752,29 @@ describe('read layer dependency guard — page like and watch writes (packages/a
     [WATCH, 'src/service/page-read-authorizer', 'value'],
     [WATCH, 'src/repository/watcher-repository', 'type'],
     [WATCH, 'src/service/page-relations-read', 'type'],
+    [SEEN_WRITE, 'src/service/page-read-authorizer', 'value'],
+    [SEEN_WRITE, 'src/repository/page-repository', 'type'],
+    [SEEN_WRITE, 'src/repository/seen-repository', 'type'],
+    [SEEN_WRITE, 'src/service/page-relations-read', 'type'],
     [RESPONSE, 'src/util/page-list-response', 'value'],
     [RESPONSE, 'src/util/page-view-response', 'value'],
     [RESPONSE, 'src/service/page-like', 'type'],
     [HANDLER, './_helpers/related-page-read', 'value'],
     [HANDLER, 'src/util/page-mutation-response', 'value'],
     [HANDLER, 'src/service/page-like', 'type'],
+    [HANDLER, './page-relations-read', 'value'],
+    [HANDLER, 'src/service/page-seen-write', 'type'],
     [HANDLER, 'src/service/page-watch-write', 'type'],
     [SERVICE_UNIT, './page-like', 'value'],
+    [SERVICE_UNIT, './page-seen-write', 'value'],
+    [SERVICE_UNIT, './page-relations-read', 'value'],
+    [SERVICE_UNIT, 'src/repository/user-repository', 'type'],
     [SERVICE_UNIT, 'src/test/page-relations-repository-contract', 'value'],
     [HANDLER_UNIT, './page-relations-write', 'value'],
+    [HANDLER_UNIT, 'src/service/page-seen-write', 'type'],
+    [HANDLER_UNIT, 'src/repository/user-repository', 'type'],
     [TYPE_TEST, 'src/service/page-like', 'type'],
+    [TYPE_TEST, 'src/service/page-seen-write', 'type'],
   ];
 
   it.each(ALLOWED)('lets %s import %s (%s)', async (file, source, kind) => {
@@ -1773,7 +1786,16 @@ describe('read layer dependency guard — page like and watch writes (packages/a
     expect((await guard(`import { x } from '${source}';\nexport const v = x;\n`, file)).length).toBeGreaterThan(0);
   });
 
-  it.each([SERVICE, WATCH, RESPONSE, HANDLER, SERVICE_UNIT, HANDLER_UNIT, TYPE_TEST])('refuses models, adapters, Crowi and events in %s', async (file) => {
+  it.each([
+    SERVICE,
+    WATCH,
+    SEEN_WRITE,
+    RESPONSE,
+    HANDLER,
+    SERVICE_UNIT,
+    HANDLER_UNIT,
+    TYPE_TEST,
+  ])('refuses models, adapters, Crowi and events in %s', async (file) => {
     for (const code of [
       "import { Types } from 'mongoose';\nexport const t = Types;\n",
       "import type { ActivityModel } from 'src/models/activity';\nexport type T = ActivityModel;\n",
@@ -1797,6 +1819,11 @@ describe('read layer dependency guard — page like and watch writes (packages/a
     for (const code of [
       "const Like = crowi.model('Like');\n",
       "const w = crowi.model('Watcher');\n",
+      "const Seen = crowi.model('Seen');\n",
+      'void Seen.add(a, b);\n',
+      'void Seen.findByPageId(a, b);\n',
+      'void Seen.removeByPageId(a);\n',
+      'void Seen.getCountsByPageIds(a);\n',
       "void (crowi.model('Activity') as unknown as X);\n",
       'void Activity.createByPageLike(page, user);\n',
       'void Activity.removeByPageUnlike(page, user);\n',

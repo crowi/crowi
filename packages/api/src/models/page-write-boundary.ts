@@ -60,10 +60,11 @@ export interface InstallPageWriteBoundaryOptions {
  * statics that look things up or compute a name. Anything callable that is on neither this list nor the
  * sanctioned-command list is refused while the boundary is closed.
  *
- * A like, an unlike and a watch change write the Like, Watcher and Activity collections, never the Page collection, so
- * they have no entry in the sanctioned commands. What they need of the Page model is on this list: the by-id
- * authorized read (`findPageByIdAndGrantedUser` and its `locatePageForRead` / `authorizeLocatedPageRead` /
- * `completeLocatedPageRead` steps), the primary existence count, and `populatePageData`.
+ * A like, an unlike, a watch change and a recorded view write the Like, Watcher, Seen and Activity collections, never the
+ * Page collection, so they have no entry in the sanctioned commands. What they need of the Page model is on this list:
+ * the by-id authorized read (`findPageByIdAndGrantedUser` and its `locatePageForRead` / `authorizeLocatedPageRead` /
+ * `completeLocatedPageRead` steps), the primary existence count (all a recorded view needs besides the read), and
+ * `populatePageData`.
  *
  * The backlink list adds nothing to it: its repository adapter reads source Pages by joining the Page collection
  * (named from `collection.name`) inside one aggregation, and calls no Page static.

@@ -1312,7 +1312,7 @@ export function assertPluginModelAccessReady(loadedPlugins: readonly LoadedPlugi
 export const SITE_WRITER_KEYS = Object.keys(PAGE_WRITE_SITE_PROFILES) as PageWriteSiteKey[];
 
 /**
- * A like, an unlike or a watch change is a relation write, not a Page write: it never touches the Page collection, so it
+ * A like, an unlike, a watch change or a recorded view is a relation write, not a Page write: it never touches the Page collection, so it
  * is not in `PAGE_WRITE_SITES` or `PAGE_WRITE_COMMANDS`. Its HTTP boundary is listed here instead: each route reaches the
  * relation only through its pure handler and the injected service.
  */
@@ -1326,4 +1326,5 @@ export const PAGE_RELATION_WRITE_ROUTES: readonly PageRelationWriteRouteSite[] =
   { route: 'likePageRoute', handler: 'handlePageLike', service: 'setPageLike' },
   { route: 'unlikePageRoute', handler: 'handlePageLike', service: 'setPageLike' },
   { route: 'setWatchStatusRoute', handler: 'handleWatchStatusWrite', service: 'setWatchStatus' },
+  { route: 'seenPageRoute', handler: 'handlePageSeenWrite', service: 'markPageSeen' },
 ];
