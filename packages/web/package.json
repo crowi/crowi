@@ -33,7 +33,7 @@
     "boring-avatars": "^2.0.4",
     "class-variance-authority": "^0.7.1",
     "clsx": "^2.1.1",
-    "hast-util-raw": "^9.1.0",
+    "hast-util-raw": "^9.2.2",
     "hast-util-sanitize": "^5.0.2",
     "hast-util-to-html": "^9.0.5",
     "hast-util-to-jsx-runtime": "^2.3.6",
