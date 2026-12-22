@@ -28,6 +28,9 @@ An external client uses, as its `client_id`, the URL of a document describing it
 | --- | --- |
 | ChatGPT | `chatgpt.com` |
 | Claude.ai | `claude.ai` |
+| Muse (Meta) | `muse.ai` |
+
+Buttons above the field add the hosts of ChatGPT, Claude.ai and Muse. They take effect once you save the changes.
 
 The `client_id` of ChatGPT is either a fixed URL (`https://chatgpt.com/oauth/client.json`) or a URL whose path differs per callback. The host is `chatgpt.com` in both forms.
 
@@ -41,6 +44,7 @@ You can also add a `client_id` URL with "Add a client by URL" before any user tr
 | --- | --- |
 | Claude.ai | `https://claude.ai/oauth/mcp-oauth-client-metadata` |
 | ChatGPT | `https://chatgpt.com/oauth/client.json` |
+| Muse (Meta) | `https://muse.ai/oauth/client.json` |
 
 If the redirect URIs a client publishes change from what was approved, the client returns to pending. New connections are refused until you approve it again; existing connections continue.
 

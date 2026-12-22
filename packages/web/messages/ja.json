@@ -210,6 +210,8 @@
   "admin.ai_integrations.enabled_label": "外部の MCP の OAuth クライアントを許可する",
   "admin.ai_integrations.enabled_help": "オフの間は、外部のクライアントは接続できません。",
   "admin.ai_integrations.hosts_label": "許可するメタデータの host (1 行に 1 つ)",
+  "admin.ai_integrations.host_preset_add": "{service} を追加",
+  "admin.ai_integrations.host_preset_added": "{service} は追加済み",
   "admin.ai_integrations.hosts_help": "client_id の URL の host 名と完全一致で照合します。下位ドメインは含みません。ポート、パス、ワイルドカードは書けません。例: ChatGPT は chatgpt.com、Claude.ai は claude.ai。",
   "admin.ai_integrations.scope_cap_label": "外部の接続の権限の上限",
   "admin.ai_integrations.scope_cap_read": "読むだけ",
