@@ -10,7 +10,7 @@ packages:
 # for those, drift per package is intentional.
 catalog:
   typescript: ^6.0.3
-  tsup: ^8.3.5
+  tsup: ^9.0.0
   "@types/node": ^24
   jest: ^30.5.0
   "@types/jest": ^30.0.0
