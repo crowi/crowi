@@ -63,7 +63,6 @@
     "@modelcontextprotocol/sdk": "catalog:",
     "@scalar/hono-api-reference": "^0.10.16",
     "bcryptjs": "^3.0.3",
-    "date-fns": "^2.1.0",
     "debug": "^4.4.3",
     "dotenv": "^16.5.0",
     "es-module-lexer": "^2.1.0",
