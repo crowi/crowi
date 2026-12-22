@@ -120,7 +120,6 @@
     "mdast-util-to-hast": "^13.2.1",
     "mongodb-memory-server": "^11.2.0",
     "nodemailer": "^10.2.1",
-    "regenerator-runtime": "^0.13.3",
     "supertest": "^7.2.2",
     "ts-jest": "catalog:",
     "tsc-alias": "^1.8.10",
