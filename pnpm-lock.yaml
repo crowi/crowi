@@ -282,8 +282,8 @@ importers:
         specifier: workspace:^
         version: link:../api
       commander:
-        specifier: ^12.1.0
-        version: 12.1.0
+        specifier: ^14.0.3
+        version: 14.0.3
       dotenv:
         specifier: ^16.5.0
         version: 16.5.0
@@ -600,8 +600,8 @@ importers:
         specifier: workspace:^
         version: link:../api-contract
       commander:
-        specifier: ^12.1.0
-        version: 12.1.0
+        specifier: ^14.0.3
+        version: 14.0.3
       diff:
         specifier: ^9.0.0
         version: 9.0.0
