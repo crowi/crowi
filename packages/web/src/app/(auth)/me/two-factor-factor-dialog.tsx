@@ -9,27 +9,26 @@ import { FormErrorList } from '@/components/ui/form-error-list';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { clearTokens } from '@/lib/auth-token';
-import { useDisableTwoFactor, useRegenerateBackupCodes } from '@/lib/use-two-factor';
+import { useConfirmProviderLink, useDisableTwoFactor, useRegenerateBackupCodes } from '@/lib/use-two-factor';
 import { BackupCodesStep, TwoFactorDialogShell } from './two-factor-dialog-shell';
 
-type Mode = 'regenerate' | 'disable';
+type Mode = { mode: 'regenerate' | 'disable' } | { mode: 'link'; provider: string; providerLabel: string };
 
-interface Props {
-  mode: Mode;
+type Props = Mode & {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onRestoreFocus: () => void;
-}
+};
 
-export function TwoFactorFactorDialog({ mode, open, onOpenChange, onRestoreFocus }: Props) {
+export function TwoFactorFactorDialog({ open, onOpenChange, onRestoreFocus, ...target }: Props) {
   return (
     <TwoFactorDialogShell open={open} onOpenChange={onOpenChange} onRestoreFocus={onRestoreFocus}>
-      {(setLocked) => <FactorFlow mode={mode} open={open} setLocked={setLocked} onClose={() => onOpenChange(false)} />}
+      {(setLocked) => <FactorFlow target={target} open={open} setLocked={setLocked} onClose={() => onOpenChange(false)} />}
     </TwoFactorDialogShell>
   );
 }
 
-function FactorFlow({ mode, open, setLocked, onClose }: { mode: Mode; open: boolean; setLocked: (locked: boolean) => void; onClose: () => void }) {
+function FactorFlow({ target, open, setLocked, onClose }: { target: Mode; open: boolean; setLocked: (locked: boolean) => void; onClose: () => void }) {
   const id = useId();
   const [password, setPassword] = useState('');
   const [method, setMethod] = useState<TwoFactorMethod>('totp');
@@ -37,14 +36,18 @@ function FactorFlow({ mode, open, setLocked, onClose }: { mode: Mode; open: bool
   const [regenerated, setRegenerated] = useState<Pick<TwoFactorBackupCodesResponse, 'backupCodes' | 'backupCodesGeneratedAt'> | null>(null);
   const regenerate = useRegenerateBackupCodes();
   const disable = useDisableTwoFactor();
+  const link = useConfirmProviderLink(target.mode === 'link' ? target.provider : '');
+  const { mode } = target;
 
   const { cancel: cancelRegenerate } = regenerate;
   const { cancel: cancelDisable } = disable;
+  const { cancel: cancelLink } = link;
   useEffect(() => {
     if (open) return;
     cancelRegenerate();
     cancelDisable();
-  }, [open, cancelRegenerate, cancelDisable]);
+    cancelLink();
+  }, [open, cancelRegenerate, cancelDisable, cancelLink]);
 
   if (regenerated) {
     return (
@@ -60,11 +63,27 @@ function FactorFlow({ mode, open, setLocked, onClose }: { mode: Mode; open: bool
 
   const isDisable = mode === 'disable';
   const isTotp = method === 'totp';
-  const action = isDisable ? disable : regenerate;
+  const action = { disable, regenerate, link }[mode];
+  const text =
+    target.mode === 'link'
+      ? {
+          title: m['me.two_factor.link_heading']({ provider: target.providerLabel }),
+          body: m['me.two_factor.link_body']({ provider: target.providerLabel }),
+          confirm: m['me.two_factor.link_confirm'](),
+        }
+      : target.mode === 'disable'
+        ? { title: m['me.two_factor.disable_heading'](), body: m['me.two_factor.disable_body'](), confirm: m['me.two_factor.disable_confirm']() }
+        : { title: m['me.two_factor.regenerate'](), body: m['me.two_factor.regenerate_help'](), confirm: m['me.two_factor.regenerate_confirm']() };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     const input = { password, method, code };
+    if (mode === 'link') {
+      const started = await link.run(input);
+      // A full navigation: the browser leaves for the provider with the flow cookie the response set.
+      if (started) window.location.assign(started.authorizationUrl);
+      return;
+    }
     if (isDisable) {
       if (!(await disable.run(input))) return;
       clearTokens();
@@ -82,8 +101,8 @@ function FactorFlow({ mode, open, setLocked, onClose }: { mode: Mode; open: bool
   return (
     <>
       <DialogHeader>
-        <DialogTitle>{isDisable ? m['me.two_factor.disable_heading']() : m['me.two_factor.regenerate']()}</DialogTitle>
-        <DialogDescription>{isDisable ? m['me.two_factor.disable_body']() : m['me.two_factor.regenerate_help']()}</DialogDescription>
+        <DialogTitle>{text.title}</DialogTitle>
+        <DialogDescription>{text.body}</DialogDescription>
       </DialogHeader>
       <FormErrorList errors={action.error ? [action.error.message] : []} />
       <form onSubmit={handleSubmit} className="space-y-4">
@@ -136,7 +155,7 @@ function FactorFlow({ mode, open, setLocked, onClose }: { mode: Mode; open: bool
           </Button>
         </div>
         <Button type="submit" variant={isDisable ? 'destructive' : 'default'} className="w-full" disabled={action.pending}>
-          {isDisable ? m['me.two_factor.disable_confirm']() : m['me.two_factor.regenerate_confirm']()}
+          {text.confirm}
         </Button>
       </form>
     </>

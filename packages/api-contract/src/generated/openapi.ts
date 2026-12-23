@@ -1308,7 +1308,19 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description Needed when the account has two-factor on: the current password and a second factor. Ignored otherwise. */
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        factor?: {
+                            password: string;
+                            /** @enum {string} */
+                            method: "totp" | "backup_code";
+                            code: string;
+                        };
+                    };
+                };
+            };
             responses: {
                 /** @description Authorization URL to navigate the browser to. Sets a flow-specific, 300s state cookie. */
                 200: {
@@ -1322,7 +1334,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description The signed link-state cookie value would exceed its per-cookie byte limit, or the aggregate Cookie-header admission budget cannot be satisfied even after pruning — no Set-Cookie or authorizationUrl is returned. */
+                /** @description The current password or verification code is wrong, the signed link-state cookie value would exceed its per-cookie byte limit, or the aggregate Cookie-header admission budget cannot be satisfied even after pruning — no Set-Cookie or authorizationUrl is returned. */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -1384,6 +1396,38 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Two-factor is on and no confirmation was sent, or the account has no password to confirm with */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED";
+                                message: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Too many verification attempts */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED";
+                                message: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
                 /** @description Internal server error (e.g. a declared multi-instance topology with no reachable Redis) */
                 500: {
                     headers: {
@@ -1396,6 +1440,22 @@ export interface paths {
                                 code: "INTERNAL_ERROR";
                                 /** @enum {string} */
                                 message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+                /** @description Secret encryption is not available */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED";
+                                message: string;
+                                details?: unknown;
                             };
                         };
                     };
@@ -3607,7 +3667,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED";
+                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED";
                                 message: string;
                                 details?: unknown;
                             };
@@ -3674,7 +3734,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED";
+                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED";
                                 message: string;
                                 details?: unknown;
                             };
@@ -3707,7 +3767,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED";
+                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED";
                                 message: string;
                                 details?: unknown;
                             };
@@ -3723,7 +3783,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED";
+                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED";
                                 message: string;
                                 details?: unknown;
                             };
@@ -3739,7 +3799,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED";
+                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED";
                                 message: string;
                                 details?: unknown;
                             };
@@ -3771,7 +3831,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED";
+                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED";
                                 message: string;
                                 details?: unknown;
                             };
@@ -3832,7 +3892,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED";
+                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED";
                                 message: string;
                                 details?: unknown;
                             };
@@ -3865,7 +3925,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED";
+                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED";
                                 message: string;
                                 details?: unknown;
                             };
@@ -3881,7 +3941,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED";
+                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED";
                                 message: string;
                                 details?: unknown;
                             };
@@ -3913,7 +3973,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED";
+                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED";
                                 message: string;
                                 details?: unknown;
                             };
@@ -3986,7 +4046,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED";
+                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED";
                                 message: string;
                                 details?: unknown;
                             };
@@ -4019,7 +4079,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED";
+                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED";
                                 message: string;
                                 details?: unknown;
                             };
@@ -4035,7 +4095,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED";
+                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED";
                                 message: string;
                                 details?: unknown;
                             };
@@ -4051,7 +4111,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED";
+                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED";
                                 message: string;
                                 details?: unknown;
                             };
@@ -4083,7 +4143,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED";
+                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED";
                                 message: string;
                                 details?: unknown;
                             };
@@ -4143,7 +4203,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED";
+                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED";
                                 message: string;
                                 details?: unknown;
                             };
@@ -4176,7 +4236,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED";
+                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED";
                                 message: string;
                                 details?: unknown;
                             };
@@ -4192,7 +4252,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED";
+                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED";
                                 message: string;
                                 details?: unknown;
                             };
@@ -4284,7 +4344,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED";
+                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED";
                                 message: string;
                                 details?: unknown;
                             };
@@ -4317,7 +4377,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED";
+                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED";
                                 message: string;
                                 details?: unknown;
                             };
@@ -4333,7 +4393,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED";
+                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED";
                                 message: string;
                                 details?: unknown;
                             };
@@ -4349,7 +4409,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED";
+                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED";
                                 message: string;
                                 details?: unknown;
                             };
@@ -4381,7 +4441,7 @@ export interface paths {
                         "application/json": {
                             error: {
                                 /** @enum {string} */
-                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED";
+                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED";
                                 message: string;
                                 details?: unknown;
                             };
@@ -43479,7 +43539,7 @@ export interface components {
             };
         };
         /** @enum {string} */
-        ErrorCode: "AUTHENTICATION_REQUIRED" | "ADMIN_REQUIRED" | "THIRD_PARTY_AUTH_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "USER_NOT_ACTIVE" | "EMAIL_NOT_CONFIRMED" | "AUTH_REQUEST_REJECTED" | "TWO_FACTOR_INVALID" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_RATE_LIMITED" | "INTERNAL_ERROR" | "VALIDATION_ERROR" | "INVALID_REQUEST" | "NOT_FOUND" | "CONFLICT" | "SERVICE_UNAVAILABLE" | "APPLICATION_NOT_INSTALLED" | "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "PAGE_NOT_GRANTED" | "PAGE_SECTION_NOT_FOUND" | "PAGE_CONTENT_TYPE_UNSUPPORTED" | "PAGE_REVISION_ERROR" | "PAGE_TWIN_EXISTS" | "INVALID_GRANT" | "IDEMPOTENCY_KEY_REQUIRED" | "IDEMPOTENCY_KEY_CONFLICT" | "PAGE_TRANSITION_IN_PROGRESS" | "PAGE_TRANSITION_INCOMPLETE" | "COMMENT_NOT_FOUND" | "NOTIFICATION_NOT_FOUND" | "USER_NOT_FOUND" | "USER_EXISTS" | "USERNAME_TAKEN" | "EMAIL_TAKEN" | "EMAIL_NOT_ALLOWED" | "ACTIVATION_ALREADY_COMPLETED" | "INVALID_ACTIVATION_TOKEN" | "INVALID_INVITE_TOKEN" | "INVITE_ALREADY_ACCEPTED" | "INVALID_RESET_TOKEN" | "INVALID_EMAIL_CHANGE_TOKEN" | "INVALID_CREDENTIALS" | "REFRESH_TOKEN_REQUIRED" | "REGISTRATION_CLOSED" | "FEDERATED_HANDOFF_INVALID" | "FEDERATED_HANDOFF_CONSUMED" | "FEDERATED_IDENTITY_IN_USE" | "FEDERATED_LINK_AUTH_STATE_CHANGED" | "FEDERATED_LINK_NOT_LINKED" | "LINK_COMPLETION_CONSUMED" | "ENCRYPTION_NOT_CONFIGURED" | "MAIL_FROM_NOT_CONFIGURED" | "MAIL_TEST_FAILED" | "PLUGIN_NOT_FOUND" | "PLUGIN_CONFIG_VALIDATION_FAILED" | "LINKED_IDENTITIES_EXIST" | "EXTERNAL_DIRECTORY_UNAVAILABLE" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "POLICY_MODEL_REQUIRED" | "POINTER_OPERATION_BUSY" | "PREVIEW_STALE" | "POLICY_CHOICE_REQUIRED" | "HIERARCHY_CONFIRMATION_REQUIRED" | "POLICY_IN_USE" | "OPERATION_IDENTITY_CONFLICT" | "CREATION_SCOPE_CHANGED" | "CREATION_CANCELLED" | "CREATION_NOT_CANCELLABLE" | "PATH_CONFLICT" | "HOME_PATH_OCCUPIED" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "TOP_PAGE_GRANT_PUBLIC_ONLY" | "AUTHORIZATION_FROZEN" | "ARTIFACT_SETTINGS_REJECTED" | "ARTIFACT_WRITE_REJECTED" | "ARTIFACT_URL_UNAVAILABLE";
+        ErrorCode: "AUTHENTICATION_REQUIRED" | "ADMIN_REQUIRED" | "THIRD_PARTY_AUTH_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "USER_NOT_ACTIVE" | "EMAIL_NOT_CONFIRMED" | "AUTH_REQUEST_REJECTED" | "TWO_FACTOR_INVALID" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED" | "INTERNAL_ERROR" | "VALIDATION_ERROR" | "INVALID_REQUEST" | "NOT_FOUND" | "CONFLICT" | "SERVICE_UNAVAILABLE" | "APPLICATION_NOT_INSTALLED" | "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "PAGE_NOT_GRANTED" | "PAGE_SECTION_NOT_FOUND" | "PAGE_CONTENT_TYPE_UNSUPPORTED" | "PAGE_REVISION_ERROR" | "PAGE_TWIN_EXISTS" | "INVALID_GRANT" | "IDEMPOTENCY_KEY_REQUIRED" | "IDEMPOTENCY_KEY_CONFLICT" | "PAGE_TRANSITION_IN_PROGRESS" | "PAGE_TRANSITION_INCOMPLETE" | "COMMENT_NOT_FOUND" | "NOTIFICATION_NOT_FOUND" | "USER_NOT_FOUND" | "USER_EXISTS" | "USERNAME_TAKEN" | "EMAIL_TAKEN" | "EMAIL_NOT_ALLOWED" | "ACTIVATION_ALREADY_COMPLETED" | "INVALID_ACTIVATION_TOKEN" | "INVALID_INVITE_TOKEN" | "INVITE_ALREADY_ACCEPTED" | "INVALID_RESET_TOKEN" | "INVALID_EMAIL_CHANGE_TOKEN" | "INVALID_CREDENTIALS" | "REFRESH_TOKEN_REQUIRED" | "REGISTRATION_CLOSED" | "FEDERATED_HANDOFF_INVALID" | "FEDERATED_HANDOFF_CONSUMED" | "FEDERATED_IDENTITY_IN_USE" | "FEDERATED_LINK_AUTH_STATE_CHANGED" | "FEDERATED_LINK_NOT_LINKED" | "LINK_COMPLETION_CONSUMED" | "ENCRYPTION_NOT_CONFIGURED" | "MAIL_FROM_NOT_CONFIGURED" | "MAIL_TEST_FAILED" | "PLUGIN_NOT_FOUND" | "PLUGIN_CONFIG_VALIDATION_FAILED" | "LINKED_IDENTITIES_EXIST" | "EXTERNAL_DIRECTORY_UNAVAILABLE" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "POLICY_MODEL_REQUIRED" | "POINTER_OPERATION_BUSY" | "PREVIEW_STALE" | "POLICY_CHOICE_REQUIRED" | "HIERARCHY_CONFIRMATION_REQUIRED" | "POLICY_IN_USE" | "OPERATION_IDENTITY_CONFLICT" | "CREATION_SCOPE_CHANGED" | "CREATION_CANCELLED" | "CREATION_NOT_CANCELLABLE" | "PATH_CONFLICT" | "HOME_PATH_OCCUPIED" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "TOP_PAGE_GRANT_PUBLIC_ONLY" | "AUTHORIZATION_FROZEN" | "ARTIFACT_SETTINGS_REJECTED" | "ARTIFACT_WRITE_REJECTED" | "ARTIFACT_URL_UNAVAILABLE";
         ApplicationNotInstalledError: {
             error: {
                 /** @enum {string} */
@@ -43766,7 +43826,7 @@ export interface components {
         TwoFactorSelfServiceError: {
             error: {
                 /** @enum {string} */
-                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED";
+                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED";
                 message: string;
                 details?: unknown;
             };

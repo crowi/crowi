@@ -51,7 +51,7 @@ export type MfaDisableStatus = 'registered' | 'active' | 'suspended' | 'deleted'
 type MfaDisableAccount = { userId: string; username: string; email: string; name: string; status: MfaDisableStatus };
 
 export type MfaDisableJson =
-  | ({ outcome: 'reset' } & MfaDisableAccount & { changed: true; auditRecorded: boolean })
+  | ({ outcome: 'reset' } & MfaDisableAccount & { changed: true; auditRecorded: boolean; linkedProviders: string[] | null })
   | ({ outcome: 'no-two-factor' } & MfaDisableAccount & { changed: false })
   | { outcome: 'refused'; code: 'USER_NOT_FOUND' | 'CONFIRMATION_DECLINED' }
   | { outcome: 'invalid'; code: 'IDENTIFIER_INVALID' | 'REASON_INVALID' }
@@ -59,7 +59,7 @@ export type MfaDisableJson =
 
 type ResolveResult = { ok: true; target: MfaDisableAccount & { twoFactorEnabled: boolean } } | { ok: false; reason: 'invalid-identifier' | 'user-not-found' };
 type DisableResult =
-  | { ok: true; changed: true; auditRecorded: boolean }
+  | { ok: true; changed: true; auditRecorded: boolean; linkedProviders: string[] | null }
   | { ok: true; changed: false }
   | { ok: false; reason: 'user-not-found' | 'invalid-reason' };
 
@@ -74,6 +74,12 @@ const INIT_FAILED_LINES = [
 const printable = (value: string): string => value.replace(/\p{Cc}/gu, '?');
 
 const describe = ({ userId, username, email }: MfaDisableAccount): string => `${userId} (${printable(username)} ${printable(email)})`;
+
+function linkedProviderLines(providers: string[] | null): string[] {
+  if (providers === null) return ['linked sign-in accounts: could not be read.'];
+  if (providers.length === 0) return [];
+  return [`linked sign-in accounts still work: ${providers.map(printable).join(', ')}. Unlink any the owner does not recognize (admin > Users).`];
+}
 
 const confirmationText = (target: MfaDisableAccount): string =>
   [
@@ -146,9 +152,10 @@ export async function runMfaDisable(options: MfaDisableOptions, deps: MfaDisable
     if (!result.changed) return noTwoFactor(account);
     return finish(
       0,
-      { outcome: 'reset', ...account, changed: true, auditRecorded: result.auditRecorded },
+      { outcome: 'reset', ...account, changed: true, auditRecorded: result.auditRecorded, linkedProviders: result.linkedProviders },
       `two-factor removed for ${describe(account)}`,
       `audit: ${result.auditRecorded ? 'recorded' : 'not recorded'}`,
+      ...linkedProviderLines(result.linkedProviders),
     );
   } catch (err) {
     if (err instanceof RangeError) return invalidInput('REASON_INVALID');

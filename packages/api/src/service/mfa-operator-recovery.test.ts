@@ -49,6 +49,25 @@ function expectReset(before: Record<string, unknown>, after: Record<string, any>
 }
 
 describe('service/mfa-operator-recovery', () => {
+  it('names the linked sign-in accounts that survive the reset, and succeeds when they cannot be read', async () => {
+    const linked = await enrolled('recover-linked');
+    await crowi.model('UserIdentity').create([
+      { userId: linked._id, provider: 'google', providerUserId: 'recover-linked-g' },
+      { userId: linked._id, provider: 'github', providerUserId: 'recover-linked-h' },
+    ]);
+    expect(await disable(linked._id)).toMatchObject({ ok: true, changed: true, linkedProviders: ['github', 'google'] });
+
+    const unreadable = await enrolled('recover-unreadable');
+    const spy = jest.spyOn(crowi.model('UserIdentity'), 'find').mockImplementationOnce(() => {
+      throw new Error('down');
+    });
+    try {
+      expect(await disable(unreadable._id)).toMatchObject({ ok: true, changed: true, linkedProviders: null });
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
   it('classifies an identifier by its shape', () => {
     expect(classifyTwoFactorRecoveryIdentifier('0123456789ABCDEF01234567')).toBe('id');
     expect(classifyTwoFactorRecoveryIdentifier('a@example.com')).toBe('email');
@@ -100,7 +119,7 @@ describe('service/mfa-operator-recovery', () => {
     const before = await row(user._id);
     expect(crowi.redis).toBeNull();
 
-    expect(await disable(user._id)).toEqual({ ok: true, changed: true, auditRecorded: true });
+    expect(await disable(user._id)).toEqual({ ok: true, changed: true, auditRecorded: true, linkedProviders: [] });
 
     expectReset(before, await row(user._id));
     expect(await events(user._id)).toEqual([expect.objectContaining({ kind: 'two_factor.admin_reset', actorId: null, reason: 'lost device' })]);

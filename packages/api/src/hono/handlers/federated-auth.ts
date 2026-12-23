@@ -58,10 +58,14 @@ import {
 import { classifyExternalRoles } from 'src/auth/external-roles';
 import { createUnavailableFederatedProfileTerminal, type FederatedProfileTerminal } from 'src/auth/federated-profile-terminal';
 import type Crowi from 'src/crowi';
+import { isTotpEnabled } from 'src/models/user-authentication-state';
 import { type AuthTestResultStore, createAuthTestResultStoreGetter } from 'src/service/auth-test-sign-in-store';
 import { createFederatedHandoffStore, type FederatedHandoffStore } from 'src/service/federated-handoff';
+import { reissueSession, unixSeconds } from 'src/service/interactive-auth';
 import { createLinkCompletionStore, type LinkCompletionStore, msFromRedisTimeReply } from 'src/service/link-completion';
+import { spendSecondFactor } from 'src/service/mfa-enrollment';
 import { syncExternalRoles, warnInvalidExternalRoleReport } from 'src/service/page-access/external-role-sync';
+import { loadSelfServiceUser } from 'src/service/two-factor-self-service';
 import { isMultiInstanceDeclared } from 'src/util/env-schema';
 import {
   buildHandoffCanonicalMessage,
@@ -89,13 +93,13 @@ import {
   timingSafeEqualStrings,
   verifySenderProof,
 } from 'src/util/federated-auth-state';
-import { reissueSession, unixSeconds } from 'src/service/interactive-auth';
 import { computePkceCodeChallengeS256 } from 'src/util/pkce';
 import { resolveRedisKeyspaceIfEnabled } from 'src/util/redis-keyspace';
 
 import type { CrowiHonoBindings } from '../app';
 import { createJwtAuth } from '../middleware/auth';
 import { AUTH_REQUIRED_BODY, INTERNAL_ERROR_BODY, invalidRequestBody } from './_helpers/errors';
+import { CODE_INVALID_BODY, checkSelfServiceFactor, selfServiceFailure, selfServiceLimiter, TOO_MANY_ATTEMPTS_MESSAGE } from './_helpers/two-factor-factor';
 import { toAuthUser } from './_helpers/user-shape';
 import { completeTestSignInCallback } from './federated-auth-test-sign-in';
 
@@ -812,6 +816,8 @@ export function completeFederatedCallback(deps: FederatedAuthRouteDeps): RouteHa
   };
 }
 
+const CONFIRMATION_REQUIRED_BODY = selfServiceFailure('TWO_FACTOR_CONFIRMATION_REQUIRED', 'Confirm with your password and a verification code');
+
 /**
  * `POST /auth/providers/{name}/link-start` — stage 1. Mints the IdP
  * authorization URL + a flow-specific, admission-pruned link-state cookie
@@ -829,6 +835,24 @@ export function startProviderLink(deps: FederatedAuthRouteDeps): RouteHandler<ty
     const urls = crowi.getFederatedAuthPublicUrls();
     const driver = urls ? getEnabledDriver(name) : null;
     if (!urls || !driver) return c.json(PROVIDER_NOT_FOUND_BODY, 404);
+
+    // A linked provider signs in on its own, so a session alone must not add one to an account with two-factor on.
+    // Confirming only here is enough: the flow is bound to `authVersion`, which turning two-factor on raises.
+    const account = await loadSelfServiceUser(crowi, user._id);
+    if (!account) return c.json(AUTH_REQUIRED_BODY, 401);
+    if (isTotpEnabled(account)) {
+      const { factor } = c.req.valid('json');
+      if (!factor) return c.json(CONFIRMATION_REQUIRED_BODY, 409);
+      const attempt = await selfServiceLimiter(crowi).hit(user._id.toString());
+      if (!attempt.allowed) {
+        const details = { retryAfterSeconds: attempt.retryAfterSeconds };
+        return c.json({ error: { code: 'TWO_FACTOR_RATE_LIMITED' as const, message: TOO_MANY_ATTEMPTS_MESSAGE, details } }, 429);
+      }
+      const checked = await checkSelfServiceFactor(crowi, account, factor, new Date());
+      if (!checked.ok) return c.json(checked.body, checked.status);
+      const guard = { authVersion: user.authVersion ?? 0, mfaFenceVersion: account.mfaFenceVersion ?? 0, proof: checked.proof };
+      if (!(await spendSecondFactor(crowi, { userId: user._id, guard }))) return c.json(CODE_INVALID_BODY, 400);
+    }
 
     let runtime: LinkCompletionRuntime;
     try {

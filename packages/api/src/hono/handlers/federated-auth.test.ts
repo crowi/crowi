@@ -5,11 +5,12 @@ import { createHonoApp } from 'src/hono/app';
 import { buildProviderRedirect, completeFederatedCallback, registerFederatedAuthRoutes } from 'src/hono/handlers/federated-auth';
 import type { UserDocument } from 'src/models/user';
 import type { FederatedHandoffStore } from 'src/service/federated-handoff';
-import { enrollTotpForTest } from 'src/test/mfa-fixtures';
 import { createLinkCompletionStore } from 'src/service/link-completion';
 import * as externalRoleSync from 'src/service/page-access/external-role-sync';
 import { failQueriesOf } from 'src/test/authorization-fixtures';
+import { enrollTotpForTest, totpCodeForTest } from 'src/test/mfa-fixtures';
 import { app, crowi, Fixture, randomUsername } from 'src/test/setup';
+import { withOrigin } from 'src/test/two-factor-http';
 import {
   buildHandoffCanonicalMessage,
   buildStartCanonicalMessage,
@@ -1144,6 +1145,70 @@ describe('federated auth (RFC-0014 phase 1)', () => {
     // that expects a fresh identity insert).
     beforeEach(async () => {
       await crowi.model('UserIdentity').deleteMany({ provider: 'fed-oauth2', providerUserId: 'oauth2-user-1' });
+    });
+
+    describe('POST link-start with two-factor enabled', () => {
+      const PASSWORD = 'correct horse 1!';
+      let sequence = 0;
+
+      // A user per test: the rate limit bucket is per user.
+      async function enrolled() {
+        sequence += 1;
+        const { user, token } = await seedWebUser(`fed-link-mfa-${sequence}@example.com`, `fed-link-mfa-${sequence}`);
+        user.setPassword(PASSWORD);
+        await user.save();
+        return { user, token, ...(await enrollTotpForTest(crowi, user._id)) };
+      }
+
+      const start = (token: string, body?: object) => {
+        const req = request(app).post('/api/auth/providers/fed-oauth2/link-start').set('authorization', `Bearer ${token}`);
+        return body ? req.send(body) : req;
+      };
+      const factor = (method: 'totp' | 'backup_code', code: string, password = PASSWORD) => ({ factor: { password, method, code } });
+      const codeOf = (res: request.Response) => res.body.error?.code;
+
+      it('asks for confirmation, setting no cookie and counting no attempt', async () => {
+        const { token, backupCodes } = await enrolled();
+        for (let i = 0; i < 11; i++) {
+          const res = await start(token);
+          expect([res.status, codeOf(res)]).toEqual([409, 'TWO_FACTOR_CONFIRMATION_REQUIRED']);
+          expect(res.headers['set-cookie']).toBeUndefined();
+        }
+        expect((await start(token, factor('backup_code', backupCodes[0]))).status).toBe(200);
+      });
+
+      it('accepts an authenticator code once', async () => {
+        const { token, secret } = await enrolled();
+        const code = await totpCodeForTest(secret, new Date());
+        expect((await start(token, factor('totp', code))).status).toBe(200);
+        const again = await start(token, factor('totp', code));
+        expect([again.status, codeOf(again)]).toEqual([400, 'TWO_FACTOR_CODE_INVALID']);
+      });
+
+      it('refuses a wrong password without spending the code, and a wrong or used code', async () => {
+        const { token, backupCodes } = await enrolled();
+        const wrongPassword = await start(token, factor('backup_code', backupCodes[0], 'not the password'));
+        expect([wrongPassword.status, codeOf(wrongPassword)]).toEqual([400, 'CURRENT_PASSWORD_INVALID']);
+        const wrongCode = await start(token, factor('totp', 'abcdef'));
+        expect([wrongCode.status, codeOf(wrongCode)]).toEqual([400, 'TWO_FACTOR_CODE_INVALID']);
+        expect((await start(token, factor('backup_code', backupCodes[0]))).status).toBe(200);
+        const used = await start(token, factor('backup_code', backupCodes[0]));
+        expect([used.status, codeOf(used)]).toEqual([400, 'TWO_FACTOR_CODE_INVALID']);
+        expect(used.headers['set-cookie']).toBeUndefined();
+      });
+
+      it('shares its attempt budget with the /me/two-factor routes', async () => {
+        const { token, backupCodes } = await enrolled();
+        for (let i = 0; i < 5; i++) {
+          expect((await start(token, factor('totp', 'abcdef'))).status).toBe(400);
+          const viaMe = await withOrigin(request(app).delete('/api/me/two-factor'))
+            .set('authorization', `Bearer ${token}`)
+            .send(factor('totp', 'abcdef').factor);
+          expect(viaMe.status).not.toBe(429);
+        }
+        const res = await start(token, factor('backup_code', backupCodes[0]));
+        expect([res.status, codeOf(res)]).toEqual([429, 'TWO_FACTOR_RATE_LIMITED']);
+      });
     });
 
     describe('POST link-start (AC-1, AC-2)', () => {

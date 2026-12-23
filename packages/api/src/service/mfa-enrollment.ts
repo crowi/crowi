@@ -5,7 +5,7 @@
  */
 import type { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
-import { tryAppendSecurityEvent, type SecurityEventKind } from 'src/models/security-event';
+import { type SecurityEventKind, tryAppendSecurityEvent } from 'src/models/security-event';
 import type { UserDocument } from 'src/models/user';
 import { MFA_ENROLLMENT_TTL_MS, MFA_NO_ATTEMPTS, versionMatch } from 'src/models/user-authentication-state';
 import { canonicalizeBackupCode, generateBackupCodes, hashBackupCode } from 'src/util/backup-code';
@@ -63,6 +63,22 @@ function newBackupCodes(): { codes: string[]; hashes: string[] } {
 
 const audit = (crowi: Crowi, kind: SecurityEventKind, user: UserDocument) =>
   tryAppendSecurityEvent(crowi, { kind, userId: user._id, actorId: user._id, outcome: 'succeeded' });
+
+/** Spends a proof on its own, for a confirmed action that changes nothing in the two-factor state. */
+export async function spendSecondFactor(
+  crowi: Crowi,
+  { userId, guard }: { userId: UserId; guard: SelfServiceGuard & { proof: SecondFactorProof } },
+): Promise<boolean> {
+  const { proof } = guard;
+  const updated = await crowi
+    .model('User')
+    .findOneAndUpdate(
+      { _id: userId, 'mfa.totp.enabledAt': { $ne: null }, ...guardFilter(crowi, guard) },
+      proof.method === 'totp' ? { $set: { lastUsedTotpStep: proof.matchedStep } } : { $pull: { 'mfa.totp.backupCodeHashes': proof.hash } },
+      { returnDocument: 'after' },
+    );
+  return updated !== null;
+}
 
 export async function beginTotpEnrollment(crowi: Crowi, { userId, now }: { userId: UserId; now: Date }): Promise<BeginTotpEnrollmentResult> {
   if (!isEncryptionConfigured()) return { ok: false, reason: 'encryption-unavailable' };

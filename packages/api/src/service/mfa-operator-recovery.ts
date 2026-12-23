@@ -79,7 +79,8 @@ export async function resolveTwoFactorRecoveryTarget(crowi: Crowi, input: { iden
 export type DisableTwoFactorByOperatorInput = { userId: string; reason: string; actorId?: string; operationId?: string };
 
 export type DisableTwoFactorByOperatorResult =
-  | { ok: true; changed: true; auditRecorded: boolean }
+  /** `linkedProviders` still sign in after the reset; `null` when they could not be read. */
+  | { ok: true; changed: true; auditRecorded: boolean; linkedProviders: string[] | null }
   | { ok: true; changed: false }
   | { ok: false; reason: 'user-not-found' | 'invalid-reason' };
 
@@ -89,6 +90,16 @@ function isValidReason(reason: string): boolean {
     return true;
   } catch {
     return false;
+  }
+}
+
+/** Unlinking is left to the operator: an account without a password could no longer sign in. */
+async function readLinkedProviders(crowi: Crowi, userId: string): Promise<string[] | null> {
+  try {
+    const identities = await crowi.model('UserIdentity').find({ userId }).read('primary').lean();
+    return identities.map((identity) => identity.provider).sort();
+  } catch {
+    return null;
   }
 }
 
@@ -106,5 +117,6 @@ export async function disableTwoFactorByOperator(crowi: Crowi, input: DisableTwo
   if (!isTotpEnabled(user)) return { ok: true, changed: false };
 
   const reset = await resetAllCredentials(crowi, { userId, reason, actorId, operationId });
-  return reset.ok ? { ok: true, changed: true, auditRecorded: reset.auditRecorded } : { ok: false, reason: 'user-not-found' };
+  if (!reset.ok) return { ok: false, reason: 'user-not-found' };
+  return { ok: true, changed: true, auditRecorded: reset.auditRecorded, linkedProviders: await readLinkedProviders(crowi, userId) };
 }

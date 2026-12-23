@@ -70,6 +70,7 @@
           "TWO_FACTOR_NOT_ENABLED",
           "TWO_FACTOR_PASSWORD_REQUIRED",
           "TWO_FACTOR_RATE_LIMITED",
+          "TWO_FACTOR_CONFIRMATION_REQUIRED",
           "INTERNAL_ERROR",
           "VALIDATION_ERROR",
           "INVALID_REQUEST",
@@ -1340,7 +1341,8 @@
                   "TWO_FACTOR_ENROLLMENT_EXPIRED",
                   "TWO_FACTOR_PASSWORD_REQUIRED",
                   "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
-                  "TWO_FACTOR_RATE_LIMITED"
+                  "TWO_FACTOR_RATE_LIMITED",
+                  "TWO_FACTOR_CONFIRMATION_REQUIRED"
                 ]
               },
               "message": {
@@ -21401,6 +21403,46 @@
             "in": "path"
           }
         ],
+        "requestBody": {
+          "required": false,
+          "description": "Needed when the account has two-factor on: the current password and a second factor. Ignored otherwise.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "factor": {
+                    "type": "object",
+                    "properties": {
+                      "password": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256
+                      },
+                      "method": {
+                        "type": "string",
+                        "enum": [
+                          "totp",
+                          "backup_code"
+                        ]
+                      },
+                      "code": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      }
+                    },
+                    "required": [
+                      "password",
+                      "method",
+                      "code"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Authorization URL to navigate the browser to. Sets a flow-specific, 300s state cookie.",
@@ -21422,7 +21464,7 @@
             }
           },
           "400": {
-            "description": "The signed link-state cookie value would exceed its per-cookie byte limit, or the aggregate Cookie-header admission budget cannot be satisfied even after pruning — no Set-Cookie or authorizationUrl is returned.",
+            "description": "The current password or verification code is wrong, the signed link-state cookie value would exceed its per-cookie byte limit, or the aggregate Cookie-header admission budget cannot be satisfied even after pruning — no Set-Cookie or authorizationUrl is returned.",
             "content": {
               "application/json": {
                 "schema": {
@@ -21553,6 +21595,96 @@
               }
             }
           },
+          "409": {
+            "description": "Two-factor is on and no confirmation was sent, or the account has no password to confirm with",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR",
+                            "AUTH_REQUEST_REJECTED",
+                            "FORBIDDEN",
+                            "CURRENT_PASSWORD_INVALID",
+                            "TWO_FACTOR_CODE_INVALID",
+                            "TWO_FACTOR_ALREADY_ENABLED",
+                            "TWO_FACTOR_NOT_ENABLED",
+                            "TWO_FACTOR_ENROLLMENT_EXPIRED",
+                            "TWO_FACTOR_PASSWORD_REQUIRED",
+                            "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
+                            "TWO_FACTOR_RATE_LIMITED",
+                            "TWO_FACTOR_CONFIRMATION_REQUIRED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many verification attempts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR",
+                            "AUTH_REQUEST_REJECTED",
+                            "FORBIDDEN",
+                            "CURRENT_PASSWORD_INVALID",
+                            "TWO_FACTOR_CODE_INVALID",
+                            "TWO_FACTOR_ALREADY_ENABLED",
+                            "TWO_FACTOR_NOT_ENABLED",
+                            "TWO_FACTOR_ENROLLMENT_EXPIRED",
+                            "TWO_FACTOR_PASSWORD_REQUIRED",
+                            "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
+                            "TWO_FACTOR_RATE_LIMITED",
+                            "TWO_FACTOR_CONFIRMATION_REQUIRED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
           "500": {
             "description": "Internal server error (e.g. a declared multi-instance topology with no reachable Redis)",
             "content": {
@@ -21575,6 +21707,51 @@
                             "Internal server error"
                           ]
                         }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Secret encryption is not available",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR",
+                            "AUTH_REQUEST_REJECTED",
+                            "FORBIDDEN",
+                            "CURRENT_PASSWORD_INVALID",
+                            "TWO_FACTOR_CODE_INVALID",
+                            "TWO_FACTOR_ALREADY_ENABLED",
+                            "TWO_FACTOR_NOT_ENABLED",
+                            "TWO_FACTOR_ENROLLMENT_EXPIRED",
+                            "TWO_FACTOR_PASSWORD_REQUIRED",
+                            "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
+                            "TWO_FACTOR_RATE_LIMITED",
+                            "TWO_FACTOR_CONFIRMATION_REQUIRED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
                       },
                       "required": [
                         "code",
@@ -26272,7 +26449,8 @@
                             "TWO_FACTOR_ENROLLMENT_EXPIRED",
                             "TWO_FACTOR_PASSWORD_REQUIRED",
                             "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
-                            "TWO_FACTOR_RATE_LIMITED"
+                            "TWO_FACTOR_RATE_LIMITED",
+                            "TWO_FACTOR_CONFIRMATION_REQUIRED"
                           ]
                         },
                         "message": {
@@ -26420,7 +26598,8 @@
                             "TWO_FACTOR_ENROLLMENT_EXPIRED",
                             "TWO_FACTOR_PASSWORD_REQUIRED",
                             "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
-                            "TWO_FACTOR_RATE_LIMITED"
+                            "TWO_FACTOR_RATE_LIMITED",
+                            "TWO_FACTOR_CONFIRMATION_REQUIRED"
                           ]
                         },
                         "message": {
@@ -26503,7 +26682,8 @@
                             "TWO_FACTOR_ENROLLMENT_EXPIRED",
                             "TWO_FACTOR_PASSWORD_REQUIRED",
                             "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
-                            "TWO_FACTOR_RATE_LIMITED"
+                            "TWO_FACTOR_RATE_LIMITED",
+                            "TWO_FACTOR_CONFIRMATION_REQUIRED"
                           ]
                         },
                         "message": {
@@ -26547,7 +26727,8 @@
                             "TWO_FACTOR_ENROLLMENT_EXPIRED",
                             "TWO_FACTOR_PASSWORD_REQUIRED",
                             "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
-                            "TWO_FACTOR_RATE_LIMITED"
+                            "TWO_FACTOR_RATE_LIMITED",
+                            "TWO_FACTOR_CONFIRMATION_REQUIRED"
                           ]
                         },
                         "message": {
@@ -26591,7 +26772,8 @@
                             "TWO_FACTOR_ENROLLMENT_EXPIRED",
                             "TWO_FACTOR_PASSWORD_REQUIRED",
                             "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
-                            "TWO_FACTOR_RATE_LIMITED"
+                            "TWO_FACTOR_RATE_LIMITED",
+                            "TWO_FACTOR_CONFIRMATION_REQUIRED"
                           ]
                         },
                         "message": {
@@ -26671,7 +26853,8 @@
                             "TWO_FACTOR_ENROLLMENT_EXPIRED",
                             "TWO_FACTOR_PASSWORD_REQUIRED",
                             "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
-                            "TWO_FACTOR_RATE_LIMITED"
+                            "TWO_FACTOR_RATE_LIMITED",
+                            "TWO_FACTOR_CONFIRMATION_REQUIRED"
                           ]
                         },
                         "message": {
@@ -26778,7 +26961,8 @@
                             "TWO_FACTOR_ENROLLMENT_EXPIRED",
                             "TWO_FACTOR_PASSWORD_REQUIRED",
                             "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
-                            "TWO_FACTOR_RATE_LIMITED"
+                            "TWO_FACTOR_RATE_LIMITED",
+                            "TWO_FACTOR_CONFIRMATION_REQUIRED"
                           ]
                         },
                         "message": {
@@ -26861,7 +27045,8 @@
                             "TWO_FACTOR_ENROLLMENT_EXPIRED",
                             "TWO_FACTOR_PASSWORD_REQUIRED",
                             "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
-                            "TWO_FACTOR_RATE_LIMITED"
+                            "TWO_FACTOR_RATE_LIMITED",
+                            "TWO_FACTOR_CONFIRMATION_REQUIRED"
                           ]
                         },
                         "message": {
@@ -26905,7 +27090,8 @@
                             "TWO_FACTOR_ENROLLMENT_EXPIRED",
                             "TWO_FACTOR_PASSWORD_REQUIRED",
                             "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
-                            "TWO_FACTOR_RATE_LIMITED"
+                            "TWO_FACTOR_RATE_LIMITED",
+                            "TWO_FACTOR_CONFIRMATION_REQUIRED"
                           ]
                         },
                         "message": {
@@ -26985,7 +27171,8 @@
                             "TWO_FACTOR_ENROLLMENT_EXPIRED",
                             "TWO_FACTOR_PASSWORD_REQUIRED",
                             "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
-                            "TWO_FACTOR_RATE_LIMITED"
+                            "TWO_FACTOR_RATE_LIMITED",
+                            "TWO_FACTOR_CONFIRMATION_REQUIRED"
                           ]
                         },
                         "message": {
@@ -27134,7 +27321,8 @@
                             "TWO_FACTOR_ENROLLMENT_EXPIRED",
                             "TWO_FACTOR_PASSWORD_REQUIRED",
                             "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
-                            "TWO_FACTOR_RATE_LIMITED"
+                            "TWO_FACTOR_RATE_LIMITED",
+                            "TWO_FACTOR_CONFIRMATION_REQUIRED"
                           ]
                         },
                         "message": {
@@ -27217,7 +27405,8 @@
                             "TWO_FACTOR_ENROLLMENT_EXPIRED",
                             "TWO_FACTOR_PASSWORD_REQUIRED",
                             "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
-                            "TWO_FACTOR_RATE_LIMITED"
+                            "TWO_FACTOR_RATE_LIMITED",
+                            "TWO_FACTOR_CONFIRMATION_REQUIRED"
                           ]
                         },
                         "message": {
@@ -27261,7 +27450,8 @@
                             "TWO_FACTOR_ENROLLMENT_EXPIRED",
                             "TWO_FACTOR_PASSWORD_REQUIRED",
                             "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
-                            "TWO_FACTOR_RATE_LIMITED"
+                            "TWO_FACTOR_RATE_LIMITED",
+                            "TWO_FACTOR_CONFIRMATION_REQUIRED"
                           ]
                         },
                         "message": {
@@ -27305,7 +27495,8 @@
                             "TWO_FACTOR_ENROLLMENT_EXPIRED",
                             "TWO_FACTOR_PASSWORD_REQUIRED",
                             "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
-                            "TWO_FACTOR_RATE_LIMITED"
+                            "TWO_FACTOR_RATE_LIMITED",
+                            "TWO_FACTOR_CONFIRMATION_REQUIRED"
                           ]
                         },
                         "message": {
@@ -27385,7 +27576,8 @@
                             "TWO_FACTOR_ENROLLMENT_EXPIRED",
                             "TWO_FACTOR_PASSWORD_REQUIRED",
                             "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
-                            "TWO_FACTOR_RATE_LIMITED"
+                            "TWO_FACTOR_RATE_LIMITED",
+                            "TWO_FACTOR_CONFIRMATION_REQUIRED"
                           ]
                         },
                         "message": {
@@ -27481,7 +27673,8 @@
                             "TWO_FACTOR_ENROLLMENT_EXPIRED",
                             "TWO_FACTOR_PASSWORD_REQUIRED",
                             "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
-                            "TWO_FACTOR_RATE_LIMITED"
+                            "TWO_FACTOR_RATE_LIMITED",
+                            "TWO_FACTOR_CONFIRMATION_REQUIRED"
                           ]
                         },
                         "message": {
@@ -27564,7 +27757,8 @@
                             "TWO_FACTOR_ENROLLMENT_EXPIRED",
                             "TWO_FACTOR_PASSWORD_REQUIRED",
                             "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
-                            "TWO_FACTOR_RATE_LIMITED"
+                            "TWO_FACTOR_RATE_LIMITED",
+                            "TWO_FACTOR_CONFIRMATION_REQUIRED"
                           ]
                         },
                         "message": {
@@ -27608,7 +27802,8 @@
                             "TWO_FACTOR_ENROLLMENT_EXPIRED",
                             "TWO_FACTOR_PASSWORD_REQUIRED",
                             "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
-                            "TWO_FACTOR_RATE_LIMITED"
+                            "TWO_FACTOR_RATE_LIMITED",
+                            "TWO_FACTOR_CONFIRMATION_REQUIRED"
                           ]
                         },
                         "message": {
@@ -27807,7 +28002,8 @@
                             "TWO_FACTOR_ENROLLMENT_EXPIRED",
                             "TWO_FACTOR_PASSWORD_REQUIRED",
                             "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
-                            "TWO_FACTOR_RATE_LIMITED"
+                            "TWO_FACTOR_RATE_LIMITED",
+                            "TWO_FACTOR_CONFIRMATION_REQUIRED"
                           ]
                         },
                         "message": {
@@ -27890,7 +28086,8 @@
                             "TWO_FACTOR_ENROLLMENT_EXPIRED",
                             "TWO_FACTOR_PASSWORD_REQUIRED",
                             "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
-                            "TWO_FACTOR_RATE_LIMITED"
+                            "TWO_FACTOR_RATE_LIMITED",
+                            "TWO_FACTOR_CONFIRMATION_REQUIRED"
                           ]
                         },
                         "message": {
@@ -27934,7 +28131,8 @@
                             "TWO_FACTOR_ENROLLMENT_EXPIRED",
                             "TWO_FACTOR_PASSWORD_REQUIRED",
                             "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
-                            "TWO_FACTOR_RATE_LIMITED"
+                            "TWO_FACTOR_RATE_LIMITED",
+                            "TWO_FACTOR_CONFIRMATION_REQUIRED"
                           ]
                         },
                         "message": {
@@ -27978,7 +28176,8 @@
                             "TWO_FACTOR_ENROLLMENT_EXPIRED",
                             "TWO_FACTOR_PASSWORD_REQUIRED",
                             "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
-                            "TWO_FACTOR_RATE_LIMITED"
+                            "TWO_FACTOR_RATE_LIMITED",
+                            "TWO_FACTOR_CONFIRMATION_REQUIRED"
                           ]
                         },
                         "message": {
@@ -28058,7 +28257,8 @@
                             "TWO_FACTOR_ENROLLMENT_EXPIRED",
                             "TWO_FACTOR_PASSWORD_REQUIRED",
                             "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
-                            "TWO_FACTOR_RATE_LIMITED"
+                            "TWO_FACTOR_RATE_LIMITED",
+                            "TWO_FACTOR_CONFIRMATION_REQUIRED"
                           ]
                         },
                         "message": {

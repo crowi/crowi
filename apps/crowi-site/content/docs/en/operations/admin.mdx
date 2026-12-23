@@ -522,6 +522,7 @@ On `mfa disable failed.`, run the same command again.
 - The account's web sessions, personal access tokens and OAuth tokens are rejected immediately. Open realtime connections (the editor, presence, notifications) close within 15 seconds.
 - Password reset links already sent to the account stop working too. If the user needs to reset their password, request a new link after running the command.
 - The user signs in with their password as before, without a second factor, and can set up two-factor authentication again from `/me`.
+- Linked external accounts (Google and so on) stay and can still sign in. The command names the ones that remain (`linkedProviders` with `--json`; `null` if they could not be read). Unlink any the owner does not recognize from the row menu under [Users](#users).
 - A `two_factor.admin_reset` security event is recorded with your reason. The command prints `audit: recorded` or `audit: not recorded`; the removal stands either way.
 
 ### No downtime needed

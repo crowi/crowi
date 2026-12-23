@@ -55,6 +55,7 @@ export const TwoFactorSelfServiceErrorCodeSchema = z.enum([
   'TWO_FACTOR_PASSWORD_REQUIRED',
   'TWO_FACTOR_ENCRYPTION_UNAVAILABLE',
   'TWO_FACTOR_RATE_LIMITED',
+  'TWO_FACTOR_CONFIRMATION_REQUIRED',
 ]);
 
 export const TwoFactorSelfServiceErrorSchema = ApiErrorSchema.extend({

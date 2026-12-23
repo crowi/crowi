@@ -9,15 +9,13 @@
  * allowed `Origin`, checked before anything is written.
  */
 import {
+  type AuthenticationRequiredError,
   acknowledgeBackupCodesRoute,
   confirmTwoFactorSetupRoute,
   disableTwoFactorRoute,
   getTwoFactorStatusRoute,
   regenerateBackupCodesRoute,
   startTwoFactorSetupRoute,
-  type AuthenticationRequiredError,
-  type TwoFactorFactorRequest,
-  type TwoFactorSelfServiceError,
 } from '@crowi/api-contract';
 import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
@@ -29,17 +27,9 @@ import type { UserDocument } from 'src/models/user';
 import { isTotpEnabled } from 'src/models/user-authentication-state';
 import { reissueSession, unixSeconds } from 'src/service/interactive-auth';
 import { beginTotpEnrollment, confirmTotpEnrollment, disableTotp, replaceBackupCodes } from 'src/service/mfa-enrollment';
-import {
-  acknowledgeBackupCodes,
-  loadSelfServiceUser,
-  readTwoFactorStatus,
-  resolveInstanceDisplayName,
-  verifySelfServiceFactor,
-} from 'src/service/two-factor-self-service';
+import { acknowledgeBackupCodes, loadSelfServiceUser, readTwoFactorStatus, resolveInstanceDisplayName } from 'src/service/two-factor-self-service';
 import { isAllowedAuthOrigin } from 'src/util/auth-origin';
 import { buildOtpauthUri } from 'src/util/otpauth-uri';
-import { createRateLimiter } from 'src/util/rate-limit';
-import { resolveRedisKeyspaceIfEnabled } from 'src/util/redis-keyspace';
 
 import type { CrowiHonoBindings } from '../app';
 import { withRateLimit } from '../middleware/rate-limit';
@@ -47,6 +37,17 @@ import { withRateLimit } from '../middleware/rate-limit';
 import { INTERNAL_ERROR_BODY } from './_helpers/errors';
 import { requestOriginOf } from './_helpers/two-factor-challenge';
 import { AUTH_REQUEST_REJECTED_BODY } from './_helpers/two-factor-errors';
+import {
+  CODE_INVALID_BODY,
+  CURRENT_PASSWORD_INVALID_BODY,
+  checkSelfServiceFactor,
+  ENCRYPTION_UNAVAILABLE_BODY,
+  NOT_ENABLED_BODY,
+  PASSWORD_REQUIRED_BODY,
+  selfServiceFailure,
+  selfServiceLimiter,
+  TOO_MANY_ATTEMPTS_MESSAGE,
+} from './_helpers/two-factor-factor';
 import { toAuthUser } from './_helpers/user-shape';
 
 const debug = Debug('crowi:hono:handlers:meTwoFactor');
@@ -55,20 +56,10 @@ const ROOT_PATH = '/me/two-factor';
 const SETUP_CONFIRM_PATH = `${ROOT_PATH}/setup/confirm`;
 const REGENERATE_PATH = `${ROOT_PATH}/backup-codes/regenerate`;
 
-const RATE_LIMIT = 10;
-const RATE_WINDOW_MS = 5 * 60 * 1000;
-
-const failure = <C extends TwoFactorSelfServiceError['error']['code']>(code: C, message: string) => ({ error: { code, message } });
-
-const WEB_SESSION_ONLY_BODY = failure('FORBIDDEN', 'Two-factor authentication can only be managed from a web session.');
-const PASSWORD_REQUIRED_BODY = failure('TWO_FACTOR_PASSWORD_REQUIRED', 'This account has no password');
-const CURRENT_PASSWORD_INVALID_BODY = failure('CURRENT_PASSWORD_INVALID', 'The current password is incorrect');
-const CODE_INVALID_BODY = failure('TWO_FACTOR_CODE_INVALID', 'The verification code is incorrect');
-const ALREADY_ENABLED_BODY = failure('TWO_FACTOR_ALREADY_ENABLED', 'Two-factor authentication is already enabled');
-const NOT_ENABLED_BODY = failure('TWO_FACTOR_NOT_ENABLED', 'Two-factor authentication is not enabled');
-const ENROLLMENT_EXPIRED_BODY = failure('TWO_FACTOR_ENROLLMENT_EXPIRED', 'The enrollment has expired');
-const ENCRYPTION_UNAVAILABLE_BODY = failure('TWO_FACTOR_ENCRYPTION_UNAVAILABLE', 'Two-factor secret encryption is not available');
-const INVALID_GENERATED_AT_BODY = failure('VALIDATION_ERROR', 'backupCodesGeneratedAt is not a date');
+const WEB_SESSION_ONLY_BODY = selfServiceFailure('FORBIDDEN', 'Two-factor authentication can only be managed from a web session.');
+const ALREADY_ENABLED_BODY = selfServiceFailure('TWO_FACTOR_ALREADY_ENABLED', 'Two-factor authentication is already enabled');
+const ENROLLMENT_EXPIRED_BODY = selfServiceFailure('TWO_FACTOR_ENROLLMENT_EXPIRED', 'The enrollment has expired');
+const INVALID_GENERATED_AT_BODY = selfServiceFailure('VALIDATION_ERROR', 'backupCodesGeneratedAt is not a date');
 const AUTHENTICATION_REQUIRED_BODY: AuthenticationRequiredError = {
   error: { code: 'AUTHENTICATION_REQUIRED', message: 'Authentication is required' },
 };
@@ -108,16 +99,9 @@ export const registerMeTwoFactorRoutes = <E extends OpenAPIHono<CrowiHonoBinding
   });
   // Without a bound, a session and password holder could guess codes until one passed.
   const limit = withRateLimit({
-    limiter: createRateLimiter({
-      name: 'two-factor-self-service',
-      limit: RATE_LIMIT,
-      windowMs: RATE_WINDOW_MS,
-      redisClient: crowi.redis ?? null,
-      keyspace: resolveRedisKeyspaceIfEnabled(crowi),
-      onRedisError: 'local',
-    }),
+    limiter: selfServiceLimiter(crowi),
     wireShape: 'two-factor-self-service-envelope',
-    message: () => 'Too many verification attempts. Try again later.',
+    message: () => TOO_MANY_ATTEMPTS_MESSAGE,
   });
   app.use(SETUP_CONFIRM_PATH, guard, limit);
   app.use(REGENERATE_PATH, guard, limit);
@@ -128,20 +112,6 @@ export const registerMeTwoFactorRoutes = <E extends OpenAPIHono<CrowiHonoBinding
     authVersion: c.get('user').authVersion ?? 0,
     mfaFenceVersion: c.get('user').mfaFenceVersion ?? 0,
   });
-
-  /** Password, enrollment, then the second factor. Passing returns the proof for the change to spend. */
-  const checkFactor = async (user: UserDocument, { password, method, code }: TwoFactorFactorRequest, now: Date) => {
-    const refuse = <T>(status: 400 | 409 | 503, body: T) => ({ ok: false as const, status, body });
-    if (!user.isPasswordSet()) return refuse(409, PASSWORD_REQUIRED_BODY);
-    if (!user.isPasswordValid(password)) return refuse(400, CURRENT_PASSWORD_INVALID_BODY);
-    if (!isTotpEnabled(user)) return refuse(409, NOT_ENABLED_BODY);
-
-    const verified = await verifySelfServiceFactor({ user, method, code, now });
-    if (verified.ok) return { ok: true as const, proof: verified.proof };
-    debug('factor refused: user=%s reason=%s', user._id, verified.reason);
-    if (verified.reason === 'secret-unusable') return refuse(503, ENCRYPTION_UNAVAILABLE_BODY);
-    return refuse(400, CODE_INVALID_BODY);
-  };
 
   /** A guarded change wrote nothing: false when the session or account is gone, true when only the second factor moved. */
   const sessionStands = async (c: Context<CrowiHonoBindings>) => {
@@ -241,7 +211,7 @@ export const registerMeTwoFactorRoutes = <E extends OpenAPIHono<CrowiHonoBinding
         const now = new Date();
         const user = await loadSelfServiceUser(crowi, c.get('user')._id);
         if (!user) return c.json(AUTHENTICATION_REQUIRED_BODY, 401);
-        const factor = await checkFactor(user, c.req.valid('json'), now);
+        const factor = await checkSelfServiceFactor(crowi, user, c.req.valid('json'), now);
         if (!factor.ok) return c.json(factor.body, factor.status);
 
         const guard = { ...sessionGuard(c), mfaFenceVersion: user.mfaFenceVersion ?? 0, proof: factor.proof };
@@ -261,7 +231,7 @@ export const registerMeTwoFactorRoutes = <E extends OpenAPIHono<CrowiHonoBinding
         const now = new Date();
         const user = await loadSelfServiceUser(crowi, c.get('user')._id);
         if (!user) return c.json(AUTHENTICATION_REQUIRED_BODY, 401);
-        const factor = await checkFactor(user, c.req.valid('json'), now);
+        const factor = await checkSelfServiceFactor(crowi, user, c.req.valid('json'), now);
         if (!factor.ok) return c.json(factor.body, factor.status);
 
         // `changed: false` means a concurrent request already turned it off.

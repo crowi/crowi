@@ -21,7 +21,7 @@ interface Fake {
   run?: Error;
 }
 
-function fakeApi({ resolved = found(true), applied = { ok: true, changed: true, auditRecorded: true }, construct, init, run }: Fake = {}) {
+function fakeApi({ resolved = found(true), applied = { ok: true, changed: true, auditRecorded: true, linkedProviders: [] }, construct, init, run }: Fake = {}) {
   const initForCli = jest.fn(async (_options?: { withoutConfig?: boolean }) => {
     if (init) throw init;
   });
@@ -144,8 +144,21 @@ describe('crowi-admin mfa disable', () => {
     expect(disable).not.toHaveBeenCalled();
   });
 
+  it.each<[string, string[] | null, string | null]>([
+    ['linked', ['github', 'google'], 'linked sign-in accounts still work: github, google. Unlink any the owner does not recognize (admin > Users).'],
+    ['none', [], null],
+    ['unreadable', null, 'linked sign-in accounts: could not be read.'],
+  ])('reports the linked sign-in accounts: %s', async (_label, linkedProviders, line) => {
+    const deps = depsOf(fakeApi({ applied: { ok: true, changed: true, auditRecorded: true, linkedProviders } }).api);
+
+    const human = await run(deps);
+    expect(human.exitCode).toBe(0);
+    expect(human.lines.filter((l) => l.startsWith('linked sign-in accounts'))).toEqual(line ? [line] : []);
+    expect(JSON.parse((await run(deps, { json: true })).lines[0])).toMatchObject({ linkedProviders });
+  });
+
   it.each([true, false])('reports the reset with auditRecorded %s', async (auditRecorded) => {
-    const deps = depsOf(fakeApi({ applied: { ok: true, changed: true, auditRecorded } }).api);
+    const deps = depsOf(fakeApi({ applied: { ok: true, changed: true, auditRecorded, linkedProviders: [] } }).api);
 
     const human = await run(deps);
     const json = await run(deps, { json: true });
@@ -154,7 +167,7 @@ describe('crowi-admin mfa disable', () => {
     expect(human.lines).toContain(auditRecorded ? 'audit: recorded' : 'audit: not recorded');
     expect(json.exitCode).toBe(0);
     expect(json.lines).toHaveLength(1);
-    expect(JSON.parse(json.lines[0])).toEqual({ outcome: 'reset', ...ACCOUNT, changed: true, auditRecorded });
+    expect(JSON.parse(json.lines[0])).toEqual({ outcome: 'reset', ...ACCOUNT, changed: true, auditRecorded, linkedProviders: [] });
     expect(json.lines[0]).not.toMatch(/sentinel/);
   });
 
