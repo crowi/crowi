@@ -77,8 +77,16 @@ describe('Routes /api/auth/confirm-email-change (Hono)', () => {
       });
       expect(verified.status).toBe(401);
       expect(verified.body.error.code).toBe('TWO_FACTOR_INVALID');
-      // The attempt was spent, so the refusal is not a binding or lookup miss.
-      expect((await userRow(user._id)).mfaAttempts).toMatchObject({ count: 1 });
+      // A voided challenge costs no attempt.
+      expect((await userRow(user._id)).mfaAttempts?.count ?? 0).toBe(0);
+      // Only the fence refused it: with the old value back, the same request passes.
+      await crowi.model('User').collection.updateOne({ _id: user._id }, { $inc: { mfaFenceVersion: -1 } });
+      const restored = await verifySecondFactor({
+        challengeToken: challenge.token,
+        cookie: challenge.bindingSecret,
+        code: await totpCodeForTest(secret, new Date()),
+      });
+      expect(restored.status).toBe(200);
     });
   });
 
