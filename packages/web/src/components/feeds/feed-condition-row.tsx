@@ -9,7 +9,18 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { type ResolvedUser, UserPicker } from '@/components/user-picker';
-import { type FeedFormCondition, type FeedFormUserSlot, fromLocalDateTimeInput, isGoneUser, newConditionId, toLocalDateTimeInput } from '@/lib/feed-definition';
+import {
+  displayRoleName,
+  type FeedFormCondition,
+  type FeedFormUserSlot,
+  type FeedRoleCatalogInput,
+  fromLocalDateTimeInput,
+  isGoneUser,
+  newConditionId,
+  rolesAvailable,
+  selectableRole,
+  toLocalDateTimeInput,
+} from '@/lib/feed-definition';
 import { FIELD_LABELS, PATH_MODE_LABELS, TYPE_LABELS, UNIT_LABELS } from '@/lib/feed-labels';
 import { useDebouncedValue } from '@/lib/use-debounced-value';
 import { usePagePathCandidates } from '@/lib/use-page-path-candidates';
@@ -23,6 +34,14 @@ const SUGGESTION_QUERY_MAX = AutocompleteRequestSchema.shape.q.maxLength ?? 0;
 type Limits = FeedSchemaResponse['limits'];
 type RowOf<K extends FeedFormCondition['kind']> = Extract<FeedFormCondition, { kind: K }>;
 
+/** The roles an author condition can name, and how fetching them is going. */
+export type FeedRoleChoices = {
+  catalog: FeedRoleCatalogInput;
+  pending: boolean;
+  failed: boolean;
+  retry: () => void;
+};
+
 /** What a control needs to be tied to the row's error message. */
 type ErrorAria = { 'aria-invalid'?: true; 'aria-describedby'?: string };
 
@@ -32,6 +51,7 @@ export interface FeedConditionRowProps {
   withinUnits: FeedSchemaResponse['withinUnits'];
   resolve: (id: string) => ResolvedUser;
   remember: (user: PickerUser) => void;
+  roleChoices: FeedRoleChoices;
   error?: string;
   onChange: (row: FeedFormCondition) => void;
   onRemove: () => void;
@@ -41,8 +61,8 @@ export interface FeedConditionRowProps {
 }
 
 /**
- * Removing a value or a person unmounts the button that had the focus. It goes to the previous remove button, or to
- * the add button when there is none.
+ * Removing a value, a person or a role unmounts the button that had the focus. It goes to the previous remove button, or
+ * to the add control, or, when that is disabled, to whatever can still take it in the list or the row.
  */
 function useFocusAfterRemove() {
   const listRef = useRef<HTMLDivElement>(null);
@@ -52,8 +72,14 @@ function useFocusAfterRemove() {
     const index = removedAt.current;
     if (index === null) return;
     removedAt.current = null;
-    const previous = listRef.current?.querySelectorAll<HTMLElement>('[data-remove-value]')[index - 1];
-    (previous ?? listRef.current?.querySelector<HTMLElement>('[data-add-value]'))?.focus();
+    const list = listRef.current;
+    const removes = list?.querySelectorAll<HTMLElement>('[data-remove-value]');
+    const target =
+      removes?.[index - 1] ??
+      list?.querySelector<HTMLElement>('[data-add-value]:not(:disabled), [data-add-role] [role="combobox"]:not(:disabled)') ??
+      removes?.[0] ??
+      list?.closest('fieldset')?.querySelector<HTMLElement>('[data-remove-condition]');
+    target?.focus();
   });
 
   return {
@@ -312,6 +338,101 @@ export function FeedPeopleFields({
   );
 }
 
+export function FeedRoleFields({
+  row,
+  limits,
+  choices,
+  aria,
+  invalidRole,
+  onChange,
+}: {
+  row: RowOf<'author'>;
+  limits: Limits;
+  choices: FeedRoleChoices;
+  aria: ErrorAria;
+  /** The row's error is about its roles, not its people. */
+  invalidRole: boolean;
+  onChange: (row: FeedFormCondition) => void;
+}) {
+  const { catalog, pending, failed, retry } = choices;
+  const { listRef, removing } = useFocusAfterRemove();
+  const available = rolesAvailable(catalog);
+  const selected = new Set(row.roles.flatMap((ref) => ('id' in ref ? [ref.id] : [])));
+  const options = available
+    ? (catalog?.roles ?? []).filter((role) => !selected.has(role.id)).map((role) => ({ value: role.id, label: displayRoleName(role.name) }))
+    : [];
+  const full = row.roles.length >= limits.maxValuesPerCondition;
+  const disabled = pending || failed || full || options.length === 0;
+  // A disabled select takes no focus, so a role error then leads to the chip that has to be removed.
+  const unselectable = row.roles.findIndex((ref) => !selectableRole(catalog, ref));
+  const chipToFix = invalidRole && disabled ? Math.max(unselectable, 0) : -1;
+
+  return (
+    <div ref={listRef} role="group" aria-label={m['feeds.roles.label']()} className="min-w-0 space-y-2">
+      {row.roles.length > 0 && (
+        <ul className="flex min-w-0 flex-wrap gap-1">
+          {row.roles.map((ref, index) => {
+            const current = selectableRole(catalog, ref);
+            // Without a list to check against, the name the feed was read with is all there is to show.
+            const stored = catalog === undefined && 'name' in ref ? ref.name : undefined;
+            const name = current?.name ?? stored;
+            const label = name === undefined ? m['feeds.roles.hidden']() : displayRoleName(name);
+            return (
+              <li
+                // A stored condition may repeat a role, so the id alone is not a key.
+                key={`${index}-${'id' in ref ? ref.id : 'hidden'}`}
+                className="inline-flex max-w-full items-center gap-1 rounded-full bg-muted py-0.5 pl-3 text-sm"
+              >
+                <span className="min-w-0 [overflow-wrap:anywhere]">{label}</span>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label={m['feeds.roles.remove']({ name: label })}
+                  data-remove-value
+                  {...(index === chipToFix ? { 'data-error-focus': true, 'aria-describedby': aria['aria-describedby'] } : {})}
+                  onClick={() => {
+                    removing(index);
+                    onChange({ ...row, roles: row.roles.filter((_, i) => i !== index) });
+                  }}
+                >
+                  <X />
+                </Button>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      <div data-add-role>
+        <OptionSelect
+          label={m['feeds.roles.add']()}
+          placeholder={m['feeds.roles.add']()}
+          value=""
+          options={options}
+          disabled={disabled}
+          aria={chipToFix === -1 ? aria : { 'aria-describedby': aria['aria-describedby'] }}
+          onChange={(id) => {
+            const role = catalog?.roles.find((candidate) => candidate.id === id);
+            if (role && !selected.has(id)) onChange({ ...row, roles: [...row.roles, { id: role.id, name: role.name }] });
+          }}
+        />
+      </div>
+      {failed && (
+        <div className="flex flex-wrap items-center gap-2">
+          <p role="status" className="text-sm text-destructive">
+            {m['feeds.roles.load_error']()}
+          </p>
+          <Button type="button" variant="outline" size="sm" disabled={pending} onClick={retry}>
+            {m['common.retry']()}
+          </Button>
+        </div>
+      )}
+      {!failed && catalog && !available && <p className="text-xs text-muted-foreground">{m['feeds.roles.unavailable']()}</p>}
+      {!failed && available && catalog?.roles.length === 0 && <p className="text-xs text-muted-foreground">{m['feeds.roles.empty']()}</p>}
+    </div>
+  );
+}
+
 function DateTimeField({ label, iso, aria, onChange }: { label: string; iso: string; aria: ErrorAria; onChange: (iso: string) => void }) {
   const id = useId();
   return (
@@ -456,10 +577,11 @@ const staysInRow = (event: FocusEvent<HTMLFieldSetElement>) => {
   return event.currentTarget.contains(next) || next.closest('[data-radix-popper-content-wrapper], [role="listbox"]') !== null;
 };
 
-export function FeedConditionRow({ row, limits, withinUnits, resolve, remember, error, onChange, onRemove, onLeave, ref }: FeedConditionRowProps) {
+export function FeedConditionRow({ row, limits, withinUnits, resolve, remember, roleChoices, error, onChange, onRemove, onLeave, ref }: FeedConditionRowProps) {
   const errorId = useId();
   if (row.kind === 'locked') return <FeedLockedRow ref={ref} onRemove={onRemove} />;
   const aria: ErrorAria = error ? { 'aria-invalid': true, 'aria-describedby': errorId } : {};
+  const invalidRole = row.kind === 'author' && (error === m['feeds.validation.role_unavailable']() || error === m['feeds.view.degraded_role_legacy']());
 
   return (
     <fieldset
@@ -472,8 +594,9 @@ export function FeedConditionRow({ row, limits, withinUnits, resolve, remember, 
       <legend className={legendClass}>{FIELD_LABELS[row.kind]()}</legend>
       {row.kind === 'path' && <PathFields row={row} limits={limits} aria={aria} onChange={onChange} />}
       {(row.kind === 'author' || row.kind === 'lastUpdater') && (
-        <FeedPeopleFields row={row} limits={limits} aria={aria} resolve={resolve} remember={remember} onChange={onChange} />
+        <FeedPeopleFields row={row} limits={limits} aria={invalidRole ? {} : aria} resolve={resolve} remember={remember} onChange={onChange} />
       )}
+      {row.kind === 'author' && <FeedRoleFields row={row} limits={limits} choices={roleChoices} aria={aria} invalidRole={invalidRole} onChange={onChange} />}
       {(row.kind === 'createdAt' || row.kind === 'updatedAt') && <FeedTimeFields row={row} withinUnits={withinUnits} aria={aria} onChange={onChange} />}
       {row.kind === 'depth' && <FeedDepthFields row={row} aria={aria} onChange={onChange} />}
       {row.kind === 'type' && <FeedTypeFields row={row} aria={aria} onChange={onChange} />}

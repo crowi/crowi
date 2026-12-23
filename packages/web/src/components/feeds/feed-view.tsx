@@ -11,10 +11,11 @@ import { Button } from '@/components/ui/button';
 import { ErrorAlert } from '@/components/ui/error-alert';
 import { NotFoundCard } from '@/components/ui/not-found-card';
 import { formatDistanceToNow } from '@/lib/date-utils';
+import { isRoleConditionsUnavailable } from '@/lib/feed-definition';
 import { canDeleteFeedAsAdmin, canDeleteFeedAsOwner, canEditFeed } from '@/lib/feed-permissions';
 import { displayUserName } from '@/lib/page-display-user';
 import { useAuth } from '@/lib/use-auth';
-import { FeedNotFoundError, FeedUnavailableError, useFeed, useFeedItems } from '@/lib/use-feeds';
+import { FeedNotFoundError, FeedUnavailableError, FeedValidationError, useFeed, useFeedItems } from '@/lib/use-feeds';
 import { usePageTitle } from '@/lib/use-page-title';
 import { FeedDefinitionPanel } from './feed-definition-panel';
 import { FeedDegradedNote } from './feed-degraded-note';
@@ -25,7 +26,10 @@ export interface FeedViewProps {
   id: string;
 }
 
-const loadErrorMessage = (error: Error) => (error instanceof FeedUnavailableError ? m['feeds.view.timeout']() : m['feeds.list.error']());
+const loadErrorMessage = (error: Error) => {
+  if (error instanceof FeedValidationError && isRoleConditionsUnavailable(error.fieldErrors)) return m['feeds.view.degraded_role_legacy']();
+  return error instanceof FeedUnavailableError ? m['feeds.view.timeout']() : m['feeds.list.error']();
+};
 
 function BackLink() {
   return (
@@ -37,6 +41,7 @@ function BackLink() {
 }
 
 export function FeedView({ id }: FeedViewProps) {
+  const { user } = useAuth();
   const detail = useFeed(id);
   const feed = detail.data;
   const items = useFeedItems(id, feed?.updatedAt ?? null);
@@ -57,7 +62,8 @@ export function FeedView({ id }: FeedViewProps) {
     );
   }
 
-  return <FeedContent key={feed.id} feed={feed} items={items} />;
+  // Keyed by the reader as well, so nothing of one account's view carries over to another.
+  return <FeedContent key={`${feed.id}:${user?.id ?? ''}`} feed={feed} items={items} />;
 }
 
 function FeedContent({ feed, items }: { feed: Feed; items: ReturnType<typeof useFeedItems> }) {
@@ -117,7 +123,15 @@ function FeedContent({ feed, items }: { feed: Feed; items: ReturnType<typeof use
 
       <FeedDefinitionPanel definition={feed.definition} visibility={feed.visibility} />
 
-      <FeedDegradedNote definition={feed.definition} clauses={[feed.degraded, items.data?.pages[0]?.degraded].flatMap((entry) => entry?.clauses ?? [])} />
+      {feed.definition.match.concat(feed.definition.exclude ?? []).some((clause) => clause.field === 'author' && clause.roles) && (
+        <p className="text-xs text-muted-foreground">{m['feeds.view.role_refresh']()}</p>
+      )}
+
+      <FeedDegradedNote
+        definition={feed.definition}
+        clauses={[feed.degraded, ...(items.data?.pages ?? []).map((page) => page.degraded)].flatMap((entry) => entry?.clauses ?? [])}
+        roleConditionsUnavailable={feed.degraded?.roleConditionsUnavailable}
+      />
 
       {items.isLoading && <PageRowsSkeleton rows={5} />}
 

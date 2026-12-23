@@ -4,6 +4,7 @@ import { createElement, type PropsWithChildren } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const api = vi.hoisted(() => ({ get: vi.fn() }));
+vi.mock('./use-auth', () => ({ useAuth: () => ({ user: { id: 'u1' } }) }));
 vi.mock('./api-client', () => ({ apiClient: { feeds: { ':id': { $get: api.get } } } }));
 
 import { setConnectionErrorHandlers } from './connection-error-ref';

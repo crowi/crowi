@@ -5,6 +5,7 @@ import { ListFilter } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { PageListEmptyCard, PageRowsCard, PageRowsSkeleton } from '@/components/page-list/page-list-shared';
 import { ErrorAlert } from '@/components/ui/error-alert';
+import { isRoleConditionsUnavailable } from '@/lib/feed-definition';
 import { type FeedPreviewProps, type FeedPreviewState, FeedRateLimitError, FeedUnavailableError, FeedValidationError } from '@/lib/use-feeds';
 import { FeedDegradedNote } from './feed-degraded-note';
 import { FeedLoadMore } from './feed-load-more';
@@ -35,7 +36,9 @@ function limitedSeconds(state: FeedPreviewState): number | null {
 
 function statusText(state: FeedPreviewState): string {
   if (state.status === 'loading') return m['feeds.builder.preview_loading']();
-  if (state.error instanceof FeedValidationError) return m['feeds.validation.preview_query']();
+  if (state.error instanceof FeedValidationError) {
+    return isRoleConditionsUnavailable(state.error.fieldErrors) ? m['feeds.view.degraded_role_legacy']() : m['feeds.validation.preview_query']();
+  }
   if (state.status === 'ready' && state.items.length > 0) return m['feeds.builder.preview_showing']({ count: state.items.length });
   return '';
 }

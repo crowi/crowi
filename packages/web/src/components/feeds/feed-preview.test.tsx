@@ -1,13 +1,15 @@
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { makeFeedPage } from '@/lib/test-utils/feed-factories';
-import { nextLinkMockModule } from '@/lib/test-utils/mocks';
+import { makeApiResponse, nextLinkMockModule } from '@/lib/test-utils/mocks';
 
+const { preview } = vi.hoisted(() => ({ preview: vi.fn() }));
+vi.mock('@/lib/api-client', () => ({ apiClient: { feeds: { preview: { $post: preview } } } }));
 vi.mock('next/link', () => nextLinkMockModule());
 vi.mock('@/lib/use-app-info', () => ({ useAppInfo: () => ({ data: undefined }) }));
 
 import { m } from '@paraglide/messages.js';
-import { type FeedPreviewState, FeedRateLimitError, FeedUnavailableError, FeedValidationError } from '@/lib/use-feeds';
+import { type FeedPreviewState, FeedRateLimitError, FeedUnavailableError, FeedValidationError, useFeedPreview } from '@/lib/use-feeds';
 import { FeedPreview } from './feed-preview';
 
 const KEY = JSON.stringify({ match: [{ field: 'text' }] });
@@ -106,5 +108,67 @@ describe('FeedPreview', () => {
     renderPreview({ items: rows(1), degraded: { clauses: ['match.0'] } });
 
     expect(screen.getByRole('note')).toHaveTextContent(m['feeds.view.degraded_keyword']());
+  });
+});
+
+describe('FeedPreview role conditions', () => {
+  const key = JSON.stringify({ match: [{ field: 'author', roles: ['Design'] }] });
+
+  it('warns about an unavailable role even with no rows', () => {
+    renderPreview({ definitionKey: key, degraded: { clauses: ['match.0.roles'] } }, key);
+
+    const note = screen.getByRole('note');
+    expect(note).toHaveTextContent(m['feeds.view.degraded']());
+    expect(note).toHaveTextContent(m['feeds.view.degraded_role']());
+    expect(screen.getByText(m['feeds.builder.preview_empty']())).toBeInTheDocument();
+  });
+
+  it('says role conditions are unsupported for that refusal', () => {
+    const error = new FeedValidationError({
+      status: 400,
+      fieldErrors: { definition: ['definition.match.0.roles: Role conditions require page access policies.'] },
+    });
+    renderPreview({ status: 'error', error, definitionKey: undefined }, key);
+
+    expect(statuses()).toContain(m['feeds.view.degraded_role_legacy']());
+  });
+
+  it('keeps the warning of the first page on append, and clears it on a re-read', async () => {
+    const definition = {
+      schemaVersion: 1 as const,
+      match: [{ field: 'author' as const, roles: ['Design'] }],
+      sort: { by: 'updatedAt' as const, dir: 'desc' as const },
+    };
+    function LivePreview() {
+      const { state, request } = useFeedPreview();
+      return (
+        <>
+          <button type="button" onClick={() => void request(definition)}>
+            run
+          </button>
+          <FeedPreview
+            state={state}
+            definitionKey={state.definitionKey ?? null}
+            onRequestMore={(cursor) => void request(definition, cursor)}
+            onRetry={onRetry}
+          />
+        </>
+      );
+    }
+    preview
+      .mockResolvedValueOnce(makeApiResponse(200, makeFeedPage(1, { degraded: { clauses: ['match.0.roles'] }, nextCursor: 'next' })))
+      .mockResolvedValueOnce(makeApiResponse(200, makeFeedPage(1)))
+      .mockResolvedValueOnce(makeApiResponse(200, makeFeedPage(1)));
+    render(<LivePreview />);
+    const run = () => act(async () => fireEvent.click(screen.getByRole('button', { name: 'run' })));
+
+    await run();
+    await act(async () => fireEvent.click(more() as HTMLElement));
+    expect(screen.getAllByRole('link')).toHaveLength(2);
+    expect(screen.getByRole('note')).toHaveTextContent(m['feeds.view.degraded_role']());
+
+    await run();
+    expect(screen.getAllByRole('link')).toHaveLength(1);
+    expect(screen.queryByRole('note')).not.toBeInTheDocument();
   });
 });

@@ -4,7 +4,7 @@ import type { Feed, FeedSchemaResponse, FeedVisibility } from '@crowi/api-contra
 import { m } from '@paraglide/messages.js';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { type FormEvent, type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { type FormEvent, type ReactNode, useEffect, useEffectEvent, useId, useMemo, useRef, useState } from 'react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { ErrorAlert } from '@/components/ui/error-alert';
@@ -20,6 +20,8 @@ import {
   type FeedFormCondition,
   type FeedFormDefinition,
   type FeedLocalizedValidation,
+  hasUnavailableRoleIssue,
+  hasUnsendableRole,
   isGoneUser,
   localizeFeedValidationErrors,
   newConditionId,
@@ -44,7 +46,7 @@ import {
 } from '@/lib/use-feeds';
 import { usePageTitle } from '@/lib/use-page-title';
 import { type FeedAddConditionKind, FeedAddConditionMenu } from './feed-add-condition-menu';
-import { FeedConditionRow } from './feed-condition-row';
+import { FeedConditionRow, type FeedRoleChoices } from './feed-condition-row';
 import { FeedPreview } from './feed-preview';
 
 const PREVIEW_DEBOUNCE_MS = 1200;
@@ -64,6 +66,7 @@ function newCondition(kind: FeedAddConditionKind): FeedFormCondition {
     case 'path':
       return { id, kind, op: 'prefix', values: [''] };
     case 'author':
+      return { id, kind, users: [{ id: newConditionId(), user: null }], viewer: false, roles: [] };
     case 'lastUpdater':
       return { id, kind, users: [{ id: newConditionId(), user: null }], viewer: false };
     case 'updatedWithin':
@@ -112,10 +115,25 @@ export function FeedBuilder(props: FeedBuilderProps) {
     );
   }
   // The draft and the preview are local state, which switching accounts in another tab does not clear by itself.
-  return <FeedBuilderForm key={user.id} {...props} schema={schema.data} />;
+  return (
+    <FeedBuilderForm
+      key={user.id}
+      {...props}
+      schema={schema.data}
+      schemaPending={schema.isFetching}
+      schemaFailed={schema.isError}
+      refetchSchema={() => void schema.refetch()}
+    />
+  );
 }
 
-function FeedBuilderForm({ schema, ...props }: FeedBuilderProps & { schema: FeedSchemaResponse }) {
+function FeedBuilderForm({
+  schema,
+  schemaPending,
+  schemaFailed,
+  refetchSchema,
+  ...props
+}: FeedBuilderProps & { schema: FeedSchemaResponse; schemaPending: boolean; schemaFailed: boolean; refetchSchema: () => void }) {
   const router = useRouter();
   const ids = {
     name: useId(),
@@ -128,6 +146,9 @@ function FeedBuilderForm({ schema, ...props }: FeedBuilderProps & { schema: Feed
     definitionError: useId(),
   };
   const { limits, conditions, withinUnits } = schema;
+  // A list that could not be read again may name roles the reader no longer has.
+  const catalog = schemaFailed ? undefined : schema;
+  const roleChoices: FeedRoleChoices = { catalog, pending: schemaPending, failed: schemaFailed, retry: refetchSchema };
 
   // Taken once: a refetch of the feed must not overwrite what is being edited.
   const [snapshot] = useState(() => {
@@ -165,18 +186,20 @@ function FeedBuilderForm({ schema, ...props }: FeedBuilderProps & { schema: Feed
   const update = useUpdateFeed(snapshot?.id ?? '');
   const { state: preview, request, reset } = useFeedPreview();
 
-  const converted = useMemo(() => toFeedRequestDefinition(form), [form]);
+  const converted = useMemo(() => toFeedRequestDefinition(form, catalog), [form, catalog]);
   const locked = form.lockedDefinition;
   const blocked = !locked && (converted.blockedByDeletedUser || converted.blockedByHiddenRole);
-  const detailsOnly = locked || blocked;
+  // A new feed has no saved conditions to keep, so there the row errors stop the save instead.
+  const detailsOnly = locked || (blocked && snapshot !== null);
   const deletedUserInRows =
     !locked &&
     [...form.match, ...form.exclude].some(
       (row) => (row.kind === 'author' || row.kind === 'lastUpdater') && row.users.some((s) => s.user && isGoneUser(s.user)),
     );
-  const lockedRowBlocks = !locked && (converted.blockedByHiddenRole || (converted.blockedByDeletedUser && !deletedUserInRows));
+  const hiddenRoleInRows = !locked && [...form.match, ...form.exclude].some((row) => hasUnsendableRole(row, catalog));
+  const lockedRowBlocks = !locked && converted.blockedInLockedRow;
 
-  const eligible = !detailsOnly && validateFeedForm(form, limits, conditions).valid;
+  const eligible = !detailsOnly && !blocked && validateFeedForm(form, limits, conditions, catalog).valid;
   const previewDefinition = eligible ? converted.definition : null;
   const previewKey = previewDefinition ? serializeFeedDefinition(previewDefinition) : null;
   const cancelDebounce = () => {
@@ -198,9 +221,14 @@ function FeedBuilderForm({ schema, ...props }: FeedBuilderProps & { schema: Feed
 
   const ownCount = own.data?.count ?? (props.mode === 'create' ? limits.maxFeedsPerOwner : 0);
   const previewErrors = useMemo(
-    () => (preview.validation ? localizeFeedValidationErrors(preview.validation, form, limits, ownCount) : NO_ERRORS),
-    [preview.validation, form, limits, ownCount],
+    () => (preview.validation ? localizeFeedValidationErrors(preview.validation, form, limits, ownCount, catalog) : NO_ERRORS),
+    [preview.validation, form, limits, ownCount, catalog],
   );
+
+  const onRoleRefused = useEffectEvent(() => refetchSchema());
+  useEffect(() => {
+    if (preview.validation && hasUnavailableRoleIssue(preview.validation)) onRoleRefused();
+  }, [preview.validation]);
   const fieldErrors = { ...previewErrors.fieldErrors, ...errors.fieldErrors };
   const rowErrors = { ...previewErrors.rowErrors, ...errors.rowErrors };
   const summary = [...new Set([...Object.values(fieldErrors), ...Object.values(rowErrors), ...errors.formErrors, ...previewErrors.formErrors])].filter(
@@ -209,7 +237,7 @@ function FeedBuilderForm({ schema, ...props }: FeedBuilderProps & { schema: Feed
 
   useEffect(() => {
     if (focusInvalid === 0) return;
-    const invalid = formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"]');
+    const invalid = formRef.current?.querySelector<HTMLElement>('[aria-invalid="true"], [data-error-focus]');
     (invalid ?? addRefs.current.match)?.focus();
   }, [focusInvalid]);
 
@@ -282,7 +310,7 @@ function FeedBuilderForm({ schema, ...props }: FeedBuilderProps & { schema: Feed
 
   const leaveField = (key: 'name' | 'description') => {
     if (!touched.current.has(key)) return;
-    const result = validateFeedForm(form, limits, conditions, { detailsOnly: true, fields });
+    const result = validateFeedForm(form, limits, conditions, catalog, { detailsOnly: true, fields });
     setErrors((current) => {
       const next = { ...current.fieldErrors };
       const message = result.fieldErrors[key];
@@ -294,7 +322,7 @@ function FeedBuilderForm({ schema, ...props }: FeedBuilderProps & { schema: Feed
 
   const leaveRow = (id: string) => {
     if (!touched.current.has(id)) return;
-    const message = validateFeedForm(form, limits, conditions).rowErrors[id];
+    const message = validateFeedForm(form, limits, conditions, catalog).rowErrors[id];
     if (message) setErrors((current) => ({ ...current, rowErrors: { ...current.rowErrors, [id]: message } }));
   };
 
@@ -311,7 +339,7 @@ function FeedBuilderForm({ schema, ...props }: FeedBuilderProps & { schema: Feed
   };
 
   const onPreview = () => {
-    const result = validateFeedForm(form, limits, conditions);
+    const result = validateFeedForm(form, limits, conditions, catalog);
     if (!result.valid) {
       showInvalid(result);
       setPreviewInvalid(true);
@@ -322,14 +350,15 @@ function FeedBuilderForm({ schema, ...props }: FeedBuilderProps & { schema: Feed
     requestPreview();
   };
 
-  const payload = useMemo(() => (snapshot ? buildUpdateFeedPayload(snapshot, form, fields, limits) : null), [snapshot, form, fields, limits]);
+  const payload = useMemo(() => (snapshot ? buildUpdateFeedPayload(snapshot, form, fields, limits, catalog) : null), [snapshot, form, fields, limits, catalog]);
   const saving = create.isPending || update.isPending;
   const saved = create.isSuccess || update.isSuccess;
 
   const onFailure = (error: unknown) => {
     if (error instanceof FeedValidationError) {
       const issues = parseFeedValidationDetails({ fieldErrors: error.fieldErrors ?? {}, formErrors: error.formErrors ?? [] });
-      const result = localizeFeedValidationErrors(issues, form, limits, ownCount);
+      if (hasUnavailableRoleIssue(issues)) refetchSchema();
+      const result = localizeFeedValidationErrors(issues, form, limits, ownCount, catalog);
       showInvalid(issues.length > 0 ? result : { ...result, formErrors: [m['feeds.validation.generic']()] });
     } else if (error instanceof FeedForbiddenError) setSaveFailure('forbidden');
     else if (error instanceof FeedNotFoundError) setSaveFailure('not_found');
@@ -339,7 +368,7 @@ function FeedBuilderForm({ schema, ...props }: FeedBuilderProps & { schema: Feed
 
   const save = () => {
     if (saving || saved) return;
-    const result = validateFeedForm(form, limits, conditions, { detailsOnly, fields });
+    const result = validateFeedForm(form, limits, conditions, catalog, { detailsOnly, fields });
     if (!result.valid) {
       showInvalid(result);
       return;
@@ -353,7 +382,7 @@ function FeedBuilderForm({ schema, ...props }: FeedBuilderProps & { schema: Feed
       },
       onError: onFailure,
     };
-    if (!snapshot) create.mutate(buildCreateFeedPayload(form, fields, limits), options);
+    if (!snapshot) create.mutate(buildCreateFeedPayload(form, fields, limits, catalog), options);
     else if (payload) update.mutate(payload, options);
   };
 
@@ -381,6 +410,7 @@ function FeedBuilderForm({ schema, ...props }: FeedBuilderProps & { schema: Feed
           withinUnits={withinUnits}
           resolve={resolve}
           remember={remember}
+          roleChoices={roleChoices}
           error={rowErrors[row.id]}
           onChange={(next) => changeCondition(name, next)}
           onRemove={() => removeCondition(name, index)}
@@ -504,6 +534,11 @@ function FeedBuilderForm({ schema, ...props }: FeedBuilderProps & { schema: Feed
                 <p>{m['feeds.builder.deleted_user_banner']()}</p>
                 <p>{m['feeds.builder.deleted_user_details_only']()}</p>
               </AlertDescription>
+            </Alert>
+          )}
+          {hiddenRoleInRows && (
+            <Alert>
+              <AlertDescription>{m['feeds.builder.role_blocked_banner']()}</AlertDescription>
             </Alert>
           )}
           {lockedRowBlocks && (
