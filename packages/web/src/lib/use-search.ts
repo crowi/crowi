@@ -21,6 +21,8 @@ export interface UseSearchPagesParams {
   limit?: number;
   type?: SearchPageType;
   tree?: string;
+  /** A suggestion request made while the user is still typing; the server does not record it. */
+  preview?: boolean;
 }
 
 export const searchKeys = {
@@ -28,9 +30,9 @@ export const searchKeys = {
   // `limit` is intentionally excluded from the cache key. Both the
   // header dropdown (5 hits) and the /_search page (50 hits) share the
   // same `q`/`type`/`tree`/`page` shape; the dropdown asks for the
-  // larger page and slices client-side, so typing in the header
-  // pre-warms the cache for an Enter→/_search navigation.
-  query: (params: UseSearchPagesParams) => [...searchKeys.all, 'pages', params.q, params.type ?? null, params.tree ?? null, params.page ?? 1] as const,
+  // larger page and slices client-side.
+  query: (params: UseSearchPagesParams) =>
+    [...searchKeys.all, 'pages', params.q, params.type ?? null, params.tree ?? null, params.page ?? 1, params.preview ?? false] as const,
 };
 
 /**
@@ -55,6 +57,7 @@ export function useSearchPages(params: UseSearchPagesParams) {
           limit: params.limit !== undefined ? String(params.limit) : undefined,
           type: params.type,
           tree: params.tree,
+          preview: params.preview ? 'true' : undefined,
         },
       });
       if (response.status === 503) {
@@ -68,8 +71,11 @@ export function useSearchPages(params: UseSearchPagesParams) {
     },
     enabled,
     placeholderData: keepPreviousData,
-    staleTime: 30 * 1000,
+    // A committed search must reach the server each time, or it would be missing from the recorded searches.
+    staleTime: params.preview ? 30 * 1000 : 0,
     gcTime: 60 * 1000,
     refetchOnWindowFocus: false,
+    // A reconnect would record the committed search a second time.
+    refetchOnReconnect: false,
   });
 }

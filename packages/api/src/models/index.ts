@@ -24,6 +24,7 @@ import { RoleExternalKey } from './role-external-key';
 import PersonalAccessToken from './personal-access-token';
 import PluginRenderCache from './plugin-render-cache';
 import Revision from './revision';
+import SearchQueryRecord from './search-query-record';
 import Seen from './seen';
 import Share from './share';
 import ShareAccess from './share-access';
@@ -69,4 +70,5 @@ export default {
   OAuthDeviceCode,
   OAuthRefreshToken,
   OAuthTokenFamilyRevocation,
+  SearchQueryRecord,
 };
