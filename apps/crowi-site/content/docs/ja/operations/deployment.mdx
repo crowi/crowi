@@ -133,10 +133,21 @@ gzip_min_length 1024;
 location ~ "^/api/attachments/([0-9a-fA-F]{24}(/original)?|by-key/.+)$" {
   gzip off;
   proxy_pass http://api:3000;
+  proxy_set_header Host $http_host;
 }
-location /api/         { proxy_pass http://api:3000; }
-location /files/       { proxy_pass http://api:3000; }
-location /.well-known/ { proxy_pass http://api:3000; }  # OAuth discovery と MCP の資料 (/.well-known/oauth-protected-resource と /api/mcp 版) 等
+location /api/ {
+  proxy_pass http://api:3000;
+  proxy_set_header Host $http_host;
+}
+location /files/ {
+  proxy_pass http://api:3000;
+  proxy_set_header Host $http_host;
+}
+# OAuth discovery と MCP の資料 (/.well-known/oauth-protected-resource と /api/mcp 版) 等
+location /.well-known/ {
+  proxy_pass http://api:3000;
+  proxy_set_header Host $http_host;
+}
 
 # realtime WebSocket — Upgrade ヘッダの透過が必須
 # 末尾の (/|$) で素の `/collab`(セグメントなし)も拾う
@@ -154,6 +165,8 @@ location / {
   proxy_set_header Host $http_host;
 }
 ```
+
+二要素認証を使うには、プロキシがブラウザの `Host` をそのまま api へ渡すか (上の例の `proxy_set_header Host $http_host;`。Caddy は既定で渡します)、api の `CLIENT_URL` を web の公開 origin にし、production では HTTPS で配信する必要があります (サインインそのものには要りません)。`NODE_ENV` を設定していない api も production として動くため、HTTP で開く構成 (同梱の docker-compose を localhost で試す場合を含む) では二要素認証を使えません。
 
 添付の raw 配信(`/api/attachments/<id>`・`<id>/original`・`by-key/*`)の応答は
 `Cache-Control: private, no-cache, no-transform` と `ETag` を持ち、`Range` に対応します。
@@ -189,6 +202,7 @@ crowi の上限より少し大きい値に設定する必要があります(同�
 ```nginx
 location /api/ {
   proxy_pass http://api:3000;
+  proxy_set_header Host $http_host;
   client_max_body_size 51m;  # crowi の CROWI_UPLOAD_MAX_BYTES(既定 50MB)+ multipart のフレーミング分の余裕(下記参照)
 }
 ```

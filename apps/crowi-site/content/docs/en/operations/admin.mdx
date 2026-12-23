@@ -96,6 +96,7 @@ New-user registration settings.
   - Ordinary Web pages (wiki, admin, login, editor) can never be displayed inside an `iframe`, whether the setting is on or off (the response headers refuse it). The only exception is the artifact relay document. A redirect from an external site therefore cannot show the admin UI inside a frame.
   - The change applies **from the next time a page or the edit preview is opened**. Tabs that are already open do not switch by themselves; reload them.
   - With multiple API replicas, stop viewing, keep a single replica for administration and confirm the save and GET, stop that replica too, restart all replicas so they re-read the setting, then resume viewing. Skipping this leaves a period in which replicas display differently.
+- **Trusted proxy CIDRs (trustedProxyCidrs)**: The addresses of the reverse proxies in front of the API, one IP address or CIDR per line. Empty by default, in which case `X-Forwarded-For` is not read and there is no per-IP limit. When set, the client address is the first hop in `X-Forwarded-For`, read from the right, that is not in the list, and two-step verification attempts (`POST /auth/two-factor/verify`) are limited to 20 per 5 minutes for each address.
 
 > **Note**: If you need a site-wide Basic-auth gate, configure it at the
 > **reverse proxy** in front of Crowi (e.g. nginx), not in Crowi itself.
