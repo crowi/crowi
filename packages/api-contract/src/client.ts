@@ -84,6 +84,7 @@ import { adminArtifactRoutes } from './contracts/admin/artifact';
 import { adminAuthRoutes } from './contracts/admin/auth';
 import { adminAuthProvidersRoutes } from './contracts/admin/auth-providers';
 import { adminAuthTestSignInRoutes } from './contracts/admin/auth-test-sign-in';
+import { adminFeedRoutes } from './contracts/admin/feed';
 import { adminMailRoutes } from './contracts/admin/mail';
 import { adminPageDeletionRoutes } from './contracts/admin/page-deletion';
 import { adminPluginsRoutes } from './contracts/admin/plugins';
@@ -105,6 +106,7 @@ import { draftRoutes } from './contracts/draft';
 import { emailChangeRoutes } from './contracts/email-change';
 import { federatedAuthRoutes } from './contracts/federated-auth';
 import { federatedRegistrationRoutes } from './contracts/federated-registration';
+import { feedRoutes } from './contracts/feed';
 import { installerRoutes } from './contracts/installer';
 import { inviteAcceptRoutes } from './contracts/invite-accept';
 import { meRoutes } from './contracts/me';
@@ -1299,6 +1301,57 @@ const selfAccessContractApp = new OpenAPIHono().openapi(selfAccessRoutes.getMyAc
   ),
 );
 
+const stubFeed = {
+  feed: {
+    id: '',
+    owner: { id: '', username: '', name: '' },
+    name: '',
+    description: null,
+    visibility: 'private' as const,
+    createdAt: '',
+    updatedAt: '',
+    definition: { schemaVersion: 1 as const, match: [{ field: 'depth' as const, max: 1 }], sort: { by: 'updatedAt' as const, dir: 'desc' as const } },
+  },
+};
+
+const stubFeedSchema = {
+  schemaVersion: 1 as const,
+  description: '',
+  sort: { by: 'updatedAt' as const, dir: 'desc' as const },
+  limits: {
+    maxConditions: 0,
+    maxValuesPerCondition: 0,
+    maxPathValueLength: 0,
+    maxPathSegments: 0,
+    maxDepth: 0,
+    maxWithinDays: 0,
+    maxNameLength: 0,
+    maxDescriptionLength: 0,
+    maxDefinitionBytes: 0,
+    maxTextQueryLength: 0,
+    maxFeedsPerOwner: 0,
+    maxLimit: 0,
+    maxCursorLength: 0,
+  },
+  withinUnits: [],
+  visibility: { values: [], default: 'private' as const, disclosure: '' },
+  conditions: [],
+  roles: [],
+  createdAtMeaning: '',
+};
+
+/** `/feeds` and the admin feed deletion, on their own chain (TS2589 mitigation, see the file header). */
+const feedContractApp = new OpenAPIHono()
+  .openapi(feedRoutes.listFeedsRoute, (c) => c.json({ feeds: [] }, 200))
+  .openapi(feedRoutes.createFeedRoute, (c) => c.json(stubFeed, 201))
+  .openapi(feedRoutes.getFeedSchemaRoute, (c) => c.json(stubFeedSchema, 200))
+  .openapi(feedRoutes.previewFeedRoute, (c) => c.json({ items: [] }, 200))
+  .openapi(feedRoutes.getFeedRoute, (c) => c.json(stubFeed, 200))
+  .openapi(feedRoutes.updateFeedRoute, (c) => c.json(stubFeed, 200))
+  .openapi(feedRoutes.deleteFeedRoute, (c) => c.json({ ok: true as const }, 200))
+  .openapi(feedRoutes.listFeedItemsRoute, (c) => c.json({ items: [] }, 200))
+  .openapi(adminFeedRoutes.adminDeleteFeedRoute, (c) => c.json({ ok: true as const }, 200));
+
 const adminPageDeletionContractApp = new OpenAPIHono()
   .openapi(adminPageDeletionRoutes.listPageDeletionsRoute, (c) => c.json({ records: [] }, 200))
   .openapi(adminPageDeletionRoutes.getPageDeletionsByPathRoute, (c) => c.json({ records: [] }, 200))
@@ -1411,6 +1464,7 @@ export type AccessChangeApprovalContractApp = typeof accessChangeApprovalContrac
 export type AccessChangeRestoreContractApp = typeof accessChangeRestoreContractApp;
 export type AccessRolesContractApp = typeof accessRolesContractApp;
 export type SelfAccessContractApp = typeof selfAccessContractApp;
+export type FeedContractApp = typeof feedContractApp;
 export type AdminAuthorizationContractApp = typeof adminAuthorizationContractApp;
 export type OAuthContractApp = typeof oauthContractApp;
 export type FederatedAuthContractApp = typeof federatedAuthContractApp;
@@ -1461,6 +1515,7 @@ export type CrowiApiClient = ReturnType<typeof hc<AppAuthMeUserChain>> &
   ReturnType<typeof hc<AccessChangeRestoreContractApp>> &
   ReturnType<typeof hc<AccessRolesContractApp>> &
   ReturnType<typeof hc<SelfAccessContractApp>> &
+  ReturnType<typeof hc<FeedContractApp>> &
   ReturnType<typeof hc<AdminAuthorizationContractApp>> &
   ReturnType<typeof hc<OAuthContractApp>> &
   ReturnType<typeof hc<FederatedAuthContractApp>> &

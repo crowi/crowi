@@ -42,6 +42,7 @@ import {
   adminAuthProvidersRoutes,
   adminAuthTestSignInRoutes,
   adminCryptoRoutes,
+  adminFeedRoutes,
   adminMailRoutes,
   adminPageDeletionRoutes,
   adminPluginsRoutes,
@@ -68,6 +69,7 @@ import {
   draftRoutes,
   federatedAuthRoutes,
   federatedRegistrationRoutes,
+  feedRoutes,
   installerRoutes,
   inviteAcceptRoutes,
   meRoutes,
@@ -222,6 +224,28 @@ import {
   ValidationErrorSchema,
   WikiGuidelinesResponseSchema,
   WikiLinkSchema,
+  CreateFeedRequestSchema,
+  FeedCursorSchema,
+  FeedDefinitionSchema,
+  FeedDegradedSchema,
+  FeedDeleteResponseSchema,
+  FeedItemsRequestSchema,
+  FeedItemsResponseSchema,
+  FeedListResponseSchema,
+  FeedOwnerSchema,
+  FeedPreviewRequestSchema,
+  FeedRateLimitedErrorSchema,
+  FeedResponseDefinitionSchema,
+  FeedResponseSchema,
+  FeedRoleRefSchema,
+  FeedSchema,
+  FeedSchemaConditionDocSchema,
+  FeedSchemaResponseSchema,
+  FeedSummarySchema,
+  FeedUserRefSchema,
+  FeedVisibilitySchema,
+  ListFeedsRequestSchema,
+  UpdateFeedRequestSchema,
 } from '../src/index.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -404,6 +428,30 @@ const schemas = [
   ['AccessChangeApprovalRequest', AccessChangeApprovalRequestSchema],
   ['AccessChangeRejection', AccessChangeRejectionSchema],
   ['RestorePolicyRequest', RestorePolicyRequestSchema],
+
+  // customized feeds (RFC-0027)
+  ['Feed', FeedSchema],
+  ['FeedSummary', FeedSummarySchema],
+  ['FeedUserRef', FeedUserRefSchema],
+  ['FeedRoleRef', FeedRoleRefSchema],
+  ['FeedOwner', FeedOwnerSchema],
+  ['FeedDefinition', FeedDefinitionSchema],
+  ['FeedResponseDefinition', FeedResponseDefinitionSchema],
+  ['FeedDegraded', FeedDegradedSchema],
+  ['FeedVisibility', FeedVisibilitySchema],
+  ['FeedCursor', FeedCursorSchema],
+  ['FeedResponse', FeedResponseSchema],
+  ['FeedListResponse', FeedListResponseSchema],
+  ['FeedItemsResponse', FeedItemsResponseSchema],
+  ['CreateFeedRequest', CreateFeedRequestSchema],
+  ['UpdateFeedRequest', UpdateFeedRequestSchema],
+  ['ListFeedsRequest', ListFeedsRequestSchema],
+  ['FeedItemsRequest', FeedItemsRequestSchema],
+  ['FeedPreviewRequest', FeedPreviewRequestSchema],
+  ['FeedSchemaConditionDoc', FeedSchemaConditionDocSchema],
+  ['FeedSchemaResponse', FeedSchemaResponseSchema],
+  ['FeedRateLimitedError', FeedRateLimitedErrorSchema],
+  ['FeedDeleteResponse', FeedDeleteResponseSchema],
 ] as const;
 
 for (const [name, schema] of schemas) {
@@ -486,10 +534,13 @@ const routeGroups = [
   // buildHonoApp chain (attachment -> search -> adminCrypto ->
   // notification).
   searchRoutes,
+  // RFC-0027 — customized feeds, right after search to mirror the buildHonoApp chain.
+  feedRoutes,
   // Batch 8 — adminCrypto. Two literal paths under `/admin/crypto/*`,
   // admin-only (first time `createJwtAdminRequired` lands on Hono).
   adminCryptoRoutes,
   adminPageDeletionRoutes,
+  adminFeedRoutes,
   // Batch 9 — the 8 admin sub-contracts (app / auth / security / mail
   // / storage / search / users / plugins). Spec ordering
   // mirrors the buildHonoApp chain.

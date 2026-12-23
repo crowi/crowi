@@ -46,7 +46,7 @@
   "GET /auth/activate": "8a20e63bf40837fa94147448358d609c25f30f0043a9d9de373e8bf97ca67044",
   "GET /auth/confirm-email-change": "4be3405759ddece47b1b2f5fa5858cdb5a4f5449c768caa65319928dd59d51e4",
   "GET /auth/federated-registration/{token}": "c4bb037810d42a8e9a0183259f543dfef35f021c0cb9578bc252f831ec89aefd",
-  "GET /auth/me": "4d131fad753f9eccc16c3c33e29c0e58d7303c66585299faf0ef7fa407e99af8",
+  "GET /auth/me": "a369975c5fd8ecd62a6325c19ca08dc2188352991be8b9de60bbe642ad405dd3",
   "GET /auth/providers": "d2802e934ecc2282914b20f6cd4a0afb1fce3e2c8e0b19fdcd19897a188c17b0",
   "GET /auth/providers/identities": "7a34601c53038de93f156881597258b6f9ab4b834a4cf1aae0666f1bc592ac59",
   "GET /auth/providers/{name}/callback": "dc9c4348ec7165dc78536be4e8bd4b2b64f20660de45f6890323205e2320f2d6",

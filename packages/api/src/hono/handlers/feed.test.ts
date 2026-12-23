@@ -1,0 +1,206 @@
+import { FEED_LIMITS, FeedListResponseSchema, FeedResponseSchema, FeedSchemaResponseSchema, InsufficientScopeErrorSchema } from '@crowi/api-contract';
+import { FEED_WORKSPACE_NOTICE } from 'src/service/feed';
+import { app, crowi } from 'src/test/setup';
+import { authHeaders, createTestUser } from 'src/test/test-helpers';
+import { createJwtUtil } from 'src/util/jwt';
+import request from 'supertest';
+
+const NOT_FOUND = { error: { code: 'NOT_FOUND', message: 'Feed not found' } };
+const FORBIDDEN = { error: { code: 'FORBIDDEN', message: 'Only the feed owner can modify this feed' } };
+
+const definition = { schemaVersion: 1, match: [{ field: 'path', op: 'prefix', values: ['/feed-routes'] }], sort: { by: 'updatedAt', dir: 'desc' } };
+
+describe('Routes /api/feeds (Hono)', () => {
+  let owner: Awaited<ReturnType<typeof createTestUser>>;
+  let other: Awaited<ReturnType<typeof createTestUser>>;
+
+  beforeAll(async () => {
+    owner = await createTestUser({ name: 'Feed Owner', username: 'feedRoutesOwner', email: 'feed-routes-owner@example.com' });
+    other = await createTestUser({ name: 'Feed Other', username: 'feedRoutesOther', email: 'feed-routes-other@example.com' });
+  });
+
+  beforeEach(async () => {
+    await crowi.model('Feed').deleteMany({});
+  });
+
+  const api = (method: 'get' | 'post' | 'patch' | 'delete', path: string, token: string) => request(app)[method](`/api${path}`).set(authHeaders(token));
+
+  const create = async (token: string, extra: Record<string, unknown> = {}) => {
+    const res = await api('post', '/feeds', token).send({ name: 'Routes', definition, ...extra });
+    expect(res.status).toBe(201);
+    return res;
+  };
+
+  describe('authentication and scopes', () => {
+    const scoped = (scopes: string[]) => createJwtUtil(crowi).signOauthAccessToken({ user: owner.user, scopes: scopes as never, clientId: 'crowi-cli' });
+
+    it('answers 401 without a token on every route', async () => {
+      const id = '507f1f77bcf86cd799439011';
+      const responses = await Promise.all([
+        request(app).get('/api/feeds'),
+        request(app).post('/api/feeds').send({}),
+        request(app).get('/api/feeds/schema'),
+        request(app).post('/api/feeds/preview').send({}),
+        request(app).get(`/api/feeds/${id}`),
+        request(app).patch(`/api/feeds/${id}`).send({}),
+        request(app).delete(`/api/feeds/${id}`),
+        request(app).get(`/api/feeds/${id}/items`),
+      ]);
+      expect(responses.map((res) => res.status)).toEqual(Array(8).fill(401));
+    });
+
+    it('requires feed scopes, and pages:read as well to evaluate', async () => {
+      const feed = await create(owner.accessToken);
+      const id = feed.body.feed.id;
+      const insufficient = async (token: string, method: 'get' | 'post' | 'patch' | 'delete', path: string, requiredScope: string) => {
+        const res = await api(method, path, token).send(method === 'get' || method === 'delete' ? undefined : {});
+        expect(res.status).toBe(403);
+        expect(InsufficientScopeErrorSchema.safeParse(res.body).success).toBe(true);
+        expect(res.body.error.details).toEqual({ requiredScope });
+        expect(res.headers['www-authenticate']).toBe(`Bearer error="insufficient_scope", scope="${requiredScope}"`);
+      };
+
+      const pagesOnly = scoped(['pages:read']);
+      await insufficient(pagesOnly, 'get', '/feeds', 'feeds:read');
+      await insufficient(pagesOnly, 'get', '/feeds/schema', 'feeds:read');
+      await insufficient(pagesOnly, 'get', `/feeds/${id}`, 'feeds:read');
+      await insufficient(pagesOnly, 'get', `/feeds/${id}/items`, 'feeds:read');
+
+      const readOnly = scoped(['feeds:read']);
+      expect((await api('get', '/feeds', readOnly)).status).toBe(200);
+      await insufficient(readOnly, 'post', '/feeds', 'feeds:write');
+      await insufficient(readOnly, 'patch', `/feeds/${id}`, 'feeds:write');
+      await insufficient(readOnly, 'delete', `/feeds/${id}`, 'feeds:write');
+      await insufficient(readOnly, 'post', '/feeds/preview', 'pages:read');
+      await insufficient(readOnly, 'get', `/feeds/${id}/items`, 'pages:read');
+
+      expect((await api('get', '/feeds', scoped(['feeds:write']))).status).toBe(200);
+      const evaluator = scoped(['feeds:read', 'pages:read']);
+      expect((await api('get', `/feeds/${id}/items`, evaluator)).status).toBe(200);
+      expect((await api('post', '/feeds/preview', evaluator).send({ definition })).status).toBe(200);
+    });
+  });
+
+  it('creates with 201, reads and updates with 200, deletes with { ok: true }', async () => {
+    const created = await create(owner.accessToken, { description: 'first' });
+    expect(FeedResponseSchema.safeParse(created.body).success).toBe(true);
+    const id = created.body.feed.id;
+
+    expect((await api('get', `/feeds/${id}`, owner.accessToken)).status).toBe(200);
+    const patched = await api('patch', `/feeds/${id}`, owner.accessToken).send({ name: 'Renamed', description: null });
+    expect([patched.status, patched.body.feed.name, patched.body.feed.description]).toEqual([200, 'Renamed', null]);
+    const removed = await api('delete', `/feeds/${id}`, owner.accessToken);
+    expect([removed.status, removed.body]).toEqual([200, { ok: true }]);
+  });
+
+  it('adds the disclosure notice exactly when a write leaves the feed shared with the workspace', async () => {
+    const privateFeed = await create(owner.accessToken);
+    expect(privateFeed.body.notice).toBeUndefined();
+    const shared = await create(owner.accessToken, { visibility: 'workspace' });
+    expect(shared.body.notice).toBe(FEED_WORKSPACE_NOTICE);
+
+    const id = privateFeed.body.feed.id;
+    const patch = async (body: Record<string, unknown>) => (await api('patch', `/feeds/${id}`, owner.accessToken).send(body)).body.notice;
+    expect(await patch({ visibility: 'workspace' })).toBe(FEED_WORKSPACE_NOTICE);
+    expect(await patch({ name: 'Still shared' })).toBe(FEED_WORKSPACE_NOTICE);
+    expect(await patch({})).toBe(FEED_WORKSPACE_NOTICE);
+    expect((await api('get', `/feeds/${id}`, owner.accessToken)).body.notice).toBeUndefined();
+    expect(await patch({ visibility: 'private' })).toBeUndefined();
+  });
+
+  it('refuses a non-owner of a workspace feed with 403, and hides it once it is private again', async () => {
+    const id = (await create(owner.accessToken, { visibility: 'workspace' })).body.feed.id;
+
+    for (const res of [await api('patch', `/feeds/${id}`, other.accessToken).send({ name: 'x' }), await api('delete', `/feeds/${id}`, other.accessToken)]) {
+      expect([res.status, res.body]).toEqual([403, FORBIDDEN]);
+    }
+
+    await api('patch', `/feeds/${id}`, owner.accessToken).send({ visibility: 'private' });
+    expect((await api('get', `/feeds/${id}`, other.accessToken)).status).toBe(404);
+  });
+
+  it('answers the same 404 body for unknown, malformed, deleted and private feeds on every route', async () => {
+    const hidden = (await create(owner.accessToken)).body.feed.id;
+    const gone = (await create(owner.accessToken)).body.feed.id;
+    await api('delete', `/feeds/${gone}`, owner.accessToken);
+
+    const bodies: string[] = [];
+    for (const id of ['507f1f77bcf86cd799439011', 'not-an-id', gone, hidden]) {
+      for (const res of [
+        await api('get', `/feeds/${id}`, other.accessToken),
+        await api('patch', `/feeds/${id}`, other.accessToken).send({ name: 'x' }),
+        await api('delete', `/feeds/${id}`, other.accessToken),
+        await api('get', `/feeds/${id}/items`, other.accessToken),
+      ]) {
+        expect(res.status).toBe(404);
+        bodies.push(res.text);
+      }
+    }
+    expect(new Set(bodies)).toEqual(new Set([JSON.stringify(NOT_FOUND)]));
+  });
+
+  it('rejects a schema-violating PATCH body with 400 before looking the feed up', async () => {
+    const res = await api('patch', '/feeds/not-an-id', owner.accessToken).send({ name: 1 });
+    expect(res.status).toBe(400);
+  });
+
+  it('lists summaries by scope, limit and cursor', async () => {
+    await create(owner.accessToken, { name: 'mine-private' });
+    await create(owner.accessToken, { name: 'mine-shared', visibility: 'workspace' });
+    await create(other.accessToken, { name: 'their-shared', visibility: 'workspace' });
+    await create(other.accessToken, { name: 'their-private' });
+
+    const names = async (query: string) => {
+      const res = await api('get', `/feeds${query}`, owner.accessToken);
+      expect(res.status).toBe(200);
+      expect(FeedListResponseSchema.safeParse(res.body).success).toBe(true);
+      for (const feed of res.body.feeds) expect(feed.definition).toBeUndefined();
+      return { names: res.body.feeds.map((feed: { name: string }) => feed.name).sort(), next: res.body.nextCursor as string | undefined };
+    };
+
+    expect((await names('')).names).toEqual(['mine-private', 'mine-shared', 'their-shared']);
+    expect((await names('?scope=mine')).names).toEqual(['mine-private', 'mine-shared']);
+    expect((await names('?scope=shared')).names).toEqual(['mine-shared', 'their-shared']);
+
+    const first = await names('?limit=2');
+    expect(first.next).toBeDefined();
+    const second = await names(`?limit=2&cursor=${first.next}`);
+    expect([...first.names, ...second.names].sort()).toEqual(['mine-private', 'mine-shared', 'their-shared']);
+    expect(second.next).toBeUndefined();
+
+    for (const [query, field] of [
+      ['?limit=101', 'limit'],
+      ['?cursor=abc', 'cursor'],
+    ]) {
+      const res = await api('get', `/feeds${query}`, owner.accessToken);
+      expect(res.status).toBe(400);
+      expect(res.body.error.details.fieldErrors[field][0]).toMatch(new RegExp(`^${field}:`));
+    }
+  });
+
+  it('describes the grammar from constants', async () => {
+    const res = await api('get', '/feeds/schema', owner.accessToken);
+    expect(res.status).toBe(200);
+    expect(FeedSchemaResponseSchema.safeParse(res.body).success).toBe(true);
+    expect(res.body.limits).toEqual({ ...FEED_LIMITS });
+    expect(res.body.withinUnits).toEqual(['h', 'd', 'w']);
+    expect(res.body.roles).toEqual([]);
+    expect(res.body.visibility).toEqual({ values: ['private', 'workspace'], default: 'private', disclosure: FEED_WORKSPACE_NOTICE });
+    expect(res.body.conditions.map((c: { field: string; available: boolean }) => [c.field, c.available])).toEqual([
+      ['path', true],
+      ['depth', true],
+      ['author', true],
+      ['author.roles', false],
+      ['lastUpdater', true],
+      ['createdAt', true],
+      ['updatedAt', true],
+      ['type', true],
+      ['text', false],
+    ]);
+    expect(res.body.conditions[3].unavailableReason).toBe('roles is not available until role-based access conditions are enabled');
+    expect(res.body.conditions[8].unavailableReason).toBe('text is not available until keyword feeds are enabled');
+    expect(res.body.description).toContain('after and before are inclusive of their boundary');
+    expect(res.body.description).toContain('then store newestCursor as the next since.');
+    expect(res.body.createdAtMeaning).toContain('a web editor draft is created when the editor opens');
+  });
+});

@@ -1,0 +1,449 @@
+import { z } from '@hono/zod-openapi';
+
+import { hasControlCharacter, withoutControlCharacters } from '../util/control-chars';
+import { ApiErrorSchema } from './common';
+import { PageListRowWithCallerAccessSchema } from './page';
+import { SearchPageTypeSchema } from './search';
+import { DeletedUserMarkerSchema } from './user-public';
+
+/**
+ * RFC-0027 — customized feeds: definition grammar, caps, cursor and request / response shapes.
+ *
+ * The grammar carries `text` and `author.roles` although they are not evaluated yet; `FeedDefinitionSchema` rejects them
+ * with one definition-level gate, so enabling them later only removes a condition.
+ */
+
+export const FEED_SCHEMA_VERSION = 1;
+
+export const FEED_LIMITS = {
+  maxConditions: 20,
+  maxValuesPerCondition: 50,
+  maxPathValueLength: 512,
+  maxPathSegments: 12,
+  maxDepth: 32,
+  maxWithinDays: 3650,
+  maxNameLength: 100,
+  maxDescriptionLength: 500,
+  maxDefinitionBytes: 16 * 1024,
+  maxTextQueryLength: 200,
+  maxFeedsPerOwner: 50,
+  maxLimit: 100,
+  maxCursorLength: 128,
+} as const;
+
+export const FEED_DEFAULT_LIMIT = 50;
+
+/** Version tag of the cursor payload `f1|<epoch ms|u>|<24 hex>`, base64url without padding. */
+export const FEED_CURSOR_PREFIX = 'f1';
+
+export const FeedVisibilitySchema = z.enum(['private', 'workspace']);
+export type FeedVisibility = z.infer<typeof FeedVisibilitySchema>;
+
+export const FeedCursorSchema = z
+  .string()
+  .min(1)
+  .max(FEED_LIMITS.maxCursorLength)
+  .regex(/^[A-Za-z0-9_-]+$/)
+  .describe(
+    'Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, ' +
+      'and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission or path change ' +
+      "makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, " +
+      'and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor.',
+  );
+export type FeedCursor = z.infer<typeof FeedCursorSchema>;
+
+/**
+ * Structural check of a path value: leading `/`, no empty segment (one trailing `/` is fine), at most
+ * `FEED_LIMITS.maxPathSegments` segments, no control characters. A segment that is exactly `*` passes; whether `*` is
+ * allowed at all depends on the operator, which `FeedPathConditionSchema` decides.
+ */
+export function isWellFormedFeedPath(value: string): boolean {
+  if (!value.startsWith('/') || hasControlCharacter(value)) return false;
+  const body = value.slice(1).replace(/\/$/, '');
+  if (body === '') return value === '/';
+  const segments = body.split('/');
+  return segments.length <= FEED_LIMITS.maxPathSegments && segments.every((segment) => segment !== '');
+}
+
+const FeedPathValueSchema = withoutControlCharacters(z.string().min(1).max(FEED_LIMITS.maxPathValueLength)).refine(
+  isWellFormedFeedPath,
+  `must start with "/", contain no empty segment and have at most ${FEED_LIMITS.maxPathSegments} segments`,
+);
+
+const FeedUsernameRefSchema = withoutControlCharacters(z.string().min(1).max(64));
+const FeedRoleNameSchema = withoutControlCharacters(z.string().min(1).max(100));
+
+export const FeedPathOpSchema = z.enum(['prefix', 'glob', 'exact']);
+export type FeedPathOp = z.infer<typeof FeedPathOpSchema>;
+
+export const FeedPathConditionSchema = z
+  .object({
+    field: z.literal('path'),
+    op: FeedPathOpSchema,
+    values: z.array(FeedPathValueSchema).min(1).max(FEED_LIMITS.maxValuesPerCondition),
+  })
+  .strict()
+  .superRefine((condition, ctx) => {
+    condition.values.forEach((value, i) => {
+      const allowed = condition.op === 'glob' ? value.split('/').every((segment) => segment === '*' || !segment.includes('*')) : !value.includes('*');
+      if (!allowed) {
+        ctx.addIssue({ code: 'custom', path: ['values', i], message: '"*" is only allowed as a whole segment of a glob value' });
+      }
+    });
+  });
+export type FeedPathCondition = z.infer<typeof FeedPathConditionSchema>;
+
+export const FeedDepthConditionSchema = z
+  .object({
+    field: z.literal('depth'),
+    min: z.number().int().min(0).max(FEED_LIMITS.maxDepth).optional(),
+    max: z.number().int().min(0).max(FEED_LIMITS.maxDepth).optional(),
+  })
+  .strict()
+  .superRefine((condition, ctx) => {
+    if (condition.max === undefined && (condition.min ?? 0) < 1) {
+      ctx.addIssue({ code: 'custom', path: [], message: 'depth needs max, or min of at least 1' });
+    }
+    if (condition.min !== undefined && condition.max !== undefined && condition.min > condition.max) {
+      ctx.addIssue({ code: 'custom', path: ['max'], message: 'max must not be smaller than min' });
+    }
+  });
+export type FeedDepthCondition = z.infer<typeof FeedDepthConditionSchema>;
+
+const WITHIN_PATTERN = /^(?:[1-9][0-9]{0,3})[hdw]$/;
+
+const FeedWithinSchema = z
+  .object({
+    within: z
+      .string()
+      .regex(WITHIN_PATTERN, 'must be a positive number followed by h, d or w')
+      .refine((value) => Number(value.slice(0, -1)) <= FEED_LIMITS.maxWithinDays, `must be at most ${FEED_LIMITS.maxWithinDays}`),
+  })
+  .strict();
+
+export const FeedTimeConditionSchema = z
+  .object({
+    field: z.enum(['createdAt', 'updatedAt']),
+    after: z
+      .union([z.string().datetime({ offset: true }), FeedWithinSchema])
+      .optional()
+      .describe('Lower bound, inclusive: a page whose field equals this instant matches (within includes the exact instant now - duration).'),
+    before: z.string().datetime({ offset: true }).optional().describe('Upper bound, inclusive: a page whose field equals this instant matches.'),
+  })
+  .strict()
+  .superRefine((condition, ctx) => {
+    if (condition.after === undefined && condition.before === undefined) {
+      ctx.addIssue({ code: 'custom', path: [], message: 'needs after or before' });
+    }
+    if (typeof condition.after === 'string' && condition.before !== undefined && Date.parse(condition.after) >= Date.parse(condition.before)) {
+      ctx.addIssue({ code: 'custom', path: ['after'], message: 'after must be earlier than before' });
+    }
+  });
+export type FeedTimeCondition = z.infer<typeof FeedTimeConditionSchema>;
+
+export const FeedTypeConditionSchema = z
+  .object({
+    field: z.literal('type'),
+    in: z.array(SearchPageTypeSchema).min(1).max(3),
+  })
+  .strict();
+export type FeedTypeCondition = z.infer<typeof FeedTypeConditionSchema>;
+
+export const FeedTextConditionSchema = z
+  .object({
+    field: z.literal('text'),
+    query: withoutControlCharacters(z.string()).trim().min(1).max(FEED_LIMITS.maxTextQueryLength),
+  })
+  .strict();
+export type FeedTextCondition = z.infer<typeof FeedTextConditionSchema>;
+
+const REQUIRES_SELECTOR = 'needs at least one selector';
+
+// The request and response grammars differ only in how users and roles are referenced.
+function userConditionSchemas<U extends z.ZodType, R extends z.ZodType>(userRef: U, roleRef: R) {
+  const users = z.array(userRef).min(1).max(FEED_LIMITS.maxValuesPerCondition).optional();
+  const viewer = z.literal(true).optional();
+  const author = z
+    .object({ field: z.literal('author'), users, viewer, roles: z.array(roleRef).min(1).max(FEED_LIMITS.maxValuesPerCondition).optional() })
+    .strict()
+    .superRefine((condition, ctx) => {
+      if (condition.users === undefined && condition.viewer === undefined && condition.roles === undefined) {
+        ctx.addIssue({ code: 'custom', path: [], message: REQUIRES_SELECTOR });
+      }
+    });
+  const lastUpdater = z
+    .object({ field: z.literal('lastUpdater'), users, viewer })
+    .strict()
+    .superRefine((condition, ctx) => {
+      if (condition.users === undefined && condition.viewer === undefined) {
+        ctx.addIssue({ code: 'custom', path: [], message: REQUIRES_SELECTOR });
+      }
+    });
+  return { author, lastUpdater };
+}
+
+const requestUserConditions = userConditionSchemas(FeedUsernameRefSchema, FeedRoleNameSchema);
+
+export const FeedAuthorConditionSchema = requestUserConditions.author;
+export type FeedAuthorCondition = z.infer<typeof FeedAuthorConditionSchema>;
+export const FeedLastUpdaterConditionSchema = requestUserConditions.lastUpdater;
+export type FeedLastUpdaterCondition = z.infer<typeof FeedLastUpdaterConditionSchema>;
+
+export const FeedConditionSchema = z.discriminatedUnion('field', [
+  FeedPathConditionSchema,
+  FeedDepthConditionSchema,
+  FeedAuthorConditionSchema,
+  FeedLastUpdaterConditionSchema,
+  FeedTimeConditionSchema,
+  FeedTypeConditionSchema,
+  FeedTextConditionSchema,
+]);
+export type FeedCondition = z.infer<typeof FeedConditionSchema>;
+
+export const FeedSortSchema = z.object({ by: z.literal('updatedAt'), dir: z.literal('desc') }).strict();
+export type FeedSort = z.infer<typeof FeedSortSchema>;
+
+export const FeedDefinitionSchema = z
+  .object({
+    schemaVersion: z.literal(FEED_SCHEMA_VERSION),
+    match: z.array(FeedConditionSchema).min(1),
+    exclude: z.array(FeedConditionSchema).min(1).optional(),
+    sort: FeedSortSchema,
+  })
+  .strict()
+  .superRefine((definition, ctx) => {
+    const issue = (path: (string | number)[], message: string) => ctx.addIssue({ code: 'custom', path, message });
+    const clauses = [
+      ...definition.match.map((condition, i) => ({ condition, path: ['match', i] })),
+      ...(definition.exclude ?? []).map((condition, i) => ({ condition, path: ['exclude', i] })),
+    ];
+
+    for (const { condition, path } of clauses) {
+      if (condition.field === 'text' && path[0] === 'exclude') issue([...path, 'field'], 'text may appear only in match');
+    }
+    for (const { path } of clauses.filter(({ condition, path }) => condition.field === 'text' && path[0] === 'match').slice(1)) {
+      issue([...path, 'field'], 'text may appear at most once');
+    }
+    for (const { condition, path } of clauses) {
+      if (condition.field === 'text') issue([...path, 'field'], 'text is not available until keyword feeds are enabled');
+      if (condition.field === 'author' && condition.roles !== undefined) {
+        issue([...path, 'roles'], 'roles is not available until role-based access conditions are enabled');
+      }
+    }
+    if (clauses.length > FEED_LIMITS.maxConditions) {
+      issue([], `at most ${FEED_LIMITS.maxConditions} conditions across match and exclude`);
+    }
+    if (new TextEncoder().encode(JSON.stringify(definition)).length > FEED_LIMITS.maxDefinitionBytes) {
+      issue([], `must be at most ${FEED_LIMITS.maxDefinitionBytes} bytes when serialized`);
+    }
+  });
+export type FeedDefinition = z.infer<typeof FeedDefinitionSchema>;
+
+export const FeedNameSchema = withoutControlCharacters(z.string().min(1).max(FEED_LIMITS.maxNameLength)).refine(
+  (value) => value.trim() !== '',
+  'must not be blank',
+);
+export type FeedName = z.infer<typeof FeedNameSchema>;
+
+export const FeedDescriptionSchema = withoutControlCharacters(z.string().min(1).max(FEED_LIMITS.maxDescriptionLength));
+export type FeedDescription = z.infer<typeof FeedDescriptionSchema>;
+
+/** A user as a feed shows it. No email: a workspace feed is visible to every active user. */
+export const FeedUserRefSchema = z.object({
+  id: z.string(),
+  username: z.string(),
+  name: z.string(),
+  deleted: DeletedUserMarkerSchema,
+});
+export type FeedUserRef = z.infer<typeof FeedUserRefSchema>;
+
+export const FeedRoleRefSchema = z.union([z.object({ id: z.string(), name: z.string() }), z.object({ id: z.string(), hidden: z.literal(true) })]);
+export type FeedRoleRef = z.infer<typeof FeedRoleRefSchema>;
+
+export const FeedOwnerSchema = FeedUserRefSchema;
+export type FeedOwner = z.infer<typeof FeedOwnerSchema>;
+
+const responseUserConditions = userConditionSchemas(FeedUserRefSchema, FeedRoleRefSchema);
+
+const FeedResponseConditionSchema = z.discriminatedUnion('field', [
+  FeedPathConditionSchema,
+  FeedDepthConditionSchema,
+  responseUserConditions.author,
+  responseUserConditions.lastUpdater,
+  FeedTimeConditionSchema,
+  FeedTypeConditionSchema,
+  FeedTextConditionSchema,
+]);
+
+/** A stored definition as returned: users and roles are resolved to id plus current name. */
+export const FeedResponseDefinitionSchema = z
+  .object({
+    schemaVersion: z.literal(FEED_SCHEMA_VERSION),
+    match: z.array(FeedResponseConditionSchema).min(1),
+    exclude: z.array(FeedResponseConditionSchema).min(1).optional(),
+    sort: FeedSortSchema,
+  })
+  .strict();
+export type FeedResponseDefinition = z.infer<typeof FeedResponseDefinitionSchema>;
+
+/** Clauses that could not be evaluated, as dot and index paths such as `match.2.roles`. */
+export const FeedDegradedSchema = z.object({ clauses: z.array(z.string()) });
+export type FeedDegraded = z.infer<typeof FeedDegradedSchema>;
+
+export const FeedSummarySchema = z.object({
+  id: z.string(),
+  owner: FeedOwnerSchema,
+  name: z.string(),
+  description: z.string().nullable(),
+  visibility: FeedVisibilitySchema,
+  createdAt: z.string(),
+  updatedAt: z.string(),
+});
+export type FeedSummary = z.infer<typeof FeedSummarySchema>;
+
+export const FeedSchema = FeedSummarySchema.extend({
+  definition: FeedResponseDefinitionSchema,
+  degraded: FeedDegradedSchema.optional(),
+});
+export type Feed = z.infer<typeof FeedSchema>;
+
+export const FeedResponseSchema = z.object({
+  feed: FeedSchema,
+  notice: z.string().optional(),
+});
+export type FeedResponse = z.infer<typeof FeedResponseSchema>;
+
+export const FeedListResponseSchema = z.object({
+  feeds: z.array(FeedSummarySchema),
+  nextCursor: FeedCursorSchema.optional(),
+});
+export type FeedListResponse = z.infer<typeof FeedListResponseSchema>;
+
+export const CreateFeedRequestSchema = z
+  .object({
+    name: FeedNameSchema,
+    description: FeedDescriptionSchema.optional(),
+    visibility: FeedVisibilitySchema.default('private'),
+    definition: FeedDefinitionSchema,
+  })
+  .strict();
+export type CreateFeedRequest = z.infer<typeof CreateFeedRequestSchema>;
+
+/** An omitted field is left as it is; `description: null` removes it; a given `definition` replaces the whole one. */
+export const UpdateFeedRequestSchema = z
+  .object({
+    name: FeedNameSchema.optional(),
+    description: FeedDescriptionSchema.nullable().optional(),
+    visibility: FeedVisibilitySchema.optional(),
+    definition: FeedDefinitionSchema.optional(),
+  })
+  .strict();
+export type UpdateFeedRequest = z.infer<typeof UpdateFeedRequestSchema>;
+
+const queryLimit = z.coerce.number().int().min(1).max(FEED_LIMITS.maxLimit).default(FEED_DEFAULT_LIMIT);
+
+export const ListFeedsRequestSchema = z.object({
+  scope: z.enum(['mine', 'shared', 'all']).default('all'),
+  limit: queryLimit,
+  cursor: FeedCursorSchema.optional(),
+});
+export type ListFeedsRequest = z.infer<typeof ListFeedsRequestSchema>;
+
+export const FeedItemsRequestSchema = z.object({
+  limit: queryLimit,
+  cursor: FeedCursorSchema.optional(),
+  since: FeedCursorSchema.optional().describe(
+    'Only items strictly newer than this cursor position (a timestamp watermark, not a complete change log). ' +
+      'A permission change or a path change makes pages appear or disappear from the feed without producing a new item (no backfill); ' +
+      "a move that keeps a page's updatedAt is invisible to since; there are no removal events. " +
+      'To poll: follow nextCursor with the same since until it is absent, then store newestCursor as the next since.',
+  ),
+});
+export type FeedItemsRequest = z.infer<typeof FeedItemsRequestSchema>;
+
+export const FeedItemsResponseSchema = z.object({
+  items: z.array(PageListRowWithCallerAccessSchema),
+  nextCursor: FeedCursorSchema.optional(),
+  newestCursor: FeedCursorSchema.optional(),
+  degraded: FeedDegradedSchema.optional(),
+});
+export type FeedItemsResponse = z.infer<typeof FeedItemsResponseSchema>;
+
+export const FeedPreviewRequestSchema = z
+  .object({
+    definition: FeedDefinitionSchema,
+    limit: z.number().int().min(1).max(FEED_LIMITS.maxLimit).default(FEED_DEFAULT_LIMIT),
+    cursor: FeedCursorSchema.optional(),
+  })
+  .strict();
+export type FeedPreviewRequest = z.infer<typeof FeedPreviewRequestSchema>;
+
+export const FeedSchemaConditionDocSchema = z
+  .object({
+    field: z.enum(['path', 'depth', 'author', 'author.roles', 'lastUpdater', 'createdAt', 'updatedAt', 'type', 'text']),
+    available: z.boolean(),
+    unavailableReason: z.string().optional(),
+  })
+  .strict()
+  .superRefine((doc, ctx) => {
+    if (!doc.available && !doc.unavailableReason) {
+      ctx.addIssue({ code: 'custom', path: ['unavailableReason'], message: 'is required when the condition is not available' });
+    }
+  });
+export type FeedSchemaConditionDoc = z.infer<typeof FeedSchemaConditionDocSchema>;
+
+export const FeedSchemaResponseSchema = z
+  .object({
+    schemaVersion: z.literal(FEED_SCHEMA_VERSION),
+    description: z
+      .string()
+      .describe(
+        'Short prose on how feeds work. It states that `since` is a timestamp watermark and not a complete change log, ' +
+          'and the poll procedure: follow nextCursor with the same since until it is absent, then store newestCursor as the next since.',
+      ),
+    sort: FeedSortSchema,
+    limits: z.object({
+      maxConditions: z.number().int(),
+      maxValuesPerCondition: z.number().int(),
+      maxPathValueLength: z.number().int(),
+      maxPathSegments: z.number().int(),
+      maxDepth: z.number().int(),
+      maxWithinDays: z.number().int(),
+      maxNameLength: z.number().int(),
+      maxDescriptionLength: z.number().int(),
+      maxDefinitionBytes: z.number().int(),
+      maxTextQueryLength: z.number().int(),
+      maxFeedsPerOwner: z.number().int(),
+      maxLimit: z.number().int(),
+      maxCursorLength: z.number().int(),
+    }),
+    withinUnits: z.array(z.enum(['h', 'd', 'w'])),
+    visibility: z.object({
+      values: z.array(FeedVisibilitySchema),
+      default: FeedVisibilitySchema,
+      disclosure: z.string(),
+    }),
+    conditions: z.array(FeedSchemaConditionDocSchema),
+    roles: z.array(z.object({ id: z.string(), name: z.string() })),
+    createdAtMeaning: z.string(),
+  })
+  .strict()
+  .describe('after and before are inclusive of their boundary.');
+export type FeedSchemaResponse = z.infer<typeof FeedSchemaResponseSchema>;
+
+export const FeedRateLimitedErrorSchema = ApiErrorSchema.extend({
+  error: z.object({
+    code: z.literal('RATE_LIMITED'),
+    message: z.string(),
+    details: z.object({ retryAfterSeconds: z.number().int().positive() }),
+  }),
+});
+export type FeedRateLimitedError = z.infer<typeof FeedRateLimitedErrorSchema>;
+
+/**
+ * `details` for a feed `VALIDATION_ERROR`. `fieldErrors` is keyed by the top-level body / query key only, so each message
+ * carries the dot path of the offending clause. Values the caller sent are never added.
+ */
+export function feedValidationDetails<T>(error: z.ZodError<T>) {
+  return error.flatten((issue) => (issue.path.length ? `${issue.path.join('.')}: ${issue.message}` : issue.message));
+}

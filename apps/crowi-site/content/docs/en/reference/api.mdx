@@ -33,13 +33,15 @@ Every scope a token can carry. `write` implies the `read` of the same resource, 
 | `notifications:write` | Marking notifications read and changing subscriptions | Yes |
 | `profile:read` | Reading your own and other users' profiles | Yes |
 | `profile:write` | Updating your own profile | Yes |
+| `feeds:read` | Viewing feeds | Yes |
+| `feeds:write` | Creating and editing feeds | Yes |
 | `page-access:propose` | Storing proposals to change page permissions (approval is on the Web). Not part of the umbrellas | Yes |
 | `roles:read` | Reading Roles and membership (admin token). Not part of the umbrellas | Yes |
 | `roles:propose` | Storing proposals to change Roles and membership (approval is on the Web). Not part of the umbrellas | Yes |
 | `admin:read` | Reading the admin API | No (reserved) |
 | `admin:write` | Writing through the admin API | No (reserved) |
 
-`admin:read` and `admin:write` are reserved and cannot be issued to a token — the admin API is reachable only from a browser session. That leaves the other 17 issuable to a personal access token.
+`admin:read` and `admin:write` are reserved and cannot be issued to a token — the admin API is reachable only from a browser session. That leaves the other 19 issuable to a personal access token.
 
 Reading a user page, a user's bookmarks and created pages, and your recently viewed pages needs both `profile:read` and `pages:read`.
 
