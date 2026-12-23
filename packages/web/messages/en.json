@@ -1689,6 +1689,8 @@
   "oauth.consent.external_choice_write_only": "Write (this app does not ask to read)",
   "oauth.consent.external_disclosure_content": "If you allow this, {name} may read the content of your Crowi wiki and send it to the service at {host}.",
   "oauth.consent.external_disclosure_write": "If you allow read and write, {name} creates and changes Crowi pages as you.",
+  "oauth.consent.external_disclosure_write_feeds_only": "If you allow read and write, {name} creates, edits and deletes feeds as you, including feeds shared with other members.",
+  "oauth.consent.external_disclosure_write_with_feeds": "If you allow read and write, {name} creates and changes Crowi pages and creates, edits and deletes feeds as you, including feeds shared with other members.",
   "oauth.consent.external_permission_legend": "Permission to grant",
   "oauth.consent.external_redirect_label": "Redirects to",
   "oauth.consent.external_resource_label": "MCP URL",

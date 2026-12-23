@@ -63,6 +63,12 @@ use the pager at the bottom of the results to move to the next page. The
 total hit count is reported by the backend and shown above the result
 list.
 
+## Saved feeds
+
+A feed is a saved set of conditions on page metadata (path, depth, author, last updater, creation and update time, page type). Unlike a search, it is evaluated again each time someone reads it, against **the pages that reader may see**, and the result is always ordered by `(updatedAt desc, _id desc)`. Sharing a feed shares the conditions, never the access to pages. Keyword conditions are not available yet.
+
+You can use feeds from AI clients ([Using Crowi from AI tools (MCP)](./mcp)) and from the command line with `crowi feed` ([CLI](./cli#saved-feeds-crowi-feed)).
+
 ## When search is unavailable
 
 Search works with no extra middleware: by default MongoDB itself backs it.

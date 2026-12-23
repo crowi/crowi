@@ -153,7 +153,7 @@ describe('MCP credential boundary', () => {
     const spyDispatch = () => jest.spyOn(dispatchModule, 'makeDispatch');
 
     const metadataUrl = () => `${new URL(audience()).origin}/.well-known/oauth-protected-resource`;
-    const challenge = () => `Bearer resource_metadata="${metadataUrl()}", scope="pages:read pages:write"`;
+    const challenge = () => `Bearer resource_metadata="${metadataUrl()}", scope="pages:read pages:write feeds:read feeds:write"`;
     const invalidTokenChallenge = () => `${challenge()}, error="invalid_token", error_description="The access token is invalid"`;
     const sendMcp = (headers: Record<string, string> = {}) =>
       request(app)

@@ -16,6 +16,7 @@ import { registerCompletion } from './commands/completion';
 import { registerCreate } from './commands/create';
 import { registerDiff } from './commands/diff';
 import { registerEdit } from './commands/edit';
+import { registerFeed } from './commands/feed';
 import { registerCat, registerGet } from './commands/get';
 import { registerSection } from './commands/section';
 import { registerToc } from './commands/toc';
@@ -169,6 +170,7 @@ export function createProgram(): Command {
 
   // Read commands (Stage 4): search / get / cat / ls / recent.
   registerSearch(program);
+  registerFeed(program);
   registerGet(program);
   registerCat(program);
   registerToc(program);

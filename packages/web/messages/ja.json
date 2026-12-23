@@ -1689,6 +1689,8 @@
   "oauth.consent.external_choice_write_only": "書き込み (このアプリは読み取りを求めていません)",
   "oauth.consent.external_disclosure_content": "許可すると、{name} は Crowi の wiki の内容を読んで、{host} のサービスへ送ることがあります。",
   "oauth.consent.external_disclosure_write": "読み書きを許可すると、{name} はあなたのアカウントで Crowi のページを作成・変更します。",
+  "oauth.consent.external_disclosure_write_feeds_only": "読み書きを許可すると、{name} はあなたのアカウントでフィードを作成・編集・削除します。フィードは、ほかのメンバーにも共有できます。",
+  "oauth.consent.external_disclosure_write_with_feeds": "読み書きを許可すると、{name} はあなたのアカウントで Crowi のページを作成・変更し、フィードを作成・編集・削除します。フィードは、ほかのメンバーにも共有できます。",
   "oauth.consent.external_permission_legend": "許可する権限",
   "oauth.consent.external_redirect_label": "接続先",
   "oauth.consent.external_resource_label": "MCP の URL",

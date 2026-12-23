@@ -6,6 +6,7 @@
  */
 import crypto from 'node:crypto';
 
+import { EXTERNAL_SCOPE_CHOICES } from '@crowi/api-contract';
 import type { OAuthAuthorizationContextDocument } from 'src/models/oauth-authorization-context';
 
 import { negotiateExternalScopes } from './oauth-cimd/negotiate-scopes';
@@ -13,9 +14,9 @@ import type { OAuthClientResolution } from './oauth-client-resolver';
 
 export type ScopeChoice = 'read' | 'read_write';
 
-const READ = 'pages:read';
-const WRITE = 'pages:write';
-const CHOICE_SCOPES: Record<ScopeChoice, readonly string[]> = { read: [READ], read_write: [READ, WRITE] };
+const CHOICE_SCOPES: Record<ScopeChoice, readonly string[]> = EXTERNAL_SCOPE_CHOICES;
+const READ_SCOPES = CHOICE_SCOPES.read;
+const WRITE_SCOPES = CHOICE_SCOPES.read_write.filter((s) => !READ_SCOPES.includes(s));
 
 const splitScopes = (scope: string): string[] => scope.split(/\s+/).filter((s) => s.length > 0);
 export const isSameSet = (a: readonly string[], b: readonly string[]): boolean => {
@@ -25,8 +26,8 @@ export const isSameSet = (a: readonly string[], b: readonly string[]): boolean =
 
 /** The choices an external context with these scopes offers. */
 export const scopeChoiceOptions = (scopes: readonly string[]): ScopeChoice[] => [
-  ...(scopes.includes(READ) ? (['read'] as const) : []),
-  ...(scopes.includes(WRITE) ? (['read_write'] as const) : []),
+  ...(READ_SCOPES.some((s) => scopes.includes(s)) ? (['read'] as const) : []),
+  ...(WRITE_SCOPES.some((s) => scopes.includes(s)) ? (['read_write'] as const) : []),
 ];
 
 /** The scopes a choice grants within `scopes`. */
@@ -40,7 +41,7 @@ export function planExternalScopeChoice(requested: string | undefined, permitted
   if (permitted.length === 0) return null;
   const negotiated = negotiateExternalScopes(requested, permitted);
   // Both choices include reading, so a write-only request must still be able to pick one.
-  const scopes = negotiated.includes(WRITE) ? permitted.filter((s) => s === READ || negotiated.includes(s)) : negotiated;
+  const scopes = negotiated.some((s) => WRITE_SCOPES.includes(s)) ? permitted.filter((s) => READ_SCOPES.includes(s) || negotiated.includes(s)) : negotiated;
 
   const options = scopeChoiceOptions(scopes);
   if (options.length === 1) return { scopes, preselect: options[0] };

@@ -59,7 +59,7 @@ crowi login --token <pat> https://wiki.example.com
 
 既定のスコープは `pages:read pages:write` です。これでページの
 読み取り / 書き込み / リネーム / 削除 / ウォッチ、および `whoami` をカバー
-します。コメント・添付・ブックマークを扱うコマンドは、ログイン時に
+します。コメント・添付・ブックマーク・feed を扱うコマンドは、ログイン時に
 それぞれのスコープを追加します。どのコマンドに何が必要かは
 [crowi CLI](../reference/cli) のコマンド表を参照してください。
 
@@ -373,6 +373,51 @@ operation ID は、実行が完了した変更案を `access status <planId>` �
 | `pages-hidden` | 同じような変更が、あなたが閲覧できないページにある (件数は出ません) |
 | `retained-policy-reused` | 以前の policy を再利用して権限を設定した変更で、元に戻せない。「親の権限に従う」変更を元に戻した変更もこれに当たる。権限の置き換えと、新しく権限を設定した変更は、それを元に戻した変更も含めて、もう一度元に戻せる |
 | `receipt-unavailable` / `receipt-unusable` / `snapshot-missing` | 元の変更で切り替わったページが多すぎた場合など、元に戻すのに必要な記録が残っていない |
+
+## 保存した feed (`crowi feed`)
+
+feed は、ページのメタデータへの条件を保存したものです。読む人が閲覧できるページに対して評価し、更新が新しい順に並びます ([検索](./search#保存した-feed))。feed のスコープは既定のログインに含まれないので、指定してログインします。`--scope` は既定を置き換え、feed のページを読むには `pages:read` も要ります。
+
+```bash
+crowi login https://wiki.example.com --scope "pages:read pages:write feeds:read feeds:write"
+```
+
+コマンドは `crowi feed list`、`crowi feed show <id>`、`crowi feed read <id>`、`crowi feed preview`、`crowi feed create`、`crowi feed edit <id>`、`crowi feed delete <id>`、`crowi feed schema` (文法と、このサーバで使える条件) です。
+
+定義は `--file <path>` か `--stdin` で JSON を渡すか、フラグから作ります。フラグは `--path-glob`、`--path-prefix`、`--author`、`--last-updater` (繰り返し指定でき、フラグの種類ごとに条件が 1 つ) と `--within <n><h|d|w>` (この期間内に更新) です。この 3 つの指定方法はどれか 1 つを使い、JSON とフラグは併用できません。定義、名前、説明は送る前に検査し、誤りは `definition.match.0.field: ...` のように位置を付けて表示します。
+
+たとえば「直近 2 週間の全員の日報 (自分のものを除く)」は次の定義です (`depth` の `min: 6` で、日のページとその下の日報を残し、月や年のフォルダを除きます)。
+
+```json
+{
+  "schemaVersion": 1,
+  "match": [
+    { "field": "path", "op": "glob", "values": ["/user/*/memo"] },
+    { "field": "depth", "min": 6 },
+    { "field": "updatedAt", "after": { "within": "14d" } }
+  ],
+  "exclude": [
+    { "field": "author", "viewer": true }
+  ],
+  "sort": { "by": "updatedAt", "dir": "desc" }
+}
+```
+
+```bash
+crowi feed preview --file daily.json                    # 試すだけで何も保存しない
+crowi feed create --name "チームの日報" --visibility workspace --file daily.json
+crowi feed read <id>
+```
+
+`workspace` の feed の名前、説明、定義に含まれるすべての文字列は、その人が読めるページに関係なく、有効なすべてのユーザーに見えます。`create` と `edit` はその注意を表示します。`edit` は指定したものだけを変更し、`--clear-description` は説明を消します。
+
+### feed を定期的に読む
+
+`read` は、続きがあるときは `Continue: crowi feed read <id> --cursor <c>` を、最初のページでは `Newest: <c>` を表示します。定期的に読むときは、`Continue:` の行が無くなるまで同じ `--since` を付けて読み進め、次回は最初の呼び出しの `Newest:` の値を `--since` に渡します。`since` は日時の目印で、変更の完全な記録ではありません。権限やパスの変更でページが現れたり消えたりしても新しい項目にはならず、ページの更新日時が変わらない移動は見えず、削除の通知もありません。スクリプトは `--format json` の `nextCursor` と `newestCursor` を読みます。
+
+```bash
+crowi feed read <id> --since <cursor> --format json
+```
 
 ## 出力フォーマットとスクリプティング
 

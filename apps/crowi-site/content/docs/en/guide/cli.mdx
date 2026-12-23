@@ -60,7 +60,7 @@ and scopes of the credential the server authenticated). `crowi logout` revokes a
 
 The default scope is `pages:read pages:write`, which covers reading, writing,
 renaming, deleting, and watching pages plus `whoami`. Commands that work with
-comments, attachments or bookmarks need their own scope granted at login; the
+comments, attachments, bookmarks or feeds need their own scope granted at login; the
 command table in [crowi CLI](../reference/cli) lists which needs what.
 
 `--scope` **replaces** the default set (it does not add to it), so include `pages:read pages:write` if you still want the page commands, or request the umbrella `read write`. `read write` covers every `*:read` / `*:write`, but not the scopes that must be named explicitly: `page-access:propose`, `roles:read` and `roles:propose`.
@@ -374,6 +374,51 @@ The reasons for a refusal are on the `blockers:` line of stderr (a count in pare
 | `pages-hidden` | Changes like these exist on pages you cannot read (no count is shown) |
 | `retained-policy-reused` | The change set permissions by reusing an earlier policy, so it cannot be restored. Restoring a "follow the parent's permissions" change is one of these. A replacement of permissions and a change that set new permissions can be restored again, including their own restores |
 | `receipt-unavailable` / `receipt-unusable` / `snapshot-missing` | The record needed to restore the change is not available, for example because the original change switched too many pages |
+
+## Saved feeds (`crowi feed`)
+
+A feed is a saved set of conditions on page metadata, evaluated against the pages the reader may see and listed newest update first ([Search](./search#saved-feeds)). The feed scopes are not in the default login, so log in with them. `--scope` replaces the defaults, and reading a feed's pages needs `pages:read` too:
+
+```bash
+crowi login https://wiki.example.com --scope "pages:read pages:write feeds:read feeds:write"
+```
+
+The commands are `crowi feed list`, `crowi feed show <id>`, `crowi feed read <id>`, `crowi feed preview`, `crowi feed create`, `crowi feed edit <id>`, `crowi feed delete <id>` and `crowi feed schema` (the grammar and the conditions this server supports).
+
+A definition is JSON given with `--file <path>` or `--stdin`, or built from flags: `--path-glob`, `--path-prefix`, `--author`, `--last-updater` (each repeatable, one condition per flag name) and `--within <n><h|d|w>` (updated within). Choose one of the three; the flags and a JSON source cannot be combined. The definition, name and description are checked before anything is sent, and a mistake is reported with its position, such as `definition.match.0.field: ...`.
+
+For example, "everyone's daily reports from the last two weeks, except my own" (`depth` `min: 6` keeps the day pages and the reports under them, and drops the month and year folders):
+
+```json
+{
+  "schemaVersion": 1,
+  "match": [
+    { "field": "path", "op": "glob", "values": ["/user/*/memo"] },
+    { "field": "depth", "min": 6 },
+    { "field": "updatedAt", "after": { "within": "14d" } }
+  ],
+  "exclude": [
+    { "field": "author", "viewer": true }
+  ],
+  "sort": { "by": "updatedAt", "dir": "desc" }
+}
+```
+
+```bash
+crowi feed preview --file daily.json                    # try it; nothing is saved
+crowi feed create --name "Team daily reports" --visibility workspace --file daily.json
+crowi feed read <id>
+```
+
+A `workspace` feed's name, description and every string in its definition are visible to every active user, whatever pages they can read; `create` and `edit` print that notice. `edit` changes only what you give it, and `--clear-description` removes the description.
+
+### Polling a feed
+
+`read` prints `Continue: crowi feed read <id> --cursor <c>` when there is more, and `Newest: <c>` on the first page. To poll, follow the `Continue:` line with the same `--since` until it is absent, then pass the `Newest:` value of the first call as `--since` next time. `since` is a timestamp watermark, not a complete change log: a permission or path change makes pages appear or disappear without producing a new item, a move that keeps a page's updated time is invisible to it, and there are no removal events. A script reads `nextCursor` and `newestCursor` from `--format json`.
+
+```bash
+crowi feed read <id> --since <cursor> --format json
+```
 
 ## Output formats & scripting
 

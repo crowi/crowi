@@ -164,6 +164,21 @@ Crowi の HTTP API のドキュメントは、稼働中のサーバ自身が配�
 
 この機能と `/api/access/me` を含む版へ上げるときは、api のプロセスをすべて止めてから、同じ版をすべてに入れて起動してください。データの移行はありません。古い版と新しい版が同時に動いていると、応答によって `access` の有無や要約の `effectiveLevel` の意味が変わります。
 
+## feed
+
+feed は、条件の定義を保存したものです。読む人ごとに、その人が閲覧できるページに対して評価し、`(updatedAt desc, _id desc)` の順に並べます。route とスコープは次のとおりです。
+
+| Route | スコープ | 備考 |
+| --- | --- | --- |
+| `GET /api/feeds` | `feeds:read` | 自分の feed と workspace の feed。`limit` と `cursor` でページ送り |
+| `POST /api/feeds` | `feeds:write` | 作成。`workspace` の feed は、文字列が誰に見えるかを述べる `notice` も返す |
+| `GET /api/feeds/schema` | `feeds:read` | 文法、上限、使える条件 |
+| `POST /api/feeds/preview` | `feeds:read` と `pages:read` | 保存せずに定義を評価する (1 ユーザーあたり毎分 60 回まで) |
+| `GET /api/feeds/{id}` | `feeds:read` | feed 1 件と定義。自分に見えないものは `404` |
+| `PATCH /api/feeds/{id}` | `feeds:write` | 所有者のみ |
+| `DELETE /api/feeds/{id}` | `feeds:write` | 所有者のみ |
+| `GET /api/feeds/{id}/items` | `feeds:read` と `pages:read` | `limit`、`cursor`、`since` |
+
 ## MCP ツール
 
 `/api/mcp` に接続したクライアントに現れるツールの一覧です。
@@ -206,6 +221,14 @@ Crowi の HTTP API のドキュメントは、稼働中のサーバ自身が配�
 | `crowi_preview_policy_restore` | 完了したページの権限の変更を元に戻す変更を、保存せずに確認する | `pages:read` と `page-access:propose` |
 | `crowi_propose_policy_restore` | 完了したページの権限の変更を元に戻す変更案を保存する (承認は人が Web で行う) | `pages:read` と `page-access:propose` |
 | `crowi_begin_attachment_upload` | 添付ファイル用の一時アップロード URL を発行する | `attachments:write` |
+| `crowi_describe_feed_schema` | feed の定義の文法と、このサーバで使える条件を返す | `feeds:read` |
+| `crowi_preview_feed` | 定義を保存せずに評価する | `feeds:read` と `pages:read` |
+| `crowi_create_feed` | feed を保存する | `feeds:write` |
+| `crowi_update_feed` | 自分の feed を変更する | `feeds:write` |
+| `crowi_delete_feed` | 自分の feed を削除する | `feeds:write` |
+| `crowi_list_feeds` | 自分の feed と workspace の feed の一覧 | `feeds:read` |
+| `crowi_get_feed` | feed 1 件と定義を読む | `feeds:read` |
+| `crowi_read_feed` | feed のページを読む (`cursor` / `since`) | `feeds:read` と `pages:read` |
 
 ### 添付ファイルのアップロード URL
 

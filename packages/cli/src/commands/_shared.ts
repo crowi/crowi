@@ -26,6 +26,20 @@ export function rethrowScopeHint(err: unknown, neededScope: string): never {
 /** Re-login scope string: keeps the default scopes and adds `roles:read`. */
 export const ROLES_READ_LOGIN_SCOPE = 'pages:read pages:write roles:read';
 
+/** Re-login scope string for the feed commands: keeps the default scopes (reading items also needs `pages:read`). */
+export const FEED_LOGIN_SCOPE = 'pages:read pages:write feeds:read feeds:write';
+
+/**
+ * {@link rethrowScopeHint} for the feed commands, which answer `403` for two reasons: only `INSUFFICIENT_SCOPE`
+ * becomes the re-login hint, so the owner-only `403` keeps the server's message.
+ */
+export function rethrowFeedScopeHint(err: unknown, neededScope: string): never {
+  if (err instanceof CliError && err.apiCode === 'INSUFFICIENT_SCOPE') {
+    rethrowScopeHint(err, neededScope);
+  }
+  throw err;
+}
+
 /**
  * Re-throw an error, but when the server answers 409 POLICY_MODEL_REQUIRED
  * (page-level permissions are not in effect on this server) replace it with
