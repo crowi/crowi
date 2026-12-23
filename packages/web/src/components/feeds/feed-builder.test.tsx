@@ -1,0 +1,471 @@
+import type { Feed } from '@crowi/api-contract';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DELETED_FEED_USER, LONG_FEED_NAME, makeFeed, makeFeedPage, makeFeedResponseDefinition, makeFeedSchemaResponse } from '@/lib/test-utils/feed-factories';
+import { makeApiResponse, nextLinkMockModule } from '@/lib/test-utils/mocks';
+
+const { schema, list, create, patch, preview, autocomplete, users, push, info } = vi.hoisted(() => ({
+  schema: vi.fn(),
+  list: vi.fn(),
+  create: vi.fn(),
+  patch: vi.fn(),
+  preview: vi.fn(),
+  autocomplete: vi.fn(),
+  users: vi.fn(),
+  push: vi.fn(),
+  info: vi.fn(),
+}));
+vi.mock('@/lib/api-client', () => ({
+  apiClient: {
+    feeds: { $get: list, $post: create, schema: { $get: schema }, preview: { $post: preview }, ':id': { $patch: patch } },
+    pages: { autocomplete: { $get: autocomplete } },
+    users: { $get: users },
+  },
+}));
+vi.mock('@/lib/notify', () => ({ notify: { info } }));
+vi.mock('@/lib/use-app-info', () => ({ useAppInfo: () => ({ data: undefined }) }));
+vi.mock('next/link', () => nextLinkMockModule());
+vi.mock('next/navigation', () => ({ useRouter: () => ({ push }) }));
+
+import { m } from '@paraglide/messages.js';
+import { feedKeys } from '@/lib/use-feeds';
+import { FeedBuilder, type FeedBuilderProps } from './feed-builder';
+import { FeedScopeFilter } from './feed-scope-filter';
+
+const errorBody = (details: Record<string, unknown> = {}) => ({ error: { code: 'VALIDATION_ERROR', message: 'English server text', details } });
+
+function renderBuilder(props: FeedBuilderProps = { mode: 'create' }) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const tree = (current: FeedBuilderProps) => (
+    <QueryClientProvider client={client}>
+      <FeedBuilder {...current} />
+    </QueryClientProvider>
+  );
+  const view = render(tree(props));
+  return { client, rerender: (next: FeedBuilderProps) => view.rerender(tree(next)) };
+}
+
+const ready = () => screen.findByRole('button', { name: m['feeds.builder.preview']() });
+const button = (name: string) => screen.getByRole('button', { name });
+const queryButton = (name: string) => screen.queryByRole('button', { name });
+const nameInput = () => screen.getByLabelText(m['feeds.builder.name']());
+const pathInput = () => screen.getByRole('textbox', { name: m['feeds.builder.path_value']() });
+const type = (element: HTMLElement, value: string) => fireEvent.change(element, { target: { value } });
+const saveButton = () => screen.getByRole('button', { name: new RegExp(`^(${m['feeds.builder.save']()}|${m['feeds.builder.save_details']()})$`) });
+const save = () => act(async () => fireEvent.click(saveButton()));
+const openMenu = async (label: string = m['feeds.builder.add_condition']()) => {
+  fireEvent.keyDown(button(label), { key: 'Enter' });
+  return screen.findByRole('menu');
+};
+const addCondition = async (item: string, label?: string) => {
+  await openMenu(label);
+  await act(async () => fireEvent.click(screen.getByRole('menuitem', { name: item })));
+};
+const fillValid = () => {
+  type(nameInput(), 'Daily reports');
+  type(pathInput(), '/user');
+};
+
+beforeEach(() => {
+  schema.mockReset().mockResolvedValue(makeApiResponse(200, makeFeedSchemaResponse()));
+  list.mockReset().mockResolvedValue(makeApiResponse(200, { feeds: [] }));
+  create.mockReset().mockResolvedValue(makeApiResponse(201, { feed: makeFeed({ id: 'feed-new' }) }));
+  patch.mockReset().mockResolvedValue(makeApiResponse(200, { feed: makeFeed() }));
+  preview.mockReset().mockResolvedValue(makeApiResponse(200, makeFeedPage(1)));
+  autocomplete.mockReset().mockResolvedValue(makeApiResponse(200, { results: [] }));
+  users.mockReset().mockResolvedValue(makeApiResponse(200, { users: [] }));
+  push.mockReset();
+  info.mockReset();
+});
+
+afterEach(() => vi.useRealTimers());
+
+describe('FeedBuilder conditions', () => {
+  it('starts a new feed with one empty path condition and plain wording', async () => {
+    renderBuilder();
+    await ready();
+
+    expect(pathInput()).toHaveValue('');
+    expect(screen.getByRole('combobox', { name: m['feeds.builder.path_mode']() })).toHaveTextContent(m['feeds.builder.path_mode_prefix']());
+    expect(document.body.textContent).not.toMatch(/prefix|glob|lastUpdater|schemaVersion|JSON/i);
+    expect(document.querySelector('[contenteditable]')).toBeNull();
+    expect(screen.getAllByRole('textbox')).toHaveLength(3);
+  });
+
+  it('lists common conditions first and leaves out what the server cannot evaluate', async () => {
+    schema.mockResolvedValue(
+      makeApiResponse(200, {
+        ...makeFeedSchemaResponse(),
+        conditions: makeFeedSchemaResponse().conditions.map((c) => (c.field === 'depth' ? { ...c, available: false, unavailableReason: 'off' } : c)),
+      }),
+    );
+    renderBuilder();
+    await ready();
+    const menu = await openMenu();
+
+    expect(
+      within(menu)
+        .getAllByRole('menuitem')
+        .map((item) => item.textContent),
+    ).toEqual(
+      ['add_path', 'add_author', 'add_last_updater', 'add_updated_within', 'add_created', 'add_updated', 'add_type'].map((key) =>
+        m[`feeds.builder.${key}` as 'feeds.builder.add_path'](),
+      ),
+    );
+  });
+
+  it('adds every kind, the same one twice, and stops at the limit', async () => {
+    schema.mockResolvedValue(makeApiResponse(200, makeFeedSchemaResponse({ limits: { ...makeFeedSchemaResponse().limits, maxConditions: 9 } })));
+    renderBuilder();
+    await ready();
+    for (const key of ['add_path', 'add_author', 'add_last_updater', 'add_updated_within', 'add_depth', 'add_created', 'add_updated', 'add_type'] as const) {
+      await addCondition(m[`feeds.builder.${key}`]());
+    }
+
+    expect(screen.getAllByRole('textbox', { name: m['feeds.builder.path_value']() })).toHaveLength(2);
+    expect(screen.getAllByRole('button', { name: m['feeds.builder.remove_condition']() })).toHaveLength(9);
+    expect(button(m['feeds.builder.add_condition']())).toBeDisabled();
+  });
+
+  it('moves focus to the new condition, then back to the previous one, and announces both', async () => {
+    renderBuilder();
+    await ready();
+    await addCondition(m['feeds.builder.add_depth']());
+
+    await waitFor(() => expect(screen.getByLabelText(m['feeds.builder.depth_min']())).toHaveFocus());
+    expect(screen.getByText(m['feeds.builder.condition_added']())).toBeInTheDocument();
+
+    const removes = screen.getAllByRole('button', { name: m['feeds.builder.remove_condition']() });
+    fireEvent.click(removes[1]);
+    expect(removes[0]).toHaveFocus();
+    expect(screen.getByText(m['feeds.builder.condition_removed']())).toBeInTheDocument();
+
+    fireEvent.click(removes[0]);
+    expect(button(m['feeds.builder.add_condition']())).toHaveFocus();
+  });
+
+  it('sends exclusions only when there are some', async () => {
+    renderBuilder();
+    await ready();
+    fillValid();
+    await addCondition(m['feeds.builder.add_path'](), m['feeds.builder.exclude_add']());
+    type(screen.getAllByRole('textbox', { name: m['feeds.builder.path_value']() })[1], '/user/secret');
+    await save();
+
+    expect(create.mock.lastCall?.[0].json.definition.exclude).toEqual([{ field: 'path', op: 'prefix', values: ['/user/secret'] }]);
+  });
+});
+
+describe('FeedBuilder visibility', () => {
+  it('discloses what is shared only while sharing is chosen, in its own words', async () => {
+    renderBuilder();
+    await ready();
+    const workspace = screen.getByRole('radio', { name: m['feeds.builder.visibility_workspace']() });
+    expect(screen.queryByRole('note')).not.toBeInTheDocument();
+
+    fireEvent.click(workspace);
+    const note = screen.getByRole('note');
+    expect(note).toHaveTextContent(m['feeds.builder.disclosure']());
+    expect(workspace.getAttribute('aria-describedby')).toContain(note.id);
+    expect(document.body.textContent).not.toContain('server disclosure');
+
+    fireEvent.click(screen.getByRole('radio', { name: m['feeds.builder.visibility_private']() }));
+    expect(screen.queryByRole('note')).not.toBeInTheDocument();
+  });
+});
+
+describe('FeedBuilder preview', () => {
+  const start = async () => {
+    renderBuilder();
+    await ready();
+    vi.useFakeTimers();
+  };
+  const tick = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)));
+
+  it('requests 1.2s after the last edit, only for a valid definition', async () => {
+    await start();
+    await tick(2000);
+    expect(preview).not.toHaveBeenCalled();
+
+    type(pathInput(), '/a');
+    await tick(1000);
+    type(pathInput(), '/ab');
+    await tick(1199);
+    expect(preview).not.toHaveBeenCalled();
+    await tick(1);
+
+    expect(preview).toHaveBeenCalledTimes(1);
+    expect(preview.mock.lastCall?.[0].json).toMatchObject({ limit: 10, definition: { match: [{ values: ['/ab'] }] } });
+    expect(create).not.toHaveBeenCalled();
+    expect(patch).not.toHaveBeenCalled();
+  });
+
+  it('requests at once from the button, without a second automatic request', async () => {
+    await start();
+    type(pathInput(), '/a');
+    await act(async () => fireEvent.click(button(m['feeds.builder.preview']())));
+    await tick(5000);
+
+    expect(preview).toHaveBeenCalledTimes(1);
+  });
+
+  it('explains why the button did nothing for an incomplete condition', async () => {
+    await start();
+    await act(async () => fireEvent.click(button(m['feeds.builder.preview']())));
+    await tick(5000);
+
+    expect(preview).not.toHaveBeenCalled();
+    expect(screen.getByText(m['feeds.builder.preview_invalid']())).toBeInTheDocument();
+    expect(pathInput()).toHaveAttribute('aria-invalid', 'true');
+  });
+
+  it('drops the previous rows and pager as soon as the definition changes', async () => {
+    preview.mockResolvedValue(makeApiResponse(200, makeFeedPage(1, { nextCursor: 'next' })));
+    await start();
+    type(pathInput(), '/a');
+    await tick(1200);
+    expect(button(m['feeds.builder.preview_more']())).toBeInTheDocument();
+
+    type(pathInput(), '/b');
+    expect(queryButton(m['feeds.builder.preview_more']())).not.toBeInTheDocument();
+    expect(screen.queryByText(m['feeds.builder.preview_showing']({ count: 1 }))).not.toBeInTheDocument();
+  });
+
+  it('puts a preview 400 under the condition it names', async () => {
+    preview.mockResolvedValue(makeApiResponse(400, errorBody({ fieldErrors: { definition: ['definition.match.0.values: nope'] }, formErrors: [] })));
+    await start();
+    type(pathInput(), '/a');
+    await tick(1200);
+
+    expect(pathInput()).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getAllByText(m['feeds.validation.path']({ max: 512 }))).toHaveLength(2);
+    expect(document.body.textContent).not.toContain('English server text');
+  });
+
+  it('still shows a preview 400 about the whole definition after a condition was edited', async () => {
+    preview.mockResolvedValue(makeApiResponse(400, errorBody({ fieldErrors: { definition: ['definition: too big'] }, formErrors: [] })));
+    await start();
+    type(pathInput(), '/a');
+    await tick(1200);
+
+    const described = button(m['feeds.builder.add_condition']()).getAttribute('aria-describedby') ?? '';
+    expect(document.getElementById(described)).toHaveTextContent(m['feeds.validation.generic']());
+    expect(screen.getByRole('alert')).toHaveTextContent(m['feeds.validation.generic']());
+  });
+});
+
+describe('FeedBuilder save', () => {
+  it('creates, then moves to the feed', async () => {
+    const { client } = renderBuilder();
+    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    await ready();
+    fillValid();
+    await save();
+
+    expect(create.mock.lastCall?.[0].json).toEqual({
+      name: 'Daily reports',
+      visibility: 'private',
+      definition: { schemaVersion: 1, match: [{ field: 'path', op: 'prefix', values: ['/user'] }], sort: { by: 'updatedAt', dir: 'desc' } },
+    });
+    await waitFor(() => expect(push).toHaveBeenCalledWith('/_feeds/feed-new'));
+    expect(info).toHaveBeenCalledWith(m['feeds.builder.save_success']());
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: feedKeys.all });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: feedKeys.detail('feed-new') });
+  });
+
+  it('shows local errors and focuses the first one instead of sending', async () => {
+    renderBuilder();
+    await ready();
+    await save();
+
+    expect(create).not.toHaveBeenCalled();
+    await waitFor(() => expect(nameInput()).toHaveFocus());
+    expect(screen.getByRole('alert')).toHaveTextContent(m['feeds.builder.required']());
+  });
+
+  it('puts server field errors on the fields and form errors in the list', async () => {
+    create.mockResolvedValue(
+      makeApiResponse(400, errorBody({ fieldErrors: { name: ['name: too long'], definition: ['definition.match.0.field: bad'] }, formErrors: ['limit'] })),
+    );
+    list.mockResolvedValue(makeApiResponse(200, { feeds: Array.from({ length: 50 }, () => makeFeed()) }));
+    renderBuilder();
+    await ready();
+    await waitFor(() => expect(list).toHaveBeenCalled());
+    fillValid();
+    await save();
+
+    expect(await screen.findAllByText(m['feeds.validation.name']({ max: 100 }))).toHaveLength(2);
+    expect(nameInput()).toHaveAttribute('aria-invalid', 'true');
+    expect(pathInput()).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByText(m['feeds.validation.too_many_feeds']({ max: 50 }))).toBeInTheDocument();
+    expect(document.body.textContent).not.toContain('English server text');
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [403, () => m['feeds.builder.forbidden']()],
+    [404, () => m['feeds.view.not_found_body']()],
+    [503, () => m['feeds.view.timeout']()],
+    [500, () => m['feeds.builder.save_error']()],
+  ])('tells a %i apart', async (status, text) => {
+    create.mockResolvedValue(makeApiResponse(status, errorBody()));
+    renderBuilder();
+    await ready();
+    fillValid();
+    await save();
+
+    expect(await screen.findByText(text())).toBeInTheDocument();
+  });
+
+  it('sends only what changed when editing, and nothing when nothing did', async () => {
+    renderBuilder({ mode: 'edit', feed: makeFeed() });
+    await ready();
+    expect(saveButton()).toBeDisabled();
+
+    type(screen.getByLabelText(m['feeds.builder.description']()), '');
+    await save();
+
+    expect(patch.mock.lastCall?.[0]).toEqual({ param: { id: 'feed-1' }, json: { description: null } });
+  });
+
+  it('keeps the draft when the feed is read again', async () => {
+    const { rerender } = renderBuilder({ mode: 'edit', feed: makeFeed() });
+    await ready();
+    type(nameInput(), 'My draft');
+    rerender({ mode: 'edit', feed: makeFeed({ name: 'Changed elsewhere', updatedAt: '2026-06-01T00:00:00.000Z' }) });
+
+    expect(nameInput()).toHaveValue('My draft');
+  });
+
+  it('renders feed text as text', async () => {
+    const feed = makeFeed({
+      name: LONG_FEED_NAME,
+      description: '<img src=x>',
+      definition: makeFeedResponseDefinition({ match: [{ field: 'path', op: 'prefix', values: ['/<b>x</b>'] }] }),
+    });
+    renderBuilder({ mode: 'edit', feed });
+    await ready();
+
+    expect(document.querySelector('img[src="x"], form b')).toBeNull();
+    expect(pathInput()).toHaveValue('/<b>x</b>');
+    for (const element of [nameInput(), screen.getByLabelText(m['feeds.builder.description']()), pathInput()]) {
+      expect(element).toHaveClass('[overflow-wrap:anywhere]');
+      expect(element.className).not.toContain('break-all');
+    }
+  });
+});
+
+describe('FeedBuilder buttons inside the form', () => {
+  it('pages and retries the preview without saving', async () => {
+    preview.mockResolvedValueOnce(makeApiResponse(200, makeFeedPage(1, { nextCursor: 'next' }))).mockResolvedValueOnce(makeApiResponse(503, errorBody()));
+    renderBuilder();
+    await ready();
+    fillValid();
+    await act(async () => fireEvent.click(button(m['feeds.builder.preview']())));
+
+    await act(async () => fireEvent.click(button(m['feeds.builder.preview_more']())));
+    await act(async () => fireEvent.click(button(m['common.retry']())));
+
+    expect(preview).toHaveBeenCalledTimes(3);
+    expect(create).not.toHaveBeenCalled();
+  });
+
+  it('posts once when a failed save is retried', async () => {
+    create.mockResolvedValueOnce(makeApiResponse(500, errorBody()));
+    renderBuilder();
+    await ready();
+    fillValid();
+    await save();
+    await screen.findByText(m['feeds.builder.save_error']());
+
+    await act(async () => fireEvent.click(button(m['common.retry']())));
+
+    expect(create).toHaveBeenCalledTimes(2);
+  });
+
+  it('refers the visibility and definition errors from a control', async () => {
+    create.mockResolvedValue(
+      makeApiResponse(400, errorBody({ fieldErrors: { visibility: ['visibility: no'], definition: ['definition: too big'] }, formErrors: [] })),
+    );
+    renderBuilder();
+    await ready();
+    fillValid();
+    await save();
+
+    const radio = screen.getByRole('radio', { name: m['feeds.builder.visibility_private']() });
+    await waitFor(() => expect(radio).toHaveAttribute('aria-invalid', 'true'));
+    for (const control of [radio, button(m['feeds.builder.add_condition']())]) {
+      const described = control.getAttribute('aria-describedby')?.split(' ') ?? [];
+      expect(described.some((id) => document.getElementById(id)?.classList.contains('text-destructive'))).toBe(true);
+    }
+  });
+});
+
+describe('FeedBuilder blocked conditions', () => {
+  const author = (users: unknown[]) => ({ field: 'author', users }) as Feed['definition']['match'][number];
+
+  it('saves only the details while a deleted person is named, until they are removed', async () => {
+    renderBuilder({ mode: 'edit', feed: makeFeed({ definition: makeFeedResponseDefinition({ match: [author([DELETED_FEED_USER])] }) }) });
+    await ready();
+
+    expect(screen.getByText(m['feeds.builder.deleted_user_banner']())).toBeInTheDocument();
+    expect(screen.getByText(m['feeds.builder.deleted_user_details_only']())).toBeInTheDocument();
+    expect(screen.queryByText(m['feeds.builder.locked_blocked_banner']())).not.toBeInTheDocument();
+    expect(button(m['feeds.builder.preview']())).toBeDisabled();
+    expect(saveButton()).toHaveTextContent(m['feeds.builder.save_details']());
+
+    type(nameInput(), 'Renamed');
+    await addCondition(m['feeds.builder.add_depth']());
+    type(screen.getByLabelText(m['feeds.builder.depth_min']()), '2');
+    vi.useFakeTimers();
+    await act(async () => void (await vi.advanceTimersByTimeAsync(5000)));
+    expect(preview).not.toHaveBeenCalled();
+    vi.useRealTimers();
+
+    await save();
+    expect(patch.mock.lastCall?.[0].json).toEqual({ name: 'Renamed' });
+
+    fireEvent.click(button(m['feeds.builder.remove_user']()));
+    expect(screen.queryByText(m['feeds.builder.deleted_user_banner']())).not.toBeInTheDocument();
+    expect(queryButton(m['feeds.builder.save_details']())).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ['a deleted person', author([DELETED_FEED_USER])],
+    ['a hidden role', { field: 'author', roles: [{ id: 'r1', hidden: true }] } as unknown as Feed['definition']['match'][number]],
+  ])('unblocks once the locked condition naming %s is removed', async (_label, clause) => {
+    const locked = { ...clause, extra: true } as unknown as Feed['definition']['match'][number];
+    renderBuilder({
+      mode: 'edit',
+      feed: makeFeed({ definition: makeFeedResponseDefinition({ match: [...makeFeedResponseDefinition().match, locked] }) }),
+    });
+    await ready();
+
+    expect(screen.getByText(m['feeds.builder.locked_blocked_banner']())).toBeInTheDocument();
+    expect(screen.queryByText(m['feeds.builder.deleted_user_banner']())).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getAllByRole('button', { name: m['feeds.builder.remove_condition']() })[1]);
+    expect(screen.queryByText(m['feeds.builder.locked_blocked_banner']())).not.toBeInTheDocument();
+    expect(button(m['feeds.builder.preview']())).toBeEnabled();
+  });
+
+  it('cannot edit or preview a definition from a newer version', async () => {
+    renderBuilder({ mode: 'edit', feed: makeFeed({ definition: { ...makeFeedResponseDefinition(), schemaVersion: 2 } as unknown as Feed['definition'] }) });
+    await screen.findByText(m['feeds.builder.locked_definition']());
+    vi.useFakeTimers();
+    await act(async () => void (await vi.advanceTimersByTimeAsync(3000)));
+
+    expect(button(m['feeds.builder.preview']())).toBeDisabled();
+    expect(preview).not.toHaveBeenCalled();
+  });
+});
+
+describe('feed list filter at narrow widths', () => {
+  it('swaps the tabs for a select below the small breakpoint', () => {
+    render(<FeedScopeFilter value="all" onChange={() => {}} />);
+
+    expect(screen.getByRole('tablist').closest('.hidden.sm\\:flex')).not.toBeNull();
+    expect(screen.getByRole('combobox', { name: m['feeds.list.filter_label']() }).closest('.sm\\:hidden')).not.toBeNull();
+  });
+});

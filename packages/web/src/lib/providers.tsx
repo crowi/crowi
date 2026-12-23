@@ -1,7 +1,7 @@
 'use client';
 
 import { QueryCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { useState, type ReactNode, useEffect, useMemo } from 'react';
+import { type ReactNode, useEffect, useMemo, useState } from 'react';
 import { ThemeProvider } from '@/components/theme-provider';
 import { AuthSync } from './auth-sync';
 import { ConnectionProvider, useConnection } from './connection-context';
@@ -42,10 +42,14 @@ function shouldRetryQuery(failureCount: number, error: unknown): boolean {
   return failureCount < 2;
 }
 
-function createQueryClient(): QueryClient {
+export function createQueryClient(): QueryClient {
   return new QueryClient({
     queryCache: new QueryCache({
-      onError: (error) => {
+      onError: (error, query) => {
+        // A query can name the failures its own screen handles; those never raise the app-wide connection modal.
+        const handlesInline = query.meta?.handlesInline;
+        if (typeof handlesInline === 'function' && handlesInline(error)) return;
+
         const handlers = getConnectionErrorHandlers();
         if (!handlers) return;
 

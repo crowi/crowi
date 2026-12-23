@@ -1,0 +1,345 @@
+'use client';
+
+import type {
+  CreateFeedRequest,
+  Feed,
+  FeedDefinition,
+  FeedDegraded,
+  FeedItemsResponse,
+  FeedSchemaResponse,
+  PageListRowWithCallerAccess,
+  UpdateFeedRequest,
+} from '@crowi/api-contract';
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { apiClient } from './api-client';
+import { type FeedScope, type FeedValidationIssue, parseFeedValidationDetails, serializeFeedDefinition } from './feed-definition';
+
+export const FEED_LIST_PAGE_SIZE = 50;
+export const FEED_VIEW_PAGE_SIZE = 20;
+export const FEED_PREVIEW_PAGE_SIZE = 10;
+export const FEED_OWN_COUNT_LIMIT = 100;
+
+const FEED_STALE_MS = 30_000;
+const FEED_SCHEMA_STALE_MS = 5 * 60_000;
+const PREVIEW_AUTO_INTERVAL_MS = 2000;
+const DEFAULT_RETRY_AFTER_SECONDS = 60;
+
+// A broad feed hitting the query timeout is an ordinary outcome its screen shows inline, not a server outage.
+const queryMeta = { handlesInline: (error: unknown) => error instanceof FeedUnavailableError && error.code === 'SERVICE_UNAVAILABLE' };
+
+const freshness = { staleTime: FEED_STALE_MS, refetchOnWindowFocus: true, refetchOnReconnect: true, meta: queryMeta } as const;
+
+export type FeedPreviewState = {
+  items: PageListRowWithCallerAccess[];
+  nextCursor?: string;
+  degraded?: FeedDegraded;
+  definitionKey?: string; // serializeFeedDefinition key of the definition that produced these items
+  status: 'idle' | 'loading' | 'ready' | 'error';
+  error?: FeedApiError;
+  validation?: readonly FeedValidationIssue[]; // issues of a preview 400, localized by FeedBuilder
+  rateLimitedUntil?: number;
+};
+
+export const feedKeys = {
+  all: ['feeds'] as const,
+  schema: () => ['feeds', 'schema'] as const,
+  own: () => ['feeds', 'own'] as const,
+  list: (scope: FeedScope) => ['feeds', 'list', scope] as const,
+  detail: (id: string) => ['feeds', 'detail', id] as const,
+  items: (id: string, updatedAt: string) => ['feeds', 'items', id, updatedAt] as const,
+};
+
+type FeedApiErrorInit = {
+  status: number;
+  code?: string;
+  fieldErrors?: Record<string, string[]>;
+  formErrors?: string[];
+  retryAfterSeconds?: number;
+};
+
+/** The message is for logs only; screens choose their own copy by class. */
+export class FeedApiError extends Error {
+  readonly status: number;
+  readonly code?: string;
+  readonly fieldErrors?: Record<string, string[]>;
+  readonly formErrors?: string[];
+  readonly retryAfterSeconds?: number;
+
+  constructor(init: FeedApiErrorInit) {
+    super(`Feed request failed (${init.status})`);
+    this.name = new.target.name;
+    this.status = init.status;
+    this.code = init.code;
+    this.fieldErrors = init.fieldErrors;
+    this.formErrors = init.formErrors;
+    this.retryAfterSeconds = init.retryAfterSeconds;
+  }
+}
+export class FeedValidationError extends FeedApiError {}
+export class FeedForbiddenError extends FeedApiError {}
+export class FeedNotFoundError extends FeedApiError {}
+export class FeedRateLimitError extends FeedApiError {}
+export class FeedUnavailableError extends FeedApiError {}
+
+const ERROR_CLASSES: Record<number, typeof FeedApiError> = {
+  400: FeedValidationError,
+  403: FeedForbiddenError,
+  404: FeedNotFoundError,
+  429: FeedRateLimitError,
+  503: FeedUnavailableError,
+};
+
+type ErrorResponse = { status: number; headers?: Headers; json: () => Promise<unknown> };
+
+async function toFeedApiError(response: ErrorResponse): Promise<FeedApiError> {
+  const body = (await response.json().catch(() => null)) as {
+    error?: { code?: string; details?: { fieldErrors?: Record<string, string[]>; formErrors?: string[]; retryAfterSeconds?: number } };
+  } | null;
+  const details = body?.error?.details;
+  const header = Number(response.headers?.get('Retry-After') ?? Number.NaN);
+  const ErrorClass = ERROR_CLASSES[response.status] ?? FeedApiError;
+  return new ErrorClass({
+    status: response.status,
+    code: body?.error?.code,
+    fieldErrors: details?.fieldErrors,
+    formErrors: details?.formErrors,
+    retryAfterSeconds: details?.retryAfterSeconds ?? (Number.isFinite(header) && header > 0 ? header : undefined),
+  });
+}
+
+export function useFeedSchema() {
+  return useQuery({
+    queryKey: feedKeys.schema(),
+    queryFn: async (): Promise<FeedSchemaResponse> => {
+      const response = await apiClient.feeds.schema.$get();
+      if (!response.ok) throw await toFeedApiError(response);
+      return response.json();
+    },
+    staleTime: FEED_SCHEMA_STALE_MS,
+    refetchOnWindowFocus: false,
+    meta: queryMeta,
+  });
+}
+
+export function useOwnFeedCount() {
+  return useQuery({
+    queryKey: feedKeys.own(),
+    queryFn: async () => {
+      const response = await apiClient.feeds.$get({ query: { scope: 'mine', limit: String(FEED_OWN_COUNT_LIMIT) } });
+      if (!response.ok) throw await toFeedApiError(response);
+      const body = await response.json();
+      return { count: body.feeds.length, hasMore: body.nextCursor !== undefined };
+    },
+    ...freshness,
+  });
+}
+
+export function useFeedsInfinite(scope: FeedScope, limit: number = FEED_LIST_PAGE_SIZE) {
+  return useInfiniteQuery({
+    queryKey: feedKeys.list(scope),
+    queryFn: async ({ pageParam }) => {
+      const response = await apiClient.feeds.$get({ query: { scope, limit: String(limit), ...(pageParam ? { cursor: pageParam } : {}) } });
+      if (!response.ok) throw await toFeedApiError(response);
+      return response.json();
+    },
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (lastPage) => lastPage.nextCursor,
+    ...freshness,
+  });
+}
+
+export function useFeed(id: string | null, options?: { refetchOnMount?: 'always' }) {
+  return useQuery({
+    queryKey: feedKeys.detail(id ?? ''),
+    queryFn: async (): Promise<Feed> => {
+      const response = await apiClient.feeds[':id'].$get({ param: { id: id ?? '' } });
+      if (!response.ok) throw await toFeedApiError(response);
+      return (await response.json()).feed;
+    },
+    enabled: !!id,
+    ...freshness,
+    ...options,
+  });
+}
+
+export function useFeedItems(id: string | null, updatedAt: string | null, options?: { enabled?: boolean; limit?: number }) {
+  const limit = options?.limit ?? FEED_VIEW_PAGE_SIZE;
+  return useInfiniteQuery({
+    queryKey: feedKeys.items(id ?? '', updatedAt ?? ''),
+    queryFn: async ({ pageParam }): Promise<FeedItemsResponse> => {
+      const response = await apiClient.feeds[':id'].items.$get({
+        param: { id: id ?? '' },
+        query: { limit: String(limit), ...(pageParam ? { cursor: pageParam } : {}) },
+      });
+      if (!response.ok) throw await toFeedApiError(response);
+      return response.json();
+    },
+    initialPageParam: undefined as string | undefined,
+    getNextPageParam: (lastPage) => lastPage.nextCursor,
+    enabled: !!id && !!updatedAt && (options?.enabled ?? true),
+    ...freshness,
+  });
+}
+
+function useInvalidateFeeds() {
+  const queryClient = useQueryClient();
+  return useCallback(
+    (id?: string) => {
+      void queryClient.invalidateQueries({ queryKey: feedKeys.all });
+      if (id) void queryClient.invalidateQueries({ queryKey: feedKeys.detail(id) });
+    },
+    [queryClient],
+  );
+}
+
+export function useCreateFeed() {
+  const invalidate = useInvalidateFeeds();
+  return useMutation({
+    mutationFn: async (request: CreateFeedRequest) => {
+      const response = await apiClient.feeds.$post({ json: request });
+      if (!response.ok) throw await toFeedApiError(response);
+      return response.json();
+    },
+    onSuccess: (data) => invalidate(data.feed.id),
+  });
+}
+
+export function useUpdateFeed(id: string) {
+  const invalidate = useInvalidateFeeds();
+  return useMutation({
+    mutationFn: async (request: UpdateFeedRequest) => {
+      const response = await apiClient.feeds[':id'].$patch({ param: { id }, json: request });
+      if (!response.ok) throw await toFeedApiError(response);
+      return response.json();
+    },
+    onSuccess: () => invalidate(id),
+  });
+}
+
+/** A 404 means the feed is already gone, which is what the caller asked for. */
+async function deleted(response: ErrorResponse): Promise<{ ok: true }> {
+  if ((response.status >= 200 && response.status < 300) || response.status === 404) return { ok: true };
+  throw await toFeedApiError(response);
+}
+
+export function useDeleteFeed() {
+  const invalidate = useInvalidateFeeds();
+  return useMutation({
+    mutationFn: async (id: string) => deleted(await apiClient.feeds[':id'].$delete({ param: { id } })),
+    onSuccess: (_data, id) => invalidate(id),
+  });
+}
+
+export function useAdminDeleteFeed() {
+  const invalidate = useInvalidateFeeds();
+  return useMutation({
+    mutationFn: async (id: string) => deleted(await apiClient.admin.feeds[':id'].$delete({ param: { id } })),
+    onSuccess: (_data, id) => invalidate(id),
+  });
+}
+
+const INITIAL_PREVIEW: FeedPreviewState = { items: [], status: 'idle' };
+
+export function useFeedPreview() {
+  const [state, setState] = useState<FeedPreviewState>(INITIAL_PREVIEW);
+  const latestSeq = useRef(0);
+  const controller = useRef<AbortController | null>(null);
+  const lastAutoAt = useRef(Number.NEGATIVE_INFINITY);
+  const rateLimitedUntil = useRef(0);
+  const pendingAuto = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const definitionKey = useRef<string | undefined>(undefined);
+
+  const clearPendingAuto = useCallback(() => {
+    if (pendingAuto.current !== null) clearTimeout(pendingAuto.current);
+    pendingAuto.current = null;
+  }, []);
+
+  const request = useCallback(
+    async function send(definition: FeedDefinition, cursor?: string, options?: { auto?: boolean }): Promise<void> {
+      const auto = options?.auto ?? false;
+      const key = serializeFeedDefinition(definition);
+      // A cursor is a position, not bound to a definition, so it is only replayed for the one that produced it.
+      if (cursor !== undefined && key !== definitionKey.current) return;
+      const now = Date.now();
+      if (auto) {
+        if (now < rateLimitedUntil.current) return;
+        const wait = lastAutoAt.current + PREVIEW_AUTO_INTERVAL_MS - now;
+        if (wait > 0) {
+          clearPendingAuto();
+          pendingAuto.current = setTimeout(() => void send(definition, cursor, options), wait);
+          return;
+        }
+      }
+      clearPendingAuto();
+      if (auto) lastAutoAt.current = now;
+      controller.current?.abort();
+      const current = new AbortController();
+      controller.current = current;
+      const seq = ++latestSeq.current;
+      const stale = () => seq !== latestSeq.current || current.signal.aborted;
+      setState((previous) => ({ ...previous, status: 'loading', error: undefined, validation: undefined }));
+
+      try {
+        const response = await apiClient.feeds.preview.$post(
+          { json: { definition, limit: FEED_PREVIEW_PAGE_SIZE, ...(cursor !== undefined ? { cursor } : {}) } },
+          { init: { signal: current.signal } },
+        );
+        if (!response.ok) throw await toFeedApiError(response);
+        const body = await response.json();
+        if (stale()) return;
+        definitionKey.current = key;
+        rateLimitedUntil.current = 0;
+        setState((previous) => ({
+          items: cursor === undefined ? body.items : [...previous.items, ...body.items],
+          nextCursor: body.nextCursor,
+          degraded: body.degraded,
+          definitionKey: key,
+          status: 'ready',
+        }));
+      } catch (thrown) {
+        if (stale()) return;
+        const error = thrown instanceof FeedApiError ? thrown : new FeedApiError({ status: 0 });
+        if (error instanceof FeedRateLimitError) {
+          rateLimitedUntil.current = Date.now() + (error.retryAfterSeconds ?? DEFAULT_RETRY_AFTER_SECONDS) * 1000;
+        }
+        setState((previous) => ({
+          ...previous,
+          status: 'error',
+          error,
+          validation:
+            error instanceof FeedValidationError
+              ? parseFeedValidationDetails({ fieldErrors: error.fieldErrors ?? {}, formErrors: error.formErrors ?? [] })
+              : undefined,
+          rateLimitedUntil: rateLimitedUntil.current > Date.now() ? rateLimitedUntil.current : undefined,
+        }));
+      }
+    },
+    [clearPendingAuto],
+  );
+
+  const reset = useCallback(() => {
+    controller.current?.abort();
+    clearPendingAuto();
+    latestSeq.current += 1;
+    definitionKey.current = undefined;
+    setState((previous) => ({ ...INITIAL_PREVIEW, rateLimitedUntil: previous.rateLimitedUntil }));
+  }, [clearPendingAuto]);
+
+  useEffect(
+    () => () => {
+      controller.current?.abort();
+      clearPendingAuto();
+    },
+    [clearPendingAuto],
+  );
+
+  return { state, request, reset };
+}
+
+export type FeedPreviewProps = {
+  state: FeedPreviewState;
+  definitionKey: string | null; // the builder's current preview key
+  onRequestMore: (cursor: string) => void;
+  onRetry: () => void;
+};

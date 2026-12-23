@@ -66,10 +66,10 @@ export function PageRowsSkeleton({ rows = 15 }: PageRowsSkeletonProps) {
       <Card className="gap-0 divide-y overflow-hidden py-0" aria-hidden>
         {Array.from({ length: rows }, (_, i) => `skeleton-${i}`).map((key) => (
           <div key={key} className="flex items-center gap-3 px-3 py-2.5">
-            <div className="h-8 w-8 shrink-0 animate-pulse rounded-full bg-muted" />
+            <div className="h-8 w-8 shrink-0 animate-pulse rounded-full bg-muted motion-reduce:animate-none" />
             <div className="flex-1 space-y-1.5">
-              <div className="h-4 w-1/3 animate-pulse rounded bg-muted" />
-              <div className="h-3 w-1/2 animate-pulse rounded bg-muted" />
+              <div className="h-4 w-1/3 animate-pulse rounded bg-muted motion-reduce:animate-none" />
+              <div className="h-3 w-1/2 animate-pulse rounded bg-muted motion-reduce:animate-none" />
             </div>
           </div>
         ))}
@@ -137,6 +137,10 @@ export function PageListEmptyCard({ icon: Icon, message, action }: PageListEmpty
 interface LoadMoreButtonProps {
   onClick: () => void;
   isLoading?: boolean;
+  /** Replaces the default "load more" text. */
+  label?: string;
+  /** Replaces the default text shown while loading. */
+  loadingLabel?: string;
 }
 
 /**
@@ -146,17 +150,17 @@ interface LoadMoreButtonProps {
  * flows. i18n strings live under `page_list.*` so the button stays
  * reusable from any future "list of pages" surface.
  */
-export function LoadMoreButton({ onClick, isLoading = false }: LoadMoreButtonProps) {
+export function LoadMoreButton({ onClick, isLoading = false, label, loadingLabel }: LoadMoreButtonProps) {
   return (
     <div className="text-center">
-      <Button variant="outline" onClick={onClick} disabled={isLoading}>
+      <Button type="button" variant="outline" onClick={onClick} disabled={isLoading}>
         {isLoading ? (
           <>
-            <Loader2 className="h-4 w-4 animate-spin mr-2" />
-            {m['page_list.loading_more']()}
+            <Loader2 className="h-4 w-4 animate-spin mr-2 motion-reduce:animate-none" />
+            {loadingLabel ?? m['page_list.loading_more']()}
           </>
         ) : (
-          m['page_list.load_more']()
+          (label ?? m['page_list.load_more']())
         )}
       </Button>
     </div>
