@@ -82,7 +82,7 @@ docker compose run --rm --entrypoint node api \
 各移行は、未適用の preflight 移行が起動にどう影響するかを決める `severity` を
 持ちます。
 
-- **`blocking`** — インデックス・データ整合性に関わる移行 (`user-unique-prepare` と `page-liker-seenusers-to-relations` の 2 本)。未適用だとデフォルトの `block` ポリシー下で api は起動を拒否します。準備されていないデータに対して起動すると、一意インデックスの構築時に `E11000` で失敗する恐れがあるためです。`migrate plan` / `migrate list` では `[blocking]` タグが付きます。
+- **`blocking`** — インデックス・データ整合性・資格情報の失効に関わる移行 (`user-unique-prepare`・`page-liker-seenusers-to-relations`・`api-credential-version` の 3 本)。未適用だとデフォルトの `block` ポリシー下で api は起動を拒否します。`user-unique-prepare` と `page-liker-seenusers-to-relations` は、準備されていないデータに対して起動すると、一意インデックスの構築時に `E11000` で失敗する恐れがあるためです。`api-credential-version` は、どのレプリカも資格情報のバージョンを確認する状態で起動させるためです (確認しない古いビルドのレプリカが残ると、失効させた資格情報を受け付けます)。`migrate plan` / `migrate list` では `[blocking]` タグが付きます。
 - **`cosmetic`** — 本文表示のみに関わる移行 (`wikilink-format` など)。未適用
   でも api は起動し、警告ログを出すだけです (**`block` ポリシー下でも
   同様**)。cosmetic 移行はライブのコーパスを再スキャンするため、古い記法で
@@ -113,7 +113,7 @@ crowi-admin migrate status
 > ときは `pnpm -s migrate plan --json | jq` のように `-s` (silent) を
 > 付けてください。
 
-> **Tip**: `block` ポリシーが効くのは、データ整合性に関わる `blocking` の
+> **Tip**: `block` ポリシーが効くのは、`blocking` の
 > 移行だけです。`cosmetic` の移行 (表示のみに関わるもの) はポリシーに関係なく
 > 起動を拒否しません。そのため本番ではデフォルトの `block` のままで問題
 > ありません。いずれかの
@@ -141,8 +141,9 @@ crowi-admin migrate status
 | `files-url-to-attachments` | preflight | cosmetic | 本文の v1 ファイル URL (`/files/<id>`) を `/api/attachments/<id>` 形式へ書き換え |
 | `wikilink-html-recover` | preflight | cosmetic | 誤変換された HTML 終了タグ (`</font>` など) の復旧 |
 | `page-liker-seenusers-to-relations` | preflight | **blocking** | `pages.liker` / `pages.seenUsers` を `likes` / `seens` relation collection へ移行 |
+| `api-credential-version` | preflight | **blocking** | ユーザー・個人アクセストークン・OAuth の認可に API 資格情報のバージョンを設定する (サインアウトは起きない)。api のレプリカをすべて止め、`crowi-admin migrate apply --id api-credential-version` を実行してから起動する |
 
-severity は `preflight` 移行にのみ適用されます。`boot` 移行は自動適用され probe されないため、起動拒否の severity を持ちません。`blocking` は `user-unique-prepare` と `page-liker-seenusers-to-relations` の 2 本で、残りは `cosmetic` です。`cosmetic` が未適用でも警告は出ますが起動は拒否されません。
+severity は `preflight` 移行にのみ適用されます。`boot` 移行は自動適用され probe されないため、起動拒否の severity を持ちません。`blocking` は `user-unique-prepare`・`page-liker-seenusers-to-relations`・`api-credential-version` の 3 本で、残りは `cosmetic` です。`cosmetic` が未適用でも警告は出ますが起動は拒否されません。
 
 boot 移行 (`page-status-default` / `revisions-schema-unify` / `activity-unique-index-rekey`) は api 起動時に
 自動適用されるので、運用者の操作は不要です。以下では、明示的な適用が必要な

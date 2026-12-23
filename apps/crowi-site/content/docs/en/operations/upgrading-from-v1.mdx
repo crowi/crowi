@@ -85,7 +85,7 @@ Migrations are split into two layers:
 Each migration carries a `severity` that decides what an unapplied preflight
 migration does to boot:
 
-- **`blocking`** — an index-impacting / data-integrity migration (`user-unique-prepare` and `page-liker-seenusers-to-relations`). If it is unapplied, the api refuses to boot under the default `block` policy, because booting against not-yet-prepared data risks an `E11000` failure when the unique index builds. `migrate plan` / `migrate list` tag it `[blocking]`.
+- **`blocking`** — an index-impacting, data-integrity or credential-revocation migration (`user-unique-prepare`, `page-liker-seenusers-to-relations` and `api-credential-version`). If it is unapplied, the api refuses to boot under the default `block` policy, For `user-unique-prepare` and `page-liker-seenusers-to-relations`, booting against not-yet-prepared data risks an `E11000` failure when the unique index builds. `api-credential-version` blocks so that every replica starts already checking the credential version: a replica left on an older build would still accept revoked credentials. `migrate plan` / `migrate list` tag it `[blocking]`.
 - **`cosmetic`** — a body-display-only migration (such as `wikilink-format`).
   If it is unapplied the api **still boots** and only logs a warning, **even
   under the `block` policy**. Cosmetic migrations re-scan the live corpus, so a
@@ -119,7 +119,7 @@ crowi-admin migrate status
 > **Tip**: The `block` policy only ever applies to `blocking` migrations, so
 > you can safely keep the default `block` in production: `cosmetic` migrations
 > (the display-only ones) never refuse boot regardless of policy, and only
-> data-integrity `blocking` migrations do. If you ever need to boot with a
+> `blocking` migrations do. If you ever need to boot with a
 > `blocking` migration still pending — a controlled, single-instance
 > investigation, for example — set `MIGRATION_PREFLIGHT_UNAPPLIED_POLICY=warn`
 > to downgrade its boot refusal to a warning.
@@ -144,8 +144,9 @@ The registered migrations are:
 | `files-url-to-attachments` | preflight | cosmetic | Rewrite v1 file URLs (`/files/<id>`) in page bodies to the `/api/attachments/<id>` form |
 | `wikilink-html-recover` | preflight | cosmetic | Recover HTML close tags (`</font>` etc.) corrupted into wikilinks |
 | `page-liker-seenusers-to-relations` | preflight | **blocking** | Migrate `pages.liker` / `pages.seenUsers` into the `likes` / `seens` relation collections |
+| `api-credential-version` | preflight | **blocking** | Set the API credential version on users, personal access tokens and OAuth grants (nobody is signed out). Stop every api replica, run `crowi-admin migrate apply --id api-credential-version`, then start them |
 
-(Severity applies only to `preflight` migrations — `boot` migrations are applied automatically and never probed, so they have no boot-block severity. `user-unique-prepare` and `page-liker-seenusers-to-relations` are the two `blocking` migrations; the rest are `cosmetic`, so an unapplied one warns but never refuses boot.)
+(Severity applies only to `preflight` migrations — `boot` migrations are applied automatically and never probed, so they have no boot-block severity. `user-unique-prepare`, `page-liker-seenusers-to-relations` and `api-credential-version` are the `blocking` migrations; the rest are `cosmetic`, so an unapplied one warns but never refuses boot.)
 
 The boot migrations (`page-status-default` / `revisions-schema-unify` / `activity-unique-index-rekey`) apply
 automatically when the api starts, so they need no operator action. The
