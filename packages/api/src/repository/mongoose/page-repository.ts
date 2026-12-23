@@ -1,13 +1,15 @@
 import { Types } from 'mongoose';
 
+import type Crowi from 'src/crowi';
 import { buildPageListReadFilter, pageListScopeToViewer } from 'src/models/page-list-read-filter';
 import { creatorPageListMatch, readStartWithPageListMatch } from 'src/models/page-visibility';
 import type { AuthorizedLocatedPageRead, LocatedPageRead, PageDocument, PageModel } from 'src/models/page';
 import type { ModelAccessHandle } from 'src/service/page-authorization-evaluator';
 import type { ListAccessTarget } from 'src/service/page-list-read-authorizer';
 import type { PageListReadScope } from 'src/service/page-list-read-scope';
+import { populateCanonicalRevisions } from 'src/service/page-access/revision-reachability';
 import type { PageViewTarget } from 'src/service/page-read-authorizer';
-import { PAGE_LIST_PAGE_SELECT } from 'src/util/page-list-projection';
+import { PAGE_LIST_PAGE_SELECT, PAGE_LIST_REVISION_SELECT } from 'src/util/page-list-projection';
 import { toPageListRowSource, toPageMutationRowSource, toPageViewRowSource } from 'src/util/page-response';
 import { escapeRegExp } from 'src/util/regex';
 import { toStringId } from 'src/util/ts-rest-helpers';
@@ -21,6 +23,8 @@ import type {
   PageViewReadEvidence,
   PortalCandidate,
 } from '../page-repository';
+import { FeedPageQueryTimeoutError } from '../page-repository';
+import { buildFeedPageFilter, buildFeedPageOptions } from './feed-query-filter';
 
 /** What one view authorization decided, kept for the reads that follow it: the Page row and Revision it allowed, who for, and the access snapshot it was decided under. */
 export type PageViewReadRecord = {
@@ -76,8 +80,12 @@ export type MongoosePageMutationStorage = Readonly<{
   get: (scope: PageMutationReadEvidence) => PageDocument;
 }>;
 
+const MAX_TIME_MS_EXPIRED = 50;
+
+/** `crowi` is needed by `findFeedPage` only. */
 export const createMongoosePageRepository = (
   pages: PageModel,
+  crowi?: Crowi,
 ): PageRepository & { viewStorage: MongoosePageViewStorage; listStorage: MongoosePageListStorage; mutationStorage: MongoosePageMutationStorage } => {
   const mutationPages = new WeakMap<PageMutationReadEvidence, PageDocument>();
   const mutationStorage: MongoosePageMutationStorage = {
@@ -159,6 +167,22 @@ export const createMongoosePageRepository = (
     viewStorage,
     listStorage,
     mutationStorage,
+    findFeedPage: async ({ limit, ...selection }) => {
+      if (!crowi) throw new Error('findFeedPage needs the repository to be built with crowi');
+      const { sort, fetchLimit, maxTimeMS } = buildFeedPageOptions(limit);
+      let found: PageDocument[];
+      try {
+        // Authorization is inside the filter: nothing is dropped from the rows afterwards.
+        found = await pages.find(buildFeedPageFilter(selection)).sort(sort).limit(fetchLimit).select(PAGE_LIST_PAGE_SELECT).maxTimeMS(maxTimeMS).exec();
+      } catch (err) {
+        if ((err as { code?: unknown }).code === MAX_TIME_MS_EXPIRED) throw new FeedPageQueryTimeoutError('the feed query timed out');
+        throw err;
+      }
+      // Hydrated on purpose: the access projection needs the documents and the evidence they were read with.
+      const populated = (await pages.populate(found.slice(0, limit), [{ path: 'creator' }, { path: 'lastUpdateUser' }])) as unknown as PageDocument[];
+      const withRevisions = await populateCanonicalRevisions(crowi, populated, { author: true, select: PAGE_LIST_REVISION_SELECT });
+      return { rows: toListResult(selection.scope, withRevisions, 0).rows, hasMore: found.length > limit };
+    },
     // Primary-pinned: a secondary could still show a Page that was just deleted.
     existsForRelationWrite: async (pageId) =>
       (await pages

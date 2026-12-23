@@ -1,0 +1,305 @@
+import type { FeedDefinition } from '@crowi/api-contract';
+
+import type { FeedRecord, FeedRepository } from 'src/repository/feed-repository';
+import { FeedPageQueryTimeoutError, type PageListRowSource } from 'src/repository/page-repository';
+import type { UserProfileRow } from 'src/repository/user-repository';
+import type { PageListReadAuthorizer } from 'src/service/page-list-read-authorizer';
+import type { PageListReadScope } from 'src/service/page-list-read-scope';
+
+import { createFeedServices, FEED_WORKSPACE_NOTICE, type FeedServiceDependencies } from './feed';
+import { decodeFeedCursor, encodeFeedCursor } from './feed-cursor';
+
+const id = (n: number) => String(n).padStart(24, '0');
+const OWNER = id(1);
+const OTHER = id(2);
+const FEED = id(100);
+const DATE = new Date('2026-03-01T00:00:00Z');
+const credential = { kind: 'web' as const, scopes: new Set<string>() } as never;
+
+const DEFINITION: FeedDefinition = {
+  schemaVersion: 1,
+  match: [{ field: 'path', op: 'prefix', values: ['/a'] }],
+  sort: { by: 'updatedAt', dir: 'desc' },
+};
+
+const withUsers = (users: string[]): FeedDefinition => ({ ...DEFINITION, match: [{ field: 'author', users }] });
+
+const user = (userId: string, username: string, status = 2): UserProfileRow => ({ id: userId, username, name: `Name ${username}`, status });
+
+const record = (extra: Partial<FeedRecord> = {}): FeedRecord => ({
+  id: FEED,
+  ownerId: OWNER,
+  name: 'f',
+  description: null,
+  visibility: 'private',
+  definition: DEFINITION,
+  createdAt: DATE,
+  updatedAt: DATE,
+  ...extra,
+});
+
+const setup = (options: { found?: FeedRecord | null; users?: UserProfileRow[]; count?: number; rows?: PageListRowSource[]; hasMore?: boolean } = {}) => {
+  const users = options.users ?? [user(OWNER, 'owner'), user(OTHER, 'other')];
+  const feeds = {
+    create: jest.fn(async (input) => record({ ...input, id: FEED })),
+    findById: jest.fn(async () => (options.found === undefined ? record() : options.found)),
+    updateByOwner: jest.fn(async (_id, _owner, patch) => record({ ...(options.found ?? {}), ...patch })),
+    deleteByOwner: jest.fn(async () => true),
+    deleteWorkspaceById: jest.fn(async () => true),
+    countByOwner: jest.fn(async () => options.count ?? 0),
+    listVisible: jest.fn(async () => ({ rows: [record()], hasMore: false })),
+  } satisfies FeedRepository;
+  const userRepository = {
+    findByUsernames: jest.fn(async (names: readonly string[]) => users.filter((u) => names.includes(u.username as string))),
+    findByIds: jest.fn(async (ids: readonly string[]) => users.filter((u) => ids.includes(u.id))),
+  };
+  const pages = { findFeedPage: jest.fn(async () => ({ rows: options.rows ?? [], hasMore: options.hasMore ?? false })) };
+  const authorizer = jest.fn<ReturnType<PageListReadAuthorizer>, Parameters<PageListReadAuthorizer>>(async ({ actorId, lifecycle }) => {
+    return { kind: 'legacy', authority: 'legacy', actorId, lifecycle } as PageListReadScope;
+  });
+  const access = { projectCallerAccess: jest.fn(async () => [new Map()]) };
+  const relations = {
+    likes: { countByPageIds: jest.fn(async () => new Map()), findLikedPageIds: jest.fn(async () => new Set<string>()) },
+    seen: { countByPageIds: jest.fn(async () => new Map()) },
+  };
+  const deps: FeedServiceDependencies = { feeds, users: userRepository, pages, authorizer, access, relations };
+  return { services: createFeedServices(deps), feeds, userRepository, pages, access };
+};
+
+const request = (extra: Record<string, unknown> = {}) => ({ name: 'f', visibility: 'private' as const, definition: DEFINITION, ...extra });
+
+describe('createFeed', () => {
+  it('stores usernames as ids, resolving them in one batch, and returns current names', async () => {
+    const { services, feeds, userRepository } = setup();
+    const result = await services.createFeed({ actorId: OWNER, request: request({ definition: withUsers(['owner', 'other', 'owner']) }) });
+    expect(userRepository.findByUsernames).toHaveBeenCalledTimes(1);
+    expect(feeds.create.mock.calls[0][0].definition.match[0]).toEqual({ field: 'author', users: [OWNER, OTHER, OWNER] });
+    expect(result).toMatchObject({
+      kind: 'ok',
+      response: {
+        feed: {
+          owner: { id: OWNER, username: 'owner', name: 'Name owner' },
+          definition: { match: [{ users: [{ username: 'owner' }, { username: 'other' }, {}] }] },
+        },
+      },
+    });
+  });
+
+  it.each([
+    ['unknown', []],
+    ['invited', [user(OTHER, 'ghost', 5)]],
+    ['pending', [user(OTHER, 'ghost', 1)]],
+    ['deleted', [user(OTHER, 'ghost', 4)]],
+  ])('gives the same error for an %s user', async (_label, users) => {
+    const { services, feeds } = setup({ users });
+    const result = await services.createFeed({ actorId: OWNER, request: request({ definition: withUsers(['ghost']) }) });
+    expect(result).toEqual({
+      kind: 'validation-error',
+      details: { fieldErrors: { definition: ['definition.match.0.users.0: no user named "ghost"'] }, formErrors: [] },
+    });
+    expect(feeds.create).not.toHaveBeenCalled();
+  });
+
+  it('keys grammar errors under definition with the dot path', async () => {
+    const { services } = setup();
+    const result = await services.createFeed({
+      actorId: OWNER,
+      request: request({ definition: { ...DEFINITION, match: [{ field: 'text', query: 'x' }] } }),
+    });
+    expect(result).toMatchObject({ kind: 'validation-error' });
+    expect((result as { details: { fieldErrors: Record<string, string[]> } }).details.fieldErrors.definition[0]).toMatch(/^definition\.match\.0\.field: /);
+  });
+
+  it('refuses a definition that only outgrows the limit once usernames become ids', async () => {
+    const many = Array.from({ length: 50 }, (_, i) => `u${i}`);
+    const users = many.map((name, i) => user(id(1000 + i), name));
+    const definition: FeedDefinition = { ...DEFINITION, match: Array.from({ length: 13 }, () => ({ field: 'author' as const, users: many })) };
+    expect(new TextEncoder().encode(JSON.stringify(definition)).length).toBeLessThanOrEqual(16 * 1024);
+    const { services } = setup({ users });
+    const result = await services.createFeed({ actorId: OWNER, request: request({ definition }) });
+    expect(result).toMatchObject({
+      kind: 'validation-error',
+      details: { fieldErrors: { definition: [expect.stringMatching(/^definition: must be at most/)] } },
+    });
+  });
+
+  it('stops at 50 feeds', async () => {
+    const atCap = setup({ count: 50 });
+    const result = await atCap.services.createFeed({ actorId: OWNER, request: request() });
+    expect(result).toMatchObject({ kind: 'validation-error', details: { formErrors: [expect.stringContaining('50')] } });
+    expect(atCap.feeds.create).not.toHaveBeenCalled();
+    expect(await setup({ count: 49 }).services.createFeed({ actorId: OWNER, request: request() })).toMatchObject({ kind: 'ok' });
+  });
+
+  it('adds the disclosure notice for a workspace feed only', async () => {
+    const shared = await setup().services.createFeed({ actorId: OWNER, request: request({ visibility: 'workspace' }) });
+    expect(shared).toMatchObject({ response: { notice: FEED_WORKSPACE_NOTICE } });
+    const own = await setup().services.createFeed({ actorId: OWNER, request: request() });
+    expect((own as { response: { notice?: string } }).response.notice).toBeUndefined();
+  });
+});
+
+describe('get / update / delete', () => {
+  const run = (found: FeedRecord | null, actorId: string) => {
+    const s = setup({ found });
+    return {
+      s,
+      get: () => s.services.getFeed({ actorId, feedId: FEED }),
+      update: () => s.services.updateFeed({ actorId, feedId: FEED, request: { name: 'n' } }),
+      remove: () => s.services.deleteFeed({ actorId, feedId: FEED }),
+    };
+  };
+
+  it('hides another user private feed, an unknown feed and a malformed id alike', async () => {
+    for (const found of [record(), null]) {
+      const { get, update, remove, s } = run(found, OTHER);
+      expect([await get(), await update(), await remove()]).toEqual([{ kind: 'not-found' }, { kind: 'not-found' }, { kind: 'not-found' }]);
+      expect(s.feeds.updateByOwner).not.toHaveBeenCalled();
+      expect(s.feeds.deleteByOwner).not.toHaveBeenCalled();
+    }
+    const { services, feeds } = setup();
+    expect(await services.getFeed({ actorId: OWNER, feedId: 'bad' })).toEqual({ kind: 'not-found' });
+    expect(feeds.findById).not.toHaveBeenCalled();
+  });
+
+  it('lets anyone read a workspace feed but only its owner change or delete it', async () => {
+    const { get, update, remove, s } = run(record({ visibility: 'workspace' }), OTHER);
+    const got = await get();
+    expect(got).toMatchObject({ kind: 'ok' });
+    expect((got as { response: { notice?: string } }).response.notice).toBeUndefined();
+    expect([await update(), await remove()]).toEqual([{ kind: 'forbidden' }, { kind: 'forbidden' }]);
+    expect(s.userRepository.findByUsernames).not.toHaveBeenCalled();
+  });
+
+  it('writes the given keys only, and nothing for an empty request', async () => {
+    const found = record({ visibility: 'workspace' });
+    const { services, feeds } = setup({ found });
+    const noop = await services.updateFeed({ actorId: OWNER, feedId: FEED, request: {} });
+    expect(feeds.updateByOwner).not.toHaveBeenCalled();
+    expect(noop).toMatchObject({ kind: 'ok', response: { notice: FEED_WORKSPACE_NOTICE } });
+
+    const made = await services.updateFeed({ actorId: OWNER, feedId: FEED, request: { description: null, visibility: 'private' } });
+    expect(feeds.updateByOwner).toHaveBeenCalledWith(FEED, OWNER, { description: null, visibility: 'private' });
+    expect((made as { response: { notice?: string } }).response.notice).toBeUndefined();
+  });
+
+  it('reports not-found when the row vanished between the check and the write', async () => {
+    const { services, feeds } = setup();
+    feeds.updateByOwner.mockResolvedValueOnce(null as never);
+    feeds.deleteByOwner.mockResolvedValueOnce(false);
+    expect(await services.updateFeed({ actorId: OWNER, feedId: FEED, request: { name: 'n' } })).toEqual({ kind: 'not-found' });
+    expect(await services.deleteFeed({ actorId: OWNER, feedId: FEED })).toEqual({ kind: 'not-found' });
+  });
+
+  it('answers not-found for a malformed or missed admin deletion', async () => {
+    const { services, feeds } = setup();
+    expect(await services.deleteWorkspaceFeed({ feedId: 'nope' })).toEqual({ kind: 'not-found' });
+    expect(feeds.deleteWorkspaceById).not.toHaveBeenCalled();
+    feeds.deleteWorkspaceById.mockResolvedValueOnce(false);
+    expect(await services.deleteWorkspaceFeed({ feedId: FEED })).toEqual({ kind: 'not-found' });
+    expect(await services.deleteWorkspaceFeed({ feedId: FEED })).toEqual({ kind: 'ok' });
+  });
+});
+
+describe('listFeeds and responses', () => {
+  it('passes the scope and position to the repository, returns summaries without definitions and resolves owners in one batch', async () => {
+    const { services, feeds, userRepository } = setup();
+    for (const scope of ['mine', 'shared', 'all'] as const) await services.listFeeds({ actorId: OWNER, query: { scope, limit: 10 } });
+    expect(feeds.listVisible.mock.calls.map(([input]) => (input as { scope: string }).scope)).toEqual(['mine', 'shared', 'all']);
+
+    feeds.listVisible.mockResolvedValueOnce({ rows: [record(), record({ id: id(101), ownerId: id(9) })], hasMore: true });
+    userRepository.findByIds.mockClear();
+    const cursor = encodeFeedCursor({ updatedAt: DATE, id: FEED });
+    const result = await services.listFeeds({ actorId: OWNER, query: { scope: 'all', limit: 2, cursor } });
+    expect(feeds.listVisible).toHaveBeenLastCalledWith({ actorId: OWNER, scope: 'all', limit: 2, position: { updatedAt: DATE, id: FEED } });
+    expect(userRepository.findByIds).toHaveBeenCalledTimes(1);
+    const response = (result as { response: { feeds: object[]; nextCursor: string } }).response;
+    expect(response.feeds[0]).not.toHaveProperty('definition');
+    expect(response.feeds[1]).toMatchObject({ owner: { id: id(9), username: '', name: '', deleted: true } });
+    expect(decodeFeedCursor(response.nextCursor)).toEqual({ updatedAt: DATE, id: id(101) });
+  });
+
+  it('rejects a bad cursor', async () => {
+    const { services, feeds } = setup();
+    const result = await services.listFeeds({ actorId: OWNER, query: { scope: 'all', limit: 2, cursor: 'AAAA' } });
+    expect(result).toMatchObject({ kind: 'validation-error', details: { fieldErrors: { cursor: [expect.any(String)] } } });
+    expect(feeds.listVisible).not.toHaveBeenCalled();
+  });
+
+  it('resolves definition users to names, tombstones deleted and missing ones and hides roles', async () => {
+    const definition: FeedDefinition = { ...DEFINITION, match: [{ field: 'author', users: [OTHER, id(9)], roles: [id(50)] }] };
+    const { services } = setup({ found: record({ definition }), users: [user(OWNER, 'owner'), user(OTHER, 'gone', 4)] });
+    const result = await services.getFeed({ actorId: OWNER, feedId: FEED });
+    expect(result).toMatchObject({
+      response: {
+        feed: {
+          definition: {
+            match: [
+              {
+                users: [
+                  { id: OTHER, deleted: true, username: '' },
+                  { id: id(9), deleted: true },
+                ],
+                roles: [{ id: id(50), hidden: true }],
+              },
+            ],
+          },
+        },
+      },
+    });
+    expect(result).not.toHaveProperty('response.feed.degraded');
+  });
+});
+
+describe('items and preview', () => {
+  const row = (n: number): PageListRowSource => ({ id: id(200 + n), path: `/a/${n}`, creator: null, lastUpdateUser: null, updatedAt: DATE });
+  const query = { limit: 2 };
+
+  it('reads nothing for a feed the caller cannot see, not even the cursors', async () => {
+    const { services, pages } = setup();
+    const result = await services.listFeedItems({ actorId: OTHER, credential, feedId: FEED, query: { limit: 2, cursor: 'AAAA' }, now: DATE });
+    expect(result).toEqual({ kind: 'not-found' });
+    expect(pages.findFeedPage).not.toHaveBeenCalled();
+  });
+
+  it('rejects bad cursor and since together', async () => {
+    const { services, pages } = setup();
+    const result = await services.listFeedItems({ actorId: OWNER, credential, feedId: FEED, query: { limit: 2, cursor: 'AAAA', since: 'BBBB' }, now: DATE });
+    expect(result).toMatchObject({ details: { fieldErrors: { cursor: [expect.any(String)], since: [expect.any(String)] } } });
+    expect(pages.findFeedPage).not.toHaveBeenCalled();
+  });
+
+  it('builds cursors from the returned rows: next only with more, newest only without a cursor', async () => {
+    const { services, access } = setup({ rows: [row(2), row(1)], hasMore: true });
+    const first = await services.listFeedItems({ actorId: OWNER, credential, feedId: FEED, query, now: DATE });
+    const response = (first as { response: { items: { access: unknown }[]; nextCursor: string; newestCursor: string } }).response;
+    expect(response.items.map((item) => item.access)).toEqual([null, null]);
+    expect(decodeFeedCursor(response.nextCursor).id).toBe(row(1).id);
+    expect(decodeFeedCursor(response.newestCursor).id).toBe(row(2).id);
+    expect(access.projectCallerAccess).toHaveBeenCalledTimes(1);
+
+    const second = await services.listFeedItems({ actorId: OWNER, credential, feedId: FEED, query: { limit: 2, cursor: response.nextCursor }, now: DATE });
+    expect(second).not.toHaveProperty('response.newestCursor');
+  });
+
+  it('returns no cursor on an empty page', async () => {
+    const result = await setup().services.listFeedItems({ actorId: OWNER, credential, feedId: FEED, query, now: DATE });
+    expect(result).toEqual({ kind: 'ok', response: { items: [] } });
+  });
+
+  it('previews without touching the feed repository', async () => {
+    const { services, feeds, pages } = setup();
+    const result = await services.previewFeed({ actorId: OWNER, credential, request: { definition: DEFINITION, limit: 5 }, now: DATE });
+    expect(result).toMatchObject({ kind: 'ok' });
+    for (const method of Object.values(feeds)) expect(method).not.toHaveBeenCalled();
+    expect(pages.findFeedPage).toHaveBeenCalledWith(expect.objectContaining({ limit: 5, plan: expect.anything() }));
+  });
+
+  it('answers unavailable on a query timeout and passes other errors through', async () => {
+    const { services, pages } = setup();
+    pages.findFeedPage.mockRejectedValueOnce(new FeedPageQueryTimeoutError());
+    expect(await services.listFeedItems({ actorId: OWNER, credential, feedId: FEED, query, now: DATE })).toEqual({ kind: 'unavailable' });
+    pages.findFeedPage.mockRejectedValueOnce(new Error('boom'));
+    await expect(services.listFeedItems({ actorId: OWNER, credential, feedId: FEED, query, now: DATE })).rejects.toThrow('boom');
+  });
+});

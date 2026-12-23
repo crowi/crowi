@@ -1,6 +1,8 @@
 import type { RevisionDetailAuthor, RevisionDetailRow } from 'src/repository/revision-repository';
 import type { ListPagesSort, PageContentType } from '@crowi/api-contract';
 
+import type { FeedPosition } from 'src/service/feed-cursor';
+import type { FeedQueryPlan } from 'src/service/feed-query-plan';
 import type { PageListReadScope } from 'src/service/page-list-read-scope';
 import type { PageMutationReadScope, PageViewReadScope } from 'src/service/page-read-authorizer';
 
@@ -95,7 +97,20 @@ export type PageAutocompleteCandidate = Readonly<{
 /** What a comment post compares at the end of its write: the Page's lifecycle status (null for a legacy page with none) and path. */
 export type CommentPageSnapshot = Readonly<{ status: unknown; path: string }>;
 
+/** The feed selection query ran past its time limit; nothing of it is returned. */
+export class FeedPageQueryTimeoutError extends Error {}
+export type FeedPageReadInput = Readonly<{
+  scope: PageListReadScope;
+  plan: FeedQueryPlan;
+  cursor?: FeedPosition;
+  since?: FeedPosition;
+  limit: number;
+}>;
+export type FeedPageReadResult = Readonly<{ rows: readonly PageListRowSource[]; hasMore: boolean }>;
+
 export type PageRepository = Readonly<{
+  /** Published Pages `scope` may read that `plan` selects, between the two positions, newest `updatedAt` then id first. */
+  findFeedPage: (input: FeedPageReadInput) => Promise<FeedPageReadResult>;
   /** Pages `creatorId` created that `scope` may read, newest `createdAt` first. `total` counts the same set. */
   listByCreator: (creatorId: string, scope: PageListReadScope, window: PageListWindow) => Promise<PageListResult>;
   /** Pages whose path starts with `prefix` (literally, case-sensitive, the prefix itself excluded) that `scope` may read, by path then id. */
