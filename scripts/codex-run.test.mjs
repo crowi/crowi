@@ -105,6 +105,26 @@ test('an expired key or an outage of Nexus falls back to the direct route with t
   }
 });
 
+const writes = (json, stderr) =>
+  ['#!/usr/bin/env bash', 'echo run >> "$CALLS"', stderr ? `echo '${stderr}' >&2` : ':', 'while [ $# -gt 0 ]; do', `  if [ "$1" = "-o" ]; then printf '%s' '${json}' > "$2"; fi`, '  shift', 'done', ''].join('\n');
+
+test('a review with no findings counts only when codex ran a command', () => {
+  const unread = runWithStub({ stubBody: writes('{"findings":[]}') });
+  assert.equal(unread.status, 3);
+  assert.equal(unread.calls.length, 2, 'it is retried once');
+  assert.match(unread.stderr, /without reading anything/);
+
+  assert.equal(runWithStub({ stubBody: writes('{"findings":[]}', ' succeeded in 12ms:') }).status, 0);
+  assert.equal(runWithStub({ stubBody: writes('{"findings":[{"id":"F1"}]}') }).status, 0);
+  assert.equal(runWithStub({ stubBody: writes('{"verdict":"ok","detail":{"findings":[]}}') }).status, 0);
+  assert.equal(runWithStub({ stubBody: writes('{"findings":[]}', 'the diff handles HTTP 401') }).status, 3, 'words of the prompt are not an outage');
+});
+
+test('a command run in the first attempt does not vouch for the second', () => {
+  const stub = writes('{"findings":[]}').replace(':\n', 'if [ "$(wc -l < "$CALLS")" -eq 1 ]; then echo " succeeded in 12ms:" >&2; exit 1; fi\n');
+  assert.equal(runWithStub({ stubBody: stub }).status, 3);
+});
+
 test('invalid output from Nexus is exit 3, without a direct run', () => {
   const { status, calls } = runWithStub({ stubBody: `${recordingStub()}: > "$out"\n`, nexusAllow: REPO_ROOT });
   assert.equal(status, 3);
