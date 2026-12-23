@@ -423,11 +423,13 @@ describe('@crowi/plugin-storage-local driver', () => {
       const result = await plugin.verifyConfig!(fakeSnapshot(tmpDir), { timeoutMs: 10_000 });
       expect(result).toEqual({ status: 'ok' });
 
-      // Cleanup is fire-and-forget (not awaited by verifyConfig itself) —
-      // give it a turn to actually run before asserting on disk state.
-      await new Promise((resolve) => setTimeout(resolve, 20));
-
+      // Cleanup is fire-and-forget (not awaited by verifyConfig itself), so
+      // wait for it rather than for a fixed time a busy machine can outlast.
       const verificationDir = path.join(tmpDir, CONFIG_VERIFICATION_KEY_PREFIX.replace(/\/$/, ''));
+      const deadline = Date.now() + 4000;
+      while ((await fs.readdir(verificationDir)).length > 0 && Date.now() < deadline) {
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
       await expect(fs.readdir(verificationDir)).resolves.toEqual([]);
       await expect(fs.access(path.join(tmpDir, 'attachment'))).rejects.toMatchObject({ code: 'ENOENT' });
     });

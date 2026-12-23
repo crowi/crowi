@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import type { Dictionary } from '@/lib/dictionaries';
 import type { Locale } from '@/lib/i18n';
 import lpLinks from '@/lib/lp-links.json';
+import { Phrases } from './phrases';
 
 const K = ({ children }: { children: ReactNode }) => <span className="lp-code-keyword">{children}</span>;
 const S = ({ children }: { children: ReactNode }) => <span className="lp-code-string">{children}</span>;
@@ -15,9 +16,7 @@ export function Plugins({ lang, plugins }: { lang: Locale; plugins: Dictionary['
         <div className="flex min-w-0 flex-col gap-5">
           <p className="lp-eyebrow">{plugins.eyebrow}</p>
           <h2 className="lp-h2">
-            {plugins.title[0]}
-            <br />
-            {plugins.title[1]}
+            <Phrases text={plugins.title} />
           </h2>
           <p className="text-[17px] text-[var(--cw-fg-soft)]">{plugins.lead}</p>
           <ul className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,220px),1fr))] gap-3">
@@ -38,7 +37,9 @@ export function Plugins({ lang, plugins }: { lang: Locale; plugins: Dictionary['
 
         <div className="flex min-w-0 flex-col gap-4">
           <div className="lp-code-frame overflow-clip rounded-2xl shadow-[0_30px_60px_-40px_rgb(30_47_49/0.5)]">
-            <h3 className="border-b border-[var(--cw-trust-line)] px-5 py-3.5 text-[13px] font-semibold text-[var(--cw-trust-soft)]">{sample.title}</h3>
+            <h3 className="border-b border-[var(--cw-trust-line)] px-5 py-3.5 text-[13px] font-semibold text-[var(--cw-trust-soft)]">
+              <Phrases text={sample.title} />
+            </h3>
             {/* Focusable because a horizontally scrollable block has to be reachable by keyboard. */}
             <pre tabIndex={0} className="overflow-x-auto px-5.5 py-5 font-mono text-[12.5px] leading-[1.75]">
               <code>

@@ -2,6 +2,7 @@ import Image from 'next/image';
 import { Fragment } from 'react';
 import type { Dictionary } from '@/lib/dictionaries';
 import type { Locale } from '@/lib/i18n';
+import { Phrases } from './phrases';
 
 export function SharedPageMap({ lang, sharedPage }: { lang: Locale; sharedPage: Dictionary['sharedPage'] }) {
   const { readers, document } = sharedPage;
@@ -14,7 +15,9 @@ export function SharedPageMap({ lang, sharedPage }: { lang: Locale; sharedPage: 
 
   return (
     <div className="shared-page">
-      <h2>{sharedPage.heading}</h2>
+      <h2>
+        <Phrases text={sharedPage.heading} />
+      </h2>
       <figure>
         <div className="shared-page-map">
           {nodes.map(([modifier, reader]) => (

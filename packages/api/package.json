@@ -1,6 +1,6 @@
 {
   "name": "@crowi/api",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "main": "dist/app.js",
   "types": "dist/app.d.ts",
   "bin": {
@@ -78,7 +78,7 @@
     "mongoose": "^9.13.2",
     "mongoose-paginate-v2": "^1.9.1",
     "openid-client": "^6.8.4",
-    "parse5": "8.0.1",
+    "parse5": "8.1.1",
     "postcss": "^8.5.23",
     "postcss-value-parser": "^4.2.0",
     "redis": "^6.2.1",

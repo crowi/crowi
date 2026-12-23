@@ -1,6 +1,6 @@
 {
   "name": "@crowi/plugin-slack",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Slack integration for Crowi 2.0: unfurls Crowi page links shared in Slack into rich previews. Generates the Slack App manifest and verifies inbound Events API requests.",
   "repository": {
     "type": "git",
@@ -37,7 +37,7 @@
     "@crowi/plugin-api": "workspace:^",
     "@slack/web-api": "^7.17.0",
     "jiti": "^2.7.0",
-    "parse5": "8.0.1"
+    "parse5": "8.1.1"
   },
   "devDependencies": {
     "@crowi/plugin-api": "workspace:*",

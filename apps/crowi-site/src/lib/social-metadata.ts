@@ -5,8 +5,8 @@ const OG_LOCALE: Record<Locale, string> = { ja: 'ja_JP', en: 'en_US' };
 
 // The cards are rendered from the landing page's hero copy by scripts/generate-og-images.mjs.
 const OG_IMAGE_ALT: Record<Locale, string> = {
-  ja: 'Crowi — AI の仕事を、チームの知識に。',
-  en: "Crowi — Turn AI's work into your team's knowledge.",
+  ja: 'Crowi — Markdown は、人間と AI の共通言語。',
+  en: 'Crowi — Markdown is the common language of humans and AI.',
 };
 
 /**

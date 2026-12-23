@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "A Markdown wiki for teams",
-    "description": "Turn work from your everyday AI into pages your team can keep building on. Crowi is a self-hosted, open-source wiki."
+    "description": "Crowi is an open-source, self-hosted Markdown wiki for your team. People and AI agents read, write, and build on the same pages."
   },
   "nav": {
     "features": "Features",
@@ -18,35 +18,58 @@
     "announce": "Crowi 2.0 is out"
   },
   "hero": {
-    "title": ["Turn AI's work into", "your team's knowledge."],
-    "lead": ["Turn work from your everyday AI into pages your team can keep building on.", "A self-hosted, open-source wiki."],
+    "title": ["Markdown is the common language", "of humans and AI."],
+    "lead": ["Crowi is an open-source, self-hosted Markdown wiki for your team.", "People and AI agents read, write, and build on the same pages."],
     "ctaStart": "Start self-hosting",
-    "ctaUseCases": "See how to use it with AI",
-    "note": "People and AI can use the same wiki through MCP, the CLI, and the browser.",
+    "ctaUseCases": "See how it works with AI",
+    "note": "Open source since 2014 · MIT licensed · MCP & CLI",
     "frameUrl": "wiki.example.com/projects/app-renewal/weekly/2026-w49",
     "caption": "A page AI compiled from daily reports and meeting notes, with next steps added by the people responsible",
     "screenshotAlt": "Crowi showing a weekly summary page, with the page hierarchy on the left, current readers and comment count at the top, and decisions and next steps in the body"
   },
   "sharedPage": {
-    "heading": "People and AI read the same page.",
+    "heading": "People and AI read and write on the same page.",
     "readers": {
       "you": { "name": "You", "via": "Browser" },
       "teammate": { "name": "Your teammate", "via": "Browser" },
-      "yourAi": { "name": "Your AI", "via": "CLI · Desktop app" },
-      "teammateAi": { "name": "Your teammate's AI", "via": "CLI · Desktop app" }
+      "yourAi": { "name": "Your AI", "via": "MCP · CLI" },
+      "teammateAi": { "name": "Your teammate's AI", "via": "MCP · CLI" }
     },
     "document": {
       "label": "A shared page in Crowi",
       "title": "Project summary, week 49",
       "path": ["/projects/", "app-renewal/", "weekly/", "2026-w49"]
     },
-    "caption": "With permission to view it, you, your teammates, and the AI each of you connects can all read the same page.",
+    "caption": "People use the browser. AI agents use MCP or the CLI. Each agent can only read or edit what both the user's page permissions and the token's scopes allow.",
     "screenshotAlt": "The top of a shared page, showing icons for three current readers, the page title, author, and last updated time"
   },
   "proof": ["Open source since 2014", "Runs on MongoDB + Node.js", "Store files in S3 · GCS · Local storage", "Full-text search with Elasticsearch · OpenSearch"],
+  "whyMarkdown": {
+    "eyebrow": "WHY MARKDOWN",
+    "title": ["We chose Markdown in 2014.", "It makes even more sense today."],
+    "body": [
+      "For over a decade, documentation tools have grown richer and more visual. Now there's a new kind of author on the team.",
+      "AI agents read Markdown. They write Markdown. So do we. A simple text format lets people and AI work on the same documents, using the tools they already know."
+    ],
+    "example": {
+      "title": "Rich in expression. Simple at the source.",
+      "path": "/projects/app-renewal/weekly/2026-w49",
+      "browserLabel": "Browser view",
+      "sourceLabel": "Markdown source",
+      "sections": [
+        { "heading": "Decisions", "kind": "list", "items": ["The new sign-in screen ships on **December 15**", "Notification emails become a weekly digest"] },
+        { "heading": "Next actions", "kind": "tasks", "items": ["Write the pre-launch checklist (Maya)", "Rehearse the migration steps (Ken)"] }
+      ]
+    },
+    "points": [
+      { "title": "Readable", "body": "Meaningful even before it's rendered." },
+      { "title": "Editable", "body": "Easy to write, review, and compare." },
+      { "title": "Portable", "body": "Independent of any single editor or AI tool." }
+    ]
+  },
   "useCases": {
     "eyebrow": "USE CASES",
-    "title": ["The work you give AI", "stays on the page."],
+    "title": ["Turn AI's work into", "your team's knowledge."],
     "lead": "Ask your everyday AI, in chat or in the terminal. The result becomes a wiki page your team can read. Next week, people and AI can pick up the work from there.",
     "items": [
       {
@@ -141,7 +164,7 @@
   },
   "features": {
     "eyebrow": "FEATURES",
-    "title": ["A full set of wiki features", "for the people on your team."],
+    "title": "A wiki for writing together.",
     "lead": "Pages form a hierarchy through paths and connect through links and backlinks. Every version is kept, and you can revert to an earlier one at any time.",
     "items": [
       { "title": "Real-time collaborative editing", "body": "Multiple people can edit the same page at once. See who's viewing it at the top of the page." },
@@ -189,7 +212,7 @@
     "ctaSponsors": "Support on GitHub Sponsors"
   },
   "footer": {
-    "tagline": "Turn AI's work into your team's knowledge. A self-hosted, open-source wiki.",
+    "tagline": "People and AI read and write on the same page. A self-hosted, open-source Markdown wiki.",
     "groups": [
       {
         "title": "Use",
