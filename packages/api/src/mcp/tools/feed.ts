@@ -10,6 +10,7 @@ import {
   type FeedListResponse,
   FeedPreviewRequestSchema,
   type FeedResponse,
+  type FeedSchemaResponse,
   ListFeedsRequestSchema,
   UpdateFeedRequestSchema,
 } from '@crowi/api-contract';
@@ -20,7 +21,7 @@ import { errorResult, generateNonce, type McpToolResult, okResult, wrapUntrusted
 import type { ToolDescriptor } from '../server';
 
 const WORKSPACE_DISCLOSURE =
-  'A `workspace` feed is visible to every active user: its name, description and every string in its definition (path values, keyword, usernames) are shown to them, whatever pages they can read. Use `private` (the default) unless the user wants to share the feed.';
+  'A `workspace` feed is shared: its name, description, and the path values, keyword and usernames in its definition are visible to every active user, whatever pages they can read. Role names are visible only to readers who can select those roles; other role entries are hidden and their conditions may be only partially evaluated. Each reader sees only pages they can read, and may infer role membership from the authors of matching pages. Read crowi_describe_feed_schema first to see whether role conditions are available. Use `private` (the default) unless the user wants to share the feed.';
 
 /** `degraded` clauses are server-built dot paths (`match.2.roles`), so they stay outside the fence. */
 const degradedLine = (degraded: { clauses: string[] } | undefined): string[] => (degraded ? [`degraded clauses: ${degraded.clauses.join(', ')}`] : []);
@@ -39,7 +40,17 @@ const makeFence = () => {
   return (value: string) => wrapUntrusted(value, nonce);
 };
 
-export const mapFeedSchemaResult = (body: unknown): McpToolResult => okResult(JSON.stringify(body, null, 2), { schema: body });
+/** Role names are user strings, so the whole schema is fenced; the server's fixed sentences are repeated outside it. */
+export const mapFeedSchemaResult = (body: unknown): McpToolResult => {
+  const { conditions, visibility } = body as Partial<FeedSchemaResponse>;
+  const roles = conditions?.find((condition) => condition.field === 'author.roles');
+  const lines = [
+    ...(roles ? [`author.roles: ${roles.available ? 'available' : `unavailable. ${roles.unavailableReason}`}`] : []),
+    ...(visibility ? [`disclosure: ${visibility.disclosure}`] : []),
+    makeFence()(JSON.stringify(body, null, 2)),
+  ];
+  return okResult(lines.join('\n'), { schema: body, trust: 'untrusted' });
+};
 
 export const mapFeedResult = (body: unknown): McpToolResult => {
   const { feed, notice } = body as FeedResponse;
@@ -143,7 +154,7 @@ export const feedTools: ToolDescriptor[] = [
   {
     name: 'crowi_describe_feed_schema',
     description:
-      'Describe the feed definition grammar: conditions and whether each is available on this server (keyword conditions depend on the search driver), limits, visibility and how `since` polling works. Read this first, before writing a definition.',
+      'Describe the feed definition grammar: conditions and whether each is available on this server (keyword conditions depend on the search driver), limits, visibility and how `since` polling works. `roles` lists the roles you can name in an `author` condition; when you pick from it, send `expectedRoleIds` (the ids, in the same order) with `roles`. Role conditions need page access policies. A token without `roles:read` (every external connector) lists only your own roles, so a role condition saved on the Web may be hidden and reported as `degraded`. Read this first, before writing a definition.',
     method: 'GET',
     path: '/feeds/schema',
     schema: {},

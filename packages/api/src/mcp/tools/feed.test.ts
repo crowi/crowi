@@ -109,11 +109,32 @@ describe('feed MCP tools', () => {
     expect(textOf(result)).not.toContain('creator');
   });
 
-  it('does not fence server-only responses', () => {
-    const schema = mapFeedSchemaResult({ schemaVersion: 1, roles: [] });
-    expect(textOf(schema)).not.toContain('untrusted-data');
-    expect(schema.structuredContent).toEqual({ schema: { schemaVersion: 1, roles: [] } });
+  it('fences the whole schema and repeats the fixed sentences outside it', () => {
+    const body = {
+      schemaVersion: 1,
+      conditions: [{ field: 'author.roles', available: true }],
+      visibility: { disclosure: 'DISCLOSURE_SENTENCE' },
+      roles: [{ id: 'role-id', name: 'ROLE_NAME' }],
+    };
+    const result = mapFeedSchemaResult(body);
+    expectFenced(result, ['ROLE_NAME', 'role-id'], ['author.roles: available', 'DISCLOSURE_SENTENCE']);
+    expect(result.structuredContent).toEqual({ schema: body, trust: 'untrusted' });
 
+    const legacy = mapFeedSchemaResult({
+      conditions: [{ field: 'author.roles', available: false, unavailableReason: 'Role conditions require page access policies.' }],
+      roles: [],
+    });
+    expectFenced(legacy, [], ['author.roles: unavailable. Role conditions require page access policies.']);
+  });
+
+  it('keeps a hidden role and the notice as the route returned them', () => {
+    const roles = { field: 'author', roles: [{ hidden: true }] };
+    const result = mapFeedResult({ feed: { ...summary, definition: { ...definition, match: [roles] } }, notice: NOTICE });
+    expect(textOf(result)).toContain('{"hidden":true}');
+    expect(splitFences(textOf(result)).outside).toContain(NOTICE);
+  });
+
+  it('does not fence server-only responses', () => {
     const deleted = mapFeedDeleteResult({ ok: true }, { feed_id: 'feed-id-1' });
     expect(textOf(deleted)).toBe('Deleted feed feed-id-1.');
     expect(deleted.structuredContent).toEqual({ ok: true, id: 'feed-id-1' });
@@ -152,7 +173,18 @@ describe('feed MCP tools', () => {
   it('says who sees a workspace feed in the create and update descriptions', () => {
     for (const name of ['crowi_create_feed', 'crowi_update_feed']) {
       const { description } = feedTools.find((tool) => tool.name === name) as (typeof feedTools)[number];
-      for (const phrase of ['workspace', 'every active user', 'name, description', 'definition', 'path values', 'keyword', 'usernames']) {
+      for (const phrase of [
+        'workspace',
+        'every active user',
+        'name, description',
+        'definition',
+        'path values',
+        'keyword',
+        'usernames',
+        'Role names are visible only to readers who can select those roles',
+        'infer role membership',
+        'crowi_describe_feed_schema',
+      ]) {
         expect(description).toContain(phrase);
       }
     }
@@ -170,6 +202,8 @@ describe('feed MCP tools', () => {
       'newestCursor',
       'since',
       'degraded',
+      'roles you can select',
+      'infer role membership',
     ]) {
       expect(SERVER_INSTRUCTIONS).toContain(phrase);
     }

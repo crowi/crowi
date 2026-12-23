@@ -101,7 +101,13 @@ Feeds (saved page conditions, evaluated under the reader's own access):
 - To poll, follow \`nextCursor\` with the same \`since\` until it is absent,
   then store \`newestCursor\` as the next \`since\`.
 - \`degraded\` lists clauses that could not be evaluated, so the result may not
-  match the whole definition.`;
+  match the whole definition.
+- \`author\` conditions can name roles: crowi_describe_feed_schema says whether
+  they are available and which roles you can select (by default only your own).
+- Role membership is read on every evaluation: a change applies from the next
+  read from the start, and \`since\` does not backfill it.
+- In a shared feed, role names are shown only to readers who can select them,
+  but readers may infer role membership from the authors of matching pages.`;
 
 /** How a tool's validated input is turned into a dispatch request. */
 export type ToolKind = 'query' | 'body';
