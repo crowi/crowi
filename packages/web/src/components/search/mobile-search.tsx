@@ -88,7 +88,7 @@ export function MobileSearch() {
         <button
           type="button"
           aria-label={m['search.global.placeholder']()}
-          className="md:hidden flex h-9 w-9 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          className="md:hidden flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
         >
           <Search className="h-5 w-5" />
         </button>
