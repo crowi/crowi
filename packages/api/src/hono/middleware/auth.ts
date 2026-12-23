@@ -45,7 +45,7 @@ import { createMiddleware } from 'hono/factory';
 import type Crowi from 'src/crowi';
 import type { UserDocument } from 'src/models/user';
 import { narrowToPermittedScopes, resolveAdmittedOAuthClient } from 'src/service/oauth-client-resolver';
-import { createJwtUtil, isCurrentAuthVersion } from 'src/util/jwt';
+import { createJwtUtil, INITIAL_API_CREDENTIAL_VERSION, isCurrentApiCredentialVersion, isCurrentAuthVersion } from 'src/util/jwt';
 import type { z } from 'zod';
 
 type AuthenticationRequiredError = z.infer<typeof AuthenticationRequiredErrorSchema>;
@@ -77,7 +77,10 @@ export const AUTH_REQUIRED_BODY: AuthenticationRequiredError = {
  *    is the PAT document id. Handlers that must stay web-session-only
  *    (e.g. PAT management) branch on `kind !== 'web'`.
  */
-export type AuthContext = { kind: 'web'; via: 'header' | 'cookie' } | { kind: 'oauth'; clientId: string; expiresAt: number } | { kind: 'pat'; tokenId: string };
+export type AuthContext =
+  | { kind: 'web'; via: 'header' | 'cookie' }
+  | { kind: 'oauth'; clientId: string; expiresAt: number; apiCredentialVersion: number }
+  | { kind: 'pat'; tokenId: string };
 
 /**
  * The already-authenticated caller of an in-process MCP tool dispatch
@@ -203,12 +206,17 @@ export async function resolveCredential(c: Context<{ Variables: HonoAuthVariable
   // the shared status check below runs once for every credential shape.
   //
   // `sessionAuthVersion` is the web-session revocation claim: `false`
-  // means "not a web session" (PAT / OAuth — revoked through their own
-  // records, so the generation check must not apply to them), otherwise
-  // it is the token's `av` claim, `undefined` for tokens minted before
-  // the claim existed.
-  let resolved: { userId: string; sessionAuthVersion: number | undefined | false; familyId?: string; apply: (user: UserDocument) => Promise<void> } | null =
-    null;
+  // means "not a web session" (PAT / OAuth), otherwise it is the token's
+  // `av` claim, `undefined` for tokens minted before the claim existed.
+  // `apiCredentialVersion` is its API-credential counterpart: `false` for a
+  // web session, otherwise the PAT row's value or the `acv` claim.
+  let resolved: {
+    userId: string;
+    sessionAuthVersion: number | undefined | false;
+    apiCredentialVersion: number | undefined | false;
+    familyId?: string;
+    apply: (user: UserDocument) => Promise<void>;
+  } | null = null;
 
   const isPat = !fromCookie && token.startsWith(PersonalAccessToken.TOKEN_PREFIX);
 
@@ -226,6 +234,7 @@ export async function resolveCredential(c: Context<{ Variables: HonoAuthVariable
     resolved = {
       userId: record.userId.toString(),
       sessionAuthVersion: false,
+      apiCredentialVersion: record.apiCredentialVersion,
       apply: async (user) => {
         const scopes = new Set<Scope>();
         for (const s of record.scopes) {
@@ -304,6 +313,7 @@ export async function resolveCredential(c: Context<{ Variables: HonoAuthVariable
       // OAuth access tokens are not web sessions; only `access` (Bearer
       // or the cookie fallback) carries the session generation.
       sessionAuthVersion: payload.type === 'oauth_access' ? false : payload.av,
+      apiCredentialVersion: payload.type === 'oauth_access' ? payload.acv : false,
       apply: async (user) => {
         // Web sessions (`access`, or the cookie fallback) get every scope
         // so `requireScope` always passes and UI behaviour is unchanged.
@@ -311,7 +321,12 @@ export async function resolveCredential(c: Context<{ Variables: HonoAuthVariable
         c.set('user', user);
         if (payload.type === 'oauth_access') {
           c.set('authScopes', new Set(narrowToPermittedScopes(parseScopeClaim(payload.scope), permittedScopes)));
-          c.set('authContext', { kind: 'oauth', clientId: payload.client_id, expiresAt: expiresAt as number });
+          c.set('authContext', {
+            kind: 'oauth',
+            clientId: payload.client_id,
+            expiresAt: expiresAt as number,
+            apiCredentialVersion: payload.acv ?? INITIAL_API_CREDENTIAL_VERSION,
+          });
         } else {
           c.set('authScopes', ALL_SCOPES);
           c.set('authContext', { kind: 'web', via: fromCookie ? 'cookie' : 'header' });
@@ -335,8 +350,13 @@ export async function resolveCredential(c: Context<{ Variables: HonoAuthVariable
   // costs no extra query. A password change bumps `user.authVersion`,
   // which strands every token minted before it — including one an
   // attacker already holds. PAT / OAuth credentials skip this
-  // (`sessionAuthVersion === false`); they have their own revocation.
+  // (`sessionAuthVersion === false`).
   if (resolved.sessionAuthVersion !== false && !isCurrentAuthVersion(resolved.sessionAuthVersion, user)) {
+    return { ok: false, status: 401 };
+  }
+
+  // API-credential revocation (PAT / OAuth), also before the status check.
+  if (resolved.apiCredentialVersion !== false && !isCurrentApiCredentialVersion(resolved.apiCredentialVersion, user)) {
     return { ok: false, status: 401 };
   }
 

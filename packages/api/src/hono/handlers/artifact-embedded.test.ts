@@ -143,7 +143,7 @@ describe('embedded artifact mint and delivery routes (Hono)', () => {
     it('AC-18: 401 without credentials, 403 without attachments:read', async () => {
       const anonymous = await request(app).post(`/api/pages/${pageId}/embedded-artifact-url`).send({ attachmentId });
       expect(anonymous.status).toBe(401);
-      const scoped = createJwtUtil(crowi).signOauthAccessToken({ user: scopedUser, scopes: ['pages:read'], clientId: 'crowi-cli' });
+      const scoped = createJwtUtil(crowi).signOauthAccessToken({ apiCredentialVersion: 1, user: scopedUser, scopes: ['pages:read'], clientId: 'crowi-cli' });
       const res = await mint(pageId, { attachmentId }, scoped);
       expect(res.status).toBe(403);
       expect(res.body.error.code).toBe('INSUFFICIENT_SCOPE');

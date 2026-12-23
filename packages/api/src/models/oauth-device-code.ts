@@ -45,6 +45,8 @@ export interface OAuthDeviceCodeDocument extends Document {
   lastPolledAt: Date | null;
   consumedAt: Date | null;
   createdAt: Date;
+  /** `User.apiCredentialVersion` at approval; pending / denied rows carry none. */
+  apiCredentialVersion?: number;
 }
 
 export interface OAuthDeviceCodeModel extends Model<OAuthDeviceCodeDocument> {
@@ -137,6 +139,9 @@ export default (_crowi: Crowi) => {
     createdAt: {
       type: Date,
       default: Date.now,
+    },
+    apiCredentialVersion: {
+      type: Number,
     },
   });
 

@@ -231,9 +231,13 @@ describe('Routes /api/{users,pages}/autocomplete (Hono autocomplete)', () => {
       expect((await get(null, { q: 'ac' })).status).toBe(401);
       const util = createJwtUtil(crowi);
       const user = { _id: new Types.ObjectId(userId), email: 'ac-range@example.com' };
-      expect((await get(util.signOauthAccessToken({ user, scopes: ['attachments:read'], clientId: 'crowi-cli' }), { q: 'ac' })).status).toBe(403);
+      expect(
+        (await get(util.signOauthAccessToken({ apiCredentialVersion: 1, user, scopes: ['attachments:read'], clientId: 'crowi-cli' }), { q: 'ac' })).status,
+      ).toBe(403);
       await insert('oauth-visible');
-      const allowed = await get(util.signOauthAccessToken({ user, scopes: ['pages:read'], clientId: 'crowi-cli' }), { q: 'oauth-visible' });
+      const allowed = await get(util.signOauthAccessToken({ apiCredentialVersion: 1, user, scopes: ['pages:read'], clientId: 'crowi-cli' }), {
+        q: 'oauth-visible',
+      });
       expect(allowed.status).toBe(200);
       expect(allowed.body.results.map((r: { label: string }) => r.label)).toEqual([`${PATH_PREFIX}oauth-visible`]);
     });
@@ -316,7 +320,7 @@ describe('Routes /api/{users,pages}/autocomplete (Hono autocomplete)', () => {
   describe('rate limiting', () => {
     it('shares one fixed 60-request window between both routes, counts a refused or invalid request too, and answers 429 with its envelope', async () => {
       const { user, accessToken } = await createTestUser({ name: 'Rate Limited', username: 'acRateLimitedUser', email: 'ac-ratelimit@example.com' });
-      const noPagesScope = createJwtUtil(crowi).signOauthAccessToken({ user, scopes: ['attachments:read'], clientId: 'crowi-cli' });
+      const noPagesScope = createJwtUtil(crowi).signOauthAccessToken({ apiCredentialVersion: 1, user, scopes: ['attachments:read'], clientId: 'crowi-cli' });
       // The limiter keys on the window `floor(now / 60s)`; with the clock held, every request below falls in one window.
       const clock = jest.spyOn(Date, 'now').mockReturnValue(Date.now());
       try {

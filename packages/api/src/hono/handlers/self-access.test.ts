@@ -27,7 +27,7 @@ describe('GET /access/me (Hono)', () => {
   let user: { _id: Types.ObjectId; token: string; doc: { _id: Types.ObjectId } };
 
   const oauth = (scopes: string[], who: { _id: Types.ObjectId } = user.doc) =>
-    createJwtUtil(crowi).signOauthAccessToken({ user: who as never, scopes: scopes as never, clientId: 'crowi-cli' });
+    createJwtUtil(crowi).signOauthAccessToken({ apiCredentialVersion: 1, user: who as never, scopes: scopes as never, clientId: 'crowi-cli' });
 
   const get = async (query = '', token: string | null = user.token): Promise<Call> => {
     const res = await hono.request(`/access/me${query}`, { method: 'GET', headers: token === null ? {} : authHeaders(token) });

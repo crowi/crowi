@@ -6,6 +6,7 @@ import type { PaginateModel, PaginateOptions, PaginateResult } from 'mongoose';
 import { Document, model, Schema, Types } from 'mongoose';
 import Crowi from 'src/crowi';
 import { githubLoginEnabled, googleLoginEnabled, isDisabledPasswordAuth } from 'src/models/config';
+import { INITIAL_API_CREDENTIAL_VERSION } from 'src/util/jwt';
 import { createMailTokenUtil } from 'src/util/mail-token';
 import { applyPaginatePlugin } from 'src/util/mongoose-paginate';
 import { guarded } from './authorization-model-support';
@@ -102,6 +103,14 @@ export interface UserDocument extends Document {
    * mongoose `default` here).
    */
   authVersion?: number;
+  /**
+   * Generation of the account's API credentials (PATs, OAuth tokens and codes,
+   * signed upload URLs), separate from `authVersion` so routine password changes
+   * leave CLI / MCP clients signed in. Raised only by
+   * `raiseApiCredentialVersion` and the password reset. Stamped as 1 on new
+   * accounts; readers treat a missing value as 1.
+   */
+  apiCredentialVersion?: number;
   /**
    * Password-reset link generation. A reset mail token carries the value
    * as of issue time; `POST /auth/reset-password` requires it to still
@@ -316,6 +325,7 @@ export default (crowi: Crowi) => {
     // normalises with `?? 0`; `$inc` treats a missing field as 0 too, so
     // "absent" and "0" stay interchangeable everywhere.
     authVersion: { type: Number },
+    apiCredentialVersion: { type: Number },
     passwordResetGeneration: { type: Number },
     emailChangeGeneration: { type: Number },
   });
@@ -344,6 +354,8 @@ export default (crowi: Crowi) => {
   // side effect survives a crash between the save and the 'activated' listener and is drained from the marker.
   // A brand-new account saved active by registration records its marker in `createUserByEmailAndPassword` itself.
   userSchema.pre('save', async function () {
+    // Stamped here, not as a schema default: see the `authVersion` note above.
+    if (this.isNew && this.apiCredentialVersion == null) this.apiCredentialVersion = INITIAL_API_CREDENTIAL_VERSION;
     if (this.isNew || this.status !== STATUS_ACTIVE || !this.isModified('status')) return;
     await crowi.model('UserActivation').ensurePendingMarker(this._id);
   });

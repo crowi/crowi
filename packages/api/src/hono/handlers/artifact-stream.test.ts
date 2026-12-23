@@ -73,7 +73,12 @@ describe('artifact-stream (the token-authenticated serve route and the JWT-authe
       username: `artifactStreamScope${Date.now()}`,
       email: `artifact-stream-scope-${Date.now()}@example.com`,
     });
-    const oauthToken = createJwtUtil(crowi).signOauthAccessToken({ user: scoped.user, scopes: ['attachments:read'], clientId: 'crowi-cli' });
+    const oauthToken = createJwtUtil(crowi).signOauthAccessToken({
+      apiCredentialVersion: 1,
+      user: scoped.user,
+      scopes: ['attachments:read'],
+      clientId: 'crowi-cli',
+    });
     return authHeaders(oauthToken);
   };
 

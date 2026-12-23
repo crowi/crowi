@@ -70,6 +70,17 @@ describe('Routes /api/me/access-tokens (Hono)', () => {
   const web = (req: request.Test) => req.set('Authorization', `Bearer ${accessToken}`);
 
   describe('POST /me/access-tokens', () => {
+    it("saves the caller's API credential version on the row", async () => {
+      await User().updateOne({ _id: user._id }, { $set: { apiCredentialVersion: 3 } });
+      try {
+        const res = await web(request(app).post('/api/me/access-tokens')).send({ name: 'versioned', scopes: ['pages:read'] });
+        expect(res.status).toBe(201);
+        expect((await PAT().findById(res.body.id))?.apiCredentialVersion).toBe(3);
+      } finally {
+        await User().updateOne({ _id: user._id }, { $set: { apiCredentialVersion: 1 } });
+      }
+    });
+
     it('issues a PAT and returns the plaintext exactly once', async () => {
       const res = await web(request(app).post('/api/me/access-tokens')).send({ name: 'cli', scopes: ['pages:read'] });
       expect(res.status).toBe(201);

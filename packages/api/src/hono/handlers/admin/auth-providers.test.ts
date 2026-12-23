@@ -75,7 +75,12 @@ describe('Routes /api/admin/auth/providers (Hono)', () => {
     const PersonalAccessToken = crowi.model('PersonalAccessToken');
     const { token: pat, tokenHash } = PersonalAccessToken.generateToken();
     await PersonalAccessToken.create({ tokenHash, userId: admin.user._id, name: 'providers-admin-pat', scopes: ['read', 'write'] });
-    const oauth = createJwtUtil(crowi).signOauthAccessToken({ user: admin.user as never, scopes: ['read', 'write'], clientId: 'crowi-cli' });
+    const oauth = createJwtUtil(crowi).signOauthAccessToken({
+      apiCredentialVersion: 1,
+      user: admin.user as never,
+      scopes: ['read', 'write'],
+      clientId: 'crowi-cli',
+    });
     const routes = [
       ['get', '/api/admin/auth/providers'],
       ['get', '/api/admin/auth/providers/zeta/external-roles'],

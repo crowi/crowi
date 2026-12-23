@@ -175,7 +175,12 @@ describe('Routes /api/bookmarks (Hono)', () => {
 
     it('does not return the page body to a bookmarks:write-only token', async () => {
       const page = await createPageViaApi(accessToken, `${PATH_PREFIX}no-body`, '# body-marker-9f2c');
-      const writeOnly = createJwtUtil(crowi).signOauthAccessToken({ user: { _id: userId } as never, scopes: ['bookmarks:write'], clientId: 'crowi-cli' });
+      const writeOnly = createJwtUtil(crowi).signOauthAccessToken({
+        apiCredentialVersion: 1,
+        user: { _id: userId } as never,
+        scopes: ['bookmarks:write'],
+        clientId: 'crowi-cli',
+      });
 
       const res = await request(app).post('/api/bookmarks').set(authHeaders(writeOnly)).send({ page_id: page._id });
 
@@ -621,7 +626,12 @@ describe('Routes /api/bookmarks (Hono)', () => {
 
     it('refuses a token without bookmarks:read, and accepts bookmarks:read and the umbrella read scope', async () => {
       const sign = (scopes: string[]) =>
-        createJwtUtil(crowi).signOauthAccessToken({ user: { _id: new Types.ObjectId(userId) } as never, scopes: scopes as never, clientId: 'crowi-cli' });
+        createJwtUtil(crowi).signOauthAccessToken({
+          apiCredentialVersion: 1,
+          user: { _id: new Types.ObjectId(userId) } as never,
+          scopes: scopes as never,
+          clientId: 'crowi-cli',
+        });
       expect((await get({}, sign(['pages:read']))).status).toBe(403);
       expect((await get({}, sign(['bookmarks:read']))).status).toBe(200);
       expect((await get({}, sign(['read']))).status).toBe(200);

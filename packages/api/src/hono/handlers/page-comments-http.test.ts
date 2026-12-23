@@ -29,7 +29,12 @@ describe('page comment list over HTTP', () => {
   let privatePage: Types.ObjectId;
 
   const scoped = (tester: Tester, scopes: string[]) =>
-    createJwtUtil(crowi).signOauthAccessToken({ user: { _id: tester.user._id, email: tester.user.email }, scopes, clientId: 'page-comments-test' });
+    createJwtUtil(crowi).signOauthAccessToken({
+      apiCredentialVersion: 1,
+      user: { _id: tester.user._id, email: tester.user.email },
+      scopes,
+      clientId: 'page-comments-test',
+    });
   const list = (query: Record<string, string>, token: string) => request(app).get('/api/comments').query(query).set(authHeaders(token));
   const NOT_FOUND = { error: { code: 'PAGE_NOT_FOUND', message: 'Page not found' } };
   const day = (n: number) => new Date(Date.UTC(2026, 0, n));

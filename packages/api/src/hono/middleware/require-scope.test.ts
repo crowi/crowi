@@ -53,7 +53,7 @@ describe('requireScope (Hono scope-aware auth)', () => {
     await crowi.model('User').deleteMany({ email: EMAIL });
   });
 
-  const oauthToken = (scopes: string[]) => jwtUtil.signOauthAccessToken({ user, scopes, clientId: 'crowi-cli' });
+  const oauthToken = (scopes: string[]) => jwtUtil.signOauthAccessToken({ apiCredentialVersion: 1, user, scopes, clientId: 'crowi-cli' });
 
   describe('web-session token (all scopes)', () => {
     it('passes a profile:read route (GET /me)', async () => {

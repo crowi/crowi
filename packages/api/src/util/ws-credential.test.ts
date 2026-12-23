@@ -38,8 +38,8 @@ describe('liveness rules per credential kind and refs from each auth context', (
     expect(await check(web, 'pages:read', new Types.ObjectId().toHexString())).toBe('revoked');
     expect(await check(web, 'pages:read', 'not-an-id')).toBe('revoked');
 
-    expect(await check({ kind: 'oauth', clientId: 'client', expiresAt: now + 60 }, 'pages:write')).toBe('live');
-    expect(await check({ kind: 'oauth', clientId: 'client', expiresAt: now })).toBe('revoked');
+    expect(await check({ kind: 'oauth', clientId: 'client', expiresAt: now + 60, apiCredentialVersion: 1 }, 'pages:write')).toBe('live');
+    expect(await check({ kind: 'oauth', clientId: 'client', expiresAt: now, apiCredentialVersion: 1 })).toBe('revoked');
 
     const pat = async (fields: Record<string, unknown> = {}): Promise<WsCredentialRef> => ({ kind: 'pat', tokenId: (await issuePat(fields)).tokenId });
     expect(await check(await pat())).toBe('live');
@@ -57,10 +57,33 @@ describe('liveness rules per credential kind and refs from each auth context', (
     expect(await check(web)).toBe('revoked');
     expect(await check({ kind: 'web', authVersion: 2 })).toBe('live');
     await User.updateOne({ _id: user._id }, { $set: { status: User.STATUS_SUSPENDED } });
-    for (const cred of [{ kind: 'web', authVersion: 2 }, { kind: 'oauth', clientId: 'client', expiresAt: now + 60 }, await pat()] as WsCredentialRef[]) {
+    for (const cred of [
+      { kind: 'web', authVersion: 2 },
+      { kind: 'oauth', clientId: 'client', expiresAt: now + 60, apiCredentialVersion: 1 },
+      await pat(),
+    ] as WsCredentialRef[]) {
       expect(await check(cred)).toBe('revoked');
     }
     await User.updateOne({ _id: user._id }, { $set: { status: User.STATUS_ACTIVE, authVersion: 0 } });
+  });
+
+  it('oauth and pat refs end when the API credential version moves, web refs do not', async () => {
+    const now = Math.floor(Date.now() / 1000);
+    const User = crowi.model('User');
+    const check = (cred: WsCredentialRef) => checkWsCredential(crowi, userId, cred, 'pages:read');
+    const oauth = (version: number): WsCredentialRef => ({ kind: 'oauth', clientId: 'client', expiresAt: now + 60, apiCredentialVersion: version });
+    const pat: WsCredentialRef = { kind: 'pat', tokenId: (await issuePat({ apiCredentialVersion: 1 })).tokenId };
+    const web: WsCredentialRef = { kind: 'web', authVersion: 0 };
+    for (const cred of [oauth(1), pat, web]) expect(await check(cred)).toBe('live');
+
+    await User.updateOne({ _id: user._id }, { $set: { apiCredentialVersion: 2 } });
+    try {
+      for (const cred of [oauth(1), pat]) expect(await check(cred)).toBe('revoked');
+      expect(await check(oauth(2))).toBe('live');
+      expect(await check(web)).toBe('live');
+    } finally {
+      await User.updateOne({ _id: user._id }, { $set: { apiCredentialVersion: 1 } });
+    }
   });
 
   it('a failed read throws instead of answering revoked', async () => {
@@ -87,9 +110,9 @@ describe('liveness rules per credential kind and refs from each auth context', (
     expect(await refFor(token)).toEqual({ kind: 'pat', tokenId });
 
     const before = Math.floor(Date.now() / 1000);
-    const oauth = jwtUtil.signOauthAccessToken({ user, clientId: 'client-1', scopes: ['pages:read'] });
+    const oauth = jwtUtil.signOauthAccessToken({ apiCredentialVersion: 1, user, clientId: 'client-1', scopes: ['pages:read'] });
     const ref = await refFor(oauth);
-    expect(ref).toMatchObject({ kind: 'oauth', clientId: 'client-1' });
+    expect(ref).toMatchObject({ kind: 'oauth', clientId: 'client-1', apiCredentialVersion: 1 });
     expect(ref.expiresAt).toBeGreaterThan(before);
   });
 
