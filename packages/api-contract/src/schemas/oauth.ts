@@ -39,6 +39,9 @@ export const SCOPES = [
   // profile — me, user
   'profile:read',
   'profile:write',
+  // feeds — feed definitions and their items
+  'feeds:read',
+  'feeds:write',
   // reserved — admin API is web-session-only in v1 (no issuing path)
   'admin:read',
   'admin:write',

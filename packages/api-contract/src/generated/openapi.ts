@@ -701,7 +701,7 @@ export interface paths {
                             credential: {
                                 /** @enum {string} */
                                 kind: "web" | "pat" | "oauth";
-                                scopes: ("read" | "write" | "pages:read" | "pages:write" | "comments:read" | "comments:write" | "bookmarks:read" | "bookmarks:write" | "attachments:read" | "attachments:write" | "notifications:read" | "notifications:write" | "profile:read" | "profile:write" | "admin:read" | "admin:write" | "page-access:propose" | "roles:read" | "roles:propose")[];
+                                scopes: ("read" | "write" | "pages:read" | "pages:write" | "comments:read" | "comments:write" | "bookmarks:read" | "bookmarks:write" | "attachments:read" | "attachments:write" | "notifications:read" | "notifications:write" | "profile:read" | "profile:write" | "feeds:read" | "feeds:write" | "admin:read" | "admin:write" | "page-access:propose" | "roles:read" | "roles:propose")[];
                             };
                         };
                     };

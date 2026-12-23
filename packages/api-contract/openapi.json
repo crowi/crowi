@@ -20098,6 +20098,8 @@
                               "notifications:write",
                               "profile:read",
                               "profile:write",
+                              "feeds:read",
+                              "feeds:write",
                               "admin:read",
                               "admin:write",
                               "page-access:propose",
