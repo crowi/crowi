@@ -584,6 +584,100 @@ describe('the coordinator in extension mode (J-7) — AC-5', () => {
     expect((await readPointerOperationGate(crowi)).operationId).toBeNull();
   });
 
+  const reclaim = async (operationId: Types.ObjectId) => {
+    const reclaimed = await operationsModule.reclaimAuthorizationOperation(crowi, operationId, 'ext-resume');
+    if (reclaimed.kind !== 'ok') throw new Error(`not reclaimed: ${reclaimed.kind}`);
+    return reclaimed;
+  };
+  const pagesUnder = async (prefix: string, creator: Types.ObjectId) => {
+    for (const name of ['a', 'b']) await collectionOf('pages').insertOne({ path: `${prefix}/${name}`, status: 'wip', grant: 1, redirectTo: null, creator });
+  };
+
+  it('stops at the deadline between Pages with its lease given back, so it is taken over at once and finishes', async () => {
+    const alice = await makeUser(crowi);
+    const prefix = `/ext-${newId().toHexString()}`;
+    await pagesUnder(prefix, alice._id);
+    const begun = await begin(prefix, alice._id);
+    const executed = await pointer.beginPointerOperation(crowi, begun.operation, begun.token, begun.freshStartPermit, {
+      ...context(),
+      deadline: Date.now() - 1,
+    });
+    expect(executed.outcome).toBe('pending');
+    expect(calls).toEqual(['recheck:before-mark']);
+    expect(await collectionOf('pages').countDocuments({ 'accessPolicyTransition.operationId': begun.operation._id })).toBe(0);
+    const stored = await collectionOf('authorizationoperations').findOne({ _id: begun.operation._id });
+    expect(stored).toMatchObject({ state: 'pending', progress: { extensionSealed: true } });
+
+    const reclaimed = await reclaim(begun.operation._id);
+    calls.length = 0;
+    expect((await pointer.reconcilePointerOperation(crowi, reclaimed.operation, reclaimed.token, context())).outcome).toBe('completed');
+    expect(calls).not.toContain('recheck:before-mark');
+  });
+
+  it('gives the lease back on any pending stop past the deadline, and keeps it before', async () => {
+    const alice = await makeUser(crowi);
+    const recheck = jest.spyOn(extension, 'recheck').mockResolvedValue({ ok: 'wait' });
+    try {
+      for (const [deadline, takeover] of [
+        [Date.now() - 1, 'ok'],
+        [Date.now() + 60_000, 'live'],
+      ] as const) {
+        const begun = await begin(`/ext-${newId().toHexString()}`, alice._id);
+        const executed = await pointer.beginPointerOperation(crowi, begun.operation, begun.token, begun.freshStartPermit, { ...context(), deadline });
+        expect(executed.outcome).toBe('pending');
+        expect((await operationsModule.reclaimAuthorizationOperation(crowi, begun.operation._id, 'ext-resume')).kind === 'ok').toBe(takeover === 'ok');
+        await gates().deleteMany({});
+      }
+    } finally {
+      recheck.mockRestore();
+    }
+  });
+
+  it('records the strict barrier per Page and resumes after the last one it indexed', async () => {
+    const alice = await makeUser(crowi);
+    const prefix = `/ext-${newId().toHexString()}`;
+    await pagesUnder(prefix, alice._id);
+    const begun = await begin(prefix, alice._id);
+    const strict = jest
+      .spyOn(searchIndexModule, 'indexPageInSearchByIdStrict')
+      .mockResolvedValueOnce({ ok: true })
+      .mockResolvedValueOnce({ ok: false, reason: 'SEARCH_INDEX_WRITE_FAILED' });
+    try {
+      expect((await pointer.beginPointerOperation(crowi, begun.operation, begun.token, begun.freshStartPermit, context())).outcome).toBe('pending');
+      const first = strict.mock.calls[0][1];
+      const second = strict.mock.calls[1][1];
+      const stored = await collectionOf('authorizationoperations').findOne({ _id: begun.operation._id });
+      expect(stored?.progress).toMatchObject({ strictCursor: first });
+      expect(await collectionOf('pages').countDocuments({ 'accessPolicyTransition.operationId': begun.operation._id })).toBe(2);
+
+      await collectionOf('authorizationoperations').updateOne({ _id: begun.operation._id }, { $set: { 'lease.until': new Date(0) } });
+      const reclaimed = await reclaim(begun.operation._id);
+      strict.mockClear();
+      strict.mockResolvedValue({ ok: true });
+      expect((await pointer.reconcilePointerOperation(crowi, reclaimed.operation, reclaimed.token, context())).outcome).toBe('completed');
+      expect(strict.mock.calls.map((call) => call[1])).toEqual([second]);
+    } finally {
+      strict.mockRestore();
+    }
+  });
+
+  it('judges overlap against every prefix a region records, and against the one prefix when it records none', async () => {
+    const insert = (region: Record<string, unknown>) =>
+      collectionOf('authorizationoperations').insertOne({
+        state: 'pending',
+        actorKey: newId().toHexString(),
+        command: 'pages.hierarchy.test',
+        idempotencyKey: newId().toHexString(),
+        intent: { transition: { region: { kind: 'path-prefix', ...region } } },
+      });
+    const many = await insert({ prefix: '/one', prefixes: ['/one', '/two/deep'] });
+    const single = await insert({ prefix: '/solo' });
+
+    expect(hexOf((await pointer.findOverlappingPendingTopology(crowi, '/two'))!)).toBe(hexOf(many.insertedId));
+    expect(hexOf((await pointer.findOverlappingPendingTopology(crowi, ['/nowhere', '/solo/child']))!)).toBe(hexOf(single.insertedId));
+    expect(await pointer.findOverlappingPendingTopology(crowi, ['/nowhere', '/solo-not'])).toBeNull();
+  });
+
   it('reads its evidence through the extension final, and hands back the gate of a terminal holder through the extension', async () => {
     const alice = await makeUser(crowi);
     const prefix = `/ext-${newId().toHexString()}`;

@@ -310,6 +310,18 @@ export async function renewLease(crowi: Crowi, input: { id: Types.ObjectId; toke
 }
 
 /**
+ * Give back the caller's own lease of a still-pending operation, so the next request takes it over at once instead
+ * of waiting for the lease to run out. A holder that no longer owns the lease changes nothing.
+ */
+export async function releaseAuthorizationOperationLease(crowi: Crowi, input: { id: Types.ObjectId; token: string }): Promise<void> {
+  await guarded(MODULE, async () => {
+    await compileAuthorizationOperation(crowi).collection.updateOne({ _id: input.id, state: 'pending', 'lease.token': input.token }, [
+      { $set: { 'lease.until': '$$NOW', updatedAt: '$$NOW' } },
+    ]);
+  });
+}
+
+/**
  * Take over an expired lease: new owner, a fresh token and a new database-clock expiry in one update.
  * At the expiry boundary exactly one of `renewLease` and this succeeds.
  */
@@ -516,10 +528,14 @@ export async function findExpiredPendingOperations(
 }
 
 /**
- * The region prefixes of pending operations that move pointers over a path prefix, from the primary in `_id`
- * order and bounded: the overlap check a new topology makes before it begins (O-4).
+ * The region prefixes of pending operations that move pointers over path prefixes, from the primary in `_id`
+ * order and bounded: the overlap check a new topology makes before it begins (O-4). An operation that records
+ * `region.prefixes` covers all of them; any other covers its one `prefix`.
  */
-export async function listPendingPathPrefixOperations(crowi: Crowi, input: { limit: number }): Promise<readonly { id: Types.ObjectId; prefix: string }[]> {
+export async function listPendingPathPrefixOperations(
+  crowi: Crowi,
+  input: { limit: number },
+): Promise<readonly { id: Types.ObjectId; prefixes: readonly string[] }[]> {
   return guarded(MODULE, async () => {
     const rows = (await compileAuthorizationOperation(crowi)
       .collection.find(
@@ -530,13 +546,20 @@ export async function listPendingPathPrefixOperations(crowi: Crowi, input: { lim
           // gives a raw topology no reason to wait.
           $or: [{ 'intent.planContext': { $exists: false } }, { 'progress.planValidation.code': 'passed' }],
         },
-        { readPreference: 'primary', sort: { _id: 1 }, limit: input.limit, projection: { _id: 1, 'intent.transition.region.prefix': 1 } },
+        {
+          readPreference: 'primary',
+          sort: { _id: 1 },
+          limit: input.limit,
+          projection: { _id: 1, 'intent.transition.region.prefix': 1, 'intent.transition.region.prefixes': 1 },
+        },
       )
-      .toArray()) as unknown as { _id: Types.ObjectId; intent?: { transition?: { region?: { prefix?: unknown } } } }[];
-    const out: { id: Types.ObjectId; prefix: string }[] = [];
+      .toArray()) as unknown as { _id: Types.ObjectId; intent?: { transition?: { region?: { prefix?: unknown; prefixes?: unknown } } } }[];
+    const out: { id: Types.ObjectId; prefixes: string[] }[] = [];
     for (const row of rows) {
-      const prefix = row.intent?.transition?.region?.prefix;
-      if (typeof prefix === 'string') out.push({ id: row._id, prefix });
+      const region = row.intent?.transition?.region;
+      const listed = Array.isArray(region?.prefixes) ? region.prefixes.filter((item): item is string => typeof item === 'string') : [];
+      const prefixes = listed.length > 0 ? listed : typeof region?.prefix === 'string' ? [region.prefix] : [];
+      if (prefixes.length > 0) out.push({ id: row._id, prefixes });
     }
     return Object.freeze(out);
   });
