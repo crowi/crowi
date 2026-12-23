@@ -25,7 +25,10 @@ const FEED_SCHEMA_STALE_MS = 5 * 60_000;
 const PREVIEW_AUTO_INTERVAL_MS = 2000;
 const DEFAULT_RETRY_AFTER_SECONDS = 60;
 
-const freshness = { staleTime: FEED_STALE_MS, refetchOnWindowFocus: true, refetchOnReconnect: true } as const;
+// A broad feed hitting the query timeout is an ordinary outcome its screen shows inline, not a server outage.
+const queryMeta = { handlesInline: (error: unknown) => error instanceof FeedUnavailableError && error.code === 'SERVICE_UNAVAILABLE' };
+
+const freshness = { staleTime: FEED_STALE_MS, refetchOnWindowFocus: true, refetchOnReconnect: true, meta: queryMeta } as const;
 
 export type FeedPreviewState = {
   items: PageListRowWithCallerAccess[];
@@ -115,6 +118,7 @@ export function useFeedSchema() {
     },
     staleTime: FEED_SCHEMA_STALE_MS,
     refetchOnWindowFocus: false,
+    meta: queryMeta,
   });
 }
 

@@ -1,7 +1,7 @@
 'use client';
 
 import { m } from '@paraglide/messages.js';
-import { Bell, Home, type LucideIcon, Shield, User, Users } from 'lucide-react';
+import { Bell, Home, ListFilter, type LucideIcon, Shield, User, Users } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import type { MouseEventHandler, ReactNode } from 'react';
@@ -44,7 +44,7 @@ function NavLink({
 
 /**
  * Shared top section of the page sidebar: top / my page / members /
- * notifications, plus an admin shortcut for administrators. Mirrors the
+ * notifications / feeds, plus an admin shortcut for administrators. Mirrors the
  * destinations also reachable from the header user dropdown.
  */
 export function SidebarNavLinks() {
@@ -64,6 +64,7 @@ export function SidebarNavLinks() {
           route directly, so the path matches the rest of the wiki scheme. */}
       <NavLink href="/user/" icon={Users} label={m['sidebar.nav_users']()} active={pathname === '/user/' || pathname === '/user'} />
       <NavLink href="/_notifications" icon={Bell} label={m['sidebar.nav_notifications']()} active={pathname === '/_notifications'} />
+      <NavLink href="/_feeds" icon={ListFilter} label={m['feeds.nav']()} active={pathname?.startsWith('/_feeds') ?? false} />
       {user?.admin === true && (
         <>
           <div className="my-1.5 border-t border-border/60" aria-hidden />
