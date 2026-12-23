@@ -30,6 +30,7 @@ import {
   validateFeedForm,
 } from '@/lib/feed-definition';
 import { notify } from '@/lib/notify';
+import { useAuth } from '@/lib/use-auth';
 import {
   FeedForbiddenError,
   FeedNotFoundError,
@@ -98,9 +99,10 @@ function namedUsersOf(feed: Feed | undefined): NamedUsers {
 
 export function FeedBuilder(props: FeedBuilderProps) {
   const schema = useFeedSchema();
+  const { user } = useAuth();
   usePageTitle(props.mode === 'create' ? m['feeds.builder.new_title']() : m['feeds.builder.edit_title']());
 
-  if (!schema.data) {
+  if (!schema.data || !user) {
     return schema.error ? (
       <ErrorAlert message={m['feeds.list.error']()} onRetry={() => void schema.refetch()} />
     ) : (
@@ -109,7 +111,8 @@ export function FeedBuilder(props: FeedBuilderProps) {
       </p>
     );
   }
-  return <FeedBuilderForm {...props} schema={schema.data} />;
+  // The draft and the preview are local state, which switching accounts in another tab does not clear by itself.
+  return <FeedBuilderForm key={user.id} {...props} schema={schema.data} />;
 }
 
 function FeedBuilderForm({ schema, ...props }: FeedBuilderProps & { schema: FeedSchemaResponse }) {
@@ -418,130 +421,133 @@ function FeedBuilderForm({ schema, ...props }: FeedBuilderProps & { schema: Feed
       onSubmit={onSubmit}
       className="min-w-0 space-y-6 [&_a]:scroll-mb-28 [&_button]:scroll-mb-28 [&_input]:scroll-mb-28 [&_summary]:scroll-mb-28 [&_textarea]:scroll-mb-28 [&_[tabindex]]:scroll-mb-28"
     >
-      <h1 className="text-2xl font-semibold">{snapshot ? m['feeds.builder.edit_title']() : m['feeds.builder.new_title']()}</h1>
+      {/* Edits made after the payload was sent would be lost when the save moves to the feed. */}
+      <fieldset disabled={saving || saved} className="min-w-0 space-y-6">
+        <h1 className="text-2xl font-semibold">{snapshot ? m['feeds.builder.edit_title']() : m['feeds.builder.new_title']()}</h1>
 
-      <FormErrorList errors={summary.length > 0 ? [m['feeds.builder.validation_summary'](), ...summary] : []} />
+        <FormErrorList errors={summary.length > 0 ? [m['feeds.builder.validation_summary'](), ...summary] : []} />
 
-      <section className="min-w-0 space-y-4">
-        <h2 className="text-lg font-semibold">{m['feeds.builder.basic']()}</h2>
-        <div className="min-w-0 space-y-1">
-          <Label htmlFor={ids.name}>{m['feeds.builder.name']()}</Label>
-          <Input
-            id={ids.name}
-            className="min-w-0 [overflow-wrap:anywhere]"
-            autoComplete="off"
-            placeholder={m['feeds.builder.name_placeholder']()}
-            value={fields.name}
-            onChange={(event) => changeFields({ name: event.target.value })}
-            onBlur={() => leaveField('name')}
-            aria-invalid={fieldErrors.name ? true : undefined}
-            aria-describedby={fieldErrors.name ? ids.nameError : undefined}
-          />
-          {fieldError(ids.nameError, fieldErrors.name)}
-        </div>
-        <div className="min-w-0 space-y-1">
-          <Label htmlFor={ids.description}>{m['feeds.builder.description']()}</Label>
-          <Textarea
-            id={ids.description}
-            className="min-w-0 [overflow-wrap:anywhere]"
-            placeholder={m['feeds.builder.description_placeholder']()}
-            value={fields.description}
-            onChange={(event) => changeFields({ description: event.target.value })}
-            onBlur={() => leaveField('description')}
-            aria-invalid={fieldErrors.description ? true : undefined}
-            aria-describedby={fieldErrors.description ? ids.descriptionError : undefined}
-          />
-          {fieldError(ids.descriptionError, fieldErrors.description)}
-        </div>
-        <fieldset className="min-w-0 space-y-2">
-          <legend className="text-sm font-medium">{m['feeds.builder.visibility']()}</legend>
-          {visibilityOptions.map((option) => (
-            <label key={option.value} className="flex items-start gap-2 text-sm">
-              <input
-                type="radio"
-                name={ids.visibility}
-                className="mt-0.5 size-4 shrink-0"
-                value={option.value}
-                checked={fields.visibility === option.value}
-                onChange={() => changeFields({ visibility: option.value })}
-                aria-label={option.label}
-                aria-invalid={fieldErrors.visibility ? true : undefined}
-                aria-describedby={[
-                  `${ids.visibility}-${option.value}-help`,
-                  option.value === 'workspace' && fields.visibility === 'workspace' ? ids.disclosure : '',
-                  fieldErrors.visibility ? ids.visibilityError : '',
-                ]
-                  .filter(Boolean)
-                  .join(' ')}
-              />
-              <span className="min-w-0">
-                <span className="block font-medium">{option.label}</span>
-                <span id={`${ids.visibility}-${option.value}-help`} className="block text-muted-foreground">
-                  {option.help}
+        <section className="min-w-0 space-y-4">
+          <h2 className="text-lg font-semibold">{m['feeds.builder.basic']()}</h2>
+          <div className="min-w-0 space-y-1">
+            <Label htmlFor={ids.name}>{m['feeds.builder.name']()}</Label>
+            <Input
+              id={ids.name}
+              className="min-w-0 [overflow-wrap:anywhere]"
+              autoComplete="off"
+              placeholder={m['feeds.builder.name_placeholder']()}
+              value={fields.name}
+              onChange={(event) => changeFields({ name: event.target.value })}
+              onBlur={() => leaveField('name')}
+              aria-invalid={fieldErrors.name ? true : undefined}
+              aria-describedby={fieldErrors.name ? ids.nameError : undefined}
+            />
+            {fieldError(ids.nameError, fieldErrors.name)}
+          </div>
+          <div className="min-w-0 space-y-1">
+            <Label htmlFor={ids.description}>{m['feeds.builder.description']()}</Label>
+            <Textarea
+              id={ids.description}
+              className="min-w-0 [overflow-wrap:anywhere]"
+              placeholder={m['feeds.builder.description_placeholder']()}
+              value={fields.description}
+              onChange={(event) => changeFields({ description: event.target.value })}
+              onBlur={() => leaveField('description')}
+              aria-invalid={fieldErrors.description ? true : undefined}
+              aria-describedby={fieldErrors.description ? ids.descriptionError : undefined}
+            />
+            {fieldError(ids.descriptionError, fieldErrors.description)}
+          </div>
+          <fieldset className="min-w-0 space-y-2">
+            <legend className="text-sm font-medium">{m['feeds.builder.visibility']()}</legend>
+            {visibilityOptions.map((option) => (
+              <label key={option.value} className="flex items-start gap-2 text-sm">
+                <input
+                  type="radio"
+                  name={ids.visibility}
+                  className="mt-0.5 size-4 shrink-0"
+                  value={option.value}
+                  checked={fields.visibility === option.value}
+                  onChange={() => changeFields({ visibility: option.value })}
+                  aria-label={option.label}
+                  aria-invalid={fieldErrors.visibility ? true : undefined}
+                  aria-describedby={[
+                    `${ids.visibility}-${option.value}-help`,
+                    option.value === 'workspace' && fields.visibility === 'workspace' ? ids.disclosure : '',
+                    fieldErrors.visibility ? ids.visibilityError : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' ')}
+                />
+                <span className="min-w-0">
+                  <span className="block font-medium">{option.label}</span>
+                  <span id={`${ids.visibility}-${option.value}-help`} className="block text-muted-foreground">
+                    {option.help}
+                  </span>
                 </span>
-              </span>
-            </label>
-          ))}
-          {fields.visibility === 'workspace' && (
-            <Alert role="note" id={ids.disclosure}>
-              <AlertDescription>{m['feeds.builder.disclosure']()}</AlertDescription>
+              </label>
+            ))}
+            {fields.visibility === 'workspace' && (
+              <Alert role="note" id={ids.disclosure}>
+                <AlertDescription>{m['feeds.builder.disclosure']()}</AlertDescription>
+              </Alert>
+            )}
+            {fieldError(ids.visibilityError, fieldErrors.visibility)}
+          </fieldset>
+        </section>
+
+        <section className="min-w-0 space-y-4">
+          <h2 className="text-lg font-semibold">{m['feeds.builder.conditions']()}</h2>
+          {deletedUserInRows && (
+            <Alert>
+              <AlertDescription>
+                <p>{m['feeds.builder.deleted_user_banner']()}</p>
+                <p>{m['feeds.builder.deleted_user_details_only']()}</p>
+              </AlertDescription>
             </Alert>
           )}
-          {fieldError(ids.visibilityError, fieldErrors.visibility)}
-        </fieldset>
-      </section>
+          {lockedRowBlocks && (
+            <Alert>
+              <AlertDescription>{m['feeds.builder.locked_blocked_banner']()}</AlertDescription>
+            </Alert>
+          )}
+          {fieldError(ids.definitionError, fieldErrors.definition)}
 
-      <section className="min-w-0 space-y-4">
-        <h2 className="text-lg font-semibold">{m['feeds.builder.conditions']()}</h2>
-        {deletedUserInRows && (
-          <Alert>
-            <AlertDescription>
-              <p>{m['feeds.builder.deleted_user_banner']()}</p>
-              <p>{m['feeds.builder.deleted_user_details_only']()}</p>
-            </AlertDescription>
-          </Alert>
-        )}
-        {lockedRowBlocks && (
-          <Alert>
-            <AlertDescription>{m['feeds.builder.locked_blocked_banner']()}</AlertDescription>
-          </Alert>
-        )}
-        {fieldError(ids.definitionError, fieldErrors.definition)}
-
-        {locked ? (
-          <p className="rounded-md border p-3 text-sm">{m['feeds.builder.locked_definition']()}</p>
-        ) : (
-          <>
-            <div className="min-w-0 space-y-3">
-              <h3 className="text-sm font-medium">{m['feeds.builder.match_heading']()}</h3>
-              {section('match', m['feeds.builder.add_condition']())}
-            </div>
-            <details className="min-w-0" open={excludeOpen} onToggle={(event) => setExcludeOpen(event.currentTarget.open)}>
-              <summary className="cursor-pointer text-sm font-medium">{m['feeds.builder.exclude_toggle']()}</summary>
-              <div className="min-w-0 space-y-3 pt-3">
-                <h3 className="text-sm font-medium">{m['feeds.builder.exclude_heading']()}</h3>
-                {form.exclude.length === 0 && <p className="text-sm text-muted-foreground">{m['feeds.builder.exclude_empty']()}</p>}
-                {section('exclude', m['feeds.builder.exclude_add']())}
+          {locked ? (
+            <p className="rounded-md border p-3 text-sm">{m['feeds.builder.locked_definition']()}</p>
+          ) : (
+            <>
+              <div className="min-w-0 space-y-3">
+                <h3 className="text-sm font-medium">{m['feeds.builder.match_heading']()}</h3>
+                {section('match', m['feeds.builder.add_condition']())}
               </div>
-            </details>
-          </>
-        )}
-        <div role="status" aria-live="polite" className="sr-only">
-          <span key={announcement.count}>{announcement.text}</span>
-        </div>
-      </section>
+              <details className="min-w-0" open={excludeOpen} onToggle={(event) => setExcludeOpen(event.currentTarget.open)}>
+                <summary className="cursor-pointer text-sm font-medium">{m['feeds.builder.exclude_toggle']()}</summary>
+                <div className="min-w-0 space-y-3 pt-3">
+                  <h3 className="text-sm font-medium">{m['feeds.builder.exclude_heading']()}</h3>
+                  {form.exclude.length === 0 && <p className="text-sm text-muted-foreground">{m['feeds.builder.exclude_empty']()}</p>}
+                  {section('exclude', m['feeds.builder.exclude_add']())}
+                </div>
+              </details>
+            </>
+          )}
+          <div role="status" aria-live="polite" className="sr-only">
+            <span key={announcement.count}>{announcement.text}</span>
+          </div>
+        </section>
 
-      <div className="min-w-0 space-y-3">
-        <Button type="button" variant="outline" disabled={detailsOnly} onClick={onPreview}>
-          {m['feeds.builder.preview']()}
-        </Button>
-        {previewInvalid && (
-          <p role="status" className="text-sm text-destructive">
-            {m['feeds.builder.preview_invalid']()}
-          </p>
-        )}
-        <FeedPreview state={preview} definitionKey={previewKey} onRequestMore={requestPreview} onRetry={() => requestPreview()} />
-      </div>
+        <div className="min-w-0 space-y-3">
+          <Button type="button" variant="outline" disabled={detailsOnly} onClick={onPreview}>
+            {m['feeds.builder.preview']()}
+          </Button>
+          {previewInvalid && (
+            <p role="status" className="text-sm text-destructive">
+              {m['feeds.builder.preview_invalid']()}
+            </p>
+          )}
+          <FeedPreview state={preview} definitionKey={previewKey} onRequestMore={requestPreview} onRetry={() => requestPreview(preview.failedCursor)} />
+        </div>
+      </fieldset>
 
       <div className="sticky bottom-0 space-y-2 border-t bg-background py-3">
         {saveFailure === 'forbidden' && <ErrorAlert message={m['feeds.builder.forbidden']()} />}

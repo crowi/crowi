@@ -128,6 +128,22 @@ describe('FeedView', () => {
     expect(items.mock.calls[1][0].query).toEqual({ limit: '20' });
   });
 
+  it('starts over instead of appending a page read after the conditions changed', async () => {
+    items
+      .mockResolvedValueOnce(makeApiResponse(200, makeFeedPage(1, { nextCursor: 'c1' })))
+      .mockResolvedValueOnce(makeApiResponse(200, makeFeedPage(2)))
+      .mockResolvedValueOnce(makeApiResponse(200, makeFeedPage(0)));
+    renderView();
+    const more = await screen.findByRole('button', { name: m['page_list.load_more']() });
+
+    serveFeed(makeFeed({ updatedAt: '2026-06-01T00:00:00.000Z' }));
+    fireEvent.click(more);
+
+    expect(await screen.findByText(m['feeds.view.empty']())).toBeInTheDocument();
+    expect(screen.queryByTitle('/docs/2')).not.toBeInTheDocument();
+    expect(items.mock.calls[2][0].query).toEqual({ limit: '20' });
+  });
+
   it('says nothing about why the list is empty', async () => {
     servePage(makeFeedPage(0));
     renderView();

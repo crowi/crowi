@@ -38,6 +38,21 @@ describe('FeedLoadMore', () => {
     expect(screen.getByRole('status')).toHaveTextContent('showing 7');
   });
 
+  it('leaves the focus alone when the reader moved on while the last page was loading', () => {
+    const view = (overrides: Partial<FeedLoadMoreProps>) => (
+      <>
+        <input aria-label="name" />
+        <FeedLoadMore {...props(overrides)} />
+      </>
+    );
+    const { rerender } = render(view({}));
+    fireEvent.click(button() as HTMLElement);
+    screen.getByRole('textbox').focus();
+    rerender(view({ hasNextPage: false }));
+
+    expect(screen.getByRole('textbox')).toHaveFocus();
+  });
+
   it('neither steals focus nor announces for a list that was complete from the start', () => {
     render(<FeedLoadMore {...props({ hasNextPage: false })} />);
     expect(screen.queryByText('end')).not.toBeInTheDocument();

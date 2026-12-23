@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DELETED_FEED_USER, LONG_FEED_NAME, makeFeed, makeFeedPage, makeFeedResponseDefinition, makeFeedSchemaResponse } from '@/lib/test-utils/feed-factories';
 import { makeApiResponse, nextLinkMockModule } from '@/lib/test-utils/mocks';
 
-const { schema, list, create, patch, preview, autocomplete, users, push, info } = vi.hoisted(() => ({
+const { schema, list, create, patch, preview, autocomplete, users, push, info, useAuth } = vi.hoisted(() => ({
   schema: vi.fn(),
   list: vi.fn(),
   create: vi.fn(),
@@ -15,6 +15,7 @@ const { schema, list, create, patch, preview, autocomplete, users, push, info } 
   users: vi.fn(),
   push: vi.fn(),
   info: vi.fn(),
+  useAuth: vi.fn(),
 }));
 vi.mock('@/lib/api-client', () => ({
   apiClient: {
@@ -23,6 +24,7 @@ vi.mock('@/lib/api-client', () => ({
     users: { $get: users },
   },
 }));
+vi.mock('@/lib/use-auth', () => ({ useAuth }));
 vi.mock('@/lib/notify', () => ({ notify: { info } }));
 vi.mock('@/lib/use-app-info', () => ({ useAppInfo: () => ({ data: undefined }) }));
 vi.mock('next/link', () => nextLinkMockModule());
@@ -77,6 +79,7 @@ beforeEach(() => {
   users.mockReset().mockResolvedValue(makeApiResponse(200, { users: [] }));
   push.mockReset();
   info.mockReset();
+  useAuth.mockReset().mockReturnValue({ user: { id: 'u1' } });
 });
 
 afterEach(() => vi.useRealTimers());
@@ -371,6 +374,40 @@ describe('FeedBuilder buttons inside the form', () => {
     expect(create).not.toHaveBeenCalled();
   });
 
+  it('retries the next page that failed, keeping the pages already read', async () => {
+    preview
+      .mockResolvedValueOnce(makeApiResponse(200, makeFeedPage(1, { nextCursor: 'next' })))
+      .mockResolvedValueOnce(makeApiResponse(503, errorBody()))
+      .mockResolvedValueOnce(makeApiResponse(200, makeFeedPage(1)));
+    renderBuilder();
+    await ready();
+    fillValid();
+    await act(async () => fireEvent.click(button(m['feeds.builder.preview']())));
+
+    await act(async () => fireEvent.click(button(m['feeds.builder.preview_more']())));
+    await act(async () => fireEvent.click(button(m['common.retry']())));
+
+    expect(preview.mock.calls[2][0].json).toMatchObject({ cursor: 'next' });
+    expect(screen.getByText(m['feeds.builder.preview_showing']({ count: 2 }))).toBeInTheDocument();
+  });
+
+  it('cannot be edited while a save is in flight, and focuses the field the server rejects', async () => {
+    let answer: (value: unknown) => void = () => {};
+    create.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    renderBuilder();
+    await ready();
+    fillValid();
+    await save();
+
+    expect(nameInput()).toBeDisabled();
+    expect(pathInput()).toBeDisabled();
+    expect(button(m['feeds.builder.add_condition']())).toBeDisabled();
+
+    await act(async () => answer(makeApiResponse(400, errorBody({ fieldErrors: { name: ['name: taken'] } }))));
+    await waitFor(() => expect(nameInput()).toHaveFocus());
+    expect(nameInput()).toBeEnabled();
+  });
+
   it('posts once when a failed save is retried', async () => {
     create.mockResolvedValueOnce(makeApiResponse(500, errorBody()));
     renderBuilder();
@@ -399,6 +436,27 @@ describe('FeedBuilder buttons inside the form', () => {
       const described = control.getAttribute('aria-describedby')?.split(' ') ?? [];
       expect(described.some((id) => document.getElementById(id)?.classList.contains('text-destructive'))).toBe(true);
     }
+  });
+});
+
+describe('FeedBuilder account switch', () => {
+  it('drops the draft and the preview of the previous account', async () => {
+    const view = renderBuilder();
+    await ready();
+    fillValid();
+    await act(async () => fireEvent.click(button(m['feeds.builder.preview']())));
+    expect(screen.getByTitle('/docs/1')).toBeInTheDocument();
+
+    // What the account switch in another tab does: the user is unknown until /auth/me answers again.
+    useAuth.mockReturnValue({ user: null });
+    view.rerender({ mode: 'create' });
+    expect(screen.queryByTitle('/docs/1')).not.toBeInTheDocument();
+    useAuth.mockReturnValue({ user: { id: 'u2' } });
+    view.rerender({ mode: 'create' });
+
+    await ready();
+    expect(screen.queryByTitle('/docs/1')).not.toBeInTheDocument();
+    expect(nameInput()).toHaveValue('');
   });
 });
 
