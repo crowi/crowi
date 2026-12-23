@@ -1,5 +1,5 @@
 import { CliError, EXIT } from '../lib/http';
-import { rethrowNewerEndpointHint, rethrowPolicyModelHint, rethrowScopeHint } from './_shared';
+import { rethrowFeedScopeHint, rethrowNewerEndpointHint, rethrowPolicyModelHint, rethrowScopeHint } from './_shared';
 
 /**
  * The re-throw helpers translate a raw API failure into an actionable hint.
@@ -44,6 +44,20 @@ describe('rethrowScopeHint (regression guard)', () => {
   it('maps a 403 to a re-login-with-scope hint', () => {
     const err = new CliError('forbidden', { status: 403 });
     expect(() => rethrowScopeHint(err, 'comments:write')).toThrow(/--scope "comments:write"/);
+  });
+});
+
+describe('rethrowFeedScopeHint', () => {
+  it('maps INSUFFICIENT_SCOPE to a re-login hint', () => {
+    const err = new CliError('forbidden', { status: 403, apiCode: 'INSUFFICIENT_SCOPE' });
+    expect(() => rethrowFeedScopeHint(err, 'feeds:write')).toThrow(/--scope "feeds:write"/);
+  });
+
+  it.each([
+    new CliError('Only the feed owner can modify this feed', { status: 403, apiCode: 'FORBIDDEN', exitCode: EXIT.FORBIDDEN }),
+    new CliError('Feed not found', { status: 404, apiCode: 'NOT_FOUND', exitCode: EXIT.NOT_FOUND }),
+  ])('re-throws $apiCode unchanged', (err) => {
+    expect(() => rethrowFeedScopeHint(err, 'feeds:write')).toThrow(err);
   });
 });
 
