@@ -1,5 +1,6 @@
 /**
  * RFC-0027 OQ-3: measures the feed selection query on a synthetic corpus of 10,000 Pages under both authorities.
+ * The role cases are the plan a role author condition expands to: one creator clause naming every member.
  * Run by hand (`pnpm --filter @crowi/api feed:measure`), never in CI. It uses TEST_MONGO_URI / MONGO_URI only, in a
  * scratch database of its own that it drops.
  */
@@ -7,7 +8,7 @@ import { mongo } from 'mongoose';
 
 import { buildFeedPageFilter, buildFeedPageOptions } from 'src/repository/mongoose/feed-query-filter';
 import type { FeedPosition } from 'src/service/feed-cursor';
-import type { FeedQueryPlan } from 'src/service/feed-query-plan';
+import type { FeedQueryClause, FeedQueryPlan } from 'src/service/feed-query-plan';
 import type { PageListReadScope } from 'src/service/page-list-read-scope';
 
 const { MongoClient, ObjectId } = mongo;
@@ -123,6 +124,8 @@ const fastEnough = (stats: Stats) => (stats.p95 < 2000 ? [] : [`p95 ${stats.p95.
 
 const pathPlan = (...segments: string[]): FeedQueryPlan => ({ match: [{ kind: 'path', values: [{ op: 'prefix', segments }] }], exclude: [] });
 
+const creatorClause = (userIds: readonly string[]): FeedQueryClause => ({ kind: 'user', field: 'creator', userIds });
+
 async function runFeedQueryMeasurement(): Promise<boolean> {
   const uri = process.env.TEST_MONGO_URI || process.env.MONGO_URI;
   if (!uri) throw new Error('set TEST_MONGO_URI or MONGO_URI');
@@ -142,6 +145,8 @@ async function runFeedQueryMeasurement(): Promise<boolean> {
         allowedClaims: [],
       },
     ];
+    // Two real authors among 499 members who wrote nothing: an `$in` of 501 ids.
+    const members = [alice, bob, ...Array.from({ length: 499 }, () => new ObjectId())].map((id) => id.toHexString());
     const deep = await db.collection('pages').find().sort({ updatedAt: -1, _id: -1 }).skip(8000).limit(1).next();
     if (!deep) throw new Error('no deep cursor position');
     const cases: Case[] = [
@@ -168,6 +173,13 @@ async function runFeedQueryMeasurement(): Promise<boolean> {
       },
       { name: 'deep cursor', plan: { match: [], exclude: [] }, cursor: { updatedAt: deep.updatedAt, id: deep._id.toString() }, check: noCollscan },
       { name: 'rare/empty', plan: pathPlan('nowhere'), check: noCollscan },
+      { name: 'role (501 members)', plan: { match: [creatorClause(members)], exclude: [] }, check: (s) => [...noCollscan(s), ...fastEnough(s)] },
+      {
+        name: 'role (501 members) and anchored path',
+        plan: { match: [...pathPlan('bench', 'anchored').match, creatorClause(members)], exclude: [] },
+        check: (s) => [...noCollscan(s), ...fastEnough(s)],
+      },
+      { name: 'role (no member)', plan: { match: [creatorClause([])], exclude: [] }, check: (s) => [...within('nReturned', s.nReturned, 0), ...fastEnough(s)] },
     ];
 
     let passed = true;
