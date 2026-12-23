@@ -12732,7 +12732,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description POLICY_MODEL_REQUIRED / AUTHORIZATION_OPERATION_IN_PROGRESS */
+                /** @description POLICY_MODEL_REQUIRED / AUTHORIZATION_OPERATION_IN_PROGRESS / PAGE_TRANSITION_IN_PROGRESS */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -12751,6 +12751,12 @@ export interface paths {
                                 code: "AUTHORIZATION_OPERATION_IN_PROGRESS";
                                 /** @enum {string} */
                                 message: "Another authorization operation is in progress";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "PAGE_TRANSITION_IN_PROGRESS";
+                                message: string;
                             };
                         };
                     };

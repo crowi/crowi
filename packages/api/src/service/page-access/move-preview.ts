@@ -62,6 +62,11 @@ export interface MovePlanRequest {
   includeDescendants: boolean;
   createRedirect: boolean;
   strategy: MoveStrategy | null;
+  /**
+   * Pages a surrounding batch moves at the same time (this request's own included). Every question about the
+   * destination treats them as already gone; the source parent and the remainder scan keep the tree as it stands.
+   */
+  movingPageIds?: readonly Types.ObjectId[];
 }
 
 export type MovePlanPageClass = 'mover' | 'remainder' | 'absorption';
@@ -129,7 +134,7 @@ export interface MovePlan {
   /** The redirect stub the move replaces at its destination, as it reads now. */
   occupant: { pageId: Types.ObjectId; path: string; redirectTo: string; generation: number; pointer: string | null } | null;
   /** The redirect stubs a subtree move replaces at its members' destinations, as they read now, by id. */
-  replacedStubs: { pageId: Types.ObjectId; path: string; redirectTo: string; generation: number }[];
+  replacedStubs: { pageId: Types.ObjectId; path: string; redirectTo: string; generation: number; pointer: string | null }[];
   rule: MovePlanRule;
   /** The head revision of `rule.movedTarget` as the plan read it; null when there is no target or the accept creates its revision. */
   movedTargetRevision: string | null;
@@ -183,7 +188,7 @@ const TOKEN_PREFIX = 'v1.';
 // Reading Pages
 // ---------------------------------------------------------------------------------------------
 
-async function readEvidence(crowi: Crowi, pageId: Types.ObjectId): Promise<PageVersionEvidence | null | 'malformed'> {
+export async function readEvidence(crowi: Crowi, pageId: Types.ObjectId): Promise<PageVersionEvidence | null | 'malformed'> {
   try {
     return await loadRawPageVersionEvidence(crowi, pageId);
   } catch (err) {
@@ -192,7 +197,7 @@ async function readEvidence(crowi: Crowi, pageId: Types.ObjectId): Promise<PageV
   }
 }
 
-const hexOrNull = (id: Types.ObjectId | null | undefined): string | null => (id ? objectIdHex(id) : null);
+export const hexOrNull = (id: Types.ObjectId | null | undefined): string | null => (id ? objectIdHex(id) : null);
 
 function planPage(evidence: PageVersionEvidence, toPath: string, pageClass: MovePlanPageClass, anchorHead: PolicySnapshotHead | null): MovePlanPage {
   const generation = evidence.raw.accessGeneration;
@@ -335,10 +340,7 @@ export function toMovePreview(plan: MovePlan): MovePreview {
 /** Whether another topology holds the gate or a pending one overlaps the source or the destination. Read-only. */
 export async function isHierarchyBusy(crowi: Crowi, paths: readonly string[]): Promise<boolean> {
   if ((await readPointerOperationGate(crowi)).operationId) return true;
-  for (const path of paths) {
-    if (await findOverlappingPendingTopology(crowi, path)) return true;
-  }
-  return false;
+  return paths.length > 0 && (await findOverlappingPendingTopology(crowi, paths)) !== null;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -353,7 +355,12 @@ interface Root {
 }
 
 /** READ then MANAGE on the root, with the lifecycle a trash or a restore needs. Legacy keeps its 404 for both. */
-async function authorizeRoot(crowi: Crowi, evidence: PageVersionEvidence, actorId: Types.ObjectId, mode: 'legacy' | 'model'): Promise<HierarchyRefusal | null> {
+export async function authorizeRoot(
+  crowi: Crowi,
+  evidence: PageVersionEvidence,
+  actorId: Types.ObjectId,
+  mode: 'legacy' | 'model',
+): Promise<HierarchyRefusal | null> {
   const snapshot = snapshotOfEvidence(evidence);
   const read = await authorizePageMutation(crowi, snapshot, actorId, 'read', { lifecycle: 'any' });
   if (read !== 'allow') return { status: 404 };
@@ -424,16 +431,16 @@ const landingScopeRefusal = (paths: readonly string[]): HierarchyRefusal =>
  */
 async function checkLandingScopes(
   crowi: Crowi,
-  input: { actorId: Types.ObjectId; rootTo: string; destination: ResolvedAnchor; moverHex: ReadonlySet<string>; landings: readonly string[] },
+  input: { actorId: Types.ObjectId; rootTo: string; destination: ResolvedAnchor; goneHex: ReadonlySet<string>; landings: readonly string[] },
 ): Promise<HierarchyRefusal | null> {
   const destinationAnchor = hexOrNull(input.destination.anchorPageId);
   const foreign = (await nestedAnchors(crowi, input.rootTo, null)).filter((anchor) => {
     const hex = objectIdHex(anchor._id);
-    return !input.moverHex.has(hex) && hex !== destinationAnchor;
+    return !input.goneHex.has(hex) && hex !== destinationAnchor;
   });
   if (foreign.length === 0) return null;
 
-  const ignoreAnchorPageIds = [...input.moverHex];
+  const ignoreAnchorPageIds = [...input.goneHex];
   const readableScopes = new Set<string>();
   const crossing: string[] = [];
   for (const landing of input.landings) {
@@ -473,17 +480,17 @@ async function countReadable(crowi: Crowi, actorId: Types.ObjectId, pageIds: rea
  */
 async function checkMovedAnchorRegions(
   crowi: Crowi,
-  input: { actorId: Types.ObjectId; moverHex: ReadonlySet<string>; landings: readonly string[] },
+  input: { actorId: Types.ObjectId; goneHex: ReadonlySet<string>; landings: readonly string[] },
 ): Promise<HierarchyRefusal | null> {
   const occupied: string[] = [];
   for (const landing of input.landings) {
     // A moving anchor leaves, so only the ones that stay keep their subtree out of this region.
-    const staying = (await nestedAnchors(crowi, landing, null)).filter((anchor) => !input.moverHex.has(objectIdHex(anchor._id)));
+    const staying = (await nestedAnchors(crowi, landing, null)).filter((anchor) => !input.goneHex.has(objectIdHex(anchor._id)));
     let found = 0;
     let after: Types.ObjectId | null = null;
     for (;;) {
       const batch = await scanRegion(crowi, { rootPath: landing, excludeNestedAnchors: true, nestedAnchors: staying, after });
-      const ids = batch.members.filter((member) => member.kind === 'page' && !input.moverHex.has(objectIdHex(member._id))).map((member) => member._id);
+      const ids = batch.members.filter((member) => member.kind === 'page' && !input.goneHex.has(objectIdHex(member._id))).map((member) => member._id);
       const readable = await countReadable(crowi, input.actorId, ids);
       if (readable === null) return { status: 404 };
       found += readable;
@@ -501,19 +508,21 @@ async function checkMovedAnchorRegions(
  */
 async function checkLandingOccupants(
   crowi: Crowi,
-  input: { actorId: Types.ObjectId; moverHex: ReadonlySet<string>; landings: readonly string[] },
+  input: { actorId: Types.ObjectId; moverHex: ReadonlySet<string>; movingHex: ReadonlySet<string>; landings: readonly string[] },
 ): Promise<HierarchyRefusal | null> {
-  const rows: { _id: Types.ObjectId; path: string }[] = [];
+  const found: { _id: Types.ObjectId; path: string }[] = [];
   for (let i = 0; i < input.landings.length; i += PATH_BATCH) {
-    const found = await crowi
+    const batch = await crowi
       .model('Page')
       .collection.find(
         { path: { $in: input.landings.slice(i, i + PATH_BATCH) }, redirectTo: null },
         { projection: { _id: 1, path: 1 }, readPreference: 'primary' },
       )
       .toArray();
-    rows.push(...(found as unknown as { _id: Types.ObjectId; path: string }[]));
+    found.push(...(batch as unknown as { _id: Types.ObjectId; path: string }[]));
   }
+  // A Page a batch moves elsewhere no longer occupies its path.
+  const rows = found.filter((row) => !input.movingHex.has(objectIdHex(row._id)));
   if (rows.length === 0) return null;
   const staying = rows.filter((row) => !input.moverHex.has(objectIdHex(row._id))).map((row) => row._id);
   if ((await countReadable(crowi, input.actorId, staying)) === null) return { status: 404 };
@@ -547,15 +556,20 @@ async function scanPointerMembers(
   }
 }
 
-/** Every real Page of a segment region (nested anchors included), in pages of 100. Prepared creations are not members. */
-async function scanAllMembers(crowi: Crowi, rootPath: string): Promise<Types.ObjectId[] | 'too-many'> {
+/**
+ * Every real Page of a segment region (nested anchors included), in pages of 100. Prepared creations are not members.
+ * `truncate` answers the first MAX_TARGETS ids instead of `too-many`.
+ */
+export async function scanAllMembers(crowi: Crowi, rootPath: string, opts?: { truncate?: false }): Promise<Types.ObjectId[] | 'too-many'>;
+export async function scanAllMembers(crowi: Crowi, rootPath: string, opts: { truncate: true }): Promise<Types.ObjectId[]>;
+export async function scanAllMembers(crowi: Crowi, rootPath: string, opts: { truncate?: boolean } = {}): Promise<Types.ObjectId[] | 'too-many'> {
   const out: Types.ObjectId[] = [];
   let after: Types.ObjectId | null = null;
   for (;;) {
     const batch = await scanRegion(crowi, { rootPath, after });
     for (const member of batch.members) {
       if (member.kind === 'page') out.push(member._id);
-      if (out.length > MAX_TARGETS) return 'too-many';
+      if (out.length > MAX_TARGETS) return opts.truncate ? out : 'too-many';
     }
     if (!batch.next) return out;
     after = batch.next;
@@ -577,13 +591,13 @@ async function readOccupant(crowi: Crowi, path: string, excludeId: Types.ObjectI
  */
 async function checkRenameDestination(
   crowi: Crowi,
-  input: { mode: 'legacy' | 'model'; actor: UserDocument; root: Root; newPath: string },
+  input: { mode: 'legacy' | 'model'; actor: UserDocument; root: Root; newPath: string; movingHex: ReadonlySet<string> },
 ): Promise<{ ok: true; occupant: MovePlan['occupant'] } | { ok: false; refusal: HierarchyRefusal }> {
   const Page = crowi.model('Page') as PageModel & {
     findExistingTwin(path: string, opts: { excludeId: unknown }): Promise<PageDocument | null>;
   };
   const twin = await Page.findExistingTwin(input.newPath, { excludeId: input.root.page._id });
-  if (twin) {
+  if (twin && !input.movingHex.has(objectIdHex(twin._id))) {
     return {
       ok: false,
       refusal: {
@@ -598,7 +612,7 @@ async function checkRenameDestination(
     };
   }
   const occupant = await readOccupant(crowi, input.newPath, input.root.page._id);
-  if (!occupant) return { ok: true, occupant: null };
+  if (!occupant || input.movingHex.has(objectIdHex(occupant._id))) return { ok: true, occupant: null };
   if (input.mode === 'legacy') {
     if (!occupant.isUnlinkable(input.actor)) {
       return {
@@ -657,6 +671,7 @@ export async function buildMovePlan(crowi: Crowi, request: MovePlanRequest): Pro
     findListByStartWith(path: string, user: UserDocument, opts: { limit: number }): Promise<PageDocument[]>;
   };
   const actorId = request.actor._id;
+  const movingHex: ReadonlySet<string> = new Set((request.movingPageIds ?? []).map(objectIdHex));
 
   // ---- the root, and the paths the operation moves between ----
   let root: Root | null = null;
@@ -756,7 +771,13 @@ export async function buildMovePlan(crowi: Crowi, request: MovePlanRequest): Pro
   // refusals list paths, and those may only be paths of Pages the caller is allowed to move.
   let gated: ModelMoveGate | null = null;
   if (mode === 'model') {
-    const checked = await authorizeModelMove(crowi, { actorId, root, movers, destinationPath: request.command === 'trash' ? null : rootTo });
+    const checked = await authorizeModelMove(crowi, {
+      actorId,
+      root,
+      movers,
+      movingPageIds: request.movingPageIds ?? [],
+      destinationPath: request.command === 'trash' ? null : rootTo,
+    });
     if (!checked.ok) return refuse(checked.refusal);
     gated = checked.gate;
   }
@@ -765,7 +786,7 @@ export async function buildMovePlan(crowi: Crowi, request: MovePlanRequest): Pro
   let occupant: MovePlan['occupant'] = null;
   const replacedStubs: MovePlan['replacedStubs'] = [];
   if (request.command === 'rename' && root && !includeDescendants) {
-    const checked = await checkRenameDestination(crowi, { mode, actor: request.actor, root, newPath: rootTo });
+    const checked = await checkRenameDestination(crowi, { mode, actor: request.actor, root, newPath: rootTo, movingHex });
     if (!checked.ok) return refuse(checked.refusal);
     occupant = checked.occupant;
   } else if (includeDescendants) {
@@ -794,11 +815,11 @@ export async function buildMovePlan(crowi: Crowi, request: MovePlanRequest): Pro
         actorId,
         rootTo,
         destination: destination.anchor,
-        moverHex: moverIds,
+        goneHex: new Set([...moverIds, ...movingHex]),
         landings: destinations,
       });
       if (crossing) return refuse(crossing);
-      const occupied = await checkLandingOccupants(crowi, { actorId, moverHex: moverIds, landings: destinations });
+      const occupied = await checkLandingOccupants(crowi, { actorId, moverHex: moverIds, movingHex, landings: destinations });
       if (occupied) return refuse(occupied);
     } else {
       const [hasError, errorsByPath] = await Page.checkPagesRenamable(destinations, request.actor);
@@ -811,7 +832,7 @@ export async function buildMovePlan(crowi: Crowi, request: MovePlanRequest): Pro
     }
     for (const destination of destinations) {
       const found = await readOccupant(crowi, destination, null);
-      if (!found || moverIds.has(objectIdHex(found._id)) || found.redirectTo == null) continue;
+      if (!found || moverIds.has(objectIdHex(found._id)) || movingHex.has(objectIdHex(found._id)) || found.redirectTo == null) continue;
       const evidence = await readEvidence(crowi, found._id);
       if (!evidence || evidence === 'malformed' || evidence.redirectTo === null) continue;
       const generation = evidence.raw.accessGeneration;
@@ -820,6 +841,7 @@ export async function buildMovePlan(crowi: Crowi, request: MovePlanRequest): Pro
         path: found.path,
         redirectTo: evidence.redirectTo,
         generation: generation.present && typeof generation.value === 'number' ? generation.value : 0,
+        pointer: hexOrNull(evidence.effectiveAccessPolicyId),
       });
     }
   } else if (request.command === 'restore' && root) {
@@ -912,7 +934,13 @@ type ScopeDecision = Extract<ScopeResult, { ok: true }>;
  */
 async function authorizeModelMove(
   crowi: Crowi,
-  input: { actorId: Types.ObjectId; root: Root | null; movers: readonly PageVersionEvidence[]; destinationPath: string | null },
+  input: {
+    actorId: Types.ObjectId;
+    root: Root | null;
+    movers: readonly PageVersionEvidence[];
+    movingPageIds: readonly Types.ObjectId[];
+    destinationPath: string | null;
+  },
 ): Promise<{ ok: true; gate: ModelMoveGate } | { ok: false; refusal: HierarchyRefusal }> {
   const { actorId, root, movers } = input;
   // M-2: a folder named by path with no Page of its own is the caller's to move only if some member is readable to
@@ -936,12 +964,7 @@ async function authorizeModelMove(
 
   let destination: ScopeDecision | null = null;
   if (input.destinationPath !== null) {
-    const resolved = await resolveScope(
-      crowi,
-      input.destinationPath,
-      actorId,
-      movers.map((mover) => mover.pageId),
-    );
+    const resolved = await resolveScope(crowi, input.destinationPath, actorId, [...movers.map((mover) => mover.pageId), ...input.movingPageIds]);
     if (!resolved.ok) return { ok: false, refusal: resolved.refusal };
     // The destination scope must be readable and editable to the caller.
     if (resolved.read !== 'allow') return { ok: false, refusal: { status: 404 } };
@@ -984,6 +1007,7 @@ async function buildModelPlan(
   const actorId = request.actor._id;
   const command = request.command;
   const moverHex = new Set(movers.map((m) => objectIdHex(m.pageId)));
+  const goneHex = new Set([...moverHex, ...(request.movingPageIds ?? []).map(objectIdHex)]);
 
   // ---- the root's own anchor, and the parent scopes on both sides ----
   let rootAnchor: PolicySnapshotHead | null = null;
@@ -1100,7 +1124,7 @@ async function buildModelPlan(
   if (input.includeDescendants && sameScope && rule.movedTarget === null) {
     const refusal = await checkMovedAnchorRegions(crowi, {
       actorId,
-      moverHex,
+      goneHex,
       landings: pages.filter((page) => page.anchor && !(root && page.pageId.equals(root.page._id))).map((page) => page.toPath),
     });
     if (refusal) return refuse(refusal);
@@ -1128,7 +1152,7 @@ async function buildModelPlan(
       rootPath: destinationPath,
       rootPageId: null,
       pointer: rule.absorptionFrom,
-      exclude: moverHex,
+      exclude: goneHex,
       excludeRoot: false,
     });
     if (ids === 'too-many') return badRequest('PAGE_RENAME_TREE_FAILED', 'Too many pages to move at once.', []);

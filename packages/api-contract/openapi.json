@@ -55213,7 +55213,7 @@
             }
           },
           "409": {
-            "description": "POLICY_MODEL_REQUIRED / AUTHORIZATION_OPERATION_IN_PROGRESS",
+            "description": "POLICY_MODEL_REQUIRED / AUTHORIZATION_OPERATION_IN_PROGRESS / PAGE_TRANSITION_IN_PROGRESS",
             "content": {
               "application/json": {
                 "schema": {
@@ -55279,6 +55279,32 @@
                         "error"
                       ],
                       "additionalProperties": false
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "error": {
+                          "type": "object",
+                          "properties": {
+                            "code": {
+                              "type": "string",
+                              "enum": [
+                                "PAGE_TRANSITION_IN_PROGRESS"
+                              ]
+                            },
+                            "message": {
+                              "type": "string"
+                            }
+                          },
+                          "required": [
+                            "code",
+                            "message"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "error"
+                      ]
                     }
                   ]
                 }

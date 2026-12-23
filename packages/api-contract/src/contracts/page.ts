@@ -1148,8 +1148,8 @@ export const batchMovePreviewRoute = createRoute({
     401: unauthorizedResponse,
     403: forbiddenResponse,
     409: {
-      description: 'POLICY_MODEL_REQUIRED / AUTHORIZATION_OPERATION_IN_PROGRESS',
-      content: { 'application/json': { schema: z.union([PolicyModelRequiredErrorSchema, HierarchyBusyErrorSchema]) } },
+      description: 'POLICY_MODEL_REQUIRED / AUTHORIZATION_OPERATION_IN_PROGRESS / PAGE_TRANSITION_IN_PROGRESS',
+      content: { 'application/json': { schema: z.union([PolicyModelRequiredErrorSchema, HierarchyBusyErrorSchema, PageTransitionInProgressErrorSchema]) } },
     },
     500: internalErrorResponse,
   },
