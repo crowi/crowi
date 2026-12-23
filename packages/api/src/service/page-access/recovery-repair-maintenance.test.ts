@@ -625,6 +625,27 @@ describe('closing a stopped batch move where its Pages are (AC-19 / AC-20 / AC-2
     await expectClosedWhereTheyAre(target, s);
   });
 
+  it('unseals a stub whose generation moved on while nothing that decides who reads it did (AC-19)', async () => {
+    const s = await standard();
+    const target = await stopped(s.moves, { module: transitionModule, name: 'enterJointTransition', call: 0, when: 'before' });
+    expect((await rowOf(s.secondStub)).accessPolicyTransition).toBeTruthy();
+    await pages().updateOne({ _id: s.secondStub }, { $inc: { accessGeneration: 5 } });
+
+    expect(await closeOf(target)).toMatchObject({ outcome: 'repaired', resolution: 'closed-unproven' });
+
+    await expectClosedWhereTheyAre(target, s);
+  });
+
+  it('keeps a stub sealed when what decides who reads it was rewritten (AC-19)', async () => {
+    const s = await standard();
+    const target = await stopped(s.moves, { module: transitionModule, name: 'enterJointTransition', call: 0, when: 'before' });
+    await pages().updateOne({ _id: s.secondStub }, { $inc: { accessGeneration: 5 }, $set: { grant: 4 } });
+
+    expect(await closeOf(target)).toMatchObject({ outcome: 'failed' });
+
+    expect((await rowOf(s.secondStub)).accessPolicyTransition).toBeTruthy();
+  });
+
   it('leaves only a Page rewritten outside Crowi sealed, and closes once it is put back', async () => {
     const s = await standard();
     const target = await stopped(s.moves, { module: transitionModule, name: 'enterJointTransition', call: 2, when: 'after' });

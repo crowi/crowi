@@ -394,7 +394,7 @@ async function loadRoot(
 type ScopeResult = { ok: true; anchor: ResolvedAnchor; edit: Decision; read: Decision } | { ok: false; refusal: HierarchyRefusal };
 
 /** The scope a path is governed by, with the caller's level on it. */
-async function resolveScope(crowi: Crowi, path: string, actorId: Types.ObjectId, ignore: readonly Types.ObjectId[]): Promise<ScopeResult> {
+export async function resolveScope(crowi: Crowi, path: string, actorId: Types.ObjectId, ignore: readonly Types.ObjectId[]): Promise<ScopeResult> {
   const resolved = await resolveNearestAnchor(crowi, path, { ignoreAnchorPageIds: ignore.map(objectIdHex) });
   if (resolved.kind !== 'ok') return { ok: false, refusal: { status: 409, code: 'POLICY_UNUSABLE' } };
   return decideScope(crowi, resolved.anchor, actorId);

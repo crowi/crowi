@@ -3,11 +3,11 @@ import { Document, Model, model, Schema, Types } from 'mongoose';
 import { ArtifactInternalError } from 'src/artifact/ingest';
 import Crowi from 'src/crowi';
 import { RENDERER_PIPELINE_VERSION } from 'src/renderer/version';
-import { type ArtifactPreWriteAccepted, getRawRevisionPointer, PageContentTypeConflictError, resolveCurrentPageBodyKind } from 'src/service/page-body-write';
-import { applyRevisionAstBudget } from 'src/util/revision-size-guard';
 import type { RevisionAuthorizationStage } from 'src/service/page-access/protected-page-write';
 import { requireRevisionReaderSnapshot, revisionReachabilityClause } from 'src/service/page-access/revision-reachability';
 import type { PageVersionEvidence } from 'src/service/page-authorization-evaluator';
+import { type ArtifactPreWriteAccepted, getRawRevisionPointer, PageContentTypeConflictError, resolveCurrentPageBodyKind } from 'src/service/page-body-write';
+import { applyRevisionAstBudget } from 'src/util/revision-size-guard';
 import { actorFromUser } from 'src/util/ts-rest-helpers';
 import { PageDocument } from './page';
 // import Debug from 'debug'
@@ -219,7 +219,8 @@ export interface RevisionModel extends Model<RevisionDocument> {
   findLatestRevision(path: string, cb: (err: Error | null, data: RevisionDocument | null) => void): void;
   findRevisionIdList(evidence: Readonly<PageVersionEvidence>): Promise<RevisionDocument[]>;
   findRevisionList(evidence: Readonly<PageVersionEvidence>): Promise<RevisionDocument[]>;
-  updateRevisionListByPath(path, updateData): Promise<RevisionDocument>;
+  /** With `pageId`, only that Page's Revisions (and ones that name no Page) follow. */
+  updateRevisionListByPath(path, updateData, pageId?: Types.ObjectId): Promise<RevisionDocument>;
   prepareRevision(pageData: PrepareRevisionPage, body: string, user: { _id: Types.ObjectId }, options?: PrepareRevisionOptions): Promise<RevisionDocument>;
   removeRevisionsByPageId(pageId: Types.ObjectId): Promise<{ deletedCount: number }>;
   updatePath(pathName): void;
@@ -465,8 +466,8 @@ export default (crowi: Crowi) => {
       .exec();
   };
 
-  revisionSchema.statics.updateRevisionListByPath = function (path, updateData) {
-    return Revision.updateMany({ path: path }, { $set: updateData }).exec();
+  revisionSchema.statics.updateRevisionListByPath = function (path, updateData, pageId) {
+    return Revision.updateMany({ path: path, ...(pageId ? { page: { $in: [pageId, null] } } : {}) }, { $set: updateData }).exec();
   };
 
   revisionSchema.statics.prepareRevision = async function (pageData, body, user, options) {

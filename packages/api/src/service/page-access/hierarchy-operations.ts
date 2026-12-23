@@ -274,9 +274,15 @@ export async function markRedirectStub(
   return write.matchedCount === 1 ? 'set' : 'moved';
 }
 
-/** Give back this operation's marker on one redirect stub that was never removed. */
-export async function unmarkRedirectStub(crowi: Crowi, page: ExtensionMarkedPage): Promise<'cleared' | 'mismatch'> {
-  const generation = page.marker.sourceDigestInputs.sourceGeneration;
+/**
+ * Give back this operation's marker on one redirect stub that was never removed. `heldAt` is the generation the stub
+ * reads at now; by default the one the marker left it at.
+ */
+export async function unmarkRedirectStub(
+  crowi: Crowi,
+  page: ExtensionMarkedPage,
+  heldAt: number = page.marker.sourceDigestInputs.sourceGeneration + 1,
+): Promise<'cleared' | 'mismatch'> {
   const write = await stubWriter.updateOne(
     crowi,
     {
@@ -284,9 +290,9 @@ export async function unmarkRedirectStub(crowi: Crowi, page: ExtensionMarkedPage
       redirectTo: page.evidence.redirectTo,
       'accessPolicyTransition.operationId': page.marker.operationId,
       'accessPolicyTransition.fence': page.marker.fence,
-      accessGeneration: generation + 1,
+      accessGeneration: heldAt,
     },
-    { $set: { accessPolicyTransition: null, accessGeneration: generation + 2 } },
+    { $set: { accessPolicyTransition: null, accessGeneration: heldAt + 1 } },
   );
   return write.matchedCount === 1 ? 'cleared' : 'mismatch';
 }

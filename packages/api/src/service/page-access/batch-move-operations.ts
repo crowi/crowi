@@ -26,6 +26,7 @@ import { isLowercaseObjectIdHex, objectIdHex } from 'src/models/page-access-cano
 import { type PolicySnapshotHead, readCurrentPolicy } from 'src/models/page-access-policy';
 import type { PageHistoryEventSource } from 'src/models/page-history-event';
 import type { PageHistoryOperationDocument } from 'src/models/page-history-operation';
+import { STATUS_DELETED } from 'src/models/page-visibility';
 import { readPointerOperationGate } from 'src/models/pointer-operation-gate';
 import type { UserDocument } from 'src/models/user';
 import type { PageVersionEvidence } from 'src/service/page-authorization-evaluator';
@@ -41,7 +42,7 @@ import {
 import { enterJointTransition, exitJointTransition, type JointTransitionFinal } from 'src/service/page-history/transition';
 import { createLogger } from 'src/util/logger';
 import { indexPageInSearchByIdStrict } from 'src/util/page-search-index';
-import { authorizeStructuralPolicy, type RegionMember, type StructuralTarget, scanRegion } from './anchor-resolver';
+import { authorizeStructuralPolicy, type RegionMember, type StructuralTarget, scanRegion, segmentRegex } from './anchor-resolver';
 import {
   type AuthorizationOperationDispatcher,
   beginAuthorizationOperation,
@@ -82,7 +83,7 @@ import {
   sealSourceOf,
   settleJointChildrenAfterParent,
 } from './joint-hierarchy';
-import { readEvidence } from './move-preview';
+import { readEvidence, resolveScope } from './move-preview';
 import { classifyMarkedPage, clearPageAccessTransition, markerOwnedBy, type PageTransitionFinal } from './page-transition';
 import {
   beginPointerOperation,
@@ -277,6 +278,7 @@ async function checkSealed(crowi: Crowi, operation: AuthorizationOperationDocume
   const sealedIds: Types.ObjectId[] = [];
   const finalPaths: string[] = [];
   const pointers = new Map<string, Types.ObjectId>();
+  const moving: { pageId: Types.ObjectId; fromPath: string; toPath: string; pointer: Types.ObjectId }[] = [];
   for (const child of await listJointChildren(crowi, operation._id)) {
     if (!child.page || child.command === 'hierarchy_subtree_rename') continue;
     if ((await renew()) === 'lease-lost') return { ok: 'wait' };
@@ -292,6 +294,7 @@ async function checkSealed(crowi: Crowi, operation: AuthorizationOperationDocume
     if (!stub && child.toPath) finalPaths.push(child.toPath);
     const pointer = nullOrValue(marker.sourceDigestInputs.effectiveAccessPolicyId);
     if (pointer) pointers.set(objectIdHex(pointer), pointer);
+    if (pointer && !stub && child.fromPath && child.toPath) moving.push({ pageId: child.page, fromPath: child.fromPath, toPath: child.toPath, pointer });
   }
   const Page = crowi.model('Page');
   const outsider = await Page.collection.findOne(
@@ -299,6 +302,25 @@ async function checkSealed(crowi: Crowi, operation: AuthorizationOperationDocume
     { projection: { _id: 1 }, readPreference: 'primary' },
   );
   if (outsider) return stale;
+
+  const anchors: typeof moving = [];
+  for (const page of moving) {
+    const head = await readCurrentPolicy(crowi, page.pointer);
+    if (head?.anchorPageId?.equals(page.pageId)) anchors.push(page);
+  }
+
+  // The destination a Page lands in may have stopped being the actor's to move into since the re-plan.
+  const entries = await readBatchMoveEntries(crowi, operation._id);
+  for (const entry of entries) {
+    if ((await renew()) === 'lease-lost') return { ok: 'wait' };
+    const scope = await resolveScope(crowi, entry.toPath, batch.actorId, sealedIds);
+    if (!scope.ok) return { ok: false, code: 'policy-unusable' };
+    if (scope.read !== 'allow') return { ok: false, code: 'page-hidden' };
+    if (scope.edit !== 'allow') return { ok: false, code: 'structural-forbidden' };
+  }
+  const arrived = await pagesArrivedSinceThePlan(crowi, entries, anchors, sealedIds, renew);
+  if (arrived === 'lease-lost') return { ok: 'wait' };
+  if (arrived) return stale;
 
   const targets: StructuralTarget[] = [];
   for (const pointer of pointers.values()) {
@@ -310,6 +332,44 @@ async function checkSealed(crowi: Crowi, operation: AuthorizationOperationDocume
   if (decided.kind === 'unavailable') return { ok: false, code: 'policy-unusable' };
   if (decided.kind === 'deny') return { ok: false, code: decided.decision === 'deny-forbidden' ? 'structural-forbidden' : 'page-hidden' };
   return { ok: true };
+}
+
+/**
+ * Whether a Page the plan does not move was published where it changes what the plan was accepted on: inside a folder
+ * that moves whole, or in the region of an anchor that moves, where it is now or where it lands.
+ */
+async function pagesArrivedSinceThePlan(
+  crowi: Crowi,
+  entries: readonly NewBatchMoveEntry[],
+  anchors: readonly { pageId: Types.ObjectId; fromPath: string; toPath: string }[],
+  sealedIds: readonly Types.ObjectId[],
+  renew: Renew,
+): Promise<boolean | 'lease-lost'> {
+  const moving = new Set(sealedIds.map(objectIdHex));
+  for (const entry of entries) {
+    if (!entry.includeDescendants) continue;
+    if ((await renew()) === 'lease-lost') return 'lease-lost';
+    const left = await crowi
+      .model('Page')
+      .collection.findOne(
+        { path: { $regex: segmentRegex(entry.fromPath) }, redirectTo: null, status: { $ne: STATUS_DELETED }, _id: { $nin: [...sealedIds] } },
+        { projection: { _id: 1 }, readPreference: 'primary' },
+      );
+    if (left) return true;
+  }
+  for (const anchor of anchors) {
+    for (const rootPath of [anchor.fromPath, anchor.toPath]) {
+      let after: Types.ObjectId | null = null;
+      for (;;) {
+        if ((await renew()) === 'lease-lost') return 'lease-lost';
+        const region = await scanRegion(crowi, { rootPath, rootPageId: anchor.pageId, excludeNestedAnchors: true, after });
+        if (region.members.some((member) => member.kind === 'page' && !moving.has(objectIdHex(member._id)))) return true;
+        if (!region.next) break;
+        after = region.next;
+      }
+    }
+  }
+  return false;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -494,7 +554,8 @@ async function reconcileReleasedRows(crowi: Crowi, operation: AuthorizationOpera
       post: {
         path: row.toPath,
         generation: row.expected.generation + 2,
-        revision: evidence ? evidence.revision : row.expected.revision,
+        // What the move carried, not what a save since the release has left.
+        revision: row.post ? row.post.revision : row.expected.revision,
         pointer: row.expected.pointer,
         status: row.expected.status,
       },
@@ -506,6 +567,18 @@ async function reconcileReleasedRows(crowi: Crowi, operation: AuthorizationOpera
 // ---------------------------------------------------------------------------------------------
 // Closing a stopped batch where its Pages are
 // ---------------------------------------------------------------------------------------------
+
+/**
+ * A stub whose generation alone moved on since it was sealed. It has no content and everything that decides who
+ * reads it is as sealed, so a repair gives it back rather than leaving it hidden for good.
+ */
+async function unmarkDriftedStub(crowi: Crowi, operation: AuthorizationOperationDocument, page: ExtensionMarkedPage): Promise<'cleared' | 'mismatch'> {
+  const child = await readChild(crowi, operation._id, 'stub-cleanup', page.pageId);
+  const sealed = child ? readSealedSource(child.sealedSource) : null;
+  const generation = sealSourceOf(page.evidence).generation;
+  if (!sealed || !sealedSourceMatches({ ...sealed, generation }, page.evidence)) return 'mismatch';
+  return unmarkRedirectStub(crowi, page, generation);
+}
 
 async function releaseInPlace(crowi: Crowi, operation: AuthorizationOperationDocument, renew: Renew): Promise<'done' | 'left' | 'pending' | 'lease-lost'> {
   const batch = readStoredBatch(operation);
@@ -528,7 +601,8 @@ async function releaseInPlace(crowi: Crowi, operation: AuthorizationOperationDoc
     if (!marker || !markerOwnedBy(marker, operation._id)) continue;
     const page: ExtensionMarkedPage = { pageId: _id, evidence, marker };
     if (evidence.redirectTo !== null) {
-      if ((await unmarkRedirectStub(crowi, page)) !== 'cleared') left++;
+      if ((await unmarkRedirectStub(crowi, page)) === 'cleared') continue;
+      if ((await unmarkDriftedStub(crowi, operation, page)) !== 'cleared') left++;
       continue;
     }
     // Judged without the authorization path: a moved Page carries its new one and an unmoved Page its old one.
@@ -896,26 +970,33 @@ export async function executeBatchMoveCommand(crowi: Crowi, request: BatchMoveCo
     owner,
   };
 
-  const existing = await readAuthorizationOperationByIdentity(crowi, {
-    actorKey,
-    command: BATCH_MOVE_COMMAND,
-    idempotencyKey: request.idempotencyKey,
-  });
-  if (existing) {
+  /** The answer of the operation this key already names, or null when there is none. */
+  const answerByExisting = async (): Promise<BatchMoveCommandOutcome | null> => {
+    const existing = await readAuthorizationOperationByIdentity(crowi, {
+      actorKey,
+      command: BATCH_MOVE_COMMAND,
+      idempotencyKey: request.idempotencyKey,
+    });
+    if (!existing) return null;
     if (existing.requestFingerprint !== fingerprint) return { kind: 'idempotency-conflict' };
     if (existing.state !== 'pending') await settleJointChildrenAfterParent(crowi, existing);
     const begun = await beginAuthorizationOperation(crowi, { ...identity, intent: isRecord(existing.intent) ? existing.intent : {} });
     return drive(crowi, request, begun, deadline, null);
-  }
+  };
+  const answered = await answerByExisting();
+  if (answered) return answered;
+  // A concurrent request with this key may have been accepted since that lookup, and its own seals are then what
+  // this plan stumbles on.
+  const refused = async (refusal: BatchMoveRefusal): Promise<BatchMoveCommandOutcome> => (await answerByExisting()) ?? { kind: 'refused', refusal };
 
   const planned = await planBatchMove(crowi, { actor: request.actor, moves: request.moves });
-  if (!planned.ok) return { kind: 'refused', refusal: planned.refusal };
+  if (!planned.ok) return refused(planned.refusal);
   const { plan } = planned;
-  if (plan.conflicts.length > 0) return { kind: 'refused', refusal: refusalOfConflicts(plan) };
-  if (!verifyBatchPreviewToken(plan, request.previewToken)) return { kind: 'refused', refusal: { status: 409, code: 'PREVIEW_STALE' } };
+  if (plan.conflicts.length > 0) return refused(refusalOfConflicts(plan));
+  if (!verifyBatchPreviewToken(plan, request.previewToken)) return refused({ status: 409, code: 'PREVIEW_STALE' });
 
   if ((await readPointerOperationGate(crowi)).operationId) await resumeExpiredHierarchyHolder(crowi, request.dispatcher, { deadline });
-  if (await assertBatchMoveNotBusy(crowi, plan)) return { kind: 'refused', refusal: { status: 409, code: 'AUTHORIZATION_OPERATION_IN_PROGRESS' } };
+  if (await assertBatchMoveNotBusy(crowi, plan)) return refused({ status: 409, code: 'AUTHORIZATION_OPERATION_IN_PROGRESS' });
 
   const rows = rowsOf(plan, request.moves);
   const prefixes = batchPrefixesOf(plan.entries);

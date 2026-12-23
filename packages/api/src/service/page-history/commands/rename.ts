@@ -1,15 +1,14 @@
 import { Types } from 'mongoose';
 
 import Crowi from 'src/crowi';
-import type { PageDocument } from 'src/models/page';
+import type { PageDocument, PageModel } from 'src/models/page';
 import type { PageHistoryEventSource } from 'src/models/page-history-event';
 import type { PageHistoryOperationDocument } from 'src/models/page-history-operation';
-
+import type { UserDocument } from 'src/models/user';
+import { systemPageCreation } from 'src/service/page-authorization-write';
 import { allocateContentSequence, readHistoryTrackingState } from '../content-sequence';
 import { hasOperationCompletionEvidence, type StrandedTransitionAction } from '../operation';
 import { type PageTransitionOutcome, runPageTransition } from '../transition';
-import type { UserDocument } from 'src/models/user';
-import { systemPageCreation } from 'src/service/page-authorization-write';
 
 /**
  * RFC-0021 Phase 2c-2a — rename as a history-producing command.
@@ -147,8 +146,12 @@ export async function createJointRedirectStub(
   },
 ): Promise<boolean> {
   const Page = crowi.model('Page');
+  const seeded = async (stub: PageDocument) => {
+    await (Page as unknown as PageModel).seedRedirectStub(stub, input.user as UserDocument);
+    return true;
+  };
   const occupant = (await Page.findOne({ path: input.fromPath }).read('primary').exec()) as PageDocument | null;
-  if (occupant) return occupant._id.equals(input.stubId);
+  if (occupant) return occupant._id.equals(input.stubId) ? seeded(occupant) : false;
   try {
     await Page.createPage(input.fromPath, `redirect ${input.toPath}`, input.user as UserDocument | null, {
       creation: systemPageCreation('redirect-stub'),
@@ -164,7 +167,7 @@ export async function createJointRedirectStub(
     return true;
   } catch {
     const readBack = (await Page.findById(input.stubId).read('primary').exec()) as PageDocument | null;
-    return readBack !== null && readBack.path === input.fromPath && readBack.redirectTo === input.toPath;
+    return readBack !== null && readBack.path === input.fromPath && readBack.redirectTo === input.toPath ? seeded(readBack) : false;
   }
 }
 
@@ -174,7 +177,8 @@ export async function createJointRedirectStub(
  */
 export async function runJointRenameEffects(crowi: Crowi, input: { pageId: Types.ObjectId; fromPath: string; toPath: string }): Promise<void> {
   crowi.model('Page').invalidateLiveCollabDoc(input.pageId, 'page-renamed');
-  await crowi.model('Revision').updateRevisionListByPath(input.fromPath, { path: input.toPath });
+  // By Page too: a drive that lost its lease may run this after another Page has arrived at `fromPath`.
+  await crowi.model('Revision').updateRevisionListByPath(input.fromPath, { path: input.toPath }, input.pageId);
 }
 
 export async function renamePageCommand(crowi: Crowi, input: RenamePageCommandInput): Promise<RenamePageCommandOutcome> {
