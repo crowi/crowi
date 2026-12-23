@@ -134,6 +134,9 @@ function gluePrompt({ runDir, label, prompt, schema, sandbox, docPathCheck, tier
     `2) Run with Bash (set timeout to 600000ms):\n` +
     `   bash .claude/scripts/codex-run.sh --prompt-file ${runDir}/prompt.md --schema-file ${runDir}/schema.json ` +
     `--out ${runDir}/out.json --sandbox ${sandbox} --tier ${tier} --label ${label}\n` +
+    `   If the harness moves that command to the background, wait for its completion notification and take the exit ` +
+    `code from there. Never wait with a pgrep/ps loop: the pattern also matches the waiting shell itself, so the loop ` +
+    `never ends.\n` +
     `3) Return via structured output, branching ONLY on the script's exit code:\n` +
     `   - exit 0 -> Read ${runDir}/out.json and return {status:"ok", data:<its parsed JSON>}.` +
     (docPathCheck
@@ -141,7 +144,7 @@ function gluePrompt({ runDir, label, prompt, schema, sandbox, docPathCheck, tier
         `if that fails, return {status:"invalid_output", note:"docPath missing/empty: <data.docPath>"} instead.`
       : '') +
     `\n` +
-    `   - exit 2, or the Bash call itself errors / times out -> {status:"codex_unavailable", ` +
+    `   - exit 2, or the Bash call errors or is stopped by its timeout (being moved to the background is neither: see 2) -> {status:"codex_unavailable", ` +
     `note:<the last line of ${runDir}/out.json.stderr if readable>}\n` +
     `   - exit 3 -> {status:"invalid_output", note:<same>}\n\n` +
     `PROMPT:\n<<<\n${prompt}\n>>>\n` +
