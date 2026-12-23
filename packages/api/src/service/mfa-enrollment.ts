@@ -7,7 +7,7 @@ import type { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { tryAppendSecurityEvent, type SecurityEventKind } from 'src/models/security-event';
 import type { UserDocument } from 'src/models/user';
-import { MFA_ENROLLMENT_TTL_MS, MFA_NO_ATTEMPTS } from 'src/models/user-authentication-state';
+import { MFA_ENROLLMENT_TTL_MS, MFA_NO_ATTEMPTS, versionMatch } from 'src/models/user-authentication-state';
 import { canonicalizeBackupCode, generateBackupCodes, hashBackupCode } from 'src/util/backup-code';
 import { isEncryptionConfigured } from 'src/util/crypto';
 import { decryptMfaSecret, encryptMfaSecret, MfaSecretError } from 'src/util/mfa-secret-crypto';
@@ -15,20 +15,44 @@ import { generateTotpSecret, verifyTotp } from 'src/util/totp';
 
 type UserId = Types.ObjectId | string;
 
+/** The second factor a change was asked with. It is spent by the change's own update, so a refused change costs nothing. */
+export type SecondFactorProof = { method: 'totp'; matchedStep: number } | { method: 'backup_code'; hash: string };
+
+/** What the request was authorized against; the change writes only while all of it still holds. */
+export interface SelfServiceGuard {
+  authVersion: number;
+  mfaFenceVersion: number;
+  proof?: SecondFactorProof;
+}
+
+function guardFilter(crowi: Crowi, guard: SelfServiceGuard | undefined) {
+  if (!guard) return {};
+  const { authVersion, mfaFenceVersion, proof } = guard;
+  return {
+    status: crowi.model('User').STATUS_ACTIVE,
+    authVersion: versionMatch(authVersion),
+    mfaFenceVersion: versionMatch(mfaFenceVersion),
+    ...(proof?.method === 'totp' ? { $or: [{ lastUsedTotpStep: null }, { lastUsedTotpStep: { $lt: proof.matchedStep } }] } : {}),
+    ...(proof?.method === 'backup_code' ? { 'mfa.totp.backupCodeHashes': proof.hash } : {}),
+  };
+}
+
 export type BeginTotpEnrollmentResult =
   | { ok: true; secret: string; expiresAt: Date }
   | { ok: false; reason: 'encryption-unavailable' | 'already-enabled' | 'user-not-found' };
 
 export type ConfirmTotpEnrollmentResult =
   | { ok: true; backupCodes: string[]; user: UserDocument; auditRecorded: boolean }
-  | { ok: false; reason: 'already-enabled' | 'no-pending-enrollment' | 'enrollment-expired' | 'secret-unusable' | 'invalid-code' };
+  | { ok: false; reason: 'already-enabled' | 'no-pending-enrollment' | 'enrollment-expired' | 'secret-unusable' | 'invalid-code' | 'stale' };
 
 export type DisableTotpResult =
   | { ok: true; changed: true; user: UserDocument; auditRecorded: boolean }
   | { ok: true; changed: false }
-  | { ok: false; reason: 'user-not-found' };
+  | { ok: false; reason: 'user-not-found' | 'stale' };
 
-export type ReplaceBackupCodesResult = { ok: true; backupCodes: string[]; user: UserDocument; auditRecorded: boolean } | { ok: false; reason: 'not-enabled' };
+export type ReplaceBackupCodesResult =
+  | { ok: true; backupCodes: string[]; user: UserDocument; auditRecorded: boolean }
+  | { ok: false; reason: 'not-enabled' | 'stale' };
 
 const SECURITY_BUMP = { authVersion: 1, mfaFenceVersion: 1 };
 
@@ -70,7 +94,7 @@ export async function beginTotpEnrollment(crowi: Crowi, { userId, now }: { userI
 
 export async function confirmTotpEnrollment(
   crowi: Crowi,
-  { userId, code, now }: { userId: UserId; code: string; now: Date },
+  { userId, code, now, guard }: { userId: UserId; code: string; now: Date; guard?: SelfServiceGuard },
 ): Promise<ConfirmTotpEnrollmentResult> {
   const User = crowi.model('User');
   const current = await User.findById(userId).select('+mfa.totp.pendingEnrollment.secretEncrypted');
@@ -94,7 +118,7 @@ export async function confirmTotpEnrollment(
   const { codes, hashes } = newBackupCodes();
   const user = await User.findOneAndUpdate(
     // Matching the verified ciphertext: an enrollment restarted meanwhile is not enabled by this code.
-    { _id: userId, 'mfa.totp.enabledAt': null, 'mfa.totp.pendingEnrollment.secretEncrypted': secretEncrypted },
+    { _id: userId, 'mfa.totp.enabledAt': null, 'mfa.totp.pendingEnrollment.secretEncrypted': secretEncrypted, ...guardFilter(crowi, guard) },
     {
       $set: {
         'mfa.totp.enabledAt': now,
@@ -111,14 +135,14 @@ export async function confirmTotpEnrollment(
     },
     { returnDocument: 'after' },
   );
-  if (!user) return { ok: false, reason: 'already-enabled' };
+  if (!user) return { ok: false, reason: guard && !(await User.exists({ _id: userId, 'mfa.totp.enabledAt': { $ne: null } })) ? 'stale' : 'already-enabled' };
   return { ok: true, backupCodes: codes, user, auditRecorded: await audit(crowi, 'two_factor.enabled', user) };
 }
 
-export async function disableTotp(crowi: Crowi, { userId }: { userId: UserId; now: Date }): Promise<DisableTotpResult> {
+export async function disableTotp(crowi: Crowi, { userId, guard }: { userId: UserId; now: Date; guard?: SelfServiceGuard }): Promise<DisableTotpResult> {
   const User = crowi.model('User');
   const user = await User.findOneAndUpdate(
-    { _id: userId, 'mfa.totp.enabledAt': { $ne: null } },
+    { _id: userId, 'mfa.totp.enabledAt': { $ne: null }, ...guardFilter(crowi, guard) },
     {
       // Unset, not null: a later `$set` of `mfa.totp.*` cannot traverse null.
       $unset: { 'mfa.totp': '' },
@@ -128,21 +152,28 @@ export async function disableTotp(crowi: Crowi, { userId }: { userId: UserId; no
     { returnDocument: 'after' },
   );
   if (!user) {
-    return (await User.exists({ _id: userId })) ? { ok: true, changed: false } : { ok: false, reason: 'user-not-found' };
+    const current = await User.findById(userId);
+    if (!current) return { ok: false, reason: 'user-not-found' };
+    return current.mfa?.totp?.enabledAt == null ? { ok: true, changed: false } : { ok: false, reason: 'stale' };
   }
   return { ok: true, changed: true, user, auditRecorded: await audit(crowi, 'two_factor.disabled', user) };
 }
 
 /** PATs and OAuth tokens stay: replacing backup codes is not a credential reset. */
-export async function replaceBackupCodes(crowi: Crowi, { userId, now }: { userId: UserId; now: Date }): Promise<ReplaceBackupCodesResult> {
+export async function replaceBackupCodes(
+  crowi: Crowi,
+  { userId, now, guard }: { userId: UserId; now: Date; guard?: SelfServiceGuard },
+): Promise<ReplaceBackupCodesResult> {
   const { codes, hashes } = newBackupCodes();
-  const user = await crowi.model('User').findOneAndUpdate(
-    { _id: userId, 'mfa.totp.enabledAt': { $ne: null } },
+  const User = crowi.model('User');
+  const user = await User.findOneAndUpdate(
+    { _id: userId, 'mfa.totp.enabledAt': { $ne: null }, ...guardFilter(crowi, guard) },
     {
       $set: {
         'mfa.totp.backupCodeHashes': hashes,
         'mfa.totp.backupCodesGeneratedAt': now,
         'mfa.totp.backupCodesConfirmedAt': null,
+        ...(guard?.proof?.method === 'totp' ? { lastUsedTotpStep: guard.proof.matchedStep } : {}),
         mfaChallenges: [],
         mfaAttempts: MFA_NO_ATTEMPTS,
       },
@@ -150,6 +181,6 @@ export async function replaceBackupCodes(crowi: Crowi, { userId, now }: { userId
     },
     { returnDocument: 'after' },
   );
-  if (!user) return { ok: false, reason: 'not-enabled' };
+  if (!user) return { ok: false, reason: (await User.exists({ _id: userId, 'mfa.totp.enabledAt': { $ne: null } })) ? 'stale' : 'not-enabled' };
   return { ok: true, backupCodes: codes, user, auditRecorded: await audit(crowi, 'two_factor.backup_codes_regenerated', user) };
 }

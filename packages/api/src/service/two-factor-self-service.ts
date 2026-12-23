@@ -1,13 +1,14 @@
 /**
  * What the signed-in user's own two-factor settings need on top of
  * `mfa-enrollment`: the status read, the backup code acknowledgement, and
- * spending a code before a change that does not check it itself.
+ * checking the second factor a change is asked with.
  */
 import type { TwoFactorMethod, TwoFactorStatusResponse } from '@crowi/api-contract';
 import type { Types } from 'mongoose';
 
 import type Crowi from 'src/crowi';
 import type { UserDocument } from 'src/models/user';
+import type { SecondFactorProof } from 'src/service/mfa-enrollment';
 import { matchBackupCodeHash } from 'src/util/backup-code';
 import { isEncryptionConfigured } from 'src/util/crypto';
 import { decryptMfaSecret, MfaSecretError } from 'src/util/mfa-secret-crypto';
@@ -73,49 +74,21 @@ export async function acknowledgeBackupCodes(
   return { ok: true, confirmed: totp.backupCodesGeneratedAt?.getTime() === generatedAt.getTime() && totp.backupCodesConfirmedAt != null };
 }
 
-const isEnabledNow = async (crowi: Crowi, userId: Types.ObjectId): Promise<boolean> =>
-  (await crowi.model('User').exists({ _id: userId, 'mfa.totp.enabledAt': { $ne: null } })) !== null;
-
-/** Raises the used-step high-water mark, so a code is accepted once. */
-export async function consumeTotpStep(
-  crowi: Crowi,
-  { userId, matchedStep }: { userId: Types.ObjectId; matchedStep: number },
-): Promise<{ ok: true } | { ok: false; reason: 'replay' | 'not-enabled' }> {
-  const updated = await crowi
-    .model('User')
-    .findOneAndUpdate(
-      { _id: userId, 'mfa.totp.enabledAt': { $ne: null }, $or: [{ lastUsedTotpStep: null }, { lastUsedTotpStep: { $lt: matchedStep } }] },
-      { $set: { lastUsedTotpStep: matchedStep } },
-      { returnDocument: 'after' },
-    );
-  if (updated) return { ok: true };
-  return { ok: false, reason: (await isEnabledNow(crowi, userId)) ? 'replay' : 'not-enabled' };
-}
-
-/** Pulls the matched hash, so two requests with the same backup code cannot both pass. */
-export async function consumeBackupCodeHash(
-  crowi: Crowi,
-  { userId, hash }: { userId: Types.ObjectId; hash: string },
-): Promise<{ ok: true } | { ok: false; reason: 'invalid' | 'not-enabled' }> {
-  const updated = await crowi
-    .model('User')
-    .findOneAndUpdate(
-      { _id: userId, 'mfa.totp.enabledAt': { $ne: null }, 'mfa.totp.backupCodeHashes': hash },
-      { $pull: { 'mfa.totp.backupCodeHashes': hash } },
-      { returnDocument: 'after' },
-    );
-  if (updated) return { ok: true };
-  return { ok: false, reason: (await isEnabledNow(crowi, userId)) ? 'invalid' : 'not-enabled' };
-}
-
-/** Checks and spends the second factor of an enrolled user loaded with `SELF_SERVICE_USER_SELECT`. */
-export async function verifySelfServiceFactor(
-  crowi: Crowi,
-  { user, method, code, now }: { user: UserDocument; method: TwoFactorMethod; code: string; now: Date },
-): Promise<{ ok: true } | { ok: false; reason: 'invalid' | 'replay' | 'secret-unusable' | 'not-enabled' }> {
+/** Checks the second factor of an enrolled user loaded with `SELF_SERVICE_USER_SELECT`, without spending it. */
+export async function verifySelfServiceFactor({
+  user,
+  method,
+  code,
+  now,
+}: {
+  user: UserDocument;
+  method: TwoFactorMethod;
+  code: string;
+  now: Date;
+}): Promise<{ ok: true; proof: SecondFactorProof } | { ok: false; reason: 'invalid' | 'replay' | 'secret-unusable' }> {
   if (method === 'backup_code') {
     const hash = matchBackupCodeHash(user.mfa?.totp?.backupCodeHashes ?? [], code);
-    return hash ? consumeBackupCodeHash(crowi, { userId: user._id, hash }) : { ok: false, reason: 'invalid' };
+    return hash ? { ok: true, proof: { method, hash } } : { ok: false, reason: 'invalid' };
   }
 
   let secret: string;
@@ -127,5 +100,6 @@ export async function verifySelfServiceFactor(
   }
   const verified = await verifyTotp(secret, code, now);
   if (!verified) return { ok: false, reason: 'invalid' };
-  return consumeTotpStep(crowi, { userId: user._id, matchedStep: verified.matchedStep });
+  if (user.lastUsedTotpStep != null && user.lastUsedTotpStep >= verified.matchedStep) return { ok: false, reason: 'replay' };
+  return { ok: true, proof: { method, matchedStep: verified.matchedStep } };
 }

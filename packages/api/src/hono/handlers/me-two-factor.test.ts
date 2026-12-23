@@ -420,6 +420,50 @@ describe('/me/two-factor', () => {
     }
   });
 
+  it.each([
+    ['the session is revoked', { $inc: { authVersion: 1 } }, 401],
+    ['the account is suspended', { $set: { status: 3 } }, 401],
+    ['the second factor generation moves', { $inc: { mfaFenceVersion: 1 } }, 400],
+  ])('writes nothing when %s between the code check and the change', async (_label, interleave, expected) => {
+    const run = (userId: unknown) => crowi.model('User').collection.updateOne({ _id: userId as Types.ObjectId }, interleave);
+    const { confirmTotpEnrollment, replaceBackupCodes, disableTotp } = enrollment;
+    const spies = [
+      jest.spyOn(enrollment, 'confirmTotpEnrollment').mockImplementation(async (c, input) => {
+        await run(input.userId);
+        return confirmTotpEnrollment(c, input);
+      }),
+      jest.spyOn(enrollment, 'replaceBackupCodes').mockImplementation(async (c, input) => {
+        await run(input.userId);
+        return replaceBackupCodes(c, input);
+      }),
+      jest.spyOn(enrollment, 'disableTotp').mockImplementation(async (c, input) => {
+        await run(input.userId);
+        return disableTotp(c, input);
+      }),
+    ];
+    try {
+      const pending = await newUser();
+      const started = await setup(pending.token);
+      // Enrollment has no earlier second factor, so only the session and the account can go stale.
+      if (expected === 401) {
+        const res = await confirm(pending.token, await currentCode(started.body.manualEntrySecret));
+        expect([res.status, codeOf(res)]).toEqual([401, 'AUTHENTICATION_REQUIRED']);
+        expect((await userRow(pending.id)).mfa.totp.enabledAt).toBeNull();
+      }
+      for (const change of [regenerate, disable]) {
+        const user = await newUser({ enrolled: true });
+        const res = await change(user.token, factor('backup_code', user.backupCodes[0]));
+        expect(res.status).toBe(expected);
+        const totp = (await userRow(user.id)).mfa.totp;
+        expect(totp.enabledAt).not.toBeNull();
+        // Neither replaced nor spent.
+        expect(totp.backupCodeHashes).toEqual(user.backupCodeHashes);
+      }
+    } finally {
+      spies.forEach((spy) => spy.mockRestore());
+    }
+  });
+
   describe('rate limit', () => {
     const attempt = (token: string, server?: Server) => call('post', '/setup/confirm', token, { code: '000000' }, { server });
 

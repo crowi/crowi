@@ -4,7 +4,7 @@ import { enrollTotpForTest } from 'src/test/mfa-fixtures';
 import { crowi } from 'src/test/setup';
 import { createTestUser } from 'src/test/test-helpers';
 
-import { acknowledgeBackupCodes, consumeBackupCodeHash, consumeTotpStep, readTwoFactorStatus, resolveInstanceDisplayName } from './two-factor-self-service';
+import { acknowledgeBackupCodes, readTwoFactorStatus, resolveInstanceDisplayName } from './two-factor-self-service';
 
 describe('service/two-factor-self-service', () => {
   const User = () => crowi.model('User');
@@ -24,26 +24,6 @@ describe('service/two-factor-self-service', () => {
   });
 
   const disable = () => User().collection.updateOne({ _id: userId }, { $unset: { mfa: '' } });
-
-  it('lets one of two concurrent uses of a time step through, and never an older step', async () => {
-    const results = await Promise.all([1, 2].map(() => consumeTotpStep(crowi, { userId, matchedStep: 100 })));
-    expect(results.filter((r) => r.ok)).toHaveLength(1);
-    expect(results.find((r) => !r.ok)).toEqual({ ok: false, reason: 'replay' });
-    expect(await consumeTotpStep(crowi, { userId, matchedStep: 99 })).toEqual({ ok: false, reason: 'replay' });
-    expect(await consumeTotpStep(crowi, { userId, matchedStep: 101 })).toEqual({ ok: true });
-
-    await disable();
-    expect(await consumeTotpStep(crowi, { userId, matchedStep: 102 })).toEqual({ ok: false, reason: 'not-enabled' });
-  });
-
-  it('lets one of two concurrent uses of a backup code through', async () => {
-    const results = await Promise.all([1, 2].map(() => consumeBackupCodeHash(crowi, { userId, hash: hashes[0] })));
-    expect(results.filter((r) => r.ok)).toHaveLength(1);
-    expect(results.find((r) => !r.ok)).toEqual({ ok: false, reason: 'invalid' });
-
-    await disable();
-    expect(await consumeBackupCodeHash(crowi, { userId, hash: hashes[1] })).toEqual({ ok: false, reason: 'not-enabled' });
-  });
 
   it('reports the status without loading the secrets', async () => {
     const status = await readTwoFactorStatus(crowi, { userId });

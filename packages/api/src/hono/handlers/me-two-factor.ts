@@ -123,34 +123,40 @@ export const registerMeTwoFactorRoutes = <E extends OpenAPIHono<CrowiHonoBinding
   app.use(REGENERATE_PATH, guard, limit);
   app.on('DELETE', ROOT_PATH, guard, limit);
 
-  /** Password, enrollment, then the second factor, which is spent when it passes. */
+  /** What the middleware authenticated; a change made with an older value writes nothing. */
+  const sessionGuard = (c: Context<CrowiHonoBindings>) => ({
+    authVersion: c.get('user').authVersion ?? 0,
+    mfaFenceVersion: c.get('user').mfaFenceVersion ?? 0,
+  });
+
+  /** Password, enrollment, then the second factor. Passing returns the proof for the change to spend. */
   const checkFactor = async (user: UserDocument, { password, method, code }: TwoFactorFactorRequest, now: Date) => {
-    if (!user.isPasswordSet()) return { status: 409 as const, body: PASSWORD_REQUIRED_BODY };
-    if (!user.isPasswordValid(password)) return { status: 400 as const, body: CURRENT_PASSWORD_INVALID_BODY };
-    if (!isTotpEnabled(user)) return { status: 409 as const, body: NOT_ENABLED_BODY };
+    const refuse = <T>(status: 400 | 409 | 503, body: T) => ({ ok: false as const, status, body });
+    if (!user.isPasswordSet()) return refuse(409, PASSWORD_REQUIRED_BODY);
+    if (!user.isPasswordValid(password)) return refuse(400, CURRENT_PASSWORD_INVALID_BODY);
+    if (!isTotpEnabled(user)) return refuse(409, NOT_ENABLED_BODY);
 
-    const verified = await verifySelfServiceFactor(crowi, { user, method, code, now });
-    if (verified.ok) return null;
+    const verified = await verifySelfServiceFactor({ user, method, code, now });
+    if (verified.ok) return { ok: true as const, proof: verified.proof };
     debug('factor refused: user=%s reason=%s', user._id, verified.reason);
-    if (verified.reason === 'secret-unusable') return { status: 503 as const, body: ENCRYPTION_UNAVAILABLE_BODY };
-    if (verified.reason === 'not-enabled') return { status: 409 as const, body: NOT_ENABLED_BODY };
-    return { status: 400 as const, body: CODE_INVALID_BODY };
+    if (verified.reason === 'secret-unusable') return refuse(503, ENCRYPTION_UNAVAILABLE_BODY);
+    return refuse(400, CODE_INVALID_BODY);
   };
 
-  /**
-   * The new codes with a pair under the bumped `authVersion`, or `null` when
-   * something else revoked the session after this request was authenticated.
-   */
-  const backupCodesBody = (c: Context<CrowiHonoBindings>, updated: UserDocument, backupCodes: string[], now: Date) => {
-    if (updated.authVersion !== (c.get('user').authVersion ?? 0) + 1) return null;
-    const tokens = reissueSession(crowi, { user: updated, ...sessionAssurance(c, now) });
-    return {
-      ...tokens,
-      user: toAuthUser(updated),
-      backupCodes,
-      backupCodesGeneratedAt: (updated.mfa?.totp?.backupCodesGeneratedAt ?? now).toISOString(),
-    };
+  /** A guarded change wrote nothing: false when the session or account is gone, true when only the second factor moved. */
+  const sessionStands = async (c: Context<CrowiHonoBindings>) => {
+    const User = crowi.model('User');
+    const current = await User.findById(c.get('user')._id);
+    return current?.status === User.STATUS_ACTIVE && (current.authVersion ?? 0) === (c.get('user').authVersion ?? 0);
   };
+
+  /** The new codes with a pair under the bumped `authVersion`. */
+  const backupCodesBody = (c: Context<CrowiHonoBindings>, updated: UserDocument, backupCodes: string[], now: Date) => ({
+    ...reissueSession(crowi, { user: updated, ...sessionAssurance(c, now) }),
+    user: toAuthUser(updated),
+    backupCodes,
+    backupCodesGeneratedAt: (updated.mfa?.totp?.backupCodesGeneratedAt ?? now).toISOString(),
+  });
 
   return app
     .openapi(getTwoFactorStatusRoute, async (c) => {
@@ -197,16 +203,18 @@ export const registerMeTwoFactorRoutes = <E extends OpenAPIHono<CrowiHonoBinding
       const { code } = c.req.valid('json');
       try {
         const now = new Date();
-        const confirmed = await confirmTotpEnrollment(crowi, { userId: c.get('user')._id, code, now });
+        const confirmed = await confirmTotpEnrollment(crowi, { userId: c.get('user')._id, code, now, guard: sessionGuard(c) });
         if (!confirmed.ok) {
           debug('confirm refused: user=%s reason=%s', c.get('user')._id, confirmed.reason);
+          if (confirmed.reason === 'stale') {
+            return (await sessionStands(c)) ? c.json(CODE_INVALID_BODY, 400) : c.json(AUTHENTICATION_REQUIRED_BODY, 401);
+          }
           if (confirmed.reason === 'invalid-code') return c.json(CODE_INVALID_BODY, 400);
           if (confirmed.reason === 'already-enabled') return c.json(ALREADY_ENABLED_BODY, 409);
           if (confirmed.reason === 'secret-unusable') return c.json(ENCRYPTION_UNAVAILABLE_BODY, 503);
           return c.json(ENROLLMENT_EXPIRED_BODY, 409);
         }
-        const body = backupCodesBody(c, confirmed.user, confirmed.backupCodes, now);
-        return body ? c.json(body, 200) : c.json(AUTHENTICATION_REQUIRED_BODY, 401);
+        return c.json(backupCodesBody(c, confirmed.user, confirmed.backupCodes, now), 200);
       } catch (error) {
         debug('confirmTwoFactorSetup failed:', error);
         return c.json(INTERNAL_ERROR_BODY, 500);
@@ -233,13 +241,16 @@ export const registerMeTwoFactorRoutes = <E extends OpenAPIHono<CrowiHonoBinding
         const now = new Date();
         const user = await loadSelfServiceUser(crowi, c.get('user')._id);
         if (!user) return c.json(AUTHENTICATION_REQUIRED_BODY, 401);
-        const refused = await checkFactor(user, c.req.valid('json'), now);
-        if (refused) return c.json(refused.body, refused.status);
+        const factor = await checkFactor(user, c.req.valid('json'), now);
+        if (!factor.ok) return c.json(factor.body, factor.status);
 
-        const replaced = await replaceBackupCodes(crowi, { userId: user._id, now });
-        if (!replaced.ok) return c.json(NOT_ENABLED_BODY, 409);
-        const body = backupCodesBody(c, replaced.user, replaced.backupCodes, now);
-        return body ? c.json(body, 200) : c.json(AUTHENTICATION_REQUIRED_BODY, 401);
+        const guard = { ...sessionGuard(c), mfaFenceVersion: user.mfaFenceVersion ?? 0, proof: factor.proof };
+        const replaced = await replaceBackupCodes(crowi, { userId: user._id, now, guard });
+        if (!replaced.ok) {
+          if (replaced.reason === 'not-enabled') return c.json(NOT_ENABLED_BODY, 409);
+          return (await sessionStands(c)) ? c.json(CODE_INVALID_BODY, 400) : c.json(AUTHENTICATION_REQUIRED_BODY, 401);
+        }
+        return c.json(backupCodesBody(c, replaced.user, replaced.backupCodes, now), 200);
       } catch (error) {
         debug('regenerateBackupCodes failed:', error);
         return c.json(INTERNAL_ERROR_BODY, 500);
@@ -250,12 +261,16 @@ export const registerMeTwoFactorRoutes = <E extends OpenAPIHono<CrowiHonoBinding
         const now = new Date();
         const user = await loadSelfServiceUser(crowi, c.get('user')._id);
         if (!user) return c.json(AUTHENTICATION_REQUIRED_BODY, 401);
-        const refused = await checkFactor(user, c.req.valid('json'), now);
-        if (refused) return c.json(refused.body, refused.status);
+        const factor = await checkFactor(user, c.req.valid('json'), now);
+        if (!factor.ok) return c.json(factor.body, factor.status);
 
         // `changed: false` means a concurrent request already turned it off.
-        const disabled = await disableTotp(crowi, { userId: user._id, now });
-        if (!disabled.ok) return c.json(AUTHENTICATION_REQUIRED_BODY, 401);
+        const guard = { ...sessionGuard(c), mfaFenceVersion: user.mfaFenceVersion ?? 0, proof: factor.proof };
+        const disabled = await disableTotp(crowi, { userId: user._id, now, guard });
+        if (!disabled.ok) {
+          if (disabled.reason === 'user-not-found') return c.json(AUTHENTICATION_REQUIRED_BODY, 401);
+          return (await sessionStands(c)) ? c.json(CODE_INVALID_BODY, 400) : c.json(AUTHENTICATION_REQUIRED_BODY, 401);
+        }
         return c.json({ disabled: true as const }, 200);
       } catch (error) {
         debug('disableTwoFactor failed:', error);
