@@ -30,10 +30,12 @@ import UniformTypeIdentifiers
 let src = CommandLine.arguments[1]
 let dst = CommandLine.arguments[2]
 let size = 1024
-// The mark occupies this fraction of the canvas. iOS crops the corners
-// with its own superellipse, so a glyph that runs edge to edge loses its
-// extremities; ~60% is where Apple's own icons sit.
-let markFraction: CGFloat = 0.58
+// The logo image is drawn at this fraction of the canvas. Its own transparent
+// margin is part of that: the visible mark fills 87.4% of the 840px source, so
+// 0.763 puts the mark itself at two thirds of the icon. A source with a
+// different margin needs a different value. iOS crops the corners with its own
+// superellipse; the mark is a circle, so it stays clear of them at this size.
+let markFraction: CGFloat = 0.763
 
 // Draw in a NAMED sRGB space, and build the gradient's colours IN it —
 // `CGColor(red:green:blue:alpha:)` makes a device-RGB colour whatever space the
