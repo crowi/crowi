@@ -78,6 +78,7 @@ import { registerAccessChangeRestoreRoutes } from './handlers/access-change-rest
 import { registerAccessRoleRoutes } from './handlers/access-roles';
 import { registerAdminRolesRoutes } from './handlers/admin/roles';
 import { registerAdminSearchRoutes } from './handlers/admin/search';
+import { registerAdminSearchMissRoutes } from './handlers/admin/search-misses';
 import { registerAdminSecurityRoutes } from './handlers/admin/security';
 import { registerAdminWikiGuidelinesRoutes } from './handlers/admin/wiki-guidelines';
 import { registerAdminStorageRoutes } from './handlers/admin/storage';
@@ -557,7 +558,8 @@ export const buildHonoApp = (crowi: Crowi) => {
   const withAdminMail = registerAdminMailRoutes(withAdminAiIntegrations, crowi);
   const withAdminStorage = registerAdminStorageRoutes(withAdminMail, crowi);
   const withAdminSearch = registerAdminSearchRoutes(withAdminStorage, crowi);
-  const withAdminUsers = registerAdminUsersRoutes(withAdminSearch, crowi);
+  const withAdminSearchMisses = registerAdminSearchMissRoutes(withAdminSearch, crowi);
+  const withAdminUsers = registerAdminUsersRoutes(withAdminSearchMisses, crowi);
   const withAdminPlugins = registerAdminPluginsRoutes(withAdminUsers, crowi);
   const withAdminArtifact = registerAdminArtifactRoutes(withAdminPlugins, crowi);
   // RFC-0026 — Role and access administration. One dispatcher serves both, so a mutation begun on one

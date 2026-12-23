@@ -24,6 +24,7 @@ export * from './page-deletion';
 export * from './plugins';
 export * from './roles';
 export * from './search';
+export * from './search-misses';
 export * from './security';
 export * from './storage';
 export * from './users';

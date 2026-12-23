@@ -32,6 +32,7 @@ import { adminMailRoutes } from './mail';
 import { adminPageDeletionRoutes } from './page-deletion';
 import { adminPluginsRoutes } from './plugins';
 import { adminSearchRoutes } from './search';
+import { adminSearchMissRoutes } from './search-misses';
 import { adminSecurityRoutes } from './security';
 import { adminStorageRoutes } from './storage';
 import { adminUsersRoutes } from './users';
@@ -50,6 +51,7 @@ const allAdminRoutes = [
   ...Object.entries(adminPageDeletionRoutes),
   ...Object.entries(adminStorageRoutes),
   ...Object.entries(adminSearchRoutes),
+  ...Object.entries(adminSearchMissRoutes),
   ...Object.entries(adminUsersRoutes),
   ...Object.entries(adminPluginsRoutes),
 ];

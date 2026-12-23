@@ -48,6 +48,7 @@ import {
   adminPluginsRoutes,
   adminRolesRoutes,
   adminSearchRoutes,
+  adminSearchMissRoutes,
   adminSecurityRoutes,
   adminStorageRoutes,
   adminWikiGuidelinesRoutes,
@@ -554,6 +555,7 @@ const routeGroups = [
   adminMailRoutes,
   adminStorageRoutes,
   adminSearchRoutes,
+  adminSearchMissRoutes,
   adminUsersRoutes,
   adminPluginsRoutes,
   // The `/admin/artifact` GET/PUT routes are registered right after the

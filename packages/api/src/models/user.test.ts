@@ -1,5 +1,9 @@
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { format } from 'node:util';
+
+import Debug from 'debug';
 
 import { captureQueries, makeUser, newId, readPreferenceMode } from 'src/test/authorization-fixtures';
 import { crowi } from 'src/test/setup';
@@ -289,6 +293,26 @@ describe('User', () => {
       expect(source).not.toMatch(/Math\.random\(/);
       expect(source).toMatch(/crypto\.randomInt\(/);
     });
+  });
+
+  it('verifies a legacy SHA-256 password without writing either hash to the debug log', () => {
+    const hash = createHash('sha256').update(`${crowi.env.PASSWORD_SEED}correct horse`).digest('hex');
+    const user = new User({ password: hash });
+    const lines: string[] = [];
+    const enabled = Debug.disable();
+    const log = jest.spyOn(Debug, 'log').mockImplementation((...args: unknown[]) => {
+      lines.push(format(...args));
+    });
+    Debug.enable('crowi:models:user');
+    try {
+      expect(user.isPasswordValid('correct horse')).toBe(true);
+      expect(user.isPasswordValid('wrong')).toBe(false);
+    } finally {
+      Debug.enable(enabled);
+      log.mockRestore();
+    }
+    expect(lines.length).toBeGreaterThan(0);
+    expect(lines.join('\n')).not.toMatch(/[0-9a-f]{64}/);
   });
 
   describe('Username validation (feature-username-validation-contract)', () => {

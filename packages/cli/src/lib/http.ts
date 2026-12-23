@@ -1,4 +1,6 @@
 import { PageWriteNotGrantedErrorSchema, type PageWriteRefusalDetails } from '@crowi/api-contract';
+// Named import so only the version string is bundled (see `cli.ts`).
+import { version as CLI_VERSION } from '../../package.json';
 import { formatArtifactRejection } from './artifact-rejection';
 import type { Profile } from './config';
 import { stripTrailingSlash } from './config';
@@ -166,6 +168,7 @@ export function apiUrl(endpoint: string, path: string, query?: AuthedFetchOption
 function buildHeaders(profile: Profile, opts: AuthedFetchOptions): Record<string, string> {
   const headers: Record<string, string> = {
     Accept: 'application/json',
+    'User-Agent': `crowi-cli/${CLI_VERSION}`,
     ...opts.headers,
   };
   const token = profile.tokens?.accessToken;

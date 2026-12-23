@@ -158,11 +158,11 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
               extends to the right, so the header shifts by half the extra width
               to keep its left edge on the article's. `left`, not a transform,
               so nothing inside gains a new containing block. */}
-                <div className="crowi-reading-app-row max-w-4xl mx-auto px-4 py-3 flex items-center gap-4 min-[1280px]:max-[1440px]:group-has-[[data-toc-columns]]/shell:max-w-[calc(var(--shell-pair)+2rem)] min-[1440px]:group-has-[[data-toc-columns=wide]]/shell:relative min-[1440px]:group-has-[[data-toc-columns=wide]]/shell:left-[var(--shell-rail-shift)] min-[1440px]:group-has-[[data-toc-columns=wide]]/shell:max-w-[calc(var(--shell-pair)+2rem)]">
+                <div className="crowi-reading-app-row max-w-4xl mx-auto px-4 py-3 flex items-center gap-1 min-[360px]:gap-4 min-[1280px]:max-[1440px]:group-has-[[data-toc-columns]]/shell:max-w-[calc(var(--shell-pair)+2rem)] min-[1440px]:group-has-[[data-toc-columns=wide]]/shell:relative min-[1440px]:group-has-[[data-toc-columns=wide]]/shell:left-[var(--shell-rail-shift)] min-[1440px]:group-has-[[data-toc-columns=wide]]/shell:max-w-[calc(var(--shell-pair)+2rem)]">
                   {/* `relative` so the sidebar control can hang off the left of
               this cluster on viewports with a gutter to spare — see
               `SidebarFlyout`. */}
-                  <div className="relative flex items-center gap-1 min-w-0 shrink-0">
+                  <div className="relative flex items-center gap-1 min-w-0 md:shrink-0">
                     {/* Below 1440px the left rail has no room beside the centred
                 column and hides; this brings the same navigation back as a
                 panel over the content. Leads the cluster so it lines up with
@@ -178,7 +178,7 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
                       // nowhere to hang it without pushing it off-screen, so it
                       // goes back in the flow and the logo shifts instead — better
                       // a logo that moves than a control that cannot be reached.
-                      className="crowi-reading-sidebar-trigger min-[960px]:absolute min-[960px]:top-1/2 min-[960px]:right-full min-[960px]:mr-1 min-[960px]:-translate-y-1/2"
+                      className="crowi-reading-sidebar-trigger shrink-0 min-[960px]:absolute min-[960px]:top-1/2 min-[960px]:right-full min-[960px]:mr-1 min-[960px]:-translate-y-1/2"
                     />
                     <SiteBrand />
                     {/* Mobile (< md) search trigger next to the logo — the desktop
@@ -186,7 +186,7 @@ export default function AuthLayout({ children }: { children: React.ReactNode }) 
                     <MobileSearch />
                   </div>
                   <GlobalSearchInput />
-                  <div className="flex items-center gap-2 ml-auto">
+                  <div className="flex shrink-0 items-center gap-0 min-[360px]:gap-2 ml-auto">
                     {/* 機密注意書き — app:confidential 設定時に常時表示。スクショ/
                 印刷で機密文書と分かるよう右クラスタ先頭に控えめに出す。 */}
                     <ConfidentialNotice />

@@ -1241,6 +1241,22 @@ describe('Routes /api attachments (Hono)', () => {
       expect(res.headers['content-disposition']).toBe(`inline; filename*=UTF-8''${encodeURIComponent('my pixel.png')}`);
     });
 
+    it('percent-escapes the characters RFC 8187 reserves in the filename, on both delivery routes', async () => {
+      const page = await createPageViaApi(accessToken, `${PATH_PREFIX}original-name-escaping`, '# name');
+      const upload = await request(app)
+        .post(`/api/pages/${page._id}/attachments`)
+        .set(authHeaders(accessToken))
+        .attach('file', pngBuffer, { filename: 'plain.png', contentType: 'image/png' });
+      const id = upload.body.attachment._id;
+      await crowi.model('Attachment').updateOne({ _id: id }, { $set: { originalName: "it's (1)*.png" } });
+
+      for (const suffix of ['', '/original']) {
+        const res = await request(app).get(`/api/attachments/${id}${suffix}`).set(authHeaders(accessToken));
+        expect(res.status).toBe(200);
+        expect(res.headers['content-disposition']).toBe(`inline; filename*=UTF-8''it%27s%20%281%29%2A.png`);
+      }
+    });
+
     it('403 INSUFFICIENT_SCOPE for a pages:read-only OAuth token (requires attachments:read explicitly, §3)', async () => {
       const page = await createPageViaApi(accessToken, `${PATH_PREFIX}original-scope-insufficient`, '# scope');
       const upload = await request(app)

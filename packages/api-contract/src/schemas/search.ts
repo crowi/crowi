@@ -31,6 +31,11 @@ export const SearchPagesRequestSchema = z.object({
   type: SearchPageTypeSchema.optional(),
   page: z.coerce.number().int().min(1).default(1),
   limit: z.coerce.number().int().min(1).max(100).default(50),
+  preview: z
+    .preprocess((v) => v === true || v === 'true' || v === '1', z.boolean())
+    .optional()
+    .default(false)
+    .describe('Set by suggestion requests made while the user is still typing; such searches are not recorded.'),
 });
 export type SearchPagesRequest = z.infer<typeof SearchPagesRequestSchema>;
 

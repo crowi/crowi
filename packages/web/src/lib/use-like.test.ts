@@ -384,7 +384,7 @@ describe('useToggleLike — searchKeys family (D-2 registry)', () => {
     meta: { total: number; results: number };
     data: Array<{ pageId: string; path: string; page: PageSlice }>;
   }
-  const KEY = ['search', 'pages', 'hello', null, null, 1] as const;
+  const KEY = ['search', 'pages', 'hello', null, null, 1, false] as const;
 
   it('patches data[].page', async () => {
     const client = makeClient();
@@ -436,7 +436,7 @@ describe("useToggleLike — post-toggle invalidation spans every D-2 registry fa
       total: 1,
     });
     client.setQueryData(['user', 'alice'], { recentPages: [{ _id: PAGE_ID, isLiked: false, likerCount: 1 }] });
-    client.setQueryData(['search', 'pages', 'hello', null, null, 1], {
+    client.setQueryData(['search', 'pages', 'hello', null, null, 1, false], {
       meta: { total: 1, results: 1 },
       data: [{ pageId: PAGE_ID, path: '/hello', page: { _id: PAGE_ID, isLiked: false, likerCount: 1 } }],
     });
@@ -459,7 +459,7 @@ describe("useToggleLike — post-toggle invalidation spans every D-2 registry fa
     expect(client.getQueryState(['page', { path: '/docs/example' }])?.isInvalidated).toBe(true);
     expect(client.getQueryState(['pages', 'list', { path: '/docs/' }])?.isInvalidated).toBe(true);
     expect(client.getQueryState(['user', 'alice'])?.isInvalidated).toBe(true);
-    expect(client.getQueryState(['search', 'pages', 'hello', null, null, 1])?.isInvalidated).toBe(true);
+    expect(client.getQueryState(['search', 'pages', 'hello', null, null, 1, false])?.isInvalidated).toBe(true);
     expect(client.getQueryState(['me', 'recently-viewed'])?.isInvalidated).toBe(true);
     expect(client.getQueryState(['pages', 'list', { path: '/other/' }])?.isInvalidated ?? false).toBe(false);
   });
