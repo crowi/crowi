@@ -1001,12 +1001,19 @@ export function completeProviderLink(deps: FederatedAuthRouteDeps): RouteHandler
 
       const record = consumeOutcome.record;
       const User = crowi.model('User');
-      const freshUser = await User.findById(record.userId).select('status authVersion');
-      if (!freshUser || freshUser.status !== User.STATUS_ACTIVE || (freshUser.authVersion ?? 0) !== record.authVersion) {
-        return c.json(FEDERATED_LINK_AUTH_STATE_CHANGED_BODY, 409);
-      }
+      const stillAuthorized = async () => {
+        const fresh = await User.findById(record.userId).select('status authVersion').read('primary');
+        return fresh !== null && fresh.status === User.STATUS_ACTIVE && (fresh.authVersion ?? 0) === record.authVersion;
+      };
+      if (!(await stillAuthorized())) return c.json(FEDERATED_LINK_AUTH_STATE_CHANGED_BODY, 409);
 
       const outcome = await linkingTerminal.link({ userId: record.userId, provider: record.provider, providerUserId: record.providerUserId });
+      // The identity and the User are two documents: a password change, a suspension or turning two-factor on
+      // can land between the fence and the insert. Whichever way they interleave, one of the two reads sees it.
+      if (outcome.kind === 'linked' && !(await stillAuthorized())) {
+        await crowi.model('UserIdentity').deleteOne({ userId: record.userId, provider: record.provider, providerUserId: record.providerUserId });
+        return c.json(FEDERATED_LINK_AUTH_STATE_CHANGED_BODY, 409);
+      }
       if (outcome.kind === 'linked' || outcome.kind === 'already_linked_here') {
         return c.json({ result: 'linked' as const }, 200);
       }

@@ -1943,7 +1943,7 @@ describe('federated auth (RFC-0014 phase 1)', () => {
           expect(getRes.body.error.code).toBe('LINK_COMPLETION_CONSUMED');
         });
 
-        it('the fresh read SUCCEEDS (ACTIVE, matching authVersion) but a suspend/authVersion-bump lands AFTER that read and BEFORE the terminal insert: the insert still lands, no compensating delete (design decision 15, the sanctioned few-ms window)', async () => {
+        it('the fresh read SUCCEEDS (ACTIVE, matching authVersion) but a suspend/authVersion-bump lands AFTER that read and BEFORE the terminal insert: 409 FEDERATED_LINK_AUTH_STATE_CHANGED, and the identity it inserted does not stay', async () => {
           crowi
             .getPlugins()
             .auth.register(
@@ -1960,9 +1960,7 @@ describe('federated auth (RFC-0014 phase 1)', () => {
             async link(input) {
               // Simulates a suspend/authVersion bump landing in the tiny
               // window AFTER this request's own fresh-read fence already
-              // passed (it is that fence's job to catch a change BEFORE the
-              // insert, not one that happens strictly after — see design
-              // decision 15).
+              // passed: only the second read, after the insert, sees it.
               await User.updateOne({ _id: user._id }, { $inc: { authVersion: 1 }, status: User.STATUS_SUSPENDED });
               return realTerminal.link(input);
             },
@@ -1975,16 +1973,13 @@ describe('federated auth (RFC-0014 phase 1)', () => {
               method: 'POST',
               headers: { authorization: `Bearer ${token}` },
             });
-            expect(res.status).toBe(200);
-            expect(await res.json()).toEqual({ result: 'linked' });
+            expect(res.status).toBe(409);
+            expect((await res.json()).error.code).toBe('FEDERATED_LINK_AUTH_STATE_CHANGED');
           } finally {
             await User.updateOne({ _id: user._id }, { status: User.STATUS_ACTIVE });
           }
 
-          // The row inserted by the terminal is NOT compensating-deleted —
-          // it remains, even though the user is (as of just now) suspended.
-          const identity = await crowi.model('UserIdentity').findOne({ provider: 'fed-ac11-interleave', providerUserId: 'ac11-interleave-sub' });
-          expect(String(identity?.userId)).toBe(String(user._id));
+          expect(await crowi.model('UserIdentity').exists({ provider: 'fed-ac11-interleave', providerUserId: 'ac11-interleave-sub' })).toBeNull();
         });
       });
 
