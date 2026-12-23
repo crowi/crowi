@@ -411,7 +411,13 @@ function FeedBuilderForm({ schema, ...props }: FeedBuilderProps & { schema: Feed
   ];
 
   return (
-    <form ref={formRef} noValidate onSubmit={onSubmit} className="min-w-0 space-y-6 [&_button]:scroll-mb-28 [&_input]:scroll-mb-28 [&_textarea]:scroll-mb-28">
+    // Everything that can take focus leaves room for the sticky save bar when it is scrolled into view.
+    <form
+      ref={formRef}
+      noValidate
+      onSubmit={onSubmit}
+      className="min-w-0 space-y-6 [&_a]:scroll-mb-28 [&_button]:scroll-mb-28 [&_input]:scroll-mb-28 [&_summary]:scroll-mb-28 [&_textarea]:scroll-mb-28 [&_[tabindex]]:scroll-mb-28"
+    >
       <h1 className="text-2xl font-semibold">{snapshot ? m['feeds.builder.edit_title']() : m['feeds.builder.new_title']()}</h1>
 
       <FormErrorList errors={summary.length > 0 ? [m['feeds.builder.validation_summary'](), ...summary] : []} />
