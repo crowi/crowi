@@ -158,10 +158,14 @@ location ~ ^/(collab|presence|notifications)(/|$) {
   proxy_http_version 1.1;
   proxy_set_header Upgrade    $http_upgrade;
   proxy_set_header Connection "upgrade";
+  proxy_set_header Host $http_host;
   proxy_read_timeout 3600s;   # keep long-lived WS connections open
 }
 
-location / { proxy_pass http://web:3000; }
+location / {
+  proxy_pass http://web:3000;
+  proxy_set_header Host $http_host;
+}
 ```
 
 Raw attachment delivery (`/api/attachments/<id>`, `<id>/original`, `by-key/*`)
@@ -236,6 +240,30 @@ The URL that the MCP tool `crowi_begin_attachment_upload` issues receives the fi
 
 - In a setup where requests reach the api through the Next.js rewrite (the front proxy does not send `/api` straight to the api), the Next proxy has a 30-second timeout. The api may keep saving after that timeout cuts the connection, so users are told to check the attachment list before sending again.
 - The token is part of this URL's path. If the front proxy writes URLs to its access log, the token ends up there too (it expires after 10 minutes). The api itself does not log request URLs.
+
+## Content-Security-Policy and the front proxy
+
+The web app sends its own `Content-Security-Policy` on every page, with a nonce
+that changes on each response. A front proxy or CDN has to:
+
+- **Pass that header through and not add its own `Content-Security-Policy`.**
+  Browsers enforce all policies together, so an extra one can only block more,
+  and on `/api/*` or `/_artifact-frame` it would also intersect with the
+  attachment and artifact policies. **If your proxy already sets one, remove it
+  when you upgrade.**
+- **Leave the api's headers intact** on `/api/*` and `/files/*`
+  (`Content-Security-Policy: sandbox`, `X-Content-Type-Options`).
+- **Not cache HTML**, because a cached page would carry a stale nonce.
+- **Forward the original `Host` header** (Caddy does by default; nginx needs
+  `proxy_set_header Host $http_host;`, as in the example above — `$host` drops
+  the port). The policy allows same-origin WebSockets by that name, so nginx's
+  default (`web:3000`) makes the browser block them.
+- **On separate origins, set `NEXT_PUBLIC_API_URL` and, for WebSockets,
+  `NEXT_PUBLIC_COLLAB_URL`** as runtime env on the web container. No new
+  variable is needed. Values baked in at build time are used too when no runtime
+  value is set.
+
+See [Configuration](./configuration) for what the policy allows.
 
 ## Attachment delivery and headers
 
