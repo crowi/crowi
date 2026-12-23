@@ -32,6 +32,7 @@ const BASE_SETTINGS: SecuritySettings = {
   registrationWhiteList: [],
   linkCardEnabled: true,
   htmlSanitizationEnabled: true,
+  trustedProxyCidrs: [],
 };
 
 afterEach(() => {
@@ -43,6 +44,8 @@ afterEach(() => {
 const linkCardSwitch = () => screen.getByRole('switch', { name: m['admin.security.field_link_card_label']() });
 const htmlSwitch = () => screen.getByRole('switch', { name: m['admin.security.field_html_sanitization_label']() });
 const submitButton = () => screen.getByRole('button', { name: m['admin.common.submit']() });
+const whitelistInput = () => screen.getByRole('textbox', { name: m['admin.security.field_whitelist_label']() });
+const proxyInput = () => screen.getByRole('textbox', { name: m['admin.security.field_trusted_proxy_cidrs_label']() });
 const sentPayload = (call = 0) => mutateAsync.mock.calls[call][0] as UpdateSecuritySettingsRequest;
 
 describe('SecurityForm — linkCardEnabled Switch', () => {
@@ -123,7 +126,7 @@ describe('SecurityForm — htmlSanitizationEnabled Switch', () => {
   it('a whitelist-only change sends only registrationWhiteList; a whitespace-only edit sends nothing', async () => {
     mutateAsync.mockResolvedValueOnce({ ...BASE_SETTINGS, registrationWhiteList: ['example.com'] });
     render(<SecurityForm settings={BASE_SETTINGS} />);
-    const textarea = screen.getByRole('textbox');
+    const textarea = whitelistInput();
 
     fireEvent.change(textarea, { target: { name: 'registrationWhiteListRaw', value: '  \n\n ' } });
     expect(submitButton()).toBeDisabled();
@@ -139,7 +142,7 @@ describe('SecurityForm — htmlSanitizationEnabled Switch', () => {
     mutateAsync.mockResolvedValueOnce({ ...BASE_SETTINGS, registrationWhiteList: [] });
     render(<SecurityForm settings={{ ...BASE_SETTINGS, registrationWhiteList: ['example.com'] }} />);
 
-    fireEvent.change(screen.getByRole('textbox'), { target: { name: 'registrationWhiteListRaw', value: '' } });
+    fireEvent.change(whitelistInput(), { target: { name: 'registrationWhiteListRaw', value: '' } });
     fireEvent.click(submitButton());
 
     await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(1));
@@ -176,7 +179,7 @@ describe('SecurityForm — htmlSanitizationEnabled Switch', () => {
 
     expect(htmlSwitch()).toBeDisabled();
     expect(linkCardSwitch()).toBeDisabled();
-    expect(screen.getByRole('textbox')).toBeDisabled();
+    expect(whitelistInput()).toBeDisabled();
     expect(screen.getByRole('combobox')).toBeDisabled();
     expect(screen.getByRole('button', { name: m['admin.common.submit_pending']() })).toBeDisabled();
     fireEvent.submit(screen.getByRole('button', { name: m['admin.common.submit_pending']() }).closest('form') as HTMLFormElement);
@@ -188,7 +191,7 @@ describe('SecurityForm — htmlSanitizationEnabled Switch', () => {
     isPendingRef.value = false;
     rerender(<SecurityForm settings={BASE_SETTINGS} />);
     expect(htmlSwitch()).not.toBeDisabled();
-    expect(screen.getByRole('textbox')).not.toBeDisabled();
+    expect(whitelistInput()).not.toBeDisabled();
   });
 
   it('keeps the input and baseline after a failure, shows the error only, and re-sends the same changes', async () => {
@@ -207,5 +210,39 @@ describe('SecurityForm — htmlSanitizationEnabled Switch', () => {
     fireEvent.click(submitButton());
     await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(2));
     expect(sentPayload(1)).toEqual({ htmlSanitizationEnabled: false });
+  });
+});
+
+describe('SecurityForm — trusted proxy CIDRs', () => {
+  it('shows the stored entries one per line, and treats a missing field from an older API as empty', () => {
+    render(<SecurityForm settings={{ ...BASE_SETTINGS, trustedProxyCidrs: ['10.0.0.0/8', '192.168.1.5'] }} />);
+    expect(proxyInput()).toHaveValue('10.0.0.0/8\n192.168.1.5');
+    cleanup();
+    const { trustedProxyCidrs: _omitted, ...legacy } = BASE_SETTINGS;
+    render(<SecurityForm settings={legacy as SecuritySettings} />);
+    expect(proxyInput()).toHaveValue('');
+    expect(submitButton()).toBeDisabled();
+  });
+
+  it('sends only the trimmed, non-empty lines of the changed field', async () => {
+    mutateAsync.mockResolvedValueOnce({ ...BASE_SETTINGS, trustedProxyCidrs: ['10.0.0.0/8'] });
+    render(<SecurityForm settings={BASE_SETTINGS} />);
+
+    fireEvent.change(proxyInput(), { target: { name: 'trustedProxyCidrsRaw', value: ' 10.0.0.0/8 \r\n\n' } });
+    fireEvent.click(submitButton());
+
+    await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(1));
+    expect(sentPayload()).toEqual({ trustedProxyCidrs: ['10.0.0.0/8'] });
+  });
+
+  it('shows the API validation error and keeps the input', async () => {
+    mutateAsync.mockRejectedValueOnce(new Error('trustedProxyCidrs: "nope" is not an IP address or CIDR range'));
+    render(<SecurityForm settings={BASE_SETTINGS} />);
+
+    fireEvent.change(proxyInput(), { target: { name: 'trustedProxyCidrsRaw', value: 'nope' } });
+    fireEvent.click(submitButton());
+
+    await waitFor(() => expect(screen.getByText(/is not an IP address or CIDR range/)).toBeTruthy());
+    expect(proxyInput()).toHaveValue('nope');
   });
 });

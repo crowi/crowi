@@ -5,6 +5,7 @@ import jwt from 'jsonwebtoken';
 import type { UserDocument } from 'src/models/user';
 import { type ConfigRow, restoreCrowiConfig, snapshotCrowiConfig } from 'src/test/config-snapshot';
 import { app, crowi } from 'src/test/setup';
+import { enrollTotpForTest } from 'src/test/mfa-fixtures';
 import { createJwtUtil } from 'src/util/jwt';
 import { buildMcpResource } from 'src/util/oauth-resource';
 import { authorizeThroughContext, createAuthorizeContext, denyThroughContext } from 'src/test/oauth-authorize-helpers';
@@ -1296,6 +1297,38 @@ describe('Routes /api/oauth (Hono)', () => {
         .send({ grant_type: 'authorization_code', code, code_verifier: 'totally-wrong', redirect_uri: IOS_REDIRECT, client_id: 'crowi-ios' });
       expect(tokenRes.status).toBe(400);
       expect(tokenRes.body.error).toBe('invalid_grant');
+    });
+  });
+
+  describe('with two-factor enabled', () => {
+    const token = (body: Record<string, unknown>) => request(app).post('/api/oauth/token').send(body);
+
+    beforeEach(async () => {
+      await enrollTotpForTest(crowi, user._id);
+    });
+
+    afterAll(async () => {
+      await User().collection.updateOne({ _id: user._id }, { $unset: { mfa: '' } });
+    });
+
+    it('exchanges an authorization code and refreshes without a second-factor prompt', async () => {
+      const { code, verifier } = await authorizeOk('pages:read');
+      const issued = await token({ grant_type: 'authorization_code', code, code_verifier: verifier, redirect_uri: REDIRECT, client_id: 'crowi-cli' });
+      expect(issued.status).toBe(200);
+      expect(issued.body.access_token).toEqual(expect.any(String));
+
+      const refreshed = await token({ grant_type: 'refresh_token', refresh_token: issued.body.refresh_token, client_id: 'crowi-cli' });
+      expect(refreshed.status).toBe(200);
+      expect(refreshed.body.access_token).toEqual(expect.any(String));
+    });
+
+    it('issues tokens to an approved device poll without a second-factor prompt', async () => {
+      const dev = await request(app).post('/api/oauth/device/authorize').send({ client_id: 'crowi-cli', scope: 'pages:read' });
+      await request(app).post('/api/oauth/device/verify').set('Authorization', `Bearer ${webToken}`).send({ user_code: dev.body.user_code, action: 'approve' });
+
+      const issued = await token({ grant_type: 'urn:ietf:params:oauth:grant-type:device_code', device_code: dev.body.device_code, client_id: 'crowi-cli' });
+      expect(issued.status).toBe(200);
+      expect(issued.body.access_token).toEqual(expect.any(String));
     });
   });
 });

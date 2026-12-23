@@ -5,8 +5,20 @@ import { storeTokens } from './auth-token';
 import { errorMessage } from './error-message';
 import { m } from '@paraglide/messages.js';
 
+export type TwoFactorMethod = 'totp' | 'backup_code';
+
+export type LoginResult =
+  | { kind: 'authenticated'; username: string }
+  | { kind: 'two_factor_required'; methods: TwoFactorMethod[]; challengeToken: string; expiresIn: number }
+  | { kind: 'error'; message: string };
+
+/** The pending second factor: kept in component state only, never persisted. */
+export type TwoFactorChallenge = Extract<LoginResult, { kind: 'two_factor_required' }>;
+
+export type VerifyTwoFactorResult = { kind: 'authenticated'; username: string } | { kind: 'error'; message: string };
+
 /**
- * Shared email/password login. Posts to `/auth/login`, and on success
+ * Shared email/password login. Posts to `/auth/login`, and on a 200
  * persists the returned token pair via `storeTokens` (which also mirrors
  * the access token into the `crowi.accessToken` cookie and — because it
  * writes localStorage — fires a `storage` event other tabs observe).
@@ -14,10 +26,9 @@ import { m } from '@paraglide/messages.js';
  * Used by both the public login form and the editor's inline
  * session-reauth modal so the two stay in lock-step (single source of
  * truth for the wire format + token persistence). The caller owns
- * navigation / UI state; this only returns a discriminated result.
+ * navigation / UI state and never stores tokens itself. The challenge
+ * token of a 202 is only returned, never persisted.
  */
-export type LoginResult = { ok: true; username: string } | { ok: false; message: string };
-
 export async function loginWithPassword(email: string, password: string): Promise<LoginResult> {
   try {
     const response = await apiClient.auth.login.$post({
@@ -30,16 +41,44 @@ export async function loginWithPassword(email: string, password: string): Promis
       // The login response already carries the signed-in user, so the
       // caller can compute its default landing path (`/user/<username>`)
       // without a follow-up `/me` round-trip.
-      return { ok: true, username: body.user.username };
+      return { kind: 'authenticated', username: body.user.username };
+    }
+
+    if (response.status === 202) {
+      const { methods, challengeToken, expiresIn } = await response.json();
+      return { kind: 'two_factor_required', methods, challengeToken, expiresIn };
     }
 
     if (response.status === 401 || response.status === 403 || response.status === 503) {
       const body = await response.json();
-      return { ok: false, message: errorMessage(body.error?.code, body.error?.message || m['auth.login.error']()) };
+      return { kind: 'error', message: errorMessage(body.error?.code, body.error?.message || m['auth.login.error']()) };
     }
 
-    return { ok: false, message: m['auth.login.unexpected_error']() };
+    return { kind: 'error', message: m['auth.login.unexpected_error']() };
   } catch {
-    return { ok: false, message: m['auth.common.server_error']() };
+    return { kind: 'error', message: m['auth.common.server_error']() };
+  }
+}
+
+/** Second factor for a challenge returned by a sign-in route. Stores the token pair itself on success. */
+export async function verifyTwoFactor(input: { challengeToken: string; method: TwoFactorMethod; code: string }): Promise<VerifyTwoFactorResult> {
+  try {
+    const response = await apiClient.auth['two-factor'].verify.$post({ json: input });
+
+    if (response.status === 200) {
+      const body = await response.json();
+      storeTokens(body, body.expiresIn);
+      return { kind: 'authenticated', username: body.user.username };
+    }
+
+    if (response.status === 400 || response.status === 401 || response.status === 403) {
+      const body = await response.json();
+      const error = 'error' in body ? body.error : undefined;
+      return { kind: 'error', message: errorMessage(error?.code, error?.message || m['auth.login.error']()) };
+    }
+
+    return { kind: 'error', message: m['auth.login.unexpected_error']() };
+  } catch {
+    return { kind: 'error', message: m['auth.common.server_error']() };
   }
 }

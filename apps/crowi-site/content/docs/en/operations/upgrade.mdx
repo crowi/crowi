@@ -73,6 +73,25 @@ ChatGPT and Claude.ai can now connect over OAuth (see [AI integrations](./ai-int
 
 Existing OAuth client records are migrated automatically at boot, with nothing extra for the operator to do. External connections are off by default, so upgrading alone does not open the wiki to them.
 
+### The release that added two-step verification
+
+<Callout type="warn">
+  **Once users have turned two-step verification on, do not go back to a version without it.** An older version does not ask for a code, so those accounts can be signed in to with the password alone.
+</Callout>
+
+If you have to go back, revoke credentials **before rolling back** and **again after upgrading to a version that has it**. Every user signs in again, and personal access tokens and authorized apps have to be recreated or reconnected.
+
+1. Stop every replica.
+2. Set `SECRET_TOKEN` to a new value (and `WS_TOKEN_SECRET` to the same value if you set it), identical on every replica. This ends web sessions and OAuth access tokens already issued.
+3. Revoke personal access tokens and OAuth refresh tokens in MongoDB.
+
+```js
+db.personalaccesstokens.updateMany({ revokedAt: null }, { $set: { revokedAt: new Date() } })
+db.oauthrefreshtokens.updateMany({ revokedAt: null }, { $set: { revokedAt: new Date() } })
+```
+
+4. Start.
+
 ### A release that bumps the renderer version
 
 Rendered page output is stored on the revision and reused only when the renderer version that produced it matches the running one exactly. After a bump, older pages are re-rendered on every read and the result is not stored. Rebuild the stored output once, **immediately after** deploying.

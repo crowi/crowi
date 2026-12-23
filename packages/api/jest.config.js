@@ -231,6 +231,16 @@ module.exports = {
             useESM: false,
           },
         ],
+        // `otplib`'s dependencies (`@scure/base`, `@noble/hashes`) are
+        // ESM-only. Production node loads them through native `require(esm)`;
+        // jest's CJS runtime cannot, so they are down-compiled like faker.
+        '.+/(otplib|@otplib|@noble|@scure)/.+\\.js$': [
+          'ts-jest',
+          {
+            tsconfig: 'tsconfig.json',
+            useESM: false,
+          },
+        ],
         // The mongodb driver (>= 7.6) loads its default `os` adapter with a
         // dynamic `import('os')`. Inside jest's vm context that throws
         // `ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING_FLAG` (no
@@ -252,7 +262,9 @@ module.exports = {
       // node_modules/@faker-js/faker/...`, so the `@faker-js/` segment sits
       // after the SECOND `node_modules/`, and a pattern anchored to the first
       // would still ignore the file.
-      transformIgnorePatterns: ['/node_modules/(?!(.*\\.mjs$|.*@scalar/.+|.*@faker-js/.+|(.*/)?css-what/.+|.*mongodb/lib/runtime_adapters\\.js$))'],
+      transformIgnorePatterns: [
+        '/node_modules/(?!(.*\\.mjs$|.*@scalar/.+|.*@faker-js/.+|(.*/)?css-what/.+|(.*/)?(otplib|@otplib|@noble|@scure)/.+|.*mongodb/lib/runtime_adapters\\.js$))',
+      ],
     },
     {
       displayName: 'unit',

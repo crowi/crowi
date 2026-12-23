@@ -54,7 +54,7 @@ export function InstallerForm() {
           // destination. The fresh document also reloads the irreversible
           // installed status instead of carrying the pre-install cache.
           const loginResult = await loginWithPassword(formData.email, formData.password);
-          window.location.replace(loginResult.ok ? '/admin?welcome=installed' : '/login');
+          window.location.replace(loginResult.kind === 'authenticated' ? '/admin?welcome=installed' : '/login');
           return;
         } else if (body.errors) {
           setErrors(body.errors);

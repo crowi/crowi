@@ -17,6 +17,7 @@ import { PasswordForm } from './password-form';
 import { ProfileForm } from './profile-form';
 import { ProfilePicture } from './profile-picture';
 import { SettingsLayout } from './settings-layout';
+import { TwoFactorSection } from './two-factor-section';
 
 function LoadingBody() {
   return (
@@ -186,6 +187,16 @@ function ProfileSettingsLayout({ profile, dateLocale }: { profile: NonNullable<R
             </CardHeader>
             <CardContent>
               <PasswordForm profile={profile} />
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle>{m['me.two_factor.heading']()}</CardTitle>
+              <CardDescription>{m['me.two_factor.lead']()}</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <TwoFactorSection />
             </CardContent>
           </Card>
 

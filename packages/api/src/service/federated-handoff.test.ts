@@ -13,6 +13,7 @@ const TEST_RECORD = {
   userId: 'user-1',
   handoffJkt: 'jkt-1',
   identityFence: { userId: 'user-1', provider: 'google', providerUserId: 'sub-1' },
+  authVersion: 0,
 };
 
 /** Fixture `resolveRedisKeyspace` reads for the "Redis-backed" tests below (mirrors `rate-limit.test.ts` / `editor-cap-counter.test.ts`). */

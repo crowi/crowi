@@ -46,8 +46,10 @@ import type { CrowiHonoBindings } from '../app';
  *    `{ error: 'rate_limited', message, details: { retryAfterSeconds } }`.
  *  - `feed-envelope` matches `FeedRateLimitedErrorSchema`:
  *    `{ error: { code: 'RATE_LIMITED', message, details: { retryAfterSeconds } } }`.
+ *  - `two-factor-self-service-envelope` matches `TwoFactorSelfServiceErrorSchema`:
+ *    `{ error: { code: 'TWO_FACTOR_RATE_LIMITED', message, details: { retryAfterSeconds } } }`.
  */
-export type RateLimitWireShape = 'autocomplete-envelope' | 'attachment-upload-envelope' | 'feed-envelope';
+export type RateLimitWireShape = 'autocomplete-envelope' | 'attachment-upload-envelope' | 'feed-envelope' | 'two-factor-self-service-envelope';
 
 export interface WithRateLimitOptions {
   limiter: RateLimiter;
@@ -93,11 +95,11 @@ export const withRateLimit = (options: WithRateLimitOptions): MiddlewareHandler<
       );
     }
 
-    if (wireShape === 'feed-envelope') {
+    if (wireShape === 'feed-envelope' || wireShape === 'two-factor-self-service-envelope') {
       return c.json(
         {
           error: {
-            code: 'RATE_LIMITED' as const,
+            code: wireShape === 'feed-envelope' ? ('RATE_LIMITED' as const) : ('TWO_FACTOR_RATE_LIMITED' as const),
             message: message(result.retryAfterSeconds),
             details: { retryAfterSeconds: result.retryAfterSeconds },
           },

@@ -48,8 +48,6 @@ const collabClaims = {
  * existing (and being enough) is itself the regression guard: a
  * reintroduced `crowi.getConfig()` call would throw `TypeError: crowi.getConfig is not a function` the
  * moment any test below calls `createJwtUtil(makeConfigFreeCrowi())`.
- * `refreshAccessToken` (which DOES need `crowi.model`) is not exercised by
- * any test in this file.
  */
 function makeConfigFreeCrowi(): Crowi {
   return {} as unknown as Crowi;

@@ -105,6 +105,7 @@ import { registerHealthRoutes } from './handlers/health';
 import { registerInstallerRoutes } from './handlers/installer';
 import { registerInviteAcceptRoutes } from './handlers/invite-accept';
 import { registerMeRoutes } from './handlers/me';
+import { registerMeTwoFactorRoutes } from './handlers/me-two-factor';
 import { registerMemberListRoutes } from './handlers/member-list-route';
 import { registerNotificationRoutes } from './handlers/notification';
 import { registerOAuthRoutes } from './handlers/oauth';
@@ -121,6 +122,7 @@ import { registerRevisionRoutes } from './handlers/revision';
 import { registerSearchRoutes } from './handlers/search';
 import { registerSelfAccessRoutes } from './handlers/self-access';
 import { registerTokenAuthRoutes } from './handlers/token-auth';
+import { registerTwoFactorRoutes } from './handlers/two-factor';
 import { registerUserRoutes } from './handlers/user';
 import { createAstNegotiation } from './middleware/ast-negotiation';
 import { createCors } from './middleware/cors';
@@ -255,6 +257,7 @@ export const buildHonoApp = (crowi: Crowi) => {
   const withApp = registerAppRoutes(base, crowi);
   const withInstaller = registerInstallerRoutes(withApp, crowi);
   const withTokenAuth = registerTokenAuthRoutes(withInstaller, crowi);
+  const withTwoFactor = registerTwoFactorRoutes(withTokenAuth, crowi);
   // RFC-0014 phase 1/2 — the handoff-code store MUST be a single shared
   // instance across BOTH route families below: the in-memory fallback
   // backend (no REDIS_URL) holds its record `Map` in-process, so two
@@ -273,7 +276,7 @@ export const buildHonoApp = (crowi: Crowi) => {
   // terminal replaces Phase 1's always-decline default so an unknown
   // federated identity reaches the registration screen instead of a
   // `registration_unavailable` login error.
-  const withFederatedAuth = registerFederatedAuthRoutes(withTokenAuth, crowi, {
+  const withFederatedAuth = registerFederatedAuthRoutes(withTwoFactor, crowi, {
     terminal: createAuthRegistrationTerminal(crowi),
     handoffStore: federatedHandoffStore,
     getAuthTestResultStore,
@@ -303,13 +306,15 @@ export const buildHonoApp = (crowi: Crowi) => {
   // jwtAuth apply, so it registers right after `registerAccessTokenRoutes`
   // for the same reason.
   const withOAuthSession = registerOAuthSessionRoutes(withAccessToken, crowi);
+  // Self-service two-factor settings (`/me/two-factor*`), also on the `/me/*` jwtAuth apply.
+  const withMeTwoFactor = registerMeTwoFactorRoutes(withOAuthSession, crowi);
   // RFC-0010 Phase 3/4 — OAuth authorization-server endpoints. `/oauth/token`,
   // `/oauth/revoke`, `/.well-known/oauth-authorization-server`,
   // `/oauth/device/authorize` and `GET /oauth/device` are public;
   // `/oauth/authorize/context`, `/oauth/authorize`, `/oauth/authorize/deny` and `/oauth/device/verify` install their own per-path
   // `createJwtAuth` (no prefix overlap with any other handler's broad apply,
   // so they are self-contained).
-  const withOAuth = registerOAuthRoutes(withOAuthSession, crowi);
+  const withOAuth = registerOAuthRoutes(withMeTwoFactor, crowi);
   // The repositories below are built once, before the first register call that takes them, and shared by the user page
   // lists and the page relation reads.
   const userRepository = createMongooseUserRepository(crowi.model('User'));

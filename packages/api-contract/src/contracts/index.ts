@@ -4,6 +4,7 @@
 export * from './app';
 export * from './installer';
 export * from './token-auth';
+export * from './two-factor';
 export * from './federated-auth';
 export * from './federated-registration';
 export * from './feed';
@@ -12,6 +13,7 @@ export * from './password-reset';
 export * from './activation';
 export * from './email-change';
 export * from './me';
+export * from './me-two-factor';
 export * from './access-token';
 export * from './oauth-session';
 export * from './oauth';

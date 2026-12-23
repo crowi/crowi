@@ -60,6 +60,18 @@
           "USER_INVITED",
           "USER_NOT_ACTIVE",
           "EMAIL_NOT_CONFIRMED",
+          "AUTH_REQUEST_REJECTED",
+          "TWO_FACTOR_INVALID",
+          "CURRENT_PASSWORD_INVALID",
+          "TWO_FACTOR_ALREADY_ENABLED",
+          "TWO_FACTOR_CODE_INVALID",
+          "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
+          "TWO_FACTOR_ENROLLMENT_EXPIRED",
+          "TWO_FACTOR_NOT_ENABLED",
+          "TWO_FACTOR_PASSWORD_REQUIRED",
+          "TWO_FACTOR_RATE_LIMITED",
+          "TWO_FACTOR_CONFIRMATION_REQUIRED",
+          "TWO_FACTOR_COOKIE_BLOCKED",
           "INTERNAL_ERROR",
           "VALIDATION_ERROR",
           "INVALID_REQUEST",
@@ -86,6 +98,7 @@
           "USERNAME_TAKEN",
           "EMAIL_TAKEN",
           "EMAIL_NOT_ALLOWED",
+          "ACTIVATION_ALREADY_COMPLETED",
           "INVALID_ACTIVATION_TOKEN",
           "INVALID_INVITE_TOKEN",
           "INVITE_ALREADY_ACCEPTED",
@@ -1164,6 +1177,189 @@
         },
         "required": [
           "oauthSessions"
+        ]
+      },
+      "TwoFactorStatusResponse": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "enabledAt": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "backupCodesRemaining": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "backupCodesConfirmed": {
+            "type": "boolean"
+          },
+          "hasPassword": {
+            "type": "boolean"
+          },
+          "encryptionAvailable": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled",
+          "enabledAt",
+          "backupCodesRemaining",
+          "backupCodesConfirmed",
+          "hasPassword",
+          "encryptionAvailable"
+        ]
+      },
+      "TwoFactorSetupResponse": {
+        "type": "object",
+        "properties": {
+          "otpauthUri": {
+            "type": "string",
+            "minLength": 1
+          },
+          "manualEntrySecret": {
+            "type": "string",
+            "minLength": 1
+          },
+          "expiresAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "otpauthUri",
+          "manualEntrySecret",
+          "expiresAt"
+        ]
+      },
+      "TwoFactorBackupCodesResponse": {
+        "type": "object",
+        "properties": {
+          "accessToken": {
+            "type": "string"
+          },
+          "refreshToken": {
+            "type": "string"
+          },
+          "expiresIn": {
+            "type": "number"
+          },
+          "user": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "username": {
+                "type": "string"
+              },
+              "email": {
+                "type": "string",
+                "format": "email"
+              },
+              "name": {
+                "type": "string"
+              },
+              "image": {
+                "type": "string"
+              },
+              "admin": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "id",
+              "username",
+              "email",
+              "name"
+            ]
+          },
+          "backupCodes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "minItems": 1
+          },
+          "backupCodesGeneratedAt": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "accessToken",
+          "refreshToken",
+          "expiresIn",
+          "user",
+          "backupCodes",
+          "backupCodesGeneratedAt"
+        ]
+      },
+      "TwoFactorAcknowledgeResponse": {
+        "type": "object",
+        "properties": {
+          "backupCodesConfirmed": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "backupCodesConfirmed"
+        ]
+      },
+      "TwoFactorDisableResponse": {
+        "type": "object",
+        "properties": {
+          "disabled": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          }
+        },
+        "required": [
+          "disabled"
+        ]
+      },
+      "TwoFactorSelfServiceError": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "enum": [
+                  "VALIDATION_ERROR",
+                  "AUTH_REQUEST_REJECTED",
+                  "FORBIDDEN",
+                  "CURRENT_PASSWORD_INVALID",
+                  "TWO_FACTOR_CODE_INVALID",
+                  "TWO_FACTOR_ALREADY_ENABLED",
+                  "TWO_FACTOR_NOT_ENABLED",
+                  "TWO_FACTOR_ENROLLMENT_EXPIRED",
+                  "TWO_FACTOR_PASSWORD_REQUIRED",
+                  "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
+                  "TWO_FACTOR_RATE_LIMITED",
+                  "TWO_FACTOR_CONFIRMATION_REQUIRED",
+                  "TWO_FACTOR_COOKIE_BLOCKED"
+                ]
+              },
+              "message": {
+                "type": "string"
+              },
+              "details": {}
+            },
+            "required": [
+              "code",
+              "message"
+            ]
+          }
+        },
+        "required": [
+          "error"
         ]
       },
       "UserPublic": {
@@ -24743,6 +24939,47 @@
               }
             }
           },
+          "202": {
+            "description": "Second factor required; a pending challenge was issued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "two_factor_required"
+                      ]
+                    },
+                    "expiresIn": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0
+                    },
+                    "methods": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "totp",
+                          "backup_code"
+                        ]
+                      }
+                    },
+                    "challengeToken": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "expiresIn",
+                    "methods",
+                    "challengeToken"
+                  ]
+                }
+              }
+            }
+          },
           "401": {
             "description": "Invalid email or password",
             "content": {
@@ -25665,6 +25902,266 @@
         }
       }
     },
+    "/auth/two-factor/verify": {
+      "post": {
+        "tags": [
+          "twoFactor"
+        ],
+        "summary": "Complete a two-factor sign-in challenge",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "challengeToken": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "method": {
+                    "type": "string",
+                    "enum": [
+                      "totp",
+                      "backup_code"
+                    ]
+                  },
+                  "code": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  }
+                },
+                "required": [
+                  "challengeToken",
+                  "method",
+                  "code"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Second factor accepted; signed in",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "accessToken": {
+                      "type": "string"
+                    },
+                    "refreshToken": {
+                      "type": "string"
+                    },
+                    "expiresIn": {
+                      "type": "number"
+                    },
+                    "user": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "username": {
+                          "type": "string"
+                        },
+                        "email": {
+                          "type": "string",
+                          "format": "email"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "image": {
+                          "type": "string"
+                        },
+                        "admin": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "username",
+                        "email",
+                        "name"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "accessToken",
+                    "refreshToken",
+                    "expiresIn",
+                    "user"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "properties": {
+                            "fieldErrors": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "formErrors": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "fieldErrors",
+                            "formErrors"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "The verification code was not accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "TWO_FACTOR_INVALID"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request was rejected (Origin or Content-Type)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AUTH_REQUEST_REJECTED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "INTERNAL_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string",
+                          "enum": [
+                            "Internal server error"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/auth/providers": {
       "get": {
         "tags": [
@@ -26364,6 +26861,46 @@
             "in": "path"
           }
         ],
+        "requestBody": {
+          "required": false,
+          "description": "Needed when the account has two-factor on: the current password and a second factor. Ignored otherwise.",
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "factor": {
+                    "type": "object",
+                    "properties": {
+                      "password": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 256
+                      },
+                      "method": {
+                        "type": "string",
+                        "enum": [
+                          "totp",
+                          "backup_code"
+                        ]
+                      },
+                      "code": {
+                        "type": "string",
+                        "minLength": 1,
+                        "maxLength": 64
+                      }
+                    },
+                    "required": [
+                      "password",
+                      "method",
+                      "code"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
         "responses": {
           "200": {
             "description": "Authorization URL to navigate the browser to. Sets a flow-specific, 300s state cookie.",
@@ -26385,7 +26922,7 @@
             }
           },
           "400": {
-            "description": "The signed link-state cookie value would exceed its per-cookie byte limit, or the aggregate Cookie-header admission budget cannot be satisfied even after pruning — no Set-Cookie or authorizationUrl is returned.",
+            "description": "The current password or verification code is wrong, the signed link-state cookie value would exceed its per-cookie byte limit, or the aggregate Cookie-header admission budget cannot be satisfied even after pruning — no Set-Cookie or authorizationUrl is returned.",
             "content": {
               "application/json": {
                 "schema": {
@@ -26516,6 +27053,98 @@
               }
             }
           },
+          "409": {
+            "description": "Two-factor is on and no confirmation was sent, or the account has no password to confirm with",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR",
+                            "AUTH_REQUEST_REJECTED",
+                            "FORBIDDEN",
+                            "CURRENT_PASSWORD_INVALID",
+                            "TWO_FACTOR_CODE_INVALID",
+                            "TWO_FACTOR_ALREADY_ENABLED",
+                            "TWO_FACTOR_NOT_ENABLED",
+                            "TWO_FACTOR_ENROLLMENT_EXPIRED",
+                            "TWO_FACTOR_PASSWORD_REQUIRED",
+                            "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
+                            "TWO_FACTOR_RATE_LIMITED",
+                            "TWO_FACTOR_CONFIRMATION_REQUIRED",
+                            "TWO_FACTOR_COOKIE_BLOCKED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many verification attempts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR",
+                            "AUTH_REQUEST_REJECTED",
+                            "FORBIDDEN",
+                            "CURRENT_PASSWORD_INVALID",
+                            "TWO_FACTOR_CODE_INVALID",
+                            "TWO_FACTOR_ALREADY_ENABLED",
+                            "TWO_FACTOR_NOT_ENABLED",
+                            "TWO_FACTOR_ENROLLMENT_EXPIRED",
+                            "TWO_FACTOR_PASSWORD_REQUIRED",
+                            "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
+                            "TWO_FACTOR_RATE_LIMITED",
+                            "TWO_FACTOR_CONFIRMATION_REQUIRED",
+                            "TWO_FACTOR_COOKIE_BLOCKED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
           "500": {
             "description": "Internal server error (e.g. a declared multi-instance topology with no reachable Redis)",
             "content": {
@@ -26538,6 +27167,52 @@
                             "Internal server error"
                           ]
                         }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Secret encryption is not available",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR",
+                            "AUTH_REQUEST_REJECTED",
+                            "FORBIDDEN",
+                            "CURRENT_PASSWORD_INVALID",
+                            "TWO_FACTOR_CODE_INVALID",
+                            "TWO_FACTOR_ALREADY_ENABLED",
+                            "TWO_FACTOR_NOT_ENABLED",
+                            "TWO_FACTOR_ENROLLMENT_EXPIRED",
+                            "TWO_FACTOR_PASSWORD_REQUIRED",
+                            "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
+                            "TWO_FACTOR_RATE_LIMITED",
+                            "TWO_FACTOR_CONFIRMATION_REQUIRED",
+                            "TWO_FACTOR_COOKIE_BLOCKED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
                       },
                       "required": [
                         "code",
@@ -27940,6 +28615,47 @@
               }
             }
           },
+          "202": {
+            "description": "Second factor required; a pending challenge was issued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "two_factor_required"
+                      ]
+                    },
+                    "expiresIn": {
+                      "type": "integer",
+                      "exclusiveMinimum": 0
+                    },
+                    "methods": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "enum": [
+                          "totp",
+                          "backup_code"
+                        ]
+                      }
+                    },
+                    "challengeToken": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "status",
+                    "expiresIn",
+                    "methods",
+                    "challengeToken"
+                  ]
+                }
+              }
+            }
+          },
           "400": {
             "description": "Validation failed",
             "content": {
@@ -27988,6 +28704,39 @@
                           "type": "string"
                         },
                         "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "The request was rejected (the Origin is not allowed for an account with two-factor authentication)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AUTH_REQUEST_REJECTED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        }
                       },
                       "required": [
                         "code",
@@ -31028,6 +31777,1978 @@
                             "Internal server error"
                           ]
                         }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/me/two-factor": {
+      "get": {
+        "tags": [
+          "me"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "The current user's two-factor state",
+        "responses": {
+          "200": {
+            "description": "Two-factor state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "enabledAt": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    },
+                    "backupCodesRemaining": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "backupCodesConfirmed": {
+                      "type": "boolean"
+                    },
+                    "hasPassword": {
+                      "type": "boolean"
+                    },
+                    "encryptionAvailable": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "enabled",
+                    "enabledAt",
+                    "backupCodesRemaining",
+                    "backupCodesConfirmed",
+                    "hasPassword",
+                    "encryptionAvailable"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AUTHENTICATION_REQUIRED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string",
+                          "enum": [
+                            "Authentication is required"
+                          ]
+                        },
+                        "redirectTo": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a web session",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR",
+                            "AUTH_REQUEST_REJECTED",
+                            "FORBIDDEN",
+                            "CURRENT_PASSWORD_INVALID",
+                            "TWO_FACTOR_CODE_INVALID",
+                            "TWO_FACTOR_ALREADY_ENABLED",
+                            "TWO_FACTOR_NOT_ENABLED",
+                            "TWO_FACTOR_ENROLLMENT_EXPIRED",
+                            "TWO_FACTOR_PASSWORD_REQUIRED",
+                            "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
+                            "TWO_FACTOR_RATE_LIMITED",
+                            "TWO_FACTOR_CONFIRMATION_REQUIRED",
+                            "TWO_FACTOR_COOKIE_BLOCKED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "INTERNAL_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string",
+                          "enum": [
+                            "Internal server error"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "tags": [
+          "me"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Turn two-factor authentication off",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "password": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "method": {
+                    "type": "string",
+                    "enum": [
+                      "totp",
+                      "backup_code"
+                    ]
+                  },
+                  "code": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  }
+                },
+                "required": [
+                  "password",
+                  "method",
+                  "code"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Disabled; sign in again",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "disabled": {
+                      "type": "boolean",
+                      "enum": [
+                        true
+                      ]
+                    }
+                  },
+                  "required": [
+                    "disabled"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed, or the current password or code is wrong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR",
+                            "AUTH_REQUEST_REJECTED",
+                            "FORBIDDEN",
+                            "CURRENT_PASSWORD_INVALID",
+                            "TWO_FACTOR_CODE_INVALID",
+                            "TWO_FACTOR_ALREADY_ENABLED",
+                            "TWO_FACTOR_NOT_ENABLED",
+                            "TWO_FACTOR_ENROLLMENT_EXPIRED",
+                            "TWO_FACTOR_PASSWORD_REQUIRED",
+                            "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
+                            "TWO_FACTOR_RATE_LIMITED",
+                            "TWO_FACTOR_CONFIRMATION_REQUIRED",
+                            "TWO_FACTOR_COOKIE_BLOCKED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AUTHENTICATION_REQUIRED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string",
+                          "enum": [
+                            "Authentication is required"
+                          ]
+                        },
+                        "redirectTo": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a web session, or the request origin was rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR",
+                            "AUTH_REQUEST_REJECTED",
+                            "FORBIDDEN",
+                            "CURRENT_PASSWORD_INVALID",
+                            "TWO_FACTOR_CODE_INVALID",
+                            "TWO_FACTOR_ALREADY_ENABLED",
+                            "TWO_FACTOR_NOT_ENABLED",
+                            "TWO_FACTOR_ENROLLMENT_EXPIRED",
+                            "TWO_FACTOR_PASSWORD_REQUIRED",
+                            "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
+                            "TWO_FACTOR_RATE_LIMITED",
+                            "TWO_FACTOR_CONFIRMATION_REQUIRED",
+                            "TWO_FACTOR_COOKIE_BLOCKED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The two-factor state does not allow this",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR",
+                            "AUTH_REQUEST_REJECTED",
+                            "FORBIDDEN",
+                            "CURRENT_PASSWORD_INVALID",
+                            "TWO_FACTOR_CODE_INVALID",
+                            "TWO_FACTOR_ALREADY_ENABLED",
+                            "TWO_FACTOR_NOT_ENABLED",
+                            "TWO_FACTOR_ENROLLMENT_EXPIRED",
+                            "TWO_FACTOR_PASSWORD_REQUIRED",
+                            "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
+                            "TWO_FACTOR_RATE_LIMITED",
+                            "TWO_FACTOR_CONFIRMATION_REQUIRED",
+                            "TWO_FACTOR_COOKIE_BLOCKED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many verification attempts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR",
+                            "AUTH_REQUEST_REJECTED",
+                            "FORBIDDEN",
+                            "CURRENT_PASSWORD_INVALID",
+                            "TWO_FACTOR_CODE_INVALID",
+                            "TWO_FACTOR_ALREADY_ENABLED",
+                            "TWO_FACTOR_NOT_ENABLED",
+                            "TWO_FACTOR_ENROLLMENT_EXPIRED",
+                            "TWO_FACTOR_PASSWORD_REQUIRED",
+                            "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
+                            "TWO_FACTOR_RATE_LIMITED",
+                            "TWO_FACTOR_CONFIRMATION_REQUIRED",
+                            "TWO_FACTOR_COOKIE_BLOCKED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "INTERNAL_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string",
+                          "enum": [
+                            "Internal server error"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Secret encryption is not available",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR",
+                            "AUTH_REQUEST_REJECTED",
+                            "FORBIDDEN",
+                            "CURRENT_PASSWORD_INVALID",
+                            "TWO_FACTOR_CODE_INVALID",
+                            "TWO_FACTOR_ALREADY_ENABLED",
+                            "TWO_FACTOR_NOT_ENABLED",
+                            "TWO_FACTOR_ENROLLMENT_EXPIRED",
+                            "TWO_FACTOR_PASSWORD_REQUIRED",
+                            "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
+                            "TWO_FACTOR_RATE_LIMITED",
+                            "TWO_FACTOR_CONFIRMATION_REQUIRED",
+                            "TWO_FACTOR_COOKIE_BLOCKED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/me/two-factor/setup": {
+      "post": {
+        "tags": [
+          "me"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Start enrolling an authenticator app",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "password": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "required": [
+                  "password"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Pending enrollment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "otpauthUri": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "manualEntrySecret": {
+                      "type": "string",
+                      "minLength": 1
+                    },
+                    "expiresAt": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "otpauthUri",
+                    "manualEntrySecret",
+                    "expiresAt"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed, or the current password or code is wrong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR",
+                            "AUTH_REQUEST_REJECTED",
+                            "FORBIDDEN",
+                            "CURRENT_PASSWORD_INVALID",
+                            "TWO_FACTOR_CODE_INVALID",
+                            "TWO_FACTOR_ALREADY_ENABLED",
+                            "TWO_FACTOR_NOT_ENABLED",
+                            "TWO_FACTOR_ENROLLMENT_EXPIRED",
+                            "TWO_FACTOR_PASSWORD_REQUIRED",
+                            "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
+                            "TWO_FACTOR_RATE_LIMITED",
+                            "TWO_FACTOR_CONFIRMATION_REQUIRED",
+                            "TWO_FACTOR_COOKIE_BLOCKED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AUTHENTICATION_REQUIRED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string",
+                          "enum": [
+                            "Authentication is required"
+                          ]
+                        },
+                        "redirectTo": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a web session, or the request origin was rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR",
+                            "AUTH_REQUEST_REJECTED",
+                            "FORBIDDEN",
+                            "CURRENT_PASSWORD_INVALID",
+                            "TWO_FACTOR_CODE_INVALID",
+                            "TWO_FACTOR_ALREADY_ENABLED",
+                            "TWO_FACTOR_NOT_ENABLED",
+                            "TWO_FACTOR_ENROLLMENT_EXPIRED",
+                            "TWO_FACTOR_PASSWORD_REQUIRED",
+                            "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
+                            "TWO_FACTOR_RATE_LIMITED",
+                            "TWO_FACTOR_CONFIRMATION_REQUIRED",
+                            "TWO_FACTOR_COOKIE_BLOCKED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The two-factor state does not allow this",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR",
+                            "AUTH_REQUEST_REJECTED",
+                            "FORBIDDEN",
+                            "CURRENT_PASSWORD_INVALID",
+                            "TWO_FACTOR_CODE_INVALID",
+                            "TWO_FACTOR_ALREADY_ENABLED",
+                            "TWO_FACTOR_NOT_ENABLED",
+                            "TWO_FACTOR_ENROLLMENT_EXPIRED",
+                            "TWO_FACTOR_PASSWORD_REQUIRED",
+                            "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
+                            "TWO_FACTOR_RATE_LIMITED",
+                            "TWO_FACTOR_CONFIRMATION_REQUIRED",
+                            "TWO_FACTOR_COOKIE_BLOCKED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "INTERNAL_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string",
+                          "enum": [
+                            "Internal server error"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Secret encryption is not available",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR",
+                            "AUTH_REQUEST_REJECTED",
+                            "FORBIDDEN",
+                            "CURRENT_PASSWORD_INVALID",
+                            "TWO_FACTOR_CODE_INVALID",
+                            "TWO_FACTOR_ALREADY_ENABLED",
+                            "TWO_FACTOR_NOT_ENABLED",
+                            "TWO_FACTOR_ENROLLMENT_EXPIRED",
+                            "TWO_FACTOR_PASSWORD_REQUIRED",
+                            "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
+                            "TWO_FACTOR_RATE_LIMITED",
+                            "TWO_FACTOR_CONFIRMATION_REQUIRED",
+                            "TWO_FACTOR_COOKIE_BLOCKED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/me/two-factor/setup/confirm": {
+      "post": {
+        "tags": [
+          "me"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Turn two-factor authentication on with a code from the enrolled app",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "code": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  }
+                },
+                "required": [
+                  "code"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Enabled; the backup codes (shown once) and a new token pair",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "accessToken": {
+                      "type": "string"
+                    },
+                    "refreshToken": {
+                      "type": "string"
+                    },
+                    "expiresIn": {
+                      "type": "number"
+                    },
+                    "user": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "username": {
+                          "type": "string"
+                        },
+                        "email": {
+                          "type": "string",
+                          "format": "email"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "image": {
+                          "type": "string"
+                        },
+                        "admin": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "username",
+                        "email",
+                        "name"
+                      ]
+                    },
+                    "backupCodes": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "minItems": 1
+                    },
+                    "backupCodesGeneratedAt": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "accessToken",
+                    "refreshToken",
+                    "expiresIn",
+                    "user",
+                    "backupCodes",
+                    "backupCodesGeneratedAt"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed, or the current password or code is wrong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR",
+                            "AUTH_REQUEST_REJECTED",
+                            "FORBIDDEN",
+                            "CURRENT_PASSWORD_INVALID",
+                            "TWO_FACTOR_CODE_INVALID",
+                            "TWO_FACTOR_ALREADY_ENABLED",
+                            "TWO_FACTOR_NOT_ENABLED",
+                            "TWO_FACTOR_ENROLLMENT_EXPIRED",
+                            "TWO_FACTOR_PASSWORD_REQUIRED",
+                            "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
+                            "TWO_FACTOR_RATE_LIMITED",
+                            "TWO_FACTOR_CONFIRMATION_REQUIRED",
+                            "TWO_FACTOR_COOKIE_BLOCKED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AUTHENTICATION_REQUIRED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string",
+                          "enum": [
+                            "Authentication is required"
+                          ]
+                        },
+                        "redirectTo": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a web session, or the request origin was rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR",
+                            "AUTH_REQUEST_REJECTED",
+                            "FORBIDDEN",
+                            "CURRENT_PASSWORD_INVALID",
+                            "TWO_FACTOR_CODE_INVALID",
+                            "TWO_FACTOR_ALREADY_ENABLED",
+                            "TWO_FACTOR_NOT_ENABLED",
+                            "TWO_FACTOR_ENROLLMENT_EXPIRED",
+                            "TWO_FACTOR_PASSWORD_REQUIRED",
+                            "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
+                            "TWO_FACTOR_RATE_LIMITED",
+                            "TWO_FACTOR_CONFIRMATION_REQUIRED",
+                            "TWO_FACTOR_COOKIE_BLOCKED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The two-factor state does not allow this",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR",
+                            "AUTH_REQUEST_REJECTED",
+                            "FORBIDDEN",
+                            "CURRENT_PASSWORD_INVALID",
+                            "TWO_FACTOR_CODE_INVALID",
+                            "TWO_FACTOR_ALREADY_ENABLED",
+                            "TWO_FACTOR_NOT_ENABLED",
+                            "TWO_FACTOR_ENROLLMENT_EXPIRED",
+                            "TWO_FACTOR_PASSWORD_REQUIRED",
+                            "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
+                            "TWO_FACTOR_RATE_LIMITED",
+                            "TWO_FACTOR_CONFIRMATION_REQUIRED",
+                            "TWO_FACTOR_COOKIE_BLOCKED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many verification attempts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR",
+                            "AUTH_REQUEST_REJECTED",
+                            "FORBIDDEN",
+                            "CURRENT_PASSWORD_INVALID",
+                            "TWO_FACTOR_CODE_INVALID",
+                            "TWO_FACTOR_ALREADY_ENABLED",
+                            "TWO_FACTOR_NOT_ENABLED",
+                            "TWO_FACTOR_ENROLLMENT_EXPIRED",
+                            "TWO_FACTOR_PASSWORD_REQUIRED",
+                            "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
+                            "TWO_FACTOR_RATE_LIMITED",
+                            "TWO_FACTOR_CONFIRMATION_REQUIRED",
+                            "TWO_FACTOR_COOKIE_BLOCKED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "INTERNAL_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string",
+                          "enum": [
+                            "Internal server error"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Secret encryption is not available",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR",
+                            "AUTH_REQUEST_REJECTED",
+                            "FORBIDDEN",
+                            "CURRENT_PASSWORD_INVALID",
+                            "TWO_FACTOR_CODE_INVALID",
+                            "TWO_FACTOR_ALREADY_ENABLED",
+                            "TWO_FACTOR_NOT_ENABLED",
+                            "TWO_FACTOR_ENROLLMENT_EXPIRED",
+                            "TWO_FACTOR_PASSWORD_REQUIRED",
+                            "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
+                            "TWO_FACTOR_RATE_LIMITED",
+                            "TWO_FACTOR_CONFIRMATION_REQUIRED",
+                            "TWO_FACTOR_COOKIE_BLOCKED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/me/two-factor/backup-codes/acknowledge": {
+      "post": {
+        "tags": [
+          "me"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Record that the backup codes were saved",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "backupCodesGeneratedAt": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "backupCodesGeneratedAt"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Whether that set is confirmed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "backupCodesConfirmed": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "backupCodesConfirmed"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed, or the current password or code is wrong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR",
+                            "AUTH_REQUEST_REJECTED",
+                            "FORBIDDEN",
+                            "CURRENT_PASSWORD_INVALID",
+                            "TWO_FACTOR_CODE_INVALID",
+                            "TWO_FACTOR_ALREADY_ENABLED",
+                            "TWO_FACTOR_NOT_ENABLED",
+                            "TWO_FACTOR_ENROLLMENT_EXPIRED",
+                            "TWO_FACTOR_PASSWORD_REQUIRED",
+                            "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
+                            "TWO_FACTOR_RATE_LIMITED",
+                            "TWO_FACTOR_CONFIRMATION_REQUIRED",
+                            "TWO_FACTOR_COOKIE_BLOCKED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AUTHENTICATION_REQUIRED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string",
+                          "enum": [
+                            "Authentication is required"
+                          ]
+                        },
+                        "redirectTo": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a web session, or the request origin was rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR",
+                            "AUTH_REQUEST_REJECTED",
+                            "FORBIDDEN",
+                            "CURRENT_PASSWORD_INVALID",
+                            "TWO_FACTOR_CODE_INVALID",
+                            "TWO_FACTOR_ALREADY_ENABLED",
+                            "TWO_FACTOR_NOT_ENABLED",
+                            "TWO_FACTOR_ENROLLMENT_EXPIRED",
+                            "TWO_FACTOR_PASSWORD_REQUIRED",
+                            "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
+                            "TWO_FACTOR_RATE_LIMITED",
+                            "TWO_FACTOR_CONFIRMATION_REQUIRED",
+                            "TWO_FACTOR_COOKIE_BLOCKED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The two-factor state does not allow this",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR",
+                            "AUTH_REQUEST_REJECTED",
+                            "FORBIDDEN",
+                            "CURRENT_PASSWORD_INVALID",
+                            "TWO_FACTOR_CODE_INVALID",
+                            "TWO_FACTOR_ALREADY_ENABLED",
+                            "TWO_FACTOR_NOT_ENABLED",
+                            "TWO_FACTOR_ENROLLMENT_EXPIRED",
+                            "TWO_FACTOR_PASSWORD_REQUIRED",
+                            "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
+                            "TWO_FACTOR_RATE_LIMITED",
+                            "TWO_FACTOR_CONFIRMATION_REQUIRED",
+                            "TWO_FACTOR_COOKIE_BLOCKED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "INTERNAL_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string",
+                          "enum": [
+                            "Internal server error"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/me/two-factor/backup-codes/regenerate": {
+      "post": {
+        "tags": [
+          "me"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Replace the backup codes",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "password": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  },
+                  "method": {
+                    "type": "string",
+                    "enum": [
+                      "totp",
+                      "backup_code"
+                    ]
+                  },
+                  "code": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 64
+                  }
+                },
+                "required": [
+                  "password",
+                  "method",
+                  "code"
+                ]
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The new backup codes (shown once) and a new token pair",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "accessToken": {
+                      "type": "string"
+                    },
+                    "refreshToken": {
+                      "type": "string"
+                    },
+                    "expiresIn": {
+                      "type": "number"
+                    },
+                    "user": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "username": {
+                          "type": "string"
+                        },
+                        "email": {
+                          "type": "string",
+                          "format": "email"
+                        },
+                        "name": {
+                          "type": "string"
+                        },
+                        "image": {
+                          "type": "string"
+                        },
+                        "admin": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": [
+                        "id",
+                        "username",
+                        "email",
+                        "name"
+                      ]
+                    },
+                    "backupCodes": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      },
+                      "minItems": 1
+                    },
+                    "backupCodesGeneratedAt": {
+                      "type": "string",
+                      "minLength": 1
+                    }
+                  },
+                  "required": [
+                    "accessToken",
+                    "refreshToken",
+                    "expiresIn",
+                    "user",
+                    "backupCodes",
+                    "backupCodesGeneratedAt"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed, or the current password or code is wrong",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR",
+                            "AUTH_REQUEST_REJECTED",
+                            "FORBIDDEN",
+                            "CURRENT_PASSWORD_INVALID",
+                            "TWO_FACTOR_CODE_INVALID",
+                            "TWO_FACTOR_ALREADY_ENABLED",
+                            "TWO_FACTOR_NOT_ENABLED",
+                            "TWO_FACTOR_ENROLLMENT_EXPIRED",
+                            "TWO_FACTOR_PASSWORD_REQUIRED",
+                            "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
+                            "TWO_FACTOR_RATE_LIMITED",
+                            "TWO_FACTOR_CONFIRMATION_REQUIRED",
+                            "TWO_FACTOR_COOKIE_BLOCKED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "AUTHENTICATION_REQUIRED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string",
+                          "enum": [
+                            "Authentication is required"
+                          ]
+                        },
+                        "redirectTo": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not a web session, or the request origin was rejected",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR",
+                            "AUTH_REQUEST_REJECTED",
+                            "FORBIDDEN",
+                            "CURRENT_PASSWORD_INVALID",
+                            "TWO_FACTOR_CODE_INVALID",
+                            "TWO_FACTOR_ALREADY_ENABLED",
+                            "TWO_FACTOR_NOT_ENABLED",
+                            "TWO_FACTOR_ENROLLMENT_EXPIRED",
+                            "TWO_FACTOR_PASSWORD_REQUIRED",
+                            "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
+                            "TWO_FACTOR_RATE_LIMITED",
+                            "TWO_FACTOR_CONFIRMATION_REQUIRED",
+                            "TWO_FACTOR_COOKIE_BLOCKED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The two-factor state does not allow this",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR",
+                            "AUTH_REQUEST_REJECTED",
+                            "FORBIDDEN",
+                            "CURRENT_PASSWORD_INVALID",
+                            "TWO_FACTOR_CODE_INVALID",
+                            "TWO_FACTOR_ALREADY_ENABLED",
+                            "TWO_FACTOR_NOT_ENABLED",
+                            "TWO_FACTOR_ENROLLMENT_EXPIRED",
+                            "TWO_FACTOR_PASSWORD_REQUIRED",
+                            "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
+                            "TWO_FACTOR_RATE_LIMITED",
+                            "TWO_FACTOR_CONFIRMATION_REQUIRED",
+                            "TWO_FACTOR_COOKIE_BLOCKED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many verification attempts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR",
+                            "AUTH_REQUEST_REJECTED",
+                            "FORBIDDEN",
+                            "CURRENT_PASSWORD_INVALID",
+                            "TWO_FACTOR_CODE_INVALID",
+                            "TWO_FACTOR_ALREADY_ENABLED",
+                            "TWO_FACTOR_NOT_ENABLED",
+                            "TWO_FACTOR_ENROLLMENT_EXPIRED",
+                            "TWO_FACTOR_PASSWORD_REQUIRED",
+                            "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
+                            "TWO_FACTOR_RATE_LIMITED",
+                            "TWO_FACTOR_CONFIRMATION_REQUIRED",
+                            "TWO_FACTOR_COOKIE_BLOCKED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "INTERNAL_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string",
+                          "enum": [
+                            "Internal server error"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Secret encryption is not available",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR",
+                            "AUTH_REQUEST_REJECTED",
+                            "FORBIDDEN",
+                            "CURRENT_PASSWORD_INVALID",
+                            "TWO_FACTOR_CODE_INVALID",
+                            "TWO_FACTOR_ALREADY_ENABLED",
+                            "TWO_FACTOR_NOT_ENABLED",
+                            "TWO_FACTOR_ENROLLMENT_EXPIRED",
+                            "TWO_FACTOR_PASSWORD_REQUIRED",
+                            "TWO_FACTOR_ENCRYPTION_UNAVAILABLE",
+                            "TWO_FACTOR_RATE_LIMITED",
+                            "TWO_FACTOR_CONFIRMATION_REQUIRED",
+                            "TWO_FACTOR_COOKIE_BLOCKED"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {}
                       },
                       "required": [
                         "code",
@@ -142022,13 +144743,20 @@
                     },
                     "htmlSanitizationEnabled": {
                       "type": "boolean"
+                    },
+                    "trustedProxyCidrs": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
                     }
                   },
                   "required": [
                     "registrationMode",
                     "registrationWhiteList",
                     "linkCardEnabled",
-                    "htmlSanitizationEnabled"
+                    "htmlSanitizationEnabled",
+                    "trustedProxyCidrs"
                   ]
                 }
               }
@@ -142160,7 +144888,7 @@
           }
         ],
         "summary": "Partially update security:* settings",
-        "description": "Writes only the fields present in the body; an omitted field keeps its stored value. `{}` is a no-op 200. The saves run in order (linkCardEnabled, registrationMode / registrationWhiteList, htmlSanitizationEnabled) and are not transactional: a 500 may leave earlier fields saved.",
+        "description": "Writes only the fields present in the body; an omitted field keeps its stored value. `{}` is a no-op 200. The saves run in order (linkCardEnabled, registrationMode / registrationWhiteList, htmlSanitizationEnabled, trustedProxyCidrs) and are not transactional: a 500 may leave earlier fields saved.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -142186,6 +144914,12 @@
                   },
                   "htmlSanitizationEnabled": {
                     "type": "boolean"
+                  },
+                  "trustedProxyCidrs": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
                   }
                 }
               }
@@ -142219,13 +144953,77 @@
                     },
                     "htmlSanitizationEnabled": {
                       "type": "boolean"
+                    },
+                    "trustedProxyCidrs": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
                     }
                   },
                   "required": [
                     "registrationMode",
                     "registrationWhiteList",
                     "linkCardEnabled",
-                    "htmlSanitizationEnabled"
+                    "htmlSanitizationEnabled",
+                    "trustedProxyCidrs"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Validation failed (an entry of trustedProxyCidrs is not an IP address or CIDR)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "VALIDATION_ERROR"
+                          ]
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "details": {
+                          "type": "object",
+                          "properties": {
+                            "fieldErrors": {
+                              "type": "object",
+                              "additionalProperties": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "formErrors": {
+                              "type": "array",
+                              "items": {
+                                "type": "string"
+                              }
+                            }
+                          },
+                          "required": [
+                            "fieldErrors",
+                            "formErrors"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
                   ]
                 }
               }

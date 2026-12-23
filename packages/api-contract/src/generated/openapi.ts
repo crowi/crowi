@@ -263,6 +263,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Second factor required; a pending challenge was issued */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string} */
+                            status: "two_factor_required";
+                            expiresIn: number;
+                            methods: ("totp" | "backup_code")[];
+                            challengeToken: string;
+                        };
+                    };
+                };
                 /** @description Invalid email or password */
                 401: {
                     headers: {
@@ -749,6 +764,131 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/auth/two-factor/verify": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Complete a two-factor sign-in challenge */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        challengeToken: string;
+                        /** @enum {string} */
+                        method: "totp" | "backup_code";
+                        code: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Second factor accepted; signed in */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            accessToken: string;
+                            refreshToken: string;
+                            expiresIn: number;
+                            user: {
+                                id: string;
+                                username: string;
+                                /** Format: email */
+                                email: string;
+                                name: string;
+                                image?: string;
+                                admin?: boolean;
+                            };
+                        };
+                    };
+                };
+                /** @description Validation failed */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description The verification code was not accepted */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "TWO_FACTOR_INVALID";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description The request was rejected (Origin or Content-Type) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTH_REQUEST_REJECTED";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/auth/providers": {
         parameters: {
             query?: never;
@@ -1168,7 +1308,19 @@ export interface paths {
                 };
                 cookie?: never;
             };
-            requestBody?: never;
+            /** @description Needed when the account has two-factor on: the current password and a second factor. Ignored otherwise. */
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        factor?: {
+                            password: string;
+                            /** @enum {string} */
+                            method: "totp" | "backup_code";
+                            code: string;
+                        };
+                    };
+                };
+            };
             responses: {
                 /** @description Authorization URL to navigate the browser to. Sets a flow-specific, 300s state cookie. */
                 200: {
@@ -1182,7 +1334,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description The signed link-state cookie value would exceed its per-cookie byte limit, or the aggregate Cookie-header admission budget cannot be satisfied even after pruning — no Set-Cookie or authorizationUrl is returned. */
+                /** @description The current password or verification code is wrong, the signed link-state cookie value would exceed its per-cookie byte limit, or the aggregate Cookie-header admission budget cannot be satisfied even after pruning — no Set-Cookie or authorizationUrl is returned. */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -1244,6 +1396,38 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Two-factor is on and no confirmation was sent, or the account has no password to confirm with */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED" | "TWO_FACTOR_COOKIE_BLOCKED";
+                                message: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Too many verification attempts */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED" | "TWO_FACTOR_COOKIE_BLOCKED";
+                                message: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
                 /** @description Internal server error (e.g. a declared multi-instance topology with no reachable Redis) */
                 500: {
                     headers: {
@@ -1256,6 +1440,22 @@ export interface paths {
                                 code: "INTERNAL_ERROR";
                                 /** @enum {string} */
                                 message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+                /** @description Secret encryption is not available */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED" | "TWO_FACTOR_COOKIE_BLOCKED";
+                                message: string;
+                                details?: unknown;
                             };
                         };
                     };
@@ -1996,6 +2196,21 @@ export interface paths {
                         };
                     };
                 };
+                /** @description Second factor required; a pending challenge was issued */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string} */
+                            status: "two_factor_required";
+                            expiresIn: number;
+                            methods: ("totp" | "backup_code")[];
+                            challengeToken: string;
+                        };
+                    };
+                };
                 /** @description Validation failed */
                 400: {
                     headers: {
@@ -2022,6 +2237,21 @@ export interface paths {
                                 code: components["schemas"]["ErrorCode"];
                                 message: string;
                                 details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description The request was rejected (the Origin is not allowed for an account with two-factor authentication) */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTH_REQUEST_REJECTED";
+                                message: string;
                             };
                         };
                     };
@@ -3373,6 +3603,854 @@ export interface paths {
                 };
             };
         };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/two-factor": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The current user's two-factor state */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Two-factor state */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            enabled: boolean;
+                            enabledAt: string | null;
+                            backupCodesRemaining: number;
+                            backupCodesConfirmed: boolean;
+                            hasPassword: boolean;
+                            encryptionAvailable: boolean;
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Not a web session */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED" | "TWO_FACTOR_COOKIE_BLOCKED";
+                                message: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        /** Turn two-factor authentication off */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        password: string;
+                        /** @enum {string} */
+                        method: "totp" | "backup_code";
+                        code: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Disabled; sign in again */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {boolean} */
+                            disabled: true;
+                        };
+                    };
+                };
+                /** @description Validation failed, or the current password or code is wrong */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED" | "TWO_FACTOR_COOKIE_BLOCKED";
+                                message: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Not a web session, or the request origin was rejected */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED" | "TWO_FACTOR_COOKIE_BLOCKED";
+                                message: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description The two-factor state does not allow this */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED" | "TWO_FACTOR_COOKIE_BLOCKED";
+                                message: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Too many verification attempts */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED" | "TWO_FACTOR_COOKIE_BLOCKED";
+                                message: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+                /** @description Secret encryption is not available */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED" | "TWO_FACTOR_COOKIE_BLOCKED";
+                                message: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/two-factor/setup": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Start enrolling an authenticator app */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        password: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Pending enrollment */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            otpauthUri: string;
+                            manualEntrySecret: string;
+                            expiresAt: string;
+                        };
+                    };
+                };
+                /** @description Validation failed, or the current password or code is wrong */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED" | "TWO_FACTOR_COOKIE_BLOCKED";
+                                message: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Not a web session, or the request origin was rejected */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED" | "TWO_FACTOR_COOKIE_BLOCKED";
+                                message: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description The two-factor state does not allow this */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED" | "TWO_FACTOR_COOKIE_BLOCKED";
+                                message: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+                /** @description Secret encryption is not available */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED" | "TWO_FACTOR_COOKIE_BLOCKED";
+                                message: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/two-factor/setup/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Turn two-factor authentication on with a code from the enrolled app */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        code: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Enabled; the backup codes (shown once) and a new token pair */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            accessToken: string;
+                            refreshToken: string;
+                            expiresIn: number;
+                            user: {
+                                id: string;
+                                username: string;
+                                /** Format: email */
+                                email: string;
+                                name: string;
+                                image?: string;
+                                admin?: boolean;
+                            };
+                            backupCodes: string[];
+                            backupCodesGeneratedAt: string;
+                        };
+                    };
+                };
+                /** @description Validation failed, or the current password or code is wrong */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED" | "TWO_FACTOR_COOKIE_BLOCKED";
+                                message: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Not a web session, or the request origin was rejected */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED" | "TWO_FACTOR_COOKIE_BLOCKED";
+                                message: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description The two-factor state does not allow this */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED" | "TWO_FACTOR_COOKIE_BLOCKED";
+                                message: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Too many verification attempts */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED" | "TWO_FACTOR_COOKIE_BLOCKED";
+                                message: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+                /** @description Secret encryption is not available */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED" | "TWO_FACTOR_COOKIE_BLOCKED";
+                                message: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/two-factor/backup-codes/acknowledge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Record that the backup codes were saved */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        backupCodesGeneratedAt: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Whether that set is confirmed */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            backupCodesConfirmed: boolean;
+                        };
+                    };
+                };
+                /** @description Validation failed, or the current password or code is wrong */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED" | "TWO_FACTOR_COOKIE_BLOCKED";
+                                message: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Not a web session, or the request origin was rejected */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED" | "TWO_FACTOR_COOKIE_BLOCKED";
+                                message: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description The two-factor state does not allow this */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED" | "TWO_FACTOR_COOKIE_BLOCKED";
+                                message: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/me/two-factor/backup-codes/regenerate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Replace the backup codes */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: {
+                    "application/json": {
+                        password: string;
+                        /** @enum {string} */
+                        method: "totp" | "backup_code";
+                        code: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description The new backup codes (shown once) and a new token pair */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            accessToken: string;
+                            refreshToken: string;
+                            expiresIn: number;
+                            user: {
+                                id: string;
+                                username: string;
+                                /** Format: email */
+                                email: string;
+                                name: string;
+                                image?: string;
+                                admin?: boolean;
+                            };
+                            backupCodes: string[];
+                            backupCodesGeneratedAt: string;
+                        };
+                    };
+                };
+                /** @description Validation failed, or the current password or code is wrong */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED" | "TWO_FACTOR_COOKIE_BLOCKED";
+                                message: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Not a web session, or the request origin was rejected */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED" | "TWO_FACTOR_COOKIE_BLOCKED";
+                                message: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description The two-factor state does not allow this */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED" | "TWO_FACTOR_COOKIE_BLOCKED";
+                                message: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Too many verification attempts */
+                429: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED" | "TWO_FACTOR_COOKIE_BLOCKED";
+                                message: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+                /** @description Secret encryption is not available */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED" | "TWO_FACTOR_COOKIE_BLOCKED";
+                                message: string;
+                                details?: unknown;
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -34221,6 +35299,7 @@ export interface paths {
                             registrationWhiteList: string[];
                             linkCardEnabled: boolean;
                             htmlSanitizationEnabled: boolean;
+                            trustedProxyCidrs: string[];
                         };
                     };
                 };
@@ -34278,7 +35357,7 @@ export interface paths {
         };
         /**
          * Partially update security:* settings
-         * @description Writes only the fields present in the body; an omitted field keeps its stored value. `{}` is a no-op 200. The saves run in order (linkCardEnabled, registrationMode / registrationWhiteList, htmlSanitizationEnabled) and are not transactional: a 500 may leave earlier fields saved.
+         * @description Writes only the fields present in the body; an omitted field keeps its stored value. `{}` is a no-op 200. The saves run in order (linkCardEnabled, registrationMode / registrationWhiteList, htmlSanitizationEnabled, trustedProxyCidrs) and are not transactional: a 500 may leave earlier fields saved.
          */
         put: {
             parameters: {
@@ -34295,6 +35374,7 @@ export interface paths {
                         registrationWhiteList?: string[];
                         linkCardEnabled?: boolean;
                         htmlSanitizationEnabled?: boolean;
+                        trustedProxyCidrs?: string[];
                     };
                 };
             };
@@ -34311,6 +35391,28 @@ export interface paths {
                             registrationWhiteList: string[];
                             linkCardEnabled: boolean;
                             htmlSanitizationEnabled: boolean;
+                            trustedProxyCidrs: string[];
+                        };
+                    };
+                };
+                /** @description Validation failed (an entry of trustedProxyCidrs is not an IP address or CIDR) */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
                         };
                     };
                 };
@@ -44617,7 +45719,7 @@ export interface components {
             };
         };
         /** @enum {string} */
-        ErrorCode: "AUTHENTICATION_REQUIRED" | "ADMIN_REQUIRED" | "THIRD_PARTY_AUTH_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "USER_NOT_ACTIVE" | "EMAIL_NOT_CONFIRMED" | "INTERNAL_ERROR" | "VALIDATION_ERROR" | "INVALID_REQUEST" | "NOT_FOUND" | "CONFLICT" | "SERVICE_UNAVAILABLE" | "APPLICATION_NOT_INSTALLED" | "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "PAGE_NOT_GRANTED" | "PAGE_SECTION_NOT_FOUND" | "PAGE_CONTENT_TYPE_UNSUPPORTED" | "PAGE_REVISION_ERROR" | "PAGE_TWIN_EXISTS" | "INVALID_GRANT" | "IDEMPOTENCY_KEY_REQUIRED" | "IDEMPOTENCY_KEY_CONFLICT" | "PAGE_TRANSITION_IN_PROGRESS" | "PAGE_TRANSITION_INCOMPLETE" | "COMMENT_NOT_FOUND" | "NOTIFICATION_NOT_FOUND" | "USER_NOT_FOUND" | "USER_EXISTS" | "USERNAME_TAKEN" | "EMAIL_TAKEN" | "EMAIL_NOT_ALLOWED" | "INVALID_ACTIVATION_TOKEN" | "INVALID_INVITE_TOKEN" | "INVITE_ALREADY_ACCEPTED" | "INVALID_RESET_TOKEN" | "INVALID_EMAIL_CHANGE_TOKEN" | "INVALID_CREDENTIALS" | "REFRESH_TOKEN_REQUIRED" | "REGISTRATION_CLOSED" | "FEDERATED_HANDOFF_INVALID" | "FEDERATED_HANDOFF_CONSUMED" | "FEDERATED_IDENTITY_IN_USE" | "FEDERATED_LINK_AUTH_STATE_CHANGED" | "FEDERATED_LINK_NOT_LINKED" | "LINK_COMPLETION_CONSUMED" | "ENCRYPTION_NOT_CONFIGURED" | "MAIL_FROM_NOT_CONFIGURED" | "MAIL_TEST_FAILED" | "PLUGIN_NOT_FOUND" | "PLUGIN_CONFIG_VALIDATION_FAILED" | "LINKED_IDENTITIES_EXIST" | "EXTERNAL_DIRECTORY_UNAVAILABLE" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "POLICY_MODEL_REQUIRED" | "POINTER_OPERATION_BUSY" | "PREVIEW_STALE" | "POLICY_CHOICE_REQUIRED" | "HIERARCHY_CONFIRMATION_REQUIRED" | "POLICY_IN_USE" | "OPERATION_IDENTITY_CONFLICT" | "CREATION_SCOPE_CHANGED" | "CREATION_CANCELLED" | "CREATION_NOT_CANCELLABLE" | "PATH_CONFLICT" | "HOME_PATH_OCCUPIED" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "TOP_PAGE_GRANT_PUBLIC_ONLY" | "AUTHORIZATION_FROZEN" | "ARTIFACT_SETTINGS_REJECTED" | "ARTIFACT_WRITE_REJECTED" | "ARTIFACT_URL_UNAVAILABLE";
+        ErrorCode: "AUTHENTICATION_REQUIRED" | "ADMIN_REQUIRED" | "THIRD_PARTY_AUTH_REQUIRED" | "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED" | "USER_NOT_ACTIVE" | "EMAIL_NOT_CONFIRMED" | "AUTH_REQUEST_REJECTED" | "TWO_FACTOR_INVALID" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED" | "TWO_FACTOR_COOKIE_BLOCKED" | "INTERNAL_ERROR" | "VALIDATION_ERROR" | "INVALID_REQUEST" | "NOT_FOUND" | "CONFLICT" | "SERVICE_UNAVAILABLE" | "APPLICATION_NOT_INSTALLED" | "INVALID_PAGE_ID" | "PAGE_NOT_FOUND" | "PAGE_NOT_GRANTED" | "PAGE_SECTION_NOT_FOUND" | "PAGE_CONTENT_TYPE_UNSUPPORTED" | "PAGE_REVISION_ERROR" | "PAGE_TWIN_EXISTS" | "INVALID_GRANT" | "IDEMPOTENCY_KEY_REQUIRED" | "IDEMPOTENCY_KEY_CONFLICT" | "PAGE_TRANSITION_IN_PROGRESS" | "PAGE_TRANSITION_INCOMPLETE" | "COMMENT_NOT_FOUND" | "NOTIFICATION_NOT_FOUND" | "USER_NOT_FOUND" | "USER_EXISTS" | "USERNAME_TAKEN" | "EMAIL_TAKEN" | "EMAIL_NOT_ALLOWED" | "ACTIVATION_ALREADY_COMPLETED" | "INVALID_ACTIVATION_TOKEN" | "INVALID_INVITE_TOKEN" | "INVITE_ALREADY_ACCEPTED" | "INVALID_RESET_TOKEN" | "INVALID_EMAIL_CHANGE_TOKEN" | "INVALID_CREDENTIALS" | "REFRESH_TOKEN_REQUIRED" | "REGISTRATION_CLOSED" | "FEDERATED_HANDOFF_INVALID" | "FEDERATED_HANDOFF_CONSUMED" | "FEDERATED_IDENTITY_IN_USE" | "FEDERATED_LINK_AUTH_STATE_CHANGED" | "FEDERATED_LINK_NOT_LINKED" | "LINK_COMPLETION_CONSUMED" | "ENCRYPTION_NOT_CONFIGURED" | "MAIL_FROM_NOT_CONFIGURED" | "MAIL_TEST_FAILED" | "PLUGIN_NOT_FOUND" | "PLUGIN_CONFIG_VALIDATION_FAILED" | "LINKED_IDENTITIES_EXIST" | "EXTERNAL_DIRECTORY_UNAVAILABLE" | "ROLE_NAME_TAKEN" | "ROLE_LIMIT_EXCEEDED" | "ROLE_IDENTITY_STALE" | "ROLE_PROTECTED" | "ROLE_INACTIVE" | "ROLE_IN_USE" | "ROLE_IMPLICIT" | "ACTOR_GENERATION_STALE" | "NOT_A_MEMBER" | "ALREADY_A_MEMBER" | "DESTRUCTIVE_CONFIRMATION_REQUIRED" | "POLICY_REVISION_STALE" | "POLICY_SNAPSHOT_CONFLICT" | "POLICY_SNAPSHOT_INVALID" | "POLICY_UNUSABLE" | "POLICY_SCOPE_MISMATCH" | "AUTHORIZATION_OPERATION_IN_PROGRESS" | "EXTERNAL_KEY_STALE" | "EXTERNAL_KEY_TAKEN" | "ROLE_OWNED" | "ROLE_OWNERSHIP_CONFLICT" | "EXTERNAL_KEY_OWNER_CONFLICT" | "MAPPING_CONFIRMATION_REQUIRED" | "MAPPING_CONFIRMATION_STALE" | "POLICY_MODEL_REQUIRED" | "POINTER_OPERATION_BUSY" | "PREVIEW_STALE" | "POLICY_CHOICE_REQUIRED" | "HIERARCHY_CONFIRMATION_REQUIRED" | "POLICY_IN_USE" | "OPERATION_IDENTITY_CONFLICT" | "CREATION_SCOPE_CHANGED" | "CREATION_CANCELLED" | "CREATION_NOT_CANCELLABLE" | "PATH_CONFLICT" | "HOME_PATH_OCCUPIED" | "ROOT_PAGE_FOLLOWS_DEFAULT" | "TOP_PAGE_GRANT_PUBLIC_ONLY" | "AUTHORIZATION_FROZEN" | "ARTIFACT_SETTINGS_REJECTED" | "ARTIFACT_WRITE_REJECTED" | "ARTIFACT_URL_UNAVAILABLE";
         ApplicationNotInstalledError: {
             error: {
                 /** @enum {string} */
@@ -44864,6 +45966,50 @@ export interface components {
                 /** @enum {string|null} */
                 clientStatus: "active" | "pending" | "revoked" | "unknown" | null;
             }[];
+        };
+        TwoFactorStatusResponse: {
+            enabled: boolean;
+            enabledAt: string | null;
+            backupCodesRemaining: number;
+            backupCodesConfirmed: boolean;
+            hasPassword: boolean;
+            encryptionAvailable: boolean;
+        };
+        TwoFactorSetupResponse: {
+            otpauthUri: string;
+            manualEntrySecret: string;
+            expiresAt: string;
+        };
+        TwoFactorBackupCodesResponse: {
+            accessToken: string;
+            refreshToken: string;
+            expiresIn: number;
+            user: {
+                id: string;
+                username: string;
+                /** Format: email */
+                email: string;
+                name: string;
+                image?: string;
+                admin?: boolean;
+            };
+            backupCodes: string[];
+            backupCodesGeneratedAt: string;
+        };
+        TwoFactorAcknowledgeResponse: {
+            backupCodesConfirmed: boolean;
+        };
+        TwoFactorDisableResponse: {
+            /** @enum {boolean} */
+            disabled: true;
+        };
+        TwoFactorSelfServiceError: {
+            error: {
+                /** @enum {string} */
+                code: "VALIDATION_ERROR" | "AUTH_REQUEST_REJECTED" | "FORBIDDEN" | "CURRENT_PASSWORD_INVALID" | "TWO_FACTOR_CODE_INVALID" | "TWO_FACTOR_ALREADY_ENABLED" | "TWO_FACTOR_NOT_ENABLED" | "TWO_FACTOR_ENROLLMENT_EXPIRED" | "TWO_FACTOR_PASSWORD_REQUIRED" | "TWO_FACTOR_ENCRYPTION_UNAVAILABLE" | "TWO_FACTOR_RATE_LIMITED" | "TWO_FACTOR_CONFIRMATION_REQUIRED" | "TWO_FACTOR_COOKIE_BLOCKED";
+                message: string;
+                details?: unknown;
+            };
         };
         UserPublic: {
             _id: string;
