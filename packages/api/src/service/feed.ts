@@ -4,12 +4,14 @@ import {
   type FeedCondition,
   type FeedDefinition,
   FeedDefinitionSchema,
+  type FeedDegraded,
   type FeedItemsRequest,
   type FeedItemsResponse,
   type FeedListResponse,
   type FeedPreviewRequest,
   type FeedResponse,
   type FeedResponseDefinition,
+  type FeedRoleRef,
   type FeedSummary,
   type FeedUserRef,
   feedValidationDetails,
@@ -23,6 +25,7 @@ import { FeedPageQueryTimeoutError, type PageRepository } from 'src/repository/p
 import type { UserProfileRow, UserRepository } from 'src/repository/user-repository';
 import { decodeFeedCursor, encodeFeedCursor, FeedCursorDecodeError, type FeedPosition, positionOfPageRow } from 'src/service/feed-cursor';
 import { compileFeedQueryPlan, FeedPlanValidationError, type FeedQueryPlan, type StoredFeedDefinition } from 'src/service/feed-query-plan';
+import type { FeedRoleActor, FeedRoleCatalog, FeedRoleReader } from 'src/service/feed-role-reader';
 import type { CallerAccessCredential } from 'src/service/page-caller-access';
 import { issuePageListScope, type PageListAccessAuthorizer, type PageListReadAuthorizer } from 'src/service/page-list-read-authorizer';
 import { type PageListRelationDependencies, readPageRelationCounts } from 'src/service/page-list-relations';
@@ -32,19 +35,19 @@ import { toPageListRowResponse } from 'src/util/page-list-response';
 import { isDeletedUserStatus } from 'src/util/response-fields';
 
 export type FeedValidationDetails = Readonly<{ fieldErrors: Record<string, string[]>; formErrors: string[] }>;
-export type CreateFeedServiceInput = Readonly<{ actorId: string; request: CreateFeedRequest }>;
-export type GetFeedServiceInput = Readonly<{ actorId: string; feedId: string }>;
+export type CreateFeedServiceInput = FeedRoleActor & Readonly<{ request: CreateFeedRequest }>;
+export type GetFeedServiceInput = FeedRoleActor & Readonly<{ feedId: string }>;
 export type ListFeedsServiceInput = Readonly<{ actorId: string; query: ListFeedsRequest }>;
-export type UpdateFeedServiceInput = Readonly<{ actorId: string; feedId: string; request: UpdateFeedRequest }>;
+export type UpdateFeedServiceInput = FeedRoleActor & Readonly<{ feedId: string; request: UpdateFeedRequest }>;
 export type DeleteFeedServiceInput = Readonly<{ actorId: string; feedId: string }>;
-export type PreviewFeedServiceInput = Readonly<{ actorId: string; credential: CallerAccessCredential; request: FeedPreviewRequest; now: Date }>;
-export type ListFeedItemsServiceInput = Readonly<{
-  actorId: string;
-  credential: CallerAccessCredential;
-  feedId: string;
-  query: FeedItemsRequest;
-  now: Date;
-}>;
+export type PreviewFeedServiceInput = FeedRoleActor & Readonly<{ credential: CallerAccessCredential; request: FeedPreviewRequest; now: Date }>;
+export type ListFeedItemsServiceInput = FeedRoleActor &
+  Readonly<{
+    credential: CallerAccessCredential;
+    feedId: string;
+    query: FeedItemsRequest;
+    now: Date;
+  }>;
 export type FeedCreateResult = Readonly<{ kind: 'ok'; response: FeedResponse }> | Readonly<{ kind: 'validation-error'; details: FeedValidationDetails }>;
 export type FeedGetResult = Readonly<{ kind: 'ok'; response: FeedResponse }> | Readonly<{ kind: 'not-found' }>;
 export type FeedListResult = Readonly<{ kind: 'ok'; response: FeedListResponse }> | Readonly<{ kind: 'validation-error'; details: FeedValidationDetails }>;
@@ -66,7 +69,10 @@ export type FeedItemsResult =
   | Readonly<{ kind: 'unavailable' }>;
 
 export const FEED_WORKSPACE_NOTICE =
-  'This feed is shared with the workspace. Its name, description, and every string in its definition (path values, usernames, and keyword) are visible to every active user, whatever pages those users can read.';
+  'This feed is shared with the workspace. Its name, description, path values, usernames and keyword are visible to every active user, whatever pages they can read. Role names are visible only to readers who can select those roles. Other role entries are hidden and their conditions may be only partially evaluated. Each reader sees only pages they can read. Readers may infer role membership from the authors of matching pages they can read. Do not share a feed if this disclosure is inappropriate.';
+
+export const FEED_ROLES_UNAVAILABLE_REASON = 'Role conditions require page access policies.';
+const ROLE_NOT_AVAILABLE_MESSAGE = 'Role is not available to the caller.';
 
 export type FeedServiceDependencies = Readonly<{
   feeds: FeedRepository;
@@ -76,6 +82,7 @@ export type FeedServiceDependencies = Readonly<{
   authorizer: PageListReadAuthorizer;
   access: Pick<PageListAccessAuthorizer, 'projectCallerAccess'>;
   relations: PageListRelationDependencies;
+  roleReader: FeedRoleReader;
 }>;
 export type FeedServices = Readonly<{
   createFeed: (input: CreateFeedServiceInput) => Promise<FeedCreateResult>;
@@ -86,6 +93,7 @@ export type FeedServices = Readonly<{
   deleteWorkspaceFeed: (input: { feedId: string }) => Promise<FeedAdminDeleteResult>;
   previewFeed: (input: PreviewFeedServiceInput) => Promise<FeedPreviewResult>;
   listFeedItems: (input: ListFeedItemsServiceInput) => Promise<FeedItemsResult>;
+  readRoleCatalog: (actor: FeedRoleActor) => Promise<FeedRoleCatalog>;
 }>;
 
 // The wrapper gives a service-level failure the same `definition.<dot path>` messages the HTTP body validation gives.
@@ -102,7 +110,7 @@ const parseDefinition = (definition: unknown): Checked<FeedDefinition> => {
     : { ok: false, details: feedValidationDetails(parsed.error) as unknown as FeedValidationDetails };
 };
 
-const clausesOf = (definition: FeedDefinition): { condition: FeedCondition; path: string }[] => [
+const clausesOf = (definition: StoredFeedDefinition): { condition: FeedCondition; path: string }[] => [
   ...definition.match.map((condition, i) => ({ condition, path: `match.${i}` })),
   ...(definition.exclude ?? []).map((condition, i) => ({ condition, path: `exclude.${i}` })),
 ];
@@ -110,27 +118,61 @@ const clausesOf = (definition: FeedDefinition): { condition: FeedCondition; path
 const usersOf = (condition: FeedCondition): readonly string[] =>
   condition.field === 'author' || condition.field === 'lastUpdater' ? (condition.users ?? []) : [];
 
-const mapUsers = (definition: FeedDefinition, replace: (username: string) => string): StoredFeedDefinition => {
-  const map = (condition: FeedCondition): FeedCondition =>
-    (condition.field === 'author' || condition.field === 'lastUpdater') && condition.users !== undefined
-      ? { ...condition, users: condition.users.map(replace) }
-      : condition;
+const rolesOf = (condition: FeedCondition): readonly string[] => (condition.field === 'author' ? (condition.roles ?? []) : []);
+
+const hasRoles = (definition: StoredFeedDefinition): boolean => clausesOf(definition).some(({ condition }) => rolesOf(condition).length > 0);
+
+/** Replaces each username and role name with the id it names, dropping the request-only `expectedRoleIds`. */
+const mapReferences = (definition: FeedDefinition, userId: (username: string) => string, roleId: (name: string) => string): StoredFeedDefinition => {
+  const map = (condition: FeedCondition) => {
+    if (condition.field === 'lastUpdater') return condition.users === undefined ? condition : { ...condition, users: condition.users.map(userId) };
+    if (condition.field !== 'author') return condition;
+    const { expectedRoleIds: _expected, users, roles, ...rest } = condition;
+    return { ...rest, ...(users ? { users: users.map(userId) } : {}), ...(roles ? { roles: roles.map(roleId) } : {}) };
+  };
   return { ...definition, match: definition.match.map(map), ...(definition.exclude ? { exclude: definition.exclude.map(map) } : {}) };
 };
+
+/** The role ids of `definition` that `catalog` lets this reader use, and the clauses naming one it does not. */
+const resolveRoleSelectors = (definition: StoredFeedDefinition, catalog: FeedRoleCatalog): { roleIds: string[]; degraded: string[] } => {
+  const visible = new Set(catalog.roles.map((role) => role.id));
+  const roleIds = new Set<string>();
+  const degraded: string[] = [];
+  for (const { condition, path } of clausesOf(definition)) {
+    let hidden = false;
+    for (const id of rolesOf(condition)) {
+      if (visible.has(id)) roleIds.add(id);
+      else hidden = true;
+    }
+    if (hidden) degraded.push(`${path}.roles`);
+  }
+  return { roleIds: [...roleIds], degraded };
+};
+
+const rolesUnavailable = (definition: StoredFeedDefinition): FeedValidationDetails =>
+  fieldError(
+    'definition',
+    clausesOf(definition).flatMap(({ condition, path }) =>
+      rolesOf(condition).length > 0 ? [`definition.${path}.roles: ${FEED_ROLES_UNAVAILABLE_REASON}`] : [],
+    ),
+  );
 
 const toUserRef = (id: string, row: UserProfileRow | undefined): FeedUserRef =>
   row === undefined || isDeletedUserStatus(row.status)
     ? { id, username: '', name: '', deleted: true }
     : { id, username: row.username ?? '', name: row.name ?? '' };
 
-const toResponseDefinition = (definition: StoredFeedDefinition, ref: (id: string) => FeedUserRef): FeedResponseDefinition => {
+const toResponseDefinition = (
+  definition: StoredFeedDefinition,
+  userRef: (id: string) => FeedUserRef,
+  roleRef: (id: string) => FeedRoleRef,
+): FeedResponseDefinition => {
   const map = (condition: FeedCondition) => {
     if (condition.field !== 'author' && condition.field !== 'lastUpdater') return condition;
     return {
       ...condition,
-      ...(condition.users !== undefined ? { users: condition.users.map(ref) } : {}),
-      // Phase 1 rejects role conditions on write, so a stored role is never named.
-      ...(condition.field === 'author' && condition.roles !== undefined ? { roles: condition.roles.map((id) => ({ id, hidden: true as const })) } : {}),
+      ...(condition.users !== undefined ? { users: condition.users.map(userRef) } : {}),
+      ...(condition.field === 'author' && condition.roles !== undefined ? { roles: condition.roles.map(roleRef) } : {}),
     };
   };
   return {
@@ -157,27 +199,68 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
     return (id) => toUserRef(id, byId.get(id));
   };
 
-  const toResponse = async (record: FeedRecord, withNotice: boolean): Promise<FeedResponse> => {
-    const ref = await userRefs([record.ownerId, ...clausesOf(record.definition).flatMap(({ condition }) => usersOf(condition))]);
+  /** One request reads the catalog once, however many places need it. */
+  const catalogOf = (actor: FeedRoleActor): (() => Promise<FeedRoleCatalog>) => {
+    let read: Promise<FeedRoleCatalog> | undefined;
+    return () => (read ??= deps.roleReader.readCatalog(actor));
+  };
+
+  const toResponse = async (record: FeedRecord, withNotice: boolean, catalog: () => Promise<FeedRoleCatalog>): Promise<FeedResponse> => {
+    const userRef = await userRefs([record.ownerId, ...clausesOf(record.definition).flatMap(({ condition }) => usersOf(condition))]);
+    let roleRef = (_id: string): FeedRoleRef => ({ hidden: true });
+    let degraded: FeedDegraded | undefined;
+    if (hasRoles(record.definition)) {
+      const visible = await catalog();
+      const names = new Map(visible.roles.map((role) => [role.id, role.name]));
+      roleRef = (id) => {
+        const name = names.get(id);
+        return name === undefined ? { hidden: true } : { id, name };
+      };
+      const { degraded: clauses } = resolveRoleSelectors(record.definition, visible);
+      if (clauses.length > 0) degraded = { clauses, ...(visible.available ? {} : { roleConditionsUnavailable: true }) };
+    }
     return {
-      feed: { ...toSummary(record, ref(record.ownerId)), definition: toResponseDefinition(record.definition, ref) },
+      feed: {
+        ...toSummary(record, userRef(record.ownerId)),
+        definition: toResponseDefinition(record.definition, userRef, roleRef),
+        ...(degraded ? { degraded } : {}),
+      },
       ...(withNotice && record.visibility === 'workspace' ? { notice: FEED_WORKSPACE_NOTICE } : {}),
     };
   };
 
-  /** Validates a definition as sent and replaces each username with the id of an account anyone may look up. */
-  const resolveDefinition = async (definition: unknown): Promise<Checked<StoredFeedDefinition>> => {
+  /** Validates a definition as sent and replaces each username and role name with the id it names for this caller. */
+  const resolveDefinition = async (definition: unknown, catalog: () => Promise<FeedRoleCatalog>): Promise<Checked<StoredFeedDefinition>> => {
     const parsed = parseDefinition(definition);
     if (!parsed.ok) return parsed;
     const clauses = clausesOf(parsed.value);
+    let roleIds = new Map<string, string>();
+    if (hasRoles(parsed.value)) {
+      const visible = await catalog();
+      if (!visible.available) return { ok: false, details: rolesUnavailable(parsed.value) };
+      roleIds = new Map(visible.roles.map((role) => [role.name, role.id]));
+    }
     const usernames = [...new Set(clauses.flatMap(({ condition }) => usersOf(condition)))];
     const rows = usernames.length === 0 ? [] : await deps.users.findByUsernames(usernames);
-    const ids = new Map(rows.filter((row) => isViewableUserStatus(row.status)).map((row) => [row.username, row.id]));
-    const unknown = clauses.flatMap(({ condition, path }) =>
-      usersOf(condition).flatMap((username, i) => (ids.has(username) ? [] : [`definition.${path}.users.${i}: no user named ${JSON.stringify(username)}`])),
+    const userIds = new Map(rows.filter((row) => isViewableUserStatus(row.status)).map((row) => [row.username, row.id]));
+    const refused = clauses.flatMap(({ condition, path }) => {
+      const expected = condition.field === 'author' ? condition.expectedRoleIds : undefined;
+      return [
+        ...usersOf(condition).flatMap((username, i) =>
+          userIds.has(username) ? [] : [`definition.${path}.users.${i}: no user named ${JSON.stringify(username)}`],
+        ),
+        ...rolesOf(condition).flatMap((name, j) => {
+          const id = roleIds.get(name);
+          return id !== undefined && (expected === undefined || expected[j] === id) ? [] : [`definition.${path}.roles.${j}: ${ROLE_NOT_AVAILABLE_MESSAGE}`];
+        }),
+      ];
+    });
+    if (refused.length > 0) return { ok: false, details: fieldError('definition', refused) };
+    const stored = mapReferences(
+      parsed.value,
+      (username) => userIds.get(username) as string,
+      (name) => roleIds.get(name) as string,
     );
-    if (unknown.length > 0) return { ok: false, details: fieldError('definition', unknown) };
-    const stored = mapUsers(parsed.value, (username) => ids.get(username) as string);
     // Ids are longer than short usernames; a definition that fit on the wire must also fit as stored.
     if (new TextEncoder().encode(JSON.stringify(stored)).length > FEED_LIMITS.maxDefinitionBytes) {
       return { ok: false, details: fieldError('definition', [`definition: must be at most ${FEED_LIMITS.maxDefinitionBytes} bytes when serialized`]) };
@@ -185,13 +268,47 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
     return { ok: true, value: stored };
   };
 
-  const compile = (definition: StoredFeedDefinition, readerId: string, now: Date): Checked<FeedQueryPlan> => {
+  const compile = (
+    definition: StoredFeedDefinition,
+    readerId: string,
+    now: Date,
+    roleMembers: ReadonlyMap<string, readonly string[]>,
+  ): Checked<FeedQueryPlan> => {
     try {
-      return { ok: true, value: compileFeedQueryPlan({ definition, readerId, now }) };
+      return { ok: true, value: compileFeedQueryPlan({ definition, readerId, now, roleMembers }) };
     } catch (err) {
       if (!(err instanceof FeedPlanValidationError)) throw err;
       return { ok: false, details: fieldError('definition', [`definition.${err.path}: ${err.message}`]) };
     }
+  };
+
+  /**
+   * Expands the roles this reader may use into their members. The visible set is read again after the members, so a
+   * membership or administrator right lost in between drops that role from the result.
+   */
+  const planFor = async (input: {
+    definition: StoredFeedDefinition;
+    actor: FeedRoleActor;
+    catalog: () => Promise<FeedRoleCatalog>;
+    now: Date;
+  }): Promise<Checked<{ plan: FeedQueryPlan; degraded: string[]; expandedRoles: boolean }>> => {
+    const { definition, actor, catalog, now } = input;
+    let members: ReadonlyMap<string, readonly string[]> = new Map();
+    let degraded: string[] = [];
+    const expandedRoles = hasRoles(definition);
+    if (expandedRoles) {
+      const first = await catalog();
+      if (!first.available) return { ok: false, details: rolesUnavailable(definition) };
+      const found = await deps.roleReader.readMembers(resolveRoleSelectors(definition, first).roleIds);
+      const second = await deps.roleReader.readCatalog(actor);
+      if (!second.available) return { ok: false, details: rolesUnavailable(definition) };
+      const still = new Set(second.roles.map((role) => role.id));
+      const kept = resolveRoleSelectors(definition, { available: true, roles: first.roles.filter((role) => still.has(role.id)) });
+      degraded = kept.degraded;
+      members = new Map(kept.roleIds.map((id) => [id, found.get(id) ?? []]));
+    }
+    const plan = compile(definition, actor.actorId, now, members);
+    return plan.ok ? { ok: true, value: { plan: plan.value, degraded, expandedRoles } } : plan;
   };
 
   const decodePositions = <K extends string>(cursors: Readonly<Record<K, string | undefined>>): Checked<Partial<Record<K, FeedPosition>>> => {
@@ -213,17 +330,21 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
     actorId: string;
     credential: CallerAccessCredential;
     plan: FeedQueryPlan;
+    degraded: string[];
+    expandedRoles: boolean;
     cursor?: FeedPosition;
     since?: FeedPosition;
     limit: number;
   }): Promise<Readonly<{ kind: 'ok'; response: FeedItemsResponse }> | Readonly<{ kind: 'unavailable' }>> => {
-    const { actorId, credential, plan, cursor, since, limit } = input;
+    const { actorId, credential, plan, degraded, expandedRoles, cursor, since, limit } = input;
     const scope = await issuePageListScope(deps.authorizer, { actorId, lifecycle: 'live' });
     let found: Awaited<ReturnType<PageRepository['findFeedPage']>>;
     try {
       found = await deps.pages.findFeedPage({ scope, plan, limit, ...(cursor ? { cursor } : {}), ...(since ? { since } : {}) });
     } catch (err) {
       if (err instanceof FeedPageQueryTimeoutError) return { kind: 'unavailable' };
+      // The driver error can quote the filter, which holds the member ids of the expanded roles.
+      if (expandedRoles) throw new Error('feed page query failed');
       throw err;
     }
     const { rows, hasMore } = found;
@@ -243,6 +364,7 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
         items: rows.map((row) => ({ ...toPageListRowResponse({ ...row, ...relationsOf(row.id) }), access: access?.get(row.id) ?? null })),
         ...(hasMore && last ? { nextCursor: encodeFeedCursor(positionOfPageRow(last)) } : {}),
         ...(cursor === undefined && rows.length > 0 ? { newestCursor: encodeFeedCursor(positionOfPageRow(rows[0])) } : {}),
+        ...(degraded.length > 0 ? { degraded: { clauses: degraded } } : {}),
       },
     };
   };
@@ -256,8 +378,11 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
   };
 
   return {
-    createFeed: async ({ actorId, request }) => {
-      const definition = await resolveDefinition(request.definition);
+    readRoleCatalog: (actor) => deps.roleReader.readCatalog(actor),
+
+    createFeed: async ({ actorId, hasRolesReadScope, request }) => {
+      const catalog = catalogOf({ actorId, hasRolesReadScope });
+      const definition = await resolveDefinition(request.definition, catalog);
       if (!definition.ok) return { kind: 'validation-error', details: definition.details };
       if ((await deps.feeds.countByOwner(actorId)) >= FEED_LIMITS.maxFeedsPerOwner) {
         return {
@@ -272,12 +397,12 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
         visibility: request.visibility,
         definition: definition.value,
       });
-      return { kind: 'ok', response: await toResponse(record, true) };
+      return { kind: 'ok', response: await toResponse(record, true, catalog) };
     },
 
-    getFeed: async ({ actorId, feedId }) => {
+    getFeed: async ({ actorId, hasRolesReadScope, feedId }) => {
       const record = await findVisible(actorId, feedId);
-      return record === null ? { kind: 'not-found' } : { kind: 'ok', response: await toResponse(record, false) };
+      return record === null ? { kind: 'not-found' } : { kind: 'ok', response: await toResponse(record, false, catalogOf({ actorId, hasRolesReadScope })) };
     },
 
     listFeeds: async ({ actorId, query }) => {
@@ -300,14 +425,15 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
       };
     },
 
-    updateFeed: async ({ actorId, feedId, request }) => {
+    updateFeed: async ({ actorId, hasRolesReadScope, feedId, request }) => {
       const record = await findVisible(actorId, feedId);
       if (record === null) return { kind: 'not-found' };
       if (record.ownerId !== actorId) return { kind: 'forbidden' };
 
+      const catalog = catalogOf({ actorId, hasRolesReadScope });
       let definition: StoredFeedDefinition | undefined;
       if (request.definition !== undefined) {
-        const resolved = await resolveDefinition(request.definition);
+        const resolved = await resolveDefinition(request.definition, catalog);
         if (!resolved.ok) return { kind: 'validation-error', details: resolved.details };
         definition = resolved.value;
       }
@@ -317,9 +443,11 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
         ...(request.visibility !== undefined ? { visibility: request.visibility } : {}),
         ...(definition !== undefined ? { definition } : {}),
       };
-      if (Object.keys(patch).length === 0) return { kind: 'ok', response: await toResponse(record, true) };
+      if (Object.keys(patch).length === 0) return { kind: 'ok', response: await toResponse(record, true, catalog) };
+      // A kept definition is described by the catalog read before the write.
+      if (definition === undefined && hasRoles(record.definition)) await catalog();
       const updated = await deps.feeds.updateByOwner(feedId, actorId, patch);
-      return updated === null ? { kind: 'not-found' } : { kind: 'ok', response: await toResponse(updated, true) };
+      return updated === null ? { kind: 'not-found' } : { kind: 'ok', response: await toResponse(updated, true, catalog) };
     },
 
     deleteFeed: async ({ actorId, feedId }) => {
@@ -334,26 +462,29 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
       return (await deps.feeds.deleteWorkspaceById(feedId)) ? { kind: 'ok' } : { kind: 'not-found' };
     },
 
-    previewFeed: async ({ actorId, credential, request, now }) => {
-      const definition = await resolveDefinition(request.definition);
+    previewFeed: async ({ actorId, hasRolesReadScope, credential, request, now }) => {
+      const actor = { actorId, hasRolesReadScope };
+      const catalog = catalogOf(actor);
+      const definition = await resolveDefinition(request.definition, catalog);
       if (!definition.ok) return { kind: 'validation-error', details: definition.details };
-      const plan = compile(definition.value, actorId, now);
-      if (!plan.ok) return { kind: 'validation-error', details: plan.details };
       const positions = decodePositions({ cursor: request.cursor });
       if (!positions.ok) return { kind: 'validation-error', details: positions.details };
-      return evaluate({ actorId, credential, plan: plan.value, limit: request.limit, ...positions.value });
+      const planned = await planFor({ definition: definition.value, actor, catalog, now });
+      if (!planned.ok) return { kind: 'validation-error', details: planned.details };
+      return evaluate({ actorId, credential, ...planned.value, limit: request.limit, ...positions.value });
     },
 
-    listFeedItems: async ({ actorId, credential, feedId, query, now }) => {
+    listFeedItems: async ({ actorId, hasRolesReadScope, credential, feedId, query, now }) => {
       const record = await findVisible(actorId, feedId);
       if (record === null) return { kind: 'not-found' };
       const definition = parseDefinition(record.definition);
       if (!definition.ok) return { kind: 'validation-error', details: definition.details };
-      const plan = compile(definition.value, actorId, now);
-      if (!plan.ok) return { kind: 'validation-error', details: plan.details };
       const positions = decodePositions({ cursor: query.cursor, since: query.since });
       if (!positions.ok) return { kind: 'validation-error', details: positions.details };
-      return evaluate({ actorId, credential, plan: plan.value, limit: query.limit, ...positions.value });
+      const actor = { actorId, hasRolesReadScope };
+      const planned = await planFor({ definition: definition.value, actor, catalog: catalogOf(actor), now });
+      if (!planned.ok) return { kind: 'validation-error', details: planned.details };
+      return evaluate({ actorId, credential, ...planned.value, limit: query.limit, ...positions.value });
     },
   };
 };

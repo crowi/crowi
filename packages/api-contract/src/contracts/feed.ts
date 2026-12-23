@@ -71,7 +71,7 @@ export const createFeedRoute = createRoute({
   summary: 'Create a feed',
   request: { body: { required: true, content: { 'application/json': { schema: CreateFeedRequestSchema } } } },
   responses: {
-    201: json('Created feed', FeedResponseSchema),
+    201: json('Created feed. Roles the caller cannot select are returned as hidden', FeedResponseSchema),
     400: invalid,
     401: unauthorized,
     403: forbidden,
@@ -86,7 +86,7 @@ export const getFeedSchemaRoute = createRoute({
   security: [{ bearerAuth: [] }],
   summary: 'Describe the feed definition grammar',
   responses: {
-    200: json('Machine readable description of the grammar', FeedSchemaResponseSchema),
+    200: json('Machine readable description of the grammar, with the roles the caller may select', FeedSchemaResponseSchema),
     401: unauthorized,
     403: forbidden,
     500: internal,
@@ -101,7 +101,7 @@ export const previewFeedRoute = createRoute({
   summary: 'Evaluate a definition without saving it',
   request: { body: { required: true, content: { 'application/json': { schema: FeedPreviewRequestSchema } } } },
   responses: {
-    200: json('Matching pages the caller may read', FeedItemsResponseSchema),
+    200: json('Matching pages the caller may read, evaluated for this reader and the roles they can select', FeedItemsResponseSchema),
     400: invalid,
     401: unauthorized,
     403: forbidden,
@@ -119,7 +119,7 @@ export const getFeedRoute = createRoute({
   summary: 'Get a feed with its definition',
   request: { params: FeedIdParamSchema },
   responses: {
-    200: json('Feed', FeedResponseSchema),
+    200: json('Feed, as this reader sees it: roles the reader cannot select are returned as hidden', FeedResponseSchema),
     401: unauthorized,
     403: forbidden,
     404: notFound,
@@ -138,7 +138,7 @@ export const updateFeedRoute = createRoute({
     body: { required: true, content: { 'application/json': { schema: UpdateFeedRequestSchema } } },
   },
   responses: {
-    200: json('Updated feed', FeedResponseSchema),
+    200: json('Updated feed. Roles the caller cannot select are returned as hidden', FeedResponseSchema),
     400: invalid,
     401: unauthorized,
     403: ownerForbidden,
@@ -171,7 +171,7 @@ export const listFeedItemsRoute = createRoute({
   summary: 'Evaluate a feed',
   request: { params: FeedIdParamSchema, query: FeedItemsRequestSchema },
   responses: {
-    200: json('Matching pages the caller may read', FeedItemsResponseSchema),
+    200: json('Matching pages the caller may read, evaluated for this reader and the roles they can select', FeedItemsResponseSchema),
     400: invalid,
     401: unauthorized,
     403: forbidden,

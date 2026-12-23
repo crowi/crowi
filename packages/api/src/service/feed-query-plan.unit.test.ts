@@ -6,8 +6,9 @@ const READER = 'aaaaaaaaaaaaaaaaaaaaaaaa';
 const OTHER = 'bbbbbbbbbbbbbbbbbbbbbbbb';
 const NOW = new Date('2026-06-15T12:00:00.000Z');
 
-const compile = (match: FeedCondition[], exclude?: FeedCondition[]): FeedQueryPlan =>
+const compile = (match: FeedCondition[], exclude?: FeedCondition[], roleMembers: ReadonlyMap<string, readonly string[]> = new Map()): FeedQueryPlan =>
   compileFeedQueryPlan({
+    roleMembers,
     definition: { schemaVersion: 1, match, ...(exclude ? { exclude } : {}), sort: { by: 'updatedAt', dir: 'desc' } },
     readerId: READER,
     now: NOW,
@@ -73,12 +74,34 @@ describe('compileFeedQueryPlan', () => {
     throw new Error('did not throw');
   };
 
-  it('rejects text, roles and a non-id user with the clause path', () => {
+  it('unions the members of every role with users and the viewer, and keeps an empty set as a clause', () => {
+    const [dev, ops, gone] = ['d', 'e', 'f'].map((c) => c.repeat(24));
+    const members = new Map([
+      [dev, [OTHER, READER]],
+      [ops, [OTHER]],
+    ]);
+    const plan = compile(
+      [{ field: 'author', users: [OTHER], viewer: true, roles: [dev, ops] }],
+      [
+        { field: 'author', roles: [gone] },
+        { field: 'author', roles: [dev] },
+      ],
+      members,
+    );
+    expect(plan.match).toEqual([{ kind: 'user', field: 'creator', userIds: [OTHER, READER] }]);
+    expect(plan.exclude).toEqual([
+      { kind: 'user', field: 'creator', userIds: [] },
+      { kind: 'user', field: 'creator', userIds: [OTHER, READER] },
+    ]);
+  });
+
+  it('rejects text, a non-id user or role and a stored expectedRoleIds with the clause path', () => {
     const path: FeedCondition = { field: 'path', op: 'prefix', values: ['/a'] };
     expect(errorOf(() => compile([path, { field: 'text', query: 'x' }])).path).toBe('match.1.field');
     expect(errorOf(() => compile([path], [{ field: 'text', query: 'x' }])).path).toBe('exclude.0.field');
-    expect(errorOf(() => compile([{ field: 'author', roles: ['admins'] }])).path).toBe('match.0.roles');
-    expect(errorOf(() => compile([path], [{ field: 'author', viewer: true, roles: ['admins'] }])).path).toBe('exclude.0.roles');
+    expect(errorOf(() => compile([{ field: 'author', roles: ['admins'] }])).path).toBe('match.0.roles.0');
+    expect(errorOf(() => compile([path], [{ field: 'author', viewer: true, roles: ['admins'] }])).path).toBe('exclude.0.roles.0');
+    expect(errorOf(() => compile([{ field: 'author', roles: [READER], expectedRoleIds: [READER] }])).path).toBe('match.0.expectedRoleIds');
     expect(errorOf(() => compile([{ field: 'author', users: ['alice'] }])).path).toBe('match.0.users.0');
   });
 

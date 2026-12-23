@@ -14,6 +14,7 @@ import {
   listFeedItemsRoute,
   listFeedsRoute,
   previewFeedRoute,
+  scopeSatisfies,
   updateFeedRoute,
   type ValidationError,
 } from '@crowi/api-contract';
@@ -21,7 +22,8 @@ import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 import type { Context, TypedResponse } from 'hono';
 import type Crowi from 'src/crowi';
-import { FEED_WORKSPACE_NOTICE, type FeedServices } from 'src/service/feed';
+import { FEED_ROLES_UNAVAILABLE_REASON, FEED_WORKSPACE_NOTICE, type FeedServices } from 'src/service/feed';
+import type { FeedRoleActor, FeedRoleCatalog } from 'src/service/feed-role-reader';
 import { createRateLimiter } from 'src/util/rate-limit';
 import { resolveRedisKeyspaceIfEnabled } from 'src/util/redis-keyspace';
 import type { ZodError } from 'zod';
@@ -53,17 +55,20 @@ export const feedValidationHook = (
 const conditionDoc = (field: FeedSchemaResponse['conditions'][number]['field'], unavailableReason?: string) =>
   unavailableReason === undefined ? { field, available: true } : { field, available: false, unavailableReason };
 
-/** Built from constants only, so it answers without touching the database. */
-export const buildFeedSchemaResponse = (): FeedSchemaResponse => ({
+export const buildFeedSchemaResponse = (catalog: FeedRoleCatalog): FeedSchemaResponse => ({
   schemaVersion: FEED_SCHEMA_VERSION,
   description:
     'Evaluate a feed definition over the pages the caller may read. Items are ordered by (updatedAt desc, _id desc); ' +
     'a page with no updatedAt sorts after every dated page. after and before are inclusive of their boundary, ' +
     "and { within: '<n><h|d|w>' } includes the exact instant now - duration. " +
-    'since is a timestamp watermark, not a complete change log: a permission change or a path change makes pages appear ' +
+    'since is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear ' +
     "or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to since, " +
     'and there are no removal events. To poll, follow nextCursor with the same since until it is absent, ' +
-    'then store newestCursor as the next since.',
+    'then store newestCursor as the next since. ' +
+    'author.roles selects the pages created by members of the roles named, by the display names listed in roles. ' +
+    'A client that picked an id from that list also sends expectedRoleIds, in the same order as roles. ' +
+    'Membership is read on every evaluation: a change applies from the next read, without backfill through since, ' +
+    'and readers may infer role membership from the authors of the pages a condition matches.',
   sort: { by: 'updatedAt', dir: 'desc' },
   limits: { ...FEED_LIMITS },
   withinUnits: ['h', 'd', 'w'],
@@ -72,14 +77,14 @@ export const buildFeedSchemaResponse = (): FeedSchemaResponse => ({
     conditionDoc('path'),
     conditionDoc('depth'),
     conditionDoc('author'),
-    conditionDoc('author.roles', 'roles is not available until role-based access conditions are enabled'),
+    conditionDoc('author.roles', catalog.available ? undefined : FEED_ROLES_UNAVAILABLE_REASON),
     conditionDoc('lastUpdater'),
     conditionDoc('createdAt'),
     conditionDoc('updatedAt'),
     conditionDoc('type'),
     conditionDoc('text', 'text is not available until keyword feeds are enabled'),
   ],
-  roles: [],
+  roles: catalog.roles.map(({ id, name }) => ({ id, name })),
   createdAtMeaning:
     'createdAt is the time the page document was first created (a web editor draft is created when the editor opens), ' +
     'not the time it was published; a page opened before the window and published inside it is excluded. ' +
@@ -115,6 +120,12 @@ export const registerFeedRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
   );
 
   const actorIdOf = (c: Context<CrowiHonoBindings>): string => c.get('user')._id.toString();
+  const roleActorOf = (c: Context<CrowiHonoBindings>): FeedRoleActor => ({
+    actorId: actorIdOf(c),
+    hasRolesReadScope: scopeSatisfies('roles:read', callerCredentialOf(c).scopes),
+  });
+  // Feed responses differ by reader and by the credential's scopes.
+  const noStore = (c: Context<CrowiHonoBindings>): void => c.header('Cache-Control', 'private, no-store');
 
   return app
     .openapi(
@@ -129,18 +140,23 @@ export const registerFeedRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
     .openapi(
       createFeedRoute,
       async (c) => {
-        const result = await services.createFeed({ actorId: actorIdOf(c), request: c.req.valid('json') });
+        noStore(c);
+        const result = await services.createFeed({ ...roleActorOf(c), request: c.req.valid('json') });
         debug('createFeed %s', result.kind);
         return result.kind === 'ok' ? c.json(result.response, 201) : c.json(toValidationError(result.details), 400);
       },
       feedValidationHook,
     )
-    .openapi(getFeedSchemaRoute, (c) => c.json(buildFeedSchemaResponse(), 200))
+    .openapi(getFeedSchemaRoute, async (c) => {
+      noStore(c);
+      return c.json(buildFeedSchemaResponse(await services.readRoleCatalog(roleActorOf(c))), 200);
+    })
     .openapi(
       previewFeedRoute,
       async (c) => {
+        noStore(c);
         const result = await services.previewFeed({
-          actorId: actorIdOf(c),
+          ...roleActorOf(c),
           credential: callerCredentialOf(c),
           request: c.req.valid('json'),
           now: new Date(),
@@ -154,7 +170,8 @@ export const registerFeedRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
     )
     .openapi(getFeedRoute, async (c) => {
       const { id } = c.req.valid('param');
-      const result = await services.getFeed({ actorId: actorIdOf(c), feedId: id });
+      noStore(c);
+      const result = await services.getFeed({ ...roleActorOf(c), feedId: id });
       debug('getFeed %s %s', id, result.kind);
       return result.kind === 'ok' ? c.json(result.response, 200) : c.json(FEED_NOT_FOUND_BODY, 404);
     })
@@ -162,7 +179,8 @@ export const registerFeedRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
       updateFeedRoute,
       async (c) => {
         const { id } = c.req.valid('param');
-        const result = await services.updateFeed({ actorId: actorIdOf(c), feedId: id, request: c.req.valid('json') });
+        noStore(c);
+        const result = await services.updateFeed({ ...roleActorOf(c), feedId: id, request: c.req.valid('json') });
         debug('updateFeed %s %s', id, result.kind);
         if (result.kind === 'ok') return c.json(result.response, 200);
         if (result.kind === 'forbidden') return c.json(FEED_FORBIDDEN_BODY, 403);
@@ -182,8 +200,9 @@ export const registerFeedRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
       listFeedItemsRoute,
       async (c) => {
         const { id } = c.req.valid('param');
+        noStore(c);
         const result = await services.listFeedItems({
-          actorId: actorIdOf(c),
+          ...roleActorOf(c),
           credential: callerCredentialOf(c),
           feedId: id,
           query: c.req.valid('query'),

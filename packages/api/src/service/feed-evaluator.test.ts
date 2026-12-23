@@ -50,6 +50,7 @@ describe('feed evaluator', () => {
   const preview = async (def: FeedDefinition, reader = alice, extra: { limit?: number; cursor?: string } = {}): Promise<FeedItemsResponse> => {
     const result = await services.previewFeed({
       actorId: reader.user._id.toString(),
+      hasRolesReadScope: false,
       credential,
       request: { definition: def, limit: extra.limit ?? 100, ...(extra.cursor ? { cursor: extra.cursor } : {}) },
       now: NOW,
@@ -213,13 +214,17 @@ describe('feed evaluator', () => {
 
       const desc = (names: string[]) => [...names].sort((a, b) => String(ids.get(b)).localeCompare(String(ids.get(a))));
       expected = ['new', ...desc(['tie1', 'tie2', 'tie3']), 'old', ...desc(['nullA', 'nullB', 'missing'])].map((name) => `${base}/${name}`);
-      const created = await services.createFeed({ actorId: alice.user._id.toString(), request: { name: 'cur', visibility: 'private', definition: def } });
+      const created = await services.createFeed({
+        actorId: alice.user._id.toString(),
+        hasRolesReadScope: false,
+        request: { name: 'cur', visibility: 'private', definition: def },
+      });
       if (created.kind !== 'ok') throw new Error('feed not created');
       feedId = created.response.feed.id;
     });
 
     const items = async (query: { limit: number; cursor?: string; since?: string }) => {
-      const result = await services.listFeedItems({ actorId: alice.user._id.toString(), credential, feedId, query, now: NOW });
+      const result = await services.listFeedItems({ actorId: alice.user._id.toString(), hasRolesReadScope: false, credential, feedId, query, now: NOW });
       if (result.kind !== 'ok') throw new Error(`items failed: ${JSON.stringify(result)}`);
       return result.response;
     };

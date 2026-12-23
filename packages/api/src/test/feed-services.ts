@@ -1,3 +1,4 @@
+import { createFeedRoleReader } from 'src/adapters/mongoose/feed-role-reader';
 import { createPageListAccessAuthorizer, createPageListReadAuthorizer } from 'src/adapters/mongoose/page-list-read-authorizer';
 import { createMongooseFeedRepository } from 'src/repository/mongoose/feed-repository';
 import { createMongooseLikeRepository } from 'src/repository/mongoose/like-repository';
@@ -20,6 +21,7 @@ export const buildFeedServices = () => {
     authorizer: createPageListReadAuthorizer(crowi),
     access: createPageListAccessAuthorizer(crowi, pages.listStorage),
     relations: { likes: createMongooseLikeRepository(crowi.model('Like')), seen: createMongooseSeenRepository(crowi.model('Seen')) },
+    roleReader: createFeedRoleReader(crowi),
   });
 };
 

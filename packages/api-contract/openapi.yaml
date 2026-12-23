@@ -12525,17 +12525,16 @@ components:
                               required:
                                 - id
                                 - name
+                              additionalProperties: false
                             - type: object
                               properties:
-                                id:
-                                  type: string
                                 hidden:
                                   type: boolean
                                   enum:
                                     - true
                               required:
-                                - id
                                 - hidden
+                              additionalProperties: false
                         minItems: 1
                         maxItems: 50
                     required:
@@ -12734,17 +12733,16 @@ components:
                               required:
                                 - id
                                 - name
+                              additionalProperties: false
                             - type: object
                               properties:
-                                id:
-                                  type: string
                                 hidden:
                                   type: boolean
                                   enum:
                                     - true
                               required:
-                                - id
                                 - hidden
+                              additionalProperties: false
                         minItems: 1
                         maxItems: 50
                     required:
@@ -12879,6 +12877,10 @@ components:
               type: array
               items:
                 type: string
+            roleConditionsUnavailable:
+              type: boolean
+              enum:
+                - true
           required:
             - clauses
       required:
@@ -12963,17 +12965,16 @@ components:
           required:
             - id
             - name
+          additionalProperties: false
         - type: object
           properties:
-            id:
-              type: string
             hidden:
               type: boolean
               enum:
                 - true
           required:
-            - id
             - hidden
+          additionalProperties: false
     FeedOwner:
       type: object
       properties:
@@ -13069,10 +13070,20 @@ components:
                     items:
                       type: string
                       minLength: 1
-                      maxLength: 100
-                      pattern: ^[^\u0000-\u001f\u007f-\u009f]*$
+                      maxLength: 16384
                     minItems: 1
                     maxItems: 50
+                  expectedRoleIds:
+                    type: array
+                    items:
+                      type: string
+                      pattern: ^[0-9a-f]{24}$
+                    minItems: 1
+                    maxItems: 50
+                    description: >-
+                      Request only. The id of each entry of `roles`, in the same
+                      order, as picked from the schema roles. The request is
+                      refused when a name no longer resolves to that id.
                 required:
                   - field
                 additionalProperties: false
@@ -13237,10 +13248,20 @@ components:
                     items:
                       type: string
                       minLength: 1
-                      maxLength: 100
-                      pattern: ^[^\u0000-\u001f\u007f-\u009f]*$
+                      maxLength: 16384
                     minItems: 1
                     maxItems: 50
+                  expectedRoleIds:
+                    type: array
+                    items:
+                      type: string
+                      pattern: ^[0-9a-f]{24}$
+                    minItems: 1
+                    maxItems: 50
+                    description: >-
+                      Request only. The id of each entry of `roles`, in the same
+                      order, as picked from the schema roles. The request is
+                      refused when a name no longer resolves to that id.
                 required:
                   - field
                 additionalProperties: false
@@ -13452,17 +13473,16 @@ components:
                           required:
                             - id
                             - name
+                          additionalProperties: false
                         - type: object
                           properties:
-                            id:
-                              type: string
                             hidden:
                               type: boolean
                               enum:
                                 - true
                           required:
-                            - id
                             - hidden
+                          additionalProperties: false
                     minItems: 1
                     maxItems: 50
                 required:
@@ -13661,17 +13681,16 @@ components:
                           required:
                             - id
                             - name
+                          additionalProperties: false
                         - type: object
                           properties:
-                            id:
-                              type: string
                             hidden:
                               type: boolean
                               enum:
                                 - true
                           required:
-                            - id
                             - hidden
+                          additionalProperties: false
                     minItems: 1
                     maxItems: 50
                 required:
@@ -13806,6 +13825,10 @@ components:
           type: array
           items:
             type: string
+        roleConditionsUnavailable:
+          type: boolean
+          enum:
+            - true
       required:
         - clauses
     FeedVisibility:
@@ -13822,11 +13845,11 @@ components:
         Opaque base64url cursor. It is a position, not a filter: it is not
         signed, not bound to a feed definition and never expires, and it grants
         no extra access. Used as `since` it is a timestamp watermark, not a
-        complete change log: a permission or path change makes pages appear or
-        disappear without producing a new item (no backfill), a move that keeps
-        a page's updatedAt is invisible to it, and there are no removal events.
-        To poll, follow nextCursor with the same since until it is absent, then
-        store newestCursor.
+        complete change log: a permission, path or role membership change makes
+        pages appear or disappear without producing a new item (no backfill), a
+        move that keeps a page's updatedAt is invisible to it, and there are no
+        removal events. To poll, follow nextCursor with the same since until it
+        is absent, then store newestCursor.
     FeedResponse:
       type: object
       properties:
@@ -13965,17 +13988,16 @@ components:
                                   required:
                                     - id
                                     - name
+                                  additionalProperties: false
                                 - type: object
                                   properties:
-                                    id:
-                                      type: string
                                     hidden:
                                       type: boolean
                                       enum:
                                         - true
                                   required:
-                                    - id
                                     - hidden
+                                  additionalProperties: false
                             minItems: 1
                             maxItems: 50
                         required:
@@ -14174,17 +14196,16 @@ components:
                                   required:
                                     - id
                                     - name
+                                  additionalProperties: false
                                 - type: object
                                   properties:
-                                    id:
-                                      type: string
                                     hidden:
                                       type: boolean
                                       enum:
                                         - true
                                   required:
-                                    - id
                                     - hidden
+                                  additionalProperties: false
                             minItems: 1
                             maxItems: 50
                         required:
@@ -14319,6 +14340,10 @@ components:
                   type: array
                   items:
                     type: string
+                roleConditionsUnavailable:
+                  type: boolean
+                  enum:
+                    - true
               required:
                 - clauses
           required:
@@ -14393,11 +14418,11 @@ components:
             Opaque base64url cursor. It is a position, not a filter: it is not
             signed, not bound to a feed definition and never expires, and it
             grants no extra access. Used as `since` it is a timestamp watermark,
-            not a complete change log: a permission or path change makes pages
-            appear or disappear without producing a new item (no backfill), a
-            move that keeps a page's updatedAt is invisible to it, and there are
-            no removal events. To poll, follow nextCursor with the same since
-            until it is absent, then store newestCursor.
+            not a complete change log: a permission, path or role membership
+            change makes pages appear or disappear without producing a new item
+            (no backfill), a move that keeps a page's updatedAt is invisible to
+            it, and there are no removal events. To poll, follow nextCursor with
+            the same since until it is absent, then store newestCursor.
       required:
         - feeds
     FeedItemsResponse:
@@ -14775,11 +14800,11 @@ components:
             Opaque base64url cursor. It is a position, not a filter: it is not
             signed, not bound to a feed definition and never expires, and it
             grants no extra access. Used as `since` it is a timestamp watermark,
-            not a complete change log: a permission or path change makes pages
-            appear or disappear without producing a new item (no backfill), a
-            move that keeps a page's updatedAt is invisible to it, and there are
-            no removal events. To poll, follow nextCursor with the same since
-            until it is absent, then store newestCursor.
+            not a complete change log: a permission, path or role membership
+            change makes pages appear or disappear without producing a new item
+            (no backfill), a move that keeps a page's updatedAt is invisible to
+            it, and there are no removal events. To poll, follow nextCursor with
+            the same since until it is absent, then store newestCursor.
         newestCursor:
           type: string
           minLength: 1
@@ -14789,11 +14814,11 @@ components:
             Opaque base64url cursor. It is a position, not a filter: it is not
             signed, not bound to a feed definition and never expires, and it
             grants no extra access. Used as `since` it is a timestamp watermark,
-            not a complete change log: a permission or path change makes pages
-            appear or disappear without producing a new item (no backfill), a
-            move that keeps a page's updatedAt is invisible to it, and there are
-            no removal events. To poll, follow nextCursor with the same since
-            until it is absent, then store newestCursor.
+            not a complete change log: a permission, path or role membership
+            change makes pages appear or disappear without producing a new item
+            (no backfill), a move that keeps a page's updatedAt is invisible to
+            it, and there are no removal events. To poll, follow nextCursor with
+            the same since until it is absent, then store newestCursor.
         degraded:
           type: object
           properties:
@@ -14801,6 +14826,10 @@ components:
               type: array
               items:
                 type: string
+            roleConditionsUnavailable:
+              type: boolean
+              enum:
+                - true
           required:
             - clauses
       required:
@@ -14902,10 +14931,21 @@ components:
                         items:
                           type: string
                           minLength: 1
-                          maxLength: 100
-                          pattern: ^[^\u0000-\u001f\u007f-\u009f]*$
+                          maxLength: 16384
                         minItems: 1
                         maxItems: 50
+                      expectedRoleIds:
+                        type: array
+                        items:
+                          type: string
+                          pattern: ^[0-9a-f]{24}$
+                        minItems: 1
+                        maxItems: 50
+                        description: >-
+                          Request only. The id of each entry of `roles`, in the
+                          same order, as picked from the schema roles. The
+                          request is refused when a name no longer resolves to
+                          that id.
                     required:
                       - field
                     additionalProperties: false
@@ -15070,10 +15110,21 @@ components:
                         items:
                           type: string
                           minLength: 1
-                          maxLength: 100
-                          pattern: ^[^\u0000-\u001f\u007f-\u009f]*$
+                          maxLength: 16384
                         minItems: 1
                         maxItems: 50
+                      expectedRoleIds:
+                        type: array
+                        items:
+                          type: string
+                          pattern: ^[0-9a-f]{24}$
+                        minItems: 1
+                        maxItems: 50
+                        description: >-
+                          Request only. The id of each entry of `roles`, in the
+                          same order, as picked from the schema roles. The
+                          request is refused when a name no longer resolves to
+                          that id.
                     required:
                       - field
                     additionalProperties: false
@@ -15289,10 +15340,21 @@ components:
                         items:
                           type: string
                           minLength: 1
-                          maxLength: 100
-                          pattern: ^[^\u0000-\u001f\u007f-\u009f]*$
+                          maxLength: 16384
                         minItems: 1
                         maxItems: 50
+                      expectedRoleIds:
+                        type: array
+                        items:
+                          type: string
+                          pattern: ^[0-9a-f]{24}$
+                        minItems: 1
+                        maxItems: 50
+                        description: >-
+                          Request only. The id of each entry of `roles`, in the
+                          same order, as picked from the schema roles. The
+                          request is refused when a name no longer resolves to
+                          that id.
                     required:
                       - field
                     additionalProperties: false
@@ -15457,10 +15519,21 @@ components:
                         items:
                           type: string
                           minLength: 1
-                          maxLength: 100
-                          pattern: ^[^\u0000-\u001f\u007f-\u009f]*$
+                          maxLength: 16384
                         minItems: 1
                         maxItems: 50
+                      expectedRoleIds:
+                        type: array
+                        items:
+                          type: string
+                          pattern: ^[0-9a-f]{24}$
+                        minItems: 1
+                        maxItems: 50
+                        description: >-
+                          Request only. The id of each entry of `roles`, in the
+                          same order, as picked from the schema roles. The
+                          request is refused when a name no longer resolves to
+                          that id.
                     required:
                       - field
                     additionalProperties: false
@@ -15599,11 +15672,11 @@ components:
             Opaque base64url cursor. It is a position, not a filter: it is not
             signed, not bound to a feed definition and never expires, and it
             grants no extra access. Used as `since` it is a timestamp watermark,
-            not a complete change log: a permission or path change makes pages
-            appear or disappear without producing a new item (no backfill), a
-            move that keeps a page's updatedAt is invisible to it, and there are
-            no removal events. To poll, follow nextCursor with the same since
-            until it is absent, then store newestCursor.
+            not a complete change log: a permission, path or role membership
+            change makes pages appear or disappear without producing a new item
+            (no backfill), a move that keeps a page's updatedAt is invisible to
+            it, and there are no removal events. To poll, follow nextCursor with
+            the same since until it is absent, then store newestCursor.
     FeedItemsRequest:
       type: object
       properties:
@@ -15621,11 +15694,11 @@ components:
             Opaque base64url cursor. It is a position, not a filter: it is not
             signed, not bound to a feed definition and never expires, and it
             grants no extra access. Used as `since` it is a timestamp watermark,
-            not a complete change log: a permission or path change makes pages
-            appear or disappear without producing a new item (no backfill), a
-            move that keeps a page's updatedAt is invisible to it, and there are
-            no removal events. To poll, follow nextCursor with the same since
-            until it is absent, then store newestCursor.
+            not a complete change log: a permission, path or role membership
+            change makes pages appear or disappear without producing a new item
+            (no backfill), a move that keeps a page's updatedAt is invisible to
+            it, and there are no removal events. To poll, follow nextCursor with
+            the same since until it is absent, then store newestCursor.
         since:
           type: string
           minLength: 1
@@ -15633,12 +15706,12 @@ components:
           pattern: ^[A-Za-z0-9_-]+$
           description: >-
             Only items strictly newer than this cursor position (a timestamp
-            watermark, not a complete change log). A permission change or a path
-            change makes pages appear or disappear from the feed without
-            producing a new item (no backfill); a move that keeps a page's
-            updatedAt is invisible to since; there are no removal events. To
-            poll: follow nextCursor with the same since until it is absent, then
-            store newestCursor as the next since.
+            watermark, not a complete change log). A permission change, a path
+            change or a role membership change makes pages appear or disappear
+            from the feed without producing a new item (no backfill); a move
+            that keeps a page's updatedAt is invisible to since; there are no
+            removal events. To poll: follow nextCursor with the same since until
+            it is absent, then store newestCursor as the next since.
     FeedPreviewRequest:
       type: object
       properties:
@@ -15720,10 +15793,21 @@ components:
                         items:
                           type: string
                           minLength: 1
-                          maxLength: 100
-                          pattern: ^[^\u0000-\u001f\u007f-\u009f]*$
+                          maxLength: 16384
                         minItems: 1
                         maxItems: 50
+                      expectedRoleIds:
+                        type: array
+                        items:
+                          type: string
+                          pattern: ^[0-9a-f]{24}$
+                        minItems: 1
+                        maxItems: 50
+                        description: >-
+                          Request only. The id of each entry of `roles`, in the
+                          same order, as picked from the schema roles. The
+                          request is refused when a name no longer resolves to
+                          that id.
                     required:
                       - field
                     additionalProperties: false
@@ -15888,10 +15972,21 @@ components:
                         items:
                           type: string
                           minLength: 1
-                          maxLength: 100
-                          pattern: ^[^\u0000-\u001f\u007f-\u009f]*$
+                          maxLength: 16384
                         minItems: 1
                         maxItems: 50
+                      expectedRoleIds:
+                        type: array
+                        items:
+                          type: string
+                          pattern: ^[0-9a-f]{24}$
+                        minItems: 1
+                        maxItems: 50
+                        description: >-
+                          Request only. The id of each entry of `roles`, in the
+                          same order, as picked from the schema roles. The
+                          request is refused when a name no longer resolves to
+                          that id.
                     required:
                       - field
                     additionalProperties: false
@@ -16019,11 +16114,11 @@ components:
             Opaque base64url cursor. It is a position, not a filter: it is not
             signed, not bound to a feed definition and never expires, and it
             grants no extra access. Used as `since` it is a timestamp watermark,
-            not a complete change log: a permission or path change makes pages
-            appear or disappear without producing a new item (no backfill), a
-            move that keeps a page's updatedAt is invisible to it, and there are
-            no removal events. To poll, follow nextCursor with the same since
-            until it is absent, then store newestCursor.
+            not a complete change log: a permission, path or role membership
+            change makes pages appear or disappear without producing a new item
+            (no backfill), a move that keeps a page's updatedAt is invisible to
+            it, and there are no removal events. To poll, follow nextCursor with
+            the same since until it is absent, then store newestCursor.
       required:
         - definition
       additionalProperties: false
@@ -89352,21 +89447,22 @@ paths:
               Opaque base64url cursor. It is a position, not a filter: it is not
               signed, not bound to a feed definition and never expires, and it
               grants no extra access. Used as `since` it is a timestamp
-              watermark, not a complete change log: a permission or path change
-              makes pages appear or disappear without producing a new item (no
-              backfill), a move that keeps a page's updatedAt is invisible to
-              it, and there are no removal events. To poll, follow nextCursor
-              with the same since until it is absent, then store newestCursor.
+              watermark, not a complete change log: a permission, path or role
+              membership change makes pages appear or disappear without
+              producing a new item (no backfill), a move that keeps a page's
+              updatedAt is invisible to it, and there are no removal events. To
+              poll, follow nextCursor with the same since until it is absent,
+              then store newestCursor.
           required: false
           description: >-
             Opaque base64url cursor. It is a position, not a filter: it is not
             signed, not bound to a feed definition and never expires, and it
             grants no extra access. Used as `since` it is a timestamp watermark,
-            not a complete change log: a permission or path change makes pages
-            appear or disappear without producing a new item (no backfill), a
-            move that keeps a page's updatedAt is invisible to it, and there are
-            no removal events. To poll, follow nextCursor with the same since
-            until it is absent, then store newestCursor.
+            not a complete change log: a permission, path or role membership
+            change makes pages appear or disappear without producing a new item
+            (no backfill), a move that keeps a page's updatedAt is invisible to
+            it, and there are no removal events. To poll, follow nextCursor with
+            the same since until it is absent, then store newestCursor.
           name: cursor
           in: query
       responses:
@@ -89434,11 +89530,12 @@ paths:
                       it is not signed, not bound to a feed definition and never
                       expires, and it grants no extra access. Used as `since` it
                       is a timestamp watermark, not a complete change log: a
-                      permission or path change makes pages appear or disappear
-                      without producing a new item (no backfill), a move that
-                      keeps a page's updatedAt is invisible to it, and there are
-                      no removal events. To poll, follow nextCursor with the
-                      same since until it is absent, then store newestCursor.
+                      permission, path or role membership change makes pages
+                      appear or disappear without producing a new item (no
+                      backfill), a move that keeps a page's updatedAt is
+                      invisible to it, and there are no removal events. To poll,
+                      follow nextCursor with the same since until it is absent,
+                      then store newestCursor.
                 required:
                   - feeds
         '400':
@@ -89683,10 +89780,21 @@ paths:
                                 items:
                                   type: string
                                   minLength: 1
-                                  maxLength: 100
-                                  pattern: ^[^\u0000-\u001f\u007f-\u009f]*$
+                                  maxLength: 16384
                                 minItems: 1
                                 maxItems: 50
+                              expectedRoleIds:
+                                type: array
+                                items:
+                                  type: string
+                                  pattern: ^[0-9a-f]{24}$
+                                minItems: 1
+                                maxItems: 50
+                                description: >-
+                                  Request only. The id of each entry of `roles`,
+                                  in the same order, as picked from the schema
+                                  roles. The request is refused when a name no
+                                  longer resolves to that id.
                             required:
                               - field
                             additionalProperties: false
@@ -89851,10 +89959,21 @@ paths:
                                 items:
                                   type: string
                                   minLength: 1
-                                  maxLength: 100
-                                  pattern: ^[^\u0000-\u001f\u007f-\u009f]*$
+                                  maxLength: 16384
                                 minItems: 1
                                 maxItems: 50
+                              expectedRoleIds:
+                                type: array
+                                items:
+                                  type: string
+                                  pattern: ^[0-9a-f]{24}$
+                                minItems: 1
+                                maxItems: 50
+                                description: >-
+                                  Request only. The id of each entry of `roles`,
+                                  in the same order, as picked from the schema
+                                  roles. The request is refused when a name no
+                                  longer resolves to that id.
                             required:
                               - field
                             additionalProperties: false
@@ -89974,7 +90093,7 @@ paths:
               additionalProperties: false
       responses:
         '201':
-          description: Created feed
+          description: Created feed. Roles the caller cannot select are returned as hidden
           content:
             application/json:
               schema:
@@ -90115,17 +90234,16 @@ paths:
                                             required:
                                               - id
                                               - name
+                                            additionalProperties: false
                                           - type: object
                                             properties:
-                                              id:
-                                                type: string
                                               hidden:
                                                 type: boolean
                                                 enum:
                                                   - true
                                             required:
-                                              - id
                                               - hidden
+                                            additionalProperties: false
                                       minItems: 1
                                       maxItems: 50
                                   required:
@@ -90325,17 +90443,16 @@ paths:
                                             required:
                                               - id
                                               - name
+                                            additionalProperties: false
                                           - type: object
                                             properties:
-                                              id:
-                                                type: string
                                               hidden:
                                                 type: boolean
                                                 enum:
                                                   - true
                                             required:
-                                              - id
                                               - hidden
+                                            additionalProperties: false
                                       minItems: 1
                                       maxItems: 50
                                   required:
@@ -90471,6 +90588,10 @@ paths:
                             type: array
                             items:
                               type: string
+                          roleConditionsUnavailable:
+                            type: boolean
+                            enum:
+                              - true
                         required:
                           - clauses
                     required:
@@ -90630,7 +90751,9 @@ paths:
       summary: Describe the feed definition grammar
       responses:
         '200':
-          description: Machine readable description of the grammar
+          description: >-
+            Machine readable description of the grammar, with the roles the
+            caller may select
           content:
             application/json:
               schema:
@@ -90976,10 +91099,21 @@ paths:
                                 items:
                                   type: string
                                   minLength: 1
-                                  maxLength: 100
-                                  pattern: ^[^\u0000-\u001f\u007f-\u009f]*$
+                                  maxLength: 16384
                                 minItems: 1
                                 maxItems: 50
+                              expectedRoleIds:
+                                type: array
+                                items:
+                                  type: string
+                                  pattern: ^[0-9a-f]{24}$
+                                minItems: 1
+                                maxItems: 50
+                                description: >-
+                                  Request only. The id of each entry of `roles`,
+                                  in the same order, as picked from the schema
+                                  roles. The request is refused when a name no
+                                  longer resolves to that id.
                             required:
                               - field
                             additionalProperties: false
@@ -91144,10 +91278,21 @@ paths:
                                 items:
                                   type: string
                                   minLength: 1
-                                  maxLength: 100
-                                  pattern: ^[^\u0000-\u001f\u007f-\u009f]*$
+                                  maxLength: 16384
                                 minItems: 1
                                 maxItems: 50
+                              expectedRoleIds:
+                                type: array
+                                items:
+                                  type: string
+                                  pattern: ^[0-9a-f]{24}$
+                                minItems: 1
+                                maxItems: 50
+                                description: >-
+                                  Request only. The id of each entry of `roles`,
+                                  in the same order, as picked from the schema
+                                  roles. The request is refused when a name no
+                                  longer resolves to that id.
                             required:
                               - field
                             additionalProperties: false
@@ -91276,17 +91421,20 @@ paths:
                     is not signed, not bound to a feed definition and never
                     expires, and it grants no extra access. Used as `since` it
                     is a timestamp watermark, not a complete change log: a
-                    permission or path change makes pages appear or disappear
-                    without producing a new item (no backfill), a move that
-                    keeps a page's updatedAt is invisible to it, and there are
-                    no removal events. To poll, follow nextCursor with the same
-                    since until it is absent, then store newestCursor.
+                    permission, path or role membership change makes pages
+                    appear or disappear without producing a new item (no
+                    backfill), a move that keeps a page's updatedAt is invisible
+                    to it, and there are no removal events. To poll, follow
+                    nextCursor with the same since until it is absent, then
+                    store newestCursor.
               required:
                 - definition
               additionalProperties: false
       responses:
         '200':
-          description: Matching pages the caller may read
+          description: >-
+            Matching pages the caller may read, evaluated for this reader and
+            the roles they can select
           content:
             application/json:
               schema:
@@ -91666,11 +91814,12 @@ paths:
                       it is not signed, not bound to a feed definition and never
                       expires, and it grants no extra access. Used as `since` it
                       is a timestamp watermark, not a complete change log: a
-                      permission or path change makes pages appear or disappear
-                      without producing a new item (no backfill), a move that
-                      keeps a page's updatedAt is invisible to it, and there are
-                      no removal events. To poll, follow nextCursor with the
-                      same since until it is absent, then store newestCursor.
+                      permission, path or role membership change makes pages
+                      appear or disappear without producing a new item (no
+                      backfill), a move that keeps a page's updatedAt is
+                      invisible to it, and there are no removal events. To poll,
+                      follow nextCursor with the same since until it is absent,
+                      then store newestCursor.
                   newestCursor:
                     type: string
                     minLength: 1
@@ -91681,11 +91830,12 @@ paths:
                       it is not signed, not bound to a feed definition and never
                       expires, and it grants no extra access. Used as `since` it
                       is a timestamp watermark, not a complete change log: a
-                      permission or path change makes pages appear or disappear
-                      without producing a new item (no backfill), a move that
-                      keeps a page's updatedAt is invisible to it, and there are
-                      no removal events. To poll, follow nextCursor with the
-                      same since until it is absent, then store newestCursor.
+                      permission, path or role membership change makes pages
+                      appear or disappear without producing a new item (no
+                      backfill), a move that keeps a page's updatedAt is
+                      invisible to it, and there are no removal events. To poll,
+                      follow nextCursor with the same since until it is absent,
+                      then store newestCursor.
                   degraded:
                     type: object
                     properties:
@@ -91693,6 +91843,10 @@ paths:
                         type: array
                         items:
                           type: string
+                      roleConditionsUnavailable:
+                        type: boolean
+                        enum:
+                          - true
                     required:
                       - clauses
                 required:
@@ -91901,7 +92055,9 @@ paths:
           in: path
       responses:
         '200':
-          description: Feed
+          description: >-
+            Feed, as this reader sees it: roles the reader cannot select are
+            returned as hidden
           content:
             application/json:
               schema:
@@ -92042,17 +92198,16 @@ paths:
                                             required:
                                               - id
                                               - name
+                                            additionalProperties: false
                                           - type: object
                                             properties:
-                                              id:
-                                                type: string
                                               hidden:
                                                 type: boolean
                                                 enum:
                                                   - true
                                             required:
-                                              - id
                                               - hidden
+                                            additionalProperties: false
                                       minItems: 1
                                       maxItems: 50
                                   required:
@@ -92252,17 +92407,16 @@ paths:
                                             required:
                                               - id
                                               - name
+                                            additionalProperties: false
                                           - type: object
                                             properties:
-                                              id:
-                                                type: string
                                               hidden:
                                                 type: boolean
                                                 enum:
                                                   - true
                                             required:
-                                              - id
                                               - hidden
+                                            additionalProperties: false
                                       minItems: 1
                                       maxItems: 50
                                   required:
@@ -92398,6 +92552,10 @@ paths:
                             type: array
                             items:
                               type: string
+                          roleConditionsUnavailable:
+                            type: boolean
+                            enum:
+                              - true
                         required:
                           - clauses
                     required:
@@ -92646,10 +92804,21 @@ paths:
                                 items:
                                   type: string
                                   minLength: 1
-                                  maxLength: 100
-                                  pattern: ^[^\u0000-\u001f\u007f-\u009f]*$
+                                  maxLength: 16384
                                 minItems: 1
                                 maxItems: 50
+                              expectedRoleIds:
+                                type: array
+                                items:
+                                  type: string
+                                  pattern: ^[0-9a-f]{24}$
+                                minItems: 1
+                                maxItems: 50
+                                description: >-
+                                  Request only. The id of each entry of `roles`,
+                                  in the same order, as picked from the schema
+                                  roles. The request is refused when a name no
+                                  longer resolves to that id.
                             required:
                               - field
                             additionalProperties: false
@@ -92814,10 +92983,21 @@ paths:
                                 items:
                                   type: string
                                   minLength: 1
-                                  maxLength: 100
-                                  pattern: ^[^\u0000-\u001f\u007f-\u009f]*$
+                                  maxLength: 16384
                                 minItems: 1
                                 maxItems: 50
+                              expectedRoleIds:
+                                type: array
+                                items:
+                                  type: string
+                                  pattern: ^[0-9a-f]{24}$
+                                minItems: 1
+                                maxItems: 50
+                                description: >-
+                                  Request only. The id of each entry of `roles`,
+                                  in the same order, as picked from the schema
+                                  roles. The request is refused when a name no
+                                  longer resolves to that id.
                             required:
                               - field
                             additionalProperties: false
@@ -92934,7 +93114,7 @@ paths:
               additionalProperties: false
       responses:
         '200':
-          description: Updated feed
+          description: Updated feed. Roles the caller cannot select are returned as hidden
           content:
             application/json:
               schema:
@@ -93075,17 +93255,16 @@ paths:
                                             required:
                                               - id
                                               - name
+                                            additionalProperties: false
                                           - type: object
                                             properties:
-                                              id:
-                                                type: string
                                               hidden:
                                                 type: boolean
                                                 enum:
                                                   - true
                                             required:
-                                              - id
                                               - hidden
+                                            additionalProperties: false
                                       minItems: 1
                                       maxItems: 50
                                   required:
@@ -93285,17 +93464,16 @@ paths:
                                             required:
                                               - id
                                               - name
+                                            additionalProperties: false
                                           - type: object
                                             properties:
-                                              id:
-                                                type: string
                                               hidden:
                                                 type: boolean
                                                 enum:
                                                   - true
                                             required:
-                                              - id
                                               - hidden
+                                            additionalProperties: false
                                       minItems: 1
                                       maxItems: 50
                                   required:
@@ -93431,6 +93609,10 @@ paths:
                             type: array
                             items:
                               type: string
+                          roleConditionsUnavailable:
+                            type: boolean
+                            enum:
+                              - true
                         required:
                           - clauses
                     required:
@@ -93809,21 +93991,22 @@ paths:
               Opaque base64url cursor. It is a position, not a filter: it is not
               signed, not bound to a feed definition and never expires, and it
               grants no extra access. Used as `since` it is a timestamp
-              watermark, not a complete change log: a permission or path change
-              makes pages appear or disappear without producing a new item (no
-              backfill), a move that keeps a page's updatedAt is invisible to
-              it, and there are no removal events. To poll, follow nextCursor
-              with the same since until it is absent, then store newestCursor.
+              watermark, not a complete change log: a permission, path or role
+              membership change makes pages appear or disappear without
+              producing a new item (no backfill), a move that keeps a page's
+              updatedAt is invisible to it, and there are no removal events. To
+              poll, follow nextCursor with the same since until it is absent,
+              then store newestCursor.
           required: false
           description: >-
             Opaque base64url cursor. It is a position, not a filter: it is not
             signed, not bound to a feed definition and never expires, and it
             grants no extra access. Used as `since` it is a timestamp watermark,
-            not a complete change log: a permission or path change makes pages
-            appear or disappear without producing a new item (no backfill), a
-            move that keeps a page's updatedAt is invisible to it, and there are
-            no removal events. To poll, follow nextCursor with the same since
-            until it is absent, then store newestCursor.
+            not a complete change log: a permission, path or role membership
+            change makes pages appear or disappear without producing a new item
+            (no backfill), a move that keeps a page's updatedAt is invisible to
+            it, and there are no removal events. To poll, follow nextCursor with
+            the same since until it is absent, then store newestCursor.
           name: cursor
           in: query
         - schema:
@@ -93833,26 +94016,28 @@ paths:
             pattern: ^[A-Za-z0-9_-]+$
             description: >-
               Only items strictly newer than this cursor position (a timestamp
-              watermark, not a complete change log). A permission change or a
-              path change makes pages appear or disappear from the feed without
-              producing a new item (no backfill); a move that keeps a page's
-              updatedAt is invisible to since; there are no removal events. To
-              poll: follow nextCursor with the same since until it is absent,
-              then store newestCursor as the next since.
+              watermark, not a complete change log). A permission change, a path
+              change or a role membership change makes pages appear or disappear
+              from the feed without producing a new item (no backfill); a move
+              that keeps a page's updatedAt is invisible to since; there are no
+              removal events. To poll: follow nextCursor with the same since
+              until it is absent, then store newestCursor as the next since.
           required: false
           description: >-
             Only items strictly newer than this cursor position (a timestamp
-            watermark, not a complete change log). A permission change or a path
-            change makes pages appear or disappear from the feed without
-            producing a new item (no backfill); a move that keeps a page's
-            updatedAt is invisible to since; there are no removal events. To
-            poll: follow nextCursor with the same since until it is absent, then
-            store newestCursor as the next since.
+            watermark, not a complete change log). A permission change, a path
+            change or a role membership change makes pages appear or disappear
+            from the feed without producing a new item (no backfill); a move
+            that keeps a page's updatedAt is invisible to since; there are no
+            removal events. To poll: follow nextCursor with the same since until
+            it is absent, then store newestCursor as the next since.
           name: since
           in: query
       responses:
         '200':
-          description: Matching pages the caller may read
+          description: >-
+            Matching pages the caller may read, evaluated for this reader and
+            the roles they can select
           content:
             application/json:
               schema:
@@ -94232,11 +94417,12 @@ paths:
                       it is not signed, not bound to a feed definition and never
                       expires, and it grants no extra access. Used as `since` it
                       is a timestamp watermark, not a complete change log: a
-                      permission or path change makes pages appear or disappear
-                      without producing a new item (no backfill), a move that
-                      keeps a page's updatedAt is invisible to it, and there are
-                      no removal events. To poll, follow nextCursor with the
-                      same since until it is absent, then store newestCursor.
+                      permission, path or role membership change makes pages
+                      appear or disappear without producing a new item (no
+                      backfill), a move that keeps a page's updatedAt is
+                      invisible to it, and there are no removal events. To poll,
+                      follow nextCursor with the same since until it is absent,
+                      then store newestCursor.
                   newestCursor:
                     type: string
                     minLength: 1
@@ -94247,11 +94433,12 @@ paths:
                       it is not signed, not bound to a feed definition and never
                       expires, and it grants no extra access. Used as `since` it
                       is a timestamp watermark, not a complete change log: a
-                      permission or path change makes pages appear or disappear
-                      without producing a new item (no backfill), a move that
-                      keeps a page's updatedAt is invisible to it, and there are
-                      no removal events. To poll, follow nextCursor with the
-                      same since until it is absent, then store newestCursor.
+                      permission, path or role membership change makes pages
+                      appear or disappear without producing a new item (no
+                      backfill), a move that keeps a page's updatedAt is
+                      invisible to it, and there are no removal events. To poll,
+                      follow nextCursor with the same since until it is absent,
+                      then store newestCursor.
                   degraded:
                     type: object
                     properties:
@@ -94259,6 +94446,10 @@ paths:
                         type: array
                         items:
                           type: string
+                      roleConditionsUnavailable:
+                        type: boolean
+                        enum:
+                          - true
                     required:
                       - clauses
                 required:

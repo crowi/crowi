@@ -39,6 +39,7 @@ describe('feed evaluator authorization', () => {
   const preview = async (reader: Seeded, prefix: string, extra: { limit?: number; cursor?: string } = {}) => {
     const result = await services.previewFeed({
       actorId: reader.user._id.toString(),
+      hasRolesReadScope: false,
       credential,
       request: { definition: definition(prefix), limit: extra.limit ?? 100, ...(extra.cursor ? { cursor: extra.cursor } : {}) },
       now: new Date(),
@@ -128,6 +129,7 @@ describe('feed evaluator authorization', () => {
   it('reads no Page for a feed the caller cannot see', async () => {
     const created = await services.createFeed({
       actorId: alice.user._id.toString(),
+      hasRolesReadScope: false,
       request: { name: 'private', visibility: 'private', definition: definition(ROOT) },
     });
     if (created.kind !== 'ok') throw new Error('feed not created');
@@ -135,6 +137,7 @@ describe('feed evaluator authorization', () => {
     try {
       const result = await services.listFeedItems({
         actorId: bob.user._id.toString(),
+        hasRolesReadScope: false,
         credential,
         feedId: created.response.feed.id,
         query: { limit: 10 },

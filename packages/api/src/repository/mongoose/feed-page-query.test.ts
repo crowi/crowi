@@ -109,6 +109,27 @@ describe('feed page query', () => {
     expect(and[9]).toEqual({ $nor: [{ path: { $regex: /^\/user\// } }] });
   });
 
+  it('selects a creator among 501 ids in one find, and nothing or everything for an empty creator set', async () => {
+    const repository = createMongoosePageRepository(crowi.model('Page'), crowi);
+    const scope = await scopeOf();
+    const userIds = [...Array.from({ length: 500 }, () => new Types.ObjectId().toHexString()), user.user._id.toString()];
+    const creator = (ids: string[]) => ({ kind: 'user' as const, field: 'creator' as const, userIds: ids });
+    const capture = captureQueries();
+    let found: Awaited<ReturnType<typeof repository.findFeedPage>>;
+    try {
+      found = await repository.findFeedPage({ scope, plan: { match: [creator(userIds)], exclude: [] }, limit: 5 });
+    } finally {
+      capture.restore();
+    }
+    const finds = capture.records.filter((record) => record.model === 'Page');
+    expect(finds).toHaveLength(1);
+    expect(finds[0].options).toMatchObject({ limit: 6, maxTimeMS: 2000 });
+    expect([found.rows.length, found.hasMore]).toEqual([5, true]);
+
+    expect((await repository.findFeedPage({ scope, plan: { match: [creator([])], exclude: [] }, limit: 5 })).rows).toEqual([]);
+    expect((await repository.findFeedPage({ scope, plan: { match: [], exclude: [creator([])] }, limit: 5 })).rows).toHaveLength(5);
+  });
+
   const stagesOf = async (plan: FeedQueryPlan): Promise<string[]> => {
     const explained = (await crowi
       .model('Page')

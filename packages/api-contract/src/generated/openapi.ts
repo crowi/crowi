@@ -30400,7 +30400,7 @@ export interface paths {
                 query?: {
                     scope?: "mine" | "shared" | "all";
                     limit?: number;
-                    /** @description Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission or path change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor. */
+                    /** @description Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor. */
                     cursor?: string;
                 };
                 header?: never;
@@ -30432,7 +30432,7 @@ export interface paths {
                                 createdAt: string;
                                 updatedAt: string;
                             }[];
-                            /** @description Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission or path change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor. */
+                            /** @description Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor. */
                             nextCursor?: string;
                         };
                     };
@@ -30558,6 +30558,8 @@ export interface paths {
                                 /** @enum {boolean} */
                                 viewer?: true;
                                 roles?: string[];
+                                /** @description Request only. The id of each entry of `roles`, in the same order, as picked from the schema roles. The request is refused when a name no longer resolves to that id. */
+                                expectedRoleIds?: string[];
                             } | {
                                 /** @enum {string} */
                                 field: "lastUpdater";
@@ -30603,6 +30605,8 @@ export interface paths {
                                 /** @enum {boolean} */
                                 viewer?: true;
                                 roles?: string[];
+                                /** @description Request only. The id of each entry of `roles`, in the same order, as picked from the schema roles. The request is refused when a name no longer resolves to that id. */
+                                expectedRoleIds?: string[];
                             } | {
                                 /** @enum {string} */
                                 field: "lastUpdater";
@@ -30641,7 +30645,7 @@ export interface paths {
                 };
             };
             responses: {
-                /** @description Created feed */
+                /** @description Created feed. Roles the caller cannot select are returned as hidden */
                 201: {
                     headers: {
                         [name: string]: unknown;
@@ -30693,7 +30697,6 @@ export interface paths {
                                             id: string;
                                             name: string;
                                         } | {
-                                            id: string;
                                             /** @enum {boolean} */
                                             hidden: true;
                                         })[];
@@ -30757,7 +30760,6 @@ export interface paths {
                                             id: string;
                                             name: string;
                                         } | {
-                                            id: string;
                                             /** @enum {boolean} */
                                             hidden: true;
                                         })[];
@@ -30803,6 +30805,8 @@ export interface paths {
                                 };
                                 degraded?: {
                                     clauses: string[];
+                                    /** @enum {boolean} */
+                                    roleConditionsUnavailable?: true;
                                 };
                             };
                             notice?: string;
@@ -30913,7 +30917,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description Machine readable description of the grammar */
+                /** @description Machine readable description of the grammar, with the roles the caller may select */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -31075,6 +31079,8 @@ export interface paths {
                                 /** @enum {boolean} */
                                 viewer?: true;
                                 roles?: string[];
+                                /** @description Request only. The id of each entry of `roles`, in the same order, as picked from the schema roles. The request is refused when a name no longer resolves to that id. */
+                                expectedRoleIds?: string[];
                             } | {
                                 /** @enum {string} */
                                 field: "lastUpdater";
@@ -31120,6 +31126,8 @@ export interface paths {
                                 /** @enum {boolean} */
                                 viewer?: true;
                                 roles?: string[];
+                                /** @description Request only. The id of each entry of `roles`, in the same order, as picked from the schema roles. The request is refused when a name no longer resolves to that id. */
+                                expectedRoleIds?: string[];
                             } | {
                                 /** @enum {string} */
                                 field: "lastUpdater";
@@ -31156,13 +31164,13 @@ export interface paths {
                         };
                         /** @default 50 */
                         limit?: number;
-                        /** @description Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission or path change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor. */
+                        /** @description Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor. */
                         cursor?: string;
                     };
                 };
             };
             responses: {
-                /** @description Matching pages the caller may read */
+                /** @description Matching pages the caller may read, evaluated for this reader and the roles they can select */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -31283,12 +31291,14 @@ export interface paths {
                                 /** @description Only on `path_prefix` listings: the number of backlinks from pages the caller may read with this credential. */
                                 backlinkCount?: number;
                             }[];
-                            /** @description Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission or path change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor. */
+                            /** @description Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor. */
                             nextCursor?: string;
-                            /** @description Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission or path change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor. */
+                            /** @description Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor. */
                             newestCursor?: string;
                             degraded?: {
                                 clauses: string[];
+                                /** @enum {boolean} */
+                                roleConditionsUnavailable?: true;
                             };
                         };
                     };
@@ -31433,7 +31443,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description Feed */
+                /** @description Feed, as this reader sees it: roles the reader cannot select are returned as hidden */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -31485,7 +31495,6 @@ export interface paths {
                                             id: string;
                                             name: string;
                                         } | {
-                                            id: string;
                                             /** @enum {boolean} */
                                             hidden: true;
                                         })[];
@@ -31549,7 +31558,6 @@ export interface paths {
                                             id: string;
                                             name: string;
                                         } | {
-                                            id: string;
                                             /** @enum {boolean} */
                                             hidden: true;
                                         })[];
@@ -31595,6 +31603,8 @@ export interface paths {
                                 };
                                 degraded?: {
                                     clauses: string[];
+                                    /** @enum {boolean} */
+                                    roleConditionsUnavailable?: true;
                                 };
                             };
                             notice?: string;
@@ -31823,6 +31833,8 @@ export interface paths {
                                 /** @enum {boolean} */
                                 viewer?: true;
                                 roles?: string[];
+                                /** @description Request only. The id of each entry of `roles`, in the same order, as picked from the schema roles. The request is refused when a name no longer resolves to that id. */
+                                expectedRoleIds?: string[];
                             } | {
                                 /** @enum {string} */
                                 field: "lastUpdater";
@@ -31868,6 +31880,8 @@ export interface paths {
                                 /** @enum {boolean} */
                                 viewer?: true;
                                 roles?: string[];
+                                /** @description Request only. The id of each entry of `roles`, in the same order, as picked from the schema roles. The request is refused when a name no longer resolves to that id. */
+                                expectedRoleIds?: string[];
                             } | {
                                 /** @enum {string} */
                                 field: "lastUpdater";
@@ -31906,7 +31920,7 @@ export interface paths {
                 };
             };
             responses: {
-                /** @description Updated feed */
+                /** @description Updated feed. Roles the caller cannot select are returned as hidden */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -31958,7 +31972,6 @@ export interface paths {
                                             id: string;
                                             name: string;
                                         } | {
-                                            id: string;
                                             /** @enum {boolean} */
                                             hidden: true;
                                         })[];
@@ -32022,7 +32035,6 @@ export interface paths {
                                             id: string;
                                             name: string;
                                         } | {
-                                            id: string;
                                             /** @enum {boolean} */
                                             hidden: true;
                                         })[];
@@ -32068,6 +32080,8 @@ export interface paths {
                                 };
                                 degraded?: {
                                     clauses: string[];
+                                    /** @enum {boolean} */
+                                    roleConditionsUnavailable?: true;
                                 };
                             };
                             notice?: string;
@@ -32190,9 +32204,9 @@ export interface paths {
             parameters: {
                 query?: {
                     limit?: number;
-                    /** @description Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission or path change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor. */
+                    /** @description Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor. */
                     cursor?: string;
-                    /** @description Only items strictly newer than this cursor position (a timestamp watermark, not a complete change log). A permission change or a path change makes pages appear or disappear from the feed without producing a new item (no backfill); a move that keeps a page's updatedAt is invisible to since; there are no removal events. To poll: follow nextCursor with the same since until it is absent, then store newestCursor as the next since. */
+                    /** @description Only items strictly newer than this cursor position (a timestamp watermark, not a complete change log). A permission change, a path change or a role membership change makes pages appear or disappear from the feed without producing a new item (no backfill); a move that keeps a page's updatedAt is invisible to since; there are no removal events. To poll: follow nextCursor with the same since until it is absent, then store newestCursor as the next since. */
                     since?: string;
                 };
                 header?: never;
@@ -32203,7 +32217,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description Matching pages the caller may read */
+                /** @description Matching pages the caller may read, evaluated for this reader and the roles they can select */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -32324,12 +32338,14 @@ export interface paths {
                                 /** @description Only on `path_prefix` listings: the number of backlinks from pages the caller may read with this credential. */
                                 backlinkCount?: number;
                             }[];
-                            /** @description Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission or path change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor. */
+                            /** @description Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor. */
                             nextCursor?: string;
-                            /** @description Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission or path change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor. */
+                            /** @description Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor. */
                             newestCursor?: string;
                             degraded?: {
                                 clauses: string[];
+                                /** @enum {boolean} */
+                                roleConditionsUnavailable?: true;
                             };
                         };
                     };
@@ -48494,7 +48510,6 @@ export interface components {
                         id: string;
                         name: string;
                     } | {
-                        id: string;
                         /** @enum {boolean} */
                         hidden: true;
                     })[];
@@ -48558,7 +48573,6 @@ export interface components {
                         id: string;
                         name: string;
                     } | {
-                        id: string;
                         /** @enum {boolean} */
                         hidden: true;
                     })[];
@@ -48604,6 +48618,8 @@ export interface components {
             };
             degraded?: {
                 clauses: string[];
+                /** @enum {boolean} */
+                roleConditionsUnavailable?: true;
             };
         };
         FeedSummary: {
@@ -48633,7 +48649,6 @@ export interface components {
             id: string;
             name: string;
         } | {
-            id: string;
             /** @enum {boolean} */
             hidden: true;
         };
@@ -48665,6 +48680,8 @@ export interface components {
                 /** @enum {boolean} */
                 viewer?: true;
                 roles?: string[];
+                /** @description Request only. The id of each entry of `roles`, in the same order, as picked from the schema roles. The request is refused when a name no longer resolves to that id. */
+                expectedRoleIds?: string[];
             } | {
                 /** @enum {string} */
                 field: "lastUpdater";
@@ -48710,6 +48727,8 @@ export interface components {
                 /** @enum {boolean} */
                 viewer?: true;
                 roles?: string[];
+                /** @description Request only. The id of each entry of `roles`, in the same order, as picked from the schema roles. The request is refused when a name no longer resolves to that id. */
+                expectedRoleIds?: string[];
             } | {
                 /** @enum {string} */
                 field: "lastUpdater";
@@ -48774,7 +48793,6 @@ export interface components {
                     id: string;
                     name: string;
                 } | {
-                    id: string;
                     /** @enum {boolean} */
                     hidden: true;
                 })[];
@@ -48838,7 +48856,6 @@ export interface components {
                     id: string;
                     name: string;
                 } | {
-                    id: string;
                     /** @enum {boolean} */
                     hidden: true;
                 })[];
@@ -48884,10 +48901,12 @@ export interface components {
         };
         FeedDegraded: {
             clauses: string[];
+            /** @enum {boolean} */
+            roleConditionsUnavailable?: true;
         };
         /** @enum {string} */
         FeedVisibility: "private" | "workspace";
-        /** @description Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission or path change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor. */
+        /** @description Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor. */
         FeedCursor: string;
         FeedResponse: {
             feed: {
@@ -48935,7 +48954,6 @@ export interface components {
                             id: string;
                             name: string;
                         } | {
-                            id: string;
                             /** @enum {boolean} */
                             hidden: true;
                         })[];
@@ -48999,7 +49017,6 @@ export interface components {
                             id: string;
                             name: string;
                         } | {
-                            id: string;
                             /** @enum {boolean} */
                             hidden: true;
                         })[];
@@ -49045,6 +49062,8 @@ export interface components {
                 };
                 degraded?: {
                     clauses: string[];
+                    /** @enum {boolean} */
+                    roleConditionsUnavailable?: true;
                 };
             };
             notice?: string;
@@ -49066,7 +49085,7 @@ export interface components {
                 createdAt: string;
                 updatedAt: string;
             }[];
-            /** @description Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission or path change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor. */
+            /** @description Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor. */
             nextCursor?: string;
         };
         FeedItemsResponse: {
@@ -49184,12 +49203,14 @@ export interface components {
                 /** @description Only on `path_prefix` listings: the number of backlinks from pages the caller may read with this credential. */
                 backlinkCount?: number;
             }[];
-            /** @description Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission or path change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor. */
+            /** @description Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor. */
             nextCursor?: string;
-            /** @description Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission or path change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor. */
+            /** @description Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor. */
             newestCursor?: string;
             degraded?: {
                 clauses: string[];
+                /** @enum {boolean} */
+                roleConditionsUnavailable?: true;
             };
         };
         CreateFeedRequest: {
@@ -49221,6 +49242,8 @@ export interface components {
                     /** @enum {boolean} */
                     viewer?: true;
                     roles?: string[];
+                    /** @description Request only. The id of each entry of `roles`, in the same order, as picked from the schema roles. The request is refused when a name no longer resolves to that id. */
+                    expectedRoleIds?: string[];
                 } | {
                     /** @enum {string} */
                     field: "lastUpdater";
@@ -49266,6 +49289,8 @@ export interface components {
                     /** @enum {boolean} */
                     viewer?: true;
                     roles?: string[];
+                    /** @description Request only. The id of each entry of `roles`, in the same order, as picked from the schema roles. The request is refused when a name no longer resolves to that id. */
+                    expectedRoleIds?: string[];
                 } | {
                     /** @enum {string} */
                     field: "lastUpdater";
@@ -49327,6 +49352,8 @@ export interface components {
                     /** @enum {boolean} */
                     viewer?: true;
                     roles?: string[];
+                    /** @description Request only. The id of each entry of `roles`, in the same order, as picked from the schema roles. The request is refused when a name no longer resolves to that id. */
+                    expectedRoleIds?: string[];
                 } | {
                     /** @enum {string} */
                     field: "lastUpdater";
@@ -49372,6 +49399,8 @@ export interface components {
                     /** @enum {boolean} */
                     viewer?: true;
                     roles?: string[];
+                    /** @description Request only. The id of each entry of `roles`, in the same order, as picked from the schema roles. The request is refused when a name no longer resolves to that id. */
+                    expectedRoleIds?: string[];
                 } | {
                     /** @enum {string} */
                     field: "lastUpdater";
@@ -49415,15 +49444,15 @@ export interface components {
             scope: "mine" | "shared" | "all";
             /** @default 50 */
             limit: number;
-            /** @description Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission or path change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor. */
+            /** @description Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor. */
             cursor?: string;
         };
         FeedItemsRequest: {
             /** @default 50 */
             limit: number;
-            /** @description Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission or path change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor. */
+            /** @description Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor. */
             cursor?: string;
-            /** @description Only items strictly newer than this cursor position (a timestamp watermark, not a complete change log). A permission change or a path change makes pages appear or disappear from the feed without producing a new item (no backfill); a move that keeps a page's updatedAt is invisible to since; there are no removal events. To poll: follow nextCursor with the same since until it is absent, then store newestCursor as the next since. */
+            /** @description Only items strictly newer than this cursor position (a timestamp watermark, not a complete change log). A permission change, a path change or a role membership change makes pages appear or disappear from the feed without producing a new item (no backfill); a move that keeps a page's updatedAt is invisible to since; there are no removal events. To poll: follow nextCursor with the same since until it is absent, then store newestCursor as the next since. */
             since?: string;
         };
         FeedPreviewRequest: {
@@ -49448,6 +49477,8 @@ export interface components {
                     /** @enum {boolean} */
                     viewer?: true;
                     roles?: string[];
+                    /** @description Request only. The id of each entry of `roles`, in the same order, as picked from the schema roles. The request is refused when a name no longer resolves to that id. */
+                    expectedRoleIds?: string[];
                 } | {
                     /** @enum {string} */
                     field: "lastUpdater";
@@ -49493,6 +49524,8 @@ export interface components {
                     /** @enum {boolean} */
                     viewer?: true;
                     roles?: string[];
+                    /** @description Request only. The id of each entry of `roles`, in the same order, as picked from the schema roles. The request is refused when a name no longer resolves to that id. */
+                    expectedRoleIds?: string[];
                 } | {
                     /** @enum {string} */
                     field: "lastUpdater";
@@ -49529,7 +49562,7 @@ export interface components {
             };
             /** @default 50 */
             limit: number;
-            /** @description Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission or path change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor. */
+            /** @description Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor. */
             cursor?: string;
         };
         FeedSchemaConditionDoc: {
