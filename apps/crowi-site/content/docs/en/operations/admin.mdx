@@ -460,3 +460,62 @@ Read the `blocked` entries. Each one names the operation, the page and the path:
 The command is **deliberately not exhaustive**. Rewriting a page it cannot classify would risk damaging a page nobody asked it to touch, so it stops at telling you which one to look at.
 
 Grant changes and draft publishes do not move a path, so they are never part of this sweep.
+
+## Recovering an account locked out of two-factor authentication (mfa disable)
+
+A user who has lost both the authenticator device and the backup codes cannot sign in. `crowi-admin mfa disable` removes two-factor authentication from that one account. It is also the way back after `CROWI_ENCRYPTION_KEY` was lost or changed, when authenticator codes no longer verify.
+
+```bash
+crowi-admin mfa disable --user alice@example.com --reason "lost phone, identity checked by phone"
+```
+
+### Before you run it
+
+This command bypasses two-factor authentication, so treat a request for it as a request to take over the account.
+
+- Confirm through a separate channel that the person asking is the owner of the account.
+- Check that the account shown in the confirmation prompt is theirs.
+- Check that they can sign in with their password, or have a way to reset it. The command does not change the password.
+- Check that two-factor authentication really is what stops them.
+- Tell them that all their sessions and API credentials will stop working.
+- Do not put secrets in `--reason`. It is stored in the security event.
+
+### Command, flags and exit codes
+
+| Flag | What it does |
+| --- | --- |
+| `--user <identifier>` | Required. A user id, email address or username (case-insensitive) |
+| `--reason <text>` | Required. 1 to 500 characters |
+| `--yes` | Skip the confirmation prompt. Needed when stdin is not a terminal |
+| `--json` | Print the result as one line of JSON. It does not skip the confirmation |
+
+| Exit code | Meaning |
+| --- | --- |
+| `0` | The account has no two-factor authentication now: it was removed, or there was none (nothing is changed then) |
+| `1` | Refused or failed: no such user, confirmation declined, no terminal, initialization failure, unexpected error |
+| `2` | Invalid input: a blank `--user` or `--reason`, or a `--reason` over 500 characters |
+
+The `--json` line has an `outcome` of `reset`, `no-two-factor`, `refused`, `invalid` or `failed`. A missing required flag is reported before the command starts and prints no JSON.
+
+A failure prints a fixed message only, never the underlying error. On an initialization failure, check that:
+
+- `SECRET_TOKEN` and `MONGO_URI` are set in this command's environment to the same values the api uses
+- MongoDB is reachable from here
+- `CROWI_ENCRYPTION_KEY` is not a malformed value. A lost or different key is fine, but a value that is not a valid key stops the start. Empty it for this run only: `CROWI_ENCRYPTION_KEY= crowi-admin mfa disable ...`
+
+On `mfa disable failed.`, run the same command again.
+
+### What happens afterwards
+
+- The account's web sessions, personal access tokens and OAuth tokens are rejected immediately. Open realtime connections (the editor, presence, notifications) close within 15 seconds.
+- Password reset links already sent to the account stop working too. If the user needs to reset their password, request a new link after running the command.
+- The user signs in with their password as before, without a second factor, and can set up two-factor authentication again from `/me`.
+- A `two_factor.admin_reset` security event is recorded with your reason. The command prints `audit: recorded` or `audit: not recorded`; the removal stands either way.
+
+### No downtime needed
+
+Run it while the api is up. Redis is not used, and no Crowi administrator account is required, so the only administrator can be recovered this way too.
+
+### If it stops partway
+
+The removal is a single update of the user. If the process dies before it, nothing has changed. If it dies after it, the removal is in effect but the security event may be missing. Running the command again then reports that two-factor authentication is not enabled, changes nothing and records no event.
