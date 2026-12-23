@@ -12629,6 +12629,478 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/pages/batch-moves/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Preview moving many pages by a mapping table */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        moves: components["schemas"]["BatchMoveEntry"][];
+                    };
+                };
+            };
+            responses: {
+                /** @description What the batch would do, and every conflict the caller may know about. Nothing is written. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["BatchMovePreview"];
+                    };
+                };
+                /** @description VALIDATION_ERROR / BATCH_MOVE_ENTRY_INVALID / BATCH_MOVE_TOO_LARGE */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "BATCH_MOVE_ENTRY_INVALID" | "BATCH_MOVE_TOO_LARGE";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description PAGE_NOT_GRANTED / INSUFFICIENT_SCOPE */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "PAGE_NOT_GRANTED";
+                                /** @enum {string} */
+                                message: "Page is not granted for the user";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description POLICY_MODEL_REQUIRED / AUTHORIZATION_OPERATION_IN_PROGRESS */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "POLICY_MODEL_REQUIRED";
+                                /** @enum {string} */
+                                message: "Page access policies are not in effect on this server yet";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHORIZATION_OPERATION_IN_PROGRESS";
+                                /** @enum {string} */
+                                message: "Another authorization operation is in progress";
+                            };
+                        };
+                    };
+                };
+                /** @description Internal error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/pages/batch-moves": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Move many pages by a previewed mapping table */
+        post: {
+            parameters: {
+                query?: never;
+                header?: {
+                    "idempotency-key"?: string;
+                };
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: {
+                content: {
+                    "application/json": {
+                        moves: components["schemas"]["BatchMoveEntry"][];
+                        previewToken: string;
+                    };
+                };
+            };
+            responses: {
+                /** @description Every page is at its final path */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["BatchMoveResult"];
+                    };
+                };
+                /** @description Accepted and not finished yet. Resend the same body with the same Idempotency-Key to continue, or ask an administrator to run the repair. */
+                202: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["BatchMovePending"];
+                    };
+                };
+                /** @description VALIDATION_ERROR / BATCH_MOVE_ENTRY_INVALID / BATCH_MOVE_TOO_LARGE / IDEMPOTENCY_KEY_REQUIRED */
+                400: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "VALIDATION_ERROR";
+                                message: string;
+                                details?: {
+                                    fieldErrors: {
+                                        [key: string]: string[];
+                                    };
+                                    formErrors: string[];
+                                };
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "BATCH_MOVE_ENTRY_INVALID" | "BATCH_MOVE_TOO_LARGE";
+                                message: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "IDEMPOTENCY_KEY_REQUIRED";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description PAGE_NOT_GRANTED / INSUFFICIENT_SCOPE */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "PAGE_NOT_GRANTED";
+                                /** @enum {string} */
+                                message: "Page is not granted for the user";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description Page not found (also covers a Page the caller cannot read) */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "PAGE_NOT_FOUND";
+                                /** @enum {string} */
+                                message: "Page not found";
+                            };
+                        };
+                    };
+                };
+                /** @description POLICY_MODEL_REQUIRED / AUTHORIZATION_OPERATION_IN_PROGRESS / PAGE_TRANSITION_IN_PROGRESS / PREVIEW_STALE / POLICY_UNUSABLE / IDEMPOTENCY_KEY_CONFLICT */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "POLICY_MODEL_REQUIRED";
+                                /** @enum {string} */
+                                message: "Page access policies are not in effect on this server yet";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHORIZATION_OPERATION_IN_PROGRESS";
+                                /** @enum {string} */
+                                message: "Another authorization operation is in progress";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "PAGE_TRANSITION_IN_PROGRESS";
+                                message: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "PREVIEW_STALE";
+                                /** @enum {string} */
+                                message: "Move preview is stale";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "POLICY_UNUSABLE";
+                                /** @enum {string} */
+                                message: "Hierarchy policy is unavailable";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "IDEMPOTENCY_KEY_CONFLICT";
+                                message: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/pages/batch-moves/{operationId}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Where the caller's own batch move stands */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    operationId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Counts and whether the batch can be resumed or undone */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["BatchMoveStatus"];
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description PAGE_NOT_GRANTED / INSUFFICIENT_SCOPE */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "PAGE_NOT_GRANTED";
+                                /** @enum {string} */
+                                message: "Page is not granted for the user";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description No batch of this id belongs to the caller */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "PAGE_NOT_FOUND";
+                                /** @enum {string} */
+                                message: "Page not found";
+                            };
+                        };
+                    };
+                };
+                /** @description Internal error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/pages/{pageId}/access/link-share": {
         parameters: {
             query?: never;
@@ -46478,6 +46950,91 @@ export interface components {
         };
         /** @enum {string} */
         MoveStrategy: "adopt-destination" | "keep-original";
+        BatchMovePreview: {
+            notice: string;
+            canExecute: boolean;
+            previewToken: string | null;
+            /** @enum {string|null} */
+            accessChange: "none" | null;
+            limits: {
+                maxEntries: number;
+                maxPages: number;
+                entries: number;
+                pages: number;
+            };
+            entries: components["schemas"]["BatchMoveEntryPreview"][];
+            conflicts: components["schemas"]["BatchMoveConflict"][];
+        };
+        BatchMoveEntryPreview: {
+            index: number;
+            source: {
+                pageId: string | null;
+                path: string | null;
+            };
+            toPath: string;
+            includeDescendants: boolean;
+            createRedirect: boolean;
+            pageCount: number;
+            redirectPaths: string[];
+        };
+        BatchMoveConflict: {
+            /** @enum {string} */
+            code: "BATCH_MOVE_ENTRY_INVALID" | "BATCH_MOVE_TOO_LARGE" | "BATCH_MOVE_PAGE_NOT_FOUND" | "BATCH_MOVE_NOT_PERMITTED" | "BATCH_MOVE_POLICY_UNUSABLE" | "BATCH_MOVE_ACCESS_CHANGE" | "BATCH_MOVE_DUPLICATE_SOURCE" | "BATCH_MOVE_OVERLAPPING_RULE" | "BATCH_MOVE_DESTINATION_IN_SOURCE" | "BATCH_MOVE_DUPLICATE_DESTINATION" | "BATCH_MOVE_REDIRECT_COLLISION" | "BATCH_MOVE_INVALID_NAME" | "BATCH_MOVE_DESTINATION_TWIN" | "BATCH_MOVE_DESTINATION_OCCUPIED" | "BATCH_MOVE_CYCLE";
+            entryIndexes: number[];
+            path: string | null;
+            message: string;
+        };
+        BatchMoveEntry: {
+            page_id?: string;
+            from_path?: string;
+            to_path: string;
+            include_descendants?: boolean;
+            create_redirect?: boolean;
+        };
+        BatchMoveResult: {
+            /** @enum {string} */
+            outcome: "succeeded";
+            operationId: string;
+            /** @enum {string} */
+            accessChange: "none";
+            counts: {
+                entries: number;
+                pages: number;
+                moved: number;
+                redirects: number;
+            };
+            entries: {
+                index: number;
+                fromPath: string;
+                toPath: string;
+                pageCount: number;
+                redirectPaths: string[];
+            }[];
+        };
+        BatchMovePending: {
+            /** @enum {string} */
+            outcome: "pending";
+            operationId: string;
+            retryAt: string | null;
+        };
+        BatchMoveStatus: {
+            operationId: string;
+            /** @enum {string} */
+            state: "pending" | "succeeded" | "failed";
+            counts: {
+                entries: number;
+                pages: number;
+                sealed: number;
+                moved: number;
+                released: number;
+                redirects: number;
+            };
+            blocked: {
+                code: string;
+            } | null;
+            resumable: boolean;
+            undoable: boolean;
+        };
     };
     responses: never;
     parameters: never;

@@ -57,7 +57,18 @@ import {
   HierarchyExecuteFieldsSchema,
   HierarchyIdentityConflictSchema,
   HierarchyMoveConflictSchema,
+  BatchMoveBadRequestErrorSchema,
+  BatchMoveExecuteRequestSchema,
+  BatchMovePendingSchema,
+  BatchMovePreviewRequestSchema,
+  BatchMovePreviewSchema,
+  BatchMoveResultSchema,
+  BatchMoveStatusSchema,
+  HierarchyBusyErrorSchema,
   HierarchyPendingResponseSchema,
+  HierarchyPolicyUnusableErrorSchema,
+  PolicyModelRequiredErrorSchema,
+  PreviewStaleErrorSchema,
   HierarchyPolicyInUseErrorSchema,
   HierarchyPreviewConflictSchema,
   IdempotencyKeyConflictErrorSchema,
@@ -1106,6 +1117,125 @@ export const renameSubtreeRoute = createRoute({
     500: internalErrorResponse,
   },
 });
+
+const batchMoveBadRequestResponse = {
+  description: 'VALIDATION_ERROR / BATCH_MOVE_ENTRY_INVALID / BATCH_MOVE_TOO_LARGE',
+  content: { 'application/json': { schema: z.union([ValidationErrorSchema, BatchMoveBadRequestErrorSchema]) } },
+} as const;
+
+const unauthorizedResponse = {
+  description: 'Authentication required',
+  content: { 'application/json': { schema: AuthenticationRequiredErrorSchema } },
+} as const;
+
+export const batchMovePreviewRoute = createRoute({
+  method: 'post',
+  path: '/pages/batch-moves/preview',
+  tags: ['page'],
+  security: [{ bearerAuth: [] }],
+  summary: 'Preview moving many pages by a mapping table',
+  request: {
+    body: {
+      content: { 'application/json': { schema: BatchMovePreviewRequestSchema } },
+    },
+  },
+  responses: {
+    200: {
+      description: 'What the batch would do, and every conflict the caller may know about. Nothing is written.',
+      content: { 'application/json': { schema: BatchMovePreviewSchema } },
+    },
+    400: batchMoveBadRequestResponse,
+    401: unauthorizedResponse,
+    403: forbiddenResponse,
+    409: {
+      description: 'POLICY_MODEL_REQUIRED / AUTHORIZATION_OPERATION_IN_PROGRESS',
+      content: { 'application/json': { schema: z.union([PolicyModelRequiredErrorSchema, HierarchyBusyErrorSchema]) } },
+    },
+    500: internalErrorResponse,
+  },
+});
+
+export const batchMoveExecuteRoute = createRoute({
+  method: 'post',
+  path: '/pages/batch-moves',
+  tags: ['page'],
+  security: [{ bearerAuth: [] }],
+  summary: 'Move many pages by a previewed mapping table',
+  request: {
+    // Required at runtime; optional here so the handler answers IDEMPOTENCY_KEY_REQUIRED instead of VALIDATION_ERROR.
+    headers: z.object({ 'idempotency-key': z.string().optional() }),
+    body: {
+      content: { 'application/json': { schema: BatchMoveExecuteRequestSchema } },
+    },
+  },
+  responses: {
+    200: {
+      description: 'Every page is at its final path',
+      content: { 'application/json': { schema: BatchMoveResultSchema } },
+    },
+    202: {
+      description: 'Accepted and not finished yet. Resend the same body with the same Idempotency-Key to continue, or ask an administrator to run the repair.',
+      content: { 'application/json': { schema: BatchMovePendingSchema } },
+    },
+    400: {
+      description: 'VALIDATION_ERROR / BATCH_MOVE_ENTRY_INVALID / BATCH_MOVE_TOO_LARGE / IDEMPOTENCY_KEY_REQUIRED',
+      content: {
+        'application/json': { schema: z.union([ValidationErrorSchema, BatchMoveBadRequestErrorSchema, IdempotencyKeyRequiredErrorSchema]) },
+      },
+    },
+    401: unauthorizedResponse,
+    403: forbiddenResponse,
+    404: {
+      description: 'Page not found (also covers a Page the caller cannot read)',
+      content: { 'application/json': { schema: PageNotFoundErrorSchema } },
+    },
+    409: {
+      description:
+        'POLICY_MODEL_REQUIRED / AUTHORIZATION_OPERATION_IN_PROGRESS / PAGE_TRANSITION_IN_PROGRESS / PREVIEW_STALE / POLICY_UNUSABLE / IDEMPOTENCY_KEY_CONFLICT',
+      content: {
+        'application/json': {
+          schema: z.union([
+            PolicyModelRequiredErrorSchema,
+            HierarchyBusyErrorSchema,
+            PageTransitionInProgressErrorSchema,
+            PreviewStaleErrorSchema,
+            HierarchyPolicyUnusableErrorSchema,
+            IdempotencyKeyConflictErrorSchema,
+          ]),
+        },
+      },
+    },
+    500: internalErrorResponse,
+  },
+});
+
+export const batchMoveStatusRoute = createRoute({
+  method: 'get',
+  path: '/pages/batch-moves/{operationId}',
+  tags: ['page'],
+  security: [{ bearerAuth: [] }],
+  summary: "Where the caller's own batch move stands",
+  request: { params: z.object({ operationId: z.string() }) },
+  responses: {
+    200: {
+      description: 'Counts and whether the batch can be resumed or undone',
+      content: { 'application/json': { schema: BatchMoveStatusSchema } },
+    },
+    401: unauthorizedResponse,
+    403: forbiddenResponse,
+    404: {
+      description: 'No batch of this id belongs to the caller',
+      content: { 'application/json': { schema: PageNotFoundErrorSchema } },
+    },
+    500: internalErrorResponse,
+  },
+});
+
+export const batchMoveRoutes = {
+  batchMovePreviewRoute,
+  batchMoveExecuteRoute,
+  batchMoveStatusRoute,
+};
 
 /**
  * Ordered export for the runtime handler chain and the stub chain in
