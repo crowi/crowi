@@ -10,6 +10,7 @@ const props = (overrides: Partial<ExternalConsentCardProps> = {}): ExternalConse
   resource: 'https://wiki.example.com/api/mcp',
   account: { name: 'Taro', username: 'taro' },
   scopeChoice: { options: ['read', 'read_write'], preselect: 'read_write' },
+  scopes: ['pages:read', 'pages:write', 'feeds:read', 'feeds:write'],
   error: null,
   isSubmitting: false,
   disabled: false,
@@ -36,7 +37,7 @@ describe('ExternalConsentCard', () => {
       'https://wiki.example.com/api/mcp',
       'Taro (@taro)',
       `許可すると、${NAME} は Crowi の wiki の内容を読んで、claude.ai のサービスへ送ることがあります。`,
-      `読み書きを許可すると、${NAME} はあなたのアカウントで Crowi のページを作成・変更します。`,
+      `読み書きを許可すると、${NAME} はあなたのアカウントで Crowi のページを作成・変更し、フィードを作成・編集・削除します。フィードは、ほかのメンバーにも共有できます。`,
       'この接続を自分のアプリから始めたのでなければ、許可しないでください。',
     ]) {
       expect(screen.getByText(text)).toBeInTheDocument();
@@ -52,6 +53,14 @@ describe('ExternalConsentCard', () => {
     expect(onApprove).toHaveBeenCalledTimes(1);
     approve();
     expect(onApprove).toHaveBeenLastCalledWith('pages:read feeds:read');
+  });
+
+  it.each([
+    [['pages:read', 'pages:write'], ' Crowi のページを作成・変更します。'],
+    [['pages:read', 'feeds:read', 'feeds:write'], 'フィードを作成・編集・削除します。フィードは、ほかのメンバーにも共有できます。'],
+  ])('discloses only the writes within %j', (scopes, writes) => {
+    render(<ExternalConsentCard {...props({ scopes })} />);
+    expect(screen.getByText(`読み書きを許可すると、${NAME} はあなたのアカウントで${writes}`)).toBeInTheDocument();
   });
 
   it('starts on the preselected choice', () => {

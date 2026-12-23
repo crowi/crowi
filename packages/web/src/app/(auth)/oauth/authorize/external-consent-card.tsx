@@ -20,6 +20,8 @@ export interface ExternalConsentCardProps {
   resource: string | null;
   account: AuthorizeContextResponse['account'];
   scopeChoice: ScopeChoice;
+  /** The scopes the app can be granted: the disclosure names only what is in them. */
+  scopes: readonly string[];
   error: string | null;
   isSubmitting: boolean;
   disabled: boolean;
@@ -38,6 +40,7 @@ export function ExternalConsentCard({
   resource,
   account,
   scopeChoice,
+  scopes,
   error,
   isSubmitting,
   disabled,
@@ -49,6 +52,12 @@ export function ExternalConsentCard({
   const choiceLabel = (value: Choice) => (value === 'read' ? m['oauth.consent.external_choice_read']() : m['oauth.consent.external_choice_read_write']());
   // A single `read_write` choice means the app holds no read permission at all.
   const fixedLabel = choice === 'read' ? choiceLabel(choice) : m['oauth.consent.external_choice_write_only']();
+
+  const writeDisclosure = !scopes.includes('feeds:write')
+    ? m['oauth.consent.external_disclosure_write']
+    : scopes.includes('pages:write')
+      ? m['oauth.consent.external_disclosure_write_with_feeds']
+      : m['oauth.consent.external_disclosure_write_feeds_only'];
 
   const details = [
     { term: m['oauth.consent.external_redirect_label'](), value: redirectTarget },
@@ -109,7 +118,7 @@ export function ExternalConsentCard({
 
         <div className="space-y-2 text-sm text-muted-foreground">
           <p>{m['oauth.consent.external_disclosure_content']({ name: clientName, host: metadataHost })}</p>
-          <p>{m['oauth.consent.external_disclosure_write']({ name: clientName })}</p>
+          <p>{writeDisclosure({ name: clientName })}</p>
         </div>
 
         <Alert variant="destructive">
