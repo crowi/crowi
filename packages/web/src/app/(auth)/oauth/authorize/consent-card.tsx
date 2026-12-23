@@ -16,6 +16,8 @@ function scopeLabel(scope: string): string {
     if (scope === 'roles:propose') return m['oauth.consent.scope_roles_propose']();
     return m['oauth.consent.scope_page_access_propose']();
   }
+  if (scope === 'feeds:read') return m['oauth.consent.scope_feeds_read']();
+  if (scope === 'feeds:write') return m['oauth.consent.scope_feeds_write']();
   const [, action] = scope.split(':');
   return action === 'write' ? m['oauth.consent.scope_write']() : m['oauth.consent.scope_read']();
 }
