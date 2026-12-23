@@ -11,7 +11,7 @@
  * row `{ name, method, path, ... }`, so adding a tool is one row, not a
  * new code path (RFC-0011 §8). Three request shapes are supported:
  *   - **query** tools (GET): the validated input becomes the query bag.
- *   - **body** tools (POST/PUT/DELETE): the validated input becomes the
+ *   - **body** tools (POST/PUT/PATCH/DELETE): the validated input becomes the
  *     JSON body.
  *   - **path-param** tools: one or more input fields are spliced into the
  *     route path (e.g. `/pages/{page_id}/revisions`) and the remainder
@@ -29,6 +29,7 @@ import { accessTools } from './tools/access';
 import { accessPlanTools, PLAN_TOOL_SENTENCE } from './tools/access-plans';
 import { accessRestoreTools } from './tools/access-restore';
 import { attachmentTools } from './tools/attachment';
+import { feedTools } from './tools/feed';
 import { pageTools } from './tools/page';
 import { guidelinesTools } from './tools/guidelines';
 import { searchTools } from './tools/search';
@@ -86,7 +87,21 @@ Embedded HTML:
 
 Visibility (\`grant\` on create): 1 = public, 2 = restricted, 3 = specified users,
 4 = owner only. Omit to default to public. The grant is the new page's initial
-visibility, set when it is created. ${PLAN_TOOL_SENTENCE}`;
+visibility, set when it is created. ${PLAN_TOOL_SENTENCE}
+
+Feeds (saved page conditions, evaluated under the reader's own access):
+- Work describe → preview → create: crowi_describe_feed_schema, then
+  crowi_preview_feed (saves nothing), then crowi_create_feed.
+- \`viewer: true\` resolves to whoever reads the feed, so one feed shows each
+  reader different pages.
+- Whether keyword conditions work depends on the server's search driver;
+  crowi_describe_feed_schema answers it.
+- \`createdAt\` is when the page draft was first opened, not when it was
+  published.
+- To poll, follow \`nextCursor\` with the same \`since\` until it is absent,
+  then store \`newestCursor\` as the next \`since\`.
+- \`degraded\` lists clauses that could not be evaluated, so the result may not
+  match the whole definition.`;
 
 /** How a tool's validated input is turned into a dispatch request. */
 export type ToolKind = 'query' | 'body';
@@ -102,7 +117,7 @@ export interface ToolDescriptor {
   /** Human + model-facing description. Documents revision_id etc. */
   description: string;
   /** HTTP method of the dispatched route. */
-  method: 'GET' | 'POST' | 'PUT' | 'DELETE';
+  method: 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH';
   /**
    * Route path with optional `{param}` placeholders filled from the
    * input (e.g. `/pages/{page_id}/revisions`). Placeholder fields are
@@ -117,7 +132,7 @@ export interface ToolDescriptor {
   schema: ZodRawShape | ZodObject;
   /**
    * Whether the non-path input becomes the query string (GET) or the
-   * JSON body (POST/PUT/DELETE).
+   * JSON body (POST/PUT/PATCH/DELETE).
    */
   kind: ToolKind;
   /** Scope the dispatched route requires (documentation only). */
@@ -200,6 +215,7 @@ export const buildMcpServer = (ctx: McpServerContext): McpServer => {
     ...accessPlanTools,
     ...accessRestoreTools,
     ...guidelinesTools,
+    ...feedTools,
   ];
 
   for (const tool of descriptors) {

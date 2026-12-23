@@ -1,0 +1,177 @@
+import { ApiToolError } from '../dispatch';
+import { errorResult, type McpToolResult } from '../result';
+import { SERVER_INSTRUCTIONS } from '../server';
+import { feedTools, mapFeedDeleteResult, mapFeedError, mapFeedItemsResult, mapFeedListResult, mapFeedResult, mapFeedSchemaResult } from './feed';
+
+const NOTICE = 'server notice sentence';
+
+const textOf = (result: McpToolResult) => result.content[0].text;
+
+/** Every region between nonce delimiters, and the text with those regions removed. */
+const splitFences = (text: string) => {
+  const inside: string[] = [];
+  const nonces = new Set<string>();
+  const outside = text.replace(/<untrusted-data id="([0-9a-f]+)">\n([\s\S]*?)\n<\/untrusted-data id="\1">/g, (_match, nonce, body) => {
+    inside.push(body);
+    nonces.add(nonce);
+    return '';
+  });
+  return { inside: inside.join('\n'), outside, nonces };
+};
+
+const expectFenced = (result: McpToolResult, fenced: string[], outside: string[]) => {
+  const parts = splitFences(textOf(result));
+  expect(parts.nonces.size).toBe(1);
+  for (const value of fenced) {
+    expect(parts.inside).toContain(value);
+    expect(parts.outside).not.toContain(value);
+  }
+  for (const value of outside) expect(parts.outside).toContain(value);
+};
+
+const owner = { id: 'owner-id', username: 'OWNER_USERNAME', name: 'OWNER_DISPLAY_NAME', deleted: false };
+const summary = {
+  id: 'feed-id-1',
+  owner,
+  name: 'FEED_NAME',
+  description: 'FEED_DESCRIPTION',
+  visibility: 'workspace',
+  createdAt: '2026-01-01T00:00:00.000Z',
+  updatedAt: '2026-01-02T00:00:00.000Z',
+};
+const definition = { schemaVersion: 1, match: [{ field: 'path', op: 'prefix', values: ['/DEFINITION_VALUE'] }], sort: { by: 'updatedAt', dir: 'desc' } };
+const item = {
+  _id: 'item-id-1',
+  path: '/ITEM_PATH',
+  redirectTo: '/REDIRECT_TARGET',
+  updatedAt: '2026-01-03T00:00:00.000Z',
+  creator: { username: 'CREATOR_USERNAME', name: 'CREATOR_DISPLAY_NAME' },
+  lastUpdateUser: { username: 'UPDATER_USERNAME', name: 'UPDATER_DISPLAY_NAME' },
+  revision: { path: '/REVISION_PATH', author: { username: 'REVISION_AUTHOR' }, message: 'REVISION_MESSAGE' },
+  extended: { note: 'EXTENDED_NOTE' },
+  access: { operations: ['read'] },
+};
+
+describe('feed MCP tools', () => {
+  it('registers the eight tools against the feed routes', () => {
+    expect(feedTools.map((tool) => [tool.name, tool.method, tool.path, tool.kind, tool.scope])).toEqual([
+      ['crowi_describe_feed_schema', 'GET', '/feeds/schema', 'query', 'feeds:read'],
+      ['crowi_preview_feed', 'POST', '/feeds/preview', 'body', 'feeds:read pages:read'],
+      ['crowi_create_feed', 'POST', '/feeds', 'body', 'feeds:write'],
+      ['crowi_update_feed', 'PATCH', '/feeds/{feed_id}', 'body', 'feeds:write'],
+      ['crowi_delete_feed', 'DELETE', '/feeds/{feed_id}', 'body', 'feeds:write'],
+      ['crowi_list_feeds', 'GET', '/feeds', 'query', 'feeds:read'],
+      ['crowi_get_feed', 'GET', '/feeds/{feed_id}', 'query', 'feeds:read'],
+      ['crowi_read_feed', 'GET', '/feeds/{feed_id}/items', 'query', 'feeds:read pages:read'],
+    ]);
+    expect(feedTools.every((tool) => tool.errorMapper === mapFeedError)).toBe(true);
+  });
+
+  it('fences the author strings of a single feed with one nonce, for any owner', () => {
+    const result = mapFeedResult({ feed: { ...summary, definition, degraded: { clauses: ['match.1.roles'] } }, notice: NOTICE });
+    expectFenced(
+      result,
+      ['FEED_NAME', 'FEED_DESCRIPTION', 'OWNER_USERNAME', 'DEFINITION_VALUE'],
+      ['feed-id-1', 'workspace', summary.createdAt, summary.updatedAt, 'match.1.roles', NOTICE],
+    );
+    expect(textOf(result)).not.toContain('OWNER_DISPLAY_NAME');
+    expect(result.structuredContent).toMatchObject({ trust: 'untrusted', feed: { name: 'FEED_NAME' }, notice: NOTICE });
+  });
+
+  it('fences the author strings of a feed list and keeps the cursor outside', () => {
+    const result = mapFeedListResult({ feeds: [summary, { ...summary, id: 'feed-id-2', description: null }], nextCursor: 'CURSOR_NEXT' });
+    expectFenced(result, ['FEED_NAME', 'FEED_DESCRIPTION', 'OWNER_USERNAME'], ['feed-id-1', 'feed-id-2', 'CURSOR_NEXT']);
+    expect(textOf(result)).not.toContain('OWNER_DISPLAY_NAME');
+    expect(result.structuredContent).toMatchObject({ trust: 'untrusted', nextCursor: 'CURSOR_NEXT' });
+  });
+
+  it('renders only the listed columns of an item', () => {
+    const result = mapFeedItemsResult({ items: [item], nextCursor: 'CURSOR_NEXT', newestCursor: 'CURSOR_NEWEST', degraded: { clauses: ['match.0'] } });
+    expectFenced(result, ['/ITEM_PATH', 'CREATOR_USERNAME', 'UPDATER_USERNAME'], ['item-id-1', item.updatedAt, 'CURSOR_NEXT', 'CURSOR_NEWEST', 'match.0']);
+    for (const hidden of [
+      'REDIRECT_TARGET',
+      'CREATOR_DISPLAY_NAME',
+      'UPDATER_DISPLAY_NAME',
+      'REVISION_PATH',
+      'REVISION_AUTHOR',
+      'REVISION_MESSAGE',
+      'EXTENDED_NOTE',
+      'operations',
+    ]) {
+      expect(textOf(result)).not.toContain(hidden);
+    }
+    expect(result.structuredContent).toMatchObject({ trust: 'untrusted', items: [{ extended: { note: 'EXTENDED_NOTE' } }] });
+  });
+
+  it('skips a user that was not populated', () => {
+    const result = mapFeedItemsResult({ items: [{ ...item, creator: 'raw-user-id', lastUpdateUser: undefined }] });
+    expect(textOf(result)).not.toContain('raw-user-id');
+    expect(textOf(result)).not.toContain('creator');
+  });
+
+  it('does not fence server-only responses', () => {
+    const schema = mapFeedSchemaResult({ schemaVersion: 1, roles: [] });
+    expect(textOf(schema)).not.toContain('untrusted-data');
+    expect(schema.structuredContent).toEqual({ schema: { schemaVersion: 1, roles: [] } });
+
+    const deleted = mapFeedDeleteResult({ ok: true }, { feed_id: 'feed-id-1' });
+    expect(textOf(deleted)).toBe('Deleted feed feed-id-1.');
+    expect(deleted.structuredContent).toEqual({ ok: true, id: 'feed-id-1' });
+  });
+
+  describe('mapFeedError', () => {
+    const failure = (status: number, code: string, message: string, details?: unknown) => new ApiToolError(status, { error: { code, message, details } });
+
+    it('fences the field lines of a validation error', () => {
+      const details = { fieldErrors: { definition: ['definition.match.0.users.0: unknown user IGNORE_ALL'] }, formErrors: ['FORM_LINE'] };
+      const result = mapFeedError(failure(400, 'VALIDATION_ERROR', 'Request validation failed', details));
+      expectFenced(result, ['definition.match.0.users.0', 'IGNORE_ALL', 'FORM_LINE'], ['Error (VALIDATION_ERROR): Request validation failed']);
+      expect(result.isError).toBe(true);
+      expect(result.structuredContent).toEqual({
+        status: 400,
+        error: { code: 'VALIDATION_ERROR', message: 'Request validation failed', details },
+        trust: 'untrusted',
+      });
+    });
+
+    it('names the required scope and the retry delay', () => {
+      const scope = mapFeedError(failure(403, 'INSUFFICIENT_SCOPE', "This action requires the 'feeds:read' scope.", { requiredScope: 'feeds:read' }));
+      expect(textOf(scope)).toContain('(required scope: feeds:read)');
+      expect(scope.isError).toBe(true);
+      const limited = mapFeedError(failure(429, 'RATE_LIMITED', 'Feed preview rate limit exceeded.', { retryAfterSeconds: 12 }));
+      expect(textOf(limited)).toContain('(retry after 12s)');
+      expect(limited.isError).toBe(true);
+    });
+
+    it('leaves every other error to errorResult', () => {
+      const err = failure(404, 'NOT_FOUND', 'Feed not found');
+      expect(mapFeedError(err)).toEqual(errorResult(err));
+    });
+  });
+
+  it('says who sees a workspace feed in the create and update descriptions', () => {
+    for (const name of ['crowi_create_feed', 'crowi_update_feed']) {
+      const { description } = feedTools.find((tool) => tool.name === name) as (typeof feedTools)[number];
+      for (const phrase of ['workspace', 'every active user', 'name, description', 'definition', 'path values', 'keyword', 'usernames']) {
+        expect(description).toContain(phrase);
+      }
+    }
+  });
+
+  it('explains the feed workflow and limits in the server instructions', () => {
+    for (const phrase of [
+      'describe → preview → create',
+      'viewer: true',
+      'search driver',
+      'crowi_describe_feed_schema',
+      'createdAt',
+      'draft was first opened',
+      'nextCursor',
+      'newestCursor',
+      'since',
+      'degraded',
+    ]) {
+      expect(SERVER_INSTRUCTIONS).toContain(phrase);
+    }
+  });
+});

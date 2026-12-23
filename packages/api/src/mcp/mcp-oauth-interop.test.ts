@@ -413,6 +413,7 @@ describe('MCP OAuth interoperability (end to end)', () => {
     expect((await toolNames(reconnected.client)).length).toBeGreaterThan(0);
     // The narrowed connection above never widened; only this new consent carries the feed scopes again.
     expect(claude.storedTokens?.scope).toBe(BOTH_SCOPES);
+    expect((await reconnected.client.callTool({ name: 'crowi_list_feeds', arguments: {} })).isError).toBeFalsy();
 
     const after = await claudeSessions();
     expect(after).toHaveLength(1);
@@ -459,8 +460,21 @@ describe('MCP OAuth interoperability (end to end)', () => {
       const provider = new MemoryProvider(chatgpt);
       const { transport, url } = await startAuthorization(provider);
       const { redirect } = await consentAs(url, BOTH_SCOPES);
-      await finishConnection(provider, transport, redirect);
+      const { client } = await finishConnection(provider, transport, redirect);
       expect(provider.storedTokens?.scope).toBe('pages:read pages:write');
+
+      const listFeeds = () => client.callTool({ name: 'crowi_list_feeds', arguments: {} });
+      const refused = await listFeeds();
+      expect(refused.isError).toBe(true);
+      expect(refused.structuredContent).toMatchObject({ status: 403, error: { code: 'INSUFFICIENT_SCOPE' } });
+
+      // The client now declares the feed scopes and the server has re-read the document, so only the grant of this
+      // connection still keeps them out.
+      DOCUMENTS[chatgpt.client_id] = chatgpt;
+      clearClientMetadataCache();
+      await requestContext((await startAuthorization(new MemoryProvider(chatgpt))).url);
+      expect(await refreshInto(provider)).toBe('pages:read pages:write');
+      expect((await listFeeds()).isError).toBe(true);
     } finally {
       DOCUMENTS[chatgpt.client_id] = chatgpt;
     }
