@@ -327,6 +327,30 @@ describe('Routes /api/me (Hono)', () => {
       accessToken = res.body.accessToken;
     });
 
+    it('leaves PAT and OAuth access tokens issued before the change working', async () => {
+      const user = await User().findOne({ email: EMAIL });
+      const Pat = crowi.model('PersonalAccessToken');
+      const { token: pat, tokenHash } = Pat.generateToken();
+      await Pat.create({ tokenHash, userId: user._id, name: 'kept', scopes: ['profile:read'], apiCredentialVersion: 1 });
+      const oauth = createJwtUtil(crowi).signOauthAccessToken({ apiCredentialVersion: 1, user, scopes: ['profile:read'], clientId: 'crowi-cli' });
+
+      const changed = await request(app)
+        .put('/api/me/password')
+        .set('Authorization', `Bearer ${accessToken}`)
+        .send({ oldPassword: 'NewPwd!2', newPassword: 'NewPwd!3', newPasswordConfirm: 'NewPwd!3' });
+      expect(changed.status).toBe(200);
+      accessToken = changed.body.accessToken;
+      for (const token of [pat, oauth]) expect((await request(app).get('/api/me').set('Authorization', `Bearer ${token}`)).status).toBe(200);
+      expect((await User().findById(user._id))?.apiCredentialVersion).toBe(1);
+
+      // Put the password back for the cases that follow.
+      const restored = await request(app)
+        .put('/api/me/password')
+        .set('Authorization', `Bearer ${accessToken}`)
+        .send({ oldPassword: 'NewPwd!3', newPassword: 'NewPwd!2', newPasswordConfirm: 'NewPwd!2' });
+      accessToken = restored.body.accessToken;
+    });
+
     it('returns 400 status=error when oldPassword is wrong', async () => {
       // Password is already 'NewPwd!2' from the previous spec; use the
       // wrong old to trigger the guard.
@@ -389,7 +413,7 @@ describe('Routes /api/me (Hono)', () => {
     it('recently viewed pages need profile:read and pages:read', async () => {
       const user = await User().findOne({ email: EMAIL });
       const get = (...scopes: ('profile:read' | 'pages:read' | 'read')[]) => {
-        const token = createJwtUtil(crowi).signOauthAccessToken({ user: user as UserDocument, scopes, clientId: 'crowi-cli' });
+        const token = createJwtUtil(crowi).signOauthAccessToken({ apiCredentialVersion: 1, user: user as UserDocument, scopes, clientId: 'crowi-cli' });
         return request(app).get('/api/me/recently-viewed-pages').set('Authorization', `Bearer ${token}`);
       };
 
@@ -661,7 +685,7 @@ describe('Routes /api/me (Hono)', () => {
     let webToken: string;
     let pat: string;
     const oauth = (scopes: string[]) =>
-      createJwtUtil(crowi).signOauthAccessToken({ user: { _id: user._id } as never, scopes: scopes as never, clientId: 'crowi-cli' });
+      createJwtUtil(crowi).signOauthAccessToken({ apiCredentialVersion: 1, user: { _id: user._id } as never, scopes: scopes as never, clientId: 'crowi-cli' });
     const rowOf = () => User().findById(user._id).lean<{ password?: string; authVersion?: number; email: string; name: string; lang: string }>();
 
     beforeAll(async () => {

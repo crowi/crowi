@@ -50,7 +50,7 @@ describe('Routes /api/access-change-plans (Hono)', () => {
   };
 
   const oauthToken = (user: Actor, scopes: string[]) =>
-    createJwtUtil(crowi).signOauthAccessToken({ user: { _id: user._id } as never, scopes: scopes as never, clientId: 'crowi-cli' });
+    createJwtUtil(crowi).signOauthAccessToken({ apiCredentialVersion: 1, user: { _id: user._id } as never, scopes: scopes as never, clientId: 'crowi-cli' });
 
   const call = async (
     token: string | null,

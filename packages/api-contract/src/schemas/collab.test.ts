@@ -163,7 +163,7 @@ describe('schemas/collab — realtime token credential reference', () => {
   const refs: WsCredentialRef[] = [
     { kind: 'web', authVersion: 3 },
     { kind: 'pat', tokenId: hex(7) },
-    { kind: 'oauth', clientId: 'client-1', expiresAt: 1_900_000_000 },
+    { kind: 'oauth', clientId: 'client-1', expiresAt: 1_900_000_000, apiCredentialVersion: 1 },
   ];
   const payloads = [
     { schema: WsTokenPayloadSchema, claims: { userId: hex(2), pageId: hex(1), readonly: false, epoch: 0, av: legacyVector } },
@@ -179,7 +179,9 @@ describe('schemas/collab — realtime token credential reference', () => {
       { kind: 'web', authVersion: -1 },
       { kind: 'web', authVersion: 0, tokenId: hex(7) },
       { kind: 'pat', tokenId: 'not-an-id' },
-      { kind: 'oauth', clientId: '', expiresAt: 1 },
+      { kind: 'oauth', clientId: '', expiresAt: 1, apiCredentialVersion: 1 },
+      { kind: 'oauth', clientId: 'client-1', expiresAt: 1 },
+      { kind: 'oauth', clientId: 'client-1', expiresAt: 1, apiCredentialVersion: -1 },
     ];
     for (const { schema, claims } of payloads) {
       for (const cred of refs) assert.equal(schema.safeParse({ ...claims, cred, iat: 1, exp: 2 }).success, true);
@@ -191,7 +193,8 @@ describe('schemas/collab — realtime token credential reference', () => {
     for (const ref of refs) assert.equal(equalWsCredentialRef(ref, { ...ref }), true);
     assert.equal(equalWsCredentialRef(refs[0], { kind: 'web', authVersion: 4 }), false);
     assert.equal(equalWsCredentialRef(refs[1], { kind: 'pat', tokenId: hex(8) }), false);
-    assert.equal(equalWsCredentialRef(refs[2], { kind: 'oauth', clientId: 'client-1', expiresAt: 1_900_000_001 }), false);
+    assert.equal(equalWsCredentialRef(refs[2], { kind: 'oauth', clientId: 'client-1', expiresAt: 1_900_000_001, apiCredentialVersion: 1 }), false);
+    assert.equal(equalWsCredentialRef(refs[2], { kind: 'oauth', clientId: 'client-1', expiresAt: 1_900_000_000, apiCredentialVersion: 2 }), false);
     assert.equal(equalWsCredentialRef(refs[0], refs[1]), false);
   });
 });

@@ -796,7 +796,7 @@ describe('Routes /api/me/oauth-sessions (Hono)', () => {
     });
 
     it('403 FORBIDDEN for an active-user OAuth bearer', async () => {
-      const oauthToken = createJwtUtil(crowi).signOauthAccessToken({ user, scopes: ['pages:read'], clientId: 'crowi-cli' });
+      const oauthToken = createJwtUtil(crowi).signOauthAccessToken({ apiCredentialVersion: 1, user, scopes: ['pages:read'], clientId: 'crowi-cli' });
       const res = await request(app).get('/api/me/oauth-sessions').set(authHeaders(oauthToken));
       expect(res.status).toBe(403);
       expect(res.body.error.code).toBe('FORBIDDEN');

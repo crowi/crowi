@@ -92,7 +92,7 @@ describe('GET /pages/section', () => {
   });
 
   it('rejects a token without pages:read with 403 INSUFFICIENT_SCOPE (AC-12)', async () => {
-    const token = createJwtUtil(crowi).signOauthAccessToken({ user: owner.user, scopes: ['comments:read'], clientId: 'crowi-cli' });
+    const token = createJwtUtil(crowi).signOauthAccessToken({ apiCredentialVersion: 1, user: owner.user, scopes: ['comments:read'], clientId: 'crowi-cli' });
     const res = await section({ path: `${PREFIX}doc`, anchor: 'top' }, token);
     expect(answer(res)).toEqual({ status: 403, code: 'INSUFFICIENT_SCOPE' });
     expect(

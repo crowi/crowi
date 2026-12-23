@@ -71,7 +71,7 @@ describe('createJwtAdminRequired — authContext boundary (Hono)', () => {
 
   it('(c) admin + OAuth access token -> 403 ADMIN_REQUIRED', async () => {
     const jwtUtil = createJwtUtil(crowi);
-    const oauthToken = jwtUtil.signOauthAccessToken({ user: adminUser, scopes: ['read'], clientId: 'crowi-cli' });
+    const oauthToken = jwtUtil.signOauthAccessToken({ apiCredentialVersion: 1, user: adminUser, scopes: ['read'], clientId: 'crowi-cli' });
 
     const res = await request(app).get('/api/admin/users').set('Authorization', `Bearer ${oauthToken}`);
     expect(res.status).toBe(403);

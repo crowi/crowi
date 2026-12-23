@@ -1304,7 +1304,12 @@ describe('user home state (RFC-0026 S-2, AC-17)', () => {
     const PersonalAccessToken = crowi.model('PersonalAccessToken');
     const { token: pat, tokenHash } = PersonalAccessToken.generateToken();
     await PersonalAccessToken.create({ tokenHash, userId: homeAdmin._id, name: 'home-retry-pat', scopes: ['read', 'write'] });
-    const oauth = createJwtUtil(crowi).signOauthAccessToken({ user: homeAdmin as never, scopes: ['read', 'write'], clientId: 'crowi-cli' });
+    const oauth = createJwtUtil(crowi).signOauthAccessToken({
+      apiCredentialVersion: 1,
+      user: homeAdmin as never,
+      scopes: ['read', 'write'],
+      clientId: 'crowi-cli',
+    });
     try {
       for (const headers of [{ Authorization: `Bearer ${pat}` }, { Authorization: `Bearer ${oauth}` }]) {
         const res = await request(app).post(`/api/admin/users/${user._id}/home/retry`).set(headers);

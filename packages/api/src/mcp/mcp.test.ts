@@ -116,7 +116,7 @@ describe('MCP server (/api/mcp)', () => {
     await crowi.model('User').deleteMany({ email: { $in: [USER_EMAIL, OTHER_EMAIL, SUSPENDED_EMAIL] } });
   });
 
-  const oauthToken = (scopes: string[]) => jwtUtil.signOauthAccessToken({ user, scopes, clientId: 'crowi-cli' });
+  const oauthToken = (scopes: string[]) => jwtUtil.signOauthAccessToken({ apiCredentialVersion: 1, user, scopes, clientId: 'crowi-cli' });
 
   /** Mint a real PAT row for `forUser` and return the plaintext Bearer credential. */
   const patToken = async (forUser: UserDocument, scopes: string[]): Promise<string> => {

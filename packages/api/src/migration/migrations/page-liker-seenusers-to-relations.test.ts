@@ -968,15 +968,15 @@ describe('AC-9: boot integration through registry fixtures (block/warn, --id sem
   });
 });
 
-describe('AC-11: coexists as the second blocking migration', () => {
-  it('is blocking and the default registry now has exactly 2 boot-gating blocking preflight migrations', () => {
+describe('AC-11: coexists with the other blocking migrations', () => {
+  it('is blocking and the default registry has exactly the expected boot-gating blocking preflight migrations', () => {
     expect(pageLikerSeenUsersToRelations.severity).toBe('blocking');
     // Explicit-only migrations are never probed at boot, so they do not gate it whatever their severity.
     const blockingIds = createRegistry()
       .byLayer('preflight')
       .filter((m) => m.severity === 'blocking' && !m.explicitOnly)
       .map((m) => m.id);
-    expect(blockingIds.sort()).toEqual(['page-liker-seenusers-to-relations', 'user-unique-prepare']);
+    expect(blockingIds.sort()).toEqual(['api-credential-version', 'page-liker-seenusers-to-relations', 'user-unique-prepare']);
   });
 });
 

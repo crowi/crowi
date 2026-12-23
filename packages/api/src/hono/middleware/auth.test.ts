@@ -7,6 +7,7 @@ import { makePluginRouterScope } from 'src/plugin/registries';
 import { crowi, app as prodApp } from 'src/test/setup';
 import { authHeaders, cookieAuthHeaders, createTestUser } from 'src/test/test-helpers';
 import { createJwtUtil } from 'src/util/jwt';
+import { raiseApiCredentialVersion } from 'src/service/api-credential-version';
 import { resolveSignedTokenSecret } from 'src/util/signed-token-factory';
 import request from 'supertest';
 
@@ -315,7 +316,7 @@ describe('feature-auth-cookie-fallback-scope — cookie fallback scope', () => {
     });
 
     it('rejects an oauth_access token presented as the cookie value (cookie accepts access only)', async () => {
-      const oauthToken = jwtUtil.signOauthAccessToken({ user, scopes: ['pages:read'], clientId: 'cookie-scope-test-client' });
+      const oauthToken = jwtUtil.signOauthAccessToken({ apiCredentialVersion: 1, user, scopes: ['pages:read'], clientId: 'cookie-scope-test-client' });
       const res = await app.request('/cookie-eligible/ok', { headers: cookieAuthHeaders(oauthToken) });
       expect(res.status).toBe(401);
     });
@@ -438,6 +439,7 @@ describe('audience-bound oauth_access is rejected at REST boundaries', () => {
     expect((await app.request(path, { headers: { Authorization: `Bearer ${withAud}` } })).status).toBe(401);
 
     const bound = jwtUtil.signOauthAccessToken({
+      apiCredentialVersion: 1,
       user,
       scopes: ['pages:read'],
       clientId: 'crowi-cli',
@@ -445,8 +447,60 @@ describe('audience-bound oauth_access is rejected at REST boundaries', () => {
     });
     expect((await app.request(path, { headers: { Authorization: `Bearer ${bound}` } })).status).toBe(401);
 
-    const plain = jwtUtil.signOauthAccessToken({ user, scopes: ['pages:read'], clientId: 'crowi-cli' });
+    const plain = jwtUtil.signOauthAccessToken({ apiCredentialVersion: 1, user, scopes: ['pages:read'], clientId: 'crowi-cli' });
     expect((await app.request(path, { headers: { Authorization: `Bearer ${plain}` } })).status).toBe(200);
     expect((await app.request(path, { headers: { Authorization: `Bearer ${webToken}` } })).status).toBe(200);
+  });
+});
+
+describe('API credential version at the REST boundary', () => {
+  const EMAIL = 'credential-version-auth@example.com';
+  let user: UserDocument;
+  let app: Hono;
+
+  beforeAll(async () => {
+    ({ user } = await createTestUser({ name: 'Credential Version', username: 'credentialVersionAuth', email: EMAIL }));
+    app = new Hono();
+    app.onError(honoOnError);
+    app.use('*', createJwtAuth(crowi));
+    app.get('/', (c) => c.json({ ok: true }));
+  });
+
+  afterAll(async () => {
+    await crowi.model('PersonalAccessToken').deleteMany({ userId: user._id });
+    await crowi.model('User').deleteMany({ email: EMAIL });
+  });
+
+  const statusFor = async (token: string) => (await app.request('/', { headers: { Authorization: `Bearer ${token}` } })).status;
+
+  // A row written before the field existed has none, as does a JWT without `acv`.
+  const seedPat = async (version?: number) => {
+    const Pat = crowi.model('PersonalAccessToken');
+    const { token, tokenHash } = Pat.generateToken();
+    await Pat.create({ tokenHash, userId: user._id, name: `v${version}`, scopes: ['pages:read'], apiCredentialVersion: version });
+    return token;
+  };
+  const claimless = () =>
+    jwt.sign(
+      { userId: user._id.toString(), email: user.email, type: 'oauth_access', scope: 'pages:read', client_id: 'crowi-cli' },
+      resolveSignedTokenSecret(),
+      {
+        expiresIn: 60,
+        issuer: 'crowi',
+      },
+    );
+  const oauth = (version: number) =>
+    createJwtUtil(crowi).signOauthAccessToken({ apiCredentialVersion: version, user, scopes: ['pages:read'], clientId: 'crowi-cli' });
+
+  it('accepts matching and pre-existing credentials, and rejects all of them once the version is raised', async () => {
+    const before = [await seedPat(1), await seedPat(), oauth(1), claimless()];
+    for (const token of before) expect(await statusFor(token)).toBe(200);
+
+    expect(await raiseApiCredentialVersion(crowi, user._id)).toBe(2);
+
+    for (const token of before) expect(await statusFor(token)).toBe(401);
+    for (const token of [await seedPat(2), oauth(2)]) expect(await statusFor(token)).toBe(200);
+    // Web sessions are governed by `authVersion` alone.
+    expect(await statusFor(createJwtUtil(crowi).generateTokens(user).accessToken)).toBe(200);
   });
 });

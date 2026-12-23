@@ -54,8 +54,8 @@ describe('migration/oauth-client-source-status', () => {
     expect(await Client().countDocuments({ source: 'seeded', status: 'active' })).toBe(2);
   });
 
-  it('is registered last, runs at boot, and keeps the token-family neighbours together', async () => {
-    expect(allMigrations.at(-1)).toBe(oauthClientSourceStatus);
+  it('is registered, runs at boot, and keeps the token-family neighbours together', async () => {
+    expect(allMigrations).toContain(oauthClientSourceStatus);
     expect(allMigrations[allMigrations.indexOf(oauthTokenFamilyId) + 1]).toBe(pageLikerSeenUsersToRelations);
 
     await insert('crowi-cli');

@@ -190,7 +190,12 @@ describe('Routes /api/pages/{pageId}/access (Hono)', () => {
         expect(res.status).toBe(401);
       }
       const tokenOf = (scopes: string[]) =>
-        createJwtUtil(crowi).signOauthAccessToken({ user: { _id: alice._id } as never, scopes: scopes as never, clientId: 'crowi-cli' });
+        createJwtUtil(crowi).signOauthAccessToken({
+          apiCredentialVersion: 1,
+          user: { _id: alice._id } as never,
+          scopes: scopes as never,
+          clientId: 'crowi-cli',
+        });
       const readOnly = tokenOf(['pages:read']);
       expect((await summary(readOnly, page)).status).toBe(200);
       expect((await policy(readOnly, page)).status).toBe(200);
@@ -726,7 +731,12 @@ describe('Routes /api/pages/{pageId}/access (Hono)', () => {
       const body = { expectedRevision: shared.head.headRevision, bindings: closedOf(carol) };
       const refused = await put(carol, shared.pageId, body);
       expect([refused.status, refused.body]).toEqual([403, NOT_GRANTED]);
-      const token = createJwtUtil(crowi).signOauthAccessToken({ user: { _id: alice._id } as never, scopes: ['write', 'read'] as never, clientId: 'crowi-cli' });
+      const token = createJwtUtil(crowi).signOauthAccessToken({
+        apiCredentialVersion: 1,
+        user: { _id: alice._id } as never,
+        scopes: ['write', 'read'] as never,
+        clientId: 'crowi-cli',
+      });
       expect((await put(token, shared.pageId, body)).body.error?.code).toBe('WEB_APPROVAL_REQUIRED');
     });
   });
@@ -1718,7 +1728,7 @@ describe('Routes /api/pages/{pageId}/access (Hono)', () => {
       return { _id: created.user._id as Types.ObjectId, token: created.accessToken };
     };
     const tokenWith = (actor: Actor, scopes: string[]) =>
-      createJwtUtil(crowi).signOauthAccessToken({ user: { _id: actor._id } as never, scopes: scopes as never, clientId: 'crowi-cli' });
+      createJwtUtil(crowi).signOauthAccessToken({ apiCredentialVersion: 1, user: { _id: actor._id } as never, scopes: scopes as never, clientId: 'crowi-cli' });
 
     it('answers the target level, including none, from the caller-readable snapshot and matches the summary for the caller', async () => {
       const admin = await adminActor('chk');
