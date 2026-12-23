@@ -177,6 +177,17 @@ crowi recent --prefix /team/ --limit 20 --offset 20
 
 一覧はライブなので、`--offset` で順に取得する間にページが更新されると重複や取りこぼしが起こり得ます。`--prefix` は `path_prefix` に対応したサーバが必要で、適用を確認できない場合は一覧を出さずに失敗します。引数と列の詳細は [crowi CLI](../reference/cli) か `crowi recent --help` を見てください。
 
+### パス配下をすべて一覧する (`ls --recursive`)
+
+`crowi ls` はパスの直下だけを表示します。`crowi ls --recursive` は配下の全ページを、本文なしの平らな一覧でパス順に出します。
+
+```bash
+crowi ls --recursive /team/
+crowi ls --recursive /team --json
+```
+
+パスの末尾には `/` が補われるので `/team` と `/team/` は同じで、`/teamwork` は含まれません。大文字小文字は区別し、`/team/` というページ自体も結果に含まれます。`--json` は `{ pages, total, appliedPathPrefix }` を出し、各行に `backlinkCount` が付きます。100 件ずつ `total` 件に達するまで読みます。一覧はライブなので、読んでいる間に保存や移動されたページは飛ぶことがあります。`recent --prefix` と同じく `path_prefix` に対応したサーバが必要で、そうでなければ終了コード `7` で終わります。`crowi recent --prefix /team/ --format json` の行にも `backlinkCount` が含まれます。
+
 ### artifact ページを書く (`--type`)
 
 `create` / `update` は `--type markdown` または `--type artifact` でページの種別を宣言できます。省略するとサーバの既定に従い、`create` は markdown のページになり、`update` は現在の種別をそのまま保ちます。`--type` を省略した update が artifact ページを markdown に戻すことはありません。いずれの場合も種別は `--file` の拡張子や本文の中身から推測されません。`--type artifact` を指定するときの本文は、単一の自己完結した HTML 文書である必要があります。具体的には、外部の script / stylesheet / image / module を参照せず、リソースを指す相対パスも使わず、バイナリは `data:` URI で埋め込みます。禁止されるのはリソース参照の相対パスだけで、他の wiki ページへのリンクは別です (次節)。

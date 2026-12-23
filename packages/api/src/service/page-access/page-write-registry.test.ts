@@ -393,7 +393,7 @@ describe('Page write and Revision read registry gate', () => {
         }
         for (const [key, kind, family] of [
           ['packages/api/src/models/backlink.ts#findByPageId:model-access', 'model-access', 'backlink-source-revision'],
-          ['packages/api/src/repository/mongoose/backlink-repository.ts#listReadableBacklinks:model-access', 'model-access', 'backlink-source-revision'],
+          ['packages/api/src/repository/mongoose/backlink-repository.ts#readableSourceStages:model-access', 'model-access', 'backlink-source-revision'],
         ] as const) {
           const site = byKey.get(key);
           expect({

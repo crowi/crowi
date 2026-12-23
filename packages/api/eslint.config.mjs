@@ -535,6 +535,7 @@ export default defineConfig([
     'The path list service',
     [
       '@crowi/api-contract',
+      'src/repository/backlink-repository',
       'src/repository/page-repository',
       'src/service/page-list-read-scope',
       'src/service/page-caller-access',
@@ -936,6 +937,7 @@ export default defineConfig([
     'The path list service unit test',
     [
       '@crowi/api-contract',
+      'src/repository/backlink-repository',
       'src/repository/page-repository',
       'src/service/page-list-read-scope',
       'src/service/page-list-read-authorizer',

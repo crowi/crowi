@@ -3672,6 +3672,11 @@
                     "operations"
                   ],
                   "description": "The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it."
+                },
+                "backlinkCount": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Only on `path_prefix` listings: the number of backlinks from pages the caller may read with this credential."
                 }
               },
               "required": [
@@ -6385,6 +6390,11 @@
                     "operations"
                   ],
                   "description": "The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it."
+                },
+                "backlinkCount": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Only on `path_prefix` listings: the number of backlinks from pages the caller may read with this credential."
                 }
               },
               "required": [
@@ -24099,6 +24109,11 @@
                               "operations"
                             ],
                             "description": "The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it."
+                          },
+                          "backlinkCount": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "description": "Only on `path_prefix` listings: the number of backlinks from pages the caller may read with this credential."
                           }
                         },
                         "required": [
@@ -27611,6 +27626,11 @@
                               "operations"
                             ],
                             "description": "The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it."
+                          },
+                          "backlinkCount": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "description": "Only on `path_prefix` listings: the number of backlinks from pages the caller may read with this credential."
                           }
                         },
                         "required": [
@@ -28161,6 +28181,11 @@
                                   "operations"
                                 ],
                                 "description": "The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it."
+                              },
+                              "backlinkCount": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "description": "Only on `path_prefix` listings: the number of backlinks from pages the caller may read with this credential."
                               }
                             },
                             "required": [
@@ -29021,6 +29046,11 @@
                                   "operations"
                                 ],
                                 "description": "The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it."
+                              },
+                              "backlinkCount": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "description": "Only on `path_prefix` listings: the number of backlinks from pages the caller may read with this credential."
                               }
                             },
                             "required": [
@@ -29901,6 +29931,11 @@
                               "operations"
                             ],
                             "description": "The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it."
+                          },
+                          "backlinkCount": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "description": "Only on `path_prefix` listings: the number of backlinks from pages the caller may read with this credential."
                           }
                         },
                         "required": [
@@ -30694,6 +30729,11 @@
                               "operations"
                             ],
                             "description": "The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it."
+                          },
+                          "backlinkCount": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "description": "Only on `path_prefix` listings: the number of backlinks from pages the caller may read with this credential."
                           }
                         },
                         "required": [
@@ -31979,6 +32019,11 @@
                                 "operations"
                               ],
                               "description": "The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it."
+                            },
+                            "backlinkCount": {
+                              "type": "integer",
+                              "minimum": 0,
+                              "description": "Only on `path_prefix` listings: the number of backlinks from pages the caller may read with this credential."
                             }
                           },
                           "required": [
@@ -32938,6 +32983,11 @@
                                   "operations"
                                 ],
                                 "description": "The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it."
+                              },
+                              "backlinkCount": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "description": "Only on `path_prefix` listings: the number of backlinks from pages the caller may read with this credential."
                               }
                             },
                             "required": [
@@ -41239,7 +41289,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Page list (newest first) with optional portal page and an accurate `total` (the full, unpaginated count of the same viewer-visible set `pages` is a page of). The portal document is the only row carrying `revision.renderedAst`; its shape is content-negotiated via the `X-Crowi-Ast-Version` request header (RFC-0023, same semantics as GET /pages). The response varies on this header (`Vary: X-Crowi-Ast-Version`). A successful `path_prefix` request lists the viewer-visible pages whose path literally starts with the prefix (portalPage/contentPage are null) and echoes it as `appliedPathPrefix`, even for an empty result. Each page carries `access`, the access of the caller with this credential; `access: null` means it could not be evaluated (unknown: neither permission nor denial) and never fails the request. `portalPage` / `contentPage` carry `access` too.",
+            "description": "Page list (newest first) with optional portal page and an accurate `total` (the full, unpaginated count of the same viewer-visible set `pages` is a page of). The portal document is the only row carrying `revision.renderedAst`; its shape is content-negotiated via the `X-Crowi-Ast-Version` request header (RFC-0023, same semantics as GET /pages). The response varies on this header (`Vary: X-Crowi-Ast-Version`). A successful `path_prefix` request lists the viewer-visible pages whose path literally starts with the prefix (portalPage/contentPage are null) and echoes it as `appliedPathPrefix`, even for an empty result. Its rows also carry `backlinkCount`, the number of backlinks from pages the caller may read; the listing is complete once `offset + pages.length >= total`. Each page carries `access`, the access of the caller with this credential; `access: null` means it could not be evaluated (unknown: neither permission nor denial) and never fails the request. `portalPage` / `contentPage` carry `access` too.",
             "content": {
               "application/json": {
                 "schema": {
@@ -41776,6 +41826,11 @@
                               "operations"
                             ],
                             "description": "The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it."
+                          },
+                          "backlinkCount": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "description": "Only on `path_prefix` listings: the number of backlinks from pages the caller may read with this credential."
                           }
                         },
                         "required": [
@@ -124959,6 +125014,11 @@
                                   "operations"
                                 ],
                                 "description": "The caller's access to this Page with the credential of this request. null means unknown: access could not be evaluated, and it is neither permission nor denial. Decide an operation by trying it."
+                              },
+                              "backlinkCount": {
+                                "type": "integer",
+                                "minimum": 0,
+                                "description": "Only on `path_prefix` listings: the number of backlinks from pages the caller may read with this credential."
                               }
                             },
                             "required": [

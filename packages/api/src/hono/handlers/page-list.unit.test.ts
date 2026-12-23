@@ -4,7 +4,14 @@ import type { CreatorPageListResult } from 'src/service/creator-page-list';
 import type { ListPagesByPath, PathListDetail, PathListInput, PathListResult } from 'src/service/page-list';
 import type { PickRenderedAstShape } from 'src/util/rendered-ast-value';
 
-import { handleCreatorPageList, handlePageList, toCreatorPageListResponse, toPageListResponse, validateListPagesQuery } from './page-list';
+import {
+  handleCreatorPageList,
+  handlePageList,
+  toCreatorPageListResponse,
+  toPageListResponse,
+  toPageListRowWithAccess,
+  validateListPagesQuery,
+} from './page-list';
 
 const query = (rest: Partial<ListPagesRequest> = {}): ListPagesRequest => ({
   limit: 50,
@@ -194,6 +201,15 @@ describe('toPageListResponse', () => {
       portalPathOccupied: false,
       appliedPathPrefix: '/team/あ.',
     });
+  });
+});
+
+describe('toPageListRowWithAccess', () => {
+  it('carries backlinkCount, zero included, only when the service gave one', () => {
+    const base = { row: listRow('a'), relations, access: null };
+    expect(toPageListRowWithAccess({ ...base, backlinkCount: 0 }).backlinkCount).toBe(0);
+    expect(toPageListRowWithAccess({ ...base, backlinkCount: 4 }).backlinkCount).toBe(4);
+    expect('backlinkCount' in toPageListRowWithAccess(base)).toBe(false);
   });
 });
 

@@ -44,7 +44,13 @@ const createRecentFixture = async (path: string, creator: UserDocument, options:
   return page;
 };
 
+// One backlink from `source` to `target`, recorded at the source's current revision.
+const linkRecentFixtures = async (source: PageDocument, target: PageDocument) => {
+  await crowi.model('Backlink').create({ page: target._id, fromPage: source._id, fromRevision: source.revision, updatedAt: day(1) });
+};
+
 const cleanupRecentFixtures = async () => {
+  await crowi.model('Backlink').deleteMany({ page: { $in: createdIds } });
   await crowi.model('Page').deleteMany({ _id: { $in: createdIds } });
   await crowi.model('Revision').deleteMany({ path: new RegExp(`^(/trash)?${BASE}/`) });
   createdIds.length = 0;
@@ -351,5 +357,81 @@ describe('Routes /api/pages/list path_prefix (literal prefix recent listing)', (
     } finally {
       registries.active.search = original;
     }
+  });
+
+  it('prefix rows carry backlinkCount and no page content; path rows carry no count', async () => {
+    const p = `${BASE}/bl`;
+    const target = await createRecentFixture(`${p}/target`, viewer);
+    const sourceA = await createRecentFixture(`${p}/source-a`, viewer);
+    const sourceB = await createRecentFixture(`${p}/source-b`, viewer);
+    await linkRecentFixtures(sourceA, target);
+    await linkRecentFixtures(sourceB, target);
+
+    const res = await list(viewerToken, { path_prefix: `${p}/`, sort: 'path', order: 'asc' });
+    expect(res.status).toBe(200);
+    expect(res.body.pages.map((x: { path: string; backlinkCount: number }) => [x.path, x.backlinkCount])).toEqual([
+      [`${p}/source-a`, 0],
+      [`${p}/source-b`, 0],
+      [`${p}/target`, 2],
+    ]);
+    for (const row of res.body.pages) {
+      expect(row).toEqual(expect.objectContaining({ _id: expect.any(String), updatedAt: expect.any(String) }));
+      expect(row).toHaveProperty('access');
+      expect(row).toHaveProperty('lastUpdateUser');
+      for (const key of ['body', 'meta', 'renderedAst']) expect(row.revision ?? {}).not.toHaveProperty(key);
+      expect(row).not.toHaveProperty('renderedAstArtifactKey');
+    }
+
+    const byPath = await list(viewerToken, { path: `${p}/` });
+    expect(byPath.status).toBe(200);
+    expect(byPath.body.pages).toHaveLength(3);
+    expect(byPath.body.pages.some((row: object) => 'backlinkCount' in row)).toBe(false);
+  });
+
+  it('walks a subtree of 105 pages in path order without repeating or skipping a row', async () => {
+    const p = `${BASE}/big`;
+    const docs = Array.from({ length: 105 }, (_, i) => ({
+      _id: new Types.ObjectId(),
+      path: `${p}/${String(i).padStart(3, '0')}`,
+      status: 'published',
+      grant: GRANT_PUBLIC,
+      creator: viewer._id,
+      redirectTo: null,
+      updatedAt: day(1),
+      createdAt: day(1),
+    }));
+    createdIds.push(...docs.map((d) => d._id));
+    await crowi.model('Page').collection.insertMany(docs);
+
+    const seen: string[] = [];
+    for (const [offset, expected] of [
+      [0, 100],
+      [100, 5],
+    ]) {
+      const res = await list(viewerToken, { path_prefix: `${p}/`, limit: 100, offset, sort: 'path', order: 'asc' });
+      expect(res.status).toBe(200);
+      expect(res.body.total).toBe(105);
+      expect(res.body.pages).toHaveLength(expected);
+      seen.push(...res.body.pages.map((x: { path: string }) => x.path));
+      expect(offset + res.body.pages.length >= res.body.total).toBe(offset === 100);
+    }
+    expect(seen).toEqual(docs.map((d) => d.path));
+  });
+
+  it("keeps another user's private page and the backlink from it out of rows, total and backlinkCount", async () => {
+    const p = `${BASE}/priv`;
+    const shared = await createRecentFixture(`${p}/shared`, viewer);
+    const publicSource = await createRecentFixture(`${p}/public-source`, other);
+    const privateSource = await createRecentFixture(`${p}/private-source`, other, { grant: GRANT_OWNER, grantedUsers: [other._id as Types.ObjectId] });
+    await linkRecentFixtures(publicSource, shared);
+    await linkRecentFixtures(privateSource, shared);
+
+    const res = await list(viewerToken, { path_prefix: `${p}/`, sort: 'path', order: 'asc' });
+    expect(res.status).toBe(200);
+    expect(res.body.total).toBe(2);
+    expect(res.body.pages.map((x: { path: string; backlinkCount: number }) => [x.path, x.backlinkCount])).toEqual([
+      [`${p}/public-source`, 0],
+      [`${p}/shared`, 1],
+    ]);
   });
 });

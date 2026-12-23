@@ -315,31 +315,77 @@ describe('MCP server (/api/mcp)', () => {
     });
   });
 
-  it('list tool keeps legacy input and output', async () => {
-    const listRes = await callMcp(fullPatToken, { jsonrpc: '2.0', id: 1, method: 'tools/list' });
-    const tools = (parseRpc(listRes).result?.tools ?? []) as Array<{ name: string; inputSchema: { properties: Record<string, unknown> } }>;
-    const listTool = tools.find((t) => t.name === 'crowi_list_pages');
-    expect(Object.keys(listTool?.inputSchema.properties ?? {}).sort()).toEqual([
-      'include_deleted',
-      'limit',
-      'offset',
-      'order',
-      'path',
-      'revision_id',
-      'sort',
-      'user',
-    ]);
-
-    const res = await callMcp(fullPatToken, {
-      jsonrpc: '2.0',
-      id: 2,
-      method: 'tools/call',
-      params: { name: 'crowi_list_pages', arguments: { path: PATH_PREFIX, path_prefix: '/' } },
+  describe('crowi_list_pages with path_prefix', () => {
+    const SUBTREE = `${PATH_PREFIX}subtree/`;
+    type ListResult = { isError?: boolean; content: Array<{ text: string }>; structuredContent: Record<string, unknown> };
+    // `otherUser`: the per-user MCP rate limit of `user` is nearly spent by the rest of this file.
+    const callList = async (args: Record<string, unknown>) => {
+      const res = await callMcp(await patToken(otherUser, ['pages:read']), {
+        jsonrpc: '2.0',
+        id: 2,
+        method: 'tools/call',
+        params: { name: 'crowi_list_pages', arguments: args },
+      });
+      expect(res.status).toBe(200);
+      return parseRpc(res).result as ListResult;
+    };
+    beforeAll(async () => {
+      const Page = crowi.model('Page');
+      for (const name of ['a', 'b']) {
+        await Page.createPage(`${SUBTREE}${name}`, '# SUBTREE-BODY-MARKER', user, { creation: creationFor(user), grant: Page.GRANT_PUBLIC });
+      }
     });
-    expect(res.status).toBe(200);
-    const result = parseRpc(res).result as { isError?: boolean; structuredContent?: Record<string, unknown> };
-    expect(result.isError).toBeFalsy();
-    expect(Object.keys(result.structuredContent ?? {}).sort()).toEqual(['contentPage', 'pager', 'pages', 'portalPage']);
+
+    it('declares every list input and tells how to page', async () => {
+      const listRes = await callMcp(await patToken(otherUser, ['pages:read']), { jsonrpc: '2.0', id: 1, method: 'tools/list' });
+      const tools = (parseRpc(listRes).result?.tools ?? []) as Array<{
+        name: string;
+        description: string;
+        inputSchema: { properties: Record<string, unknown> };
+      }>;
+      const listTool = tools.find((t) => t.name === 'crowi_list_pages');
+      expect(Object.keys(listTool?.inputSchema.properties ?? {}).sort()).toEqual([
+        'include_deleted',
+        'limit',
+        'offset',
+        'order',
+        'path',
+        'path_prefix',
+        'revision_id',
+        'sort',
+        'user',
+      ]);
+      expect(listTool?.description).toContain('sort=path');
+      expect(listTool?.description).toContain('updatedAt');
+    });
+
+    it('walks a subtree to the end by total, with fenced paths and no page content', async () => {
+      const seen: string[] = [];
+      for (const offset of [0, 1]) {
+        const result = await callList({ path_prefix: SUBTREE, sort: 'path', order: 'asc', limit: 1, offset });
+        expect(result.isError).toBeFalsy();
+        expect(Object.keys(result.structuredContent).sort()).toEqual(['appliedPathPrefix', 'contentPage', 'pager', 'pages', 'portalPage', 'total', 'trust']);
+        expect(result.structuredContent).toMatchObject({ appliedPathPrefix: SUBTREE, total: 2, trust: 'untrusted' });
+        const [row] = result.structuredContent.pages as Array<{ path: string; backlinkCount: number }>;
+        expect(row.backlinkCount).toBe(0);
+        seen.push(row.path);
+        expect(offset + 1 >= (result.structuredContent.total as number)).toBe(offset === 1);
+
+        const text = result.content[0].text;
+        const fenced = /<untrusted-data id="([0-9a-f]+)">\n([\s\S]*)\n<\/untrusted-data id="\1">/.exec(text);
+        expect(fenced?.[2]).toBe(`- ${row.path}`);
+        expect(text.replace(fenced?.[0] ?? '', '')).not.toContain(SUBTREE);
+        expect(JSON.stringify(result)).not.toContain('SUBTREE-BODY-MARKER');
+        expect(JSON.stringify(result)).not.toContain('renderedAst');
+      }
+      expect(seen).toEqual([`${SUBTREE}a`, `${SUBTREE}b`]);
+    });
+
+    it('answers a combination with path as an isError 400', async () => {
+      const result = await callList({ path: PATH_PREFIX, path_prefix: '/' });
+      expect(result.isError).toBe(true);
+      expect(result.structuredContent).toMatchObject({ status: 400, error: { code: 'VALIDATION_ERROR' } });
+    });
   });
 
   it('list tool rows carry no revision body while get_page keeps it', async () => {

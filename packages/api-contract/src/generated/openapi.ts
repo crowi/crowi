@@ -2691,6 +2691,8 @@ export interface paths {
                                         changePolicy: boolean;
                                     };
                                 } | null;
+                                /** @description Only on `path_prefix` listings: the number of backlinks from pages the caller may read with this credential. */
+                                backlinkCount?: number;
                             }[];
                         };
                     };
@@ -4309,6 +4311,8 @@ export interface paths {
                                         changePolicy: boolean;
                                     };
                                 } | null;
+                                /** @description Only on `path_prefix` listings: the number of backlinks from pages the caller may read with this credential. */
+                                backlinkCount?: number;
                             }[];
                             recentBookmarks?: {
                                 _id: string;
@@ -4423,6 +4427,8 @@ export interface paths {
                                             changePolicy: boolean;
                                         };
                                     } | null;
+                                    /** @description Only on `path_prefix` listings: the number of backlinks from pages the caller may read with this credential. */
+                                    backlinkCount?: number;
                                 };
                                 user: string | {
                                     _id: string;
@@ -4663,6 +4669,8 @@ export interface paths {
                                             changePolicy: boolean;
                                         };
                                     } | null;
+                                    /** @description Only on `path_prefix` listings: the number of backlinks from pages the caller may read with this credential. */
+                                    backlinkCount?: number;
                                 };
                                 user: string | {
                                     _id: string;
@@ -4907,6 +4915,8 @@ export interface paths {
                                         changePolicy: boolean;
                                     };
                                 } | null;
+                                /** @description Only on `path_prefix` listings: the number of backlinks from pages the caller may read with this credential. */
+                                backlinkCount?: number;
                             }[];
                             pager: {
                                 prev: number | null;
@@ -5134,6 +5144,8 @@ export interface paths {
                                         changePolicy: boolean;
                                     };
                                 } | null;
+                                /** @description Only on `path_prefix` listings: the number of backlinks from pages the caller may read with this credential. */
+                                backlinkCount?: number;
                             }[];
                             pager: {
                                 prev: number | null;
@@ -5564,6 +5576,8 @@ export interface paths {
                                             changePolicy: boolean;
                                         };
                                     } | null;
+                                    /** @description Only on `path_prefix` listings: the number of backlinks from pages the caller may read with this credential. */
+                                    backlinkCount?: number;
                                 };
                                 user: string | {
                                     _id: string;
@@ -5858,6 +5872,8 @@ export interface paths {
                                             changePolicy: boolean;
                                         };
                                     } | null;
+                                    /** @description Only on `path_prefix` listings: the number of backlinks from pages the caller may read with this credential. */
+                                    backlinkCount?: number;
                                 };
                                 user: string | {
                                     _id: string;
@@ -8484,7 +8500,7 @@ export interface paths {
             };
             requestBody?: never;
             responses: {
-                /** @description Page list (newest first) with optional portal page and an accurate `total` (the full, unpaginated count of the same viewer-visible set `pages` is a page of). The portal document is the only row carrying `revision.renderedAst`; its shape is content-negotiated via the `X-Crowi-Ast-Version` request header (RFC-0023, same semantics as GET /pages). The response varies on this header (`Vary: X-Crowi-Ast-Version`). A successful `path_prefix` request lists the viewer-visible pages whose path literally starts with the prefix (portalPage/contentPage are null) and echoes it as `appliedPathPrefix`, even for an empty result. Each page carries `access`, the access of the caller with this credential; `access: null` means it could not be evaluated (unknown: neither permission nor denial) and never fails the request. `portalPage` / `contentPage` carry `access` too. */
+                /** @description Page list (newest first) with optional portal page and an accurate `total` (the full, unpaginated count of the same viewer-visible set `pages` is a page of). The portal document is the only row carrying `revision.renderedAst`; its shape is content-negotiated via the `X-Crowi-Ast-Version` request header (RFC-0023, same semantics as GET /pages). The response varies on this header (`Vary: X-Crowi-Ast-Version`). A successful `path_prefix` request lists the viewer-visible pages whose path literally starts with the prefix (portalPage/contentPage are null) and echoes it as `appliedPathPrefix`, even for an empty result. Its rows also carry `backlinkCount`, the number of backlinks from pages the caller may read; the listing is complete once `offset + pages.length >= total`. Each page carries `access`, the access of the caller with this credential; `access: null` means it could not be evaluated (unknown: neither permission nor denial) and never fails the request. `portalPage` / `contentPage` carry `access` too. */
                 200: {
                     headers: {
                         [name: string]: unknown;
@@ -8602,6 +8618,8 @@ export interface paths {
                                         changePolicy: boolean;
                                     };
                                 } | null;
+                                /** @description Only on `path_prefix` listings: the number of backlinks from pages the caller may read with this credential. */
+                                backlinkCount?: number;
                             }[];
                             pager: {
                                 prev: number | null;
@@ -30280,6 +30298,8 @@ export interface paths {
                                             changePolicy: boolean;
                                         };
                                     } | null;
+                                    /** @description Only on `path_prefix` listings: the number of backlinks from pages the caller may read with this credential. */
+                                    backlinkCount?: number;
                                 };
                             }[];
                         };
@@ -42776,6 +42796,8 @@ export interface components {
                         changePolicy: boolean;
                     };
                 } | null;
+                /** @description Only on `path_prefix` listings: the number of backlinks from pages the caller may read with this credential. */
+                backlinkCount?: number;
             }[];
             pager: {
                 prev: number | null;
@@ -43350,6 +43372,8 @@ export interface components {
                         changePolicy: boolean;
                     };
                 } | null;
+                /** @description Only on `path_prefix` listings: the number of backlinks from pages the caller may read with this credential. */
+                backlinkCount?: number;
             }[];
         };
         Attachment: {
