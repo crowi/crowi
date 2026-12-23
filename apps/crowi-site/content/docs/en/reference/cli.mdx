@@ -35,7 +35,7 @@ The scope names are the ones in the catalog on [HTTP API](./api). The default lo
 | `get <path-or-id>` (alias `cat`) | Write a page body to stdout exactly as stored (a newline is added only if the body does not end with one) | `--revision <id>` | `pages:read` |
 | `toc <path-or-id>` | List a markdown page's headings, one line each: the anchorId, a tab, then `#`s for the depth and the heading text. Prints nothing for a page without headings; refuses an artifact page (exit `6`) | `--revision <id>` | `pages:read` |
 | `section <path-or-id> <anchor>` | Write one section of a markdown page to stdout: the heading whose anchorId `toc` listed, and everything under it up to the next heading of the same or a higher level. A missing anchor exits `4`, an artifact page `6` | `--revision <id>` | `pages:read` |
-| `ls [path]` | List the child pages under a path | `--format <mode>` / `--template <tpl>` | `pages:read` |
+| `ls [path]` | List the child pages under a path | `--recursive` / `--format <mode>` / `--template <tpl>` | `pages:read` |
 | `diff <path-or-id>` | Compare a page's latest body with a local file; prints a unified diff and exits `1` when they differ, ignoring trailing newlines | `-f, --file <path>` | `pages:read` |
 | `recent` | List recently updated pages, newest first | `--prefix <path>` / `--limit <n>` / `--offset <n>` / `--format <mode>` / `--template <tpl>` | `pages:read` |
 | `guidelines` | Print the wiki's page-organization guidelines (where and under what names pages go) as Markdown; `--json` emits `{ guidelines, source }` | `--json` | `pages:read` |
@@ -108,9 +108,19 @@ The `--json` output of the commands that read pages states what **the credential
 
 The `--json` of `whoami` keeps its existing keys (`profile` / `endpoint` / `scope` / `user`) and adds `credential` (the `kind` and `scopes` the server authenticated). `scope` is the value saved in the profile, which may differ from the server's. An older server sends no `credential`, and the human output then reads `unknown (older server)`. Only the human output ends with a pointer to `crowi access me`.
 
+## ls
+
+`crowi ls [path]` lists the direct children of a path. With `--recursive` it lists every page under the path as a flat list in path order (`sort=path`), reading 100 pages at a time until `total` is reached. A trailing `/` is added to the path, matching is case-sensitive, and the page at the path with its trailing slash is included. Rows carry no page body; the table columns are `path`, `updatedAt`, `lastUpdateUser` and `backlinkCount`, and the default output is one path per line. `--json` prints `{ pages, total, appliedPathPrefix }`. The list is live, so a page saved or moved while it is read can be skipped. An empty path is refused with exit code `6`, and a server that does not confirm the prefix gives exit code `7`.
+
+```bash
+crowi ls /team/
+crowi ls --recursive /team
+crowi ls --recursive /team/ --json
+```
+
 ## recent
 
-`crowi recent [--prefix <path>] [--limit N] [--offset N]` lists the pages you can read as a flat list, most recently updated first. It needs no search query and no search plugin. A row is a page's current state, not an update event, so a page updated many times is still one row. The columns are `path`, `updatedAt` (UTC), `lastUpdateUser` (the last updater, not the creator) and `_id`.
+`crowi recent [--prefix <path>] [--limit N] [--offset N]` lists the pages you can read as a flat list, most recently updated first. It needs no search query and no search plugin. A row is a page's current state, not an update event, so a page updated many times is still one row. The columns are `path`, `updatedAt` (UTC), `lastUpdateUser` (the last updater, not the creator) and `_id`. With `--prefix`, `--format json` rows also include `backlinkCount` (backlinks from pages you can read).
 
 ```bash
 crowi recent
@@ -163,7 +173,7 @@ When the token lacks a scope, the `INSUFFICIENT_SCOPE` guidance appears (add `--
 | `4` | Target does not exist |
 | `5` | Edit conflict (`--force` overwrites) |
 | `6` | Invalid argument (also a rejected artifact write — `400` / `413` / `422` all map here) |
-| `7` | Server unavailable / feature disabled (also a failed `access apply` whose applied state could not be proven; also `recent --prefix` when the server could not confirm it applied the prefix) |
+| `7` | Server unavailable / feature disabled (also a failed `access apply` whose applied state could not be proven; also `recent --prefix` and `ls --recursive` when the server could not confirm it applied the prefix) |
 
 `access apply` is `0` only when the execution has completed (applied); pending and approval-required are `1`. A failed execution is decided by its reason code: a stale evaluation is `5`, a lost permission is `3`, a rejection you can fix by changing the proposal (including the approver losing MANAGE, or a rejection at execution time) is `6`, and a case where the applied state could not be proven (recovery-closed) is `7`. `access status` is `0` whenever it can read the proposal, even a failed or expired one.
 
