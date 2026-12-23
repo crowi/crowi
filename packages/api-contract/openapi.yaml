@@ -2490,6 +2490,12 @@ components:
                   request. null means unknown: access could not be evaluated,
                   and it is neither permission nor denial. Decide an operation
                   by trying it.
+              backlinkCount:
+                type: integer
+                minimum: 0
+                description: >-
+                  Only on `path_prefix` listings: the number of backlinks from
+                  pages the caller may read with this credential.
             required:
               - _id
               - path
@@ -4281,6 +4287,12 @@ components:
                   request. null means unknown: access could not be evaluated,
                   and it is neither permission nor denial. Decide an operation
                   by trying it.
+              backlinkCount:
+                type: integer
+                minimum: 0
+                description: >-
+                  Only on `path_prefix` listings: the number of backlinks from
+                  pages the caller may read with this credential.
             required:
               - _id
               - path
@@ -16479,6 +16491,13 @@ paths:
                             of this request. null means unknown: access could
                             not be evaluated, and it is neither permission nor
                             denial. Decide an operation by trying it.
+                        backlinkCount:
+                          type: integer
+                          minimum: 0
+                          description: >-
+                            Only on `path_prefix` listings: the number of
+                            backlinks from pages the caller may read with this
+                            credential.
                       required:
                         - _id
                         - path
@@ -18807,6 +18826,13 @@ paths:
                             of this request. null means unknown: access could
                             not be evaluated, and it is neither permission nor
                             denial. Decide an operation by trying it.
+                        backlinkCount:
+                          type: integer
+                          minimum: 0
+                          description: >-
+                            Only on `path_prefix` listings: the number of
+                            backlinks from pages the caller may read with this
+                            credential.
                       required:
                         - _id
                         - path
@@ -19169,6 +19195,13 @@ paths:
                                 access could not be evaluated, and it is neither
                                 permission nor denial. Decide an operation by
                                 trying it.
+                            backlinkCount:
+                              type: integer
+                              minimum: 0
+                              description: >-
+                                Only on `path_prefix` listings: the number of
+                                backlinks from pages the caller may read with
+                                this credential.
                           required:
                             - _id
                             - path
@@ -19728,6 +19761,13 @@ paths:
                                 access could not be evaluated, and it is neither
                                 permission nor denial. Decide an operation by
                                 trying it.
+                            backlinkCount:
+                              type: integer
+                              minimum: 0
+                              description: >-
+                                Only on `path_prefix` listings: the number of
+                                backlinks from pages the caller may read with
+                                this credential.
                           required:
                             - _id
                             - path
@@ -20298,6 +20338,13 @@ paths:
                             of this request. null means unknown: access could
                             not be evaluated, and it is neither permission nor
                             denial. Decide an operation by trying it.
+                        backlinkCount:
+                          type: integer
+                          minimum: 0
+                          description: >-
+                            Only on `path_prefix` listings: the number of
+                            backlinks from pages the caller may read with this
+                            credential.
                       required:
                         - _id
                         - path
@@ -20816,6 +20863,13 @@ paths:
                             of this request. null means unknown: access could
                             not be evaluated, and it is neither permission nor
                             denial. Decide an operation by trying it.
+                        backlinkCount:
+                          type: integer
+                          minimum: 0
+                          description: >-
+                            Only on `path_prefix` listings: the number of
+                            backlinks from pages the caller may read with this
+                            credential.
                       required:
                         - _id
                         - path
@@ -21650,6 +21704,13 @@ paths:
                               access could not be evaluated, and it is neither
                               permission nor denial. Decide an operation by
                               trying it.
+                          backlinkCount:
+                            type: integer
+                            minimum: 0
+                            description: >-
+                              Only on `path_prefix` listings: the number of
+                              backlinks from pages the caller may read with this
+                              credential.
                         required:
                           - _id
                           - path
@@ -22269,6 +22330,13 @@ paths:
                                 access could not be evaluated, and it is neither
                                 permission nor denial. Decide an operation by
                                 trying it.
+                            backlinkCount:
+                              type: integer
+                              minimum: 0
+                              description: >-
+                                Only on `path_prefix` listings: the number of
+                                backlinks from pages the caller may read with
+                                this credential.
                           required:
                             - _id
                             - path
@@ -27774,11 +27842,13 @@ paths:
             X-Crowi-Ast-Version`). A successful `path_prefix` request lists the
             viewer-visible pages whose path literally starts with the prefix
             (portalPage/contentPage are null) and echoes it as
-            `appliedPathPrefix`, even for an empty result. Each page carries
-            `access`, the access of the caller with this credential; `access:
-            null` means it could not be evaluated (unknown: neither permission
-            nor denial) and never fails the request. `portalPage` /
-            `contentPage` carry `access` too.
+            `appliedPathPrefix`, even for an empty result. Its rows also carry
+            `backlinkCount`, the number of backlinks from pages the caller may
+            read; the listing is complete once `offset + pages.length >= total`.
+            Each page carries `access`, the access of the caller with this
+            credential; `access: null` means it could not be evaluated (unknown:
+            neither permission nor denial) and never fails the request.
+            `portalPage` / `contentPage` carry `access` too.
           content:
             application/json:
               schema:
@@ -28132,6 +28202,13 @@ paths:
                             of this request. null means unknown: access could
                             not be evaluated, and it is neither permission nor
                             denial. Decide an operation by trying it.
+                        backlinkCount:
+                          type: integer
+                          minimum: 0
+                          description: >-
+                            Only on `path_prefix` listings: the number of
+                            backlinks from pages the caller may read with this
+                            credential.
                       required:
                         - _id
                         - path
@@ -85244,6 +85321,13 @@ paths:
                                 access could not be evaluated, and it is neither
                                 permission nor denial. Decide an operation by
                                 trying it.
+                            backlinkCount:
+                              type: integer
+                              minimum: 0
+                              description: >-
+                                Only on `path_prefix` listings: the number of
+                                backlinks from pages the caller may read with
+                                this credential.
                           required:
                             - _id
                             - path

@@ -426,6 +426,7 @@ export const buildHonoApp = (crowi: Crowi) => {
     likes: likeRepository,
     seen: seenRepository,
     computeRenderArtifacts,
+    backlinks: backlinkRepository,
   });
   const listPagesByCreator = createCreatorPageListService({
     users: userRepository,

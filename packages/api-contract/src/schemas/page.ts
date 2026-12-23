@@ -222,6 +222,12 @@ const requiredCallerAccess = { access: PageCallerAccessSchema.nullable().describ
 // recently viewed, profile): the latest revision carries no body.
 export const PageListRowSchema = PageSchema.extend({
   revision: z.union([z.string(), RevisionListRowSchema]).optional(),
+  backlinkCount: z
+    .number()
+    .int()
+    .nonnegative()
+    .optional()
+    .openapi({ description: 'Only on `path_prefix` listings: the number of backlinks from pages the caller may read with this credential.' }),
 });
 export type PageListRow = z.infer<typeof PageListRowSchema>;
 
