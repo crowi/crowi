@@ -14,13 +14,11 @@
  * Validation envelope:
  *   - The PUT route emits the custom `AppSettingsValidationErrorSchema`
  *     `{ bodyResult: { issues, name } }` shape on body validation
- *     failure instead of the global `ValidationErrorSchema`. The route
- *     declares an inline `hook` that overrides the OpenAPIHono
- *     `defaultHook` for this single route (RFC open question 5).
+ *     failure instead of the global `ValidationErrorSchema`. The api
+ *     handler passes the hook that produces it (`.openapi()` ignores a
+ *     `hook` declared on the route definition).
  */
 import { createRoute } from '@hono/zod-openapi';
-import type { Context } from 'hono';
-import type { ZodError } from 'zod';
 
 import {
   AppSettingsValidationErrorSchema,
@@ -29,28 +27,6 @@ import {
   UpdateAppSettingsResponseSchema,
 } from '../../schemas/admin/app';
 import { AdminRequiredErrorSchema, AuthenticationRequiredErrorSchema, InternalServerErrorSchema } from '../../schemas/common';
-
-/**
- * Per-route validation hook: emit the `AppSettingsValidationErrorSchema`
- * `{ bodyResult: { issues, name } }` envelope on body parse failure
- * (legacy wire-shape preserved).
- */
-const appSettingsValidationHook = (result: { success: boolean; error?: ZodError }, c: Context): Response | undefined => {
-  if (result.success) return;
-  const issues = (result.error?.issues ?? []).map((i) => ({
-    path: i.path.map((p): string | number => (typeof p === 'symbol' ? String(p) : p)),
-    message: i.message,
-  }));
-  return c.json(
-    {
-      bodyResult: {
-        issues,
-        name: 'ZodError',
-      },
-    },
-    400,
-  );
-};
 
 export const getAppSettingsRoute = createRoute({
   method: 'get',
@@ -80,7 +56,6 @@ export const updateAppSettingsRoute = createRoute({
   tags: ['admin.app'],
   security: [{ bearerAuth: [] }],
   summary: 'Update App settings — partial updates per section',
-  hook: appSettingsValidationHook,
   request: {
     body: {
       content: { 'application/json': { schema: UpdateAppSettingsRequestSchema } },

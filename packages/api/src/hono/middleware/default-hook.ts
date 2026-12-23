@@ -6,13 +6,10 @@
  * (= `{ fieldErrors, formErrors }`) so the web client can mark form inputs
  * uniformly.
  *
- * The two admin routes that expose a *different* envelope (`PUT
- * /api/admin/app` and `PUT /api/admin/mail` use
- * `AppSettingsValidationError` / `MailSettingsValidationError` with
- * `{ bodyResult: { issues, name } }`) override this hook per-route via
- * `createRoute({ hook: ... })` at port time.
+ * The admin app / mail settings routes answer `{ bodyResult: { issues, name } }`
+ * instead, by passing `bodyResultHook` as the third argument of `.openapi()`.
  */
-import type { ValidationErrorSchema } from '@crowi/api-contract';
+import type { AppSettingsValidationError, ValidationErrorSchema } from '@crowi/api-contract';
 import type { Context } from 'hono';
 import type { ZodError, z } from 'zod';
 
@@ -30,6 +27,27 @@ export const defaultHook = (result: ValidationHookResult, c: Context): Response 
       code: 'VALIDATION_ERROR',
       message: 'Request validation failed',
       details: result.error?.flatten(),
+    },
+  };
+  return c.json(body, 400);
+};
+
+/**
+ * Keeps each issue's full path (`['app', 'title']`), which `flatten()` cuts to
+ * its first key, so the settings forms can mark the nested field.
+ *
+ * Must be passed as the third argument of `.openapi()`: a `hook` on the
+ * `createRoute` definition is silently ignored.
+ */
+export const bodyResultHook = (result: ValidationHookResult, c: Context) => {
+  if (result.success) return;
+  const body: AppSettingsValidationError = {
+    bodyResult: {
+      issues: (result.error?.issues ?? []).map((issue) => ({
+        path: issue.path.map((key) => (typeof key === 'symbol' ? String(key) : key)),
+        message: issue.message,
+      })),
+      name: 'ZodError',
     },
   };
   return c.json(body, 400);

@@ -1,3 +1,4 @@
+import { AppSettingsValidationErrorSchema } from '@crowi/api-contract';
 import request from 'supertest';
 import { app, crowi, Fixture } from 'src/test/setup';
 import { type ConfigRow, restoreCrowiConfig, snapshotCrowiConfig } from 'src/test/config-snapshot';
@@ -187,6 +188,7 @@ describe('Routes /api/admin/app (Hono, post-storage-extraction)', () => {
         .set(authHeaders(adminToken))
         .send({ app: { title: '' } });
       expect(res.status).toBe(400);
+      expect(AppSettingsValidationErrorSchema.parse(res.body).bodyResult.issues.map((issue) => issue.path)).toEqual([['app', 'title']]);
     });
 
     it('rejects a stale client sending upload.aws.* with 400 (strict body schema)', async () => {
