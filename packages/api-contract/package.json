@@ -55,11 +55,10 @@
   },
   "devDependencies": {
     "@crowi/tsconfig": "workspace:*",
-    "@types/css-tree": "^2.3.11",
+    "@types/css-tree": "^3.2.0",
     "@types/hast": "^3.0.4",
-    "@types/js-yaml": "^4.0.9",
     "@types/node": "catalog:",
-    "js-yaml": "^4.3.2",
+    "js-yaml": "^5.6.1",
     "openapi-typescript": "^7.13.0",
     "tsup": "catalog:",
     "tsx": "^4.19.2",

@@ -15885,8 +15885,7 @@ paths:
                   type: string
                   minLength: 8
                   maxLength: 100
-                  pattern: >-
-                    ^(?=.*[a-zA-Z])(?=.*\d)(?=.*[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?`~])[a-zA-Z\d!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?`~]+$
+                  pattern: ^(?=.*[a-zA-Z])(?=.*\d)(?=.*[!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?`~])[a-zA-Z\d!@#$%^&*()_+\-=\[\]{};':"\\|,.<>\/?`~]+$
                 newPasswordConfirm:
                   type: string
               required:
@@ -24794,8 +24793,7 @@ paths:
                                   renderedAst:
                                     anyOf:
                                       - $ref: '#/components/schemas/RenderedAstEnvelope'
-                                      - $ref: >-
-                                          #/components/schemas/LegacyRenderedAstRoot
+                                      - $ref: '#/components/schemas/LegacyRenderedAstRoot'
                                   renderedAstArtifactKey:
                                     type: string
                                     maxLength: 64

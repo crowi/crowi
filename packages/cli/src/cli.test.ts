@@ -78,6 +78,28 @@ describe('login accepts --profile on either side of the URL (AC-1)', () => {
   });
 });
 
+describe('excess arguments are an error', () => {
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('rejects `search foo bar` without running the action', async () => {
+    jest.spyOn(capabilityModule, 'maybeWarnVersionSkew').mockResolvedValue(undefined);
+    const program = createProgram();
+    const search = findCommand(program, 'search');
+    // `exitOverride` set on the program does not reach subcommands registered before it.
+    search.exitOverride().configureOutput({ writeErr: () => {} });
+    const action = jest.fn();
+    search.action(action);
+
+    await expect(program.parseAsync(['search', 'foo', 'bar'], { from: 'user' })).rejects.toMatchObject({
+      code: 'commander.excessArguments',
+      exitCode: 1,
+    });
+    expect(action).not.toHaveBeenCalled();
+  });
+});
+
 describe('command-side --profile wins over root-side (AC-2)', () => {
   beforeEach(() => {
     // The version-skew probe is exercised separately below; keep it a no-op
@@ -121,7 +143,7 @@ describe('command-side --profile wins over root-side (AC-2)', () => {
     },
     {
       label: '-- boundary: a "--profile" after it is literal, not an option — falls back to root-side',
-      args: ['--profile', 'root1', 'login', 'https://x.example', '--', '--profile', 'ignored'],
+      args: ['--profile', 'root1', 'login', '--', '--profile'],
       expected: 'root1',
     },
     {
