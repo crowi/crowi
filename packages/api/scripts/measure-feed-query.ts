@@ -46,6 +46,15 @@ const stagesOf = (node: unknown, stages: string[] = []): string[] => {
   return stages;
 };
 
+type ExecutionStage = { stage?: string; docsExamined?: number; alreadyHasObj?: number; inputStage?: ExecutionStage; inputStages?: ExecutionStage[] };
+
+// Documents the plan actually loaded: a FETCH handed an already loaded document counts it again in `totalDocsExamined`.
+const fetchedDocsOf = (node: ExecutionStage): number => {
+  const own = node.stage === 'FETCH' ? (node.docsExamined ?? 0) - (node.alreadyHasObj ?? 0) : 0;
+  const inputs = [...(node.inputStage ? [node.inputStage] : []), ...(node.inputStages ?? [])];
+  return inputs.reduce((sum, input) => sum + fetchedDocsOf(input), own);
+};
+
 async function seed(db: Db, alice: ObjectId, bob: ObjectId, admitted: ObjectId, hidden: ObjectId): Promise<void> {
   const pages = db.collection('pages');
   for (const index of PAGE_INDEXES) await pages.createIndex(index, index.path === 1 ? { unique: true } : {});
@@ -95,7 +104,7 @@ async function measure(db: Db, scope: PageListReadScope, plan: FeedQueryPlan, cu
   return {
     stages: stagesOf(explained.queryPlanner.winningPlan),
     nReturned: explained.executionStats.nReturned,
-    docs: explained.executionStats.totalDocsExamined,
+    docs: fetchedDocsOf(explained.executionStats.executionStages),
     keys: explained.executionStats.totalKeysExamined,
     p95: times[Math.ceil(times.length * 0.95) - 1],
   };
@@ -142,7 +151,7 @@ async function runFeedQueryMeasurement(): Promise<boolean> {
         check: (s) => [
           ...noCollscan(s),
           ...(s.stages.includes('SORT') ? ['blocking SORT'] : []),
-          ...within('docsExamined', s.docs, Math.max(5 * s.nReturned, s.nReturned + 100)),
+          ...within('docsFetched', s.docs, Math.max(5 * s.nReturned, s.nReturned + 100)),
           ...within('keysExamined', s.keys, Math.max(10 * s.nReturned, s.nReturned + 200)),
           ...fastEnough(s),
         ],
@@ -152,7 +161,7 @@ async function runFeedQueryMeasurement(): Promise<boolean> {
         plan: pathPlan('bench', 'anchored'),
         check: (s) => [
           ...noCollscan(s),
-          ...within('docsExamined', s.docs, Math.max(10 * s.nReturned, N_PREFIX)),
+          ...within('docsFetched', s.docs, Math.max(10 * s.nReturned, N_PREFIX)),
           ...within('keysExamined', s.keys, Math.max(20 * s.nReturned, 2 * N_PREFIX)),
           ...fastEnough(s),
         ],
@@ -168,7 +177,7 @@ async function runFeedQueryMeasurement(): Promise<boolean> {
         const failures = check(stats);
         passed &&= failures.length === 0;
         console.log(
-          `[${scope.kind}] ${name}: nReturned=${stats.nReturned} docsExamined=${stats.docs} keysExamined=${stats.keys} ` +
+          `[${scope.kind}] ${name}: nReturned=${stats.nReturned} docsFetched=${stats.docs} keysExamined=${stats.keys} ` +
             `p95=${stats.p95.toFixed(1)}ms stages=${[...new Set(stats.stages)].join('>')} ${failures.length === 0 ? 'PASS' : `FAIL (${failures.join(', ')})`}`,
         );
       }
