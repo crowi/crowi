@@ -153,6 +153,7 @@ const PUBLIC_PATHS = [
   '/auth/login',
   '/auth/providers',
   '/auth/handoff',
+  '/auth/two-factor/verify',
   '/auth/register',
   REFRESH_PATH,
   '/auth/forgot-password',
@@ -172,6 +173,17 @@ const PUBLIC_PATHS = [
 
 /** Public routes with a token segment; each pattern matches the WHOLE path (bare or `/api`-prefixed). */
 const PUBLIC_PATH_PATTERNS = [/^(?:\/api)?\/auth\/federated-registration\/[^/]+(?:\/logout)?$/];
+
+/**
+ * Routes that set or read the `crowi.preauth` cookie of a pending two-factor
+ * sign-in. They need `credentials: 'include'`, or a cross-origin (same-site)
+ * API loses the cookie of the 202.
+ */
+const TWO_FACTOR_VERIFY_PATH = '/auth/two-factor/verify';
+const PREAUTH_COOKIE_PATHS = ['/auth/login', '/auth/reset-password', '/auth/activate', '/invite/accept', TWO_FACTOR_VERIFY_PATH];
+const PREAUTH_COOKIE_PATH_SET = new Set(PREAUTH_COOKIE_PATHS.flatMap((path) => [path, `/api${path}`]));
+
+const isTwoFactorVerifyPath = (pathname: string): boolean => pathname === TWO_FACTOR_VERIFY_PATH || pathname === `/api${TWO_FACTOR_VERIFY_PATH}`;
 
 /**
  * Normalises a bare relative path (same-origin, `resolveApiUrl` returns it
@@ -251,8 +263,12 @@ const authenticatedFetch = async (input: Parameters<typeof fetch>[0], init: Para
   // EXACT pathname match, same as `isPublicPath` — a substring check here
   // would let e.g. `/api/pages?path=/auth/refresh` masquerade as the
   // refresh endpoint and skip the token-missing send-avoidance guard below.
-  const refreshPathname = toPathname(urlString);
-  const isRefreshEndpoint = refreshPathname === REFRESH_PATH || refreshPathname === `/api${REFRESH_PATH}`;
+  const pathname = toPathname(urlString);
+  const isRefreshEndpoint = pathname === REFRESH_PATH || pathname === `/api${REFRESH_PATH}`;
+  // The second-factor request is never authenticated by the ambient session: a
+  // refresh-and-resend after its 401 would spend two attempts for one typo.
+  const isTwoFactorVerify = isTwoFactorVerifyPath(pathname);
+  const requestInit = PREAUTH_COOKIE_PATH_SET.has(pathname) ? { ...init, credentials: init?.credentials ?? 'include' } : init;
 
   const headers = new Headers(init?.headers);
   // A caller-supplied `Authorization` header (e.g. a direct `apiFetch(url, {
@@ -262,7 +278,7 @@ const authenticatedFetch = async (input: Parameters<typeof fetch>[0], init: Para
   // suppress a valid explicit credential just because `refreshAccessToken()`
   // (a DIFFERENT, ambient credential) failed.
   const hasExplicitAuthHeader = headers.has('authorization');
-  let accessToken = typeof window !== 'undefined' ? localStorage.getItem('accessToken') : null;
+  let accessToken = typeof window !== 'undefined' && !isTwoFactorVerify ? localStorage.getItem('accessToken') : null;
 
   // No access token on hand. Two sub-cases, both handled without ever
   // letting a headerless request depend on the (now attachment-delivery-only)
@@ -276,7 +292,7 @@ const authenticatedFetch = async (input: Parameters<typeof fetch>[0], init: Para
   //     (`/auth/login`, `/installer`, …) always reach here with BOTH tokens
   //     absent and must keep working headerless; every other ("protected")
   //     path short-circuits locally instead of going out headerless.
-  if (!accessToken && !hasExplicitAuthHeader && typeof window !== 'undefined' && !isRefreshEndpoint) {
+  if (!accessToken && !hasExplicitAuthHeader && typeof window !== 'undefined' && !isRefreshEndpoint && !isTwoFactorVerify) {
     const refreshToken = localStorage.getItem('refreshToken');
     if (refreshToken) {
       accessToken = await acquireRefreshedToken();
@@ -287,7 +303,7 @@ const authenticatedFetch = async (input: Parameters<typeof fetch>[0], init: Para
         // headerless request — return the same 401 shape a real one would.
         return authRequiredResponse();
       }
-    } else if (!isPublicPath(refreshPathname)) {
+    } else if (!isPublicPath(pathname)) {
       // No refresh token either — there is nothing left to recover, and
       // this is not one of the pre-login public flows that must legitimately
       // work while fully logged out. Sending this request headerless would
@@ -303,7 +319,7 @@ const authenticatedFetch = async (input: Parameters<typeof fetch>[0], init: Para
     headers.set('authorization', `Bearer ${accessToken}`);
   }
 
-  let response = await fetchWithTimeout(target, { ...init, headers }, timeoutMs);
+  let response = await fetchWithTimeout(target, { ...requestInit, headers }, timeoutMs);
 
   // Don't try to refresh when the failed call *is* the refresh endpoint —
   // doing so would recurse once `/auth/refresh` lands on Hono (Phase 4). Also
@@ -312,7 +328,7 @@ const authenticatedFetch = async (input: Parameters<typeof fetch>[0], init: Para
   // second-guess, and retrying with a refreshed AMBIENT web-session token
   // would silently swap the caller's explicit principal for a different one
   // on a 401 — see the `hasExplicitAuthHeader` comment above.
-  if (response.status === 401 && !isRefreshEndpoint && !hasExplicitAuthHeader && typeof window !== 'undefined') {
+  if (response.status === 401 && !isRefreshEndpoint && !isTwoFactorVerify && !hasExplicitAuthHeader && typeof window !== 'undefined') {
     const refreshToken = localStorage.getItem('refreshToken');
     if (refreshToken) {
       const newAccessToken = await acquireRefreshedToken();
@@ -320,7 +336,7 @@ const authenticatedFetch = async (input: Parameters<typeof fetch>[0], init: Para
         headers.set('authorization', `Bearer ${newAccessToken}`);
         // Fresh timeout for the retried request (a new AbortController per
         // attempt so the first attempt's timer can't cancel the retry).
-        response = await fetchWithTimeout(target, { ...init, headers }, timeoutMs);
+        response = await fetchWithTimeout(target, { ...requestInit, headers }, timeoutMs);
       }
     }
   }

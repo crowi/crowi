@@ -9,8 +9,11 @@ import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { FormErrorList } from '@/components/ui/form-error-list';
+import { TwoFactorCodeForm } from '@/components/two-factor/two-factor-code-form';
+import { TwoFactorExpiredNotice } from '@/components/two-factor/two-factor-expired-notice';
 import { apiClient } from '@/lib/api-client';
 import { errorMessage } from '@/lib/error-message';
+import type { TwoFactorChallenge } from '@/lib/auth-login';
 import { storeTokens } from '@/lib/auth-token';
 import { defaultLandingPath } from '@/lib/login-redirect';
 import { m } from '@paraglide/messages.js';
@@ -26,6 +29,8 @@ export function AcceptInviteForm() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [errors, setErrors] = useState<string[]>([]);
   const [formData, setFormData] = useState({ username: '', name: '', password: '' });
+  const [challenge, setChallenge] = useState<TwoFactorChallenge | null>(null);
+  const [challengeExpired, setChallengeExpired] = useState(false);
 
   // Preview the invite to show who it is for / detect a dead link early.
   useEffect(() => {
@@ -72,6 +77,9 @@ export function AcceptInviteForm() {
         const body = await response.json();
         storeTokens(body, body.expiresIn);
         router.push(defaultLandingPath(body.user.username));
+      } else if (response.status === 202) {
+        const { methods, challengeToken, expiresIn } = await response.json();
+        setChallenge({ kind: 'two_factor_required', methods, challengeToken, expiresIn });
       } else {
         const body = await response.json();
         const error = 'error' in body ? body.error : undefined;
@@ -83,6 +91,32 @@ export function AcceptInviteForm() {
       setIsSubmitting(false);
     }
   };
+
+  // The invitation is already accepted once the second factor is asked for,
+  // so there is no password step to return to.
+  if (challenge) {
+    return (
+      <Card className="shadow-2xl">
+        <CardHeader className="space-y-1">
+          <CardTitle className="text-xl text-center">{m['auth.invite_accept.heading']()}</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {challengeExpired ? (
+            <TwoFactorExpiredNotice />
+          ) : (
+            <TwoFactorCodeForm
+              challengeToken={challenge.challengeToken}
+              methods={challenge.methods}
+              expiresIn={challenge.expiresIn}
+              restart="signin"
+              onVerified={(username) => router.push(defaultLandingPath(username))}
+              onRestart={() => setChallengeExpired(true)}
+            />
+          )}
+        </CardContent>
+      </Card>
+    );
+  }
 
   if (tokenInvalid) {
     return (

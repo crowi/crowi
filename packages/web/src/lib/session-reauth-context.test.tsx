@@ -122,7 +122,7 @@ describe('SessionReauthProvider + SessionReauthModal', () => {
   });
 
   it('on successful reauth closes the modal and invalidates collab + presence token queries', async () => {
-    loginWithPassword.mockResolvedValue({ ok: true });
+    loginWithPassword.mockResolvedValue({ kind: 'authenticated', username: 'editor' });
     renderHarness();
     dispatchSessionExpired();
 
@@ -139,7 +139,7 @@ describe('SessionReauthProvider + SessionReauthModal', () => {
   });
 
   it('surfaces the error and keeps the modal open when reauth fails', async () => {
-    loginWithPassword.mockResolvedValue({ ok: false, message: 'bad password' });
+    loginWithPassword.mockResolvedValue({ kind: 'error', message: 'bad password' });
     renderHarness();
     dispatchSessionExpired();
 
