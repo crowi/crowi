@@ -34,12 +34,14 @@ function parseType(value: string | null): SearchTypeTabValue {
  * Build a `/search` URL with the supplied params, omitting empties so the
  * URL stays clean (`/search?q=foo` rather than `/search?q=foo&type=&page=1`).
  */
-function buildSearchUrl(params: { q: string; type: SearchTypeTabValue; tree: string; page: number }): string {
+function buildSearchUrl(params: { q: string; type: SearchTypeTabValue; tree: string; page: number; preview?: boolean }): string {
   const next = new URLSearchParams();
   if (params.q.length > 0) next.set('q', params.q);
   if (params.type !== ALL_TAB) next.set('type', params.type);
   if (params.tree.length > 0) next.set('tree', params.tree);
   if (params.page > 1) next.set('page', String(params.page));
+  // Marks a URL written while the user is still typing, so the search it runs is not recorded.
+  if (params.preview) next.set('preview', '1');
   const qs = next.toString();
   return qs.length > 0 ? `/_search?${qs}` : '/_search';
 }
@@ -55,6 +57,7 @@ function SearchPageInner() {
   const urlType = parseType(searchParams.get('type'));
   const urlTree = searchParams.get('tree') ?? '';
   const urlPage = parsePage(searchParams.get('page'));
+  const urlPreview = searchParams.get('preview') === '1';
 
   const [inputValue, setInputValue] = useState(urlQ);
 
@@ -65,6 +68,8 @@ function SearchPageInner() {
   // refreshed via a separate effect so the timer callback always sees the
   // latest values when it eventually fires.
   const latestRef = useRef({ urlType, urlTree });
+  // The pending debounce, so that pressing Enter can cancel it before it overwrites the committed URL.
+  const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     latestRef.current = { urlType, urlTree };
   }, [urlType, urlTree]);
@@ -87,23 +92,36 @@ function SearchPageInner() {
       if (inputValue === urlQ) return;
       const { urlType: latestType, urlTree: latestTree } = latestRef.current;
       startTransition(() => {
-        router.replace(buildSearchUrl({ q: inputValue, type: latestType, tree: latestTree, page: 1 }));
+        router.replace(buildSearchUrl({ q: inputValue, type: latestType, tree: latestTree, page: 1, preview: true }));
       });
     }, SEARCH_DEBOUNCE_MS);
-    return () => clearTimeout(timer);
+    debounceTimerRef.current = timer;
+    return () => {
+      clearTimeout(timer);
+      debounceTimerRef.current = null;
+    };
   }, [inputValue, urlQ, router]);
+
+  // Enter commits the search: the URL drops the `preview` marker.
+  const handleSubmit = (event: React.FormEvent) => {
+    event.preventDefault();
+    if (debounceTimerRef.current !== null) clearTimeout(debounceTimerRef.current);
+    startTransition(() => {
+      router.replace(buildSearchUrl({ q: inputValue.trim(), type: urlType, tree: urlTree, page: 1 }));
+    });
+  };
 
   const handleTypeChange = (next: SearchTypeTabValue) => {
     if (next === urlType) return;
     startTransition(() => {
-      router.replace(buildSearchUrl({ q: urlQ, type: next, tree: urlTree, page: 1 }));
+      router.replace(buildSearchUrl({ q: urlQ, type: next, tree: urlTree, page: 1, preview: urlPreview }));
     });
   };
 
   const handlePageChange = (nextPage: number) => {
     if (nextPage === urlPage) return;
     startTransition(() => {
-      router.replace(buildSearchUrl({ q: urlQ, type: urlType, tree: urlTree, page: nextPage }));
+      router.replace(buildSearchUrl({ q: urlQ, type: urlType, tree: urlTree, page: nextPage, preview: urlPreview }));
     });
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -116,6 +134,7 @@ function SearchPageInner() {
     tree: urlTree.length > 0 ? urlTree : undefined,
     page: urlPage,
     limit: RESULTS_PER_PAGE,
+    preview: urlPreview,
   });
 
   const isSearchDisabled = error instanceof SearchDisabledError;
@@ -134,7 +153,7 @@ function SearchPageInner() {
         <p className="text-muted-foreground mt-1 text-sm">{m['search.lead']()}</p>
       </div>
 
-      <div className="relative">
+      <form role="search" onSubmit={handleSubmit} className="relative">
         <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
         <Input
           type="search"
@@ -145,7 +164,7 @@ function SearchPageInner() {
           aria-label={m['search.input.placeholder']()}
           className="pl-9"
         />
-      </div>
+      </form>
 
       <SearchTypeTabs value={urlType} onChange={handleTypeChange} />
 
@@ -153,7 +172,7 @@ function SearchPageInner() {
         <p className="text-sm text-muted-foreground">
           {m['search.tree_filter_active']({ tree: urlTree })}
           {' · '}
-          <Link replace className="underline hover:text-foreground" href={buildSearchUrl({ q: urlQ, type: urlType, tree: '', page: 1 })}>
+          <Link replace className="underline hover:text-foreground" href={buildSearchUrl({ q: urlQ, type: urlType, tree: '', page: 1, preview: urlPreview })}>
             {m['search.tree_filter_clear']()}
           </Link>
         </p>

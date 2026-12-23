@@ -21,6 +21,7 @@ export const ADMIN_SECTIONS = {
   access: () => m['admin.nav_access'](),
   search: () => m['admin.nav_search'](),
   plugins: () => m['admin.nav_plugins'](),
+  'search-misses': () => m['admin.nav_search_misses'](),
 } as const;
 
 export type AdminSectionKey = keyof typeof ADMIN_SECTIONS;
