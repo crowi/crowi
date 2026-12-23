@@ -77,46 +77,48 @@ export function RenameDialog(props: RenameDialogProps) {
   const newPathInputRef = useRef<HTMLInputElement | null>(null);
   // Select only the last path segment (the page name) on open, so the user can
   // retype the leaf without disturbing the parent path — like renaming a file in
-  // an editor. Two Radix FocusScope behaviours fight this and both must be
-  // handled:
-  //   1. On mount, FocusScope focuses the first field and SELECTS ALL of it.
-  //      `event.preventDefault()` on onOpenAutoFocus suppresses that pass; we then
-  //      focus the new-path input and select the leaf ourselves (in a rAF, after
-  //      the content has painted).
-  //   2. The focus TRAP re-selects ALL of the field whenever focus leaves the
-  //      dialog and returns. That fires ~150ms after open because the dropdown
-  //      menu that launched this dialog hands focus back to its trigger (outside
-  //      the scope), clobbering the leaf selection. The trap selects all only
-  //      when it MOVES focus into the field (focus(), then select()), so its
-  //      select-all always arrives with a `focus` event on the field. A
-  //      select-all made on the already-focused field — the user's Ctrl/Cmd+A,
-  //      a test runner's fill — comes with no focus event and must stand:
-  //      narrowing it back makes whatever is typed next land after the parent
-  //      path (`/a/b//a/b-new`), a double slash the server refuses. So only a
-  //      select-all that comes with focus is re-narrowed to the leaf, for a
-  //      short window after open.
+  // an editor. Two Radix behaviours select the whole field instead:
+  //   1. FocusScope's own pass on mount, which `event.preventDefault()` suppresses.
+  //   2. Its focus trap, whenever focus leaves the dialog and is pulled back. The
+  //      closing menu that launched this dialog causes that: it takes the focus
+  //      when the pointer leaves its item, and hands it to its trigger ~150ms
+  //      later. The trap calls focus() and then select() in one go, so a microtask
+  //      queued on `focus` runs after both and before any user input.
+  // What the field had selected when it lost the focus is put back, rather than the
+  // leaf: a select-all in between is the user's (Ctrl/Cmd+A, a test runner's fill),
+  // and narrowing it puts whatever is typed next after the parent path
+  // (`/a/b//a/b-new`). For the same reason nothing here may wait for a frame.
   const focusAndSelectLeaf = (event: Event) => {
     event.preventDefault();
+    const el = newPathInputRef.current;
+    if (!el) return;
     const base = props.page ? props.page.path : props.folderPath;
     const stripped = base.replace(/\/+$/, ''); // folder paths carry a trailing slash
-    const start = stripped.lastIndexOf('/') + 1;
-    const end = stripped.length;
-    requestAnimationFrame(() => {
-      const el = newPathInputRef.current;
-      if (!el) return;
-      el.focus();
-      el.setSelectionRange(start, end);
-      const reNarrowAfterFocus = () => {
-        // The trap's select() follows its focus() synchronously; the next frame sees it, before anything is painted.
-        requestAnimationFrame(() => {
-          if (el.selectionStart === 0 && el.selectionEnd === el.value.length) {
-            el.setSelectionRange(start, end);
-          }
-        });
-      };
-      el.addEventListener('focus', reNarrowAfterFocus);
-      window.setTimeout(() => el.removeEventListener('focus', reNarrowAfterFocus), 500);
-    });
+    el.focus();
+    el.setSelectionRange(stripped.lastIndexOf('/') + 1, stripped.length);
+
+    const dialog = event.currentTarget;
+    let selectionAtBlur: Parameters<HTMLInputElement['setSelectionRange']> | null = null;
+    const listeners = new AbortController();
+    el.addEventListener(
+      'blur',
+      ({ relatedTarget }) => {
+        // The user moving to another field of the dialog is not the trap's business.
+        const staysInDialog = dialog instanceof Node && relatedTarget instanceof Node && dialog.contains(relatedTarget);
+        selectionAtBlur = staysInDialog ? null : [el.selectionStart, el.selectionEnd, el.selectionDirection ?? undefined];
+      },
+      { signal: listeners.signal },
+    );
+    el.addEventListener(
+      'focus',
+      () => {
+        const selection = selectionAtBlur;
+        if (selection) queueMicrotask(() => el.setSelectionRange(...selection));
+      },
+      { signal: listeners.signal },
+    );
+    // Past the menu's exit, focus returning to the field is the user's own doing.
+    window.setTimeout(() => listeners.abort(), 500);
   };
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
