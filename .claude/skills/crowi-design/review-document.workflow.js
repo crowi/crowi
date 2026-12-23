@@ -153,14 +153,26 @@ function gluePrompt({ runDir, label, prompt, schema, sandbox, docPathCheck, tier
 }
 
 async function codexStage({ label, phase: ph, prompt, schema, sandbox, docPathCheck, fallback, tier = 'terra' }) {
-  const runDir = `.reviews/codex-runs/${RUN_SCOPE}/${sanitize(label)}`
-  const glue = await agent(gluePrompt({ runDir, label: sanitize(label), prompt, schema, sandbox, docPathCheck, tier }), {
-    model: 'haiku',
-    effort: 'low',
-    schema: envelope(schema),
-    label: `codex:${label}`,
-    phase: ph,
-  })
+  const run = (name) =>
+    agent(
+      gluePrompt({
+        runDir: `.reviews/codex-runs/${RUN_SCOPE}/${sanitize(name)}`,
+        label: sanitize(name),
+        prompt,
+        schema,
+        sandbox,
+        docPathCheck,
+        tier,
+      }),
+      { model: 'haiku', effort: 'low', schema: envelope(schema), label: `codex:${name}`, phase: ph },
+    )
+  let glue = await run(label)
+  // A writer sometimes answers wrote=false within seconds, without having opened a file. A real refusal
+  // (missing brief, target conflict) answers the same way again, so one more run is safe for both.
+  if (glue && glue.status === 'ok' && glue.data && glue.data.wrote === false) {
+    log(`[codex:${label}] wrote nothing (${glue.data.blockedReason || 'no reason given'}) — running it once more`)
+    glue = await run(`${label}_retry`)
+  }
   if (glue && glue.status === 'ok' && glue.data) return glue.data
   const why = glue ? `${glue.status}${glue.note ? ` (${glue.note})` : ''}` : 'glue agent failed'
   log(`[codex:${label}] ${why} — falling back to Claude`)
