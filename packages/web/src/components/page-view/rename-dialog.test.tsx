@@ -225,16 +225,20 @@ describe('RenameDialog — field references survive lookalike body headings', ()
     expect([input.selectionStart, input.selectionEnd]).toEqual([0, '/docs/original'.length]);
   });
 
-  it('re-narrows to the leaf the select-all the focus trap makes when it moves focus back into the field', async () => {
-    render(<RenameDialog page={page} open onOpenChange={vi.fn()} />);
-    const input = screen.getByLabelText(m['page.rename.new_path']()) as HTMLInputElement;
-    await waitFor(() => expect(document.activeElement).toBe(input));
-    await waitFor(() => expect([input.selectionStart, input.selectionEnd]).toEqual(['/docs/'.length, '/docs/original'.length]));
-    input.blur();
-    // What Radix FocusScope does when focus returns from outside the dialog: focus, then select all.
-    input.focus();
-    input.select();
-    await waitFor(() => expect([input.selectionStart, input.selectionEnd]).toEqual(['/docs/'.length, '/docs/original'.length]));
+  it('selects the leaf before the first frame, so a select-all made right away is never narrowed', () => {
+    const frames: FrameRequestCallback[] = [];
+    const raf = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((callback) => frames.push(callback));
+    try {
+      render(<RenameDialog page={page} open onOpenChange={vi.fn()} />);
+      const input = screen.getByLabelText(m['page.rename.new_path']()) as HTMLInputElement;
+      expect(document.activeElement).toBe(input);
+      expect([input.selectionStart, input.selectionEnd]).toEqual(['/docs/'.length, '/docs/original'.length]);
+      input.select();
+      for (const frame of frames.splice(0)) frame(0);
+      expect([input.selectionStart, input.selectionEnd]).toEqual([0, '/docs/original'.length]);
+    } finally {
+      raf.mockRestore();
+    }
   });
 
   it('every label is tied to its own field, never to a body heading', () => {
@@ -273,15 +277,29 @@ describe('RenameDialog — field references survive lookalike body headings', ()
     expect([input.selectionStart, input.selectionEnd]).toEqual([0, '/docs/original'.length]);
   });
 
-  it('re-narrows to the leaf the select-all the focus trap makes when it moves focus back into the field', async () => {
+  it.each([
+    ['the page name', '/docs/'.length, '/docs/original'.length],
+    ['the select-all the user made', 0, '/docs/original'.length],
+    ['the caret the user placed', 3, 3],
+  ])('puts back %s after the focus trap pulls focus into the field and selects all of it', async (_label, start, end) => {
     render(<RenameDialog page={page} open onOpenChange={vi.fn()} />);
     const input = screen.getByLabelText(m['page.rename.new_path']()) as HTMLInputElement;
-    await waitFor(() => expect(document.activeElement).toBe(input));
-    await waitFor(() => expect([input.selectionStart, input.selectionEnd]).toEqual(['/docs/'.length, '/docs/original'.length]));
+    input.setSelectionRange(start, end);
     input.blur();
     // What Radix FocusScope does when focus returns from outside the dialog: focus, then select all.
     input.focus();
     input.select();
-    await waitFor(() => expect([input.selectionStart, input.selectionEnd]).toEqual(['/docs/'.length, '/docs/original'.length]));
+    await Promise.resolve();
+    expect([input.selectionStart, input.selectionEnd]).toEqual([start, end]);
+  });
+
+  it('leaves the selection alone when the user comes back from another field of the dialog', async () => {
+    render(<RenameDialog page={page} open onOpenChange={vi.fn()} />);
+    const input = screen.getByLabelText(m['page.rename.new_path']()) as HTMLInputElement;
+    screen.getByLabelText(m['page.rename.current_path']()).focus();
+    input.focus();
+    input.select();
+    await Promise.resolve();
+    expect([input.selectionStart, input.selectionEnd]).toEqual([0, '/docs/original'.length]);
   });
 });

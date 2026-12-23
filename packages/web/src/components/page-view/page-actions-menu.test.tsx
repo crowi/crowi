@@ -43,12 +43,13 @@ vi.mock('@/lib/api-client', async () => {
 });
 // `DeletePageDialog` is always mounted (not gated by its own `open` prop —
 // only its Radix Dialog content is) and calls `useDeletePage()` unconditionally;
-// keep every other export real (`useRenamePage` / `useRenameSubtree` are only
-// invoked once the (never-opened, in this test) rename dialog form mounts).
+// the rename hooks are stubbed because opening the rename dialog mounts its form.
 vi.mock('@/lib/use-page-mutations', async () => {
   const actual = await vi.importActual<typeof import('@/lib/use-page-mutations')>('@/lib/use-page-mutations');
-  return { ...actual, useDeletePage, useTrashPreview: () => ({ mutateAsync: vi.fn(), isPending: false }) };
+  const idle = () => ({ mutateAsync: vi.fn(), isPending: false });
+  return { ...actual, useDeletePage, useTrashPreview: idle, useRenamePage: idle, useRenameSubtree: idle, useMovePreview: idle };
 });
+vi.mock('@/lib/use-page-list', () => ({ usePageList: () => ({ data: { pages: [] } }) }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }) }));
 
 import { PageActionsMenu } from './page-actions-menu';
@@ -457,6 +458,22 @@ describe('PageActionsMenu — "Copy Markdown" action (feature-page-link-space-pa
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith(body));
     // Not just "contains" — the exact same string, unencoded/unmodified.
     expect(writeText.mock.calls[0][0]).toBe(body);
+  });
+});
+
+describe('PageActionsMenu — opening the rename dialog', () => {
+  it.each([
+    ['keeps the page name selected', false, '/docs/guide/'.length],
+    ['keeps a select-all the user makes while the menu closes', true, 0],
+  ])('%s once the menu has finished closing', async (_label, selectAll, expectedStart) => {
+    openCompactMenu(makePage());
+    fireEvent.click(screen.getByRole('menuitem', { name: m['page.action_rename']() }));
+    const input = screen.getByLabelText(m['page.rename.new_path']()) as HTMLInputElement;
+    if (selectAll) input.select();
+    // Radix returns focus to the menu's trigger in a timer after the menu unmounts.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(document.activeElement).toBe(input);
+    expect([input.selectionStart, input.selectionEnd]).toEqual([expectedStart, '/docs/guide/example'.length]);
   });
 });
 
