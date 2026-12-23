@@ -39,6 +39,29 @@ describe('service/mfa-challenge', () => {
     consumeBackupChallenge(crowi, { userId, tokenHash: c.tokenHash, fenceVersion: c.fenceVersion, backupCodeHash, commit, now: new Date() });
   const bumpFence = () => User().collection.updateOne({ _id: userId }, { $inc: { mfaFenceVersion: 1 } });
 
+  it('spends no attempt on a challenge from before a credential change', async () => {
+    const c = await challengeFixture(crowi, userId);
+    await bumpFence();
+    expect(await spend(c)).toEqual({ ok: false, reason: 'challenge-not-found' });
+    expect((await row()).mfaAttempts?.count ?? 0).toBe(0);
+  });
+
+  it.each(['totp', 'backup_code'] as const)('consumes nothing for an account suspended after the attempt was spent (%s)', async (method) => {
+    const c = await challengeFixture(crowi, userId);
+    expect((await spend(c)).ok).toBe(true);
+    await User().collection.updateOne({ _id: userId }, { $set: { status: User().STATUS_SUSPENDED } });
+    try {
+      const commit = { passwordHash: PASSWORD_HASH };
+      const result = method === 'totp' ? await totp(c, timeStepOf(new Date()), { commit }) : await backup(c, backupCodeHashes[0], commit);
+      expect(result).toEqual({ ok: false, reason: 'challenge-gone' });
+      const stored = await row();
+      expect(stored.password).not.toBe(PASSWORD_HASH);
+      expect(stored.mfa.totp.backupCodeHashes).toEqual(backupCodeHashes);
+    } finally {
+      await User().collection.updateOne({ _id: userId }, { $set: { status: User().STATUS_ACTIVE } });
+    }
+  });
+
   it('stores only hashes and returns the token once', async () => {
     const c = await challengeFixture(crowi, userId);
     const stored = JSON.stringify((await row()).mfaChallenges);
@@ -48,7 +71,7 @@ describe('service/mfa-challenge', () => {
   });
 
   it('refuses unknown users, amr values and non-bcrypt staged passwords', async () => {
-    const input = { userId, purpose: 'login' as const, firstFactorAmr: ['pwd'], bindingSecret: 'b', now: new Date() };
+    const input = { userId, purpose: 'login' as const, firstFactorAmr: ['pwd'], fenceVersion: 0, bindingSecret: 'b', now: new Date() };
     expect(await issueChallenge(crowi, { ...input, userId: new Types.ObjectId() })).toEqual({ ok: false, reason: 'user-not-found' });
     for (const bad of [{ firstFactorAmr: [] }, { firstFactorAmr: ['totp'] }, { stagedPasswordHash: 'plain' }]) {
       await expect(issueChallenge(crowi, { ...input, ...bad })).rejects.toThrow(RangeError);
@@ -128,9 +151,9 @@ describe('service/mfa-challenge', () => {
 
   it('rejects a challenge issued before the fence moved, even with the current value', async () => {
     const c = await challengeFixture(crowi, userId);
-    await bumpFence();
     const spent = await spend(c);
     expect(spent.ok && spent.challenge.fenceVersion).toBe(0);
+    await bumpFence();
     for (const fenceVersion of [0, 1]) {
       const stale = { ...c, fenceVersion };
       expect(await totp(stale, timeStepOf(Date.now()))).toEqual({ ok: false, reason: 'fence-mismatch' });

@@ -289,6 +289,32 @@ describe('Routes /api/auth password reset (Hono)', () => {
     });
   });
 
+  describe('when two-factor changes while the reset of an account without it is running', () => {
+    it.each([
+      ['is enabled', (userId: Types.ObjectId) => enrollTotpForTest(crowi, userId)],
+      ['bumps the credential fence', (userId: Types.ObjectId) => crowi.model('User').collection.updateOne({ _id: userId }, { $inc: { mfaFenceVersion: 1 } })],
+    ] as const)('writes no password when two-factor %s', async (label, interleave) => {
+      const email = `reset-race-${label.split(' ')[0]}@example.com`;
+      const user = await createActiveUser(email);
+      const before = await userRow(user._id);
+      const spy = jest.spyOn(crowi.model('PersonalAccessToken'), 'revokeAllByUser').mockImplementationOnce((async () => {
+        await interleave(user._id);
+      }) as never);
+      try {
+        const res = await request(app)
+          .post('/api/auth/reset-password')
+          .set(jsonHeaders)
+          .send({ token: resetTokenFor(user, email), password: 'raced-password' });
+        expect(res.status).toBe(401);
+        const after = await userRow(user._id);
+        expect(after.password).toBe(before.password);
+        expect(after.passwordResetGeneration).toBe(before.passwordResetGeneration);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+  });
+
   describe('with two-factor enabled', () => {
     const User = () => crowi.model('User');
 

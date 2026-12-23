@@ -65,6 +65,14 @@ describe('service/interactive-auth', () => {
     expect(await complete(user, 'http://wiki.test')).toEqual({ kind: 'unavailable' });
   });
 
+  it('issues no challenge when a credential change lands after the first factor was checked', async () => {
+    await enrollTotpForTest(crowi, userId);
+    const user = await load();
+    await User().collection.updateOne({ _id: userId }, { $inc: { mfaFenceVersion: 1 } });
+    expect(await complete(user, 'http://wiki.test')).toEqual({ kind: 'unavailable' });
+    expect(await challenges()).toEqual([]);
+  });
+
   it('adds the factor to amr once', () => {
     expect(buildAssuranceAmr(['pwd'], 'totp')).toEqual(['pwd', 'otp']);
     expect(buildAssuranceAmr(['pwd'], 'backup_code')).toEqual(['pwd', 'recovery']);

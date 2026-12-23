@@ -16,7 +16,7 @@ import type Crowi from 'src/crowi';
 import { NEXT_API_CREDENTIAL_VERSION } from 'src/service/api-credential-version';
 import { completeInteractiveAuth } from 'src/service/interactive-auth';
 import { mintPasswordResetUrl } from 'src/service/password-reset-link';
-import { isTotpEnabled } from 'src/models/user-authentication-state';
+import { isTotpEnabled, versionMatch } from 'src/models/user-authentication-state';
 import { createMailTokenUtil } from 'src/util/mail-token';
 
 import type { CrowiHonoBindings } from '../app';
@@ -194,9 +194,12 @@ export const registerPasswordResetRoutes = <E extends OpenAPIHono<CrowiHonoBindi
           // Rows written before the field existed carry no
           // `passwordResetGeneration`; `null` matches those as well as an
           // explicit 0, which is the generation their links carry.
+          // Two-factor must still be off and no credential change may have landed since the account was read.
           {
             _id: user._id,
-            passwordResetGeneration: tokenGeneration === 0 ? { $in: [0, null] } : tokenGeneration,
+            passwordResetGeneration: versionMatch(tokenGeneration),
+            'mfa.totp.enabledAt': null,
+            mfaFenceVersion: versionMatch(user.mfaFenceVersion ?? 0),
           },
           // `authVersion` moves too: a reset is the "I lost control of this
           // account" door, so it has to evict whoever else is holding a

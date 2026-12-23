@@ -59,6 +59,7 @@ import { readEveryoneRole } from 'src/models/role';
 import { readOwnRoleNames } from 'src/service/page-access/active-roles';
 import { authorizePagesRead } from 'src/service/page-authorization-read';
 import FileUploader from 'src/util/file-uploader';
+import { versionMatch } from 'src/models/user-authentication-state';
 import { reissueSession, unixSeconds } from 'src/service/interactive-auth';
 import { mapDuplicateKeyError } from 'src/util/map-duplicate-key-error';
 import { createMailTokenUtil } from 'src/util/mail-token';
@@ -553,8 +554,9 @@ export const registerMeRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: 
       // rotation.
       try {
         userWithSecrets.setPassword(newPassword);
-        const updated = await User.findByIdAndUpdate(
-          user._id,
+        // `user` is what the middleware authenticated: a session revoked or an account disabled since then writes nothing.
+        const updated = await User.findOneAndUpdate(
+          { _id: user._id, status: User.STATUS_ACTIVE, authVersion: versionMatch(user.authVersion ?? 0) },
           { $set: { password: userWithSecrets.password }, $inc: { authVersion: 1, passwordResetGeneration: 1, mfaFenceVersion: 1 } },
           { returnDocument: 'after' },
         );

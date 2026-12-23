@@ -43,8 +43,10 @@ export async function challengeFixture(
 ) {
   const bindingSecret = overrides.bindingSecret ?? 'binding-secret';
   const now = overrides.now ?? new Date();
+  const user = await crowi.model('User').findById(userId);
   const issued = await issueChallenge(crowi, {
     userId,
+    fenceVersion: user?.mfaFenceVersion ?? 0,
     purpose: 'login',
     firstFactorAmr: ['pwd'],
     bindingSecret,

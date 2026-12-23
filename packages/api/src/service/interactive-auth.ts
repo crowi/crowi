@@ -72,6 +72,7 @@ export async function completeInteractiveAuth(
     userId: user._id,
     purpose: input.challengePurpose,
     firstFactorAmr: [...source.amr],
+    fenceVersion: user.mfaFenceVersion ?? 0,
     bindingSecret: input.bindingSecret,
     stagedPasswordHash: input.stagedPasswordHash,
     now,

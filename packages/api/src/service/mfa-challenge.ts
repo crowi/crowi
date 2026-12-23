@@ -8,7 +8,7 @@ import crypto from 'node:crypto';
 import type { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { tryAppendSecurityEvent } from 'src/models/security-event';
-import type { UserDocument } from 'src/models/user';
+import type { UserDocument, UserModel } from 'src/models/user';
 import {
   AMR_VALUES,
   MFA_ATTEMPT_CAP,
@@ -17,6 +17,7 @@ import {
   MFA_MAX_CHALLENGES,
   MFA_NO_ATTEMPTS,
   toMfaChallenge,
+  versionMatch,
   type MfaChallenge,
   type MfaChallengePurpose,
 } from 'src/models/user-authentication-state';
@@ -63,6 +64,8 @@ export async function issueChallenge(
     userId: UserId;
     purpose: MfaChallengePurpose;
     firstFactorAmr: string[];
+    /** `mfaFenceVersion` as read when the first factor was checked. */
+    fenceVersion: number;
     bindingSecret: string;
     stagedPasswordHash?: string | null;
     now: Date;
@@ -92,7 +95,7 @@ export async function issueChallenge(
   const user = await crowi
     .model('User')
     .findOneAndUpdate(
-      { _id: input.userId },
+      { _id: input.userId, mfaFenceVersion: versionMatch(input.fenceVersion) },
       [
         { $set: { mfaFenceVersion: { $ifNull: ['$mfaFenceVersion', 0] } } },
         { $set: { mfaChallenges: { $slice: [{ $concatArrays: [{ $ifNull: ['$mfaChallenges', []] }, [challenge]] }, -MFA_MAX_CHALLENGES] } } },
@@ -113,12 +116,26 @@ export async function spendAttempt(crowi: Crowi, input: { token: string; binding
   const { now } = input;
   const User = crowi.model('User');
   const tokenHash = sha256hex(input.token);
-  const liveChallenge = { $elemMatch: { tokenHash, bindingHash: sha256hex(input.bindingSecret), expiresAt: { $gt: now } } };
+  const live = {
+    mfaChallenges: { $elemMatch: { tokenHash, bindingHash: sha256hex(input.bindingSecret), expiresAt: { $gt: now } } },
+    // A credential change voids the challenge, so it must not cost the account an attempt either.
+    $expr: {
+      $in: [
+        { $ifNull: ['$mfaFenceVersion', 0] },
+        {
+          $map: {
+            input: { $filter: { input: { $ifNull: ['$mfaChallenges', []] }, cond: { $eq: ['$$this.tokenHash', tokenHash] } } },
+            in: '$$this.fenceVersion',
+          },
+        },
+      ],
+    },
+  };
   const windowStart = new Date(now.getTime() - MFA_ATTEMPT_WINDOW_MS);
 
   const user = await User.findOneAndUpdate(
     {
-      mfaChallenges: liveChallenge,
+      ...live,
       $or: [
         { 'mfaAttempts.windowStartedAt': null },
         { 'mfaAttempts.windowStartedAt': { $lte: windowStart } },
@@ -145,7 +162,7 @@ export async function spendAttempt(crowi: Crowi, input: { token: string; binding
 
   const stored = user?.mfaChallenges?.find((c) => c.tokenHash === tokenHash);
   if (!user || !stored) {
-    const alive = await User.exists({ mfaChallenges: liveChallenge });
+    const alive = await User.exists(live);
     return { ok: false, reason: alive ? 'budget-exhausted' : 'challenge-not-found' };
   }
 
@@ -175,14 +192,12 @@ interface ConsumeInput {
   now: Date;
 }
 
-/** A missing counter and 0 are the same fence. */
-const fenceMatch = (fenceVersion: number) => (fenceVersion === 0 ? { $in: [0, null] } : fenceVersion);
-
-function challengeFilter({ userId, tokenHash, fenceVersion, now }: ConsumeInput) {
+function challengeFilter(User: UserModel, { userId, tokenHash, fenceVersion, now }: ConsumeInput) {
   return {
     _id: userId,
-    mfaChallenges: { $elemMatch: { tokenHash, expiresAt: { $gt: now }, fenceVersion: fenceMatch(fenceVersion) } },
-    mfaFenceVersion: fenceMatch(fenceVersion),
+    status: User.STATUS_ACTIVE,
+    mfaChallenges: { $elemMatch: { tokenHash, expiresAt: { $gt: now }, fenceVersion: versionMatch(fenceVersion) } },
+    mfaFenceVersion: versionMatch(fenceVersion),
   };
 }
 
@@ -193,9 +208,10 @@ function commitSet(commit: ConsumeCommit) {
 
 /** Why a consume matched nothing; `null` when the challenge and fences are fine. */
 async function consumeFailure(crowi: Crowi, input: ConsumeInput): Promise<'challenge-gone' | 'fence-mismatch' | null> {
-  const user = await crowi.model('User').findById(input.userId).select('+mfaChallenges');
+  const User = crowi.model('User');
+  const user = await User.findById(input.userId).select('+mfaChallenges');
   const challenge = user?.mfaChallenges?.find((c) => c.tokenHash === input.tokenHash && c.expiresAt > input.now);
-  if (!user || !challenge) return 'challenge-gone';
+  if (user?.status !== User.STATUS_ACTIVE || !challenge) return 'challenge-gone';
   return challenge.fenceVersion !== input.fenceVersion || (user.mfaFenceVersion ?? 0) !== input.fenceVersion ? 'fence-mismatch' : null;
 }
 
@@ -203,7 +219,7 @@ export async function consumeTotpChallenge(crowi: Crowi, input: ConsumeInput & {
   const { tokenHash, matchedStep, commit } = input;
   if (commit) assertPasswordHash(commit.passwordHash);
   const User = crowi.model('User');
-  const filter = { ...challengeFilter(input), $or: [{ lastUsedTotpStep: null }, { lastUsedTotpStep: { $lt: matchedStep } }] };
+  const filter = { ...challengeFilter(User, input), $or: [{ lastUsedTotpStep: null }, { lastUsedTotpStep: { $lt: matchedStep } }] };
 
   const user = commit
     ? await User.findOneAndUpdate(filter, [{ $set: { ...commitSet(commit), lastUsedTotpStep: matchedStep } }], {
@@ -225,7 +241,7 @@ export async function consumeBackupChallenge(crowi: Crowi, input: ConsumeInput &
   const { tokenHash, backupCodeHash, commit } = input;
   if (commit) assertPasswordHash(commit.passwordHash);
   const User = crowi.model('User');
-  const filter = { ...challengeFilter(input), 'mfa.totp.backupCodeHashes': backupCodeHash };
+  const filter = { ...challengeFilter(User, input), 'mfa.totp.backupCodeHashes': backupCodeHash };
 
   const user = commit
     ? await User.findOneAndUpdate(

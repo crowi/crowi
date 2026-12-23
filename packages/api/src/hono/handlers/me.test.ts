@@ -365,6 +365,33 @@ describe('Routes /api/me (Hono)', () => {
       accessToken = res.body.accessToken;
     });
 
+    it.each([
+      ['the session is revoked', { $inc: { authVersion: 1 } }],
+      ['the account is suspended', { $set: { status: 3 } }],
+    ])('writes nothing and issues no session when %s after authentication', async (label, interleave) => {
+      const email = `me-pwd-race-${label.split(' ')[1]}@example.com`;
+      const seeded = await seedActiveUser({ name: 'Me Race', username: `me-pwd-race-${label.split(' ')[1]}`, email, password: 'Password!1' });
+      const before = (await User().collection.findOne({ email }))!;
+      const original = User().prototype.populateSecrets;
+      const spy = jest.spyOn(User().prototype, 'populateSecrets').mockImplementationOnce(async function (this: UserDocument) {
+        const loaded = await original.call(this);
+        await User().collection.updateOne({ email }, interleave);
+        return loaded;
+      });
+      try {
+        const res = await request(app)
+          .put('/api/me/password')
+          .set('Authorization', `Bearer ${seeded.accessToken}`)
+          .send({ oldPassword: 'Password!1', newPassword: 'NewPwd!2', newPasswordConfirm: 'NewPwd!2' });
+        expect(res.status).toBe(400);
+        expect(res.body.accessToken).toBeUndefined();
+        expect((await User().collection.findOne({ email }))!.password).toBe(before.password);
+      } finally {
+        spy.mockRestore();
+        await User().deleteMany({ email });
+      }
+    });
+
     it('leaves PAT and OAuth access tokens issued before the change working', async () => {
       const user = await User().findOne({ email: EMAIL });
       const Pat = crowi.model('PersonalAccessToken');

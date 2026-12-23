@@ -115,3 +115,6 @@ export function isTotpEnabled(user: Pick<UserDocument, 'mfa'>): boolean {
 export function hasMfaAssurance(amr: readonly string[] | undefined): boolean {
   return (amr ?? []).some((method) => MFA_ASSURANCE_AMR.includes(method));
 }
+
+/** Query match for `authVersion` / `mfaFenceVersion`: a missing counter and 0 are the same generation. */
+export const versionMatch = (version: number) => (version === 0 ? { $in: [0, null] } : version);
