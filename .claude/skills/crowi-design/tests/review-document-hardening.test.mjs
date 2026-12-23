@@ -419,6 +419,22 @@ test('a judged revision that did not write is restored and not approved', async 
   assert.match(failed.result.reason, /could not be restored/)
 })
 
+test('a stage that writes nothing twice is handed to the Claude fallback', async () => {
+  const nothing = ok({ wrote: false, docPath: null, rfcNumber: null, summary: null, blockedReason: 'declined', residualOpenQuestions: [], rebutted: [] })
+  const { result, calls } = await run(
+    LOOP_ARGS,
+    loop(redTeamPersists(), [
+      ['judge:', { rulings: [{ index: 1, ruling: 'fix', reason: 'real', instruction: 'x' }], summary: 's' }],
+      ['codex:revise_judged', nothing],
+      ['revise:x#judged', { wrote: true, docPath: SPEC, rfcNumber: null, summary: null, blockedReason: null, residualOpenQuestions: [], rebutted: [] }],
+    ]),
+  )
+  assert.equal(labels(calls).filter((l) => l.startsWith('codex:revise_judged')).length, 2)
+  assert.ok(labels(calls).includes('revise:x#judged'))
+  assert.ok(!labels(calls).includes('restore:x#judged'))
+  assert.ok(result.codexFallbacks.some((f) => f.stage === 'revise_judged' && /wrote nothing twice: declined/.test(f.reason)))
+})
+
 test('a degraded verify round after the judge is DEGRADED, never DONE', async () => {
   const persists = redTeamPersists()
   const { result } = await run(
