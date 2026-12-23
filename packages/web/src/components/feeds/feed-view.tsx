@@ -1,13 +1,12 @@
 'use client';
 
-import type { Feed, FeedDegraded, FeedResponseDefinition } from '@crowi/api-contract';
+import type { Feed } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import { ArrowLeft, ListFilter } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { PageListEmptyCard, PageRowsCard, PageRowsSkeleton } from '@/components/page-list/page-list-shared';
-import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { ErrorAlert } from '@/components/ui/error-alert';
 import { NotFoundCard } from '@/components/ui/not-found-card';
@@ -18,6 +17,7 @@ import { useAuth } from '@/lib/use-auth';
 import { FeedNotFoundError, FeedUnavailableError, useFeed, useFeedItems } from '@/lib/use-feeds';
 import { usePageTitle } from '@/lib/use-page-title';
 import { FeedDefinitionPanel } from './feed-definition-panel';
+import { FeedDegradedNote } from './feed-degraded-note';
 import { FeedDeleteDialog, type FeedDeleteMode } from './feed-delete-dialog';
 import { FeedLoadMore } from './feed-load-more';
 
@@ -33,32 +33,6 @@ function BackLink() {
       <ArrowLeft className="h-4 w-4" aria-hidden />
       {m['feeds.view.back']()}
     </Link>
-  );
-}
-
-/** The server names the clauses it could not evaluate; each becomes one of this wiki's own sentences. */
-function degradedMessages(definition: FeedResponseDefinition, clauses: readonly string[]): string[] {
-  const messages = clauses.map((path) => {
-    const [section, index, ...rest] = path.split('.');
-    if (rest.includes('roles')) return m['feeds.view.degraded_role']();
-    const clause = section === 'match' || section === 'exclude' ? definition[section]?.[Number(index)] : undefined;
-    return clause?.field === 'text' ? m['feeds.view.degraded_keyword']() : m['feeds.view.degraded_generic']();
-  });
-  return [...new Set(messages)];
-}
-
-function DegradedNote({ definition, degraded }: { definition: FeedResponseDefinition; degraded: (FeedDegraded | undefined)[] }) {
-  const clauses = degraded.flatMap((entry) => entry?.clauses ?? []);
-  if (clauses.length === 0) return null;
-  return (
-    <Alert role="note">
-      <AlertDescription>
-        <p>{m['feeds.view.degraded']()}</p>
-        {degradedMessages(definition, clauses).map((message) => (
-          <p key={message}>{message}</p>
-        ))}
-      </AlertDescription>
-    </Alert>
   );
 }
 
@@ -143,7 +117,7 @@ function FeedContent({ feed, items }: { feed: Feed; items: ReturnType<typeof use
 
       <FeedDefinitionPanel definition={feed.definition} visibility={feed.visibility} />
 
-      <DegradedNote definition={feed.definition} degraded={[feed.degraded, items.data?.pages[0]?.degraded]} />
+      <FeedDegradedNote definition={feed.definition} clauses={[feed.degraded, items.data?.pages[0]?.degraded].flatMap((entry) => entry?.clauses ?? [])} />
 
       {items.isLoading && <PageRowsSkeleton rows={5} />}
 

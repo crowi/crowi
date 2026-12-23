@@ -6,6 +6,7 @@ import { ChevronRight } from 'lucide-react';
 import { useId, useState } from 'react';
 import { Button } from '@/components/ui/button';
 import { describeFeedDefinition, type FeedDefinitionViewRow, toLocalDateTimeInput } from '@/lib/feed-definition';
+import { FIELD_LABELS, PATH_MODE_LABELS, TYPE_LABELS, UNIT_LABELS } from '@/lib/feed-labels';
 import { displayUserName } from '@/lib/page-display-user';
 import { cn } from '@/lib/utils';
 
@@ -13,35 +14,6 @@ export interface FeedDefinitionPanelProps {
   definition: FeedResponseDefinition;
   visibility: FeedVisibility;
 }
-
-const PATH_MODE_LABELS = {
-  prefix: m['feeds.builder.path_mode_prefix'],
-  exact: m['feeds.builder.path_mode_exact'],
-  glob: m['feeds.builder.path_mode_pattern'],
-} as const;
-
-const FIELD_LABELS = {
-  path: m['feeds.builder.add_path'],
-  depth: m['feeds.builder.add_depth'],
-  author: m['feeds.builder.add_author'],
-  lastUpdater: m['feeds.builder.add_last_updater'],
-  createdAt: m['feeds.builder.add_created'],
-  updatedAt: m['feeds.builder.add_updated'],
-  type: m['feeds.builder.add_type'],
-  locked: m['feeds.builder.conditions'],
-} as const;
-
-const TYPE_LABELS = {
-  portal: m['feeds.builder.type_portal'],
-  public: m['feeds.builder.type_public'],
-  user: m['feeds.builder.type_user'],
-} as const;
-
-const UNIT_LABELS = {
-  h: m['feeds.builder.time_unit_h'],
-  d: m['feeds.builder.time_unit_d'],
-  w: m['feeds.builder.time_unit_w'],
-} as const;
 
 const formatInstant = (iso: string) => toLocalDateTimeInput(iso).replace('T', ' ') || iso;
 

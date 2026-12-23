@@ -153,7 +153,7 @@ interface LoadMoreButtonProps {
 export function LoadMoreButton({ onClick, isLoading = false, label, loadingLabel }: LoadMoreButtonProps) {
   return (
     <div className="text-center">
-      <Button variant="outline" onClick={onClick} disabled={isLoading}>
+      <Button type="button" variant="outline" onClick={onClick} disabled={isLoading}>
         {isLoading ? (
           <>
             <Loader2 className="h-4 w-4 animate-spin mr-2 motion-reduce:animate-none" />

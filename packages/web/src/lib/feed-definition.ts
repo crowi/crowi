@@ -102,7 +102,7 @@ const SORT = { by: 'updatedAt', dir: 'desc' } as const;
 const DEFINITION_KEYS = new Set(['schemaVersion', 'match', 'exclude', 'sort']);
 const KNOWN_FIELDS = new Set(['path', 'depth', 'author', 'lastUpdater', 'createdAt', 'updatedAt', 'type']);
 const WITHIN_PATTERN = /^([0-9]+)([hdw])$/;
-const LOCAL_DATE_TIME_PATTERN = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/;
+const LOCAL_DATE_TIME_PATTERN = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.0{1,3})?)?$/;
 
 let conditionSequence = 0;
 
@@ -110,6 +110,9 @@ export function newConditionId(): string {
   conditionSequence += 1;
   return `condition-${conditionSequence}`;
 }
+
+/** A picked user who can no longer be written back into a definition. */
+export const isGoneUser = (user: FeedFormUser): boolean => user.deleted === true || user.username === '';
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 
@@ -327,7 +330,7 @@ export function toFeedRequestDefinition(form: FeedFormDefinition): {
         return inspect(row.raw) as FeedCondition;
       }
       if (row.kind === 'author' || row.kind === 'lastUpdater') {
-        blockedByDeletedUser ||= row.users.some((slot) => slot.user !== null && (slot.user.deleted === true || slot.user.username === ''));
+        blockedByDeletedUser ||= row.users.some((slot) => slot.user !== null && isGoneUser(slot.user));
       }
       return requestClauseOf(row) as FeedCondition;
     };
@@ -625,4 +628,21 @@ export function fromLocalDateTimeInput(value: string): string {
   date.setFullYear(year, month - 1, day);
   if (date.getMonth() !== month - 1 || date.getDate() !== day) return '';
   return date.toISOString().replace(/\.\d{3}Z$/, 'Z');
+}
+
+/**
+ * The server names the clauses it could not evaluate (`match.0`, `exclude.1.roles`); each becomes one of this wiki's
+ * own sentences.
+ */
+export function describeDegradedClauses(
+  definition: { match: readonly { field: string }[]; exclude?: readonly { field: string }[] },
+  clauses: readonly string[],
+): string[] {
+  const messages = clauses.map((path) => {
+    const [section, index, ...rest] = path.split('.');
+    if (rest.includes('roles')) return m['feeds.view.degraded_role']();
+    const clause = section === 'match' || section === 'exclude' ? definition[section]?.[Number(index)] : undefined;
+    return clause?.field === 'text' ? m['feeds.view.degraded_keyword']() : m['feeds.view.degraded_generic']();
+  });
+  return [...new Set(messages)];
 }

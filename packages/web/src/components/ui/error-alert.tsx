@@ -25,7 +25,7 @@ export function ErrorAlert({ title, message, onRetry, retryLabel }: ErrorAlertPr
       <AlertDescription>
         {message ?? m['common.try_again_later']()}
         {onRetry && (
-          <Button variant="outline" size="sm" className="ml-4" onClick={onRetry}>
+          <Button type="button" variant="outline" size="sm" className="ml-4" onClick={onRetry}>
             {retryLabel ?? m['common.retry']()}
           </Button>
         )}

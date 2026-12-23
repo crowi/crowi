@@ -149,7 +149,7 @@ export function useFeedsInfinite(scope: FeedScope, limit: number = FEED_LIST_PAG
   });
 }
 
-export function useFeed(id: string | null) {
+export function useFeed(id: string | null, options?: { refetchOnMount?: 'always' }) {
   return useQuery({
     queryKey: feedKeys.detail(id ?? ''),
     queryFn: async (): Promise<Feed> => {
@@ -159,6 +159,7 @@ export function useFeed(id: string | null) {
     },
     enabled: !!id,
     ...freshness,
+    ...options,
   });
 }
 
