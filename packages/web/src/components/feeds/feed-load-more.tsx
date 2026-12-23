@@ -19,7 +19,7 @@ export interface FeedLoadMoreProps {
 
 /**
  * The pager under a feed list. Focus stays on the button while there is more to read, and moves to the end marker
- * once the last page the reader asked for removes it.
+ * once the last page the reader asked for removes it, unless the reader has moved elsewhere meanwhile.
  */
 export function FeedLoadMore({
   hasNextPage,
@@ -33,12 +33,16 @@ export function FeedLoadMore({
   loadingLabel,
 }: FeedLoadMoreProps) {
   const [requested, setRequested] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLDivElement>(null);
   const endRef = useRef<HTMLParagraphElement>(null);
   const reachedEnd = requested && !hasNextPage;
 
   useEffect(() => {
-    if (reachedEnd) endRef.current?.focus();
+    if (!reachedEnd) return;
+    // Removing or disabling the button leaves the focus on the body.
+    const active = document.activeElement;
+    if (active === document.body || rootRef.current?.contains(active)) endRef.current?.focus();
   }, [reachedEnd]);
 
   // A button that is disabled while loading drops focus to the body in browsers; give it back.
@@ -48,7 +52,7 @@ export function FeedLoadMore({
   }, [requested, isLoading, hasNextPage]);
 
   return (
-    <div className="space-y-2">
+    <div ref={rootRef} className="space-y-2">
       {hasNextPage && (
         <div ref={buttonRef}>
           <LoadMoreButton

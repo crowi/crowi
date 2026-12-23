@@ -37,6 +37,7 @@ export type FeedPreviewState = {
   definitionKey?: string; // serializeFeedDefinition key of the definition that produced these items
   status: 'idle' | 'loading' | 'ready' | 'error';
   error?: FeedApiError;
+  failedCursor?: string; // the page the error is about, when it was not the first
   validation?: readonly FeedValidationIssue[]; // issues of a preview 400, localized by FeedBuilder
   rateLimitedUntil?: number;
 };
@@ -149,14 +150,16 @@ export function useFeedsInfinite(scope: FeedScope, limit: number = FEED_LIST_PAG
   });
 }
 
+async function fetchFeed(id: string): Promise<Feed> {
+  const response = await apiClient.feeds[':id'].$get({ param: { id } });
+  if (!response.ok) throw await toFeedApiError(response);
+  return (await response.json()).feed;
+}
+
 export function useFeed(id: string | null, options?: { refetchOnMount?: 'always' }) {
   return useQuery({
     queryKey: feedKeys.detail(id ?? ''),
-    queryFn: async (): Promise<Feed> => {
-      const response = await apiClient.feeds[':id'].$get({ param: { id: id ?? '' } });
-      if (!response.ok) throw await toFeedApiError(response);
-      return (await response.json()).feed;
-    },
+    queryFn: () => fetchFeed(id ?? ''),
     enabled: !!id,
     ...freshness,
     ...options,
@@ -165,6 +168,7 @@ export function useFeed(id: string | null, options?: { refetchOnMount?: 'always'
 
 export function useFeedItems(id: string | null, updatedAt: string | null, options?: { enabled?: boolean; limit?: number }) {
   const limit = options?.limit ?? FEED_VIEW_PAGE_SIZE;
+  const queryClient = useQueryClient();
   return useInfiniteQuery({
     queryKey: feedKeys.items(id ?? '', updatedAt ?? ''),
     queryFn: async ({ pageParam }): Promise<FeedItemsResponse> => {
@@ -173,7 +177,13 @@ export function useFeedItems(id: string | null, updatedAt: string | null, option
         query: { limit: String(limit), ...(pageParam ? { cursor: pageParam } : {}) },
       });
       if (!response.ok) throw await toFeedApiError(response);
-      return response.json();
+      const page = await response.json();
+      // A cursor is not bound to the conditions, so a later page may follow others than the pages before it.
+      // Reading the feed again moves this query to the new `updatedAt`, which starts over from the first page.
+      if (pageParam) {
+        await queryClient.fetchQuery({ queryKey: feedKeys.detail(id ?? ''), queryFn: () => fetchFeed(id ?? ''), staleTime: 0, meta: queryMeta });
+      }
+      return page;
     },
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (lastPage) => lastPage.nextCursor,
@@ -278,7 +288,7 @@ export function useFeedPreview() {
       controller.current = current;
       const seq = ++latestSeq.current;
       const stale = () => seq !== latestSeq.current || current.signal.aborted;
-      setState((previous) => ({ ...previous, status: 'loading', error: undefined, validation: undefined }));
+      setState((previous) => ({ ...previous, status: 'loading', error: undefined, failedCursor: undefined, validation: undefined }));
 
       try {
         const response = await apiClient.feeds.preview.$post(
@@ -307,6 +317,7 @@ export function useFeedPreview() {
           ...previous,
           status: 'error',
           error,
+          failedCursor: cursor,
           validation:
             error instanceof FeedValidationError
               ? parseFeedValidationDetails({ fieldErrors: error.fieldErrors ?? {}, formErrors: error.formErrors ?? [] })
