@@ -85,6 +85,7 @@ import {
   pageHistoryRoutes,
   searchRoutes,
   tokenAuthRoutes,
+  twoFactorRoutes,
   userRoutes,
   AccessChangeApprovalRequestSchema,
   AccessChangeErrorSchema,
@@ -420,6 +421,7 @@ const routeGroups = [
   appRoutes,
   installerRoutes,
   tokenAuthRoutes,
+  twoFactorRoutes,
   // RFC-0014 phase 1 — federated (OAuth2/OIDC) sign-in flow skeleton.
   // Registered right after tokenAuth to mirror the buildHonoApp chain.
   federatedAuthRoutes,

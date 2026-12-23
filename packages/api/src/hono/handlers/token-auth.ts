@@ -28,9 +28,12 @@ import { scopeSatisfies, tokenLoginRoute, tokenLogoutRoute, tokenMeRoute, tokenR
 import type { ErrorCode } from '@crowi/api-contract';
 import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
+import { deleteCookie } from 'hono/cookie';
 
 import type Crowi from 'src/crowi';
 import type { UserDocument } from 'src/models/user';
+import { completeInteractiveAuth, reissueSession } from 'src/service/interactive-auth';
+import { PREAUTH_BINDING_COOKIE, PREAUTH_BINDING_COOKIE_PATH } from 'src/service/preauth-binding';
 import { createJwtUtil, isCurrentAuthVersion } from 'src/util/jwt';
 import { createMailTokenUtil } from 'src/util/mail-token';
 import { mapDuplicateKeyError } from 'src/util/map-duplicate-key-error';
@@ -39,6 +42,8 @@ import type { CrowiHonoBindings } from '../app';
 import { createJwtAuth } from '../middleware/auth';
 
 import { AUTH_REQUIRED_BODY, INTERNAL_ERROR_BODY } from './_helpers/errors';
+import { pendingChallengeBody, readPreauthBinding, requestOriginOf } from './_helpers/two-factor-challenge';
+import { AUTH_REQUEST_REJECTED_BODY } from './_helpers/two-factor-errors';
 import { toAuthUser } from './_helpers/user-shape';
 import { isAppInstalled } from './installer';
 import { resolveRequestLang } from 'src/util/request-lang';
@@ -76,6 +81,7 @@ export const registerTokenAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>
     .openapi(tokenLoginRoute, async (c) => {
       const { email, password } = c.req.valid('json');
       debug('Login attempt for email:', email);
+      c.header('Cache-Control', 'no-store');
 
       try {
         if (!(await isAppInstalled(Config))) {
@@ -92,6 +98,12 @@ export const registerTokenAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>
           return c.json(INVALID_CREDENTIALS_BODY, 401);
         }
 
+        const isPasswordValid = await user.isPasswordValid(password);
+        if (!isPasswordValid) {
+          return c.json(INVALID_CREDENTIALS_BODY, 401);
+        }
+
+        // Only after the password: a wrong one must not reveal whether the account exists or what state it is in.
         if (user.status !== User.STATUS_ACTIVE) {
           let code: ErrorCode = 'USER_NOT_ACTIVE';
           let message = 'User account is not active';
@@ -118,13 +130,24 @@ export const registerTokenAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>
           return c.json({ error: { code, message } }, 403);
         }
 
-        const isPasswordValid = await user.isPasswordValid(password);
-        if (!isPasswordValid) {
+        const bindingValue = readPreauthBinding(c);
+        const result = await completeInteractiveAuth(crowi, {
+          user,
+          source: { kind: 'password', amr: ['pwd'] },
+          challengePurpose: 'login',
+          bindingSecret: bindingValue,
+          requestOrigin: requestOriginOf(c),
+        });
+        if (result.kind === 'two_factor_required') {
+          return c.json(pendingChallengeBody(c, crowi.node_env, bindingValue, result), 202);
+        }
+        if (result.kind === 'origin_rejected') {
+          return c.json(AUTH_REQUEST_REJECTED_BODY, 403);
+        }
+        if (result.kind === 'unavailable') {
           return c.json(INVALID_CREDENTIALS_BODY, 401);
         }
-
-        const tokens = jwtUtil.generateTokens(user);
-        return c.json({ ...tokens, user: toAuthUser(user) }, 200);
+        return c.json({ ...result.tokens, user: toAuthUser(user) }, 200);
       } catch (error) {
         debug('Login error:', error);
         return c.json(INTERNAL_ERROR_BODY, 500);
@@ -201,7 +224,12 @@ export const registerTokenAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>
         }
 
         // Open mode: send an email-confirmation link. Fire-and-forget.
-        const { token } = createMailTokenUtil().signMailToken({ purpose: 'activate', userId: newUser._id.toString(), email });
+        const { token } = createMailTokenUtil().signMailToken({
+          purpose: 'activate',
+          userId: newUser._id.toString(),
+          email,
+          activationGeneration: newUser.activationGeneration ?? 0,
+        });
         const activationUrl = `${baseUrl}/activate?token=${token}`;
         void mailer
           .send({ to: email, htmlTemplate: 'activation', lang: newUser.lang, vars: { ...brand, activationUrl } })
@@ -246,7 +274,13 @@ export const registerTokenAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>
           return c.json(AUTH_REQUIRED_BODY, 401);
         }
 
-        const tokens = jwtUtil.generateTokens(user);
+        // A token issued before the session recorded how it signed in: one sign-out, then a fresh session.
+        const { amr, authTime } = payload;
+        if (!Array.isArray(amr) || typeof authTime !== 'number' || !Number.isFinite(authTime)) {
+          return c.json(AUTH_REQUIRED_BODY, 401);
+        }
+
+        const tokens = reissueSession(crowi, { user, amr, authTime });
         return c.json({ ...tokens, user: toAuthUser(user) }, 200);
       } catch (error) {
         debug('Token refresh error:', error);
@@ -256,7 +290,8 @@ export const registerTokenAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>
     .openapi(tokenLogoutRoute, async (c) => {
       // Stateless JWT — logout is handled client-side (the client
       // discards the tokens). The middleware already enforced auth, so
-      // we just need to ACK.
+      // we just need to ACK, and drop the pre-auth cookie of any challenge left pending.
+      deleteCookie(c, PREAUTH_BINDING_COOKIE, { path: PREAUTH_BINDING_COOKIE_PATH });
       return c.json({ message: 'Logged out successfully' }, 200);
     })
     .openapi(tokenMeRoute, async (c) => {

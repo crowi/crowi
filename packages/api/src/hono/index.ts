@@ -116,6 +116,7 @@ import { registerRevisionRoutes } from './handlers/revision';
 import { registerSearchRoutes } from './handlers/search';
 import { registerSelfAccessRoutes } from './handlers/self-access';
 import { registerTokenAuthRoutes } from './handlers/token-auth';
+import { registerTwoFactorRoutes } from './handlers/two-factor';
 import { registerUserRoutes } from './handlers/user';
 import { createAstNegotiation } from './middleware/ast-negotiation';
 import { createCors } from './middleware/cors';
@@ -250,6 +251,7 @@ export const buildHonoApp = (crowi: Crowi) => {
   const withApp = registerAppRoutes(base, crowi);
   const withInstaller = registerInstallerRoutes(withApp, crowi);
   const withTokenAuth = registerTokenAuthRoutes(withInstaller, crowi);
+  const withTwoFactor = registerTwoFactorRoutes(withTokenAuth, crowi);
   // RFC-0014 phase 1/2 — the handoff-code store MUST be a single shared
   // instance across BOTH route families below: the in-memory fallback
   // backend (no REDIS_URL) holds its record `Map` in-process, so two
@@ -268,7 +270,7 @@ export const buildHonoApp = (crowi: Crowi) => {
   // terminal replaces Phase 1's always-decline default so an unknown
   // federated identity reaches the registration screen instead of a
   // `registration_unavailable` login error.
-  const withFederatedAuth = registerFederatedAuthRoutes(withTokenAuth, crowi, {
+  const withFederatedAuth = registerFederatedAuthRoutes(withTwoFactor, crowi, {
     terminal: createAuthRegistrationTerminal(crowi),
     handoffStore: federatedHandoffStore,
     getAuthTestResultStore,

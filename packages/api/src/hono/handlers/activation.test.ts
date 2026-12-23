@@ -3,6 +3,8 @@ process.env.WS_TOKEN_SECRET = process.env.WS_TOKEN_SECRET ?? 'test-ws-token-secr
 import type { UserDocument } from 'src/models/user';
 import { creationFor } from 'src/test/page-write-helpers';
 import { app, crowi, Fixture } from 'src/test/setup';
+import { enrollTotpForTest } from 'src/test/mfa-fixtures';
+import { BAD_ORIGINS, ORIGIN, preauthCookie, userRow, withOrigin } from 'src/test/two-factor-http';
 import { createMailTokenUtil } from 'src/util/mail-token';
 import request from 'supertest';
 
@@ -17,7 +19,7 @@ const createUnconfirmedUser = async (email: string): Promise<{ user: UserDocumen
   user.status = User.STATUS_REGISTERED;
   user.emailConfirmedAt = null;
   await user.save();
-  const { token } = createMailTokenUtil().signMailToken({ purpose: 'activate', userId: user._id.toString(), email });
+  const { token } = createMailTokenUtil().signMailToken({ purpose: 'activate', userId: user._id.toString(), email, activationGeneration: 0 });
   return { user, token };
 };
 
@@ -88,7 +90,8 @@ describe('Routes /api/auth/activate (Hono)', () => {
 
       // A 24h-valid mail link must not mint a session for an account that
       // is already active — that would be a first-factor bypass.
-      expect(res.status).toBe(401);
+      expect(res.status).toBe(409);
+      expect(res.body.error.code).toBe('ACTIVATION_ALREADY_COMPLETED');
       expect(res.body.accessToken).toBeUndefined();
       expect(res.body.refreshToken).toBeUndefined();
     });
@@ -102,6 +105,82 @@ describe('Routes /api/auth/activate (Hono)', () => {
       }).token;
       const res = await request(app).post('/api/auth/activate').set(jsonHeaders).send({ token: resetToken });
       expect(res.status).toBe(401);
+    });
+  });
+
+  describe('single use', () => {
+    const activate = (token: string, origin: string | null = ORIGIN) => withOrigin(request(app).post('/api/auth/activate'), origin).send({ token });
+
+    it('lets exactly one of two concurrent requests win, creating the user page once', async () => {
+      const { user, token } = await createUnconfirmedUser('activate-race@example.com');
+      const userEvent = crowi.event('User');
+      let activations = 0;
+      const count = () => {
+        activations += 1;
+      };
+      userEvent.on('activated', count);
+      try {
+        const results = await Promise.all([activate(token), activate(token)]);
+        await crowi.drainSideEffects();
+
+        expect(results.map((res) => res.status).sort()).toEqual([200, 409]);
+        expect(results.find((res) => res.status === 409)?.body.error.code).toBe('ACTIVATION_ALREADY_COMPLETED');
+        expect(activations).toBe(1);
+        const Page = crowi.model('Page');
+        expect(await Page.countDocuments({ path: Page.getUserPagePath(user) })).toBe(1);
+        expect((await userRow(user._id)).activationGeneration).toBe(1);
+      } finally {
+        userEvent.off('activated', count);
+      }
+    });
+
+    it('accepts a link without the generation claim once', async () => {
+      const email = 'activate-unclaimed@example.com';
+      const { user } = await createUnconfirmedUser(email);
+      const { token } = createMailTokenUtil().signMailToken({ purpose: 'activate', userId: user._id.toString(), email });
+
+      expect((await activate(token)).status).toBe(200);
+      expect((await activate(token)).status).toBe(409);
+    });
+
+    it('refuses a link issued before an administrator approved the account', async () => {
+      const { user, token } = await createUnconfirmedUser('activate-approved@example.com');
+      await new Promise((resolve) => user.statusActivate(resolve));
+
+      expect((await request(app).get('/api/auth/activate').query({ token })).status).toBe(401);
+      const res = await activate(token);
+      expect(res.status).toBe(409);
+      expect(res.body.accessToken).toBeUndefined();
+    });
+  });
+
+  describe('Origin', () => {
+    const activate = (token: string, origin: string | null) => withOrigin(request(app).post('/api/auth/activate'), origin).send({ token });
+
+    it('does not matter for an account without two-factor', async () => {
+      for (const [index, origin] of BAD_ORIGINS.entries()) {
+        const { token } = await createUnconfirmedUser(`activate-any-origin-${index}@example.com`);
+        expect((await activate(token, origin)).status).toBe(200);
+      }
+    });
+
+    it('is checked before the transition for a two-factor account, which then gets a challenge', async () => {
+      const { user, token } = await createUnconfirmedUser('activate-mfa@example.com');
+      await enrollTotpForTest(crowi, user._id);
+      const before = await userRow(user._id);
+
+      for (const origin of BAD_ORIGINS) {
+        const res = await activate(token, origin);
+        expect(res.status).toBe(403);
+        expect(res.body.error.code).toBe('AUTH_REQUEST_REJECTED');
+        expect(res.headers['set-cookie']).toBeUndefined();
+      }
+      expect(await userRow(user._id)).toEqual(before);
+
+      const res = await activate(token, ORIGIN);
+      expect(res.status).toBe(202);
+      expect(res.body.accessToken).toBeUndefined();
+      expect(preauthCookie(res).value).toHaveLength(43);
     });
   });
 });

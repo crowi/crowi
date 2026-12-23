@@ -417,12 +417,14 @@ export const registerAdminUsersRoutes = <E extends OpenAPIHono<CrowiHonoBindings
 
         if (duplicate && !user.equals(duplicate)) return c.json(emailConflictBody, 409);
 
-        // Whoever can move the address can receive the reset link, so the change itself is recorded.
-        if (body.email !== user.email) {
-          await appendAdminActionAudit(crowi, { actorId: c.get('user')._id, kind: 'user.email-change', target: { userId: user._id } });
-        }
+        // Resubmitting the current address must not sign the user out.
+        if (body.email === user.email) return c.json({ user: toAdminUserPublic(user) }, 200);
 
-        const updated = (await user.updateEmail(body.email)) as UserDocument;
+        // Whoever can move the address can receive the reset link, so the change itself is recorded.
+        await appendAdminActionAudit(crowi, { actorId: c.get('user')._id, kind: 'user.email-change', target: { userId: user._id } });
+
+        const updated = await user.updateEmail(body.email);
+        if (!updated) return c.json(userNotFoundBody, 404);
         return c.json({ user: toAdminUserPublic(updated) }, 200);
       } catch (err) {
         // The findUserByEmail pre-check can be raced; the unique index is the

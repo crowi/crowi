@@ -301,6 +301,44 @@ describe('Routes /api/me (Hono)', () => {
     });
   });
 
+  describe('PUT /me/password session claims', () => {
+    const EMAIL = 'me-password-session@example.com';
+
+    afterAll(async () => {
+      await User().deleteMany({ email: EMAIL });
+    });
+
+    const change = async (accessToken: string, oldPassword: string, newPassword: string) => {
+      const res = await request(app)
+        .put('/api/me/password')
+        .set('Authorization', `Bearer ${accessToken}`)
+        .send({ oldPassword, newPassword, newPasswordConfirm: newPassword });
+      expect([res.status, res.body.message]).toEqual([200, 'Password updated']);
+      return createJwtUtil(crowi).verifyToken(res.body.accessToken, 'access') as { amr: string[]; authTime: number };
+    };
+
+    it('voids pending challenges, keeps API credentials and carries how the session signed in', async () => {
+      const { user } = await seedActiveUser({ name: 'Me Session', username: 'me-session', email: EMAIL, password: 'Password!1' });
+      const before = (await User().collection.findOne({ _id: user._id }))!;
+      const jwtUtil = createJwtUtil(crowi);
+
+      const claimed = jwtUtil.generateTokens(user, { amr: ['pwd', 'otp'], authTime: 1_700_000_000 }).accessToken;
+      expect(await change(claimed, 'Password!1', 'Password!2')).toMatchObject({ amr: ['pwd', 'otp'], authTime: 1_700_000_000 });
+
+      const after = (await User().collection.findOne({ _id: user._id }))!;
+      for (const counter of ['authVersion', 'passwordResetGeneration', 'mfaFenceVersion']) {
+        expect([counter, after[counter]]).toEqual([counter, (before[counter] ?? 0) + 1]);
+      }
+      expect(after.apiCredentialVersion).toBe(before.apiCredentialVersion);
+
+      // A session from before the claims existed gets no MFA assurance.
+      const current = (await User().findById(user._id)) as UserDocument;
+      const unclaimed = await change(jwtUtil.generateTokens(current).accessToken, 'Password!2', 'Password!3');
+      expect(unclaimed.amr).toEqual([]);
+      expect(unclaimed.authTime).toBeGreaterThan(1_700_000_000);
+    });
+  });
+
   describe('PUT /me/password', () => {
     const EMAIL = 'me-password@example.com';
     let accessToken: string;

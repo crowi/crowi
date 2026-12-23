@@ -153,7 +153,8 @@ export interface UserDocument extends Document {
   isEmailSet(): boolean;
   updatePassword(password: string, callback: (err: Error | null, userData: UserDocument) => void): void;
   updateImage(image, callback: (err: Error | null, userData: UserDocument) => void): void;
-  updateEmail(email: string): any;
+  /** Signs the web sessions out and voids pending links; `null` when the account is gone. */
+  updateEmail(email: string): Promise<UserDocument | null>;
   updateNameAndEmail(name: string, email: string): any;
   deleteImage(callback: (err: Error | null, userData: UserDocument) => void): void;
   updateGoogleId(googleId): Promise<UserDocument>;
@@ -197,6 +198,13 @@ export interface UserModel extends PaginateModel<UserDocument> {
   findUserByGoogleId(googleId): Promise<UserDocument | null>;
   findUserByGitHubId(githubId): Promise<UserDocument | null>;
   findUserByEmail(email): Promise<UserDocument | null>;
+  /** REGISTERED to ACTIVE for one activation link; `null` when another request already won or the link is stale. */
+  activateRegisteredUser(input: { userId: string; email: string; activationGeneration: number }, now: Date): Promise<UserDocument | null>;
+  /** INVITED to ACTIVE for one invitation; `null` when it was already accepted. */
+  acceptInvitedUser(
+    input: { userId: Types.ObjectId; username: string; name: string; passwordHash: string; lang?: string },
+    now: Date,
+  ): Promise<UserDocument | null>;
   findUserByEmailAndPassword(email: string, password: string): Promise<UserDocument | null>;
   isRegisterableUsername(username, callback: (registerable: boolean) => void): void;
   isRegisterable(email, username, callback: (registerable: boolean, detail: { email?: boolean; username?: boolean }) => void): void;
@@ -601,8 +609,11 @@ export default (crowi: Crowi) => {
   };
 
   userSchema.methods.updateEmail = function (email) {
-    this.email = email;
-    return this.save();
+    return User.findOneAndUpdate(
+      { _id: this._id },
+      { $set: { email }, $inc: { authVersion: 1, passwordResetGeneration: 1, mfaFenceVersion: 1 } },
+      { returnDocument: 'after' },
+    ).exec();
   };
 
   userSchema.methods.updateNameAndEmail = function (name, email) {
@@ -678,16 +689,40 @@ export default (crowi: Crowi) => {
     bridgeSave(this.save(), this, callback);
   };
 
+  // A conditional update skips the `pre('save')` marker hook, so each activating path records the marker first.
+  async function activateIf(userId: Types.ObjectId | string, filter: Record<string, unknown>, update: Record<string, unknown>): Promise<UserDocument | null> {
+    await crowi.model('UserActivation').ensurePendingMarker(userId);
+    const activated = await User.findOneAndUpdate({ _id: userId, ...filter }, update, { returnDocument: 'after' });
+    if (activated) userEvent.emit('activated', activated);
+    return activated;
+  }
+
   userSchema.methods.statusActivate = function (callback) {
     debug('Activate User', this);
-    this.status = STATUS_ACTIVE;
-    this.save().then(
-      (userData) => {
-        userEvent.emit('activated', userData);
-        return callback(null, userData);
+    // The generation bump ends any activation link still pending. An account that is already active is left as it is.
+    activateIf(this._id, { status: { $ne: STATUS_ACTIVE } }, { $set: { status: STATUS_ACTIVE }, $inc: { activationGeneration: 1 } })
+      .then(async (activated) => callback(null, (activated ?? (await User.findById(this._id))) as UserDocument))
+      .catch((err) => callback(err as Error, this as unknown as UserDocument));
+  };
+
+  userSchema.statics.activateRegisteredUser = function ({ userId, email, activationGeneration }, now) {
+    return activateIf(
+      userId,
+      {
+        email,
+        status: STATUS_REGISTERED,
+        emailConfirmedAt: null,
+        // Accounts written before the counter existed carry none, which is the generation their links carry.
+        activationGeneration: activationGeneration === 0 ? { $in: [0, null] } : activationGeneration,
       },
-      (err) => callback(err as Error, this as unknown as UserDocument),
+      { $set: { status: STATUS_ACTIVE, emailConfirmedAt: now }, $inc: { activationGeneration: 1 } },
     );
+  };
+
+  userSchema.statics.acceptInvitedUser = function ({ userId, username, name, passwordHash, lang }, now) {
+    // Clicking the invite link proves control of the email address.
+    const set = { status: STATUS_ACTIVE, username, name, password: passwordHash, emailConfirmedAt: now, ...(lang ? { lang } : {}) };
+    return activateIf(userId, { status: STATUS_INVITED }, { $set: set });
   };
 
   userSchema.methods.statusSuspend = function (callback) {

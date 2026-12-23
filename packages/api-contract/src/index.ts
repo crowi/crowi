@@ -57,6 +57,7 @@ export * from './schemas/presence';
 export * from './schemas/rendered-ast';
 export * from './schemas/revision';
 export * from './schemas/search';
+export * from './schemas/two-factor';
 export * from './schemas/user';
 export * from './schemas/user-public';
 export * from './schemas/username';

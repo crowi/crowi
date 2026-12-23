@@ -36,8 +36,12 @@ export async function enrollTotpForTest(crowi: Crowi, userId: Types.ObjectId) {
 export const totpCodeForTest = (secret: string, now: Date) => generateTotpCode(secret, now);
 
 /** Issues a login challenge and returns what the next steps need. */
-export async function challengeFixture(crowi: Crowi, userId: Types.ObjectId, overrides: { now?: Date; stagedPasswordHash?: string } = {}) {
-  const bindingSecret = 'binding-secret';
+export async function challengeFixture(
+  crowi: Crowi,
+  userId: Types.ObjectId,
+  overrides: { now?: Date; stagedPasswordHash?: string; bindingSecret?: string } = {},
+) {
+  const bindingSecret = overrides.bindingSecret ?? 'binding-secret';
   const now = overrides.now ?? new Date();
   const issued = await issueChallenge(crowi, {
     userId,

@@ -111,17 +111,17 @@ export function isCurrentApiCredentialVersion(credentialVersion: number | undefi
   return (credentialVersion ?? INITIAL_API_CREDENTIAL_VERSION) === (user.apiCredentialVersion ?? INITIAL_API_CREDENTIAL_VERSION);
 }
 
-export function createJwtUtil(crowi: Crowi) {
+export function createJwtUtil(_crowi: Crowi) {
   // Resolved once, at construction, from `util/signed-token-factory.ts`'s
-  // single runtime resolver (env, not `crowi.getConfig()`/DB). `crowi` is
-  // still accepted (rather than a narrower `Pick<...>`) because
-  // `refreshAccessToken` needs `crowi.model` for the user lookup.
+  // single runtime resolver (env, not `crowi.getConfig()`/DB).
   const secret = resolveSignedTokenSecret();
 
   /**
-   * Generate access and refresh tokens for a user
+   * Generate access and refresh tokens for a user. Production callers go through
+   * `service/interactive-auth.ts`, which always passes `assurance`; a token
+   * without it cannot be refreshed and carries no MFA assurance.
    */
-  function generateTokens(user: any) {
+  function generateTokens(user: any, assurance?: { amr: string[]; authTime: number }) {
     const payload = {
       userId: user._id.toString(),
       email: user.email,
@@ -129,6 +129,7 @@ export function createJwtUtil(crowi: Crowi) {
       // `authVersion` (password change) invalidates every token minted
       // before it. `?? 0` covers rows written before the field existed.
       av: user.authVersion ?? 0,
+      ...(assurance ? { amr: assurance.amr, authTime: assurance.authTime } : {}),
     };
 
     const accessToken = jwt.sign({ ...payload, type: 'access' }, secret, {
@@ -250,37 +251,10 @@ export function createJwtUtil(crowi: Crowi) {
     return parts[1];
   }
 
-  /**
-   * Generate a new access token from a refresh token
-   */
-  async function refreshAccessToken(refreshToken: string) {
-    const payload = verifyToken(refreshToken, 'refresh');
-    if (!payload) {
-      return null;
-    }
-
-    const User = crowi.model('User');
-    const user = await User.findById(payload.userId);
-
-    if (!user || user.status !== User.STATUS_ACTIVE) {
-      return null;
-    }
-
-    // Same session-generation gate the auth middleware applies: a refresh
-    // token from a revoked session must not be tradeable for a live access
-    // token, otherwise a password change would not end the session at all.
-    if (!isCurrentAuthVersion(payload.av, user)) {
-      return null;
-    }
-
-    return generateTokens(user);
-  }
-
   return {
     generateTokens,
     signOauthAccessToken,
     verifyToken,
     extractTokenFromHeader,
-    refreshAccessToken,
   };
 }

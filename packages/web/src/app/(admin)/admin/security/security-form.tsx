@@ -31,7 +31,7 @@ const REGISTRATION_MODE_OPTIONS: { value: RegistrationMode; label: () => string;
 ];
 
 /**
- * Convert the textarea string into the array shape expected by the API.
+ * Convert a one-entry-per-line textarea string into the array shape expected by the API.
  *
  * Mirrors the legacy server-side `normalizeCRLFFilter` + `stringToArrayFilter`
  * logic at the client boundary: the API contract requires `string[]`, and we
@@ -39,7 +39,7 @@ const REGISTRATION_MODE_OPTIONS: { value: RegistrationMode; label: () => string;
  * drops empty entries, but doing it here keeps the request body clean and
  * allows immediate UI echoing of the persisted shape.
  */
-const parseWhiteList = (raw: string): string[] => {
+const parseLineList = (raw: string): string[] => {
   return raw
     .replace(/\r\n/g, '\n')
     .replace(/\r/g, '\n')
@@ -48,21 +48,23 @@ const parseWhiteList = (raw: string): string[] => {
     .filter((entry) => entry.length > 0);
 };
 
-const formatWhiteList = (list: string[]): string => list.join('\n');
+const formatLineList = (list: string[]): string => list.join('\n');
 
 type FormData = {
   registrationMode: RegistrationMode;
   registrationWhiteListRaw: string;
   linkCardEnabled: boolean;
   htmlSanitizationEnabled: boolean;
+  trustedProxyCidrsRaw: string;
 };
 
 // An API that predates the setting omits it; the instance default is ON.
 const toFormData = (settings: SecuritySettings): FormData => ({
   registrationMode: settings.registrationMode,
-  registrationWhiteListRaw: formatWhiteList(settings.registrationWhiteList),
+  registrationWhiteListRaw: formatLineList(settings.registrationWhiteList),
   linkCardEnabled: settings.linkCardEnabled,
   htmlSanitizationEnabled: (settings as Partial<SecuritySettings>).htmlSanitizationEnabled ?? true,
+  trustedProxyCidrsRaw: formatLineList((settings as Partial<SecuritySettings>).trustedProxyCidrs ?? []),
 });
 
 const sameList = (a: string[], b: string[]) => a.length === b.length && a.every((value, index) => value === b[index]);
@@ -75,10 +77,12 @@ const sameList = (a: string[], b: string[]) => a.length === b.length && a.every(
 const buildChanges = (formData: FormData, baseline: FormData): UpdateSecuritySettingsRequest => {
   const changes: UpdateSecuritySettingsRequest = {};
   if (formData.registrationMode !== baseline.registrationMode) changes.registrationMode = formData.registrationMode;
-  const whiteList = parseWhiteList(formData.registrationWhiteListRaw);
-  if (!sameList(whiteList, parseWhiteList(baseline.registrationWhiteListRaw))) changes.registrationWhiteList = whiteList;
+  const whiteList = parseLineList(formData.registrationWhiteListRaw);
+  if (!sameList(whiteList, parseLineList(baseline.registrationWhiteListRaw))) changes.registrationWhiteList = whiteList;
   if (formData.linkCardEnabled !== baseline.linkCardEnabled) changes.linkCardEnabled = formData.linkCardEnabled;
   if (formData.htmlSanitizationEnabled !== baseline.htmlSanitizationEnabled) changes.htmlSanitizationEnabled = formData.htmlSanitizationEnabled;
+  const trustedProxyCidrs = parseLineList(formData.trustedProxyCidrsRaw);
+  if (!sameList(trustedProxyCidrs, parseLineList(baseline.trustedProxyCidrsRaw))) changes.trustedProxyCidrs = trustedProxyCidrs;
   return changes;
 };
 
@@ -246,6 +250,20 @@ export function SecurityForm({ settings }: SecurityFormProps) {
             </div>
           </div>
         </div>
+      </section>
+
+      <section className="space-y-2">
+        <Label htmlFor="trustedProxyCidrsRaw">{m['admin.security.field_trusted_proxy_cidrs_label']()}</Label>
+        <Textarea
+          id="trustedProxyCidrsRaw"
+          name="trustedProxyCidrsRaw"
+          value={formData.trustedProxyCidrsRaw}
+          onChange={handleChange}
+          placeholder={m['admin.security.field_trusted_proxy_cidrs_placeholder']()}
+          rows={3}
+          disabled={isPending}
+        />
+        <p className="text-xs text-muted-foreground">{m['admin.security.field_trusted_proxy_cidrs_help']()}</p>
       </section>
 
       <div className="flex justify-end">

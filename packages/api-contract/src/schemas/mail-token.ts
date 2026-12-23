@@ -57,6 +57,12 @@ export const MailTokenPayloadSchema = z.object({
    * before the claim existed simply no longer match.
    */
   emailChangeGeneration: z.number().int().nonnegative().optional(),
+  /**
+   * For `activate`: the account's `activationGeneration` at issue time, the
+   * single-use binding of the link. A missing claim reads as `0`, which is
+   * what links minted before the claim existed match.
+   */
+  activationGeneration: z.number().int().nonnegative().optional(),
   // iat / exp are injected and verified by the JWT layer.
   iat: z.number().optional(),
   exp: z.number().optional(),

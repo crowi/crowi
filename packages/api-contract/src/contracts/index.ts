@@ -4,6 +4,7 @@
 export * from './app';
 export * from './installer';
 export * from './token-auth';
+export * from './two-factor';
 export * from './federated-auth';
 export * from './federated-registration';
 export * from './invite-accept';

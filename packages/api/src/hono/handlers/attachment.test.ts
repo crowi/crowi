@@ -2041,6 +2041,11 @@ describe('Routes /api attachments (Hono)', () => {
       expect((res.body as Buffer).equals(pngBuffer)).toBe(true);
     });
 
+    it('never takes the two-factor pre-auth cookie for the session cookie', async () => {
+      const res = await request(app).get('/api/attachments/000000000000000000000000').set('Cookie', `crowi.preauth=${accessToken}`);
+      expect(res.status).toBe(401);
+    });
+
     it('HEAD /api/attachments/:id succeeds with a headerless cookie', async () => {
       const page = await createPageViaApi(accessToken, `${PATH_PREFIX}cookie-by-id-head`, '# c2');
       const upload = await request(app)

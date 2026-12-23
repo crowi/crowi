@@ -89,7 +89,7 @@ import {
   timingSafeEqualStrings,
   verifySenderProof,
 } from 'src/util/federated-auth-state';
-import { createJwtUtil } from 'src/util/jwt';
+import { reissueSession, unixSeconds } from 'src/service/interactive-auth';
 import { computePkceCodeChallengeS256 } from 'src/util/pkce';
 import { resolveRedisKeyspaceIfEnabled } from 'src/util/redis-keyspace';
 
@@ -806,6 +806,7 @@ export function completeFederatedCallback(deps: FederatedAuthRouteDeps): RouteHa
       // before minting tokens — an unlink between here and there must not
       // still yield a session for the disconnected provider.
       identityFence: { userId: activeUser._id.toString(), provider: name, providerUserId: profile.providerUserId },
+      authVersion: activeUser.authVersion ?? 0,
     });
     return c.redirect(buildLoginCompleteUrl(urls.webUrl, handoffCode, state.continuePath), 302);
   };
@@ -1009,7 +1010,6 @@ export const registerFederatedAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindi
     });
   const linkingTerminal = options.linkingTerminal ?? createAuthProviderLinkingTerminal(crowi);
   const User = crowi.model('User');
-  const jwtUtil = createJwtUtil(crowi);
 
   const getEnabledDriver = (name: string) => getEnabledFederatedDriver(crowi, name);
 
@@ -1109,6 +1109,10 @@ export const registerFederatedAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindi
         if (!user || user.status !== User.STATUS_ACTIVE) {
           return c.json(HANDOFF_INVALID_BODY, 401);
         }
+        // A password change or reset between the callback and here must not be outrun by an already-issued code.
+        if ((user.authVersion ?? 0) !== outcome.record.authVersion) {
+          return c.json(HANDOFF_INVALID_BODY, 401);
+        }
 
         // RFC-0014 phase 3 (AC-7) — the identity fence, checked as late as
         // possible: `createJwtAuth` validates only the JWT's user and
@@ -1125,7 +1129,8 @@ export const registerFederatedAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindi
           return c.json(HANDOFF_INVALID_BODY, 401);
         }
 
-        const tokens = jwtUtil.generateTokens(user);
+        // The provider's authentication is the second factor, so no Crowi challenge.
+        const tokens = reissueSession(crowi, { user, amr: ['ext'], authTime: unixSeconds(new Date()) });
         return c.json({ ...tokens, user: toAuthUser(user) }, 200);
       } catch (err) {
         debug('handoff failed: %s', (err as Error).message);

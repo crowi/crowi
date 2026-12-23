@@ -5,6 +5,7 @@ import { createHonoApp } from 'src/hono/app';
 import { buildProviderRedirect, completeFederatedCallback, registerFederatedAuthRoutes } from 'src/hono/handlers/federated-auth';
 import type { UserDocument } from 'src/models/user';
 import type { FederatedHandoffStore } from 'src/service/federated-handoff';
+import { enrollTotpForTest } from 'src/test/mfa-fixtures';
 import { createLinkCompletionStore } from 'src/service/link-completion';
 import * as externalRoleSync from 'src/service/page-access/external-role-sync';
 import { failQueriesOf } from 'src/test/authorization-fixtures';
@@ -809,6 +810,47 @@ describe('federated auth (RFC-0014 phase 1)', () => {
         body: JSON.stringify({ code, proof }),
       });
       expect(secondRes.status).toBe(409);
+    });
+
+    describe('session generation and two-factor', () => {
+      /** Runs the flow up to the handoff code, then lets the caller change the account before redeeming it. */
+      async function redeemAfter(tag: string, between: (user: UserDocument) => Promise<unknown>) {
+        const user = await seedActiveUser(`${tag}@example.com`, tag);
+        await seedResolvedIdentity(user, 'fed-oauth2', 'oauth2-user-1');
+        await enrollTotpForTest(crowi, user._id);
+        const localApp = buildLocalApp({ resolve: async () => ({ kind: 'resolved', user }) });
+        const keyPair = await createSenderKeyPair();
+        const startRes = await localApp.request(`/auth/providers/fed-oauth2/start?${await buildStartQuery('fed-oauth2', '/dashboard', keyPair)}`);
+        const cookie = extractStateCookie({ headers: Object.fromEntries(startRes.headers.entries()) });
+        const state = new URL(startRes.headers.get('location') as string).searchParams.get('state') as string;
+        const restoreFetch = mockFetch(jest.fn(async () => new Response(JSON.stringify({ access_token: 'tok' }), { status: 200 })) as unknown as typeof fetch);
+        let callbackRes: Response;
+        try {
+          callbackRes = await localApp.request(`/auth/providers/fed-oauth2/callback?code=abc&state=${state}`, { headers: { cookie } });
+        } finally {
+          restoreFetch();
+        }
+        const code = new URL(callbackRes.headers.get('location') as string).searchParams.get('code') as string;
+        await between(user);
+        return localApp.request('/auth/handoff', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ code, proof: await buildHandoffProof(code, keyPair) }),
+        });
+      }
+
+      test('a two-factor account signs in through the provider with amr ext and no Crowi challenge', async () => {
+        const res = await redeemAfter('fed-handoff-ext', async () => undefined);
+        expect(res.status).toBe(200);
+        const body = (await res.json()) as { accessToken: string };
+        expect(createJwtUtil(crowi).verifyToken(body.accessToken, 'access')).toMatchObject({ amr: ['ext'], authTime: expect.any(Number) });
+      });
+
+      test('a code issued before the session generation moved is refused like any other invalid code', async () => {
+        const res = await redeemAfter('fed-handoff-stale', (user) => crowi.model('User').collection.updateOne({ _id: user._id }, { $inc: { authVersion: 1 } }));
+        expect(res.status).toBe(401);
+        expect(((await res.json()) as { error: { code: string } }).error.code).toBe('FEDERATED_HANDOFF_INVALID');
+      });
     });
 
     test('AC-6 — an attacker who steals the start URL and completes the IdP flow with their OWN account cannot redeem the handoff without the victim sender key', async () => {

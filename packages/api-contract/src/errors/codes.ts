@@ -27,6 +27,8 @@ export const ERROR_CODES = [
   'USER_INVITED',
   'USER_NOT_ACTIVE',
   'EMAIL_NOT_CONFIRMED',
+  'AUTH_REQUEST_REJECTED',
+  'TWO_FACTOR_INVALID',
   // --- generic / transport ---
   'INTERNAL_ERROR',
   'VALIDATION_ERROR',
@@ -59,6 +61,7 @@ export const ERROR_CODES = [
   'EMAIL_TAKEN',
   'EMAIL_NOT_ALLOWED',
   // --- token-based flows (activation / invite / reset / email change) ---
+  'ACTIVATION_ALREADY_COMPLETED',
   'INVALID_ACTIVATION_TOKEN',
   'INVALID_INVITE_TOKEN',
   'INVITE_ALREADY_ACCEPTED',
