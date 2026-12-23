@@ -1028,7 +1028,7 @@ describe('Routes /api/oauth (Hono)', () => {
       expect(res.body.code_challenge_methods_supported).toEqual(['S256']);
       expect(res.body.grant_types_supported).toEqual(expect.arrayContaining(['authorization_code', 'refresh_token', DEVICE_GRANT]));
       expect(res.body.response_types_supported).toEqual(['code']);
-      expect(res.body.scopes_supported).toEqual(expect.arrayContaining(['pages:read', 'pages:write']));
+      expect(res.body.scopes_supported).toEqual(expect.arrayContaining(['pages:read', 'pages:write', 'feeds:read', 'feeds:write']));
       expect(res.body.scopes_supported).not.toContain('admin:read');
       expect(res.body.token_endpoint_auth_methods_supported).toContain('none');
       expect(res.body.authorization_response_iss_parameter_supported).toBe(true);
