@@ -108,6 +108,7 @@ import { federatedRegistrationRoutes } from './contracts/federated-registration'
 import { installerRoutes } from './contracts/installer';
 import { inviteAcceptRoutes } from './contracts/invite-accept';
 import { meRoutes } from './contracts/me';
+import { meTwoFactorRoutes } from './contracts/me-two-factor';
 import { notificationRoutes } from './contracts/notification';
 import { oauthRoutes } from './contracts/oauth';
 import { oauthSessionRoutes } from './contracts/oauth-session';
@@ -1321,6 +1322,17 @@ const adminAiIntegrationsContractApp = new OpenAPIHono()
 /** `POST /auth/two-factor/verify`, on its own chain (TS2589 mitigation, see the file header). */
 const twoFactorContractApp = new OpenAPIHono().openapi(twoFactorRoutes.twoFactorVerifyRoute, (c) => c.json(stubTokens, 200));
 
+/** `/me/two-factor*`, on its own chain (same TS2589 mitigation). */
+const meTwoFactorContractApp = new OpenAPIHono()
+  .openapi(meTwoFactorRoutes.getTwoFactorStatusRoute, (c) =>
+    c.json({ enabled: false, enabledAt: null, backupCodesRemaining: 0, backupCodesConfirmed: false, hasPassword: true, encryptionAvailable: true }, 200),
+  )
+  .openapi(meTwoFactorRoutes.startTwoFactorSetupRoute, (c) => c.json({ otpauthUri: '', manualEntrySecret: '', expiresAt: '' }, 200))
+  .openapi(meTwoFactorRoutes.confirmTwoFactorSetupRoute, (c) => c.json({ ...stubTokens, backupCodes: [], backupCodesGeneratedAt: '' }, 200))
+  .openapi(meTwoFactorRoutes.acknowledgeBackupCodesRoute, (c) => c.json({ backupCodesConfirmed: true }, 200))
+  .openapi(meTwoFactorRoutes.regenerateBackupCodesRoute, (c) => c.json({ ...stubTokens, backupCodes: [], backupCodesGeneratedAt: '' }, 200))
+  .openapi(meTwoFactorRoutes.disableTwoFactorRoute, (c) => c.json({ disabled: true as const }, 200));
+
 /**
  * OAuth 2.0 authorization-server endpoints (RFC-0010 Phase 3) plus the
  * self-service OAuth session list/revoke endpoints — 12 routes. Kept on
@@ -1419,6 +1431,7 @@ export type SelfAccessContractApp = typeof selfAccessContractApp;
 export type AdminAuthorizationContractApp = typeof adminAuthorizationContractApp;
 export type OAuthContractApp = typeof oauthContractApp;
 export type TwoFactorContractApp = typeof twoFactorContractApp;
+export type MeTwoFactorContractApp = typeof meTwoFactorContractApp;
 export type FederatedAuthContractApp = typeof federatedAuthContractApp;
 export type FederatedRegistrationContractApp = typeof federatedRegistrationContractApp;
 
@@ -1470,6 +1483,7 @@ export type CrowiApiClient = ReturnType<typeof hc<AppAuthMeUserChain>> &
   ReturnType<typeof hc<AdminAuthorizationContractApp>> &
   ReturnType<typeof hc<OAuthContractApp>> &
   ReturnType<typeof hc<TwoFactorContractApp>> &
+  ReturnType<typeof hc<MeTwoFactorContractApp>> &
   ReturnType<typeof hc<FederatedAuthContractApp>> &
   ReturnType<typeof hc<FederatedRegistrationContractApp>>;
 

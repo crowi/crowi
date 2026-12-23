@@ -1,0 +1,144 @@
+'use client';
+
+import type { TwoFactorBackupCodesResponse, TwoFactorMethod } from '@crowi/api-contract';
+import { m } from '@paraglide/messages.js';
+import { useEffect, useId, useState } from 'react';
+import { Button } from '@/components/ui/button';
+import { DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { FormErrorList } from '@/components/ui/form-error-list';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { clearTokens } from '@/lib/auth-token';
+import { useDisableTwoFactor, useRegenerateBackupCodes } from '@/lib/use-two-factor';
+import { BackupCodesStep, TwoFactorDialogShell } from './two-factor-dialog-shell';
+
+type Mode = 'regenerate' | 'disable';
+
+interface Props {
+  mode: Mode;
+  open: boolean;
+  onOpenChange: (open: boolean) => void;
+  onRestoreFocus: () => void;
+}
+
+export function TwoFactorFactorDialog({ mode, open, onOpenChange, onRestoreFocus }: Props) {
+  return (
+    <TwoFactorDialogShell open={open} onOpenChange={onOpenChange} onRestoreFocus={onRestoreFocus}>
+      {(setLocked) => <FactorFlow mode={mode} open={open} setLocked={setLocked} onClose={() => onOpenChange(false)} />}
+    </TwoFactorDialogShell>
+  );
+}
+
+function FactorFlow({ mode, open, setLocked, onClose }: { mode: Mode; open: boolean; setLocked: (locked: boolean) => void; onClose: () => void }) {
+  const id = useId();
+  const [password, setPassword] = useState('');
+  const [method, setMethod] = useState<TwoFactorMethod>('totp');
+  const [code, setCode] = useState('');
+  const [regenerated, setRegenerated] = useState<Pick<TwoFactorBackupCodesResponse, 'backupCodes' | 'backupCodesGeneratedAt'> | null>(null);
+  const regenerate = useRegenerateBackupCodes();
+  const disable = useDisableTwoFactor();
+
+  const { cancel: cancelRegenerate } = regenerate;
+  const { cancel: cancelDisable } = disable;
+  useEffect(() => {
+    if (open) return;
+    cancelRegenerate();
+    cancelDisable();
+  }, [open, cancelRegenerate, cancelDisable]);
+
+  if (regenerated) {
+    return (
+      <BackupCodesStep
+        codes={regenerated.backupCodes}
+        generatedAt={regenerated.backupCodesGeneratedAt}
+        setLocked={setLocked}
+        onClose={onClose}
+        onDone={onClose}
+      />
+    );
+  }
+
+  const isDisable = mode === 'disable';
+  const isTotp = method === 'totp';
+  const action = isDisable ? disable : regenerate;
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const input = { password, method, code };
+    if (isDisable) {
+      if (!(await disable.run(input))) return;
+      clearTokens();
+      // A full navigation: the signed-out redirect of the `(auth)` layout would replace `notice`.
+      window.location.assign('/login?notice=two_factor_disabled');
+      return;
+    }
+    const result = await regenerate.run(input);
+    if (!result) return;
+    setPassword('');
+    setCode('');
+    setRegenerated({ backupCodes: result.backupCodes, backupCodesGeneratedAt: result.backupCodesGeneratedAt });
+  };
+
+  return (
+    <>
+      <DialogHeader>
+        <DialogTitle>{isDisable ? m['me.two_factor.disable_heading']() : m['me.two_factor.regenerate']()}</DialogTitle>
+        <DialogDescription>{isDisable ? m['me.two_factor.disable_body']() : m['me.two_factor.regenerate_help']()}</DialogDescription>
+      </DialogHeader>
+      <FormErrorList errors={action.error ? [action.error.message] : []} />
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <div className="space-y-2">
+          <Label htmlFor={`${id}-password`}>{m['me.two_factor.password_label']()}</Label>
+          <p id={`${id}-password-help`} className="text-muted-foreground text-xs">
+            {m['me.two_factor.password_help']()}
+          </p>
+          <Input
+            id={`${id}-password`}
+            type="password"
+            autoComplete="current-password"
+            aria-describedby={`${id}-password-help`}
+            maxLength={256}
+            value={password}
+            onChange={(e) => setPassword(e.target.value)}
+            required
+            autoFocus
+          />
+        </div>
+        <div className="space-y-2">
+          <Label htmlFor={`${id}-code`}>{isTotp ? m['me.two_factor.factor_code_label']() : m['me.two_factor.factor_backup_label']()}</Label>
+          <p id={`${id}-code-help`} className="text-muted-foreground text-xs">
+            {isTotp ? m['me.two_factor.factor_code_help']() : m['me.two_factor.factor_backup_help']()}
+          </p>
+          <Input
+            id={`${id}-code`}
+            type="text"
+            inputMode={isTotp ? 'numeric' : 'text'}
+            autoComplete={isTotp ? 'one-time-code' : 'off'}
+            autoCapitalize={isTotp ? undefined : 'characters'}
+            spellCheck={false}
+            pattern={isTotp ? '\\d{6}' : undefined}
+            maxLength={isTotp ? 6 : 64}
+            aria-describedby={`${id}-code-help`}
+            value={code}
+            onChange={(e) => setCode(e.target.value)}
+            required
+          />
+          <Button
+            type="button"
+            variant="link"
+            className="h-auto whitespace-normal p-0"
+            onClick={() => {
+              setMethod(isTotp ? 'backup_code' : 'totp');
+              setCode('');
+            }}
+          >
+            {isTotp ? m['me.two_factor.factor_use_backup']() : m['me.two_factor.factor_use_app']()}
+          </Button>
+        </div>
+        <Button type="submit" variant={isDisable ? 'destructive' : 'default'} className="w-full" disabled={action.pending}>
+          {isDisable ? m['me.two_factor.disable_confirm']() : m['me.two_factor.regenerate_confirm']()}
+        </Button>
+      </form>
+    </>
+  );
+}

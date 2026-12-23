@@ -38,6 +38,7 @@ export * from './schemas/installer';
 export * from './schemas/invite-accept';
 export * from './schemas/mail-token';
 export * from './schemas/me';
+export * from './schemas/me-two-factor';
 export * from './schemas/notification';
 export * from './schemas/oauth';
 export * from './schemas/oauth-endpoints';

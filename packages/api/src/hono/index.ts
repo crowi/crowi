@@ -100,6 +100,7 @@ import { registerHealthRoutes } from './handlers/health';
 import { registerInstallerRoutes } from './handlers/installer';
 import { registerInviteAcceptRoutes } from './handlers/invite-accept';
 import { registerMeRoutes } from './handlers/me';
+import { registerMeTwoFactorRoutes } from './handlers/me-two-factor';
 import { registerMemberListRoutes } from './handlers/member-list-route';
 import { registerNotificationRoutes } from './handlers/notification';
 import { registerOAuthRoutes } from './handlers/oauth';
@@ -300,13 +301,15 @@ export const buildHonoApp = (crowi: Crowi) => {
   // jwtAuth apply, so it registers right after `registerAccessTokenRoutes`
   // for the same reason.
   const withOAuthSession = registerOAuthSessionRoutes(withAccessToken, crowi);
+  // Self-service two-factor settings (`/me/two-factor*`), also on the `/me/*` jwtAuth apply.
+  const withMeTwoFactor = registerMeTwoFactorRoutes(withOAuthSession, crowi);
   // RFC-0010 Phase 3/4 — OAuth authorization-server endpoints. `/oauth/token`,
   // `/oauth/revoke`, `/.well-known/oauth-authorization-server`,
   // `/oauth/device/authorize` and `GET /oauth/device` are public;
   // `/oauth/authorize/context`, `/oauth/authorize`, `/oauth/authorize/deny` and `/oauth/device/verify` install their own per-path
   // `createJwtAuth` (no prefix overlap with any other handler's broad apply,
   // so they are self-contained).
-  const withOAuth = registerOAuthRoutes(withOAuthSession, crowi);
+  const withOAuth = registerOAuthRoutes(withMeTwoFactor, crowi);
   // The repositories below are built once, before the first register call that takes them, and shared by the user page
   // lists and the page relation reads.
   const userRepository = createMongooseUserRepository(crowi.model('User'));

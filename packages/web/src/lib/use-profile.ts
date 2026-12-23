@@ -5,6 +5,7 @@ import { getLocale, setLocale, locales, type Locale } from '@paraglide/runtime.j
 import type { Theme, UpdatePasswordRequest, UpdateProfileRequest } from '@crowi/api-contract';
 import { apiClient } from './api-client';
 import { storeTokens } from './auth-token';
+import { twoFactorKeys } from './use-two-factor';
 
 function profileLangToLocale(lang: string | undefined | null): Locale | null {
   if (!lang) return null;
@@ -138,6 +139,8 @@ export function useDeletePicture() {
 }
 
 export function useUpdatePassword() {
+  const queryClient = useQueryClient();
+
   return useMutation({
     mutationFn: async (data: UpdatePasswordRequest) => {
       const response = await apiClient.me.password.$put({ json: data });
@@ -158,6 +161,10 @@ export function useUpdatePassword() {
         throw new Error(errors.length > 0 ? errors.join(', ') : body.message || 'Failed to update password');
       }
       throw new Error('Failed to update password');
+    },
+    // Whether the account has a password decides what the two-factor card offers.
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: twoFactorKeys.status() });
     },
   });
 }

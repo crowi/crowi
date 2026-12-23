@@ -71,6 +71,7 @@ import {
   installerRoutes,
   inviteAcceptRoutes,
   meRoutes,
+  meTwoFactorRoutes,
   accessTokenRoutes,
   oauthSessionRoutes,
   oauthRoutes,
@@ -159,6 +160,12 @@ import {
   ListAdminUsersResponseSchema,
   ListOAuthSessionsResponseSchema,
   OAuthSessionSchema,
+  TwoFactorAcknowledgeResponseSchema,
+  TwoFactorBackupCodesResponseSchema,
+  TwoFactorDisableResponseSchema,
+  TwoFactorSelfServiceErrorSchema,
+  TwoFactorSetupResponseSchema,
+  TwoFactorStatusResponseSchema,
   ListAttachmentsResponseSchema,
   ListDraftsResponseSchema,
   ListPagesRequestSchema,
@@ -277,6 +284,14 @@ const schemas = [
   // OAuth session list/revoke
   ['OAuthSession', OAuthSessionSchema],
   ['ListOAuthSessionsResponse', ListOAuthSessionsResponseSchema],
+
+  // two-factor self-service
+  ['TwoFactorStatusResponse', TwoFactorStatusResponseSchema],
+  ['TwoFactorSetupResponse', TwoFactorSetupResponseSchema],
+  ['TwoFactorBackupCodesResponse', TwoFactorBackupCodesResponseSchema],
+  ['TwoFactorAcknowledgeResponse', TwoFactorAcknowledgeResponseSchema],
+  ['TwoFactorDisableResponse', TwoFactorDisableResponseSchema],
+  ['TwoFactorSelfServiceError', TwoFactorSelfServiceErrorSchema],
 
   // user / shared
   ['UserPublic', UserPublicSchema],
@@ -441,6 +456,8 @@ const routeGroups = [
   // Registered right after access-token and before oauth to mirror the
   // buildHonoApp chain.
   oauthSessionRoutes,
+  // Self-service two-factor settings, also under `/me/*`.
+  meTwoFactorRoutes,
   // RFC-0010 Phase 3 — OAuth authorization-server endpoints (authorize /
   // token / revoke / discovery). Registered after access-token to mirror
   // the buildHonoApp chain.

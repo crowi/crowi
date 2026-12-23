@@ -12,6 +12,7 @@ export * from './password-reset';
 export * from './activation';
 export * from './email-change';
 export * from './me';
+export * from './me-two-factor';
 export * from './access-token';
 export * from './oauth-session';
 export * from './oauth';

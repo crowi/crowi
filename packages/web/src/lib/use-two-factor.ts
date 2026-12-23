@@ -1,0 +1,141 @@
+'use client';
+
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import type { TwoFactorBackupCodesResponse, TwoFactorFactorRequest, TwoFactorSetupResponse, TwoFactorStatusResponse } from '@crowi/api-contract';
+import { m } from '@paraglide/messages.js';
+import { apiClient } from './api-client';
+import { storeTokens } from './auth-token';
+import { errorMessage } from './error-message';
+
+export const twoFactorKeys = {
+  all: ['two-factor'] as const,
+  status: () => [...twoFactorKeys.all, 'status'] as const,
+};
+
+/** A localized `message`, plus the wire `code` when the server answered. */
+export type TwoFactorError = Error & { code?: string };
+
+async function toError(response: { json: () => Promise<unknown> }): Promise<TwoFactorError> {
+  const body = (await response.json().catch(() => undefined)) as { error?: { code?: string; message?: string } } | undefined;
+  const error: TwoFactorError = new Error(errorMessage(body?.error?.code, body?.error?.message));
+  error.code = body?.error?.code;
+  return error;
+}
+
+export function useTwoFactorStatus() {
+  return useQuery({
+    queryKey: twoFactorKeys.status(),
+    queryFn: async (): Promise<TwoFactorStatusResponse> => {
+      const response = await apiClient.me['two-factor'].$get();
+      if (response.status !== 200) throw await toError(response);
+      return response.json();
+    },
+  });
+}
+
+/**
+ * Sends one request that carries a password, a code or a secret. Deliberately not
+ * a React Query mutation: the MutationCache would keep the input and the
+ * response, and would replay a request paused while offline.
+ *
+ * `run` resolves to the response, or `undefined` when it failed (see `error`) or
+ * was cancelled. A response arriving after `cancel` is dropped, tokens included.
+ */
+function useTwoFactorAction<Input, Output>(send: (input: Input, signal: AbortSignal) => Promise<Output>, onSuccess: (output: Output) => void) {
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<TwoFactorError | null>(null);
+  const controllerRef = useRef<AbortController | null>(null);
+
+  const cancel = useCallback(() => {
+    controllerRef.current?.abort();
+    controllerRef.current = null;
+  }, []);
+  useEffect(() => cancel, [cancel]);
+
+  const reset = useCallback(() => setError(null), []);
+
+  const run = async (input: Input): Promise<Output | undefined> => {
+    cancel();
+    const controller = new AbortController();
+    controllerRef.current = controller;
+    setPending(true);
+    setError(null);
+    try {
+      const output = await send(input, controller.signal);
+      if (controller.signal.aborted) return undefined;
+      onSuccess(output);
+      setPending(false);
+      return output;
+    } catch (e) {
+      if (controller.signal.aborted) return undefined;
+      // Without a `code` it never reached an answer: the transport's own message is not for the user.
+      setError(e instanceof Error && 'code' in e ? (e as TwoFactorError) : new Error(m['auth.common.server_error']()));
+      setPending(false);
+      return undefined;
+    }
+  };
+
+  return { pending, error, run, cancel, reset };
+}
+
+function useInvalidateStatus() {
+  const queryClient = useQueryClient();
+  return () => {
+    queryClient.invalidateQueries({ queryKey: twoFactorKeys.status() });
+  };
+}
+
+export function useStartTwoFactorSetup() {
+  return useTwoFactorAction(
+    async (input: { password: string }, signal): Promise<TwoFactorSetupResponse> => {
+      const response = await apiClient.me['two-factor'].setup.$post({ json: input }, { init: { signal } });
+      if (response.status !== 200) throw await toError(response);
+      return response.json();
+    },
+    () => {},
+  );
+}
+
+/** Enabling and regenerating revoke the current token; the response carries the replacement. */
+function useBackupCodesAction<Input>(send: (input: Input, signal: AbortSignal) => Promise<TwoFactorBackupCodesResponse>) {
+  const invalidate = useInvalidateStatus();
+  return useTwoFactorAction(send, (body) => {
+    storeTokens(body, body.expiresIn);
+    invalidate();
+  });
+}
+
+export function useConfirmTwoFactorSetup() {
+  return useBackupCodesAction(async (input: { code: string }, signal) => {
+    const response = await apiClient.me['two-factor'].setup.confirm.$post({ json: input }, { init: { signal } });
+    if (response.status !== 200) throw await toError(response);
+    return response.json();
+  });
+}
+
+export function useRegenerateBackupCodes() {
+  return useBackupCodesAction(async (input: TwoFactorFactorRequest, signal) => {
+    const response = await apiClient.me['two-factor']['backup-codes'].regenerate.$post({ json: input }, { init: { signal } });
+    if (response.status !== 200) throw await toError(response);
+    return response.json();
+  });
+}
+
+export function useAcknowledgeBackupCodes() {
+  const invalidate = useInvalidateStatus();
+  return useTwoFactorAction(async (input: { backupCodesGeneratedAt: string }, signal) => {
+    const response = await apiClient.me['two-factor']['backup-codes'].acknowledge.$post({ json: input }, { init: { signal } });
+    if (response.status !== 200) throw await toError(response);
+    return response.json();
+  }, invalidate);
+}
+
+export function useDisableTwoFactor() {
+  const invalidate = useInvalidateStatus();
+  return useTwoFactorAction(async (input: TwoFactorFactorRequest, signal) => {
+    const response = await apiClient.me['two-factor'].$delete({ json: input }, { init: { signal } });
+    if (response.status !== 200) throw await toError(response);
+    return response.json();
+  }, invalidate);
+}
