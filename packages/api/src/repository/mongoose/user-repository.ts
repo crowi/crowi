@@ -1,6 +1,7 @@
 import { Types } from 'mongoose';
 
 import type { UserDocument, UserModel } from 'src/models/user';
+import { isValidObjectId } from 'src/util/object-id';
 import { toPlainPageUserSource } from 'src/util/ts-rest-helpers';
 
 import type { UserProfileRow, UserRepository } from '../user-repository';
@@ -26,6 +27,15 @@ export const createMongooseUserRepository = (users: UserModel): UserRepository =
   findById: async (id) => {
     const user = await users.findById(id);
     return user ? toUserProfileRow(user) : null;
+  },
+  findByUsernames: async (usernames) => {
+    if (usernames.length === 0) return [];
+    return (await users.find({ username: { $in: [...usernames] } }).exec()).map(toUserProfileRow);
+  },
+  findByIds: async (ids) => {
+    const valid = ids.filter(isValidObjectId);
+    if (valid.length === 0) return [];
+    return (await users.find({ _id: { $in: valid.map((id) => new Types.ObjectId(id)) } }).exec()).map(toUserProfileRow);
   },
   findPageChildUpdatersByIds: async (ids) => {
     if (ids.length === 0) return [];
