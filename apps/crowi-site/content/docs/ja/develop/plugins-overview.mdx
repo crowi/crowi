@@ -72,7 +72,7 @@ Crowi のプラグインは、貢献する拡張ポイントによっておお�
 「runner」という語が指す 2 つのものを混同しないでください。
 
 - **runner プロジェクト** は、プラグインを *所有* する小さな api ランタイム
-  プロジェクトです。`@crowi/api` と選んだ `@crowi/plugin-*` を依存に持つ
+  プロジェクトです。`@crowi/api`、必須の 3 つのデフォルトプラグイン (`@crowi/plugin-storage-local` / `@crowi/plugin-search-mongo` / `@crowi/plugin-mail-smtp`)、選んだ `@crowi/plugin-*` を依存に持つ
   `package.json`、`crowi.config.json`、`.env` からなる通常の npm
   プロジェクトです。モノレポにはリファレンス実装 **`apps/crowi-runner`**
   (パッケージ名 `@crowi/runner-app`、private) が同梱されており、

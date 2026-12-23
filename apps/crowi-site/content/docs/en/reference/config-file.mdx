@@ -16,7 +16,7 @@ description: Fields and driver names of crowi.config.json
 
 The defaults above apply when the file is missing and when a key is omitted. Content that does not match the schema fails at boot.
 
-Three plugins load on every boot without appearing in `plugins`: `@crowi/plugin-storage-local`, `@crowi/plugin-search-mongo` and `@crowi/plugin-mail-smtp`.
+Three plugins load on every boot without appearing in `plugins`: `@crowi/plugin-storage-local`, `@crowi/plugin-search-mongo` and `@crowi/plugin-mail-smtp`. In your own runner, all three must still be dependencies in `package.json`.
 
 ## Driver names
 
