@@ -101,6 +101,33 @@ describe('page search work (I)', () => {
     expect(row?.requested).toBeGreaterThan(row?.completed ?? 0);
   });
 
+  it('writes every owed page when each batch runs out of its time budget', async () => {
+    const pageIds = [await settledPage('slow-1'), await settledPage('slow-2'), await settledPage('slow-3')];
+    for (const pageId of pageIds) await enqueuePageSearchWork(crowi, pageId);
+    const driver = buildDriver();
+    const realNow = Date.now.bind(Date);
+    let elapsed = 0;
+    const clock = jest.spyOn(Date, 'now').mockImplementation(() => realNow() + elapsed);
+    const write = driver.index;
+    driver.index = async (doc) => {
+      await write(doc);
+      elapsed += 6_000;
+    };
+    try {
+      await withDriver(driver, async () => {
+        const first = await drainPageSearchWork(crowi);
+        expect(first.processed).toBe(1);
+        expect(await searchWorkRebuild({ mode: 'retry' }).run({ crowi } as never, {} as never)).toMatchObject({
+          processed: 2,
+          failed: 0,
+        });
+      });
+    } finally {
+      clock.mockRestore();
+    }
+    expect([...driver.indexed].sort()).toEqual(pageIds.map(String).sort());
+  });
+
   it('repairs a held row only inside a maintenance stop, then writes the tickets taken after it', async () => {
     const pageId = await settledPage('repair');
     const driver = buildDriver();

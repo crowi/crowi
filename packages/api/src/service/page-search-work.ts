@@ -148,12 +148,14 @@ export async function strictPageSearchSync(crowi: Crowi, pageId: string | Types.
 export type DrainPageSearchWorkResult = {
   processed: number;
   failures: { pageId: string; reason: SearchIndexFailureReason }[];
+  /** The last row this call drove, to pass as the next call's exclusive `after`; null when nothing is left. */
   next: Types.ObjectId | null;
 };
 
 /**
  * The explicit sweep over owed, unowned rows (at most 100 and 5 seconds of step starts per call): each is driven by
- * the same worker. A held row is not touched here; it belongs to the maintenance repair.
+ * the same worker. The first row runs whatever the clock says, so every call moves the cursor. A held row is not
+ * touched here; it belongs to the maintenance repair.
  */
 export async function drainPageSearchWork(
   crowi: Crowi,
@@ -165,9 +167,9 @@ export async function drainPageSearchWork(
   const result: DrainPageSearchWorkResult = { processed: 0, failures: [], next: null };
   if (!searcher) return result;
   const deadline = Date.now() + DRAIN_BUDGET_MS;
-  for (const row of rows) {
-    if (Date.now() >= deadline) {
-      result.next = row._id;
+  for (const [index, row] of rows.entries()) {
+    if (index > 0 && Date.now() >= deadline) {
+      result.next = rows[index - 1]._id;
       return result;
     }
     const outcome = await runPageSearchWork(crowi, row.pageId, searcher);
