@@ -1,6 +1,7 @@
 import { Suspense } from 'react';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { CreatingPagesClient } from './creating-pages-client';
+import { initRequestLocale } from '@/lib/request-locale';
 import { m } from '@paraglide/messages.js';
 
 /**
@@ -10,7 +11,8 @@ import { m } from '@paraglide/messages.js';
  * provides the New page flow. See
  * `docs/rfcs/0004-editor-ux-enhancement.md` §"Creating pages view".
  */
-export default function CreatingPagesPage() {
+export default async function CreatingPagesPage() {
+  await initRequestLocale();
   return (
     <Suspense fallback={<LoadingSpinner message={m['creating_pages.loading']()} />}>
       <CreatingPagesClient />
