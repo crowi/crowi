@@ -60,13 +60,12 @@ export function rethrowPermissionReadError(err: unknown, neededScope: string | n
  * with an actionable "this instance may not support <command>" hint
  * (RFC-0012 §3.4 degrade-on-404). Mirrors {@link rethrowScopeHint}.
  *
- * Use this only on routes ABOVE the v2 floor (e.g. `POST /pages/rename-subtree`):
- * a 404 there is ambiguous between "missing route" and "nothing matched", and
- * for an older server the former is the likely cause, so the hint is the more
- * useful message. `commandName` names the command in the hint.
+ * Use this only on routes ABOVE the v2 floor (e.g. `POST /pages/rename-subtree`).
+ * A missing route answers no API code, so `PAGE_NOT_FOUND` proves the route exists
+ * and keeps the server's message. `commandName` names the command in the hint.
  */
 export function rethrowNewerEndpointHint(err: unknown, commandName: string): never {
-  if (err instanceof CliError && err.status === 404) {
+  if (err instanceof CliError && err.status === 404 && err.apiCode !== 'PAGE_NOT_FOUND') {
     throw new CliError(`this Crowi instance may not support \`${commandName}\` (requires a newer Crowi version).`, {
       exitCode: EXIT.NOT_FOUND,
       apiCode: err.apiCode,
