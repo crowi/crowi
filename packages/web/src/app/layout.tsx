@@ -1,4 +1,3 @@
-import { baseLocale, isLocale, overwriteGetLocale } from '@paraglide/runtime.js';
 import type { Metadata } from 'next';
 import { Geist, Geist_Mono, Noto_Sans_JP } from 'next/font/google';
 import { headers } from 'next/headers';
@@ -8,8 +7,8 @@ import { Providers } from '@/lib/providers';
 import { CSP_NONCE_HEADER } from '@/lib/csp';
 import { publicRuntimeEnvScript } from '@/lib/public-runtime-env';
 import { readingWidthBootstrapScript } from '@/lib/reading-width';
+import { initRequestLocale } from '@/lib/request-locale';
 import { zodJitlessScript } from '@/lib/zod-jitless';
-import { PARAGLIDE_LOCALE_HEADER } from '@/proxy';
 import './globals.css';
 
 // Two-font stack: Geist for Latin glyphs (covers most ASCII UI strings)
@@ -45,15 +44,8 @@ export default async function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  // Bridge the per-request locale from proxy.ts (which resolves it from the
-  // cookie) into the Server Component runtime. paraglideMiddleware's
-  // AsyncLocalStorage doesn't survive across `NextResponse.next()`, so we
-  // read the header it forwarded and overwrite getLocale for this request.
-  const requestHeaders = await headers();
-  const headerLocale = requestHeaders.get(PARAGLIDE_LOCALE_HEADER);
-  const locale = headerLocale && isLocale(headerLocale) ? headerLocale : baseLocale;
-  overwriteGetLocale(() => locale);
-  const nonce = requestHeaders.get(CSP_NONCE_HEADER) ?? undefined;
+  const locale = await initRequestLocale();
+  const nonce = (await headers()).get(CSP_NONCE_HEADER) ?? undefined;
 
   // suppressHydrationWarning on <html>: next-themes injects the resolved theme
   // as a class via a blocking inline script before React hydrates, so the
@@ -87,7 +79,7 @@ export default async function RootLayout({
           hydrates. Suppressing here only silences the one <body> node — real
           mismatches in descendants are still reported. */}
       <body suppressHydrationWarning className={`${geistSans.variable} ${notoSansJp.variable} ${geistMono.variable} antialiased`}>
-        {/* Mirror the Server-Component `overwriteGetLocale` above into the
+        {/* Mirror the Server-Component locale above into the
             client module graph so Client Components (which use a separate
             module instance during SSR) render the same locale on the server
             and on hydration. See locale-bridge.tsx. */}
