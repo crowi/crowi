@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { test } from 'node:test';
-import { findRcImageRefs } from './check-site-image-tags.mjs';
+import { findRcImageRefs, findRunnerExampleProblems } from './check-site-image-tags.mjs';
 import { cleanup, tmpDir, write } from './release-test-fixture.mjs';
 
 const SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), 'check-site-image-tags.mjs');
@@ -57,6 +57,30 @@ test('the README is scanned too, since it gives the same pull commands', () => {
       findRcImageRefs(root).map((r) => `${r.file}:${r.line} ${r.ref}`),
       ['README.md:4 crowi/crowi:rc', 'README.md:5 crowi/crowi-web:rc'],
     );
+  } finally {
+    cleanup(root);
+  }
+});
+
+test('reports a runner example that is outdated or cannot boot', () => {
+  const root = tmpDir('site-tags-');
+  const doc = 'apps/crowi-site/content/docs/en/operations/self-hosting.mdx';
+  const defaults = { '@crowi/plugin-storage-local': '0.1.0', '@crowi/plugin-search-mongo': '0.1.0', '@crowi/plugin-mail-smtp': '0.1.0' };
+  const example = (dependencies, image) => `text\n\`\`\`json title="package.json"\n${JSON.stringify({ dependencies })}\n\`\`\`\nThe set in the \`${image}\` image.\n`;
+  try {
+    for (const [name, version] of Object.entries({ '@crowi/api': '2.0.1', ...defaults })) write(root, `packages/${name.slice(7)}/package.json`, JSON.stringify({ name, version }));
+
+    write(root, doc, example({ '@crowi/api': '2.0.1', ...defaults }, '2.0.1'));
+    assert.deepEqual(findRunnerExampleProblems(root), []);
+    assert.equal(run(root).status, 0);
+
+    write(root, doc, example({ '@crowi/api': '2.0.0', ...defaults, '@crowi/plugin-mail-smtp': undefined }, '2.0.0'));
+    assert.deepEqual(findRunnerExampleProblems(root), [
+      `${doc}: @crowi/plugin-mail-smtp is missing, Crowi does not boot without it`,
+      `${doc}: @crowi/api is 2.0.0, released is 2.0.1`,
+      `${doc}: the note below the example names image 2.0.0, released is 2.0.1`,
+    ]);
+    assert.equal(run(root).status, 1);
   } finally {
     cleanup(root);
   }

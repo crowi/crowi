@@ -234,7 +234,9 @@ Three plugins are always loaded as **implicit default plugins** and need no
 configuration: `@crowi/plugin-storage-local`, `@crowi/plugin-search-mongo`,
 and `@crowi/plugin-mail-smtp`. As a result, a fresh install works out of
 the box with **local storage + MongoDB search + SMTP mail** — MongoDB is
-the only required infrastructure.
+the only required infrastructure. The official images include all three.
+In your own runner, keep all three as dependencies in `package.json`
+whichever drivers you use; Crowi fails to start without them.
 
 The runner project is started with its `package.json` `"start": "crowi-api"`
 script (the `crowi-api` bin provided by `@crowi/api`), run from the project

@@ -191,7 +191,7 @@
     "lead": "Major features arrive in minor versions such as 2.1 and 2.2. Smaller improvements and fixes ship as they are ready.",
     "items": [
       { "version": "2.0", "status": "released", "statusLabel": "Released", "title": "A complete rebuild", "body": "A new API and editor, collaborative editing, page-level permissions, MCP, and CLI." },
-      { "version": "2.1", "status": "next", "statusLabel": "Next release", "title": "Connect AI tools with OAuth", "body": "Connect through MCP by approving access in your browser, without pasting a token." },
+      { "version": "2.1", "status": "next", "statusLabel": "Next release", "title": "Work with your AI tools", "body": "Connect through MCP by approving access in your browser. AI can write to a page you are editing without losing your unsaved changes, and HTML artifacts can be embedded in page text." },
       { "version": "2.2", "status": "planned", "statusLabel": "Planned", "title": "Discord sign-in and role sync", "body": "Sign in with Discord and have your server roles reflected in wiki permissions." },
       { "version": "2.3", "status": "planned", "statusLabel": "Planned", "title": "iOS app", "body": "Switch between multiple wikis to read and write from your iPhone or iPad." },
       { "version": "2.4", "status": "planned", "statusLabel": "Planned", "title": "Two-step verification and passkeys", "body": "Support for one-time codes from authenticator apps and sign-in with passkeys." }

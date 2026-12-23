@@ -76,7 +76,9 @@ Two related things share the word "runner" — keep them apart:
 
 - A **runner project** is the small api-runtime project that *owns* the
   plugins. It is an ordinary npm project with a `package.json` depending
-  on `@crowi/api` plus the `@crowi/plugin-*` packages you chose, a
+  on `@crowi/api`, the three required default plugins
+  (`@crowi/plugin-storage-local`, `@crowi/plugin-search-mongo`,
+  `@crowi/plugin-mail-smtp`) and the `@crowi/plugin-*` packages you chose, a
   `crowi.config.json`, and an `.env`. The monorepo ships a reference
   one, **`apps/crowi-runner`** (package name `@crowi/runner-app`,
   private); a self-hosting operator writes their own equivalent.

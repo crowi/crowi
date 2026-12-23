@@ -124,7 +124,7 @@ Bash({ command: 'bash .claude/scripts/pr-merge-watch.sh <N>', description: 'Vers
    **Docker の image (`crowi/crowi:<版>` と `-slim`、`crowi/crowi-web:<版>`) が出ていなければリリースは終わっていない。** 完了の報告と wiki の記録を止め、`docker.yml` の `workflow_dispatch` (`version=v<配布版>`) の実行を頼む (待機中の build が別の run に取り消されることがある。古い版を建て直しても移動 tag は最新の版から動かない)。
 4. **GitHub Release**: `gh release view <tag>` — 集約ノートが生成されているか。prerelease の tag では prerelease で Latest でないこと (`gh release edit <tag> --prerelease --latest=false` で直す)。
 
-   **RC の線のリリースの verify**: `npm view <pkg> dist-tags --json` で `latest` が `-rc.` の版を指していない (stable の版が 1 つも無い package は避けられないので、報告に書いて許す)、`rc` が今回の版であること。Docker は `crowi/crowi:<版>` と `crowi/crowi:rc` があり、`latest` が線の版を指していないこと。**main の stable の verify**: Docker の `latest` が今回の版を指していること。さらに stable の verify では `node scripts/check-site-image-tags.mjs` が通る (site の compose と docs に `crowi/crowi:rc`・`crowi/crowi-web:rc` と `-slim` の参照が残っていない) ことを確かめ、残っていればリリースは終わっていないと報告する (2.0.0 の手順 S0-6)。
+   **RC の線のリリースの verify**: `npm view <pkg> dist-tags --json` で `latest` が `-rc.` の版を指していない (stable の版が 1 つも無い package は避けられないので、報告に書いて許す)、`rc` が今回の版であること。Docker は `crowi/crowi:<版>` と `crowi/crowi:rc` があり、`latest` が線の版を指していないこと。**main の stable の verify**: Docker の `latest` が今回の版を指していること。さらに stable の verify では `node scripts/check-site-image-tags.mjs` が通る (site の compose と docs に `crowi/crowi:rc`・`crowi/crowi-web:rc` と `-slim` の参照が残っていない。自前 runner の `package.json` の例 (`self-hosting.mdx` の ja / en) の版が今回の版と揃っている) ことを確かめ、落ちたら直す commit を作ってから、リリースは終わっていないと報告する (2.0.0 の手順 S0-6)。runner の例は patch のリリースでも毎回古くなる。
 5. **wiki の記録**: team wiki の portal(`/crowi/release/`)が冒頭で「リリースを切るたびに
    **変更点の詳細ページを 1 枚**書き、この表に**一行要約**を足す」と定めている。CI はこれを
    やらないので、**verify がこの 2 つを確認する**(欠けていれば書く。詳細ページと index
