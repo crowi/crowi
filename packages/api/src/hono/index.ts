@@ -27,6 +27,7 @@ import { createMongooseBacklinkRepository } from '../repository/mongoose/backlin
 import { createMongooseBookmarkRepository } from '../repository/mongoose/bookmark-repository';
 import { createMongooseCommentEffects } from '../adapters/mongoose/comment-effects';
 import { createMongooseCommentRepository, toCommentRow } from '../repository/mongoose/comment-repository';
+import { createMongooseFeedRepository } from '../repository/mongoose/feed-repository';
 import { createMongooseLikeRepository } from '../repository/mongoose/like-repository';
 import { createMongooseMemberListRepository } from '../repository/mongoose/member-list-repository';
 import { createMongoosePageRepository } from '../repository/mongoose/page-repository';
@@ -41,6 +42,7 @@ import { createCreatorPageListService } from '../service/creator-page-list';
 import { createPageAutocompleteService } from '../service/page-autocomplete';
 import { createPageChildrenService } from '../service/page-children';
 import { createFederatedHandoffStore } from '../service/federated-handoff';
+import { createFeedServices } from '../service/feed';
 import { createMemberListService } from '../service/member-list';
 import { requireRevisionReaderSnapshot } from '../service/page-access/revision-reachability';
 import { createPageCommentsService } from '../service/page-comments-read';
@@ -66,6 +68,7 @@ import { registerAdminArtifactRoutes } from './handlers/admin/artifact';
 import { registerAdminAuthRoutes } from './handlers/admin/auth';
 import { registerAdminAuthProvidersRoutes } from './handlers/admin/auth-providers';
 import { registerAdminAuthTestSignInRoutes } from './handlers/admin/auth-test-sign-in';
+import { registerAdminFeedDeletionRoutes } from './handlers/admin/feed-deletion';
 import { registerAdminMailRoutes } from './handlers/admin/mail';
 import { registerPageDeletionRoutes } from './handlers/admin/page-deletion';
 import { registerAdminPluginsRoutes } from './handlers/admin/plugins';
@@ -96,6 +99,7 @@ import { registerDraftRoutes } from './handlers/draft';
 import { registerEmailChangeRoutes } from './handlers/email-change';
 import { registerFederatedAuthRoutes } from './handlers/federated-auth';
 import { registerFederatedRegistrationRoutes } from './handlers/federated-registration';
+import { registerFeedRoutes } from './handlers/feed';
 import { registerHealthRoutes } from './handlers/health';
 import { registerInstallerRoutes } from './handlers/installer';
 import { registerInviteAcceptRoutes } from './handlers/invite-accept';
@@ -312,7 +316,7 @@ export const buildHonoApp = (crowi: Crowi) => {
   const seenRepository = createMongooseSeenRepository(crowi.model('Seen'));
   const watcherRepository = createMongooseWatcherRepository(crowi.model('Watcher'));
   const activityRepository = createMongooseActivityRepository(crowi.model('Activity'));
-  const pageRepository = createMongoosePageRepository(crowi.model('Page'));
+  const pageRepository = createMongoosePageRepository(crowi.model('Page'), crowi);
   const pageListReadAuthorizer = createPageListReadAuthorizer(crowi);
   const commentRepository = createMongooseCommentRepository(crowi.model('Comment'));
   const bookmarkRepository = createMongooseBookmarkRepository(crowi.model('Bookmark'));
@@ -521,17 +525,28 @@ export const buildHonoApp = (crowi: Crowi) => {
   // the literal path itself, same single-route install pattern as
   // `/users/autocomplete`. No rate limit.
   const withSearch = registerSearchRoutes(withEmbeddedArtifact, crowi);
+  // RFC-0027 — customized feeds. Shares the Page repository instance: caller access finds each row's evidence in it.
+  const feedServices = createFeedServices({
+    feeds: createMongooseFeedRepository(crowi.model('Feed')),
+    pages: pageRepository,
+    users: userRepository,
+    authorizer: pageListReadAuthorizer,
+    access: pageListAccessAuthorizer,
+    relations: { likes: likeRepository, seen: seenRepository },
+  });
+  const withFeed = registerFeedRoutes(withSearch, crowi, feedServices);
   // Batch 8 — adminCrypto. Two literal paths under `/admin/crypto/*`,
   // admin-only (first time `createJwtAdminRequired` lands on Hono).
-  const withAdminCrypto = registerAdminCryptoRoutes(withSearch, crowi);
+  const withAdminCrypto = registerAdminCryptoRoutes(withFeed, crowi);
   const withPageDeletion = registerPageDeletionRoutes(withAdminCrypto, crowi);
+  const withAdminFeedDeletion = registerAdminFeedDeletionRoutes(withPageDeletion, crowi, feedServices);
   // Batch 9 — the 8 admin sub-contracts (app / auth / security / mail /
   // storage / search / users / plugins). Each handler installs
   // `createJwtAdminRequired(crowi)` broadly on its `/admin/<sub>/*`
   // prefix + the bare `/admin/<sub>` path. No prefix overlap between
   // sub-contracts (every one owns a distinct second-segment literal),
   // so the broad apply pattern is safe.
-  const withAdminApp = registerAdminAppRoutes(withPageDeletion, crowi);
+  const withAdminApp = registerAdminAppRoutes(withAdminFeedDeletion, crowi);
   const withAdminAuth = registerAdminAuthRoutes(withAdminApp, crowi);
   const withAdminAuthProviders = registerAdminAuthProvidersRoutes(withAdminAuth, crowi);
   const withAdminAuthTestSignIn = registerAdminAuthTestSignInRoutes(withAdminAuthProviders, crowi, { getAuthTestResultStore });
