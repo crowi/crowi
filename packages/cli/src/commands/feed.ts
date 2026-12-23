@@ -17,7 +17,7 @@ import type { Command } from 'commander';
 import { resolveBody } from '../lib/body-input';
 import { renderRecords, resolveFormat } from '../lib/format';
 import { authedFetch, CliError, EXIT } from '../lib/http';
-import { render, warn } from '../lib/output';
+import { type OutputOptions, warn } from '../lib/output';
 import {
   DELETED_USER_LABEL,
   FEED_LOGIN_SCOPE,
@@ -36,6 +36,7 @@ interface DefinitionOptions {
   pathGlob?: string[];
   pathPrefix?: string[];
   author?: string[];
+  authorRole?: string[];
   lastUpdater?: string[];
   within?: string;
 }
@@ -88,7 +89,9 @@ export function buildFeedDefinition(options: DefinitionOptions): unknown {
   const match: unknown[] = [];
   if (options.pathGlob) match.push({ field: 'path', op: 'glob', values: options.pathGlob });
   if (options.pathPrefix) match.push({ field: 'path', op: 'prefix', values: options.pathPrefix });
-  if (options.author) match.push({ field: 'author', users: options.author });
+  if (options.author || options.authorRole) {
+    match.push({ field: 'author', ...(options.author ? { users: options.author } : {}), ...(options.authorRole ? { roles: options.authorRole } : {}) });
+  }
   if (options.lastUpdater) match.push({ field: 'lastUpdater', users: options.lastUpdater });
   if (options.within !== undefined) match.push({ field: 'updatedAt', after: { within: options.within } });
   return match.length === 0 ? undefined : { schemaVersion: 1, match, sort: { by: 'updatedAt', dir: 'desc' } };
@@ -118,7 +121,9 @@ async function readDefinition(options: DefinitionOptions): Promise<unknown> {
 async function requireDefinition(options: DefinitionOptions): Promise<unknown> {
   const definition = await readDefinition(options);
   if (definition === undefined) {
-    throw invalid('give a definition with --file, --stdin, or the condition flags (--path-glob, --path-prefix, --author, --last-updater, --within)');
+    throw invalid(
+      'give a definition with --file, --stdin, or the condition flags (--path-glob, --path-prefix, --author, --author-role, --last-updater, --within)',
+    );
   }
   return definition;
 }
@@ -132,8 +137,26 @@ const withDefinitionOptions = (command: Command): Command =>
     .option('--path-glob <glob>', 'match paths by glob, "*" being a whole segment (repeatable)', collect)
     .option('--path-prefix <prefix>', 'match paths by prefix (repeatable)', collect)
     .option('--author <username>', 'match pages created by this user (repeatable)', collect)
+    .option('--author-role <name>', 'match pages created by a member of this role; with --author, either one (repeatable)', collect)
     .option('--last-updater <username>', 'match pages last updated by this user (repeatable)', collect)
     .option('--within <duration>', 'match pages updated within this long: a number followed by h, d or w (e.g. 14d)');
+
+const SHARING_HELP = `
+A workspace feed shows its name, description, path values, usernames and keyword to every active user.
+Role names are shown only to readers who can select those roles; other role entries are hidden and may be
+only partially evaluated. Each reader sees only pages they can read, and may infer role membership from the
+authors of matching pages. "crowi feed schema" lists the roles you can select: without roles:read, only your
+own, so a role saved on the Web can be hidden from you. --author-role needs page access policies.`;
+
+/** DEL and C1 are the control characters JSON leaves raw; escaped, the text parses to the same value. */
+const printableJson = (value: unknown): string =>
+  JSON.stringify(value, null, 2).replace(/[\u007f-\u009f]/g, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
+
+/** `render` for feed values, which carry role names: no JSON it prints can drive the terminal. */
+function renderFeedValue(value: unknown, human: string | (() => string) | undefined, opts: OutputOptions): void {
+  const text = opts.json ? undefined : typeof human === 'function' ? human() : human;
+  process.stdout.write(`${text ?? printableJson(value)}\n`);
+}
 
 const withFormatOptions = (command: Command): Command =>
   command
@@ -158,7 +181,7 @@ const feedLines = (feed: Feed): string[] => [
   `visibility: ${feed.visibility}`,
   `createdAt: ${feed.createdAt}`,
   `updatedAt: ${feed.updatedAt}`,
-  `definition: ${JSON.stringify(feed.definition, null, 2)}`,
+  `definition: ${printableJson(feed.definition)}`,
 ];
 
 const savedText = (verb: string, { feed, notice }: FeedResponse): string =>
@@ -227,7 +250,7 @@ export function registerFeed(program: Command): void {
         reportFeedError(err, { feedId: id });
       }
       warnDegraded(body.feed.degraded);
-      render(body, () => feedLines(body.feed).join('\n'), globals);
+      renderFeedValue(body, () => feedLines(body.feed).join('\n'), globals);
     });
 
   withFormatOptions(feed.command('read <id>').description('Read the pages of a feed, newest first'))
@@ -283,6 +306,7 @@ export function registerFeed(program: Command): void {
     .requiredOption('--name <name>', 'feed name')
     .option('--description <text>', 'feed description')
     .option('--visibility <visibility>', 'private | workspace (default private)')
+    .addHelpText('after', SHARING_HELP)
     .action(async (options: DefinitionOptions & { name: string; description?: string; visibility?: string }, command: Command) => {
       const { profile, globals } = requireProfile(command);
       const request = preflight(CreateFeedRequestSchema, {
@@ -298,7 +322,7 @@ export function registerFeed(program: Command): void {
         reportFeedError(err, { command: 'feed create' });
       }
       warnDegraded(body.feed.degraded);
-      render(body, () => savedText('Created', body), globals);
+      renderFeedValue(body, () => savedText('Created', body), globals);
     });
 
   withDefinitionOptions(feed.command('edit <id>').description('Change a feed you own; what you do not give stays as it is'))
@@ -306,6 +330,7 @@ export function registerFeed(program: Command): void {
     .option('--description <text>', 'new description')
     .option('--clear-description', 'remove the description')
     .option('--visibility <visibility>', 'private | workspace')
+    .addHelpText('after', SHARING_HELP)
     .action(
       async (
         id: string,
@@ -329,7 +354,7 @@ export function registerFeed(program: Command): void {
           reportFeedError(err, { feedId: id });
         }
         warnDegraded(body.feed.degraded);
-        render(body, () => savedText('Updated', body), globals);
+        renderFeedValue(body, () => savedText('Updated', body), globals);
       },
     );
 
@@ -344,7 +369,7 @@ export function registerFeed(program: Command): void {
       } catch (err) {
         reportFeedError(err, { feedId: id });
       }
-      render(body, `Deleted feed ${id}.`, globals);
+      renderFeedValue(body, `Deleted feed ${id}.`, globals);
     });
 
   feed
@@ -358,6 +383,6 @@ export function registerFeed(program: Command): void {
       } catch (err) {
         reportFeedError(err, { command: 'feed schema' });
       }
-      render(body, undefined, globals);
+      renderFeedValue(body, undefined, globals);
     });
 }
