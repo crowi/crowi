@@ -5,8 +5,10 @@ import { headers } from 'next/headers';
 import { InstallerGate } from '@/components/installer-gate';
 import { LocaleBridge } from '@/components/locale-bridge';
 import { Providers } from '@/lib/providers';
+import { CSP_NONCE_HEADER } from '@/lib/csp';
 import { publicRuntimeEnvScript } from '@/lib/public-runtime-env';
 import { readingWidthBootstrapScript } from '@/lib/reading-width';
+import { zodJitlessScript } from '@/lib/zod-jitless';
 import { PARAGLIDE_LOCALE_HEADER } from '@/proxy';
 import './globals.css';
 
@@ -51,6 +53,7 @@ export default async function RootLayout({
   const headerLocale = requestHeaders.get(PARAGLIDE_LOCALE_HEADER);
   const locale = headerLocale && isLocale(headerLocale) ? headerLocale : baseLocale;
   overwriteGetLocale(() => locale);
+  const nonce = requestHeaders.get(CSP_NONCE_HEADER) ?? undefined;
 
   // suppressHydrationWarning on <html>: next-themes injects the resolved theme
   // as a class via a blocking inline script before React hydrates, so the
@@ -69,12 +72,15 @@ export default async function RootLayout({
             land after early module reads. This RootLayout otherwise has no
             explicit <head> (metadata + font className handle it). */}
         {/* biome-ignore lint/security/noDangerouslySetInnerHtml: trusted operator env; `<` is escaped in publicRuntimeEnvScript */}
-        <script dangerouslySetInnerHTML={{ __html: publicRuntimeEnvScript() }} />
+        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: publicRuntimeEnvScript() }} />
+        {/* Must precede every chunk that builds a zod schema — see zod-jitless.ts. */}
+        {/* biome-ignore lint/security/noDangerouslySetInnerHtml: fixed script */}
+        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: zodJitlessScript() }} />
         {/* Reading-width bootstrap: a SYNCHRONOUS script (not `next/script`) so the
             stored width is on <html> before the body paints. It only writes
             `data-reading-width`, which the <html> suppressHydrationWarning covers. */}
         {/* biome-ignore lint/security/noDangerouslySetInnerHtml: fixed script; the stored value is only compared with a literal */}
-        <script dangerouslySetInnerHTML={{ __html: readingWidthBootstrapScript() }} />
+        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: readingWidthBootstrapScript() }} />
       </head>
       {/* suppressHydrationWarning: browser extensions (ColorZilla, Grammarly, …)
           inject attributes like `cz-shortcut-listen` onto <body> before React
@@ -86,7 +92,7 @@ export default async function RootLayout({
             module instance during SSR) render the same locale on the server
             and on hydration. See locale-bridge.tsx. */}
         <LocaleBridge locale={locale}>
-          <Providers>
+          <Providers nonce={nonce}>
             <InstallerGate>{children}</InstallerGate>
           </Providers>
         </LocaleBridge>

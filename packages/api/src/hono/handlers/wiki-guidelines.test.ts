@@ -11,8 +11,8 @@ describe('GET /api/wiki-guidelines', () => {
   beforeAll(async () => {
     const { user } = await createTestUser({ name: 'Guidelines Reader', username: 'guidelinesReader', email: 'guidelines-reader@example.com' });
     const jwt = createJwtUtil(crowi);
-    readToken = jwt.signOauthAccessToken({ user, scopes: ['pages:read'], clientId: 'crowi-cli' });
-    attachmentsOnlyToken = jwt.signOauthAccessToken({ user, scopes: ['attachments:read'], clientId: 'crowi-cli' });
+    readToken = jwt.signOauthAccessToken({ apiCredentialVersion: 1, user, scopes: ['pages:read'], clientId: 'crowi-cli' });
+    attachmentsOnlyToken = jwt.signOauthAccessToken({ apiCredentialVersion: 1, user, scopes: ['attachments:read'], clientId: 'crowi-cli' });
   });
 
   it('returns the effective guidelines to a pages:read token', async () => {

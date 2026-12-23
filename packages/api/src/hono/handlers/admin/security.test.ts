@@ -321,7 +321,7 @@ describe('Routes /api/admin/security (Hono)', () => {
       it('rejects unauthenticated, non-admin, PAT and OAuth callers without touching the Config row', async () => {
         const jwtUtil = createJwtUtil(crowi);
         const { user } = await createTestUser({ name: 'Sec OAuth Admin', username: 'secOauthAdmin', email: 'sec-oauth-admin@example.com', admin: true });
-        const oauthToken = jwtUtil.signOauthAccessToken({ user, scopes: ['read'], clientId: 'crowi-cli' });
+        const oauthToken = jwtUtil.signOauthAccessToken({ apiCredentialVersion: 1, user, scopes: ['read'], clientId: 'crowi-cli' });
         const body = { htmlSanitizationEnabled: false };
 
         expect((await request(app).put('/api/admin/security').send(body)).status).toBe(401);

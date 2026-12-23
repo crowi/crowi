@@ -491,7 +491,7 @@ describe('Routes /api/pages/grant (Hono setPageGrant)', () => {
     };
     const put = (token: string, pageId: string, grant: number) => request(app).put('/api/pages/grant').set(authHeaders(token)).send({ page_id: pageId, grant });
     const oauth = (userId: string, scopes: string[]) =>
-      createJwtUtil(crowi).signOauthAccessToken({ user: { _id: userId } as never, scopes, clientId: 'grant-chip-test-client' });
+      createJwtUtil(crowi).signOauthAccessToken({ apiCredentialVersion: 1, user: { _id: userId } as never, scopes, clientId: 'grant-chip-test-client' });
 
     it('lets a non-creator and an admin who can view a public page change its grant (creator is not required)', async () => {
       const page = await createPageViaApi(accessToken, `${PATH_PREFIX}non-creator`, '# body');
@@ -2911,8 +2911,13 @@ describe('Routes /api/pages/seen + /pages/seen-users (Hono seen)', () => {
 
     it('seen respects the read scope: pages:read records and lists, the write routes are refused, an unrelated scope gets 403 and no row', async () => {
       const page = await createPageViaApi(accessToken, `${PATH_PREFIX}scope`, '# scope');
-      const readToken = createJwtUtil(crowi).signOauthAccessToken({ user: ownerUser, scopes: ['pages:read'], clientId: 'crowi-cli' });
-      const profileToken = createJwtUtil(crowi).signOauthAccessToken({ user: ownerUser, scopes: ['profile:read'], clientId: 'crowi-cli' });
+      const readToken = createJwtUtil(crowi).signOauthAccessToken({ apiCredentialVersion: 1, user: ownerUser, scopes: ['pages:read'], clientId: 'crowi-cli' });
+      const profileToken = createJwtUtil(crowi).signOauthAccessToken({
+        apiCredentialVersion: 1,
+        user: ownerUser,
+        scopes: ['profile:read'],
+        clientId: 'crowi-cli',
+      });
 
       const posted = await request(app).post('/api/pages/seen').set(authHeaders(readToken)).send({ page_id: page._id });
       expect(posted.status).toBe(200);
@@ -6494,7 +6499,7 @@ describe('Routes /api/pages (Hono getPage — past revision / stale detection)',
         username: 'getPageIdRegressionStrangerOauth',
         email: 'get-page-id-regression-stranger-oauth@example.com',
       });
-      const oauthToken = createJwtUtil(crowi).signOauthAccessToken({ user: stranger, scopes: ['pages:read'], clientId: 'crowi-cli' });
+      const oauthToken = createJwtUtil(crowi).signOauthAccessToken({ apiCredentialVersion: 1, user: stranger, scopes: ['pages:read'], clientId: 'crowi-cli' });
 
       const res = await request(app).get('/api/pages').query({ page_id: page._id }).set(authHeaders(oauthToken));
       expect(res.status).toBe(403);
@@ -6938,7 +6943,12 @@ describe('Routes /api/pages/link-access (Hono claimPageLinkAccessRoute — grant
     it('403 INSUFFICIENT_SCOPE for a pages:read-only OAuth token', async () => {
       const page = await createPageViaApi(ownerToken, `${PATH_PREFIX}scope-oauth-read`, '# body', GRANT_RESTRICTED);
       const scoped = await createTestUser({ name: 'Link Access Scope Read', username: 'linkAccessScopeRead', email: 'link-access-scope-read@example.com' });
-      const oauthToken = createJwtUtil(crowi).signOauthAccessToken({ user: scoped.user, scopes: ['pages:read'], clientId: 'crowi-cli' });
+      const oauthToken = createJwtUtil(crowi).signOauthAccessToken({
+        apiCredentialVersion: 1,
+        user: scoped.user,
+        scopes: ['pages:read'],
+        clientId: 'crowi-cli',
+      });
 
       const res = await claim(oauthToken, page._id);
       expect(res.status).toBe(403);
@@ -6949,7 +6959,12 @@ describe('Routes /api/pages/link-access (Hono claimPageLinkAccessRoute — grant
     it('403 PAGE_NOT_GRANTED (web-session-only) for a pages:write OAuth token, even though scope is satisfied', async () => {
       const page = await createPageViaApi(ownerToken, `${PATH_PREFIX}scope-oauth-write`, '# body', GRANT_RESTRICTED);
       const scoped = await createTestUser({ name: 'Link Access Scope Write', username: 'linkAccessScopeWrite', email: 'link-access-scope-write@example.com' });
-      const oauthToken = createJwtUtil(crowi).signOauthAccessToken({ user: scoped.user, scopes: ['pages:write'], clientId: 'crowi-cli' });
+      const oauthToken = createJwtUtil(crowi).signOauthAccessToken({
+        apiCredentialVersion: 1,
+        user: scoped.user,
+        scopes: ['pages:write'],
+        clientId: 'crowi-cli',
+      });
 
       const res = await claim(oauthToken, page._id);
       expect(res.status).toBe(403);
@@ -6983,7 +6998,12 @@ describe('Routes /api/pages/link-access (Hono claimPageLinkAccessRoute — grant
         email: 'link-access-bucket-isolation@example.com',
       });
       const page = await createPageViaApi(ownerToken, `${PATH_PREFIX}bucket-isolation`, '# body', GRANT_RESTRICTED);
-      const oauthToken = createJwtUtil(crowi).signOauthAccessToken({ user: bucketUser.user, scopes: ['pages:write'], clientId: 'crowi-cli' });
+      const oauthToken = createJwtUtil(crowi).signOauthAccessToken({
+        apiCredentialVersion: 1,
+        user: bucketUser.user,
+        scopes: ['pages:write'],
+        clientId: 'crowi-cli',
+      });
 
       // Limit is 30/min/user. The web-session guard runs BEFORE the rate
       // limiter (registration order), so these 30 non-web rejections must
@@ -7256,9 +7276,17 @@ describe('Routes /api/pages/children (Hono listPageChildren — contract and sto
     expect((await request(app).get('/api/pages/children').query({ path: PATH_PREFIX })).status).toBe(401);
     const util = createJwtUtil(crowi);
     expect(
-      (await children({ path: PATH_PREFIX }, util.signOauthAccessToken({ user: userDoc, scopes: ['attachments:read'], clientId: 'crowi-cli' }))).status,
+      (
+        await children(
+          { path: PATH_PREFIX },
+          util.signOauthAccessToken({ apiCredentialVersion: 1, user: userDoc, scopes: ['attachments:read'], clientId: 'crowi-cli' }),
+        )
+      ).status,
     ).toBe(403);
-    const allowed = await children({ path: PATH_PREFIX }, util.signOauthAccessToken({ user: userDoc, scopes: ['pages:read'], clientId: 'crowi-cli' }));
+    const allowed = await children(
+      { path: PATH_PREFIX },
+      util.signOauthAccessToken({ apiCredentialVersion: 1, user: userDoc, scopes: ['pages:read'], clientId: 'crowi-cli' }),
+    );
     expect(allowed.status).toBe(200);
     expect(allowed.body.children.map((child: { path: string }) => child.path)).toEqual([`${PATH_PREFIX}c1/`]);
   });
@@ -9362,7 +9390,7 @@ describe('Routes /api/pages — path operations (RFC-0026 row 8b)', () => {
         const page = await readyPage(path, alice.user, { head: root as never });
         await armOn(authority);
         const user = await crowi.model('User').findById(alice.user._id);
-        const token = createJwtUtil(crowi).signOauthAccessToken({ user, scopes: ['pages:read'], clientId: 'crowi-cli' });
+        const token = createJwtUtil(crowi).signOauthAccessToken({ apiCredentialVersion: 1, user, scopes: ['pages:read'], clientId: 'crowi-cli' });
         for (const [route, body] of [
           ['/pages/move-preview', { page_id: String(page._id), new_path: `${path}-b` }],
           ['/pages/trash-preview', { page_id: String(page._id) }],

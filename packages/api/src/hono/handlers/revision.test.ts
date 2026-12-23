@@ -851,13 +851,13 @@ describe('Routes /api/pages/:page_id/revisions — list contract (Hono)', () => 
     const { pageId } = await seedPage('scope', [{ author: owner._id }]);
     const user = await crowi.model('User').findById(owner._id);
     const jwt = createJwtUtil(crowi);
-    const narrow = jwt.signOauthAccessToken({ user: user!, scopes: ['attachments:read'], clientId: 'crowi-cli' });
+    const narrow = jwt.signOauthAccessToken({ apiCredentialVersion: 1, user: user!, scopes: ['attachments:read'], clientId: 'crowi-cli' });
     const denied = await get(`/api/pages/${pageId}/revisions?limit=999`, narrow);
     expect(denied.status).toBe(403);
     expect(denied.body.error.code).toBe('INSUFFICIENT_SCOPE');
     expect(denied.headers['www-authenticate']).toBe('Bearer error="insufficient_scope", scope="pages:read"');
 
-    const reader = jwt.signOauthAccessToken({ user: user!, scopes: ['pages:read'], clientId: 'crowi-cli' });
+    const reader = jwt.signOauthAccessToken({ apiCredentialVersion: 1, user: user!, scopes: ['pages:read'], clientId: 'crowi-cli' });
     expect((await get(`/api/pages/${pageId}/revisions`, reader)).status).toBe(200);
   });
 
@@ -1064,7 +1064,7 @@ describe('Routes /api/pages/revisions — detail and by-ids contract (Hono)', ()
     const { ids } = await seedPage('scope', [{ author: owner._id }, { author: owner._id }]);
     const user = await crowi.model('User').findById(owner._id);
     const jwt = createJwtUtil(crowi);
-    const narrow = jwt.signOauthAccessToken({ user: user!, scopes: ['attachments:read'], clientId: 'crowi-cli' });
+    const narrow = jwt.signOauthAccessToken({ apiCredentialVersion: 1, user: user!, scopes: ['attachments:read'], clientId: 'crowi-cli' });
     for (const url of [`/api/pages/revisions/${ids[0]}`, `/api/pages/revisions?ids=nope`, `/api/pages/revisions?ids=${Array(11).fill(ids[0]).join(',')}`]) {
       const denied = await get(url, narrow);
       expect({ url, status: denied.status }).toEqual({ url, status: 403 });

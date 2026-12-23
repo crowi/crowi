@@ -124,7 +124,7 @@ describe('Routes /api/admin/ai-integrations (Hono)', () => {
 
   it('every route refuses unauthenticated, non-admin and admin OAuth callers without writing', async () => {
     await insertClient();
-    const oauthToken = createJwtUtil(crowi).signOauthAccessToken({ user: admin, scopes: ['read'], clientId: 'crowi-cli' });
+    const oauthToken = createJwtUtil(crowi).signOauthAccessToken({ apiCredentialVersion: 1, user: admin, scopes: ['read'], clientId: 'crowi-cli' });
     const PersonalAccessToken = crowi.model('PersonalAccessToken');
     const { token: pat, tokenHash } = PersonalAccessToken.generateToken();
     await PersonalAccessToken.create({ tokenHash, userId: admin._id, name: 'ai-integrations-boundary', scopes: ['read', 'write'] });

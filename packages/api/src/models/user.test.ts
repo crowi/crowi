@@ -196,6 +196,33 @@ describe('User', () => {
     });
   });
 
+  describe('API credential version', () => {
+    test('has no schema default, and a newly saved user starts at 1', async () => {
+      expect(User.schema.path('apiCredentialVersion').options.default).toBeUndefined();
+
+      const user = new User();
+      user.email = `api-credential-version-${Date.now().toString(36)}@example.com`;
+      user.status = User.STATUS_ACTIVE;
+      await user.save();
+
+      expect(user.apiCredentialVersion).toBe(1);
+    });
+
+    test('an existing row without the field is not stamped by a later save', async () => {
+      const user = new User();
+      user.email = `api-credential-legacy-${Date.now().toString(36)}@example.com`;
+      user.status = User.STATUS_ACTIVE;
+      await user.save();
+      await User.collection.updateOne({ _id: user._id }, { $unset: { apiCredentialVersion: '' } });
+
+      const loaded = await User.findById(user._id);
+      loaded.name = 'Renamed';
+      await loaded.save();
+
+      expect((await User.collection.findOne({ _id: user._id }))?.apiCredentialVersion).toBeUndefined();
+    });
+  });
+
   describe('Secure temp password generation (feature-secure-temp-password)', () => {
     const TEMP_PASSWORD_CHARSET = /^[A-Za-z0-9!=_-]+$/;
 

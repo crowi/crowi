@@ -1,5 +1,6 @@
 import type { MigrationDefinition } from '../types';
 import { activityUniqueIndexRekey } from './activity-unique-index-rekey';
+import { apiCredentialVersion } from './api-credential-version';
 import { enableModelAuthority, enablePageMarkerProducers, enableRevisionStaging } from './authorization-activation';
 import { authorizationBackfill, authorizationCompare, authorizationCutover, authorizationFreeze, authorizationPrepareCutover } from './authorization-cutover';
 import { collabLifecycleVersion } from './collab-lifecycle-version';
@@ -47,4 +48,5 @@ export const allMigrations: MigrationDefinition[] = [
   authorizationCutover, // feature-rbac cutover (preflight, explicit --id only)
   activityUniqueIndexRekey, // feature-activity-index-rekey (boot)
   oauthClientSourceStatus, // feature-mcp-oauth-client-records (boot) — source / status on existing OAuth clients
+  apiCredentialVersion, // feature-api-credential-version (preflight, blocking) — stamp version 1 on users and API credential rows
 ];

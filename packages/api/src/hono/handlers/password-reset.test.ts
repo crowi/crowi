@@ -34,6 +34,12 @@ const resetTokenFor = (user: UserDocument, email: string): string =>
   }).token;
 
 describe('Routes /api/auth password reset (Hono)', () => {
+  // `/auth/login` answers 503 until the application is installed.
+  beforeAll(async () => {
+    await crowi.model('Config').applicationInstall();
+    await crowi.getConfigService().load();
+  });
+
   describe('POST /api/auth/forgot-password', () => {
     it('returns 200 for an existing account', async () => {
       await createActiveUser('exists@example.com');
@@ -187,6 +193,34 @@ describe('Routes /api/auth password reset (Hono)', () => {
       expect(patAfter.status).toBe(401);
     });
 
+    it.each([
+      ['a user created after the migration', false],
+      ['a row without the version field', true],
+    ])('ends OAuth access tokens issued before the reset and stores the new hash (%s)', async (_label, legacyRow) => {
+      const email = `evict-oauth-${legacyRow}@example.com`;
+      const user = await createActiveUser(email);
+      const User = crowi.model('User');
+      if (legacyRow) await User.collection.updateOne({ _id: user._id }, { $unset: { apiCredentialVersion: '' } });
+      const oauthToken = createJwtUtil(crowi).signOauthAccessToken({ apiCredentialVersion: 1, user, scopes: ['profile:read'], clientId: 'crowi-cli' });
+      const call = () =>
+        request(app)
+          .get('/api/me')
+          .set({ Authorization: `Bearer ${oauthToken}` });
+      expect((await call()).status).toBe(200);
+
+      const token = resetTokenFor(user, email);
+      const reset = await request(app).post('/api/auth/reset-password').set(jsonHeaders).send({ token, password: 'owner-regained-pw' });
+      expect(reset.status).toBe(200);
+
+      expect((await call()).status).toBe(401);
+      const row = await User.collection.findOne({ _id: user._id });
+      expect(row?.apiCredentialVersion).toBe(2);
+      // A pipeline reads a bare `$2...` string as a field path, which would have erased the password.
+      expect(row?.password).toMatch(/^\$2/);
+      expect((await request(app).post('/api/auth/login').set(jsonHeaders).send({ email, password: 'owner-regained-pw' })).status).toBe(200);
+      expect((await request(app).post('/api/auth/login').set(jsonHeaders).send({ email, password: 'original-password' })).status).toBe(401);
+    });
+
     it('keeps the link usable when revoking credentials fails', async () => {
       const user = await createActiveUser('evict-retry@example.com');
       const PersonalAccessToken = crowi.model('PersonalAccessToken');
@@ -211,7 +245,8 @@ describe('Routes /api/auth password reset (Hono)', () => {
 
       // A token the owner creates after regaining the account.
       const pat = PersonalAccessToken.generateToken();
-      await PersonalAccessToken.create({ tokenHash: pat.tokenHash, userId: user._id, name: 'new', scopes: ['profile:read'] });
+      // Stamped with the raised version, as the issuing route does.
+      await PersonalAccessToken.create({ tokenHash: pat.tokenHash, userId: user._id, name: 'new', scopes: ['profile:read'], apiCredentialVersion: 2 });
 
       const replay = await request(app).post('/api/auth/reset-password').set(jsonHeaders).send({ token, password: 'attacker-pw' });
       expect(replay.status).toBe(401);

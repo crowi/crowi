@@ -25,6 +25,7 @@ import {
 } from 'src/models/authorization-operation';
 import { objectIdHex } from 'src/models/page-access-canonical';
 import { readUserAuthorizationState } from 'src/models/user-authorization-state';
+import { isCurrentApiCredentialVersion } from 'src/util/jwt';
 import { snapshotOfEvidence } from '../page-authorization';
 import { readActiveUserPrimary } from '../page-authorization-evaluator';
 import { authorizePageMutation } from '../page-authorization-write';
@@ -201,13 +202,17 @@ async function isPatStillValid(crowi: Crowi, tokenId: string, kind: AccessChange
     crowi
       .model('PersonalAccessToken')
       .findOne({ _id: new Types.ObjectId(tokenId), revokedAt: null })
-      .select('scopes expiresAt')
+      .select('scopes expiresAt apiCredentialVersion userId')
       .read('primary')
-      .lean<{ scopes?: string[]; expiresAt?: Date | null } | null>()
+      .lean<{ scopes?: string[]; expiresAt?: Date | null; apiCredentialVersion?: number; userId: Types.ObjectId } | null>()
       .exec(),
   );
   if (!row) return false;
   if (row.expiresAt && row.expiresAt.getTime() <= Date.now()) return false;
+  const owner = await guarded('user', async () =>
+    crowi.model('User').findById(row.userId).select('apiCredentialVersion').read('primary').lean<{ apiCredentialVersion?: number } | null>().exec(),
+  );
+  if (!owner || !isCurrentApiCredentialVersion(row.apiCredentialVersion, owner)) return false;
   const held = new Set((row.scopes ?? []) as Scope[]);
   const required = kind === 'page-policy.replace' || kind === 'page-policy.inherit' ? PAGE_SCOPES : ROLE_SCOPES;
   return required.every((scope) => scopeSatisfies(scope, held));

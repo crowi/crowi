@@ -105,25 +105,35 @@ Web はどのレンダラ plugin が有効かを api に問い合わせ、その
 api origin に対する `<link rel="stylesheet">` として読み込みます。
 plugin 名や CSS の存在を Web 側が事前に知る必要はありません。
 
+Web アプリは、すべてのページに自分で `Content-Security-Policy` を付けます。
+nonce はレスポンスごとに新しくなります。Crowi 自身が読み込むスクリプトだけを
+許可し、ページに混入したスクリプトは実行させません。運用者が CSP を書く必要は
+ありません。
+
 Web と api が **同一オリジン** (推奨のリバースプロキシ構成、上記参照) の
-deployment では追加の設定は不要です。既存の CORS policy (`CLIENT_URL` を
-許可オリジンとする) は CSS / font のクロスオリジンレスポンスにも
-そのまま適用されるため、CORS 側の追加設定も不要です。
+deployment では追加の設定は不要です。**別オリジン** の場合は、web コンテナに
+`NEXT_PUBLIC_API_URL` (WebSocket の接続先には `NEXT_PUBLIC_COLLAB_URL`) を
+設定してください。ポリシーは api の origin をここから取るので、レンダラ plugin の
+CSS / font も許可されます。CSS / font のクロスオリジンレスポンスには、既存の
+CORS policy (`CLIENT_URL` を許可オリジンとする) がそのまま適用されます。
 
-Web と api を **別オリジン** で運用し、かつ operator が
-Content-Security-Policy を付与している deployment では、`style-src` と
-`font-src` に api の origin を許可してください。例えば
-`CLIENT_URL=https://wiki.example.com`、api が `https://api.example.com`
-で動く構成では、Web が返す CSP ヘッダにおおよそ次のように追加します。
+前段の proxy や CDN では次を守ってください。
 
-```
-Content-Security-Policy: style-src 'self' https://api.example.com; font-src 'self' https://api.example.com; ...
-```
+- **自前の `Content-Security-Policy` を付けないでください。** ブラウザは受け取った
+  ポリシーをすべて適用するので、2 つ目のポリシーは止めるものを増やすだけです。
+  以前の版のために付けていた場合 (api の origin を `style-src` / `font-src` に
+  足すなど) は、**アップグレード時に削除**し、代わりに `NEXT_PUBLIC_API_URL` を
+  設定してください。
+- **`/api/*` と `/files/*` の api のヘッダはそのまま通してください**
+  (`Content-Security-Policy: sandbox`、`X-Content-Type-Options`)。
+- **HTML をキャッシュしないでください。** 各ページの nonce は、その 1 回の
+  レスポンスだけで有効です。
+- **元の `Host` header を転送してください** (Caddy は既定で転送します。nginx では
+  `proxy_set_header Host $http_host;` が必要です。`$host` はポートを落とします)。
+- **別オリジン構成では `NEXT_PUBLIC_*` を設定してください。** 値が無いと、ブラウザは
+  api へのリクエストを止め、コンソールに CSP violation を出します。
 
-許可を追加し忘れると、対象の plugin が有効でも CSS / font がブラウザに
-ブロックされ、スタイルが当たらない状態になります (plugin 自体は正常に
-動作しているため、api / Web のログにはエラーが出ません。ブラウザの
-コンソールで CSP violation を確認してください)。
+violation はブラウザのコンソールにだけ出ます。api と Web のログには出ません。
 
 ### HTML artifact の配信 (CROWI_ARTIFACT_ORIGIN)
 
@@ -146,7 +156,7 @@ HTML artifact ページは、Crowi に到達できる security context では絶
   best-effort です。無効化した後は、全 instance に確実に反映させるため
   それぞれを再起動してください。
 
-same-origin 配信の `/_artifact-frame` は、request の `Host` header から artifact の期待 host を導出します。手前に reverse proxy を置く場合は、元の `Host` header をそのまま転送するよう設定してください(Caddy は既定でそのまま転送します。nginx では `proxy_set_header Host $host;` が必要です)。転送されないと、正当な same-origin artifact request が `Invalid or missing src.` として拒否されます。
+same-origin 配信の `/_artifact-frame` は、request の `Host` header から artifact の期待 host を導出します。手前に reverse proxy を置く場合は、元の `Host` header をそのまま転送するよう設定してください(Caddy は既定でそのまま転送します。nginx では `proxy_set_header Host $http_host;` が必要です)。転送されないと、正当な same-origin artifact request が `Invalid or missing src.` として拒否されます。
 
 どちらのモードも設定していない場合、Crowi は通常どおり起動し、boot log に
 設定手順が表示されます。いずれかを有効にするまで artifact の書き込みは

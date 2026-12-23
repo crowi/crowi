@@ -26,6 +26,7 @@ import { Types } from 'mongoose';
 
 import type Crowi from 'src/crowi';
 import type { PersonalAccessTokenDocument } from 'src/models/personal-access-token';
+import { INITIAL_API_CREDENTIAL_VERSION } from 'src/util/jwt';
 
 import type { CrowiHonoBindings } from '../app';
 
@@ -100,6 +101,7 @@ export const registerAccessTokenRoutes = <E extends OpenAPIHono<CrowiHonoBinding
           name,
           scopes: uniqueScopes,
           expiresAt: expiresAt ? new Date(expiresAt) : null,
+          apiCredentialVersion: user.apiCredentialVersion ?? INITIAL_API_CREDENTIAL_VERSION,
         });
 
         const body: CreateAccessTokenResponse = { ...toAccessTokenResponse(created), token };

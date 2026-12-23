@@ -114,26 +114,36 @@ The web app asks the api which renderer plugins are active and loads their
 stylesheets as `<link rel="stylesheet">` tags pointed at the api origin — the
 web app never needs to know a plugin's name or CSS ahead of time.
 
+The web app sends its own `Content-Security-Policy` on every page, with a fresh
+nonce per response. It allows the scripts Crowi itself loads and nothing that is
+injected into a page. You do not write one.
+
 Deployments where web and api share the **same origin** (the recommended
-reverse-proxy setup above) need no extra configuration. The existing CORS
-policy (allowing `CLIENT_URL` as the origin) already
-covers the cross-origin CSS/font responses, so no extra CORS configuration
-is needed either.
+reverse-proxy setup above) need no extra configuration. On **different
+origins**, set `NEXT_PUBLIC_API_URL` (and `NEXT_PUBLIC_COLLAB_URL` for the
+WebSocket endpoint) on the web container: the policy takes the api origin from
+them, including for renderer plugin CSS and fonts. The existing CORS policy
+(allowing `CLIENT_URL` as the origin) already covers the cross-origin CSS/font
+responses.
 
-Deployments that run web and api on **different origins** and enforce a
-Content-Security-Policy must allow the api's origin in both `style-src` and
-`font-src`. For example, with `CLIENT_URL=https://wiki.example.com` and the
-api running at `https://api.example.com`, the web app's CSP header needs
-roughly:
+What a front proxy or CDN has to respect:
 
-```
-Content-Security-Policy: style-src 'self' https://api.example.com; font-src 'self' https://api.example.com; ...
-```
+- **Do not add your own `Content-Security-Policy`.** Browsers enforce every
+  policy they receive, so a second one can only block more. If you added one
+  for an earlier version (for example `style-src` / `font-src` with the api
+  origin), **remove it when you upgrade** and set `NEXT_PUBLIC_API_URL` instead.
+- **Pass the api's headers through unchanged** on `/api/*` and `/files/*`
+  (`Content-Security-Policy: sandbox`, `X-Content-Type-Options`).
+- **Do not cache HTML.** Each page carries a nonce that is valid for that one
+  response.
+- **Forward the original `Host` header** (Caddy does by default; nginx needs
+  `proxy_set_header Host $http_host;` — `$host` drops the port).
+- **On separate origins, set the `NEXT_PUBLIC_*` values.** Without them the
+  browser blocks the requests to the api and logs a CSP violation in its
+  console.
 
-Forgetting this allowance silently blocks the CSS/fonts in the browser even
-though the plugin is active and healthy — neither the api nor the web app
-logs an error, since nothing failed server-side. Check the browser console
-for a CSP violation report.
+Violations appear only in the browser console; neither the api nor the web app
+logs them.
 
 ### HTML artifact delivery (CROWI_ARTIFACT_ORIGIN)
 
@@ -156,7 +166,7 @@ exist, and neither is on by default.
   setting's propagation to other replicas is best-effort — after turning it
   off, restart every instance to be sure it has taken effect everywhere.
 
-Same-origin delivery's `/_artifact-frame` document derives the artifact's expected host from the request's `Host` header — any reverse proxy in front of Crowi must forward the original `Host` header unchanged (Caddy does this by default; nginx needs `proxy_set_header Host $host;`), or legitimate same-origin artifact requests are rejected with `Invalid or missing src.`
+Same-origin delivery's `/_artifact-frame` document derives the artifact's expected host from the request's `Host` header — any reverse proxy in front of Crowi must forward the original `Host` header unchanged (Caddy does this by default; nginx needs `proxy_set_header Host $http_host;`), or legitimate same-origin artifact requests are rejected with `Invalid or missing src.`
 
 If neither mode is configured, Crowi boots normally and the boot log
 explains what to set; artifact writes are rejected until one of them is

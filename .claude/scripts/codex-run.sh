@@ -289,13 +289,23 @@ succeeded() {
 }
 
 # ---- run (with a single retry) ---------------------------------------------
+# The router's own failure is not the result of this call: the direct route
+# follows. Its message must not read like one, because callers act on the text.
+report_unavailable() {
+  if [ "$ROUTE" = "nexus" ]; then
+    echo "[$LABEL] router unavailable; still running over the direct route, wait for the exit code" >&2
+  else
+    echo "[$LABEL] codex unavailable (quota/auth/rate-limit)" >&2
+  fi
+}
+
 run_route() {
   build_cmd
   run_once 1
   RC=$?
   if ! succeeded; then
     if is_unavailable; then
-      echo "[$LABEL] codex unavailable on the $ROUTE route (quota/auth/rate-limit) — no retry" >&2
+      report_unavailable
       return 2
     fi
     echo "[$LABEL] attempt 1 failed on the $ROUTE route (exit=$RC), retrying once" >&2
@@ -306,7 +316,7 @@ run_route() {
   # An outage of the router (refused connection, 5xx) matches no quota or auth
   # pattern. Codex exiting non-zero there is reason enough to go direct.
   if is_unavailable || { [ "$ROUTE" = "nexus" ] && [ "$RC" -ne 0 ]; }; then
-    echo "[$LABEL] codex unavailable on the $ROUTE route (quota/auth/rate-limit)" >&2
+    report_unavailable
     return 2
   fi
   echo "[$LABEL] codex ran but output is invalid on the $ROUTE route (exit=$RC, out=$([ -s "$OUT" ] && echo 'non-empty/invalid-json' || echo 'empty')) — see $STDERR_FILE" >&2

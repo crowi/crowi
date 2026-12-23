@@ -34,6 +34,8 @@ export interface PersonalAccessTokenDocument extends Document {
   lastUsedAt: Date | null;
   createdAt: Date;
   revokedAt: Date | null;
+  /** `User.apiCredentialVersion` at issue time; absent reads as 1. */
+  apiCredentialVersion?: number;
 
   touchLastUsed(): Promise<void>;
 }
@@ -93,6 +95,9 @@ export default (crowi: Crowi) => {
     revokedAt: {
       type: Date,
       default: null,
+    },
+    apiCredentialVersion: {
+      type: Number,
     },
   });
 

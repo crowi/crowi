@@ -116,7 +116,7 @@ describe('PUT /pages and POST /pages/revert-to-revision explain a refused write 
 
   it('answers a missing pages:write scope with INSUFFICIENT_SCOPE before looking at the Page', async () => {
     const page = await anchored(`${PREFIX}scope`, 'read');
-    const token = createJwtUtil(crowi).signOauthAccessToken({ user: stranger.user, scopes: ['pages:read'], clientId: 'crowi-cli' });
+    const token = createJwtUtil(crowi).signOauthAccessToken({ apiCredentialVersion: 1, user: stranger.user, scopes: ['pages:read'], clientId: 'crowi-cli' });
     await asModel(async () => {
       for (const res of [await update(page, token), await revert(page, page.revision, token)]) {
         expect(res.status).toBe(403);
@@ -192,7 +192,8 @@ describe('PUT /pages and POST /pages/revert-to-revision explain a refused write 
   });
 
   describe('scope guard and credentials', () => {
-    const tokenWith = (scopes: string[]) => createJwtUtil(crowi).signOauthAccessToken({ user: stranger.user, scopes: scopes as never, clientId: 'crowi-cli' });
+    const tokenWith = (scopes: string[]) =>
+      createJwtUtil(crowi).signOauthAccessToken({ apiCredentialVersion: 1, user: stranger.user, scopes: scopes as never, clientId: 'crowi-cli' });
 
     it('answers INSUFFICIENT_SCOPE for a read-only or empty scope before any target lookup', async () => {
       const page = await anchored(`${PREFIX}scope-lookup`, 'read');

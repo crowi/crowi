@@ -13,6 +13,7 @@ import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 
 import type Crowi from 'src/crowi';
+import { NEXT_API_CREDENTIAL_VERSION } from 'src/service/api-credential-version';
 import { mintPasswordResetUrl } from 'src/service/password-reset-link';
 import { createJwtUtil } from 'src/util/jwt';
 import { createMailTokenUtil } from 'src/util/mail-token';
@@ -141,11 +142,11 @@ export const registerPasswordResetRoutes = <E extends OpenAPIHono<CrowiHonoBindi
         }
 
         // OAuth sign-ins and personal access tokens are exempt from
-        // `authVersion`, so the bump below would leave them working for
-        // whoever took the account. Revoke them before the link is consumed:
+        // `authVersion`, so revoke their rows before the link is consumed:
         // if this fails the link is still good for a retry. The generation
-        // check keeps an already-used link from revoking anything. An OAuth
-        // access token already issued still lives until it expires.
+        // check keeps an already-used link from revoking anything. OAuth
+        // access tokens have no row; raising `apiCredentialVersion` in the
+        // consuming update below ends them.
         if ((user.passwordResetGeneration ?? 0) !== tokenGeneration) {
           return c.json(INVALID_TOKEN_BODY, 401);
         }
@@ -176,8 +177,19 @@ export const registerPasswordResetRoutes = <E extends OpenAPIHono<CrowiHonoBindi
           // session exactly like the self-service change does. Leaving it
           // out would mean changing your password logs an attacker out but
           // resetting it does not.
-          { $set: { password: user.password }, $inc: { passwordResetGeneration: 1, authVersion: 1 } },
-          { returnDocument: 'after' },
+          // `$literal`: a bcrypt hash starts with `$`, which the pipeline would
+          // otherwise read as a field path.
+          [
+            {
+              $set: {
+                password: { $literal: user.password },
+                passwordResetGeneration: { $add: [{ $ifNull: ['$passwordResetGeneration', 0] }, 1] },
+                authVersion: { $add: [{ $ifNull: ['$authVersion', 0] }, 1] },
+                apiCredentialVersion: NEXT_API_CREDENTIAL_VERSION,
+              },
+            },
+          ],
+          { returnDocument: 'after', updatePipeline: true },
         );
         if (!saved) {
           return c.json(INVALID_TOKEN_BODY, 401);

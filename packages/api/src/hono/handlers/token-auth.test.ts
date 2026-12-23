@@ -135,6 +135,7 @@ describe('Routes /api/auth (Hono)', () => {
       const created = await User().findOne({ email: NEW_EMAIL });
       expect(created?.status).toBe(User().STATUS_REGISTERED);
       expect(created?.emailConfirmedAt ?? null).toBeNull();
+      expect(created?.apiCredentialVersion).toBe(1);
     });
 
     it('blocks login with EMAIL_NOT_CONFIRMED until the account is activated', async () => {
@@ -399,7 +400,7 @@ describe('Routes /api/auth (Hono)', () => {
     it('omits email without profile:read and keeps the credential', async () => {
       const user = await User().findOne({ email: ME_EMAIL });
       const me = async (...scopes: ('pages:read' | 'profile:read' | 'read')[]) => {
-        const token = createJwtUtil(crowi).signOauthAccessToken({ user: user as never, scopes, clientId: 'crowi-cli' });
+        const token = createJwtUtil(crowi).signOauthAccessToken({ apiCredentialVersion: 1, user: user as never, scopes, clientId: 'crowi-cli' });
         const res = await request(app).get('/api/auth/me').set('Authorization', `Bearer ${token}`);
         expect(res.status).toBe(200);
         return res.body;
@@ -425,12 +426,17 @@ describe('Routes /api/auth (Hono)', () => {
       expect(res.headers['cache-control']).toBe('private, no-store');
 
       const user = await User().findOne({ email: ME_EMAIL });
-      const oauth = createJwtUtil(crowi).signOauthAccessToken({ user: user as never, scopes: ['write', 'pages:read'] as never, clientId: 'crowi-cli' });
+      const oauth = createJwtUtil(crowi).signOauthAccessToken({
+        apiCredentialVersion: 1,
+        user: user as never,
+        scopes: ['write', 'pages:read'] as never,
+        clientId: 'crowi-cli',
+      });
       const viaOauth = await request(app).get('/api/auth/me').set('Authorization', `Bearer ${oauth}`);
       expect(viaOauth.status).toBe(200);
       expect(viaOauth.body.credential).toEqual({ kind: 'oauth', scopes: ['pages:read', 'write'] });
 
-      const empty = createJwtUtil(crowi).signOauthAccessToken({ user: user as never, scopes: [] as never, clientId: 'crowi-cli' });
+      const empty = createJwtUtil(crowi).signOauthAccessToken({ apiCredentialVersion: 1, user: user as never, scopes: [] as never, clientId: 'crowi-cli' });
       expect((await request(app).get('/api/auth/me').set('Authorization', `Bearer ${empty}`)).body.credential).toEqual({ kind: 'oauth', scopes: [] });
       expect(JSON.stringify(viaOauth.body)).not.toMatch(/clientId|client_id|tokenId|crowi-cli/);
 

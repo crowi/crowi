@@ -145,10 +145,14 @@ location ~ ^/(collab|presence|notifications)(/|$) {
   proxy_http_version 1.1;
   proxy_set_header Upgrade    $http_upgrade;
   proxy_set_header Connection "upgrade";
+  proxy_set_header Host $http_host;
   proxy_read_timeout 3600s;   # 長時間 WS 接続を維持
 }
 
-location / { proxy_pass http://web:3000; }
+location / {
+  proxy_pass http://web:3000;
+  proxy_set_header Host $http_host;
+}
 ```
 
 添付の raw 配信(`/api/attachments/<id>`・`<id>/original`・`by-key/*`)の応答は
@@ -219,6 +223,28 @@ MCP の `crowi_begin_attachment_upload` が発行する URL には、ファイ�
 
 - Next.js の rewrite を通して api に届ける構成 (前段で `/api` を api に直接流さない構成) では、Next の proxy に 30 秒の timeout があります。timeout で接続が切れても api は保存を続けることがあるため、送り直す前に添付一覧を確かめるよう利用者に案内しています。
 - この URL はパスにトークンを含みます。前段のプロキシのアクセスログに URL を残す場合、トークンもログに残ります (トークンは 10 分で失効します)。api 自身はリクエストの URL をログに出しません。
+
+## Content-Security-Policy と前段の proxy
+
+Web アプリは、すべてのページに自分で `Content-Security-Policy` を付けます。nonce は
+レスポンスごとに変わります。前段の proxy や CDN では次を守ってください。
+
+- **このヘッダを通過させ、自前の `Content-Security-Policy` を付けないでください。**
+  ブラウザはすべてのポリシーを重ねて適用するので、追加のポリシーは止めるものを
+  増やすだけです。`/api/*` や `/_artifact-frame` では、添付や artifact のポリシーとも
+  重なります。**proxy ですでに付けている場合は、アップグレード時に削除してください。**
+- **`/api/*` と `/files/*` の api のヘッダを壊さないでください**
+  (`Content-Security-Policy: sandbox`、`X-Content-Type-Options`)。
+- **HTML をキャッシュしないでください。** キャッシュしたページは古い nonce を持ちます。
+- **元の `Host` header を転送してください** (Caddy は既定で転送します。nginx では上の例の
+  とおり `proxy_set_header Host $http_host;` が必要です。`$host` はポートを落とします)。
+  ポリシーは同一オリジンの WebSocket をこの名前で許可するので、nginx の既定の値
+  (`web:3000`) のままだとブラウザが WebSocket を止めます。
+- **別オリジン構成では、web コンテナのランタイム env に `NEXT_PUBLIC_API_URL` を、
+  WebSocket には `NEXT_PUBLIC_COLLAB_URL` を設定してください。** 新しい環境変数は
+  ありません。ランタイムの値が無いときは、ビルド時に焼き込んだ値も使われます。
+
+ポリシーが許可するものは [設定](./configuration) を参照してください。
 
 ## 添付ファイルの配信とヘッダ
 

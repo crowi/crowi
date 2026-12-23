@@ -454,7 +454,7 @@ describe('Routes /api/pages/:id/yjs-token (Hono getYjsToken)', () => {
   });
 
   describe('caps the token by the credential scopes', () => {
-    const scoped = (scopes: string[]) => createJwtUtil(crowi).signOauthAccessToken({ user: ownerUser, scopes, clientId: 'crowi-cli' });
+    const scoped = (scopes: string[]) => createJwtUtil(crowi).signOauthAccessToken({ apiCredentialVersion: 1, user: ownerUser, scopes, clientId: 'crowi-cli' });
 
     it('gives a credential without pages:write a readonly token even when the account may edit', async () => {
       const pageId = await createPage('scope-read-only');

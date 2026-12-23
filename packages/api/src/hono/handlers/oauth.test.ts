@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 
 import Debug from 'debug';
+import jwt from 'jsonwebtoken';
 import type { UserDocument } from 'src/models/user';
 import { type ConfigRow, restoreCrowiConfig, snapshotCrowiConfig } from 'src/test/config-snapshot';
 import { app, crowi } from 'src/test/setup';
@@ -151,7 +152,7 @@ describe('Routes /api/oauth (Hono)', () => {
     });
 
     it('is web-session only (403 for an OAuth bearer, 401 without a bearer)', async () => {
-      const oauthToken = createJwtUtil(crowi).signOauthAccessToken({ user, scopes: ['pages:read'], clientId: 'crowi-cli' });
+      const oauthToken = createJwtUtil(crowi).signOauthAccessToken({ apiCredentialVersion: 1, user, scopes: ['pages:read'], clientId: 'crowi-cli' });
       const forbidden = await request(app).post('/api/oauth/authorize/deny').set('Authorization', `Bearer ${oauthToken}`).send({ context: 'any' });
       expect(forbidden.status).toBe(403);
       expect(forbidden.body.error.code).toBe('FORBIDDEN');
@@ -224,7 +225,7 @@ describe('Routes /api/oauth (Hono)', () => {
     });
 
     it('is web-session only — an OAuth bearer cannot mint codes (403)', async () => {
-      const oauthToken = createJwtUtil(crowi).signOauthAccessToken({ user, scopes: ['pages:read'], clientId: 'crowi-cli' });
+      const oauthToken = createJwtUtil(crowi).signOauthAccessToken({ apiCredentialVersion: 1, user, scopes: ['pages:read'], clientId: 'crowi-cli' });
       const res = await request(app).post('/api/oauth/authorize').set('Authorization', `Bearer ${oauthToken}`).send({ context: 'any' });
       expect(res.status).toBe(403);
       expect(res.body.error.code).toBe('FORBIDDEN');
@@ -1003,7 +1004,7 @@ describe('Routes /api/oauth (Hono)', () => {
 
     it('device/verify is web-session only — an OAuth bearer is rejected (403)', async () => {
       const dev = await startDevice('pages:read');
-      const oauthToken = createJwtUtil(crowi).signOauthAccessToken({ user, scopes: ['pages:read'], clientId: 'crowi-cli' });
+      const oauthToken = createJwtUtil(crowi).signOauthAccessToken({ apiCredentialVersion: 1, user, scopes: ['pages:read'], clientId: 'crowi-cli' });
       const res = await deviceVerify({ user_code: dev.user_code, action: 'approve' }, oauthToken);
       expect(res.status).toBe(403);
       expect(res.body.error.code).toBe('FORBIDDEN');
@@ -1013,6 +1014,98 @@ describe('Routes /api/oauth (Hono)', () => {
       const dev = await startDevice('pages:read');
       const res = await request(app).post('/api/oauth/device/verify').send({ user_code: dev.user_code, action: 'approve' });
       expect(res.status).toBe(401);
+    });
+  });
+
+  describe('API credential version', () => {
+    const token = (body: Record<string, unknown>) => request(app).post('/api/oauth/token').send(body);
+    const setVersion = (version: number) => User().updateOne({ _id: user._id }, { $set: { apiCredentialVersion: version } });
+    const acvOf = (accessToken: string) => (jwt.decode(accessToken) as jwt.JwtPayload).acv;
+    const rowOf = (plain: string) => Refresh().findOne({ tokenHash: Refresh().hashToken(plain) });
+    const exchange = ({ code, verifier }: { code: string; verifier: string }) =>
+      token({ grant_type: 'authorization_code', code, code_verifier: verifier, redirect_uri: REDIRECT, client_id: 'crowi-cli' });
+    const refreshWith = (refresh_token: string) => token({ grant_type: 'refresh_token', refresh_token, client_id: 'crowi-cli' });
+    const approvedDevice = async () => {
+      const started = await request(app).post('/api/oauth/device/authorize').send({ client_id: 'crowi-cli', scope: 'pages:read' });
+      const verified = await request(app)
+        .post('/api/oauth/device/verify')
+        .set('Authorization', `Bearer ${webToken}`)
+        .send({ user_code: started.body.user_code, action: 'approve' });
+      expect(verified.status).toBe(200);
+      return started.body as { device_code: string; user_code: string };
+    };
+    const poll = (device_code: string) => token({ grant_type: DEVICE_GRANT, device_code, client_id: 'crowi-cli' });
+
+    afterEach(async () => {
+      await setVersion(1);
+    });
+
+    it('carries the version from the authorization code into the access token, the refresh row and its successor', async () => {
+      await setVersion(3);
+      const code = await authorizeOk();
+      expect((await Code().findOne({ userId: user._id }))?.apiCredentialVersion).toBe(3);
+
+      const issued = await exchange(code);
+      expect(issued.status).toBe(200);
+      expect(acvOf(issued.body.access_token)).toBe(3);
+      expect((await rowOf(issued.body.refresh_token))?.apiCredentialVersion).toBe(3);
+
+      const rotated = await refreshWith(issued.body.refresh_token);
+      expect(rotated.status).toBe(200);
+      expect(acvOf(rotated.body.access_token)).toBe(3);
+      expect((await rowOf(rotated.body.refresh_token))?.apiCredentialVersion).toBe(3);
+    });
+
+    it('keeps a refresh row without the field working while the user is at version 1', async () => {
+      const issued = await exchange(await authorizeOk());
+      await Refresh().collection.updateMany({ userId: user._id }, { $unset: { apiCredentialVersion: '' } });
+
+      const res = await refreshWith(issued.body.refresh_token);
+      expect(res.status).toBe(200);
+      expect(acvOf(res.body.access_token)).toBe(1);
+    });
+
+    it('refuses to exchange a code issued before the version was raised', async () => {
+      const code = await authorizeOk();
+      await setVersion(2);
+
+      const res = await exchange(code);
+      expect(res.status).toBe(400);
+      expect(res.body.error).toBe('invalid_grant');
+      expect(await Refresh().countDocuments({ userId: user._id })).toBe(0);
+    });
+
+    it('refuses a refresh after the version was raised, without rotating the presented row', async () => {
+      const issued = await exchange(await authorizeOk());
+      await setVersion(2);
+
+      const res = await refreshWith(issued.body.refresh_token);
+      expect(res.status).toBe(400);
+      expect(res.body.error).toBe('invalid_grant');
+      const row = await rowOf(issued.body.refresh_token);
+      expect([row?.revokedAt ?? null, row?.rotatedTo ?? null]).toEqual([null, null]);
+      expect(await Refresh().countDocuments({ userId: user._id })).toBe(1);
+    });
+
+    it('stamps the version on approval and carries it into the tokens', async () => {
+      await setVersion(4);
+      const device = await approvedDevice();
+      expect((await Device().findOne({ userCode: device.user_code }))?.apiCredentialVersion).toBe(4);
+
+      const issued = await poll(device.device_code);
+      expect(issued.status).toBe(200);
+      expect(acvOf(issued.body.access_token)).toBe(4);
+      expect((await rowOf(issued.body.refresh_token))?.apiCredentialVersion).toBe(4);
+    });
+
+    it('refuses the poll when the version was raised after approval', async () => {
+      const device = await approvedDevice();
+      await setVersion(2);
+
+      const res = await poll(device.device_code);
+      expect(res.status).toBe(400);
+      expect(res.body.error).toBe('invalid_grant');
+      expect(await Refresh().countDocuments({ userId: user._id })).toBe(0);
     });
   });
 
