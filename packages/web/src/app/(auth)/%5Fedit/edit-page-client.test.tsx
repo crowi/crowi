@@ -829,6 +829,22 @@ describe('EditPageClient — artifact guard (artifact-edit-guard)', () => {
     expect(screen.getByText(blockedBody())).toBeTruthy();
   });
 
+  it('keeps the editor when a refetch of the loaded page fails, and shows the error only when nothing was loaded', () => {
+    queryIs({ page_id: 'page-1' });
+    const loaded = found({});
+    pageResults.byId.set('page-1', loaded);
+    const view = renderEdit();
+    pageResults.byId.set('page-1', { ...loaded, isError: true, error: new Error('Failed to fetch page') });
+    view.rerender(<EditPageClient />);
+    expect(presenceUnmounts.value).toBe(0);
+    expect(screen.queryByRole('alert')).toBeNull();
+
+    pageResults.byId.set('page-1', { ...loaded, page: null, isError: true, error: new Error('Failed to fetch page') });
+    view.unmount();
+    renderEdit();
+    expect(screen.getByRole('alert')).toBeTruthy();
+  });
+
   it('switching between two Markdown pages remounts the editor (no state carried across ids)', () => {
     queryIs({ page_id: 'page-1' });
     pageResults.byId.set('page-1', found({}));

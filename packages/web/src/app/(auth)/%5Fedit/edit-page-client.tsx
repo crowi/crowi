@@ -1199,7 +1199,8 @@ function UpdatePageEditor({ pageId, autoFocusOnReady = false }: UpdatePageEditor
     );
   }
 
-  if (isError || !page) {
+  // A failed refetch keeps the page it had: unmounting the editor then would drop the unsaved text.
+  if (!page) {
     return (
       <div className="flex flex-1 items-center justify-center p-4">
         <Alert variant="destructive" className="w-full max-w-4xl">
