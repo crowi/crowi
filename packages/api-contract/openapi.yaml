@@ -54,6 +54,7 @@ components:
         - TWO_FACTOR_PASSWORD_REQUIRED
         - TWO_FACTOR_RATE_LIMITED
         - TWO_FACTOR_CONFIRMATION_REQUIRED
+        - TWO_FACTOR_COOKIE_BLOCKED
         - INTERNAL_ERROR
         - VALIDATION_ERROR
         - INVALID_REQUEST
@@ -966,6 +967,7 @@ components:
                 - TWO_FACTOR_ENCRYPTION_UNAVAILABLE
                 - TWO_FACTOR_RATE_LIMITED
                 - TWO_FACTOR_CONFIRMATION_REQUIRED
+                - TWO_FACTOR_COOKIE_BLOCKED
             message:
               type: string
             details: {}
@@ -14874,6 +14876,7 @@ paths:
                           - TWO_FACTOR_ENCRYPTION_UNAVAILABLE
                           - TWO_FACTOR_RATE_LIMITED
                           - TWO_FACTOR_CONFIRMATION_REQUIRED
+                          - TWO_FACTOR_COOKIE_BLOCKED
                       message:
                         type: string
                       details: {}
@@ -14907,6 +14910,7 @@ paths:
                           - TWO_FACTOR_ENCRYPTION_UNAVAILABLE
                           - TWO_FACTOR_RATE_LIMITED
                           - TWO_FACTOR_CONFIRMATION_REQUIRED
+                          - TWO_FACTOR_COOKIE_BLOCKED
                       message:
                         type: string
                       details: {}
@@ -14965,6 +14969,7 @@ paths:
                           - TWO_FACTOR_ENCRYPTION_UNAVAILABLE
                           - TWO_FACTOR_RATE_LIMITED
                           - TWO_FACTOR_CONFIRMATION_REQUIRED
+                          - TWO_FACTOR_COOKIE_BLOCKED
                       message:
                         type: string
                       details: {}
@@ -18069,6 +18074,7 @@ paths:
                           - TWO_FACTOR_ENCRYPTION_UNAVAILABLE
                           - TWO_FACTOR_RATE_LIMITED
                           - TWO_FACTOR_CONFIRMATION_REQUIRED
+                          - TWO_FACTOR_COOKIE_BLOCKED
                       message:
                         type: string
                       details: {}
@@ -18169,6 +18175,7 @@ paths:
                           - TWO_FACTOR_ENCRYPTION_UNAVAILABLE
                           - TWO_FACTOR_RATE_LIMITED
                           - TWO_FACTOR_CONFIRMATION_REQUIRED
+                          - TWO_FACTOR_COOKIE_BLOCKED
                       message:
                         type: string
                       details: {}
@@ -18227,6 +18234,7 @@ paths:
                           - TWO_FACTOR_ENCRYPTION_UNAVAILABLE
                           - TWO_FACTOR_RATE_LIMITED
                           - TWO_FACTOR_CONFIRMATION_REQUIRED
+                          - TWO_FACTOR_COOKIE_BLOCKED
                       message:
                         type: string
                       details: {}
@@ -18260,6 +18268,7 @@ paths:
                           - TWO_FACTOR_ENCRYPTION_UNAVAILABLE
                           - TWO_FACTOR_RATE_LIMITED
                           - TWO_FACTOR_CONFIRMATION_REQUIRED
+                          - TWO_FACTOR_COOKIE_BLOCKED
                       message:
                         type: string
                       details: {}
@@ -18293,6 +18302,7 @@ paths:
                           - TWO_FACTOR_ENCRYPTION_UNAVAILABLE
                           - TWO_FACTOR_RATE_LIMITED
                           - TWO_FACTOR_CONFIRMATION_REQUIRED
+                          - TWO_FACTOR_COOKIE_BLOCKED
                       message:
                         type: string
                       details: {}
@@ -18349,6 +18359,7 @@ paths:
                           - TWO_FACTOR_ENCRYPTION_UNAVAILABLE
                           - TWO_FACTOR_RATE_LIMITED
                           - TWO_FACTOR_CONFIRMATION_REQUIRED
+                          - TWO_FACTOR_COOKIE_BLOCKED
                       message:
                         type: string
                       details: {}
@@ -18422,6 +18433,7 @@ paths:
                           - TWO_FACTOR_ENCRYPTION_UNAVAILABLE
                           - TWO_FACTOR_RATE_LIMITED
                           - TWO_FACTOR_CONFIRMATION_REQUIRED
+                          - TWO_FACTOR_COOKIE_BLOCKED
                       message:
                         type: string
                       details: {}
@@ -18480,6 +18492,7 @@ paths:
                           - TWO_FACTOR_ENCRYPTION_UNAVAILABLE
                           - TWO_FACTOR_RATE_LIMITED
                           - TWO_FACTOR_CONFIRMATION_REQUIRED
+                          - TWO_FACTOR_COOKIE_BLOCKED
                       message:
                         type: string
                       details: {}
@@ -18513,6 +18526,7 @@ paths:
                           - TWO_FACTOR_ENCRYPTION_UNAVAILABLE
                           - TWO_FACTOR_RATE_LIMITED
                           - TWO_FACTOR_CONFIRMATION_REQUIRED
+                          - TWO_FACTOR_COOKIE_BLOCKED
                       message:
                         type: string
                       details: {}
@@ -18569,6 +18583,7 @@ paths:
                           - TWO_FACTOR_ENCRYPTION_UNAVAILABLE
                           - TWO_FACTOR_RATE_LIMITED
                           - TWO_FACTOR_CONFIRMATION_REQUIRED
+                          - TWO_FACTOR_COOKIE_BLOCKED
                       message:
                         type: string
                       details: {}
@@ -18672,6 +18687,7 @@ paths:
                           - TWO_FACTOR_ENCRYPTION_UNAVAILABLE
                           - TWO_FACTOR_RATE_LIMITED
                           - TWO_FACTOR_CONFIRMATION_REQUIRED
+                          - TWO_FACTOR_COOKIE_BLOCKED
                       message:
                         type: string
                       details: {}
@@ -18730,6 +18746,7 @@ paths:
                           - TWO_FACTOR_ENCRYPTION_UNAVAILABLE
                           - TWO_FACTOR_RATE_LIMITED
                           - TWO_FACTOR_CONFIRMATION_REQUIRED
+                          - TWO_FACTOR_COOKIE_BLOCKED
                       message:
                         type: string
                       details: {}
@@ -18763,6 +18780,7 @@ paths:
                           - TWO_FACTOR_ENCRYPTION_UNAVAILABLE
                           - TWO_FACTOR_RATE_LIMITED
                           - TWO_FACTOR_CONFIRMATION_REQUIRED
+                          - TWO_FACTOR_COOKIE_BLOCKED
                       message:
                         type: string
                       details: {}
@@ -18796,6 +18814,7 @@ paths:
                           - TWO_FACTOR_ENCRYPTION_UNAVAILABLE
                           - TWO_FACTOR_RATE_LIMITED
                           - TWO_FACTOR_CONFIRMATION_REQUIRED
+                          - TWO_FACTOR_COOKIE_BLOCKED
                       message:
                         type: string
                       details: {}
@@ -18852,6 +18871,7 @@ paths:
                           - TWO_FACTOR_ENCRYPTION_UNAVAILABLE
                           - TWO_FACTOR_RATE_LIMITED
                           - TWO_FACTOR_CONFIRMATION_REQUIRED
+                          - TWO_FACTOR_COOKIE_BLOCKED
                       message:
                         type: string
                       details: {}
@@ -18916,6 +18936,7 @@ paths:
                           - TWO_FACTOR_ENCRYPTION_UNAVAILABLE
                           - TWO_FACTOR_RATE_LIMITED
                           - TWO_FACTOR_CONFIRMATION_REQUIRED
+                          - TWO_FACTOR_COOKIE_BLOCKED
                       message:
                         type: string
                       details: {}
@@ -18974,6 +18995,7 @@ paths:
                           - TWO_FACTOR_ENCRYPTION_UNAVAILABLE
                           - TWO_FACTOR_RATE_LIMITED
                           - TWO_FACTOR_CONFIRMATION_REQUIRED
+                          - TWO_FACTOR_COOKIE_BLOCKED
                       message:
                         type: string
                       details: {}
@@ -19007,6 +19029,7 @@ paths:
                           - TWO_FACTOR_ENCRYPTION_UNAVAILABLE
                           - TWO_FACTOR_RATE_LIMITED
                           - TWO_FACTOR_CONFIRMATION_REQUIRED
+                          - TWO_FACTOR_COOKIE_BLOCKED
                       message:
                         type: string
                       details: {}
@@ -19144,6 +19167,7 @@ paths:
                           - TWO_FACTOR_ENCRYPTION_UNAVAILABLE
                           - TWO_FACTOR_RATE_LIMITED
                           - TWO_FACTOR_CONFIRMATION_REQUIRED
+                          - TWO_FACTOR_COOKIE_BLOCKED
                       message:
                         type: string
                       details: {}
@@ -19202,6 +19226,7 @@ paths:
                           - TWO_FACTOR_ENCRYPTION_UNAVAILABLE
                           - TWO_FACTOR_RATE_LIMITED
                           - TWO_FACTOR_CONFIRMATION_REQUIRED
+                          - TWO_FACTOR_COOKIE_BLOCKED
                       message:
                         type: string
                       details: {}
@@ -19235,6 +19260,7 @@ paths:
                           - TWO_FACTOR_ENCRYPTION_UNAVAILABLE
                           - TWO_FACTOR_RATE_LIMITED
                           - TWO_FACTOR_CONFIRMATION_REQUIRED
+                          - TWO_FACTOR_COOKIE_BLOCKED
                       message:
                         type: string
                       details: {}
@@ -19268,6 +19294,7 @@ paths:
                           - TWO_FACTOR_ENCRYPTION_UNAVAILABLE
                           - TWO_FACTOR_RATE_LIMITED
                           - TWO_FACTOR_CONFIRMATION_REQUIRED
+                          - TWO_FACTOR_COOKIE_BLOCKED
                       message:
                         type: string
                       details: {}
@@ -19324,6 +19351,7 @@ paths:
                           - TWO_FACTOR_ENCRYPTION_UNAVAILABLE
                           - TWO_FACTOR_RATE_LIMITED
                           - TWO_FACTOR_CONFIRMATION_REQUIRED
+                          - TWO_FACTOR_COOKIE_BLOCKED
                       message:
                         type: string
                       details: {}

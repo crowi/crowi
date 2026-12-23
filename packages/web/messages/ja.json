@@ -1226,6 +1226,7 @@
   "errors.two_factor_password_required": "このアカウントにはパスワードがないため、2 段階認証を設定できません。パスワードを設定してからやり直してください。",
   "errors.two_factor_rate_limited": "確認コードの試行が多すぎます。しばらく待ってからもう一度お試しください。",
   "errors.two_factor_confirmation_required": "現在のパスワードと確認コードで本人確認をしてください。",
+  "errors.two_factor_cookie_blocked": "このブラウザから、サインインに必要な Cookie が届きませんでした。このまま有効にすると、サインインできなくなります。もう一度試しても同じなら、管理者に連絡してください。",
   "errors.write_requires_scope": "この操作にはトークンの {scope} スコープが必要です。",
   "errors.write_requires_scope_unknown": "この操作に必要なスコープがトークンにありません。",
   "errors.page_revision_error": "ページのリビジョンエラーが発生しました。",

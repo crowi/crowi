@@ -290,7 +290,11 @@ describe('apiFetch — two-factor sign-in', () => {
     '/auth/activate',
     '/invite/accept',
     '/auth/two-factor/verify',
+    '/me/two-factor',
+    '/me/two-factor/setup',
   ])('sends %s with credentials, with or without the /api prefix', async (path) => {
+    // `/me/*` is not sent at all without a session.
+    localStorage.setItem('accessToken', 'access-1');
     for (const target of [`/api${path}`, path]) {
       fetchMock.mockClear();
       await apiFetch(target, { method: 'POST' });

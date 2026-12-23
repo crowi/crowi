@@ -283,6 +283,8 @@ Crowi では (A) を推奨します。
 
 <Callout type="warn">
   **web と api を別の site (登録できるドメインが違う配置。例: `wiki.example.com` と `api.example.net`) に置くと、認可の画面での許可と取り消しが常に失敗します。** ChatGPT や Claude.ai だけでなく、CLI と iOS アプリのサインインも使えません。認可を始めたブラウザに結びつける cookie が、別の site への request には送られないためです。同じ site の中で origin を分けた配置 (例: `wiki.example.com` と `api.example.com`) では使えます。詳しくは [AI 連携](./ai-integrations) を参照してください。
+
+  別の site に置くと、二要素認証も有効にできません。production を HTTP で配信する場合 (`Secure` の cookie が保存されません) も同じです。すでに有効にした利用者がいる wiki をこうした構成へ移すと、その利用者はサインインできなくなります。移す前に、同じ site に寄せて HTTPS で配信してください。
 </Callout>
 
 動くのはブラウザの HTTP API 呼び出しです。web コンテナにブラウザ向けの api URL を起動時に

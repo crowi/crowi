@@ -20,6 +20,7 @@ import {
 import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 import type { Context } from 'hono';
+import { getCookie, setCookie } from 'hono/cookie';
 import { createMiddleware } from 'hono/factory';
 
 import type Crowi from 'src/crowi';
@@ -27,6 +28,7 @@ import type { UserDocument } from 'src/models/user';
 import { isTotpEnabled } from 'src/models/user-authentication-state';
 import { reissueSession, unixSeconds } from 'src/service/interactive-auth';
 import { beginTotpEnrollment, confirmTotpEnrollment, disableTotp, replaceBackupCodes } from 'src/service/mfa-enrollment';
+import { PREAUTH_CHECK_COOKIE, PREAUTH_CHECK_VALUE, preauthCheckCookieOptions } from 'src/service/preauth-binding';
 import { acknowledgeBackupCodes, loadSelfServiceUser, readTwoFactorStatus, resolveInstanceDisplayName } from 'src/service/two-factor-self-service';
 import { isAllowedAuthOrigin } from 'src/util/auth-origin';
 import { buildOtpauthUri } from 'src/util/otpauth-uri';
@@ -57,6 +59,7 @@ const SETUP_CONFIRM_PATH = `${ROOT_PATH}/setup/confirm`;
 const REGENERATE_PATH = `${ROOT_PATH}/backup-codes/regenerate`;
 
 const WEB_SESSION_ONLY_BODY = selfServiceFailure('FORBIDDEN', 'Two-factor authentication can only be managed from a web session.');
+const COOKIE_BLOCKED_BODY = selfServiceFailure('TWO_FACTOR_COOKIE_BLOCKED', 'The sign-in cookie did not come back from this browser');
 const ALREADY_ENABLED_BODY = selfServiceFailure('TWO_FACTOR_ALREADY_ENABLED', 'Two-factor authentication is already enabled');
 const ENROLLMENT_EXPIRED_BODY = selfServiceFailure('TWO_FACTOR_ENROLLMENT_EXPIRED', 'The enrollment has expired');
 const INVALID_GENERATED_AT_BODY = selfServiceFailure('VALIDATION_ERROR', 'backupCodesGeneratedAt is not a date');
@@ -128,12 +131,16 @@ export const registerMeTwoFactorRoutes = <E extends OpenAPIHono<CrowiHonoBinding
     backupCodesGeneratedAt: (updated.mfa?.totp?.backupCodesGeneratedAt ?? now).toISOString(),
   });
 
+  const issueCheckCookie = (c: Context<CrowiHonoBindings>) =>
+    setCookie(c, PREAUTH_CHECK_COOKIE, PREAUTH_CHECK_VALUE, preauthCheckCookieOptions(crowi.node_env));
+
   return app
     .openapi(getTwoFactorStatusRoute, async (c) => {
       if (!isHeaderWebSession(c)) return c.json(WEB_SESSION_ONLY_BODY, 403);
       try {
         const status = await readTwoFactorStatus(crowi, { userId: c.get('user')._id });
         if (!status) return c.json(AUTHENTICATION_REQUIRED_BODY, 401);
+        if (!status.enabled) issueCheckCookie(c);
         return c.json(status, 200);
       } catch (error) {
         debug('getTwoFactorStatus failed:', error);
@@ -143,6 +150,11 @@ export const registerMeTwoFactorRoutes = <E extends OpenAPIHono<CrowiHonoBinding
     .openapi(startTwoFactorSetupRoute, async (c) => {
       const refused = refusal(crowi, c);
       if (refused) return c.json(refused, 403);
+      if (getCookie(c, PREAUTH_CHECK_COOKIE) !== PREAUTH_CHECK_VALUE) {
+        // Sent again, so that someone who has only just cleared cookies passes on a second try.
+        issueCheckCookie(c);
+        return c.json(COOKIE_BLOCKED_BODY, 409);
+      }
       const { password } = c.req.valid('json');
       try {
         const user = await loadSelfServiceUser(crowi, c.get('user')._id);

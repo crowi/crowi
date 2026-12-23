@@ -176,11 +176,19 @@ const PUBLIC_PATH_PATTERNS = [/^(?:\/api)?\/auth\/federated-registration\/[^/]+(
 
 /**
  * Routes that set or read the `crowi.preauth` cookie of a pending two-factor
- * sign-in. They need `credentials: 'include'`, or a cross-origin (same-site)
+ * sign-in, or the `crowi.preauth-check` cookie that two-factor setup requires. They need `credentials: 'include'`, or a cross-origin (same-site)
  * API loses the cookie of the 202.
  */
 const TWO_FACTOR_VERIFY_PATH = '/auth/two-factor/verify';
-const PREAUTH_COOKIE_PATHS = ['/auth/login', '/auth/reset-password', '/auth/activate', '/invite/accept', TWO_FACTOR_VERIFY_PATH];
+const PREAUTH_COOKIE_PATHS = [
+  '/auth/login',
+  '/auth/reset-password',
+  '/auth/activate',
+  '/invite/accept',
+  TWO_FACTOR_VERIFY_PATH,
+  '/me/two-factor',
+  '/me/two-factor/setup',
+];
 const PREAUTH_COOKIE_PATH_SET = new Set(PREAUTH_COOKIE_PATHS.flatMap((path) => [path, `/api${path}`]));
 
 const isTwoFactorVerifyPath = (pathname: string): boolean => pathname === TWO_FACTOR_VERIFY_PATH || pathname === `/api${TWO_FACTOR_VERIFY_PATH}`;

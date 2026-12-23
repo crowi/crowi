@@ -2,8 +2,6 @@ import type { Server } from 'node:http';
 import { createServer } from 'node:http';
 import { getRequestListener } from '@hono/node-server';
 import type { Types } from 'mongoose';
-import request from 'supertest';
-
 import { buildHonoApp } from 'src/hono';
 import { dispatchToHonoApp } from 'src/hono/path-rewrite';
 import { listSecurityEvents } from 'src/models/security-event';
@@ -15,6 +13,7 @@ import { BAD_ORIGINS, claimsOf, userRow, withOrigin } from 'src/test/two-factor-
 import { resetKeyProvider } from 'src/util/crypto';
 import { createJwtUtil } from 'src/util/jwt';
 import { timeStepOf } from 'src/util/totp';
+import request from 'supertest';
 
 const PASSWORD = 'correct horse 1!';
 
@@ -44,7 +43,10 @@ describe('/me/two-factor', () => {
   };
 
   const status = (token: string) => call('get', '', token);
-  const setup = (token: string, password = PASSWORD) => call('post', '/setup', token, { password });
+  const PROBE = 'crowi.preauth-check=1';
+  const setup = (token: string, password = PASSWORD) => call('post', '/setup', token, { password }).set('Cookie', PROBE);
+  const setCookies = (res: request.Response) =>
+    ([] as string[]).concat(res.headers['set-cookie'] ?? []).filter((line) => line.startsWith('crowi.preauth-check='));
   const confirm = (token: string, code: string) => call('post', '/setup/confirm', token, { code });
   const acknowledge = (token: string, backupCodesGeneratedAt: string) => call('post', '/backup-codes/acknowledge', token, { backupCodesGeneratedAt });
   const factor = (method: 'totp' | 'backup_code', code: string, password = PASSWORD) => ({ password, method, code });
@@ -74,6 +76,43 @@ describe('/me/two-factor', () => {
   }
 
   const profileStatus = async (token: string) => (await request(app).get('/api/me').set(authHeaders(token))).status;
+
+  describe('cookie round trip', () => {
+    it('hands the probe cookie to an account without two-factor only', async () => {
+      const [line] = setCookies(await status((await newUser()).token));
+      expect(line).toContain('crowi.preauth-check=1; Path=/api; HttpOnly; SameSite=Strict');
+      // A session cookie: a settings page left open must not be refused.
+      expect(line).not.toContain('Max-Age');
+      expect(setCookies(await status((await newUser({ enrolled: true })).token))).toEqual([]);
+    });
+
+    it('marks the probe Secure in production', async () => {
+      const user = await newUser();
+      const nodeEnv = crowi.node_env;
+      crowi.node_env = 'production';
+      try {
+        expect(setCookies(await status(user.token))[0]).toContain('; Secure');
+      } finally {
+        crowi.node_env = nodeEnv;
+      }
+    });
+
+    it('starts no enrollment until the cookie comes back', async () => {
+      const user = await newUser();
+      const refused = await call('post', '/setup', user.token, { password: PASSWORD });
+      expect([refused.status, codeOf(refused)]).toEqual([409, 'TWO_FACTOR_COOKIE_BLOCKED']);
+      expect(setCookies(refused)).toHaveLength(1);
+      expect((await userRow(user.id)).mfa).toBeUndefined();
+      expect((await setup(user.token)).status).toBe(200);
+    });
+
+    it('refuses a disallowed Origin before looking at the cookie', async () => {
+      const user = await newUser();
+      const res = await call('post', '/setup', user.token, { password: PASSWORD }, { origin: 'http://evil.example' });
+      expect(res.status).toBe(403);
+      expect(setCookies(res)).toEqual([]);
+    });
+  });
 
   describe('GET', () => {
     it('reports the state with one aggregation, without an Origin header', async () => {
@@ -195,7 +234,7 @@ describe('/me/two-factor', () => {
           expect([path, res.status, codeOf(res)]).toEqual([path, 403, 'AUTH_REQUEST_REJECTED']);
         }
         expect(await userRow(user.id)).toEqual(before);
-        const secure = await call('post', '/setup', pending.token, { password: PASSWORD }, { origin: 'https://wiki.test' });
+        const secure = await call('post', '/setup', pending.token, { password: PASSWORD }, { origin: 'https://wiki.test' }).set('Cookie', PROBE);
         expect(secure.status).toBe(200);
       } finally {
         crowi.node_env = nodeEnv;

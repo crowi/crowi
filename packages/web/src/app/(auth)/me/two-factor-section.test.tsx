@@ -1,7 +1,7 @@
+import { m } from '@paraglide/messages.js';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { m } from '@paraglide/messages.js';
 
 const api = vi.hoisted(() => ({
   status: vi.fn(),
@@ -251,6 +251,14 @@ describe('changing an enabled account', () => {
     type(m['me.two_factor.factor_code_label'](), code);
     fireEvent.click(button(submit));
   }
+
+  it('stops before the QR code when the sign-in cookie did not come back', async () => {
+    api.setup.mockResolvedValue(makeApiResponse(409, { error: { code: 'TWO_FACTOR_COOKIE_BLOCKED', message: 'no' } }));
+    await renderSection();
+    await submitPassword();
+    expect(await screen.findByText(m['errors.two_factor_cookie_blocked']())).toBeInTheDocument();
+    expect(screen.queryByTestId('qr')).not.toBeInTheDocument();
+  });
 
   it('turns it off and leaves with a full navigation', async () => {
     api.disable.mockResolvedValue(makeApiResponse(200, { disabled: true }));

@@ -56,6 +56,7 @@ export const TwoFactorSelfServiceErrorCodeSchema = z.enum([
   'TWO_FACTOR_ENCRYPTION_UNAVAILABLE',
   'TWO_FACTOR_RATE_LIMITED',
   'TWO_FACTOR_CONFIRMATION_REQUIRED',
+  'TWO_FACTOR_COOKIE_BLOCKED',
 ]);
 
 export const TwoFactorSelfServiceErrorSchema = ApiErrorSchema.extend({

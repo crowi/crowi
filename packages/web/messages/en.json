@@ -1226,6 +1226,7 @@
   "errors.two_factor_password_required": "This account has no password, so two-step verification can't be set up. Set a password first.",
   "errors.two_factor_rate_limited": "Too many verification attempts. Wait a moment and try again.",
   "errors.two_factor_confirmation_required": "Confirm with your current password and a verification code.",
+  "errors.two_factor_cookie_blocked": "The cookie needed for signing in did not arrive from this browser. Turning this on now would lock you out. Try again, and contact your administrator if it keeps happening.",
   "errors.write_requires_scope": "This action requires the {scope} token scope.",
   "errors.write_requires_scope_unknown": "The token lacks a scope this action requires.",
   "errors.page_revision_error": "A page revision error occurred.",

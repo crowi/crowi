@@ -302,6 +302,8 @@ proxy in front, support is **partial** — prefer (A) for a Crowi wiki.
 
 <Callout type="warn">
   **If web and api are on different sites (different registrable domains, such as `wiki.example.com` and `api.example.net`), allowing and cancelling on the authorization screen always fail.** Not only ChatGPT and Claude.ai but also signing in from the CLI and the iOS app stops working, because the cookie that ties an authorization to the browser that began it is not sent on requests to another site. Separate origins within one site (such as `wiki.example.com` and `api.example.com`) work. See [AI integrations](./ai-integrations).
+
+  On different sites, two-step verification cannot be turned on either, and the same goes for production served over plain HTTP (the `Secure` cookie is not stored). If a wiki where users already have it on is moved to such a setup, those users can no longer sign in. Bring web and api onto one site, served over HTTPS, before moving.
 </Callout>
 
 What works: the browser's **HTTP API calls**. Set the browser-facing api URL on

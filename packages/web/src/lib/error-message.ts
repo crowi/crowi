@@ -70,6 +70,7 @@ export const ERROR_MESSAGE_KEYS = {
   TWO_FACTOR_PASSWORD_REQUIRED: m['errors.two_factor_password_required'],
   TWO_FACTOR_RATE_LIMITED: m['errors.two_factor_rate_limited'],
   TWO_FACTOR_CONFIRMATION_REQUIRED: m['errors.two_factor_confirmation_required'],
+  TWO_FACTOR_COOKIE_BLOCKED: m['errors.two_factor_cookie_blocked'],
   // generic / transport
   INTERNAL_ERROR: m['errors.internal_error'],
   VALIDATION_ERROR: m['errors.validation_error'],
