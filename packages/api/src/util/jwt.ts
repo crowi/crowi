@@ -28,6 +28,10 @@ export type TokenPayload =
        * never as "no generation to check".
        */
       av?: number;
+      /** How the session was authenticated (RFC 8176 names plus Crowi's own, see `AMR_VALUES`). */
+      amr?: string[];
+      /** Unix seconds of the sign-in that started the session. */
+      authTime?: number;
     }
   | {
       userId: string;

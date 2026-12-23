@@ -10,6 +10,7 @@ import { INITIAL_API_CREDENTIAL_VERSION } from 'src/util/jwt';
 import { createMailTokenUtil } from 'src/util/mail-token';
 import { applyPaginatePlugin } from 'src/util/mongoose-paginate';
 import { guarded } from './authorization-model-support';
+import type { MfaAttemptState, MfaChallenge, TwoFactorState } from './user-authentication-state';
 
 const STATUS_REGISTERED = 1;
 const STATUS_ACTIVE = 2;
@@ -134,6 +135,17 @@ export interface UserDocument extends Document {
    * Optional for the same reason as `authVersion` above.
    */
   emailChangeGeneration?: number;
+  /** Raised by every two-factor security transition; challenges carry the value they were issued under. Missing reads as 0. */
+  mfaFenceVersion?: number;
+  /** Generation of the account's activation links. Missing reads as 0. */
+  activationGeneration?: number;
+  /** Highest TOTP time step already accepted, so a code is never accepted twice. */
+  lastUsedTotpStep?: number | null;
+  /** Second-factor attempts spent in the current window. */
+  mfaAttempts?: MfaAttemptState;
+  /** Sign-in challenges awaiting a second factor. Not selected by default. */
+  mfaChallenges?: MfaChallenge[];
+  mfa?: { totp?: TwoFactorState | null };
 
   isPasswordSet(): boolean;
   isPasswordValid(password: string): boolean;
@@ -256,6 +268,51 @@ export async function findUserNamesByIds(
   });
 }
 
+// No defaults (see the `authVersion` note below), including the arrays' implicit `[]`.
+const mfaAttemptSchema = new Schema({ windowStartedAt: { type: Date }, count: { type: Number } }, { _id: false });
+const mfaChallengeSchema = new Schema(
+  {
+    tokenHash: { type: String },
+    bindingHash: { type: String },
+    purpose: { type: String },
+    firstFactorAmr: { type: [String], default: undefined },
+    fenceVersion: { type: Number },
+    stagedPasswordHash: { type: String },
+    expiresAt: { type: Date },
+    createdAt: { type: Date },
+  },
+  { _id: false },
+);
+const pendingEnrollmentSchema = new Schema({ secretEncrypted: { type: String, select: false }, expiresAt: { type: Date } }, { _id: false });
+const totpStateSchema = new Schema(
+  {
+    enabledAt: { type: Date },
+    secretEncrypted: { type: String, select: false },
+    backupCodeHashes: { type: [String], select: false, default: undefined },
+    backupCodesGeneratedAt: { type: Date },
+    backupCodesConfirmedAt: { type: Date },
+    pendingEnrollment: { type: pendingEnrollmentSchema },
+  },
+  { _id: false },
+);
+
+interface SerializedMfaSecrets {
+  mfaChallenges?: unknown;
+  mfa?: { totp?: { secretEncrypted?: unknown; backupCodeHashes?: unknown; pendingEnrollment?: { secretEncrypted?: unknown } | null } | null };
+}
+
+/** `select: false` does not keep a field out of a document that selected it explicitly, so serialization drops them too. */
+function omitMfaSecrets<T extends SerializedMfaSecrets>(_doc: unknown, ret: T): T {
+  delete ret.mfaChallenges;
+  const totp = ret.mfa?.totp;
+  if (totp) {
+    delete totp.secretEncrypted;
+    delete totp.backupCodeHashes;
+    delete totp.pendingEnrollment?.secretEncrypted;
+  }
+  return ret;
+}
+
 export default (crowi: Crowi) => {
   const debug = Debug('crowi:models:user');
 
@@ -328,7 +385,19 @@ export default (crowi: Crowi) => {
     apiCredentialVersion: { type: Number },
     passwordResetGeneration: { type: Number },
     emailChangeGeneration: { type: Number },
+    mfaFenceVersion: { type: Number },
+    activationGeneration: { type: Number },
+    lastUsedTotpStep: { type: Number },
+    mfaAttempts: { type: mfaAttemptSchema },
+    mfaChallenges: { type: [mfaChallengeSchema], select: false, default: undefined },
+    mfa: {
+      totp: { type: totpStateSchema },
+    },
   });
+  userSchema.set('toJSON', { transform: omitMfaSecrets });
+  userSchema.set('toObject', { transform: omitMfaSecrets });
+  // Not unique: the token's 256 bits of entropy give uniqueness, and a unique multikey index would buy nothing.
+  userSchema.index({ 'mfaChallenges.tokenHash': 1 });
   applyPaginatePlugin(userSchema);
 
   // feature-user-identity-uniqueness — DB-level uniqueness on username / email
@@ -356,6 +425,9 @@ export default (crowi: Crowi) => {
   userSchema.pre('save', async function () {
     // Stamped here, not as a schema default: see the `authVersion` note above.
     if (this.isNew && this.apiCredentialVersion == null) this.apiCredentialVersion = INITIAL_API_CREDENTIAL_VERSION;
+    // Stamped so the `user-mfa-state` boot migration stays a one-time pass over older rows.
+    if (this.isNew && this.mfaFenceVersion == null) this.mfaFenceVersion = 0;
+    if (this.isNew && this.activationGeneration == null) this.activationGeneration = 0;
     if (this.isNew || this.status !== STATUS_ACTIVE || !this.isModified('status')) return;
     await crowi.model('UserActivation').ensurePendingMarker(this._id);
   });
