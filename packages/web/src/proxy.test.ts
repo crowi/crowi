@@ -1,8 +1,16 @@
 // @vitest-environment node
 import { NextRequest } from 'next/server';
 import { unstable_doesMiddlewareMatch } from 'next/experimental/testing/server';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { config, proxy } from './proxy';
+
+// `server-only` is not resolvable under Vitest (see the artifact relay's route.test.ts).
+const publicEnv = vi.hoisted(() => ({ runtime: {} as Record<string, string>, buildTime: {} as Record<string, string> }));
+vi.mock('@/lib/public-runtime-env', () => ({ readPublicRuntimeEnv: () => publicEnv.runtime }));
+vi.mock('@/lib/runtime-env', () => ({ env: (key: string) => publicEnv.buildTime[key] }));
+
+// The header the proxy answers with.
+const CSP_HEADER = 'content-security-policy';
 
 const call = async (headers: Record<string, string>) => {
   const res = await proxy(new NextRequest('http://localhost/admin', { headers }));
@@ -31,8 +39,9 @@ describe('proxy locale resolution', () => {
 
 describe('proxy framing denial', () => {
   const at = (path: string) => proxy(new NextRequest(`http://localhost${path}`));
-  const denied = (res: Response) => res.headers.get('content-security-policy') === "frame-ancestors 'none'" && res.headers.get('x-frame-options') === 'DENY';
-  const untouched = (res: Response) => res.headers.get('content-security-policy') === null && res.headers.get('x-frame-options') === null;
+  const denied = (res: Response) => res.headers.get('x-frame-options') === 'DENY';
+  const untouched = (res: Response) => res.headers.get(CSP_HEADER) === null && res.headers.get('x-frame-options') === null;
+  const hasCsp = (res: Response) => res.headers.get(CSP_HEADER)?.includes("frame-ancestors 'none'") === true;
 
   const DENIED = [
     '/',
@@ -49,7 +58,7 @@ describe('proxy framing denial', () => {
     '/API',
     '/Api/x',
     '/files',
-    '/files/x',
+    '/files/a/b',
     '/.well-known',
     '/.well-known/foo',
     '/apiary',
@@ -62,9 +71,21 @@ describe('proxy framing denial', () => {
     '/_next/image',
   ];
   const EXEMPT = ['/api', '/api/x', '/_artifact-frame', '/_artifact-frame/'];
+  // Rewritten to the API, which owns the attachment policy; framing is still denied here.
+  const ATTACHMENT = ['/files/x', '/files/65f000000000000000000000'];
 
-  it.each(DENIED)('denies framing on %s', async (path) => {
-    expect(denied(await at(path))).toBe(true);
+  it.each(DENIED)('sends the app policy and denies framing on %s', async (path) => {
+    const res = await at(path);
+    expect(denied(res)).toBe(true);
+    expect(hasCsp(res)).toBe(true);
+  });
+
+  it.each(ATTACHMENT)('denies framing on %s without the app policy', async (path) => {
+    const res = await at(path);
+    expect(denied(res)).toBe(true);
+    expect(res.headers.get(CSP_HEADER)).toBeNull();
+    expect(res.headers.get('x-middleware-request-x-nonce')).toBeNull();
+    expect(res.headers.get('x-middleware-request-content-security-policy')).toBeNull();
   });
 
   it.each(EXEMPT)('leaves %s to its own framing policy', async (path) => {
@@ -76,7 +97,7 @@ describe('proxy framing denial', () => {
     expect(denied(await at('/page?next=/api/x'))).toBe(true);
   });
 
-  it.each([...DENIED, ...EXEMPT])('the real matcher runs the proxy on %s', (path) => {
+  it.each([...DENIED, ...ATTACHMENT, ...EXEMPT])('the real matcher runs the proxy on %s', (path) => {
     expect(unstable_doesMiddlewareMatch({ config, url: `http://localhost${path}` })).toBe(true);
   });
 
@@ -85,6 +106,63 @@ describe('proxy framing denial', () => {
     expect(denied(res)).toBe(true);
     expect(forwarded(res)).toBe('en');
     expect(res.headers.get('set-cookie')).toContain('PARAGLIDE_LOCALE=en');
+  });
+});
+
+describe('proxy content security policy', () => {
+  const send = (headers: Record<string, string> = { host: 'localhost:4304' }) => proxy(new NextRequest('http://localhost/admin', { headers }));
+  const nonceOf = (res: Response) => res.headers.get(CSP_HEADER)?.match(/'nonce-([^']+)'/)?.[1];
+  const directive = (res: Response, name: string) =>
+    res.headers
+      .get(CSP_HEADER)
+      ?.split('; ')
+      .find((entry) => entry.startsWith(`${name} `));
+
+  beforeEach(() => {
+    publicEnv.runtime = {};
+    publicEnv.buildTime = {};
+  });
+
+  it('issues a new nonce per request and forwards the one in the response', async () => {
+    const [first, second] = [await send(), await send()];
+    expect(nonceOf(first)).toMatch(/^[A-Za-z0-9+/=]+$/);
+    expect(nonceOf(first)).not.toBe(nonceOf(second));
+    expect(first.headers.get('x-middleware-request-x-nonce')).toBe(nonceOf(first));
+  });
+
+  it('answers with the enforcing header only', async () => {
+    const res = await send();
+    expect(res.headers.get('content-security-policy')).not.toBeNull();
+    expect(res.headers.get('content-security-policy-report-only')).toBeNull();
+  });
+
+  it('forwards the policy with the same nonce on the request for Next to read', async () => {
+    const res = await send();
+    expect(res.headers.get('x-middleware-request-content-security-policy')).toBe(res.headers.get(CSP_HEADER));
+    expect(res.headers.get('x-middleware-request-content-security-policy')).toContain(`'nonce-${res.headers.get('x-middleware-request-x-nonce')}'`);
+  });
+
+  it('takes the Host-derived websocket sources from the Host header', async () => {
+    const res = await send();
+    expect(directive(res, 'connect-src')).toBe("connect-src 'self' ws://localhost:4304 wss://localhost:4304");
+  });
+
+  it.each<Record<string, string>>([{ host: 'x;frame-ancestors' }, { host: '*' }, {}])('emits no Host-derived source for headers %j', async (headers) => {
+    const res = await send(headers);
+    expect(directive(res, 'connect-src')).toBe("connect-src 'self'");
+    expect(res.headers.get(CSP_HEADER)).not.toContain('x;frame-ancestors');
+    expect(res.headers.get(CSP_HEADER)).not.toContain(' * ');
+  });
+
+  it('prefers the runtime env and falls back to the build-time value', async () => {
+    publicEnv.buildTime = { NEXT_PUBLIC_API_URL: 'http://built.example.com', NEXT_PUBLIC_COLLAB_URL: 'ws://built-collab.example.com' };
+    expect(directive(await send(), 'connect-src')).toContain('http://built.example.com');
+    expect(directive(await send(), 'connect-src')).toContain('ws://built-collab.example.com');
+
+    publicEnv.runtime = { NEXT_PUBLIC_API_URL: 'http://runtime.example.com' };
+    const res = await send();
+    expect(directive(res, 'connect-src')).toContain('http://runtime.example.com');
+    expect(res.headers.get(CSP_HEADER)).not.toContain('http://built.example.com');
   });
 });
 
@@ -99,7 +177,7 @@ describe('proxy framing denial when paraglide short-circuits', () => {
       const res = await shortCircuited(new NextRequest('http://localhost/page'));
       expect(res.status).toBe(307);
       expect(res.headers.get('x-frame-options')).toBe('DENY');
-      expect(res.headers.get('content-security-policy')).toBe("frame-ancestors 'none'");
+      expect(res.headers.get(CSP_HEADER)).toContain("frame-ancestors 'none'");
     } finally {
       vi.doUnmock('@paraglide/server.js');
       vi.resetModules();
