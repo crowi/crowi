@@ -28,6 +28,9 @@ ChatGPT や Claude.ai の custom connector は、OAuth で Crowi の MCP サー�
 | --- | --- |
 | ChatGPT | `chatgpt.com` |
 | Claude.ai | `claude.ai` |
+| Muse (Meta) | `muse.ai` |
+
+ChatGPT、Claude.ai、Muse の host は、入力欄の上のボタンで足せます。足した後に「変更を保存」を押すと有効になります。
 
 ChatGPT の `client_id` は固定の URL (`https://chatgpt.com/oauth/client.json`) か、callback ごとに path が変わる URL です。どちらも host は `chatgpt.com` です。
 
@@ -41,6 +44,7 @@ host を許可しても、クライアントごとの承認が必要です。利
 | --- | --- |
 | Claude.ai | `https://claude.ai/oauth/mcp-oauth-client-metadata` |
 | ChatGPT | `https://chatgpt.com/oauth/client.json` |
+| Muse (Meta) | `https://muse.ai/oauth/client.json` |
 
 クライアントが公開している redirect が承認した時から変わると、そのクライアントは承認待ちに戻ります。承認し直すまで新しい接続は断られますが、すでにある接続は続きます。
 

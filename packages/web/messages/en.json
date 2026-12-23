@@ -325,6 +325,8 @@
   "admin.ai_integrations.enabled_label": "Allow external MCP OAuth clients",
   "admin.ai_integrations.enabled_help": "While this is off, external clients cannot connect.",
   "admin.ai_integrations.hosts_label": "Allowed metadata hosts (one per line)",
+  "admin.ai_integrations.host_preset_add": "Add {service}",
+  "admin.ai_integrations.host_preset_added": "{service} added",
   "admin.ai_integrations.hosts_help": "Matched exactly against the host name of the client_id URL; subdomains are not included. Ports, paths and wildcards are not allowed. For example, chatgpt.com for ChatGPT and claude.ai for Claude.ai.",
   "admin.ai_integrations.scope_cap_label": "Maximum access for external connections",
   "admin.ai_integrations.scope_cap_read": "Read only",

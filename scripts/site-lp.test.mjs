@@ -7,6 +7,7 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { collectDocsFiles } from './check-docs-links.mjs'
 import { customers } from '../apps/crowi-site/src/lib/lp-customers.mjs'
+import { splitPhrases } from '../apps/crowi-site/src/lib/phrases.mjs'
 import { firstSentence, summarize, toCards } from '../apps/crowi-site/src/lib/release-notes.mjs'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -60,7 +61,7 @@ function checkRoadmap(roadmap) {
   assert.deepEqual(findBanned(JSON.stringify(roadmap), ROADMAP_INTERNAL), [], 'the roadmap names something internal')
 }
 
-const SECTION_IDS = ['top', 'usecases', 'ai', 'start', 'plugins', 'features', 'releases', 'roadmap', 'customers', 'github']
+const SECTION_IDS = ['top', 'markdown', 'usecases', 'ai', 'start', 'plugins', 'features', 'releases', 'roadmap', 'customers', 'github']
 
 function walk(value, visit, key) {
   visit(value, key)
@@ -135,6 +136,31 @@ test('a wrong order, status or internal word fails the roadmap check', () => {
   assert.throws(() => checkRoadmap({ items: [...items].reverse() }))
   assert.throws(() => checkRoadmap({ items: items.map((item) => ({ ...item, status: 'done' })) }))
   assert.throws(() => checkRoadmap({ lead: 'dev-2.1', items }))
+})
+
+test('the Markdown example is the page shown in the hero screenshot', () => {
+  for (const locale of LOCALES) {
+    const { hero, whyMarkdown } = dictionaries[locale]
+    assert.ok(hero.frameUrl.endsWith(whyMarkdown.example.path), locale)
+  }
+})
+
+test('the alt text of the social card is the hero title the card shows', () => {
+  const source = readFileSync(join(SITE, 'src', 'lib', 'social-metadata.ts'), 'utf8')
+  for (const [locale, separator] of [['ja', ''], ['en', ' ']]) {
+    assert.ok(source.includes(`Crowi — ${dictionaries[locale].hero.title.join(separator)}`), locale)
+  }
+})
+
+test('Japanese display text breaks between phrases, never inside a word or before a particle', () => {
+  const phrases = (text) => splitPhrases(text).join('|').replaceAll('\u00a0', '_')
+  assert.equal(phrases('表現は豊かに。ソースはシンプルに。'), '表現は|豊かに。|ソースは|シンプルに。')
+  assert.equal(phrases('人間と AI の共通言語。'), '人間と AI_の|共通言語。')
+  assert.equal(phrases('いま、もっと意味を持つ。'), 'いま、|もっと|意味を|持つ。')
+  assert.equal(phrases('同じページを、人も AI も読み書きする。'), '同じ|ページを、|人も AI_も|読み書きする。')
+  assert.equal(phrases('プラグインでつなぐ。'), 'プラグインでつなぐ。')
+  assert.equal(phrases('2014 年に選んだ Markdown が、'), '2014_年に|選んだ Markdown_が、')
+  assert.equal(phrases('Rich in expression. Simple at the source.'), 'Rich in expression. Simple at the source.')
 })
 
 const docsRoot = join(SITE, 'content', 'docs')

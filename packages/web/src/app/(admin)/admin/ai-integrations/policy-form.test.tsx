@@ -73,6 +73,30 @@ describe('AiIntegrationPolicyForm', () => {
     expect(screen.getByRole('alert')).toHaveTextContent(m['admin.ai_integrations.save_failed']());
   });
 
+  it('adds a known service host once, keeps what was typed, and saves nothing by itself', () => {
+    render(<AiIntegrationPolicyForm policy={{ ...POLICY, allowedHosts: ['claude.ai'] }} />);
+    const preset = (name: string) => screen.getByRole('button', { name });
+    const add = (service: string) => m['admin.ai_integrations.host_preset_add']({ service });
+    const added = (service: string) => m['admin.ai_integrations.host_preset_added']({ service });
+
+    expect(preset(added('Claude'))).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.click(preset(added('Claude')));
+    expect(hosts()).toHaveValue('claude.ai');
+
+    fireEvent.change(hosts(), { target: { value: 'claude.ai\nai.example.com\n' } });
+    fireEvent.click(preset(add('ChatGPT')));
+    fireEvent.click(preset(add('Muse')));
+    expect(hosts()).toHaveValue('claude.ai\nai.example.com\nchatgpt.com\nmuse.ai');
+    expect(preset(added('ChatGPT'))).toHaveAttribute('aria-disabled', 'true');
+    expect(mutateAsync).not.toHaveBeenCalled();
+
+    fireEvent.change(hosts(), { target: { value: '' } });
+    fireEvent.click(preset(add('Muse')));
+    expect(hosts()).toHaveValue('muse.ai');
+    save();
+    expect(mutateAsync).toHaveBeenCalledWith({ enabled: false, allowedHosts: ['muse.ai'], scopeCap: 'read_write' });
+  });
+
   it('warns instead of showing URLs when the endpoints cannot be built', () => {
     const { container } = render(<AiIntegrationEndpoints endpoints={null} />);
     expect(screen.getByRole('alert')).toHaveTextContent(m['admin.ai_integrations.endpoints_unavailable']());

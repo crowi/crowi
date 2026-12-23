@@ -306,6 +306,11 @@ describe('withMongoDbName / isolatedDbName', () => {
   it('isolatedDbName prefixes the key', () => {
     assert.equal(isolatedDbName('feature-x'), 'crowi_feature-x')
   })
+
+  it('isolatedDbName replaces characters MongoDB refuses in a database name', () => {
+    assert.equal(isolatedDbName('dev-2.1'), 'crowi_dev-2_1')
+    assert.equal(isolatedDbName('a/b\\c d"e$f'), 'crowi_a_b_c_d_e_f')
+  })
 })
 
 describe('readEnvFileValue', () => {

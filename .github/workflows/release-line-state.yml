@@ -14,12 +14,18 @@ on:
     branches: [main, 'dev-[0-9]*']
   pull_request:
     branches: [main, 'dev-[0-9]*']
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
 
 permissions:
   contents: read
 
 jobs:
   release-line-state:
+    # A line's standing draft PR into its successor (dev-2.1 into main) is in pre
+    # mode until its stable release, so the base's rules would keep it red the
+    # whole time and hide a real failure. The line's own pushes are checked, and
+    # marking the PR ready runs the check against the base.
+    if: ${{ !(github.event_name == 'pull_request' && github.event.pull_request.draft && startsWith(github.head_ref, 'dev-')) }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:

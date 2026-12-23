@@ -372,9 +372,13 @@ export function withMongoDbName(mongoUri, dbName) {
   return `${authority}/${dbName}${query ?? ''}`
 }
 
-/** The isolated db name for a worktree key, e.g. `feature-x` → `crowi_feature-x`. */
+/**
+ * The isolated db name for a worktree key, e.g. `feature-x` → `crowi_feature-x`.
+ * MongoDB refuses a database name containing / \ . space " $ * < > : | ?, and a
+ * release-line checkout such as `dev-2.1` has a dot, so those become `_`.
+ */
 export function isolatedDbName(key) {
-  return `crowi_${key}`
+  return `crowi_${key.replace(/[/\\. "$*<>:|?\0]/g, '_')}`
 }
 
 // ── tiny `.env` reader (no dotenv dep here; dev.mjs/migrate.mjs need exactly

@@ -125,9 +125,11 @@
     display: block;
   }
   .lp-h2 {
-    font-size: clamp(1.875rem, 4vw, 2.75rem);
+    /* The vw cap below 380px keeps the longest unbreakable Japanese phrase on one line; the rem floor still follows the reader's font size. */
+    font-size: clamp(max(1.5rem, min(1.875rem, 7.9vw)), 4vw, 2.75rem);
     line-height: 1.25;
     font-weight: 700;
+    text-wrap: balance;
   }
 
   /* The dark theme's teal is too dim for small text on its background, so it is lifted toward the text colour. */
@@ -200,7 +202,7 @@
     color: #a9cfc2;
   }
 
-  /* "People and AI read the same page" diagram. */
+  /* The shared page diagram under the hero. */
   .shared-page {
     inline-size: 100%;
     max-inline-size: 60rem;
@@ -209,6 +211,7 @@
   .shared-page h2 {
     margin: 0 0 1.25rem;
     font-size: clamp(1.5rem, 3vw, 2rem);
+    text-wrap: balance;
     font-weight: 700;
     line-height: 1.35;
   }

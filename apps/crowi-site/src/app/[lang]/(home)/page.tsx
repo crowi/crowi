@@ -13,6 +13,7 @@ import { SelfHosted } from '@/components/lp/self-hosted';
 import { SharedPageMap } from '@/components/lp/shared-page-map';
 import { Trust } from '@/components/lp/trust';
 import { UseCases } from '@/components/lp/use-cases';
+import { WhyMarkdown } from '@/components/lp/why-markdown';
 import { getDictionary } from '@/lib/dictionaries';
 import { isLocale, locales } from '@/lib/i18n';
 import { getRecentReleases } from '@/lib/releases';
@@ -38,16 +39,17 @@ export default async function MarketingHome({ params }: { params: Promise<{ lang
   const recentReleases = await getRecentReleases();
 
   return (
-    <div className="flex flex-1 flex-col bg-[var(--cw-bg)] leading-[1.7] text-[var(--cw-fg)]">
+    <div className="flex flex-1 flex-col bg-[var(--cw-bg)] leading-[1.7] [word-break:auto-phrase] text-[var(--cw-fg)]">
       <Hero lang={lang} hero={dict.hero} release={dict.release}>
         <SharedPageMap lang={lang} sharedPage={dict.sharedPage} />
       </Hero>
       <ProofStrip proof={dict.proof} />
+      <WhyMarkdown whyMarkdown={dict.whyMarkdown} />
       <UseCases useCases={dict.useCases} />
       <Trust lang={lang} trust={dict.trust} />
+      <Features lang={lang} features={dict.features} />
       <SelfHosted lang={lang} start={dict.start} />
       <Plugins lang={lang} plugins={dict.plugins} />
-      <Features lang={lang} features={dict.features} />
       <Releases lang={lang} releases={dict.releases} cards={recentReleases} />
       <Roadmap roadmap={dict.roadmap} releaseVersion={dict.release.version} />
       <Customers lang={lang} customers={dict.customers} />

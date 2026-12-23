@@ -112,6 +112,15 @@ describe('Notification', function () {
         const count = await Notification.countDocuments({});
         expect(count).toBe(2);
       });
+
+      // Only discriminates in a zone with DST (e.g. TZ=America/New_York, which left DST on 2018-11-04).
+      it('counts calendar days across the end of daylight saving time', async () => {
+        const dstTarget = new ObjectId();
+        const activity = () => ({ _id: new ObjectId(), user: new ObjectId(), targetModel: 'Page', target: dstTarget, action: 'COMMENT' });
+        await Notification.upsertByActivity(user, activity(), new Date(2018, 10, 1, 12, 30).getTime());
+        await Notification.upsertByActivity(user, activity(), new Date(2018, 10, 8, 12, 0).getTime());
+        expect(await Notification.countDocuments({ target: dstTarget })).toBe(1);
+      });
     });
   });
 

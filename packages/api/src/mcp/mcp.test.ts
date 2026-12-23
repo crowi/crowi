@@ -126,6 +126,27 @@ describe('MCP server (/api/mcp)', () => {
     return token;
   };
 
+  // Both use `otherUser`: the per-user MCP rate limit of `user` is nearly spent by the rest of this file.
+  it('answers a notification-only POST with 202 and an empty body', async () => {
+    const res = await callMcp(await patToken(otherUser, ['pages:read']), { jsonrpc: '2.0', method: 'notifications/initialized' });
+
+    expect(res.status).toBe(202);
+    expect(res.text).toBe('');
+  });
+
+  it('rejects an unsupported mcp-protocol-version header with a 400 JSON-RPC error', async () => {
+    const res = await request(app)
+      .post('/api/mcp')
+      .set('Content-Type', 'application/json')
+      .set('Accept', 'application/json, text/event-stream')
+      .set('Authorization', `Bearer ${await patToken(otherUser, ['pages:read'])}`)
+      .set('mcp-protocol-version', '1999-01-01')
+      .send({ jsonrpc: '2.0', id: 1, method: 'tools/list' });
+
+    expect(res.status).toBe(400);
+    expect(res.body).toMatchObject({ jsonrpc: '2.0', error: { code: expect.any(Number), message: expect.any(String) }, id: null });
+  });
+
   it('serves crowi_get_page_history through the dispatched caller', async () => {
     // A caller of its own: the per-user MCP rate limit is shared by every call of `user`, and this file runs close to it.
     const historyUser = await createTestUser({ name: 'MCP History', username: 'mcpHistory', email: 'mcp-history@example.com' });

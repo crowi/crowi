@@ -14,9 +14,12 @@ const WIDTH = 1200
 const HEIGHT = 630
 
 const SUBLINE = {
-  ja: 'チームのためのオープンソース Wiki',
-  en: 'Open-source wiki for teams',
+  ja: 'オープンソースの Markdown Wiki',
+  en: 'Open-source Markdown wiki',
 }
+
+// The largest size at which each title keeps its two lines within the card.
+const TITLE_SIZE = { ja: 76, en: 58 }
 
 const COLORS = {
   fg: '#111a1b',
@@ -38,7 +41,7 @@ async function fetchFont(weight, text) {
   return fetch(url).then((res) => res.arrayBuffer())
 }
 
-function card({ title, subline, version }) {
+function card({ title, titleSize, subline, version }) {
   return h(
     'div',
     {
@@ -59,7 +62,7 @@ function card({ title, subline, version }) {
       'div',
       { style: { display: 'flex', flexDirection: 'column' } },
       ...title.map((line) =>
-        h('div', { key: line, style: { fontSize: 76, fontWeight: 700, lineHeight: 1.25, letterSpacing: '-0.01em' } }, line),
+        h('div', { key: line, style: { fontSize: titleSize, fontWeight: 700, lineHeight: 1.25, letterSpacing: '-0.01em' } }, line),
       ),
     ),
     h(
@@ -76,7 +79,7 @@ mkdirSync(outDir, { recursive: true })
 
 for (const lang of ['ja', 'en']) {
   const dict = JSON.parse(readFileSync(join(SITE, 'src', 'dictionaries', `${lang}.json`), 'utf8'))
-  const props = { title: dict.hero.title, subline: SUBLINE[lang], version: dict.release.version }
+  const props = { title: dict.hero.title, titleSize: TITLE_SIZE[lang], subline: SUBLINE[lang], version: dict.release.version }
   const text = `${props.title.join('')}Crowi ${props.version} · ${props.subline}crowi.wiki`
   const [regular, bold] = await Promise.all([fetchFont(400, text), fetchFont(700, text)])
   const image = new ImageResponse(card(props), {
