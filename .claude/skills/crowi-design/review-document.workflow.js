@@ -153,19 +153,37 @@ function gluePrompt({ runDir, label, prompt, schema, sandbox, docPathCheck, tier
 }
 
 async function codexStage({ label, phase: ph, prompt, schema, sandbox, docPathCheck, fallback, tier = 'terra' }) {
-  const runDir = `.reviews/codex-runs/${RUN_SCOPE}/${sanitize(label)}`
-  const glue = await agent(gluePrompt({ runDir, label: sanitize(label), prompt, schema, sandbox, docPathCheck, tier }), {
-    model: 'haiku',
-    effort: 'low',
-    schema: envelope(schema),
-    label: `codex:${label}`,
-    phase: ph,
-  })
+  const run = (name) =>
+    agent(
+      gluePrompt({
+        runDir: `.reviews/codex-runs/${RUN_SCOPE}/${sanitize(name)}`,
+        label: sanitize(name),
+        prompt,
+        schema,
+        sandbox,
+        docPathCheck,
+        tier,
+      }),
+      { model: 'haiku', effort: 'low', schema: envelope(schema), label: `codex:${name}`, phase: ph },
+    )
+  let glue = await run(label)
+  const wroteNothing = (g) => Boolean(g && g.status === 'ok' && g.data && g.data.wrote === false)
+  // A writer sometimes answers wrote=false within seconds, without having opened a file. A real refusal
+  // (missing brief, target conflict) answers the same way again, also from the Claude fallback, so one more
+  // run and then the fallback are safe for both.
+  let refusal = null
+  if (wroteNothing(glue)) {
+    log(`[codex:${label}] wrote nothing (${glue.data.blockedReason || 'no reason given'}) — running it once more`)
+    glue = await run(`${label}_retry`)
+    if (wroteNothing(glue)) refusal = glue.data
+    if (refusal) glue = { status: 'invalid_output', note: `wrote nothing twice: ${refusal.blockedReason || 'no reason given'}` }
+  }
   if (glue && glue.status === 'ok' && glue.data) return glue.data
   const why = glue ? `${glue.status}${glue.note ? ` (${glue.note})` : ''}` : 'glue agent failed'
   log(`[codex:${label}] ${why} — falling back to Claude`)
   FALLBACKS.push({ stage: label, reason: why })
-  const fb = await fallback()
+  // Without a fallback answer the caller still learns why nothing was written.
+  const fb = (await fallback()) ?? refusal
   // fallback 経由で得た結果に印を付ける — round の縮退判定 (何本の lens が独立した
   // codex 判定を経たか) はこの印を数える。schema 検証は済んでいるので追加してよい。
   return fb && typeof fb === 'object' ? { ...fb, viaFallback: true } : fb
