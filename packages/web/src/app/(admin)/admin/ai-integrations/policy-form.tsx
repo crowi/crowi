@@ -2,7 +2,7 @@
 
 import type { AiIntegrationPolicy } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
-import { Save } from 'lucide-react';
+import { Check, Plus, Save } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -17,6 +17,13 @@ type ScopeCap = AiIntegrationPolicy['scopeCap'];
 type Field = keyof AiIntegrationPolicy;
 
 const FIELDS: readonly Field[] = ['enabled', 'allowedHosts', 'scopeCap'];
+
+/** Only services whose published client document passes the api's metadata rules (`oauth-cimd/validate.ts`). */
+const HOST_PRESETS = [
+  { service: 'ChatGPT', host: 'chatgpt.com' },
+  { service: 'Claude', host: 'claude.ai' },
+  { service: 'Muse', host: 'muse.ai' },
+] as const;
 
 const FIELD_ERROR_MESSAGES: Record<Field, () => string> = {
   enabled: () => m['admin.ai_integrations.error_enabled'](),
@@ -56,6 +63,13 @@ export function AiIntegrationPolicyForm({ policy }: { policy: AiIntegrationPolic
     setInvalidField(null);
     setFailure(null);
     setSaved(false);
+  };
+
+  const listedHosts = parseHosts(hostsText).map((host) => host.toLowerCase());
+  const addHost = (host: string) => {
+    const current = hostsText.trimEnd();
+    setHostsText(current === '' ? host : `${current}\n${host}`);
+    clearFeedback();
   };
 
   const handleSubmit = async (event: React.FormEvent) => {
@@ -126,6 +140,29 @@ export function AiIntegrationPolicyForm({ policy }: { policy: AiIntegrationPolic
 
       <div className="space-y-2">
         <Label htmlFor="ai-integrations-hosts">{m['admin.ai_integrations.hosts_label']()}</Label>
+        <div className="flex flex-wrap gap-2">
+          {HOST_PRESETS.map(({ service, host }) => {
+            const added = listedHosts.includes(host);
+            // `aria-disabled` rather than `disabled`, so the button keeps focus after it is used.
+            return (
+              <Button
+                key={host}
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={isPending}
+                aria-disabled={added}
+                className="aria-disabled:cursor-default aria-disabled:opacity-60"
+                onClick={() => {
+                  if (!added) addHost(host);
+                }}
+              >
+                {added ? <Check aria-hidden /> : <Plus aria-hidden />}
+                {added ? m['admin.ai_integrations.host_preset_added']({ service }) : m['admin.ai_integrations.host_preset_add']({ service })}
+              </Button>
+            );
+          })}
+        </div>
         <Textarea
           ref={refs.allowedHosts}
           id="ai-integrations-hosts"

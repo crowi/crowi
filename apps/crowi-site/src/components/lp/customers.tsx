@@ -3,6 +3,7 @@ import type { Dictionary } from '@/lib/dictionaries';
 import type { Locale } from '@/lib/i18n';
 import { type Customer, customers } from '@/lib/lp-customers.mjs';
 import lpLinks from '@/lib/lp-links.json';
+import { Phrases } from './phrases';
 
 const LOGO_CLASS = 'h-10 w-auto';
 
@@ -25,7 +26,9 @@ export function Customers({ lang, customers: text }: { lang: Locale; customers: 
       <div className="lp-wrap flex flex-col items-center gap-8 text-center">
         {customers.length > 0 && (
           <>
-            <h2 className="text-[22px] font-bold text-balance">{text.title}</h2>
+            <h2 className="text-[22px] font-bold text-balance">
+              <Phrases text={text.title} />
+            </h2>
             <ul className="flex flex-wrap items-center justify-center gap-x-14 gap-y-8">
               {customers.map((customer) => {
                 const alt = customer.name[lang];

@@ -32,7 +32,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { OpenAPIHono } from '@hono/zod-openapi';
-import jsYaml from 'js-yaml';
+import { dump } from 'js-yaml';
 
 import {
   adminAccessRoutes,
@@ -572,5 +572,5 @@ console.log(`OpenAPI specification generated at: ${jsonPath}`);
 // throws. The round-trip strips functions uniformly so the two
 // generated artefacts stay byte-identical at the data level.
 const yamlPath = join(outputDir, 'openapi.yaml');
-writeFileSync(yamlPath, jsYaml.dump(JSON.parse(jsonText)));
+writeFileSync(yamlPath, dump(JSON.parse(jsonText)));
 console.log(`OpenAPI YAML specification generated at: ${yamlPath}`);

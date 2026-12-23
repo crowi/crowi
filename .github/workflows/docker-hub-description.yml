@@ -1,0 +1,53 @@
+name: Docker Hub description
+
+# Docker Hub keeps each repository's page text on its own side; pushing an image
+# never changes it. This workflow writes the pages from docker/hub/*.md, so they
+# change only through main like any other doc.
+#
+# The Docker Hub account needs admin rights on both repositories and a token
+# with the Read, Write, Delete scope; a push-only token is refused when the page
+# is written. A failure here leaves the images and the release untouched.
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'docker/hub/**'
+      - '.github/workflows/docker-hub-description.yml'
+  workflow_dispatch:
+
+concurrency: ${{ github.workflow }}
+
+permissions:
+  contents: read
+
+jobs:
+  sync:
+    name: sync (${{ matrix.repository }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - repository: crowi/crowi
+            readme: docker/hub/crowi.md
+            short: 'Crowi api: the Markdown wiki for teams, written by people and AI'
+          - repository: crowi/crowi-web
+            readme: docker/hub/crowi-web.md
+            short: 'Crowi web app: run it with crowi/crowi behind one reverse proxy'
+    steps:
+      # Always main: a re-run of an old run or a dispatch from another branch
+      # must not put older or unmerged text on the public page.
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: main
+
+      - name: Write the Docker Hub page
+        uses: peter-evans/dockerhub-description@1b9a80c056b620d92cedb9d9b5a223409c68ddfa # v5.0.0
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          repository: ${{ matrix.repository }}
+          readme-filepath: ${{ matrix.readme }}
+          short-description: ${{ matrix.short }}

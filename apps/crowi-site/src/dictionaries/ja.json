@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "チームのための Markdown Wiki",
-    "description": "いつもの AI がまとめた仕事を、チームで読み継げるページに。Crowi はセルフホストのオープンソース Wiki です。"
+    "description": "Crowi は、チームの知識を育てるオープンソースの Markdown Wiki です。人も AI エージェントも、同じページを読み、書き、更新できます。"
   },
   "nav": {
     "features": "機能",
@@ -18,35 +18,58 @@
     "announce": "Crowi 2.0 をリリースしました"
   },
   "hero": {
-    "title": ["AI の仕事を、", "チームの知識に。"],
-    "lead": ["いつもの AI がまとめた仕事を、チームで読み継げるページに。", "セルフホストのオープンソース Wiki です。"],
+    "title": ["Markdown は、", "人間と AI の共通言語。"],
+    "lead": ["Crowi は、チームの知識を育てるオープンソースの Markdown Wiki です。", "人も AI エージェントも、同じページを読み、書き、更新できます。"],
     "ctaStart": "セルフホストではじめる",
     "ctaUseCases": "AI での使い方を見る",
-    "note": "MCP・CLI・ブラウザから、AI も人も同じ Wiki を使えます。",
+    "note": "Open source since 2014 · Self-hosted · MCP & CLI",
     "frameUrl": "wiki.example.com/projects/app-renewal/weekly/2026-w49",
     "caption": "AI が日報と会議の記録からまとめ、担当者が次の作業を書き足したページ",
     "screenshotAlt": "週のまとめのページを開いた Crowi の画面。左にページの階層、上部に閲覧中の人とコメント数、本文に決まったことと次にやることが表示されている"
   },
   "sharedPage": {
-    "heading": "同じページを、人も AI も読む。",
+    "heading": "同じページを、人も AI も読み書きする。",
     "readers": {
       "you": { "name": "あなた", "via": "ブラウザ" },
       "teammate": { "name": "チームメイト", "via": "ブラウザ" },
-      "yourAi": { "name": "あなたの AI", "via": "CLI・デスクトップアプリ" },
-      "teammateAi": { "name": "チームメイトの AI", "via": "CLI・デスクトップアプリ" }
+      "yourAi": { "name": "あなたの AI", "via": "MCP・CLI" },
+      "teammateAi": { "name": "チームメイトの AI", "via": "MCP・CLI" }
     },
     "document": {
       "label": "Crowi の共有ページ",
       "title": "今週のプロジェクトまとめ (W49)",
       "path": ["/projects/", "app-renewal/", "weekly/", "2026-w49"]
     },
-    "caption": "閲覧権限があれば、あなたもチームメイトも、それぞれがつないだ AI も、同じページを読めます。",
+    "caption": "人はブラウザから、AI は MCP や CLI から。AI が読み書きできる範囲は、接続した人のページ権限とトークンのスコープで決まります。",
     "screenshotAlt": "共有ページの上部。閲覧中の 3 人のアイコン、ページ名、作成者、更新日時が表示されている"
   },
   "proof": ["2014 年から続くオープンソース", "MongoDB + Node.js で動く", "S3 · GCS · ローカルに保存", "Elasticsearch · OpenSearch で全文検索"],
+  "whyMarkdown": {
+    "eyebrow": "WHY MARKDOWN",
+    "title": ["2014 年に選んだ Markdown が、", "いま、もっと意味を持つ。"],
+    "body": [
+      "ドキュメントツールは、この十数年で豊かな表現力を手に入れました。そしていま、チームには AI エージェントという新しい書き手が加わりました。",
+      "人が読める。AI が読める。どちらも書ける。シンプルなテキストだからこそ、人と AI がそれぞれ使い慣れたツールで、同じドキュメントを編集できます。"
+    ],
+    "example": {
+      "title": "表現は豊かに。ソースはシンプルに。",
+      "path": "/projects/app-renewal/weekly/2026-w49",
+      "browserLabel": "ブラウザでの表示",
+      "sourceLabel": "Markdown ソース",
+      "sections": [
+        { "heading": "決まったこと", "kind": "list", "items": ["ログイン画面は **12 月 15 日**に公開する", "通知のメールは週 1 回のまとめに変える"] },
+        { "heading": "次にやること", "kind": "tasks", "items": ["公開前の確認項目を作る (担当: 田中)", "移行の手順をリハーサルする (担当: 佐藤)"] }
+      ]
+    },
+    "points": [
+      { "title": "Readable — そのまま読める", "body": "レンダリングする前から、意味と構造がわかる。" },
+      { "title": "Editable — そのまま書ける", "body": "人も AI も、同じテキストを編集し、差分を確認できる。" },
+      { "title": "Portable — どこでも使える", "body": "特定のエディタや AI ツールに縛られない。" }
+    ]
+  },
   "useCases": {
     "eyebrow": "USE CASES",
-    "title": ["AI に頼んだ仕事が、", "ページに残る。"],
+    "title": ["AI の仕事を、", "チームの知識に。"],
     "lead": "チャットでもターミナルでも、いつもの AI に頼むだけ。結果はチームが読める Wiki のページになり、翌週はチームの人も AI も、そのページから仕事を続けます。",
     "items": [
       {
@@ -141,7 +164,7 @@
   },
   "features": {
     "eyebrow": "FEATURES",
-    "title": ["人が使う Wiki としても、", "ひととおり揃っています。"],
+    "title": "チームで書くための Wiki。",
     "lead": "ページはパスで階層になり、リンクとバックリンクでつながります。履歴はすべて残り、いつでも前の版に戻せます。",
     "items": [
       { "title": "リアルタイム共同編集", "body": "同じページを複数人で同時に編集できます。いま誰がページを開いているかが、ページの上に出ます。" },
@@ -189,7 +212,7 @@
     "ctaSponsors": "GitHub Sponsors で支援する"
   },
   "footer": {
-    "tagline": "AI の仕事を、チームの知識に。セルフホストのオープンソース Wiki。",
+    "tagline": "人も AI も、同じページを読み書きする。セルフホストのオープンソース Markdown Wiki。",
     "groups": [
       {
         "title": "使う",
