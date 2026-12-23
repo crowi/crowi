@@ -68,6 +68,14 @@ describe('FeedConditionRow', () => {
     expect(lastChange().values).toEqual(['/projects/alpha']);
   });
 
+  it('asks for suggestions only while the value is short enough for the lookup', async () => {
+    renderRow({ id: 'c1', kind: 'path', op: 'prefix', values: [`/${'a'.repeat(128)}`] });
+    fireEvent.focus(screen.getByRole('textbox'));
+    await act(() => new Promise((resolve) => setTimeout(resolve, 500)));
+
+    expect(autocomplete).not.toHaveBeenCalled();
+  });
+
   it('adds and removes path values', () => {
     renderRow({ id: 'c1', kind: 'path', op: 'prefix', values: ['/a'] });
     fireEvent.click(screen.getByRole('button', { name: m['feeds.builder.path_add']() }));

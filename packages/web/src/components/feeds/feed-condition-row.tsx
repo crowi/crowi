@@ -1,6 +1,6 @@
 'use client';
 
-import { FeedPathOpSchema, type FeedSchemaResponse, SearchPageTypeSchema } from '@crowi/api-contract';
+import { AutocompleteRequestSchema, FeedPathOpSchema, type FeedSchemaResponse, SearchPageTypeSchema } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import { X } from 'lucide-react';
 import { type FocusEvent, type Ref, useEffect, useId, useRef, useState } from 'react';
@@ -17,6 +17,8 @@ import { memberDirectorySource, type PickerUser } from '@/lib/user-picker-source
 
 const SUGGESTION_DEBOUNCE_MS = 300;
 const SUGGESTION_LIMIT = 25;
+// A path condition may be longer than the lookup accepts.
+const SUGGESTION_QUERY_MAX = AutocompleteRequestSchema.shape.q.maxLength ?? 0;
 
 type Limits = FeedSchemaResponse['limits'];
 type RowOf<K extends FeedFormCondition['kind']> = Extract<FeedFormCondition, { kind: K }>;
@@ -83,7 +85,7 @@ export function FeedPathValueInput({
   // The query the list was closed on, by picking from it or by Escape.
   const [picked, setPicked] = useState<string | null>(null);
   const query = useDebouncedValue(value, SUGGESTION_DEBOUNCE_MS);
-  const enabled = focused && query.startsWith('/') && query !== picked && query.length <= maxLength;
+  const enabled = focused && query.startsWith('/') && query !== picked && query.length <= Math.min(maxLength, SUGGESTION_QUERY_MAX);
   const { data } = usePagePathCandidates(query, { enabled });
   const suggestions = enabled && data ? [...new Set([...data.prefixes, ...data.existingPaths])].slice(0, SUGGESTION_LIMIT) : [];
 
