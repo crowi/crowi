@@ -83,7 +83,7 @@ function installGetBBoxPolyfill(window: JSDOM['window']): void {
     return computeBBox(this, 0);
   };
   svgProto.getComputedTextLength ??= function getComputedTextLength(this: Element): number {
-    return (this.textContent ?? '').length * fontSizePx(this) * 0.6;
+    return textWidth(this.textContent ?? '', fontSizePx(this));
   };
 }
 
@@ -134,12 +134,74 @@ function containerBBox(el: Element, depth: number): Box {
   return unionOfBoxes(boxes);
 }
 
+interface TextRow {
+  x: number;
+  y: number;
+  width: number;
+  anchor: string;
+}
+
+// A label is one <text> whose rows are <tspan>s that each move to their own
+// position; a <tspan> without one continues the current row. Rows are
+// centred or right-aligned around `x` by `text-anchor`.
 function textBBox(el: Element): Box {
-  const text = el.textContent ?? '';
   const fontSize = fontSizePx(el);
-  const width = Math.max(text.length * fontSize * 0.6, 1);
+  const x = lengthAttr(el, 'x', fontSize) ?? 0;
+  const y = (lengthAttr(el, 'y', fontSize) ?? 0) + (lengthAttr(el, 'dy', fontSize) ?? 0);
+  const anchor = presentation(el, 'text-anchor') ?? 'start';
+  const rows: TextRow[] = [{ x, y, width: 0, anchor }];
+  for (const node of Array.from(el.childNodes)) {
+    let row = rows[rows.length - 1];
+    if (node.nodeType === 1) {
+      const span = node as Element;
+      const rowX = lengthAttr(span, 'x', fontSize);
+      const rowY = lengthAttr(span, 'y', fontSize);
+      const dy = lengthAttr(span, 'dy', fontSize);
+      if (rowX !== undefined || rowY !== undefined || dy !== undefined) {
+        row = { x: rowX ?? row.x, y: (rowY ?? row.y) + (dy ?? 0), width: 0, anchor: presentation(span, 'text-anchor') ?? anchor };
+        rows.push(row);
+      }
+    }
+    row.width += textWidth(node.textContent ?? '', fontSize);
+  }
+
   const height = Math.max(fontSize * 1.3, 1);
-  return { x: 0, y: -height * 0.8, width, height };
+  // How far the box starts above `y`: `y` is the baseline unless the label centres itself on it.
+  const ascent = height * (/^(middle|central)$/.test(presentation(el, 'dominant-baseline') ?? '') ? 0.5 : 0.8);
+  const filled = rows.filter((row) => row.width > 0);
+  return unionOfBoxes(
+    (filled.length > 0 ? filled : rows.slice(-1)).map((row) => {
+      const width = Math.max(row.width, 1);
+      const shift = { middle: 0.5, end: 1 }[row.anchor] ?? 0;
+      return { x: row.x - width * shift, y: row.y - ascent, width, height };
+    }),
+  );
+}
+
+// East Asian wide characters and emoji take a full em, twice a Latin letter.
+const WIDE_CHAR =
+  /[\u1100-\u115f\u2e80-\u303e\u3041-\ua4cf\uac00-\ud7a3\uf900-\ufaff\ufe30-\ufe6f\uff00-\uff60\uffe0-\uffe6\u{1f300}-\u{1faff}\u{20000}-\u{3fffd}]/u;
+
+// Combining marks, variation selectors and the joiners inside emoji.
+const ZERO_WIDTH_CHAR = /[\p{M}\u200b-\u200d]/u;
+
+function textWidth(text: string, fontSize: number): number {
+  let em = 0;
+  for (const char of text) if (!ZERO_WIDTH_CHAR.test(char)) em += WIDE_CHAR.test(char) ? 1 : 0.6;
+  return em * fontSize;
+}
+
+function presentation(el: Element, name: 'text-anchor' | 'dominant-baseline'): string | undefined {
+  const fromStyle = new RegExp(`${name}:\\s*([\\w-]+)`).exec(el.getAttribute('style') ?? '');
+  return fromStyle?.[1] ?? el.getAttribute(name) ?? undefined;
+}
+
+function lengthAttr(el: Element, name: string, fontSize: number): number | undefined {
+  const raw = el.getAttribute(name);
+  if (raw == null) return undefined;
+  const n = Number.parseFloat(raw);
+  if (Number.isNaN(n)) return undefined;
+  return raw.trim().endsWith('em') ? n * fontSize : n;
 }
 
 function pathBBox(el: Element): Box {

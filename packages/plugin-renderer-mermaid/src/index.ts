@@ -100,7 +100,10 @@ export function createMermaidRenderer(): CodeBlockRenderer {
     // output unchanged byte-for-byte). Without the bump, pre-RFC-0023
     // cache hits (no `structured`) would keep serving sidecar-less
     // results to the backfill / save paths until natural TTL expiry.
-    cacheVersion: 4,
+    //
+    // 5: label geometry changed (text-anchor, rows, full-width characters),
+    // so cached SVGs with misplaced labels must not be served.
+    cacheVersion: 5,
     reservation: { variant: 'aspect', aspectRatio: 16 / 9 },
     // spec §6 — sized to the fixed 4-worker child-process pool
     // (`render-engine.ts`); §7's preview dispatch is the only other
