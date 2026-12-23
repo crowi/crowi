@@ -18,7 +18,7 @@ There are two ways to connect.
 
 To connect with a personal access token, issue one following [Account and security](./account-security).
 
-Most MCP tools use three scopes. `pages:read` allows search, reading, history, backlinks and page listings; `pages:write` allows creating, updating, renaming, deleting and restoring; `attachments:write` allows adding attachments. Reading Roles and proposing permission changes need further scopes of their own (see [Proposing permission changes](#proposing-permission-changes)); the full catalog is on [HTTP API](../reference/api).
+The main scopes of the MCP tools are these. `pages:read` allows search, reading, history, backlinks and page listings; `pages:write` allows creating, updating, renaming, deleting and restoring; `attachments:write` allows adding attachments; `feeds:read` allows viewing [saved feeds](#saved-feeds) and `feeds:write` creating, changing and deleting them. Reading Roles and proposing permission changes need further scopes of their own (see [Proposing permission changes](#proposing-permission-changes)); the full catalog is on [HTTP API](../reference/api).
 
 <Callout type="info">
   **Start read-only (`pages:read` alone).** A token acts as you and can never reach a page you cannot see, but a write scope leaves room for the AI to follow instructions embedded in a page it read and go on to delete or rename something. When you do need writes, issue a separate short-lived token for that job.
@@ -63,7 +63,7 @@ On the consent screen, check these points.
 
 Under "Permission to grant" you pick "Read only" or "Read and write" (read and write is preselected). When the administrator has limited external connections to read only, the choice is fixed to read only, and existing connections can no longer write either. Raising the limit again does not widen existing connections: when you need to write, connect again from the service and pick read and write. A tool you lack permission for just returns an error; there is no prompt to grant more on the spot.
 
-An external connection can read and write pages. To add attachments or propose permission changes, connect with a personal access token.
+An external connection can read and write pages and use saved feeds. To add attachments or propose permission changes, connect with a personal access token.
 
 To disconnect, revoke the connection under "Authorized apps" in [Account and security](./account-security). It stops from the next request.
 
@@ -71,7 +71,7 @@ Clients that redirect to your own computer (loopback), such as Claude Code, cann
 
 ## Available tools
 
-The tools, and the scope each one needs, are listed on [HTTP API](../reference/api). The reading tools work under `pages:read` and the writing tools under `pages:write`. Adding an attachment needs `attachments:write`.
+The tools, and the scope each one needs, are listed on [HTTP API](../reference/api). The page reading tools work under `pages:read` and the page writing tools under `pages:write`; the feed tools use `feeds:read` and `feeds:write` (reading a feed's pages also needs `pages:read`). Adding an attachment needs `attachments:write`.
 
 A long markdown page does not have to be read whole. `crowi_get_toc` returns only the page's headings, each with an `anchor_id`, and `crowi_get_section` takes one of those anchors and returns just that section: the heading and everything under it up to the next heading of the same or a higher level. Neither works on an artifact (HTML) page; they answer `PAGE_CONTENT_TYPE_UNSUPPORTED`. The same is available from the command line as `crowi toc` and `crowi section`.
 
@@ -83,6 +83,31 @@ Writing to a page someone is editing in the browser does not reload their screen
 - If the change reached the editor but the revision could not be saved, the call fails with 503 `PAGE_LIVE_WRITE_NOT_SAVED`. Call again with the same arguments; the change is not applied twice.
 
 `crowi_list_pages` with a `path` ending in `/` already returns the whole subtree, but it lists the portal page at that path separately and renders it. To see what is under a portal, pass `path_prefix` instead: it returns a flat list of the pages whose path literally starts with that string (case-sensitive; `/team` also matches `/teamwork`, `/team/` only what is under it, the `/team/` page itself included). Each row carries the page's path, ID, last update time, last updater, `access` and `backlinkCount` (backlinks from pages the token can read), and no page body. `path_prefix` cannot be combined with `path`, `user` or `revision_id`; `limit` is 1-100. Page with `limit` / `offset` and `sort=path`: pages updated at the same time have no defined order under the default order (newest update first), so offset paging could repeat or skip them. The list is complete once `offset + pages.length >= total`. It is a live list, so a page saved or moved while you page can be skipped. In the text of the result, the paths are fenced as untrusted wiki content.
+
+### Saved feeds
+
+A feed is a saved set of conditions on page metadata, evaluated against the pages the reader may see and ordered newest update first. Eight tools work with feeds.
+
+| Tool | What it does | Scope |
+| --- | --- | --- |
+| `crowi_describe_feed_schema` | The grammar, limits and which conditions this server supports | `feeds:read` |
+| `crowi_preview_feed` | Try a definition and see the matching pages; saves nothing | `feeds:read` and `pages:read` |
+| `crowi_create_feed` | Save a feed | `feeds:write` |
+| `crowi_update_feed` | Change a feed you own | `feeds:write` |
+| `crowi_delete_feed` | Delete a feed you own | `feeds:write` |
+| `crowi_list_feeds` | List your own and workspace feeds | `feeds:read` |
+| `crowi_get_feed` | One feed with its definition | `feeds:read` |
+| `crowi_read_feed` | The pages of a feed; supports `cursor` and `since` | `feeds:read` and `pages:read` |
+
+Work in the order describe, preview, create: read the grammar, try the definition, then save it. To poll a feed, follow `nextCursor` with the same `since` until it is absent, then store `newestCursor` as the next `since`. A result with `degraded` was not fully evaluated for you.
+
+<Callout type="warn">
+  A `workspace` feed's name, description and every string in its definition (path values, usernames) are visible to every active user, whatever pages those users can read. Keep a feed `private` (the default) unless you want to share it.
+</Callout>
+
+The strings written by a feed's author (name, description, definition) and the page paths and usernames in the results are fenced as untrusted wiki content, your own feeds included.
+
+A ChatGPT or Claude.ai connection made before feeds were available has no feed scopes and every feed tool returns an error. Connect again from the service to use them. A client connected with a personal access token needs a token that carries the feed scopes.
 
 ### Checking what you can do on a page
 

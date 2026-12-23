@@ -65,6 +65,14 @@ description: crowi コマンドのサブコマンド・フラグ・終了コー�
 | `roles list` / `roles show <roleId>` / `roles usage <roleId>` / `roles members <roleId>` / `roles user <userId>` | Role とその利用先・メンバー・ユーザーの所属を読む (管理者のトークン) | `--after <id>` / `--limit <n>` (`list` / `usage` / `members`) | `roles:read` |
 | `roles plan create\|update\|delete\|member-add\|member-remove` | Role と所属の変更案を保存する (承認は Web) | `--file <json>` (`-` で標準入力) / `--dry-run` / `--idempotency-key <key>` / `--preview-digest <digest>` | `pages:read` / `roles:read` / `roles:propose` |
 | `me roles` | 自分が属する Role (明示と暗黙) を表示する | — | `pages:read` |
+| `feed list` | 自分の feed と workspace の feed の一覧 | `--scope <mine\|shared\|all>` / `--limit <n>` / `--cursor <c>` / `--format <mode>` / `--template <tpl>` | `feeds:read` |
+| `feed show <id>` | feed と定義を表示する | — | `feeds:read` |
+| `feed read <id>` | feed のページを読む | `--since <cursor>` / `--cursor <c>` / `--limit <n>` / `--format <mode>` / `--template <tpl>` | `feeds:read` / `pages:read` |
+| `feed preview` | 定義を保存せずに評価する | 定義の指定 / `--limit <n>` / `--cursor <c>` / `--format <mode>` / `--template <tpl>` | `feeds:read` / `pages:read` |
+| `feed create` | feed を保存する | `--name <name>` (必須) / `--description <text>` / `--visibility private\|workspace` / 定義の指定 | `feeds:write` |
+| `feed edit <id>` | 自分の feed を変更する | `--name` / `--description` / `--clear-description` / `--visibility` / 定義の指定 | `feeds:write` |
+| `feed delete <id>` | 自分の feed を削除する | — | `feeds:write` |
+| `feed schema` | 文法、上限、使える条件を表示する | — | `feeds:read` |
 
 `mv` と `rm` は、実行のたびに鍵 (Idempotency-Key) を生成してリクエストに付け、送信する前にその鍵を stderr に `Idempotency-Key: <key>` と出力します。通信の都合で同じリクエストがサーバへ二重に届いても 1 回しか適用されません。鍵を指定せずにコマンドをもう一度実行するのは別の操作として扱われます — `rm /some/page` を 2 回実行すれば削除も 2 回試みられます。続きを実行したいときは、同じ引数に `--idempotency-key <key>` を付けて実行します (下の「受け付けられたが完了していない操作」を参照)。
 
@@ -88,6 +96,18 @@ crowi mv /team/a /team/b --preview-token <token> --confirm-scope-change <digest>
 ### 受け付けられたが完了していない操作
 
 サーバが操作を受け付けたものの、そのリクエスト内で完了しなかった場合、`mv` / `rm` は完了した旨を表示せず、操作 ID と鍵を表示して終了コード `1` で終わります。同じコマンドを同じ引数と `--idempotency-key <key>` で実行すると、同じ操作の続きから再開します。それでも完了しない場合は管理者に修復を依頼してください。
+
+## feed
+
+コマンドは `crowi feed list`、`crowi feed show <id>`、`crowi feed read <id>`、`crowi feed preview`、`crowi feed create`、`crowi feed edit <id>`、`crowi feed delete <id>`、`crowi feed schema` です。
+
+feed のスコープは既定のログインに含まれません。足りないコマンドは終了コード `3` で、実行するコマンド (`crowi login --scope "pages:read pages:write feeds:read feeds:write"`) を表示します。
+
+`preview`、`create`、`edit` の定義は、`--file <path>` (JSON。`-` は標準入力ではありません)、`--stdin`、フラグ (`--path-glob`、`--path-prefix`、`--author`、`--last-updater` は繰り返し指定可、`--within <n><h|d|w>`) のどれか 1 つから取ります。フラグで作る定義は常に `updatedAt` の降順で、`exclude` は JSON で指定します。定義、名前、説明が検査に通らないときは、手元でもサーバでも、問題ごとに `パス: メッセージ` を表示して終了コード `6` になります。
+
+`list` と `read` は `ls` と同じく `--format` / `--template` を指定できます。`read` は人向けの出力に `Continue:` と `Newest:` の行を足し、評価できなかった条件があるときは標準エラーに警告を出します。`--json` はサーバの応答をそのまま出力します。
+
+`404` の意味は 2 つあります。`show`、`read`、`edit`、`delete` では、見えない feed (存在しない、削除済み、他人の private) なので `feed not found: <id>` を表示して終了コード `4` です。`schema`、`list`、`preview`、`create` では feed に対応していないサーバなので、このインスタンスはコマンドに対応していない可能性があると表示します (こちらも終了コード `4`)。自分が所有していない workspace の feed を変更、削除しようとすると、サーバのメッセージのまま終了コード `3` になります。
 
 ## ページの権限の JSON
 

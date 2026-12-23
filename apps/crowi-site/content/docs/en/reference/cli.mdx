@@ -65,6 +65,14 @@ The scope names are the ones in the catalog on [HTTP API](./api). The default lo
 | `roles list` / `roles show <roleId>` / `roles usage <roleId>` / `roles members <roleId>` / `roles user <userId>` | Read Roles, where they are used, their members and a user's memberships (admin token) | `--after <id>` / `--limit <n>` (`list` / `usage` / `members`) | `roles:read` |
 | `roles plan create\|update\|delete\|member-add\|member-remove` | Store a proposal to change Roles and membership (approval is on the Web) | `--file <json>` (`-` for stdin) / `--dry-run` / `--idempotency-key <key>` / `--preview-digest <digest>` | `pages:read` / `roles:read` / `roles:propose` |
 | `me roles` | Show the Roles you belong to (explicit and implicit) | — | `pages:read` |
+| `feed list` | List your own and workspace feeds | `--scope <mine\|shared\|all>` / `--limit <n>` / `--cursor <c>` / `--format <mode>` / `--template <tpl>` | `feeds:read` |
+| `feed show <id>` | Show a feed and its definition | — | `feeds:read` |
+| `feed read <id>` | Read the pages of a feed | `--since <cursor>` / `--cursor <c>` / `--limit <n>` / `--format <mode>` / `--template <tpl>` | `feeds:read` / `pages:read` |
+| `feed preview` | Evaluate a definition without saving it | definition source / `--limit <n>` / `--cursor <c>` / `--format <mode>` / `--template <tpl>` | `feeds:read` / `pages:read` |
+| `feed create` | Save a feed | `--name <name>` (required) / `--description <text>` / `--visibility private\|workspace` / definition source | `feeds:write` |
+| `feed edit <id>` | Change a feed you own | `--name` / `--description` / `--clear-description` / `--visibility` / definition source | `feeds:write` |
+| `feed delete <id>` | Delete a feed you own | — | `feeds:write` |
+| `feed schema` | Print the grammar, limits and available conditions | — | `feeds:read` |
 
 `mv` and `rm` generate a key (an Idempotency-Key) for each run, attach it to the request, and print it to stderr as `Idempotency-Key: <key>` before the request is sent. If the same request reaches the server twice over an unreliable connection it is only applied once. Running the command again without a key is a separate operation: running `rm /some/page` twice attempts two deletes. To continue an operation, run it again with the same arguments and `--idempotency-key <key>` (see "An operation that was accepted but not finished" below).
 
@@ -88,6 +96,18 @@ When the server refuses with `PREVIEW_STALE` or `HIERARCHY_CONFIRMATION_REQUIRED
 ### An operation that was accepted but not finished
 
 When the server accepts an operation but it does not finish within the request, `mv` / `rm` do not report it as done: they print the operation id and the key and exit with code `1`. Running the same command with the same arguments and `--idempotency-key <key>` continues the same operation. If it still does not finish, ask an administrator to run the repair.
+
+## feed
+
+The commands are `crowi feed list`, `crowi feed show <id>`, `crowi feed read <id>`, `crowi feed preview`, `crowi feed create`, `crowi feed edit <id>`, `crowi feed delete <id>` and `crowi feed schema`.
+
+The feed scopes are not in the default login scope. A command that lacks one exits `3` and prints the command to run: `crowi login --scope "pages:read pages:write feeds:read feeds:write"`.
+
+The definition for `preview`, `create` and `edit` comes from exactly one of `--file <path>` (JSON; `-` is not stdin), `--stdin`, or the flags `--path-glob`, `--path-prefix`, `--author`, `--last-updater` (repeatable) and `--within <n><h|d|w>`. The flags always sort by `updatedAt` descending; `exclude` needs a JSON source. A definition, name or description that fails the contract check, locally or on the server, exits `6` with one `path: message` entry per problem.
+
+`list` and `read` take `--format` / `--template` like `ls`. `read` adds `Continue:` and `Newest:` lines to human output and warns on stderr when some clauses could not be evaluated. `--json` prints the server response unchanged.
+
+A `404` means two things. For `show`, `read`, `edit` and `delete` it is a feed you cannot see (missing, deleted, or someone else's private one): `feed not found: <id>`, exit `4`. For `schema`, `list`, `preview` and `create` it is a server without feeds, and the message says the instance may not support the command (also exit `4`). Changing or deleting a workspace feed you do not own exits `3` with the server's message.
 
 ## Page access in JSON
 

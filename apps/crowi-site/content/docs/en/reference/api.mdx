@@ -164,6 +164,21 @@ Creating a page (`POST /api/pages`) and creating a draft (`POST /api/pages/draft
 
 To upgrade to a release that includes this and `/api/access/me`, stop every api process, then start them all on the same release. There is no data migration. While an older and a newer release run side by side, whether `access` is present, and what the summary's `effectiveLevel` means, changes from one response to the next.
 
+## Feeds
+
+A feed is a saved definition of conditions, evaluated for each reader over the pages that reader may see, ordered by `(updatedAt desc, _id desc)`. The routes and their scopes:
+
+| Route | Scope | Notes |
+| --- | --- | --- |
+| `GET /api/feeds` | `feeds:read` | Your own and workspace feeds, paged with `limit` and `cursor` |
+| `POST /api/feeds` | `feeds:write` | Create; a `workspace` feed also returns a `notice` about who can see its strings |
+| `GET /api/feeds/schema` | `feeds:read` | The grammar, limits and available conditions |
+| `POST /api/feeds/preview` | `feeds:read` and `pages:read` | Evaluate a definition without saving (60 requests per minute per user) |
+| `GET /api/feeds/{id}` | `feeds:read` | One feed with its definition; `404` when it is not visible to you |
+| `PATCH /api/feeds/{id}` | `feeds:write` | Owner only |
+| `DELETE /api/feeds/{id}` | `feeds:write` | Owner only |
+| `GET /api/feeds/{id}/items` | `feeds:read` and `pages:read` | `limit`, `cursor`, `since` |
+
 ## MCP tools
 
 The tools a client sees after connecting to `/api/mcp`.
@@ -206,6 +221,14 @@ The tools a client sees after connecting to `/api/mcp`.
 | `crowi_preview_policy_restore` | Check the undo of a completed page permission change without storing it | `pages:read` and `page-access:propose` |
 | `crowi_propose_policy_restore` | Store a proposal that undoes a completed page permission change (a person approves it on the Web) | `pages:read` and `page-access:propose` |
 | `crowi_begin_attachment_upload` | Issue a temporary upload URL for an attachment | `attachments:write` |
+| `crowi_describe_feed_schema` | Describe the feed definition grammar and what this server supports | `feeds:read` |
+| `crowi_preview_feed` | Evaluate a definition without saving it | `feeds:read` and `pages:read` |
+| `crowi_create_feed` | Save a feed | `feeds:write` |
+| `crowi_update_feed` | Change a feed you own | `feeds:write` |
+| `crowi_delete_feed` | Delete a feed you own | `feeds:write` |
+| `crowi_list_feeds` | List your own and workspace feeds | `feeds:read` |
+| `crowi_get_feed` | Read one feed with its definition | `feeds:read` |
+| `crowi_read_feed` | Read the pages of a feed (`cursor` / `since`) | `feeds:read` and `pages:read` |
 
 ### Attachment upload URLs
 

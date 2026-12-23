@@ -88,7 +88,7 @@ Crowi fetches a client's document directly from port 443 of that host. It does n
 
 On the consent screen the user picks "Read only" or "Read and write" under "Permission to grant". Read and write is preselected. An external connection can only do what the user's own page permissions, the choice made at consent and the administrator's maximum all allow.
 
-The only scopes an external connection can use are reading and writing pages. The tools that add attachments and the tools that propose permission changes are not available; use them with a personal access token. A tool the connection lacks permission for returns an ordinary tool error, with no prompt to grant more on the spot.
+An external connection can use one of two scope sets: `pages:read feeds:read` for "Read only", or `pages:read pages:write feeds:read feeds:write` for "Read and write". With them the page tools and the feed tools work. A connection made before it could use feeds does not gain the feed scopes: connect again from the client to use the feed tools. A client whose metadata document declares a `scope` without `feeds:read` / `feeds:write` is not granted the missing ones, even after connecting again. The tools that add attachments and the tools that propose permission changes are not available; use them with a personal access token. A tool the connection lacks permission for returns an ordinary tool error, with no prompt to grant more on the spot.
 
 Lowering "Maximum access for external connections" to read only has these effects:
 
