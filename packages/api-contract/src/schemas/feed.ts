@@ -124,8 +124,11 @@ const FeedWithinSchema = z
 export const FeedTimeConditionSchema = z
   .object({
     field: z.enum(['createdAt', 'updatedAt']),
-    after: z.union([z.string().datetime({ offset: true }), FeedWithinSchema]).optional(),
-    before: z.string().datetime({ offset: true }).optional(),
+    after: z
+      .union([z.string().datetime({ offset: true }), FeedWithinSchema])
+      .optional()
+      .describe('Lower bound, inclusive: a page whose field equals this instant matches (within includes the exact instant now - duration).'),
+    before: z.string().datetime({ offset: true }).optional().describe('Upper bound, inclusive: a page whose field equals this instant matches.'),
   })
   .strict()
   .superRefine((condition, ctx) => {
@@ -424,7 +427,8 @@ export const FeedSchemaResponseSchema = z
     roles: z.array(z.object({ id: z.string(), name: z.string() })),
     createdAtMeaning: z.string(),
   })
-  .strict();
+  .strict()
+  .describe('after and before are inclusive of their boundary.');
 export type FeedSchemaResponse = z.infer<typeof FeedSchemaResponseSchema>;
 
 export const FeedRateLimitedErrorSchema = ApiErrorSchema.extend({

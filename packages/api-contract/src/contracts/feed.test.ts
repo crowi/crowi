@@ -1,0 +1,60 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+
+import { FeedSchemaResponseSchema, FeedTimeConditionSchema } from '../schemas/feed';
+import { adminFeedRoutes } from './admin/feed';
+import { feedRoutes } from './feed';
+
+const shapeOf = (route: { method: string; path: string; security?: unknown; responses: Record<string, unknown> }) => ({
+  method: route.method,
+  path: route.path,
+  security: route.security,
+  statuses: Object.keys(route.responses).map(Number).sort(),
+});
+
+const bearer = [{ bearerAuth: [] }];
+
+describe('feed route contract', () => {
+  it('lists the eight routes with the literal paths ahead of /feeds/{id}', () => {
+    assert.deepEqual(Object.keys(feedRoutes), [
+      'listFeedsRoute',
+      'createFeedRoute',
+      'getFeedSchemaRoute',
+      'previewFeedRoute',
+      'getFeedRoute',
+      'updateFeedRoute',
+      'deleteFeedRoute',
+      'listFeedItemsRoute',
+    ]);
+    assert.deepEqual(
+      Object.values(feedRoutes).map((route) => shapeOf(route)),
+      [
+        { method: 'get', path: '/feeds', security: bearer, statuses: [200, 400, 401, 403, 500] },
+        { method: 'post', path: '/feeds', security: bearer, statuses: [201, 400, 401, 403, 500] },
+        { method: 'get', path: '/feeds/schema', security: bearer, statuses: [200, 401, 403, 500] },
+        { method: 'post', path: '/feeds/preview', security: bearer, statuses: [200, 400, 401, 403, 429, 500, 503] },
+        { method: 'get', path: '/feeds/{id}', security: bearer, statuses: [200, 401, 403, 404, 500] },
+        { method: 'patch', path: '/feeds/{id}', security: bearer, statuses: [200, 400, 401, 403, 404, 500] },
+        { method: 'delete', path: '/feeds/{id}', security: bearer, statuses: [200, 401, 403, 404, 500] },
+        { method: 'get', path: '/feeds/{id}/items', security: bearer, statuses: [200, 400, 401, 403, 404, 500, 503] },
+      ],
+    );
+    for (const route of Object.values(feedRoutes)) assert.ok(!('hook' in route));
+  });
+
+  it('has one admin route', () => {
+    assert.deepEqual(Object.keys(adminFeedRoutes), ['adminDeleteFeedRoute']);
+    assert.deepEqual(shapeOf(adminFeedRoutes.adminDeleteFeedRoute), {
+      method: 'delete',
+      path: '/admin/feeds/{id}',
+      security: bearer,
+      statuses: [200, 401, 403, 404, 500],
+    });
+  });
+
+  it('states that after and before include their boundary', () => {
+    assert.match(FeedTimeConditionSchema.shape.after.description ?? '', /inclusive.*within includes the exact instant now - duration/);
+    assert.match(FeedTimeConditionSchema.shape.before.description ?? '', /inclusive/);
+    assert.equal(FeedSchemaResponseSchema.description, 'after and before are inclusive of their boundary.');
+  });
+});
