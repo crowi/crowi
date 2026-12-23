@@ -63,7 +63,7 @@ import { type AuthTestResultStore, createAuthTestResultStoreGetter } from 'src/s
 import { createFederatedHandoffStore, type FederatedHandoffStore } from 'src/service/federated-handoff';
 import { reissueSession, unixSeconds } from 'src/service/interactive-auth';
 import { createLinkCompletionStore, type LinkCompletionStore, msFromRedisTimeReply } from 'src/service/link-completion';
-import { spendSecondFactor } from 'src/service/mfa-enrollment';
+import { type SecondFactorProof, type SelfServiceGuard, spendSecondFactor } from 'src/service/mfa-enrollment';
 import { syncExternalRoles, warnInvalidExternalRoleReport } from 'src/service/page-access/external-role-sync';
 import { loadSelfServiceUser } from 'src/service/two-factor-self-service';
 import { isMultiInstanceDeclared } from 'src/util/env-schema';
@@ -840,6 +840,8 @@ export function startProviderLink(deps: FederatedAuthRouteDeps): RouteHandler<ty
     // Confirming only here is enough: the flow is bound to `authVersion`, which turning two-factor on raises.
     const account = await loadSelfServiceUser(crowi, user._id);
     if (!account) return c.json(AUTH_REQUIRED_BODY, 401);
+    // Checked here but spent only once the flow is ready, so a provider or store failure costs no backup code.
+    let guard: (SelfServiceGuard & { proof: SecondFactorProof }) | null = null;
     if (isTotpEnabled(account)) {
       const { factor } = c.req.valid('json');
       if (!factor) return c.json(CONFIRMATION_REQUIRED_BODY, 409);
@@ -850,8 +852,7 @@ export function startProviderLink(deps: FederatedAuthRouteDeps): RouteHandler<ty
       }
       const checked = await checkSelfServiceFactor(crowi, account, factor, new Date());
       if (!checked.ok) return c.json(checked.body, checked.status);
-      const guard = { authVersion: user.authVersion ?? 0, mfaFenceVersion: account.mfaFenceVersion ?? 0, proof: checked.proof };
-      if (!(await spendSecondFactor(crowi, { userId: user._id, guard }))) return c.json(CODE_INVALID_BODY, 400);
+      guard = { authVersion: user.authVersion ?? 0, mfaFenceVersion: account.mfaFenceVersion ?? 0, proof: checked.proof };
     }
 
     let runtime: LinkCompletionRuntime;
@@ -903,6 +904,8 @@ export function startProviderLink(deps: FederatedAuthRouteDeps): RouteHandler<ty
       }
       throw err;
     }
+
+    if (guard && !(await spendSecondFactor(crowi, { userId: user._id, guard }))) return c.json(CODE_INVALID_BODY, 400);
 
     for (const expireName of prunePlan.expireCookieNames) {
       deleteCookie(c, expireName, { path: stateUtil.linkCookieOptions.path });

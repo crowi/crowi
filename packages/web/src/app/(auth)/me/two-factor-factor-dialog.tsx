@@ -81,7 +81,11 @@ function FactorFlow({ target, open, setLocked, onClose }: { target: Mode; open: 
     if (mode === 'link') {
       const started = await link.run(input);
       // A full navigation: the browser leaves for the provider with the flow cookie the response set.
-      if (started) window.location.assign(started.authorizationUrl);
+      if (!started) return;
+      // The page can come back from the back/forward cache with this dialog open.
+      setPassword('');
+      setCode('');
+      window.location.assign(started.authorizationUrl);
       return;
     }
     if (isDisable) {

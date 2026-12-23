@@ -1197,6 +1197,25 @@ describe('federated auth (RFC-0014 phase 1)', () => {
         expect(used.headers['set-cookie']).toBeUndefined();
       });
 
+      it('spends no code when the link cannot be started', async () => {
+        const { token, backupCodes } = await enrolled();
+        const localApp = registerFederatedAuthRoutes(createHonoApp(), crowi, {
+          linkCompletionRuntimeFactory: async () => ({
+            store: buildSpiedLinkStore(),
+            now: async () => {
+              throw new Error('down');
+            },
+          }),
+        });
+        const res = await localApp.request('/auth/providers/fed-oauth2/link-start', {
+          method: 'POST',
+          headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+          body: JSON.stringify(factor('backup_code', backupCodes[0])),
+        });
+        expect(res.status).toBe(500);
+        expect((await start(token, factor('backup_code', backupCodes[0]))).status).toBe(200);
+      });
+
       it('shares its attempt budget with the /me/two-factor routes', async () => {
         const { token, backupCodes } = await enrolled();
         for (let i = 0; i < 5; i++) {
