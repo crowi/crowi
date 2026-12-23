@@ -1,12 +1,17 @@
+import type { BatchMoveEntry, RecoveryRepairCommand } from '@crowi/api-contract';
 import type { SearchDriver } from '@crowi/plugin-api';
-import type { RecoveryRepairCommand } from '@crowi/api-contract';
 import { Types } from 'mongoose';
 import * as auditModel from 'src/models/authorization-audit-event';
 import { readAuthorizationOperationPrimary, terminalize } from 'src/models/authorization-operation';
-import { acquirePointerOperationGate } from 'src/models/pointer-operation-gate';
+import * as batchModel from 'src/models/batch-move';
 import { type PolicySnapshotHead, readCurrentPolicy, readPolicyByScope } from 'src/models/page-access-policy';
+import * as gateModel from 'src/models/pointer-operation-gate';
 import { readUserAuthorizationState } from 'src/models/user-authorization-state';
-import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
+import { snapshotOfEvidence } from 'src/service/page-authorization';
+import { loadRawPageVersionEvidence, setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
+import { authorizePagesRead } from 'src/service/page-authorization-read';
+import * as deletionModule from 'src/service/page-history/deletion';
+import * as transitionModule from 'src/service/page-history/transition';
 import { openSearchMaintenanceContext, repairPageSearchWork } from 'src/service/page-search-work';
 import {
   binding,
@@ -21,14 +26,20 @@ import {
   resetNonRootPolicies,
 } from 'src/test/authorization-fixtures';
 import { expireLease } from 'src/test/authorization-operation-fixtures';
+import { armOn, loadUser, randomTag, rawStub, readyPage } from 'src/test/hierarchy-fixtures';
 import { enableArmsForTest, resetArmsForTest } from 'src/test/page-write-helpers';
 import { crowi } from 'src/test/setup';
 import { createAdminAuthorizationDispatcher, readRepairAuditDescriptor } from './admin-operations';
 import { writePageAccessPolicyCommand } from './anchor-ops';
-import * as operationsModule from './authorization-operations';
 import type { AuthorizationOperationPorts } from './authorization-operations';
+import * as operationsModule from './authorization-operations';
+import { executeBatchMoveCommand } from './batch-move-operations';
+import { planBatchMove } from './batch-move-planner';
+import * as hierarchyModule from './hierarchy-operations';
+import * as jointModule from './joint-hierarchy';
+import * as pageTransitionModule from './page-transition';
 import { setPageAccessTransition } from './page-transition';
-import { previewRecoveryRepair, repairDispatchFor } from './recovery-repair';
+import * as repairModule from './recovery-repair';
 import { openRecoveryMaintenance, resumeMaintenanceRecoveryRepair, runMaintenanceRecoveryRepair } from './recovery-repair-maintenance';
 
 /**
@@ -68,7 +79,7 @@ async function rootHead(): Promise<PolicySnapshotHead> {
 }
 
 async function apply(command: RecoveryRepairCommand, key = nextKey()) {
-  const preview = await previewRecoveryRepair(crowi, command);
+  const preview = await repairModule.previewRecoveryRepair(crowi, command);
   return runMaintenanceRecoveryRepair(
     crowi,
     { actorId: admin._id, idempotencyKey: key, dispatcher: dispatcher() },
@@ -212,7 +223,7 @@ describe('maintenance recovery repair', () => {
         audit: null,
         invalidation: { kind: 'page', pageId: hexOf(newId()) },
       });
-      expect(await previewRecoveryRepair(crowi, { kind: 'close-unproven-operation', operationId: hexOf(repair) })).toMatchObject({
+      expect(await repairModule.previewRecoveryRepair(crowi, { kind: 'close-unproven-operation', operationId: hexOf(repair) })).toMatchObject({
         executable: false,
         code: 'REPAIR_MAINTENANCE_REQUIRED',
       });
@@ -223,13 +234,13 @@ describe('maintenance recovery repair', () => {
         invalidation: { kind: 'page', pageId: hexOf(pageId) },
       });
       await setPageAccessTransition(crowi, { operationId: marked, kind: 'lifecycle', targetDigest: 'd'.repeat(64), pageId });
-      expect(await previewRecoveryRepair(crowi, { kind: 'close-unproven-operation', operationId: hexOf(marked) })).toMatchObject({
+      expect(await repairModule.previewRecoveryRepair(crowi, { kind: 'close-unproven-operation', operationId: hexOf(marked) })).toMatchObject({
         executable: false,
         code: 'REPAIR_CHILD_PENDING',
       });
       const holder = await stuck('page-transition', 'pages.access.policy.put', { audit: null, invalidation: { kind: 'page', pageId: hexOf(pageId) } });
-      await acquirePointerOperationGate(crowi, { operationId: holder });
-      expect(await previewRecoveryRepair(crowi, { kind: 'close-unproven-operation', operationId: hexOf(holder) })).toMatchObject({
+      await gateModel.acquirePointerOperationGate(crowi, { operationId: holder });
+      expect(await repairModule.previewRecoveryRepair(crowi, { kind: 'close-unproven-operation', operationId: hexOf(holder) })).toMatchObject({
         executable: false,
         code: 'REPAIR_CHILD_PENDING',
       });
@@ -304,7 +315,11 @@ describe('maintenance recovery repair', () => {
       });
       if (begun.kind !== 'created') throw new Error('setup');
       const repair = operationsModule.createOperationHandle(crowi, begun.operation, begun.token);
-      const repairDispatch = repairDispatchFor(repair, { capability: capability(), dispatcher: dispatcher(), readAuditDescriptor: readRepairAuditDescriptor });
+      const repairDispatch = repairModule.repairDispatchFor(repair, {
+        capability: capability(),
+        dispatcher: dispatcher(),
+        readAuditDescriptor: readRepairAuditDescriptor,
+      });
       const target = operationsModule.createOperationHandle(crowi, operation, 't');
       const forged = { ...(operation.intent as { audit: Record<string, unknown> }).audit, kind: 'membership.remove' };
       expect(await repairDispatch.ensureAudit(target, forged)).toBe('pending');
@@ -346,7 +361,7 @@ describe('maintenance recovery repair', () => {
       const malformed = await orphan();
       await pages().updateOne({ _id: malformed.pageId }, { $set: { grant: 99 } });
       const before = await pages().findOne({ _id: malformed.pageId });
-      expect(await previewRecoveryRepair(crowi, adopt(malformed))).toMatchObject({ executable: false, code: 'RESTORE_METADATA_REQUIRED' });
+      expect(await repairModule.previewRecoveryRepair(crowi, adopt(malformed))).toMatchObject({ executable: false, code: 'RESTORE_METADATA_REQUIRED' });
       // The preview carries no expected values to confirm: no apply can even be formed from it, and nothing begins.
       expect((await apply(adopt(malformed))).kind).not.toBe('result');
       expect(await operations().countDocuments({ kind: 'recovery-repair' })).toBe(0);
@@ -366,12 +381,12 @@ describe('maintenance recovery repair', () => {
         [foreign, 'RESTORE_METADATA_REQUIRED'],
         [moving, 'REPAIR_CHILD_PENDING'],
       ] as const) {
-        expect(await previewRecoveryRepair(crowi, adopt(target))).toMatchObject({ executable: false, code });
+        expect(await repairModule.previewRecoveryRepair(crowi, adopt(target))).toMatchObject({ executable: false, code });
       }
       // The gate held by an unrelated operation is never taken over.
       const free = await orphan();
-      await acquirePointerOperationGate(crowi, { operationId: newId() });
-      expect(await previewRecoveryRepair(crowi, adopt(free))).toMatchObject({ executable: false, code: 'REPAIR_BUSY' });
+      await gateModel.acquirePointerOperationGate(crowi, { operationId: newId() });
+      expect(await repairModule.previewRecoveryRepair(crowi, adopt(free))).toMatchObject({ executable: false, code: 'REPAIR_BUSY' });
       expect(await operations().countDocuments({ kind: 'recovery-repair', state: 'pending' })).toBe(0);
       await collectionOf('revisions' as never).deleteMany({});
     });
@@ -452,6 +467,268 @@ describe('maintenance recovery repair', () => {
       const done = await withDriver(driver, () => apply(command, repairKey));
       expect(resultOf(done)).toMatchObject({ outcome: 'repaired', resolution: 'applied' });
       expect(await pages().countDocuments({ 'accessPolicyTransition.operationId': install._id })).toBe(0);
+    });
+  });
+});
+
+describe('closing a stopped batch move where its Pages are (AC-19 / AC-20 / AC-23)', () => {
+  let owner: { _id: Types.ObjectId };
+  let tag: string;
+
+  beforeAll(async () => {
+    await batchModel.ensureBatchMoveIndexes(crowi);
+    owner = await makeUser(crowi);
+  });
+
+  beforeEach(async () => {
+    tag = `/bmr-${randomTag()}`;
+    await armOn('model');
+  });
+
+  afterEach(async () => {
+    await clearCollections('pagehistoryoperations');
+    for (const name of ['batch_move_pages', 'batch_move_entries', 'pagehistoryevents']) await collectionOf(name as never).deleteMany({});
+  });
+
+  const under = (path: string) => `${tag}${path}`;
+  const move = (from: string, to: string, extra: Partial<BatchMoveEntry> = {}): BatchMoveEntry => ({ from_path: under(from), to_path: under(to), ...extra });
+  const rowOf = async (id: Types.ObjectId) => (await pages().findOne({ _id: id })) as Record<string, any>;
+  const batchKey = () => `batch-maint-${Date.now().toString(36)}-${keySeq++}`;
+
+  const decide = async (ids: readonly Types.ObjectId[], actorId: Types.ObjectId) => {
+    const snapshots = [];
+    for (const id of ids) {
+      const evidence = await loadRawPageVersionEvidence(crowi, id);
+      if (!evidence) throw new Error('page gone');
+      snapshots.push(snapshotOfEvidence(evidence));
+    }
+    return [...(await authorizePagesRead(crowi, snapshots, actorId, 'read', { lifecycle: 'any' })).values()];
+  };
+
+  /** Run a batch that dies at the `call`th call of `name`, then flag it for a person as a stopped one is. */
+  async function stopped(moves: BatchMoveEntry[], point: { module: object; name: string; call: number; when: 'before' | 'after' }) {
+    const actor = await loadUser(owner._id);
+    const planned = await planBatchMove(crowi, { actor, moves });
+    if (!planned.ok || !planned.plan.previewToken) throw new Error(JSON.stringify(planned));
+    const target = point.module as Record<string, (...args: unknown[]) => unknown>;
+    const original = target[point.name];
+    let calls = 0;
+    jest.spyOn(target, point.name).mockImplementation((async (...args: unknown[]) => {
+      if (calls++ !== point.call) return original(...args);
+      if (point.when === 'after') await original(...args);
+      throw new Error('crash');
+    }) as never);
+    const key = batchKey();
+    await expect(
+      executeBatchMoveCommand(crowi, { actor, moves, previewToken: planned.plan.previewToken, idempotencyKey: key, source: 'web', dispatcher: dispatcher() }),
+    ).rejects.toThrow('crash');
+    jest.restoreAllMocks();
+    const operation = (await operations().findOne({ idempotencyKey: key })) as Record<string, any>;
+    await operations().updateOne(
+      { _id: operation._id },
+      { $set: { 'progress.recovery': 'required', 'progress.recoveryCode': 'marker-source-mismatch', 'lease.until': new Date(Date.now() - 1000) } },
+    );
+    return operation._id as Types.ObjectId;
+  }
+
+  async function standard() {
+    const head = await rootHead();
+    const make = (path: string) => readyPage(under(path), owner, { head });
+    const a = await make('/a');
+    const d = await make('/d');
+    const f = await make('/f');
+    const h = await make('/h');
+    const firstStub = await rawStub(under('/g'), under('/gone'), { head });
+    const secondStub = await rawStub(under('/i'), under('/gone'), { head });
+    const moves = [move('/a', '/b'), move('/d', '/e', { create_redirect: true }), move('/f', '/g'), move('/h', '/i')];
+    return { ids: [a._id, d._id, f._id, h._id], moves, firstStub, secondStub, finals: [under('/b'), under('/e'), under('/g'), under('/i')] };
+  }
+
+  const froms = () => [under('/a'), under('/d'), under('/f'), under('/h')];
+
+  async function expectClosedWhereTheyAre(target: Types.ObjectId, s: Awaited<ReturnType<typeof standard>>) {
+    expect((await operations().findOne({ _id: target }))?.state).toBe('failed');
+    for (const [index, id] of s.ids.entries()) {
+      const row = await rowOf(id);
+      expect([froms()[index], s.finals[index]]).toContain(row.path);
+      expect(row.accessPolicyTransition ?? null).toBeNull();
+    }
+    expect(await decide(s.ids, owner._id)).toEqual(s.ids.map(() => 'allow'));
+    expect(await pages().countDocuments({ accessPolicyTransition: { $ne: null } })).toBe(0);
+    expect((await gateModel.readPointerOperationGate(crowi)).operationId ?? null).toBeNull();
+    const children = await collectionOf('pagehistoryoperations').find({ parentAuthorizationOperationId: target }).toArray();
+    expect(children.length).toBeGreaterThan(0);
+    expect(children.every((child) => child.result)).toBe(true);
+    // A removed stub is cleaned and its row says so, whether or not the removal had been recorded.
+    for (const stub of children.filter((child) => child.command === 'hierarchy_stub_cleanup')) {
+      if (await pages().findOne({ _id: stub.page })) continue;
+      expect(stub.jointProgress).toMatchObject({ deleted: true, cleanupDone: true, strictDone: true });
+      expect(await collectionOf('batch_move_pages' as never).findOne({ batchId: target, pageId: stub.page })).toMatchObject({ status: 'deleted' });
+    }
+  }
+
+  it.each([
+    ['before any path is written', { module: transitionModule, name: 'enterJointTransition', call: 0, when: 'before' as const }],
+    ['with some Pages moved and a stub already removed', { module: transitionModule, name: 'enterJointTransition', call: 2, when: 'after' as const }],
+    ['with a stub removed and another still there', { module: transitionModule, name: 'enterJointTransition', call: 2, when: 'before' as const }],
+    ['while releasing', { module: transitionModule, name: 'exitJointTransition', call: 1, when: 'after' as const }],
+    ['between the removal of a stub and its record', { module: deletionModule, name: 'deletePageWithMode', call: 0, when: 'after' as const }],
+  ])('closes a batch stopped %s in one repair, with every Page readable', async (_label, point) => {
+    const s = await standard();
+    const target = await stopped(s.moves, point);
+
+    const closed = await closeOf(target);
+
+    expect(closed).toMatchObject({ outcome: 'repaired', resolution: 'closed-unproven', targetOperationId: hexOf(target) });
+    await expectClosedUnproven(target, closed.operationId);
+    await expectClosedWhereTheyAre(target, s);
+  });
+
+  it.each([
+    ['unsealing a Page', { module: transitionModule, name: 'exitJointTransition', when: 'after' as const }],
+    ['cleaning a removed stub', { module: hierarchyModule, name: 'finishDeletedPage', when: 'before' as const }],
+    ['recording a move', { module: batchModel, name: 'updateBatchMovePage', when: 'before' as const }],
+    ['the target is claimed and nothing is recorded yet', { module: repairModule, name: 'claimTargetForRepair', when: 'after' as const }],
+    ['the gate is about to be released', { module: gateModel, name: 'releasePointerOperationGate', when: 'before' as const }],
+    ['the gate has just been released', { module: gateModel, name: 'releasePointerOperationGate', when: 'after' as const }],
+    ['the target is about to be closed', { module: repairModule, name: 'terminalizeClosedUnproven', when: 'before' as const }],
+    ['the target has just been closed', { module: repairModule, name: 'terminalizeClosedUnproven', when: 'after' as const }],
+    ['the closed target has children left to settle', { module: jointModule, name: 'settleJointChildrenAfterParent', when: 'before' as const }],
+    ['a redirect stub is about to be unmarked', { module: hierarchyModule, name: 'unmarkRedirectStub', when: 'before' as const }],
+    ['a redirect stub has just been unmarked', { module: hierarchyModule, name: 'unmarkRedirectStub', when: 'after' as const }],
+  ])('finishes by continuing the same repair after a stop while %s', async (_label, point) => {
+    const s = await standard();
+    const target = await stopped(s.moves, { module: transitionModule, name: 'enterJointTransition', call: 2, when: 'after' });
+    const module = point.module as unknown as Record<string, (...args: unknown[]) => unknown>;
+    const original = module[point.name];
+    let thrown = false;
+    jest.spyOn(module, point.name).mockImplementation((async (...args: unknown[]) => {
+      if (thrown) return original(...args);
+      thrown = true;
+      if (point.when === 'after') await original(...args);
+      throw new Error('crash');
+    }) as never);
+    const command: RecoveryRepairCommand = { kind: 'close-unproven-operation', operationId: hexOf(target) };
+    const key = nextKey();
+
+    await expect(apply(command, key)).rejects.toThrow('crash');
+    expect(thrown).toBe(true);
+    jest.restoreAllMocks();
+    const repair = (await operations().findOne({ idempotencyKey: key })) as Record<string, any>;
+    await expireLease(operations(), repair._id);
+    // A target already closed holds no lease to run out.
+    await operations().updateOne({ _id: target, state: 'pending' }, { $set: { 'lease.until': new Date(Date.now() - 1000) } });
+
+    const resumed = resultOf(await resumeMaintenanceRecoveryRepair(crowi, { actorId: admin._id, dispatcher: dispatcher() }, repair._id, capability()));
+    expect(resumed).toMatchObject({ outcome: 'repaired', resolution: 'closed-unproven' });
+    await expectClosedUnproven(target, resumed.operationId);
+    await expectClosedWhereTheyAre(target, s);
+  });
+
+  it('leaves only a Page rewritten outside Crowi sealed, and closes once it is put back', async () => {
+    const s = await standard();
+    const target = await stopped(s.moves, { module: transitionModule, name: 'enterJointTransition', call: 2, when: 'after' });
+    await pages().updateOne({ _id: s.ids[3] }, { $set: { grant: 4 } });
+
+    const first = await closeOf(target);
+
+    expect(first).toMatchObject({ outcome: 'failed' });
+    expect((await operations().findOne({ _id: target }))?.state).toBe('pending');
+    expect((await readAuthorizationOperationPrimary(crowi, target))?.progress).toMatchObject({ recovery: 'required', recoveryCode: 'marker-value-diverged' });
+    expect((await rowOf(s.ids[3])).accessPolicyTransition).toBeTruthy();
+    for (const id of s.ids.slice(0, 3)) expect((await rowOf(id)).accessPolicyTransition ?? null).toBeNull();
+    expect(await decide(s.ids.slice(0, 3), owner._id)).toEqual(['allow', 'allow', 'allow']);
+
+    await pages().updateOne({ _id: s.ids[3] }, { $set: { grant: 1 } });
+    // The parked repair's claim on the target runs out before the next repair takes it over.
+    await operations().updateOne({ _id: target }, { $set: { 'lease.until': new Date(Date.now() - 1000) } });
+    const second = await closeOf(target);
+    expect(second).toMatchObject({ outcome: 'repaired', resolution: 'closed-unproven' });
+    await expectClosedWhereTheyAre(target, s);
+  });
+
+  it('closes a batch that flagged itself on a rewritten sealed Page, leaving only that Page sealed', async () => {
+    const s = await standard();
+    const original = pageTransitionModule.setPageAccessTransition;
+    let calls = 0;
+    jest.spyOn(pageTransitionModule, 'setPageAccessTransition').mockImplementation(async (...args) => {
+      const result = await original(...args);
+      if (++calls === s.ids.length) await pages().updateOne({ _id: s.ids[1] }, { $set: { grant: 4 } });
+      return result;
+    });
+    const actor = await loadUser(owner._id);
+    const planned = await planBatchMove(crowi, { actor, moves: s.moves });
+    if (!planned.ok || !planned.plan.previewToken) throw new Error(JSON.stringify(planned));
+    const key = batchKey();
+    expect(
+      await executeBatchMoveCommand(crowi, {
+        actor,
+        moves: s.moves,
+        previewToken: planned.plan.previewToken,
+        idempotencyKey: key,
+        source: 'web',
+        dispatcher: dispatcher(),
+      }),
+    ).toMatchObject({ kind: 'pending' });
+    jest.restoreAllMocks();
+    const target = ((await operations().findOne({ idempotencyKey: key })) as Record<string, any>)._id as Types.ObjectId;
+    await operations().updateOne({ _id: target }, { $set: { 'lease.until': new Date(Date.now() - 1000) } });
+
+    expect(await closeOf(target)).toMatchObject({ outcome: 'failed' });
+
+    const others = [s.ids[0], s.ids[2], s.ids[3]];
+    for (const id of others) expect((await rowOf(id)).accessPolicyTransition ?? null).toBeNull();
+    expect(await decide(others, owner._id)).toEqual(others.map(() => 'allow'));
+    expect((await rowOf(s.ids[1])).accessPolicyTransition).toBeTruthy();
+
+    await pages().updateOne({ _id: s.ids[1] }, { $set: { grant: 1 } });
+    await operations().updateOne({ _id: target }, { $set: { 'lease.until': new Date(Date.now() - 1000) } });
+    expect(await closeOf(target)).toMatchObject({ outcome: 'repaired', resolution: 'closed-unproven' });
+    await expectClosedWhereTheyAre(target, s);
+  });
+
+  it('keeps a private subtree private when it is closed with only its anchor moved (AC-20)', async () => {
+    const outsider = await makeUser(crowi);
+    const head = await rootHead();
+    await readyPage(under('/pub'), owner, { head });
+    const anchor = await readyPage(under('/pub/priv'), owner, { head });
+    const child = await readyPage(under('/pub/priv/c'), owner, { head });
+    const own = await publishPolicy(crowi, [binding('user', owner._id, 'manage')], { kind: 'page', anchorPageId: anchor._id });
+    for (const page of [anchor, child]) await pages().updateOne({ _id: page._id }, { $set: { effectiveAccessPolicyId: own._id } });
+    const before = await Promise.all([anchor, child].map(async (page) => (await rowOf(page._id)).effectiveAccessPolicyId));
+    const target = await stopped([move('/pub/priv', '/moved', { include_descendants: true })], {
+      module: transitionModule,
+      name: 'enterJointTransition',
+      call: 0,
+      when: 'after',
+    });
+
+    const closed = await closeOf(target);
+
+    expect(closed).toMatchObject({ outcome: 'repaired', resolution: 'closed-unproven' });
+    await expectClosedUnproven(target, closed.operationId);
+    for (const page of [anchor, child]) expect((await rowOf(page._id)).accessPolicyTransition ?? null).toBeNull();
+    expect((await rowOf(anchor._id)).path).toBe(under('/moved'));
+    expect((await rowOf(child._id)).path).toBe(under('/pub/priv/c'));
+    expect(await decide([anchor._id, child._id], outsider._id)).not.toContain('allow');
+    expect(await decide([anchor._id, child._id], owner._id)).toEqual(['allow', 'allow']);
+    expect(await Promise.all([anchor, child].map(async (page) => (await rowOf(page._id)).effectiveAccessPolicyId))).toEqual(before);
+    expect(await collectionOf('pagehistoryevents' as never).countDocuments({ kind: 'access_policy_changed' })).toBe(0);
+  });
+
+  it('still refuses a flagged single move that holds markers (AC-23)', async () => {
+    const id = await pageUnder(await rootHead(), { path: under('/single') });
+    const target = await stuck('page-transition', 'pages.hierarchy.rename', {
+      mode: 'hierarchy-move',
+      transition: { kind: 'hierarchy', targetDigest: 'a'.repeat(64), region: { kind: 'path-prefix', prefix: under('') } },
+      pointer: { actorId: hexOf(admin._id), anchorPageId: null },
+      audit: null,
+      invalidation: { kind: 'page', pageId: hexOf(id) },
+    });
+    await setPageAccessTransition(crowi, { operationId: target, kind: 'hierarchy', targetDigest: 'a'.repeat(64), pageId: id });
+    expect(await repairModule.previewRecoveryRepair(crowi, { kind: 'close-unproven-operation', operationId: hexOf(target) })).toMatchObject({
+      executable: false,
+      code: 'REPAIR_CHILD_PENDING',
     });
   });
 });

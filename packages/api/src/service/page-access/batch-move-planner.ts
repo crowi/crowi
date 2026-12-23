@@ -78,6 +78,8 @@ export interface BatchPlanMover {
   fromPath: string;
   toPath: string;
   createsStub: boolean;
+  /** Whether the caller can read the Page: only such Pages are counted or named back to them. */
+  visible: boolean;
   expected: BatchMovePageExpected;
 }
 
@@ -565,7 +567,7 @@ const unresolvedEntry = (entry: NormalizedEntry): BatchPlanEntry => ({
   redirectPaths: [],
 });
 
-async function planEntry(crowi: Crowi, actorId: Types.ObjectId, source: Source): Promise<BatchPlanEntry> {
+async function planEntry(crowi: Crowi, actorId: Types.ObjectId, source: Source): Promise<{ planned: BatchPlanEntry; visibleHex: string[] }> {
   const decisions = await authorizePagesRead(
     crowi,
     source.movers.map((mover) => snapshotOfEvidence(mover)),
@@ -579,7 +581,7 @@ async function planEntry(crowi: Crowi, actorId: Types.ObjectId, source: Source):
   const redirectPaths = source.entry.createRedirect
     ? visible.filter((mover) => !mapMovedPath(mover.path, source).endsWith('/')).map((mover) => mover.path)
     : [];
-  return {
+  const entry = {
     index: source.entry.index,
     sourcePageId: source.root?.pageId ?? null,
     fromPath: source.root ? source.rootFrom : source.entry.fromPath,
@@ -590,6 +592,7 @@ async function planEntry(crowi: Crowi, actorId: Types.ObjectId, source: Source):
     visiblePageCount: visible.length,
     redirectPaths: redirectPaths.sort(),
   };
+  return { planned: entry, visibleHex: visible.map((mover) => objectIdHex(mover.pageId)) };
 }
 
 /**
@@ -610,6 +613,7 @@ export async function planBatchMove(crowi: Crowi, request: BatchMovePlanRequest)
   // ---- the sources and the permissions over them ----
   const sources: Source[] = [];
   const planned: BatchPlanEntry[] = [];
+  const visible = new Set<string>();
   let held = false;
   let denied = false;
   for (const entry of entries) {
@@ -623,7 +627,9 @@ export async function planBatchMove(crowi: Crowi, request: BatchMovePlanRequest)
     }
     held ||= resolved.held;
     sources.push(resolved.source);
-    planned.push(await planEntry(crowi, actorId, resolved.source));
+    const resolvedEntry = await planEntry(crowi, actorId, resolved.source);
+    planned.push(resolvedEntry.planned);
+    for (const hex of resolvedEntry.visibleHex) visible.add(hex);
   }
   const unplanned = (): BatchPlanResult => ({
     ok: true,
@@ -706,6 +712,7 @@ export async function planBatchMove(crowi: Crowi, request: BatchMovePlanRequest)
         fromPath: page.path,
         toPath: page.toPath,
         createsStub: entry.createRedirect && !page.toPath.endsWith('/'),
+        visible: visible.has(hex),
         expected: {
           ...expectedOf(evidence),
           path: page.path,

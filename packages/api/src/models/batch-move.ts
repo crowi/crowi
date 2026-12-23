@@ -1,3 +1,4 @@
+import type { BatchMoveEntry } from '@crowi/api-contract';
 import type { Model, Types } from 'mongoose';
 import { model, Schema } from 'mongoose';
 import type Crowi from 'src/crowi';
@@ -24,7 +25,10 @@ export interface BatchMoveEntryDocument {
   toPath: string;
   includeDescendants: boolean;
   createRedirect: boolean;
+  /** The Pages of the entry the caller could read when the batch was accepted. */
   pageCount: number;
+  /** The entry as the request sent it, so a re-plan sees exactly the same table. */
+  request?: BatchMoveEntry;
 }
 
 /** The Page as the batch was accepted on it. */
@@ -61,6 +65,8 @@ export interface BatchMovePageDocument {
   redirectStubId: Types.ObjectId | null;
   redirectPath: string | null;
   status: BatchMovePageStatus;
+  /** Whether the caller could read the Page when the batch was accepted; only such Pages are counted or named back. */
+  visible?: boolean;
 }
 
 const nullableId = { type: Schema.Types.ObjectId, default: null };
@@ -76,6 +82,7 @@ const entrySchema = new Schema<BatchMoveEntryDocument>(
     includeDescendants: { type: Boolean, required: true },
     createRedirect: { type: Boolean, required: true },
     pageCount: { type: Number, required: true },
+    request: { type: Schema.Types.Mixed },
   },
   { autoIndex: false, autoCreate: false, versionKey: false },
 );
@@ -120,6 +127,7 @@ const pageSchema = new Schema<BatchMovePageDocument>(
     redirectStubId: nullableId,
     redirectPath: nullableString,
     status: { type: String, enum: ['planned', 'moved', 'released', 'deleted'], required: true, default: 'planned' },
+    visible: { type: Boolean, default: true },
   },
   { autoIndex: false, autoCreate: false, versionKey: false },
 );
@@ -165,6 +173,16 @@ export async function readBatchMoveEntries(crowi: Crowi, batchId: Types.ObjectId
 /** A batch's Page rows in Page id order, from the primary. */
 export async function readBatchMovePages(crowi: Crowi, batchId: Types.ObjectId): Promise<BatchMovePageDocument[]> {
   return guarded(MODULE, () => compilePage(crowi).find({ batchId }).sort({ pageId: 1 }).read('primary').lean<BatchMovePageDocument[]>().exec());
+}
+
+/** One Page row of a batch, from the primary. */
+export async function readBatchMovePage(crowi: Crowi, batchId: Types.ObjectId, pageId: Types.ObjectId): Promise<BatchMovePageDocument | null> {
+  return guarded(MODULE, () => compilePage(crowi).findOne({ batchId, pageId }).read('primary').lean<BatchMovePageDocument>().exec());
+}
+
+/** The mover of a batch that started at `fromPath`, from the primary. */
+export async function findBatchMoveMoverFrom(crowi: Crowi, batchId: Types.ObjectId, fromPath: string): Promise<BatchMovePageDocument | null> {
+  return guarded(MODULE, () => compilePage(crowi).findOne({ batchId, role: 'mover', fromPath }).read('primary').lean<BatchMovePageDocument>().exec());
 }
 
 export type BatchMovePageUpdate =

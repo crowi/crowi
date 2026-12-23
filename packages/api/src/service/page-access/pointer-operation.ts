@@ -411,6 +411,16 @@ export const extensionOf = (operation: Pick<AuthorizationOperationDocument, 'int
   return isRecord(intent) && typeof intent.mode === 'string' ? (extensions.get(intent.mode) ?? null) : null;
 };
 
+/**
+ * A stopped operation a maintenance repair may close while its markers and gate remain: its extension releases each
+ * Page where it is now, and a person has to look at it (a flag, or a region a repair adopted from).
+ */
+export function releasesInPlace(operation: Pick<AuthorizationOperationDocument, 'intent' | 'progress'>): boolean {
+  if (!extensionOf(operation)?.releaseInPlace) return false;
+  const progress = readOperationProgress(operation);
+  return progress.recovery === 'required' || progress.repairRegionAdoptedAway === true;
+}
+
 export const isHierarchyExtensionRegistered = (mode: string): boolean => extensions.has(mode);
 
 /** Whether the coordinator can drive `mode`: a core mode or a registered extension. */

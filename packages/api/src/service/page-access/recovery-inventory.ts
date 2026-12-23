@@ -17,10 +17,12 @@ import { readCurrentPolicy, scanPolicyHeadsForInventory } from 'src/models/page-
 import { listHeldPageSearchWork } from 'src/models/page-search-work';
 import { readPointerOperationGate } from 'src/models/pointer-operation-gate';
 import { loadRawPageVersionEvidence, PageEvidenceMalformedError } from 'src/service/page-authorization-evaluator';
-import { isCreationMarker, readRecoveryPageMetadata } from './recovery-repair-page';
 import { AUTHORIZATION_OPERATION_KINDS, readOperationProgress } from './authorization-operations';
+import { registerBatchMoveExtension } from './batch-move-operations';
 import { markerFenceMatches, markerOwnedBy, readPageTransitionIntent } from './page-transition';
+import { releasesInPlace } from './pointer-operation';
 import { computeActionableManagers } from './policy-bindings';
+import { isCreationMarker, readRecoveryPageMetadata } from './recovery-repair-page';
 import { loadStagedCreationSeed } from './revision-staging';
 
 /**
@@ -147,7 +149,9 @@ async function operationActions(crowi: Crowi, operation: AuthorizationOperationD
   const progress = readOperationProgress(operation);
   const correlation = readRepairCorrelation(operation);
   const holder = correlation ? [{ ...maintenance('resume-repair'), repairOperationId: objectIdHex(correlation.repairOperationId) }] : [];
-  const markersLeft = await hasMarkersOf(crowi, operation._id);
+  registerBatchMoveExtension();
+  // A stopped batch is closed with its markers in place: the close releases them itself.
+  const markersLeft = !releasesInPlace(operation) && (await hasMarkersOf(crowi, operation._id));
   const close = maintenance('close-unproven-operation', !markersLeft, markersLeft ? 'REPAIR_CHILD_PENDING' : undefined);
   if (progress.repairRegionAdoptedAway === true) return [...holder, close];
   if (kindLabel(operation.kind) === 'unknown') return [close];

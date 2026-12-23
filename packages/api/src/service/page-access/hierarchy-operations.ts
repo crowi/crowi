@@ -47,6 +47,7 @@ import {
   jointHierarchyPredicate,
   listJointChildren,
   markerMatchesSealed,
+  progressOf,
   readSealedSource,
   sealSourceOf,
   settleJointChildrenAfterParent,
@@ -202,7 +203,7 @@ const moverRole = (h: Pick<StoredHierarchy, 'command'>): JointChildRole | null =
   }
 };
 
-async function readChild(
+export async function readChild(
   crowi: Crowi,
   parentId: Types.ObjectId,
   role: JointChildRole,
@@ -220,9 +221,6 @@ async function readEvidence(crowi: Crowi, pageId: Types.ObjectId): Promise<PageV
     throw err;
   }
 }
-
-const progressOf = (child: Pick<PageHistoryOperationDocument, 'jointProgress'>): Record<string, unknown> =>
-  isRecord(child.jointProgress) ? child.jointProgress : {};
 
 // ---------------------------------------------------------------------------------------------
 // Redirect stub markers (a hard delete hides every stub it will remove before it removes any)
@@ -245,7 +243,7 @@ const generationClause = (generation: number): Record<string, unknown> =>
   generation === 0 ? { $or: [{ accessGeneration: 0 }, { accessGeneration: { $exists: false } }] } : { accessGeneration: generation };
 
 /** Place this operation's marker on one redirect stub exactly as sealed. A replay that already placed it is a success. */
-async function markRedirectStub(
+export async function markRedirectStub(
   crowi: Crowi,
   operationId: Types.ObjectId,
   targetDigest: string,
@@ -277,7 +275,7 @@ async function markRedirectStub(
 }
 
 /** Give back this operation's marker on one redirect stub that was never removed. */
-async function unmarkRedirectStub(crowi: Crowi, page: ExtensionMarkedPage): Promise<'cleared' | 'mismatch'> {
+export async function unmarkRedirectStub(crowi: Crowi, page: ExtensionMarkedPage): Promise<'cleared' | 'mismatch'> {
   const generation = page.marker.sourceDigestInputs.sourceGeneration;
   const write = await stubWriter.updateOne(
     crowi,
@@ -297,7 +295,7 @@ async function unmarkRedirectStub(crowi: Crowi, page: ExtensionMarkedPage): Prom
 // The plan under the gate
 // ---------------------------------------------------------------------------------------------
 
-async function loadActor(crowi: Crowi, actorId: Types.ObjectId): Promise<UserDocument | null> {
+export async function loadActor(crowi: Crowi, actorId: Types.ObjectId): Promise<UserDocument | null> {
   return (await crowi.model('User').findById(actorId).exec()) as UserDocument | null;
 }
 
@@ -635,7 +633,11 @@ async function classOf(crowi: Crowi, operation: AuthorizationOperationDocument, 
 // ---------------------------------------------------------------------------------------------
 
 /** Remove a sealed redirect stub exactly, record it on its child and clean its rows. Idempotent. */
-async function removeSealedStub(crowi: Crowi, parent: AuthorizationOperationDocument, child: PageHistoryOperationDocument): Promise<'done' | 'conflict'> {
+export async function removeSealedStub(
+  crowi: Crowi,
+  parent: AuthorizationOperationDocument,
+  child: PageHistoryOperationDocument,
+): Promise<'done' | 'conflict'> {
   if (progressOf(child).deleted === true) return 'done';
   const sealed = readSealedSource(child.sealedSource);
   if (!sealed || !child.page) return 'conflict';
@@ -684,9 +686,14 @@ const stubIdOf = (child: Pick<PageHistoryOperationDocument, 'operationId'>): Typ
   new Types.ObjectId(createHash('sha256').update(`crowi-hierarchy-stub-v1\0${child.operationId}`).digest('hex').slice(0, 24));
 
 /** L-3: the stub a move leaves, once; what was done is recorded on the moved Page's child before anything relies on it. */
-async function createVacatedStub(
+export async function createVacatedStub(
   crowi: Crowi,
-  input: { h: StoredHierarchy; child: PageHistoryOperationDocument; sourcePointer: Types.ObjectId | null; sourceAuthorizationPath: string | null },
+  input: {
+    h: Pick<StoredHierarchy, 'actorId' | 'authority'>;
+    child: PageHistoryOperationDocument;
+    sourcePointer: Types.ObjectId | null;
+    sourceAuthorizationPath: string | null;
+  },
 ): Promise<boolean> {
   const progress = progressOf(input.child);
   if (typeof progress.stubCreated === 'boolean') return progress.stubCreated;
@@ -873,33 +880,39 @@ async function runDeletion(crowi: Crowi, operation: AuthorizationOperationDocume
   return 'written';
 }
 
+/** D-5 then the strict removal of one deleted Page, with its own progress. `pending` while it is not deleted yet. */
+export async function finishDeletedPage(crowi: Crowi, child: PageHistoryOperationDocument): Promise<'ok' | 'pending'> {
+  const progress = progressOf(child);
+  if (progress.deleted !== true || !child.page) return 'pending';
+  if (progress.cleanupDone !== true) {
+    const done = Array.isArray(progress.cleanupSteps) ? (progress.cleanupSteps as string[]) : [];
+    const steps = [...done];
+    const cleaned = await cleanupDeletedPageRelations(crowi, {
+      pageId: child.page,
+      done,
+      record: async (step: PageRelationCleanupStep) => {
+        steps.push(step);
+        await recordJointChildProgress(crowi, child, { cleanupSteps: steps });
+      },
+    });
+    if (!cleaned.complete) return 'pending';
+    await recordJointChildProgress(crowi, child, { cleanupDone: true });
+  }
+  if (progress.strictDone !== true) {
+    const result = await indexPageInSearchByIdStrict(crowi, objectIdHex(child.page));
+    if (!result.ok) return 'pending';
+    await recordJointChildProgress(crowi, child, { strictDone: true });
+  }
+  return 'ok';
+}
+
 /** D-5 then the strict removal of every deleted Page, each with its own progress. */
-async function finishDeletedPages(crowi: Crowi, operation: AuthorizationOperationDocument): Promise<'ok' | 'pending'> {
+export async function finishDeletedPages(crowi: Crowi, operation: AuthorizationOperationDocument): Promise<'ok' | 'pending'> {
   const children = (await listJointChildren(crowi, operation._id)).filter(
     (child) => child.command === 'hierarchy_hard_delete' || child.command === 'hierarchy_stub_cleanup',
   );
   for (const child of children) {
-    const progress = progressOf(child);
-    if (progress.deleted !== true || !child.page) return 'pending';
-    if (progress.cleanupDone !== true) {
-      const done = Array.isArray(progress.cleanupSteps) ? (progress.cleanupSteps as string[]) : [];
-      const steps = [...done];
-      const cleaned = await cleanupDeletedPageRelations(crowi, {
-        pageId: child.page,
-        done,
-        record: async (step: PageRelationCleanupStep) => {
-          steps.push(step);
-          await recordJointChildProgress(crowi, child, { cleanupSteps: steps });
-        },
-      });
-      if (!cleaned.complete) return 'pending';
-      await recordJointChildProgress(crowi, child, { cleanupDone: true });
-    }
-    if (progress.strictDone !== true) {
-      const result = await indexPageInSearchByIdStrict(crowi, objectIdHex(child.page));
-      if (!result.ok) return 'pending';
-      await recordJointChildProgress(crowi, child, { strictDone: true });
-    }
+    if ((await finishDeletedPage(crowi, child)) === 'pending') return 'pending';
   }
   return 'ok';
 }
@@ -1522,7 +1535,7 @@ function readFlattenedAnchor(
   };
 }
 
-const failureCodeOf = (result: unknown): string | null =>
+export const failureCodeOf = (result: unknown): string | null =>
   isRecord(result) && isRecord(result.failure) && typeof result.failure.code === 'string' ? result.failure.code : null;
 
 async function drive(
