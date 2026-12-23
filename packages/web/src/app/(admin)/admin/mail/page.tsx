@@ -1,7 +1,9 @@
 import { MailSettingsForm } from '@/components/admin/mail-settings-form';
+import { initRequestLocale } from '@/lib/request-locale';
 import { m } from '@paraglide/messages.js';
 
-export default function AdminMailSettingsPage() {
+export default async function AdminMailSettingsPage() {
+  await initRequestLocale();
   return (
     <div className="space-y-6">
       <div>
