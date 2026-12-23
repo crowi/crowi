@@ -252,7 +252,7 @@ describe('batch move planner', () => {
     expect(await run([{ to_path: '/x' }])).toEqual(invalid);
     expect(await run([{ page_id: newId().toHexString(), from_path: '/a', to_path: '/x' }])).toEqual(invalid);
     expect(await run([{ page_id: 'nope', to_path: '/x' }])).toEqual(invalid);
-    expect(await run(Array.from({ length: 501 }, () => ({ from_path: '/a', to_path: '/b' })))).toEqual(invalid);
+    expect(await run(Array.from({ length: 101 }, () => ({ from_path: '/a', to_path: '/b' })))).toEqual(invalid);
   });
 
   it('replaces a destination stub only when it shares the pointer of the page landing on it (AC-25)', async () => {

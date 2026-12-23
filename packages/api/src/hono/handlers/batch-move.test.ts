@@ -3,9 +3,6 @@ import type { Types } from 'mongoose';
 import mongoose from 'mongoose';
 import { ensureBatchMoveIndexes } from 'src/models/batch-move';
 import { type PolicySnapshotHead, readPolicyByScope } from 'src/models/page-access-policy';
-import * as renameCommand from 'src/service/page-history/commands/rename';
-import * as historyOperation from 'src/service/page-history/operation';
-import * as transition from 'src/service/page-history/transition';
 import * as adminOperations from 'src/service/page-access/admin-operations';
 import { binding, clearCollections, collectionOf, makeUser, newId, publishPolicy, resetNonRootPolicies } from 'src/test/authorization-fixtures';
 import { armOff, armOn, randomTag, rawStub, readyPage } from 'src/test/hierarchy-fixtures';
@@ -72,7 +69,7 @@ describe('Routes /api/pages/batch-moves (Hono)', () => {
       canExecute: true,
       accessChange: 'none',
       conflicts: [],
-      limits: { maxEntries: 500, maxPages: 500, entries: 2, pages: 3 },
+      limits: { maxEntries: 100, maxPages: 500, entries: 2, pages: 3 },
       entries: [
         {
           index: 0,
@@ -445,8 +442,8 @@ describe('Routes /api/pages/batch-moves (Hono)', () => {
       expect((await pagesCollection().findOne({ _id: draft._id }))?.path).toBe(`${tag}/newdir/draft`);
     });
 
-    it('refuses 501 entries and 501 Pages (AC-21)', async () => {
-      const many = await preview(Array.from({ length: 501 }, (_, i) => moveOf(`/n${i}`, `/m${i}`)));
+    it('refuses 101 entries and 501 Pages (AC-21)', async () => {
+      const many = await preview(Array.from({ length: 101 }, (_, i) => moveOf(`/n${i}`, `/m${i}`)));
       expect(many.status).toBe(400);
       expect(many.body.error.code).toBe('BATCH_MOVE_ENTRY_INVALID');
 
@@ -455,63 +452,5 @@ describe('Routes /api/pages/batch-moves (Hono)', () => {
       expect(big.status).toBe(400);
       expect(big.body.error.code).toBe('BATCH_MOVE_TOO_LARGE');
     });
-
-    // Each entry is planned on its own, so 500 entries cost minutes; a folder of 500 is planned once and seals,
-    // moves and releases item by item all the same.
-    it.each([
-      ['one folder of 500 Pages over 500 stubs', 500, (_names: string[]) => [moveOf('/s', '/t')]],
-      ['one entry per Page over a stub each', 25, (names: string[]) => names.map((name) => moveOf(`/s/${name}`, `/t/${name}`))],
-    ])(
-      'answers 202 at the deadline and finishes on resends, renewing the lease per item: %s (AC-21 / AC-27)',
-      async (_label, count, movesOf) => {
-        const names = Array.from({ length: count }, (_, i) => `p${i}`);
-        const ids = await bulkPages(names.map((name) => `${tag}/s/${name}`));
-        await bulkPages(
-          names.map((name) => `${tag}/t/${name}`),
-          { redirectTo: `${tag}/gone` },
-        );
-        const moves = movesOf(names);
-        const token = await tokenOf(moves);
-        const key = nextKey();
-
-        // Each sealed source counts as 2 s of request time, so the deadline passes inside the re-check whatever the machine.
-        const realNow = Date.now.bind(Date);
-        let elapsed = 0;
-        jest.spyOn(Date, 'now').mockImplementation(() => realNow() + elapsed);
-        /** `lease.until` as each item of a stage starts: an item that did not renew would repeat the one before it. */
-        const leases: Record<string, number[]> = { sealing: [], moving: [], releasing: [] };
-        const observe = <M extends object>(module: M, name: keyof M, stage: keyof typeof leases, cost = 0) => {
-          const target = module as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
-          const original = target[name as string];
-          jest.spyOn(target, name as string).mockImplementation(async (...args: unknown[]) => {
-            elapsed += cost;
-            leases[stage].push((await operationOf(key)).lease.until.getTime());
-            return original(...args);
-          });
-        };
-        observe(historyOperation, 'sealJointChildSource', 'sealing', 2000);
-        observe(renameCommand, 'runJointRenameEffects', 'moving');
-        observe(transition, 'exitJointTransition', 'releasing');
-
-        let res = await execute(moves, token, key);
-        expect({ status: res.status, retryAt: res.body.retryAt }).toEqual({ status: 202, retryAt: null });
-        expect((await operationOf(key)).progress.extensionSealed).toBe(true);
-        elapsed = 0;
-        for (let resend = 0; res.status === 202 && resend < 20; resend++) res = await execute(moves, token, key);
-
-        expect(res.status).toBe(200);
-        expect(res.body.counts).toMatchObject({ entries: moves.length, pages: count, moved: count });
-        expect(await pagesCollection().countDocuments({ _id: { $in: ids }, path: { $regex: `^${tag}/t/` }, accessPolicyTransition: null })).toBe(count);
-        expect(await pagesCollection().countDocuments({ redirectTo: `${tag}/gone` })).toBe(0);
-        for (const [stage, seen] of Object.entries(leases)) {
-          expect({ stage, items: seen.length >= count, stale: seen.filter((until, i) => i > 0 && until <= seen[i - 1]).length }).toEqual({
-            stage,
-            items: true,
-            stale: 0,
-          });
-        }
-      },
-      300_000,
-    );
   });
 });

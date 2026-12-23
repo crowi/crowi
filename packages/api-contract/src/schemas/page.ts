@@ -698,7 +698,7 @@ export type BatchMoveExecuteRequest = z.infer<typeof BatchMoveExecuteRequestSche
 
 /** The fixed message of every batch-move code. Clients branch on the code, never on the message. */
 export const BATCH_MOVE_CONFLICT_MESSAGES = {
-  BATCH_MOVE_ENTRY_INVALID: 'Each entry needs exactly one of page_id or from_path, and a request takes 1 to 500 entries.',
+  BATCH_MOVE_ENTRY_INVALID: 'Each entry needs exactly one of page_id or from_path, and a request takes 1 to 100 entries.',
   BATCH_MOVE_TOO_LARGE: 'This batch moves more than 500 pages. Split it into smaller batches.',
   BATCH_MOVE_PAGE_NOT_FOUND: 'Page not found.',
   BATCH_MOVE_NOT_PERMITTED: 'You are not permitted to move this page to this destination.',

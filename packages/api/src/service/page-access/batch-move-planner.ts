@@ -39,7 +39,8 @@ import {
  * the same way. Nothing here writes.
  */
 
-export const MAX_BATCH_ENTRIES = 500;
+/** Below MAX_BATCH_PAGES because each entry is planned on its own: 500 entries took minutes to preview, longer than a proxy waits. */
+export const MAX_BATCH_ENTRIES = 100;
 /** Pages that move; the redirect stubs a batch replaces are not counted. */
 export const MAX_BATCH_PAGES = 500;
 

@@ -55,7 +55,7 @@ describe('batch move schemas', () => {
       canExecute: true,
       previewToken: 'v1.x',
       accessChange: 'none',
-      limits: { maxEntries: 500, maxPages: 500, entries: 1, pages: 1 },
+      limits: { maxEntries: 100, maxPages: 500, entries: 1, pages: 1 },
       entries: [],
       conflicts: [],
     };
