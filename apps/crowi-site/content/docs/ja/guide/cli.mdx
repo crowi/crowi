@@ -384,7 +384,7 @@ crowi login https://wiki.example.com --scope "pages:read pages:write feeds:read 
 
 コマンドは `crowi feed list`、`crowi feed show <id>`、`crowi feed read <id>`、`crowi feed preview`、`crowi feed create`、`crowi feed edit <id>`、`crowi feed delete <id>`、`crowi feed schema` (文法と、このサーバで使える条件) です。
 
-定義は `--file <path>` か `--stdin` で JSON を渡すか、フラグから作ります。フラグは `--path-glob`、`--path-prefix`、`--author`、`--last-updater` (繰り返し指定でき、フラグの種類ごとに条件が 1 つ) と `--within <n><h|d|w>` (この期間内に更新) です。この 3 つの指定方法はどれか 1 つを使い、JSON とフラグは併用できません。定義、名前、説明は送る前に検査し、誤りは `definition.match.0.field: ...` のように位置を付けて表示します。
+定義は `--file <path>` か `--stdin` で JSON を渡すか、フラグから作ります。フラグは `--path-glob`、`--path-prefix`、`--author`、`--author-role`、`--last-updater` (繰り返し指定でき、フラグの種類ごとに条件が 1 つ) と `--within <n><h|d|w>` (この期間内に更新) です。この 3 つの指定方法はどれか 1 つを使い、JSON とフラグは併用できません。定義、名前、説明は送る前に検査し、誤りは `definition.match.0.field: ...` のように位置を付けて表示します。
 
 たとえば「直近 2 週間の全員の日報 (自分のものを除く)」は次の定義です (`depth` の `min: 6` で、日のページとその下の日報を残し、月や年のフォルダを除きます)。
 
@@ -409,7 +409,16 @@ crowi feed create --name "チームの日報" --visibility workspace --file dail
 crowi feed read <id>
 ```
 
-`workspace` の feed の名前、説明、定義に含まれるすべての文字列は、その人が読めるページに関係なく、有効なすべてのユーザーに見えます。`create` と `edit` はその注意を表示します。`edit` は指定したものだけを変更し、`--clear-description` は説明を消します。
+`--author-role` はロールの表示名を指定し、そのロールのメンバーが作成したページを対象にします ([ロールで作成者を絞る](./search#ロールで作成者を絞る))。`--author` と併用すると、どちらかに当てはまるページが一致します。
+
+```bash
+crowi feed schema                                       # 使えるかと、選べるロールを確認
+crowi feed preview --author-role "開発" --within 7d
+```
+
+古い権限方式の Wiki ではロールの条件を使えず、ロールを含む定義の `preview` や `create`、ロールを含む保存済み feed の `read` は終了コード `6` になります。自分が選べないロールを含む feed を読むと、そのロールはメンバーのいないロールとして扱い、標準エラーに警告を出します。同じ作成者の条件にあるユーザーや「このフィードを見る人」は引き続き一致します。一致の条件がそのロールだけなら結果は 0 件になり、除外の条件がそのロールだけなら何も除かれません。`roles:read` を付けていないトークンで選べるのは、自分が所属するロールだけです。
+
+`workspace` の feed の名前、説明、パスの値、ユーザー名、キーワードは、その人が読めるページに関係なく、有効なすべてのユーザーに見えます。ロール名はそのロールを選べる人にだけ表示しますが、読めるページの作成者からロールの所属を推測できる場合があります。`create` と `edit` はその注意を表示します。`edit` は指定したものだけを変更し、`--clear-description` は説明を消します。
 
 ### feed を定期的に読む
 

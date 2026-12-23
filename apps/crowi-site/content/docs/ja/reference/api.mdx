@@ -172,7 +172,7 @@ feed は、条件の定義を保存したものです。読む人ごとに、そ
 | --- | --- | --- |
 | `GET /api/feeds` | `feeds:read` | 自分の feed と workspace の feed。`limit` と `cursor` でページ送り |
 | `POST /api/feeds` | `feeds:write` | 作成。`workspace` の feed は、文字列が誰に見えるかを述べる `notice` も返す |
-| `GET /api/feeds/schema` | `feeds:read` | 文法、上限、使える条件 |
+| `GET /api/feeds/schema` | `feeds:read` | 文法、上限、使える条件と、選べるロール。ロール名はそのロールを選べる人にだけ返る。`roles:read` を持つ管理者のトークンでは全ロールが返る |
 | `POST /api/feeds/preview` | `feeds:read` と `pages:read` | 保存せずに定義を評価する (1 ユーザーあたり毎分 60 回まで) |
 | `GET /api/feeds/{id}` | `feeds:read` | feed 1 件と定義。自分に見えないものは `404` |
 | `PATCH /api/feeds/{id}` | `feeds:write` | 所有者のみ |

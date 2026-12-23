@@ -67,7 +67,21 @@ list.
 
 A feed is a saved set of conditions on page metadata (path, depth, author, last updater, creation and update time, page type). Unlike a search, it is evaluated again each time someone reads it, against **the pages that reader may see**, and the result is always ordered by `(updatedAt desc, _id desc)`. Sharing a feed shares the conditions, never the access to pages. Keyword conditions are not available yet.
 
-You can use feeds from AI clients ([Using Crowi from AI tools (MCP)](./mcp)) and from the command line with `crowi feed` ([CLI](./cli#saved-feeds-crowi-feed)).
+You can use feeds on the Feeds screen of the web app, from AI clients ([Using Crowi from AI tools (MCP)](./mcp)) and from the command line with `crowi feed` ([CLI](./cli#saved-feeds-crowi-feed)).
+
+### Narrowing authors by role
+
+Besides users and "the person viewing this feed", an author condition can name roles. It matches pages created by a member of the role; a page matches when any of the named people or roles does. Roles work in exclusions too, but not in last-updater conditions. Role conditions need a wiki that uses page access policies. On a wiki with the older permission system the reason is shown, and the other conditions work as usual. A saved feed that names a role cannot list pages there until the role condition is removed.
+
+You can select the active roles you belong to. An administrator on the web can select every active role. With a token (CLI or MCP), only an administrator's token that carries `roles:read` can select every role. So a role that an administrator saved on the web without belonging to it can be unavailable through that same person's token.
+
+A feed stores the role itself, not its name, so renaming a role keeps the feed pointing at it. Adding or removing members applies from the next read. It covers pages written before the change too, so read the feed again from the top: following a cursor or using `since` can miss older pages that became part of the feed when a member was added.
+
+A role the reader cannot select (including a deactivated or deleted one) is shown as "Unavailable role". It is treated as a role with no members: users and "the person viewing this feed" in the same author condition still match. If the role is all a match condition names, the feed returns nothing; if it is all an exclusion names, nothing is excluded. The result says the pages shown may differ.
+
+<Callout type="warn">
+  A shared feed's name, description, paths, usernames and keywords are visible to every active user, whatever pages they can read. Role names are shown only to people who can select those roles. Each reader sees only pages they can read, but may infer role membership from the authors of those pages. Check that this is appropriate to share before sharing.
+</Callout>
 
 ## When search is unavailable
 
