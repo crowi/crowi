@@ -14,6 +14,7 @@ const ORIGINAL_LOG_LEVEL = process.env.LOG_LEVEL;
 process.env.LOG_LEVEL = 'info';
 
 import { Hono } from 'hono';
+import { HTTPException } from 'hono/http-exception';
 import { requestId } from 'hono/request-id';
 
 import type { LogRecord } from 'src/util/logger';
@@ -79,6 +80,30 @@ describe('honoOnError structured logging', () => {
     expect(responseStartRecord.data).toMatchObject({ status: 500 });
     expect(errorRecord.requestId).toBeDefined();
     expect(responseStartRecord.requestId).toBe(errorRecord.requestId);
+  });
+
+  it('answers a 400 HTTPException as a validation error without an error record', async () => {
+    const app = buildApp();
+    app.get('/bad', () => {
+      throw new HTTPException(400, { message: 'Malformed JSON in request body' });
+    });
+    const res = await app.request('/bad');
+
+    expect(res.status).toBe(400);
+    expect(await res.json()).toEqual({ error: { code: 'VALIDATION_ERROR', message: 'Malformed JSON in request body' } });
+    expect(records.map((record) => record.namespace)).toEqual(['crowi:hono:request']);
+  });
+
+  it.each([401, 500] as const)('keeps a %s HTTPException a logged 500', async (status) => {
+    const app = buildApp();
+    app.get('/thrown', () => {
+      throw new HTTPException(status, { message: 'internal detail' });
+    });
+    const res = await app.request('/thrown');
+
+    expect(res.status).toBe(500);
+    expect(await res.text()).not.toContain('internal detail');
+    expect(records[0]).toMatchObject({ namespace: 'crowi:hono:onError', level: 'error' });
   });
 
   it('records the original Error without exposing its details in the HTTP body', async () => {

@@ -26,6 +26,7 @@ import { coerceString, getCrowiConfigNamespace } from 'src/util/admin-config';
 
 import type { CrowiHonoBindings } from '../../app';
 import { createJwtAdminRequired } from '../../middleware/admin';
+import { bodyResultHook } from '../../middleware/default-hook';
 import { INTERNAL_ERROR_BODY } from '../_helpers/errors';
 
 const debug = Debug('crowi:hono:handlers:admin:mail');
@@ -68,45 +69,53 @@ export const registerAdminMailRoutes = <E extends OpenAPIHono<CrowiHonoBindings>
         200,
       );
     })
-    .openapi(adminMailRoutes.updateMailSettingsRoute, async (c) => {
-      const body = c.req.valid('json');
+    .openapi(
+      adminMailRoutes.updateMailSettingsRoute,
+      async (c) => {
+        const body = c.req.valid('json');
 
-      if (body.from !== undefined) {
-        debug('updateMailSettings from=%s', body.from);
+        if (body.from !== undefined) {
+          debug('updateMailSettings from=%s', body.from);
+          try {
+            await crowi.getConfigService().saveConfig('crowi', { [KEY_FROM]: body.from });
+          } catch (err) {
+            debug('Error saving mail settings:', (err as Error).message);
+            return c.json(INTERNAL_ERROR_BODY, 500);
+          }
+        }
+
+        return c.json({ ok: true as const }, 200);
+      },
+      bodyResultHook,
+    )
+    .openapi(
+      adminMailRoutes.sendTestMailRoute,
+      async (c) => {
+        const user = c.get('user');
+        if (!user?.email) {
+          return c.json({ error: { code: 'MAIL_TEST_FAILED' as const, message: 'No email address on the calling user' as const } }, 502);
+        }
+
         try {
-          await crowi.getConfigService().saveConfig('crowi', { [KEY_FROM]: body.from });
+          await crowi.getMailer().sendTest(user.email, user.lang);
         } catch (err) {
-          debug('Error saving mail settings:', (err as Error).message);
-          return c.json(INTERNAL_ERROR_BODY, 500);
+          if (err instanceof MailFromNotConfiguredError) {
+            debug('sendTestMail failed: mail:from not configured');
+            return c.json({ error: { code: 'MAIL_FROM_NOT_CONFIGURED' as const, message: MAIL_FROM_NOT_CONFIGURED_MESSAGE } }, 502);
+          }
+          // The full exception (stack trace plus any transport/SDK-specific
+          // properties — e.g. nodemailer's `.code` / `.command` /
+          // `.responseCode` / `.response`, or a `.cause`) is logged here
+          // only, never returned on the wire (AC-6). `%O` pretty-prints the
+          // whole object rather than just `error.message`, which alone can
+          // be a generic one-liner while the diagnostic detail lives in the
+          // other properties.
+          debug('sendTestMail failed: %O', err);
+          return c.json({ error: { code: 'MAIL_TEST_FAILED' as const, message: MAIL_TEST_FAILED_MESSAGE } }, 502);
         }
-      }
 
-      return c.json({ ok: true as const }, 200);
-    })
-    .openapi(adminMailRoutes.sendTestMailRoute, async (c) => {
-      const user = c.get('user');
-      if (!user?.email) {
-        return c.json({ error: { code: 'MAIL_TEST_FAILED' as const, message: 'No email address on the calling user' as const } }, 502);
-      }
-
-      try {
-        await crowi.getMailer().sendTest(user.email, user.lang);
-      } catch (err) {
-        if (err instanceof MailFromNotConfiguredError) {
-          debug('sendTestMail failed: mail:from not configured');
-          return c.json({ error: { code: 'MAIL_FROM_NOT_CONFIGURED' as const, message: MAIL_FROM_NOT_CONFIGURED_MESSAGE } }, 502);
-        }
-        // The full exception (stack trace plus any transport/SDK-specific
-        // properties — e.g. nodemailer's `.code` / `.command` /
-        // `.responseCode` / `.response`, or a `.cause`) is logged here
-        // only, never returned on the wire (AC-6). `%O` pretty-prints the
-        // whole object rather than just `error.message`, which alone can
-        // be a generic one-liner while the diagnostic detail lives in the
-        // other properties.
-        debug('sendTestMail failed: %O', err);
-        return c.json({ error: { code: 'MAIL_TEST_FAILED' as const, message: MAIL_TEST_FAILED_MESSAGE } }, 502);
-      }
-
-      return c.json({ ok: true as const, to: user.email }, 200);
-    });
+        return c.json({ ok: true as const, to: user.email }, 200);
+      },
+      bodyResultHook,
+    );
 };

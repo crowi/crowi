@@ -1,3 +1,4 @@
+import { ValidationErrorSchema } from '@crowi/api-contract';
 import request from 'supertest';
 import { app, crowi, INVALID_USERNAME_CASES } from 'src/test/setup';
 import { type ConfigRow, restoreCrowiConfig, snapshotCrowiConfig } from 'src/test/config-snapshot';
@@ -95,6 +96,16 @@ describe('Routes /api/auth (Hono)', () => {
       const res = await request(app).post('/api/auth/login').send({ email: 'nobody@example.com', password: 'Password!1' });
       expect(res.status).toBe(401);
       expect(res.body.error.code).toBe('INVALID_CREDENTIALS');
+    });
+
+    it.each([
+      ['a body that is not JSON', 'application/json', '{"username": "a"'],
+      ['a Content-Type naming two media types', 'application/json, text/plain', '{}'],
+    ])('returns 400 VALIDATION_ERROR on %s', async (_label, contentType, body) => {
+      const res = await request(app).post('/api/auth/login').set('Content-Type', contentType).send(body);
+      expect(res.status).toBe(400);
+      expect(ValidationErrorSchema.parse(res.body).error.code).toBe('VALIDATION_ERROR');
+      expect(res.headers['x-content-type-options']).toBe('nosniff');
     });
 
     it('returns 400 VALIDATION_ERROR on malformed body (defaultHook envelope)', async () => {

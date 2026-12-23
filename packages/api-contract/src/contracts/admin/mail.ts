@@ -16,8 +16,6 @@
  *     validation failure (legacy parity — same idiom as admin.app).
  */
 import { createRoute } from '@hono/zod-openapi';
-import type { Context } from 'hono';
-import type { ZodError } from 'zod';
 
 import {
   GetMailSettingsResponseSchema,
@@ -29,23 +27,6 @@ import {
   UpdateMailSettingsResponseSchema,
 } from '../../schemas/admin/mail';
 import { AdminRequiredErrorSchema, AuthenticationRequiredErrorSchema, InternalServerErrorSchema } from '../../schemas/common';
-
-const mailSettingsValidationHook = (result: { success: boolean; error?: ZodError }, c: Context): Response | undefined => {
-  if (result.success) return;
-  const issues = (result.error?.issues ?? []).map((i) => ({
-    path: i.path.map((p): string | number => (typeof p === 'symbol' ? String(p) : p)),
-    message: i.message,
-  }));
-  return c.json(
-    {
-      bodyResult: {
-        issues,
-        name: 'ZodError',
-      },
-    },
-    400,
-  );
-};
 
 export const getMailSettingsRoute = createRoute({
   method: 'get',
@@ -75,7 +56,6 @@ export const updateMailSettingsRoute = createRoute({
   tags: ['admin.mail'],
   security: [{ bearerAuth: [] }],
   summary: 'Update the sender-independent mail settings (from address)',
-  hook: mailSettingsValidationHook,
   request: {
     body: {
       content: { 'application/json': { schema: UpdateMailSettingsRequestSchema } },
@@ -111,7 +91,6 @@ export const sendTestMailRoute = createRoute({
   tags: ['admin.mail'],
   security: [{ bearerAuth: [] }],
   summary: 'Send a test mail to the calling admin (req.user.email) via the active sender',
-  hook: mailSettingsValidationHook,
   request: {
     body: {
       content: { 'application/json': { schema: SendTestMailRequestSchema } },
