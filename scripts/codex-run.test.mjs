@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -40,18 +40,13 @@ function runWithStub({ stubBody, existingOut, nexusAllow, args = [] }) {
   // The operator's Codex stop switch would short-circuit the wrapper before it
   // ever reaches the stubbed codex, so these tests must not inherit it.
   const { CODEX_RUN_FORCE_UNAVAILABLE: _stopSwitch, CODEX_HOME: _codexHome, LANGFUSE_CODEX_TAGS: _tags, LANGFUSE_CODEX_METADATA: _metadata, ...inheritedEnv } = process.env;
-  let status = 0;
-  try {
-    execFileSync('bash', [WRAPPER, '--prompt-file', promptFile, '--schema-file', schemaFile, '--out', out, '--label', 'test', ...args], {
-      cwd: REPO_ROOT,
-      env: { ...inheritedEnv, OFFLOAD_NEXUS_ALLOW_FILE: allowFile, OFFLOAD_NEXUS_HOME: nexusHome, CALLS: join(dir, 'calls'), PATH: `${bin}:${process.env.PATH}` },
-      stdio: 'pipe',
-    });
-  } catch (err) {
-    status = err.status ?? 1;
-  }
+  const { status, stderr } = spawnSync('bash', [WRAPPER, '--prompt-file', promptFile, '--schema-file', schemaFile, '--out', out, '--label', 'test', ...args], {
+    cwd: REPO_ROOT,
+    env: { ...inheritedEnv, OFFLOAD_NEXUS_ALLOW_FILE: allowFile, OFFLOAD_NEXUS_HOME: nexusHome, CALLS: join(dir, 'calls'), PATH: `${bin}:${process.env.PATH}` },
+    encoding: 'utf8',
+  });
   const calls = existsSync(join(dir, 'calls')) ? readFileSync(join(dir, 'calls'), 'utf8').trim().split('\n') : [];
-  return { status, out: readFileSync(out, 'utf8'), calls, nexusHome };
+  return { status, stderr, out: readFileSync(out, 'utf8'), calls, nexusHome };
 }
 
 const EXIT_ZERO_WITHOUT_WRITING = '#!/usr/bin/env bash\nexit 0\n';
@@ -100,10 +95,13 @@ test('a listed checkout goes through Nexus, which picks the model', () => {
 
 test('an expired key or an outage of Nexus falls back to the direct route with the tier model', () => {
   for (const failNexus of ['401 Unauthorized', 'stream error: connection refused']) {
-    const { status, calls, nexusHome } = runWithStub({ stubBody: recordingStub({ failNexus }), nexusAllow: REPO_ROOT, args: ['--tier', 'terra'] });
+    const { status, stderr, calls, nexusHome } = runWithStub({ stubBody: recordingStub({ failNexus }), nexusAllow: REPO_ROOT, args: ['--tier', 'terra'] });
     assert.equal(status, 0, failNexus);
     assert.equal(calls[0], `${nexusHome}|none|tagged`);
     assert.match(calls.at(-1), /^direct\|gpt-[^|]+\|$/);
+    // Callers read this text while the direct route is still running.
+    assert.match(stderr, /still running over the direct route/, failNexus);
+    assert.doesNotMatch(stderr, /codex unavailable|no retry/, failNexus);
   }
 });
 
