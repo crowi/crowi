@@ -185,9 +185,9 @@ export async function readActiveRoles(
   );
 }
 
-/** Every active Role among `ids`, read page by page from the primary until the cursor ends. */
-export async function readAllActiveRoles(crowi: Crowi, ids: readonly Types.ObjectId[]): Promise<RoleSnapshot[]> {
-  if (ids.length === 0) return [];
+/** Every active Role among `ids` (every active Role when `ids` is omitted), read page by page from the primary until the cursor ends. */
+export async function readAllActiveRoles(crowi: Crowi, ids?: readonly Types.ObjectId[]): Promise<RoleSnapshot[]> {
+  if (ids?.length === 0) return [];
   const roles: RoleSnapshot[] = [];
   let after: Types.ObjectId | undefined;
   do {

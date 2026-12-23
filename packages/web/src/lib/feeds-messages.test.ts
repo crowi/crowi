@@ -21,6 +21,11 @@ describe('feeds.* copy', () => {
     for (const key of [
       'feeds.builder.loading',
       'feeds.builder.locked_blocked_banner',
+      'feeds.builder.role_blocked_banner',
+      'feeds.view.degraded',
+      'feeds.view.degraded_role',
+      'feeds.view.degraded_role_legacy',
+      'feeds.view.degraded_generic',
       'feeds.view.locked_condition',
       'feeds.delete.error',
       'feeds.delete.forbidden',
@@ -28,6 +33,16 @@ describe('feeds.* copy', () => {
       expect(ja).toHaveProperty([key]);
       expect(en).toHaveProperty([key]);
     }
+  });
+
+  it('says who sees a shared feed, what each reader gets and what can be inferred', () => {
+    for (const phrase of ['その人が読めるページだけ', 'ロール名はそのロールを選べる人にだけ表示', '全利用者に公開', '推測']) {
+      expect(ja['feeds.builder.disclosure']).toContain(phrase);
+    }
+    for (const phrase of ['only the pages they can read', 'only to readers who can select those roles', 'every active user', 'infer role membership']) {
+      expect(en['feeds.builder.disclosure']).toContain(phrase);
+    }
+    expect(ja).not.toHaveProperty(['feeds.view.role_degraded']);
   });
 
   it('shows no API field or operator name', () => {

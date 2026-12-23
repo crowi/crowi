@@ -103,7 +103,20 @@ crowi mv /team/a /team/b --preview-token <token> --confirm-scope-change <digest>
 
 feed のスコープは既定のログインに含まれません。足りないコマンドは終了コード `3` で、実行するコマンド (`crowi login --scope "pages:read pages:write feeds:read feeds:write"`) を表示します。
 
-`preview`、`create`、`edit` の定義は、`--file <path>` (JSON。`-` は標準入力ではありません)、`--stdin`、フラグ (`--path-glob`、`--path-prefix`、`--author`、`--last-updater` は繰り返し指定可、`--within <n><h|d|w>`) のどれか 1 つから取ります。フラグで作る定義は常に `updatedAt` の降順で、`exclude` は JSON で指定します。定義、名前、説明が検査に通らないときは、手元でもサーバでも、問題ごとに `パス: メッセージ` を表示して終了コード `6` になります。
+`preview`、`create`、`edit` の定義は、`--file <path>` (JSON。`-` は標準入力ではありません)、`--stdin`、フラグ (`--path-glob`、`--path-prefix`、`--author`、`--author-role`、`--last-updater` は繰り返し指定可、`--within <n><h|d|w>`) のどれか 1 つから取ります。フラグで作る定義は常に `updatedAt` の降順で、`exclude` は JSON で指定します。定義、名前、説明が検査に通らないときは、手元でもサーバでも、問題ごとに `パス: メッセージ` を表示して終了コード `6` になります。
+
+`--author-role <name>` はロールの表示名です。`--author` と併用すると、同じ作成者の条件にまとめて「どちらか」になります。ロールの除外と、ID の照合 (`expectedRoleIds`。`roles` と同じ順の ID で、名前が別のロールに移っていたら拒否します) は JSON で指定します。
+
+```json
+{
+  "schemaVersion": 1,
+  "match": [{ "field": "author", "users": ["alice"], "roles": ["開発"] }],
+  "exclude": [{ "field": "author", "roles": ["ボット"] }],
+  "sort": { "by": "updatedAt", "dir": "desc" }
+}
+```
+
+ロールの条件が使えない Wiki では、ロールを含む定義の `preview`、`create`、`edit` と、ロールを含む保存済み feed の `read` が終了コード `6` になります。使えるかどうかと選べるロールは `feed schema` で確認します。
 
 `list` と `read` は `ls` と同じく `--format` / `--template` を指定できます。`read` は人向けの出力に `Continue:` と `Newest:` の行を足し、評価できなかった条件があるときは標準エラーに警告を出します。`--json` はサーバの応答をそのまま出力します。
 

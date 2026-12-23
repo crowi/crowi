@@ -2,7 +2,16 @@ import type { Feed } from '@crowi/api-contract';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { DELETED_FEED_USER, LONG_FEED_NAME, makeFeed, makeFeedPage, makeFeedResponseDefinition, makeFeedSchemaResponse } from '@/lib/test-utils/feed-factories';
+import {
+  DELETED_FEED_USER,
+  FEED_ROLES,
+  LONG_FEED_NAME,
+  makeFeed,
+  makeFeedPage,
+  makeFeedResponseDefinition,
+  makeFeedSchemaResponse,
+  makeRoleSchemaResponse,
+} from '@/lib/test-utils/feed-factories';
 import { makeApiResponse, nextLinkMockModule } from '@/lib/test-utils/mocks';
 
 const { schema, list, create, patch, preview, autocomplete, users, push, info, useAuth } = vi.hoisted(() => ({
@@ -274,7 +283,7 @@ describe('FeedBuilder save', () => {
     await waitFor(() => expect(push).toHaveBeenCalledWith('/_feeds/feed-new'));
     expect(info).toHaveBeenCalledWith(m['feeds.builder.save_success']());
     expect(invalidate).toHaveBeenCalledWith({ queryKey: feedKeys.all });
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: feedKeys.detail('feed-new') });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: feedKeys.detailOf('feed-new') });
   });
 
   it('shows local errors and focuses the first one instead of sending', async () => {
@@ -491,7 +500,7 @@ describe('FeedBuilder blocked conditions', () => {
 
   it.each([
     ['a deleted person', author([DELETED_FEED_USER])],
-    ['a hidden role', { field: 'author', roles: [{ id: 'r1', hidden: true }] } as unknown as Feed['definition']['match'][number]],
+    ['a hidden role', { field: 'author', roles: [{ hidden: true }] } as Feed['definition']['match'][number]],
   ])('unblocks once the locked condition naming %s is removed', async (_label, clause) => {
     const locked = { ...clause, extra: true } as unknown as Feed['definition']['match'][number];
     renderBuilder({
@@ -516,6 +525,143 @@ describe('FeedBuilder blocked conditions', () => {
 
     expect(button(m['feeds.builder.preview']())).toBeDisabled();
     expect(preview).not.toHaveBeenCalled();
+  });
+});
+
+describe('FeedBuilder role conditions', () => {
+  const [DESIGN, PLATFORM] = FEED_ROLES;
+  const RENAMED = 'Design Guild';
+  const serveRoles = (roles = FEED_ROLES) => schema.mockResolvedValue(makeApiResponse(200, makeRoleSchemaResponse(roles)));
+  const roleClause = (roles: unknown[]) => ({ field: 'author', roles }) as Feed['definition']['match'][number];
+  const feedWith = (...match: Feed['definition']['match']) => makeFeed({ definition: makeFeedResponseDefinition({ match }) });
+  const roleSelect = () => screen.getByRole('combobox', { name: m['feeds.roles.add']() });
+  const removeRole = (name: string) => button(m['feeds.roles.remove']({ name }));
+  const pickRole = async (name: string) => {
+    fireEvent.keyDown(roleSelect(), { key: 'Enter' });
+    await act(async () => fireEvent.keyDown(screen.getByRole('option', { name }), { key: 'Enter' }));
+  };
+
+  beforeEach(() => {
+    Element.prototype.scrollIntoView = vi.fn();
+    serveRoles();
+  });
+
+  it('previews and saves a role-only condition, and an excluded one, with the picked ids', async () => {
+    renderBuilder();
+    await ready();
+    type(nameInput(), 'Design pages');
+    fireEvent.click(button(m['feeds.builder.remove_condition']()));
+    await addCondition(m['feeds.builder.add_author']());
+    await pickRole(DESIGN.name);
+    await pickRole(PLATFORM.name);
+    fireEvent.click(screen.getByText(m['feeds.builder.exclude_toggle']()));
+    await addCondition(m['feeds.builder.add_author'](), m['feeds.builder.exclude_add']());
+    fireEvent.keyDown(screen.getAllByRole('combobox', { name: m['feeds.roles.add']() })[1], { key: 'Enter' });
+    await act(async () => fireEvent.keyDown(screen.getByRole('option', { name: PLATFORM.name }), { key: 'Enter' }));
+    const definition = {
+      match: [{ field: 'author', roles: [DESIGN.name, PLATFORM.name], expectedRoleIds: [DESIGN.id, PLATFORM.id] }],
+      exclude: [{ field: 'author', roles: [PLATFORM.name], expectedRoleIds: [PLATFORM.id] }],
+    };
+
+    await act(async () => fireEvent.click(button(m['feeds.builder.preview']())));
+    expect(preview.mock.lastCall?.[0].json.definition).toMatchObject(definition);
+    await save();
+    expect(create.mock.lastCall?.[0].json.definition).toMatchObject(definition);
+  });
+
+  it('keeps the picked role through a rename, asking again after the old name is refused', async () => {
+    patch.mockResolvedValueOnce(
+      makeApiResponse(400, errorBody({ fieldErrors: { definition: ['definition.match.0.roles.0: Role is not available to the caller.'] } })),
+    );
+    renderBuilder({ mode: 'edit', feed: feedWith(roleClause([DESIGN])) });
+    await ready();
+    await pickRole(PLATFORM.name);
+
+    serveRoles([{ id: DESIGN.id, name: RENAMED }, PLATFORM]);
+    type(nameInput(), 'Kept name');
+    await save();
+    expect(patch.mock.lastCall?.[0].json.definition.match[0].roles).toEqual([DESIGN.name, PLATFORM.name]);
+
+    await waitFor(() => expect(removeRole(RENAMED)).toBeInTheDocument());
+    expect(screen.getAllByText(m['feeds.validation.role_unavailable']()).length).toBeGreaterThan(0);
+    expect(nameInput()).toHaveValue('Kept name');
+    await save();
+    expect(patch.mock.lastCall?.[0].json.definition.match[0]).toEqual({
+      field: 'author',
+      roles: [RENAMED, PLATFORM.name],
+      expectedRoleIds: [DESIGN.id, PLATFORM.id],
+    });
+  });
+
+  it('sends only the description for a role renamed since the feed was read', async () => {
+    serveRoles([{ id: DESIGN.id, name: RENAMED }]);
+    renderBuilder({ mode: 'edit', feed: feedWith(roleClause([DESIGN])) });
+    await ready();
+    type(screen.getByLabelText(m['feeds.builder.description']()), 'new text');
+    await save();
+
+    expect(patch.mock.lastCall?.[0].json).toEqual({ description: 'new text' });
+  });
+
+  it('blocks a hidden role in an editable row until its chip is removed', async () => {
+    renderBuilder({ mode: 'edit', feed: feedWith(roleClause([{ hidden: true }, DESIGN])) });
+    await ready();
+
+    expect(screen.getByText(m['feeds.builder.role_blocked_banner']())).toBeInTheDocument();
+    expect(screen.queryByText(m['feeds.builder.locked_blocked_banner']())).not.toBeInTheDocument();
+    expect(button(m['feeds.builder.preview']())).toBeDisabled();
+    expect(saveButton()).toHaveTextContent(m['feeds.builder.save_details']());
+    fireEvent.click(removeRole(m['feeds.roles.hidden']()));
+    expect(screen.queryByText(m['feeds.builder.role_blocked_banner']())).not.toBeInTheDocument();
+    expect(button(m['feeds.builder.preview']())).toBeEnabled();
+    expect(saveButton()).toHaveTextContent(m['feeds.builder.save']());
+    await save();
+    expect(patch.mock.lastCall?.[0].json.definition.match[0].roles).toEqual([DESIGN.name]);
+  });
+
+  it('saves only the details while a role is hidden', async () => {
+    renderBuilder({ mode: 'edit', feed: feedWith(roleClause([{ hidden: true }])) });
+    await ready();
+    type(nameInput(), 'Renamed');
+    await save();
+
+    expect(patch.mock.lastCall?.[0].json).toEqual({ name: 'Renamed' });
+  });
+
+  it('saves a path-only definition after the last role condition is removed', async () => {
+    renderBuilder({ mode: 'edit', feed: feedWith(...makeFeedResponseDefinition().match, roleClause([DESIGN])) });
+    await ready();
+    fireEvent.click(screen.getAllByRole('button', { name: m['feeds.builder.remove_condition']() })[1]);
+    await save();
+
+    expect(patch.mock.lastCall?.[0].json.definition.match).toEqual(makeFeedResponseDefinition().match);
+  });
+
+  it.each([
+    ['role conditions are unsupported', () => schema.mockResolvedValue(makeApiResponse(200, makeFeedSchemaResponse()))],
+    ['the role is no longer listed', () => serveRoles([PLATFORM])],
+  ])('marks a saved role as unavailable when %s', async (_label, serve) => {
+    serve();
+    renderBuilder({ mode: 'edit', feed: feedWith(roleClause([DESIGN])) });
+    await ready();
+
+    expect(removeRole(m['feeds.roles.hidden']())).toBeInTheDocument();
+    expect(screen.getByText(m['feeds.builder.role_blocked_banner']())).toBeInTheDocument();
+  });
+
+  it('stops adding roles and offers a retry when the list cannot be read again', async () => {
+    const view = renderBuilder({ mode: 'edit', feed: feedWith(roleClause([DESIGN])) });
+    await ready();
+    schema.mockResolvedValue(makeApiResponse(500, errorBody()));
+    await act(() => view.client.refetchQueries({ queryKey: ['feeds', 'schema'] }));
+
+    expect(await screen.findByText(m['feeds.roles.load_error']())).toBeInTheDocument();
+    expect(roleSelect()).toBeDisabled();
+    expect(button(m['feeds.builder.preview']())).toBeDisabled();
+
+    serveRoles();
+    await act(async () => fireEvent.click(button(m['common.retry']())));
+    await waitFor(() => expect(button(m['feeds.builder.preview']())).toBeEnabled());
   });
 });
 

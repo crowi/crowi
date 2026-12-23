@@ -5,7 +5,7 @@ import { m } from '@paraglide/messages.js';
 import { ChevronRight } from 'lucide-react';
 import { useId, useState } from 'react';
 import { Button } from '@/components/ui/button';
-import { describeFeedDefinition, type FeedDefinitionViewRow, toLocalDateTimeInput } from '@/lib/feed-definition';
+import { describeFeedDefinition, displayRoleName, type FeedDefinitionViewRow, toLocalDateTimeInput } from '@/lib/feed-definition';
 import { FIELD_LABELS, PATH_MODE_LABELS, TYPE_LABELS, UNIT_LABELS } from '@/lib/feed-labels';
 import { displayUserName } from '@/lib/page-display-user';
 import { cn } from '@/lib/utils';
@@ -59,6 +59,13 @@ function ConditionValue({ row }: { row: FeedDefinitionViewRow }) {
           {row.users.map((user) => (
             <div key={user.id} className="[overflow-wrap:anywhere]">
               {displayUserName(user, user.username)}
+            </div>
+          ))}
+          {row.roles?.map((role, index) => (
+            // A stored condition may repeat a role, so the id alone is not a key.
+            <div key={`${index}-${'id' in role ? role.id : 'hidden'}`} className="[overflow-wrap:anywhere]">
+              <span className="text-muted-foreground">{m['feeds.roles.label']()}</span>{' '}
+              <span>{'name' in role ? displayRoleName(role.name) : m['feeds.roles.hidden']()}</span>
             </div>
           ))}
           {row.viewer && <div>{m['feeds.builder.viewer']()}</div>}

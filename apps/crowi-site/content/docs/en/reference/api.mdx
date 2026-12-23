@@ -172,7 +172,7 @@ A feed is a saved definition of conditions, evaluated for each reader over the p
 | --- | --- | --- |
 | `GET /api/feeds` | `feeds:read` | Your own and workspace feeds, paged with `limit` and `cursor` |
 | `POST /api/feeds` | `feeds:write` | Create; a `workspace` feed also returns a `notice` about who can see its strings |
-| `GET /api/feeds/schema` | `feeds:read` | The grammar, limits and available conditions |
+| `GET /api/feeds/schema` | `feeds:read` | The grammar, limits, available conditions and the roles you can select. A role's name is returned only to callers who can select it. An administrator's token with `roles:read` gets every role |
 | `POST /api/feeds/preview` | `feeds:read` and `pages:read` | Evaluate a definition without saving (60 requests per minute per user) |
 | `GET /api/feeds/{id}` | `feeds:read` | One feed with its definition; `404` when it is not visible to you |
 | `PATCH /api/feeds/{id}` | `feeds:write` | Owner only |

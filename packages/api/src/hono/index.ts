@@ -128,6 +128,7 @@ import { createAstNegotiation } from './middleware/ast-negotiation';
 import { createCors } from './middleware/cors';
 import { createRequestScope, REQUEST_ID_HEADER } from './middleware/request-scope';
 import { createSecurityHeaders } from './middleware/security-headers';
+import { createFeedRoleReader } from '../adapters/mongoose/feed-role-reader';
 import { createPageListAccessAuthorizer, createPageListReadAuthorizer } from '../adapters/mongoose/page-list-read-authorizer';
 import { createBookmarkCandidateReadAuthorizer } from '../adapters/mongoose/page-candidate-read-authorizer';
 import { createPageReadAuthorizer } from '../adapters/mongoose/page-read-authorizer';
@@ -540,6 +541,7 @@ export const buildHonoApp = (crowi: Crowi) => {
     authorizer: pageListReadAuthorizer,
     access: pageListAccessAuthorizer,
     relations: { likes: likeRepository, seen: seenRepository },
+    roleReader: createFeedRoleReader(crowi),
   });
   const withFeed = registerFeedRoutes(withSearch, crowi, feedServices);
   // Batch 8 — adminCrypto. Two literal paths under `/admin/crypto/*`,

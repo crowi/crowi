@@ -317,6 +317,7 @@ describe('authorization model boundary', () => {
         'promotePageLinkClaimSlot',
         'readPageLinkClaimSlotPrimary',
         'readRoleIdsCasEvidence',
+        'readRoleMembersByRoleIdsPrimary',
         'readUserAuthorizationState',
         'readUserAuthorizationStatesByIds',
         'reconcileActorRelations',

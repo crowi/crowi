@@ -1,7 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { makeFeed, makeFeedPage, makeFeedResponseDefinition } from '@/lib/test-utils/feed-factories';
+import { FEED_ROLES, makeFeed, makeFeedPage, makeFeedResponseDefinition } from '@/lib/test-utils/feed-factories';
 import { makeApiResponse, nextLinkMockModule } from '@/lib/test-utils/mocks';
 
 const { get, items, remove, adminRemove, useAuth, push } = vi.hoisted(() => ({
@@ -123,7 +123,7 @@ describe('FeedView', () => {
     await screen.findByRole('button', { name: m['page_list.load_more']() });
 
     serveFeed(makeFeed({ updatedAt: '2026-06-01T00:00:00.000Z' }));
-    await act(() => client.refetchQueries({ queryKey: feedKeys.detail('feed-1') }));
+    await act(() => client.refetchQueries({ queryKey: feedKeys.detail('feed-1', 'u1') }));
     await waitFor(() => expect(items).toHaveBeenCalledTimes(2));
     expect(items.mock.calls[1][0].query).toEqual({ limit: '20' });
   });
@@ -182,7 +182,7 @@ describe('FeedView', () => {
   });
 
   it.each([
-    ['the feed', () => get, feedKeys.detail('feed-1')],
+    ['the feed', () => get, feedKeys.detail('feed-1', 'u1')],
     ['its items', () => items, ['feeds', 'items']],
   ])('drops what is on screen when %s turns 404 while open', async (_label, route, queryKey) => {
     const client = renderView();
@@ -265,5 +265,64 @@ describe('FeedView', () => {
     fireEvent.click(screen.getByRole('button', { name: m['feeds.view.delete']() }));
     fireEvent.click(within(screen.getByRole('alertdialog')).getByRole('button', { name: m['feeds.view.delete_confirm']() }));
     await waitFor(() => expect(push).toHaveBeenCalledWith('/_feeds'));
+  });
+});
+
+describe('FeedView role conditions', () => {
+  const roleFeed = (degraded?: { clauses: string[]; roleConditionsUnavailable?: true }) =>
+    makeFeed({
+      definition: makeFeedResponseDefinition({ match: [{ field: 'author', roles: [FEED_ROLES[0], { hidden: true }] }] }),
+      ...(degraded ? { degraded } : {}),
+    });
+
+  it('shows the readable names and a label for the others, even with no pages', async () => {
+    serveFeed(roleFeed({ clauses: ['match.0.roles'] }));
+    servePage(makeFeedPage(0, { degraded: { clauses: ['match.0.roles'] } }));
+    renderView();
+    await ready();
+
+    expect(await screen.findByText(m['feeds.view.degraded_role']())).toBeInTheDocument();
+    expect(screen.getByText(m['feeds.view.degraded']())).toBeInTheDocument();
+    expect(screen.getByText(m['feeds.view.role_refresh']())).toBeInTheDocument();
+    fireEvent.click(toggle());
+    expect(screen.getByText(FEED_ROLES[0].name)).toBeInTheDocument();
+    expect(screen.getByText(m['feeds.roles.hidden']())).toBeInTheDocument();
+  });
+
+  it.each([
+    ['only the first page', [['match.0.roles'], undefined]],
+    ['only a later page', [undefined, ['match.0.roles']]],
+  ])('keeps the warning when %s has one, and drops it once read again', async (_label, [first, second]) => {
+    const degradedOf = (clauses: string[] | undefined) => (clauses ? { degraded: { clauses } } : {});
+    serveFeed(roleFeed());
+    items
+      .mockResolvedValueOnce(makeApiResponse(200, makeFeedPage(1, { nextCursor: 'c1', ...degradedOf(first) })))
+      .mockResolvedValueOnce(makeApiResponse(200, makeFeedPage(1, degradedOf(second))));
+    const client = renderView();
+    await screen.findByTitle('/docs/1');
+
+    await act(async () => fireEvent.click(screen.getByRole('button', { name: m['page_list.load_more']() })));
+    expect(await screen.findByText(m['feeds.view.degraded_role']())).toBeInTheDocument();
+
+    servePage(makeFeedPage(1));
+    await act(() => client.refetchQueries({ queryKey: ['feeds', 'items'] }));
+    await waitFor(() => expect(screen.queryByText(m['feeds.view.degraded_role']())).not.toBeInTheDocument());
+  });
+
+  it('says role conditions are unsupported for the flag on the feed and for the refused items', async () => {
+    serveFeed(roleFeed({ clauses: ['match.0.roles'], roleConditionsUnavailable: true }));
+    items.mockResolvedValue(
+      makeApiResponse(400, {
+        error: {
+          code: 'VALIDATION_ERROR',
+          details: { fieldErrors: { definition: ['definition.match.0.roles: Role conditions require page access policies.'] }, formErrors: [] },
+        },
+      }),
+    );
+    renderView();
+    await ready();
+
+    await waitFor(() => expect(screen.getAllByText(m['feeds.view.degraded_role_legacy']())).toHaveLength(2));
+    expect(screen.queryByText(m['feeds.list.error']())).not.toBeInTheDocument();
   });
 });

@@ -15,6 +15,8 @@ const api = vi.hoisted(() => ({
   items: vi.fn(),
   adminRemove: vi.fn(),
 }));
+const auth = vi.hoisted(() => ({ user: { id: 'u1', admin: false } }));
+vi.mock('./use-auth', () => ({ useAuth: () => auth }));
 vi.mock('./api-client', () => ({
   apiClient: {
     feeds: {
@@ -102,18 +104,25 @@ describe('feed queries', () => {
     });
     await waitFor(() => expect(result.current.list.isSuccess && result.current.items.isSuccess).toBe(true));
 
-    for (const queryKey of [feedKeys.list('all'), feedKeys.detail('feed-1'), feedKeys.items('feed-1', makeFeed().updatedAt)]) {
+    for (const queryKey of [feedKeys.list('all'), feedKeys.detail('feed-1', 'u1'), feedKeys.items('feed-1', makeFeed().updatedAt, 'u1')]) {
       const query = client.getQueryCache().find({ queryKey });
       expect(query?.observers[0].options).toMatchObject({ staleTime: 30_000, refetchOnWindowFocus: true, refetchOnReconnect: true });
     }
   });
 
-  it('keeps the schema for five minutes and does not refetch it on focus', async () => {
+  it('reads the schema again on mount, focus and reconnect, and separately for each account', async () => {
     api.schema.mockResolvedValue(makeApiResponse(200, makeFeedSchemaResponse()));
-    const { result, client } = setup(() => useFeedSchema());
+    const { result, client, rerender } = setup(() => useFeedSchema());
     await waitFor(() => expect(result.current.isSuccess).toBe(true));
-    const [query] = client.getQueryCache().findAll({ queryKey: feedKeys.schema() });
-    expect(query.observers[0].options).toMatchObject({ staleTime: 300_000, refetchOnWindowFocus: false });
+    const [query] = client.getQueryCache().findAll({ queryKey: feedKeys.schema('u1', false) });
+    expect(query.observers[0].options).toMatchObject({ staleTime: 0, refetchOnWindowFocus: true, refetchOnReconnect: true });
+
+    api.schema.mockReturnValue(new Promise(() => {}));
+    auth.user = { id: 'u1', admin: true };
+    rerender();
+    // Another identity never sees the list read for the previous one.
+    expect(result.current.data).toBeUndefined();
+    auth.user = { id: 'u1', admin: false };
   });
 
   it('reads items 20 at a time, keyed by the feed update time', async () => {
@@ -126,7 +135,7 @@ describe('feed queries', () => {
     await waitFor(() => expect(result.current.items.isSuccess).toBe(true));
 
     expect(api.items).toHaveBeenCalledWith({ param: { id: 'feed-1' }, query: { limit: '20' } });
-    expect(client.getQueryCache().find({ queryKey: feedKeys.items('feed-1', '2026-05-01T00:00:00.000Z') })).toBeDefined();
+    expect(client.getQueryCache().find({ queryKey: feedKeys.items('feed-1', '2026-05-01T00:00:00.000Z', 'u1') })).toBeDefined();
   });
 
   it.each([
@@ -152,12 +161,12 @@ describe('feed queries', () => {
 
     await act(() => result.current.create.mutateAsync(created));
     expect(api.create).toHaveBeenCalledWith({ json: created });
-    expect(invalidate.mock.calls).toEqual([[{ queryKey: feedKeys.all }], [{ queryKey: feedKeys.detail('feed-new') }]]);
+    expect(invalidate.mock.calls).toEqual([[{ queryKey: feedKeys.all }], [{ queryKey: feedKeys.detailOf('feed-new') }]]);
 
     invalidate.mockClear();
     await act(() => result.current.update.mutateAsync(changes));
     expect(api.update).toHaveBeenCalledWith({ param: { id: 'feed-1' }, json: changes });
-    expect(invalidate.mock.calls).toEqual([[{ queryKey: feedKeys.all }], [{ queryKey: feedKeys.detail('feed-1') }]]);
+    expect(invalidate.mock.calls).toEqual([[{ queryKey: feedKeys.all }], [{ queryKey: feedKeys.detailOf('feed-1') }]]);
   });
 
   it('treats deleting an already deleted feed as done and refreshes the feed queries', async () => {
@@ -172,7 +181,7 @@ describe('feed queries', () => {
     expect(api.remove).toHaveBeenCalledWith({ param: { id: 'feed-1' } });
     expect(api.adminRemove).toHaveBeenCalledWith({ param: { id: 'feed-2' } });
     expect(invalidate).toHaveBeenCalledWith({ queryKey: feedKeys.all });
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: feedKeys.detail('feed-2') });
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: feedKeys.detailOf('feed-2') });
   });
 });
 
@@ -308,5 +317,32 @@ describe('useFeedPreview', () => {
       await result.current.request(A);
     });
     expect(result.current.state.validation).toEqual([{ topKey: 'definition', path: ['definition', 'match', '0', 'values'], message: 'bad' }]);
+  });
+});
+
+describe('preview warnings across pages', () => {
+  const page = (clauses: string[] | undefined, nextCursor?: string) =>
+    makeApiResponse(200, makeFeedPage(1, { ...(clauses ? { degraded: { clauses } } : {}), ...(nextCursor ? { nextCursor } : {}) }));
+
+  it('keeps the warnings of earlier pages until the first page is read again', async () => {
+    api.preview
+      .mockResolvedValueOnce(page(['match.0.roles'], 'c1'))
+      .mockResolvedValueOnce(page(undefined, 'c2'))
+      .mockResolvedValueOnce(page(['exclude.0.roles', 'match.0.roles'], 'c3'))
+      .mockResolvedValueOnce(errorResponse(500))
+      .mockResolvedValueOnce(page(undefined));
+    const { result } = setup(() => useFeedPreview());
+    const read = (cursor?: string) => act(() => result.current.request(A, cursor));
+
+    await read();
+    await read('c1');
+    expect(result.current.state.degraded?.clauses).toEqual(['match.0.roles']);
+    await read('c2');
+    expect(result.current.state.degraded?.clauses).toEqual(['match.0.roles', 'exclude.0.roles']);
+    await read('c3');
+    expect(result.current.state.degraded?.clauses).toEqual(['match.0.roles', 'exclude.0.roles']);
+
+    await read();
+    expect(result.current.state.degraded).toBeUndefined();
   });
 });

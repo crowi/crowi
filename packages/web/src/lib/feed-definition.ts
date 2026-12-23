@@ -8,6 +8,7 @@ import {
   FeedNameSchema,
   type FeedPathOp,
   type FeedResponseDefinition,
+  type FeedRoleRef,
   type FeedSchemaConditionDoc,
   type FeedSchemaResponse,
   type FeedUserRef,
@@ -33,10 +34,16 @@ export type FeedFormUserSlot = {
   user: FeedFormUser | null;
 };
 
+export type FeedFormRole = FeedRoleRef;
+
+/** What role refs are resolved against; `undefined` while the schema is not available. */
+export type FeedRoleCatalogInput = Pick<FeedSchemaResponse, 'conditions' | 'roles'> | undefined;
+
 export type FeedFormCondition =
   | { id: string; kind: 'path'; op: FeedPathOp; values: string[] }
   | { id: string; kind: 'depth'; min: string; max: string }
-  | { id: string; kind: 'author' | 'lastUpdater'; users: FeedFormUserSlot[]; viewer: boolean }
+  | { id: string; kind: 'author'; users: FeedFormUserSlot[]; viewer: boolean; roles: FeedFormRole[] }
+  | { id: string; kind: 'lastUpdater'; users: FeedFormUserSlot[]; viewer: boolean }
   | {
       id: string;
       kind: 'createdAt' | 'updatedAt';
@@ -78,7 +85,7 @@ export type ValidationErrorDetails = {
 export type FeedDefinitionViewRow =
   | { kind: 'path'; op: FeedPathOp; values: string[] }
   | { kind: 'depth'; min?: number; max?: number }
-  | { kind: 'author' | 'lastUpdater'; users: FeedUserRef[]; viewer?: true }
+  | { kind: 'author' | 'lastUpdater'; users: FeedUserRef[]; roles?: FeedRoleRef[]; viewer?: true }
   | { kind: 'createdAt' | 'updatedAt'; after?: string | { within: string }; before?: string }
   | { kind: 'type'; in: SearchPageType[] }
   | { kind: 'locked' };
@@ -133,10 +140,35 @@ export function serializeFeedDefinition(definition: FeedDefinition): string {
   return stableStringify(definition);
 }
 
+// The server's fixed sentences for the two ways a role condition is refused.
+const ROLE_NOT_AVAILABLE = 'Role is not available to the caller.';
+const ROLE_CONDITIONS_UNAVAILABLE = 'Role conditions require page access policies.';
+
+export const rolesAvailable = (catalog: FeedRoleCatalogInput): boolean =>
+  catalog?.conditions.some((doc) => doc.field === 'author.roles' && doc.available) === true;
+
+/** The catalog entry of a role ref, or `undefined` when it cannot be sent back. A hidden ref is never guessed. */
+export function selectableRole(catalog: FeedRoleCatalogInput, ref: FeedFormRole): { id: string; name: string } | undefined {
+  if (!rolesAvailable(catalog) || !('id' in ref)) return undefined;
+  return catalog?.roles.find((role) => role.id === ref.id);
+}
+
+export const hasUnsendableRole = (row: FeedFormCondition, catalog: FeedRoleCatalogInput): boolean =>
+  row.kind === 'author' && row.roles.some((ref) => !selectableRole(catalog, ref));
+
+/** Role names are stored as written, so control characters are shown escaped. */
+export const displayRoleName = (name: string): string => name.replace(/\p{Cc}/gu, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
+
+// Stand-in for a role that cannot be sent: the definition is blocked, this only keeps its shape.
+const UNRESOLVED_ROLE = { id: '0'.repeat(24), name: 'unavailable' };
+
 type MappedClause = { clause: unknown; deletedUser: boolean; hiddenRole: boolean };
 
-/** Writes a response clause in the request shape: user refs become usernames and role refs become names. */
-function mapClauseRefs(clause: unknown): MappedClause {
+/**
+ * Rewrites a clause's refs: users become usernames. With `request`, roles become their current names plus
+ * `expectedRoleIds`; without it they become their ids, which is what two definitions are compared by.
+ */
+function mapClauseRefs(clause: unknown, request?: { catalog: FeedRoleCatalogInput }): MappedClause {
   if (!isRecord(clause)) return { clause, deletedUser: false, hiddenRole: false };
   const mapped: Record<string, unknown> = { ...clause };
   let deletedUser = false;
@@ -149,17 +181,28 @@ function mapClauseRefs(clause: unknown): MappedClause {
     });
   }
   if (Array.isArray(clause.roles)) {
-    mapped.roles = clause.roles.map((ref: unknown) => {
-      if (!isRecord(ref)) return ref;
-      if (ref.hidden === true || typeof ref.name !== 'string') {
+    const refs = clause.roles as FeedFormRole[];
+    if (request) {
+      const roles = refs.map((ref) => {
+        const role = isRecord(ref) ? selectableRole(request.catalog, ref) : undefined;
+        hiddenRole ||= role === undefined;
+        return role ?? UNRESOLVED_ROLE;
+      });
+      mapped.roles = roles.map((role) => role.name);
+      mapped.expectedRoleIds = roles.map((role) => role.id);
+    } else {
+      mapped.roles = refs.map((ref: unknown) => {
+        if (!isRecord(ref)) return ref;
+        if (ref.hidden !== true && typeof ref.id === 'string') return ref.id;
         hiddenRole = true;
-        return ref;
-      }
-      return ref.name;
-    });
+        return { hidden: true };
+      });
+    }
   }
   return { clause: mapped, deletedUser, hiddenRole };
 }
+
+const isRoleRef = (ref: unknown): boolean => isRecord(ref) && (ref.hidden === true || (typeof ref.id === 'string' && typeof ref.name === 'string'));
 
 const isSubSecond = (iso: string): boolean => Date.parse(iso) % 1000 !== 0;
 
@@ -180,15 +223,18 @@ function formConditionOf(clause: unknown): FeedFormCondition | null {
     case 'lastUpdater': {
       const users = clause.users ?? [];
       if (!Array.isArray(users) || !users.every((u) => isRecord(u) && typeof u.id === 'string' && typeof u.username === 'string')) return null;
-      return {
+      const picked = {
         id,
-        kind: clause.field,
         users: (users as FeedUserRef[]).map((u) => ({
           id: newConditionId(),
           user: { id: u.id, username: u.username, name: u.name, ...(u.deleted ? { deleted: true as const } : {}) },
         })),
         viewer: clause.viewer === true,
       };
+      if (clause.field === 'lastUpdater') return { ...picked, kind: 'lastUpdater' };
+      const roles = clause.roles ?? [];
+      if (!Array.isArray(roles) || !roles.every(isRoleRef)) return null;
+      return { ...picked, kind: 'author', roles: [...(roles as FeedFormRole[])] };
     }
     case 'createdAt':
     case 'updatedAt': {
@@ -219,7 +265,7 @@ function formConditionOf(clause: unknown): FeedFormCondition | null {
 
 const numberOrText = (value: string): number | string => (/^\d+$/.test(value) ? Number(value) : value);
 
-/** One form row, one request clause, in the same order. */
+/** One form row, one clause, in the same order. Role refs are still to be mapped. */
 function requestClauseOf(row: FeedFormCondition): unknown {
   switch (row.kind) {
     case 'path':
@@ -233,7 +279,12 @@ function requestClauseOf(row: FeedFormCondition): unknown {
     case 'author':
     case 'lastUpdater': {
       const usernames = row.users.flatMap((slot) => (slot.user ? [slot.user.username] : []));
-      return { field: row.kind, ...(usernames.length > 0 ? { users: usernames } : {}), ...(row.viewer ? { viewer: true } : {}) };
+      return {
+        field: row.kind,
+        ...(usernames.length > 0 ? { users: usernames } : {}),
+        ...(row.viewer ? { viewer: true } : {}),
+        ...(row.kind === 'author' && row.roles.length > 0 ? { roles: row.roles } : {}),
+      };
     }
     case 'createdAt':
     case 'updatedAt': {
@@ -246,14 +297,14 @@ function requestClauseOf(row: FeedFormCondition): unknown {
     case 'type':
       return { field: 'type', in: row.in };
     case 'locked':
-      return mapClauseRefs(row.raw).clause;
+      return row.raw;
   }
 }
 
 function toCondition(clause: unknown): FeedFormCondition {
   const mapped = mapClauseRefs(clause).clause;
   const row = formConditionOf(clause);
-  if (row && stableStringify(requestClauseOf(row)) === stableStringify(mapped)) return row;
+  if (row && stableStringify(mapClauseRefs(requestClauseOf(row)).clause) === stableStringify(mapped)) return row;
   const field = isRecord(clause) ? clause.field : undefined;
   return {
     id: newConditionId(),
@@ -281,7 +332,7 @@ function isLockedDefinition(definition: FeedResponseDefinition): boolean {
 }
 
 export function toFeedFormDefinition(definition: FeedResponseDefinition): FeedDefinitionConversion {
-  const refs = clausesOf(definition).map(mapClauseRefs);
+  const refs = clausesOf(definition).map((clause) => mapClauseRefs(clause));
   const locked = isLockedDefinition(definition);
   const form: FeedFormDefinition = {
     schemaVersion: FEED_SCHEMA_VERSION,
@@ -299,18 +350,25 @@ export function toFeedFormDefinition(definition: FeedResponseDefinition): FeedDe
   };
 }
 
-export function toFeedRequestDefinition(form: FeedFormDefinition): {
+export function toFeedRequestDefinition(
+  form: FeedFormDefinition,
+  catalog: FeedRoleCatalogInput,
+): {
   definition: FeedDefinition;
   lockedCount: number;
   blockedByDeletedUser: boolean;
   blockedByHiddenRole: boolean;
+  /** Something that cannot be saved again sits in a clause that can only be removed. */
+  blockedInLockedRow: boolean;
 } {
   let blockedByDeletedUser = false;
   let blockedByHiddenRole = false;
-  const inspect = (clause: unknown) => {
-    const mapped = mapClauseRefs(clause);
+  let blockedInLockedRow = false;
+  const inspect = (clause: unknown, locked: boolean) => {
+    const mapped = mapClauseRefs(clause, { catalog });
     blockedByDeletedUser ||= mapped.deletedUser;
     blockedByHiddenRole ||= mapped.hiddenRole;
+    blockedInLockedRow ||= locked && (mapped.deletedUser || mapped.hiddenRole);
     return mapped.clause;
   };
 
@@ -320,26 +378,27 @@ export function toFeedRequestDefinition(form: FeedFormDefinition): {
     const raw = isRecord(form.rawDefinition) ? form.rawDefinition : {};
     definition = {
       ...raw,
-      ...(Array.isArray(raw.match) ? { match: raw.match.map(inspect) } : {}),
-      ...(Array.isArray(raw.exclude) ? { exclude: raw.exclude.map(inspect) } : {}),
+      ...(Array.isArray(raw.match) ? { match: raw.match.map((clause) => inspect(clause, true)) } : {}),
+      ...(Array.isArray(raw.exclude) ? { exclude: raw.exclude.map((clause) => inspect(clause, true)) } : {}),
     } as unknown as FeedDefinition;
   } else {
     const toClause = (row: FeedFormCondition): FeedCondition => {
-      if (row.kind === 'locked') {
-        lockedCount += 1;
-        return inspect(row.raw) as FeedCondition;
-      }
+      if (row.kind === 'locked') lockedCount += 1;
       if (row.kind === 'author' || row.kind === 'lastUpdater') {
         blockedByDeletedUser ||= row.users.some((slot) => slot.user !== null && isGoneUser(slot.user));
       }
-      return requestClauseOf(row) as FeedCondition;
+      return inspect(requestClauseOf(row), row.kind === 'locked') as FeedCondition;
     };
     const match = form.match.map(toClause);
     const exclude = form.exclude.map(toClause);
     definition = { schemaVersion: FEED_SCHEMA_VERSION, match, ...(exclude.length > 0 ? { exclude } : {}), sort: { ...SORT } };
   }
-  return { definition, lockedCount, blockedByDeletedUser, blockedByHiddenRole };
+  return { definition, lockedCount, blockedByDeletedUser, blockedByHiddenRole, blockedInLockedRow };
 }
+
+/** What makes two editable definitions the same conditions: role names and their visibility do not. */
+const comparisonKey = (form: FeedFormDefinition): string =>
+  stableStringify([form.match, form.exclude].map((rows) => rows.map((row) => mapClauseRefs(requestClauseOf(row)).clause)));
 
 const exceedsDefinitionSize = (definition: FeedDefinition, limits: FeedLimits): boolean =>
   new TextEncoder().encode(JSON.stringify(definition)).length > limits.maxDefinitionBytes;
@@ -380,8 +439,11 @@ function validateRow(row: FeedFormCondition, limits: FeedLimits): string | null 
     case 'author':
     case 'lastUpdater': {
       const count = row.users.filter((slot) => slot.user).length;
-      if (count === 0 && !row.viewer) return m['feeds.builder.condition_users_required']();
-      return count > limits.maxValuesPerCondition ? rowMessage(row, limits) : null;
+      const roles = row.kind === 'author' ? row.roles.length : 0;
+      if (count === 0 && roles === 0 && !row.viewer) {
+        return row.kind === 'author' ? m['feeds.builder.condition_author_required']() : m['feeds.builder.condition_users_required']();
+      }
+      return count > limits.maxValuesPerCondition || roles > limits.maxValuesPerCondition ? rowMessage(row, limits) : null;
     }
     case 'createdAt':
     case 'updatedAt': {
@@ -408,7 +470,7 @@ function validateRow(row: FeedFormCondition, limits: FeedLimits): string | null 
   }
 }
 
-function validateDefinition(form: FeedFormDefinition, limits: FeedLimits, available: readonly FeedSchemaConditionDoc[]) {
+function validateDefinition(form: FeedFormDefinition, limits: FeedLimits, available: readonly FeedSchemaConditionDoc[], catalog: FeedRoleCatalogInput) {
   const rowErrors: Record<string, string> = {};
   const formErrors: string[] = [];
   const rows = [...form.match, ...form.exclude];
@@ -419,11 +481,12 @@ function validateDefinition(form: FeedFormDefinition, limits: FeedLimits, availa
   for (const row of rows) {
     if (row.kind === 'locked') continue;
     const unavailable = available.some((doc) => doc.field === row.kind && !doc.available);
-    const message = unavailable ? m['feeds.validation.condition']() : validateRow(row, limits);
+    let message = unavailable ? m['feeds.validation.condition']() : validateRow(row, limits);
+    if (!message && hasUnsendableRole(row, catalog)) message = m['feeds.validation.role_unavailable']();
     if (message) rowErrors[row.id] = message;
   }
 
-  const { definition } = toFeedRequestDefinition(form);
+  const { definition } = toFeedRequestDefinition(form, catalog);
   // A deleted user is reported by its own banner, not as an invalid value.
   const withPlaceholders = JSON.parse(JSON.stringify(definition), (key, value) =>
     key === 'users' && Array.isArray(value) ? value.map((v) => (v === '' ? 'deleted' : v)) : value,
@@ -472,11 +535,12 @@ export function validateFeedForm(
   form: FeedFormDefinition,
   limits: FeedLimits,
   available: readonly FeedSchemaConditionDoc[],
+  catalog: FeedRoleCatalogInput,
   options?: { detailsOnly?: boolean; fields?: FieldsInput },
 ): { valid: boolean; fieldErrors: FeedLocalizedValidation['fieldErrors']; rowErrors: Record<string, string>; formErrors: string[] } {
   const fieldErrors = options?.fields ? validateFields(options.fields, limits) : {};
   const { rowErrors, formErrors } =
-    options?.detailsOnly || form.lockedDefinition ? { rowErrors: {}, formErrors: [] as string[] } : validateDefinition(form, limits, available);
+    options?.detailsOnly || form.lockedDefinition ? { rowErrors: {}, formErrors: [] as string[] } : validateDefinition(form, limits, available, catalog);
   const valid = Object.keys(fieldErrors).length === 0 && Object.keys(rowErrors).length === 0 && formErrors.length === 0;
   return { valid, fieldErrors, rowErrors, formErrors };
 }
@@ -484,13 +548,13 @@ export function validateFeedForm(
 const descriptionOf = (description: string): string | null => (description.trim() === '' ? null : description);
 
 // eslint-disable-next-line @typescript-eslint/no-unused-vars -- `limits` belongs to the public signature
-export function buildCreateFeedPayload(form: FeedFormDefinition, fields: FieldsInput, _limits: FeedLimits): CreateFeedRequest {
+export function buildCreateFeedPayload(form: FeedFormDefinition, fields: FieldsInput, _limits: FeedLimits, catalog: FeedRoleCatalogInput): CreateFeedRequest {
   const description = descriptionOf(fields.description);
   return {
     name: fields.name,
     ...(description !== null ? { description } : {}),
     visibility: fields.visibility,
-    definition: toFeedRequestDefinition(form).definition,
+    definition: toFeedRequestDefinition(form, catalog).definition,
   };
 }
 
@@ -500,6 +564,7 @@ export function buildUpdateFeedPayload(
   fields: FieldsInput,
   // eslint-disable-next-line @typescript-eslint/no-unused-vars -- `limits` belongs to the public signature
   _limits: FeedLimits,
+  catalog: FeedRoleCatalogInput,
 ): UpdateFeedRequest | null {
   const payload: UpdateFeedRequest = {};
   if (fields.name !== initial.name) payload.name = fields.name;
@@ -508,11 +573,9 @@ export function buildUpdateFeedPayload(
   if (fields.visibility !== initial.visibility) payload.visibility = fields.visibility;
 
   if (!form.lockedDefinition) {
-    const next = toFeedRequestDefinition(form);
-    if (!next.blockedByDeletedUser && !next.blockedByHiddenRole) {
-      const before = toFeedRequestDefinition(toFeedFormDefinition(initial.definition).definition).definition;
-      if (serializeFeedDefinition(next.definition) !== serializeFeedDefinition(before)) payload.definition = next.definition;
-    }
+    const next = toFeedRequestDefinition(form, catalog);
+    const sendable = !next.blockedByDeletedUser && !next.blockedByHiddenRole;
+    if (sendable && comparisonKey(form) !== comparisonKey(toFeedFormDefinition(initial.definition).definition)) payload.definition = next.definition;
   }
   return Object.keys(payload).length > 0 ? payload : null;
 }
@@ -529,11 +592,26 @@ export function parseFeedValidationDetails(details: ValidationErrorDetails): Fee
   return [...fieldIssues, ...details.formErrors.map((message): FeedValidationIssue => ({ topKey: '', path: [], message }))];
 }
 
+const roleIssueCopy = (message: string): string | undefined => {
+  if (message === ROLE_NOT_AVAILABLE) return m['feeds.validation.role_unavailable']();
+  return message === ROLE_CONDITIONS_UNAVAILABLE ? m['feeds.view.degraded_role_legacy']() : undefined;
+};
+
+/** A preview or save 400 that a fresh role list may resolve. */
+export const hasUnavailableRoleIssue = (issues: readonly FeedValidationIssue[]): boolean => issues.some((issue) => issue.message === ROLE_NOT_AVAILABLE);
+
+/** Whether a 400 says this wiki cannot evaluate role conditions at all. */
+export const isRoleConditionsUnavailable = (fieldErrors: ValidationErrorDetails['fieldErrors'] | undefined): boolean =>
+  parseFeedValidationDetails({ fieldErrors: fieldErrors ?? {}, formErrors: [] }).some(
+    ({ path, message }) => path.at(-1) === 'roles' && message === ROLE_CONDITIONS_UNAVAILABLE,
+  );
+
 export function localizeFeedValidationErrors(
   issues: readonly FeedValidationIssue[],
   form: FeedFormDefinition,
   limits: FeedLimits,
   ownCount: number,
+  catalog: FeedRoleCatalogInput,
 ): FeedLocalizedValidation {
   const formErrors = new Set<string>();
   const fieldErrors: FeedLocalizedValidation['fieldErrors'] = {};
@@ -542,12 +620,12 @@ export function localizeFeedValidationErrors(
   const definitionMessage = (): string => {
     if (form.match.length === 0) return m['feeds.builder.condition_required']();
     if (form.match.length + form.exclude.length > limits.maxConditions) return m['feeds.validation.condition_count']({ max: limits.maxConditions });
-    const { definition } = toFeedRequestDefinition(form);
+    const { definition } = toFeedRequestDefinition(form, catalog);
     if (exceedsDefinitionSize(definition, limits)) return m['feeds.validation.definition_size']();
     return m['feeds.validation.generic']();
   };
 
-  for (const { topKey, path } of issues) {
+  for (const { topKey, path, message } of issues) {
     if (path.length === 0) {
       formErrors.add(
         ownCount >= limits.maxFeedsPerOwner ? m['feeds.validation.too_many_feeds']({ max: limits.maxFeedsPerOwner }) : m['feeds.validation.generic'](),
@@ -561,8 +639,8 @@ export function localizeFeedValidationErrors(
     } else if (topKey === 'definition') {
       const [, section, index] = path;
       const row = (section === 'match' || section === 'exclude') && /^\d+$/.test(index ?? '') ? form[section][Number(index)] : undefined;
-      if (row) rowErrors[row.id] = rowMessage(row, limits);
-      else fieldErrors.definition = definitionMessage();
+      if (row) rowErrors[row.id] = roleIssueCopy(message) ?? rowMessage(row, limits);
+      else fieldErrors.definition = roleIssueCopy(message) ?? definitionMessage();
     } else if (topKey === 'cursor' || topKey === 'limit') {
       formErrors.add(m['feeds.validation.preview_query']());
     } else {
@@ -588,7 +666,12 @@ export function describeFeedDefinition(definition: FeedResponseDefinition): Feed
         };
       case 'author':
       case 'lastUpdater':
-        return { kind: row.kind, users: (source.users ?? []) as FeedUserRef[], ...(row.viewer ? { viewer: true as const } : {}) };
+        return {
+          kind: row.kind,
+          users: (source.users ?? []) as FeedUserRef[],
+          ...(row.kind === 'author' && row.roles.length > 0 ? { roles: row.roles } : {}),
+          ...(row.viewer ? { viewer: true as const } : {}),
+        };
       case 'createdAt':
       case 'updatedAt':
         return {
@@ -637,10 +720,11 @@ export function fromLocalDateTimeInput(value: string): string {
 export function describeDegradedClauses(
   definition: { match: readonly { field: string }[]; exclude?: readonly { field: string }[] },
   clauses: readonly string[],
+  roleConditionsUnavailable = false,
 ): string[] {
   const messages = clauses.map((path) => {
     const [section, index, ...rest] = path.split('.');
-    if (rest.includes('roles')) return m['feeds.view.degraded_role']();
+    if (rest.includes('roles')) return roleConditionsUnavailable ? m['feeds.view.degraded_role_legacy']() : m['feeds.view.degraded_role']();
     const clause = section === 'match' || section === 'exclude' ? definition[section]?.[Number(index)] : undefined;
     return clause?.field === 'text' ? m['feeds.view.degraded_keyword']() : m['feeds.view.degraded_generic']();
   });

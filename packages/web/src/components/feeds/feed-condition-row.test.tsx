@@ -3,6 +3,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { useState } from 'react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { FEED_ROLES, makeFeedSchemaResponse, makeRoleSchemaResponse } from '@/lib/test-utils/feed-factories';
 import { makeApiResponse } from '@/lib/test-utils/mocks';
 
 const { autocomplete, users } = vi.hoisted(() => ({ autocomplete: vi.fn(), users: vi.fn() }));
@@ -11,12 +12,14 @@ vi.mock('@/lib/use-app-info', () => ({ useAppInfo: () => ({ data: undefined }) }
 
 import { m } from '@paraglide/messages.js';
 import type { FeedFormCondition } from '@/lib/feed-definition';
-import { FeedConditionRow } from './feed-condition-row';
+import { FeedConditionRow, type FeedRoleChoices } from './feed-condition-row';
 
 const onRemove = vi.fn();
 const changes = vi.fn();
 
-function Harness({ initial, error }: { initial: FeedFormCondition; error?: string }) {
+const NO_ROLES: FeedRoleChoices = { catalog: makeFeedSchemaResponse(), pending: false, failed: false, retry: () => {} };
+
+function Harness({ initial, error, roleChoices = NO_ROLES }: { initial: FeedFormCondition; error?: string; roleChoices?: FeedRoleChoices }) {
   const [row, setRow] = useState(initial);
   return (
     <FeedConditionRow
@@ -25,6 +28,7 @@ function Harness({ initial, error }: { initial: FeedFormCondition; error?: strin
       withinUnits={['h', 'd', 'w']}
       resolve={() => ({ state: 'unknown' })}
       remember={() => {}}
+      roleChoices={roleChoices}
       error={error}
       onRemove={onRemove}
       onChange={(next) => {
@@ -35,10 +39,10 @@ function Harness({ initial, error }: { initial: FeedFormCondition; error?: strin
   );
 }
 
-const renderRow = (initial: FeedFormCondition, error?: string) =>
+const renderRow = (initial: FeedFormCondition, error?: string, roleChoices?: FeedRoleChoices) =>
   render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
-      <Harness initial={initial} error={error} />
+      <Harness initial={initial} error={error} roleChoices={roleChoices} />
     </QueryClientProvider>,
   );
 
@@ -46,6 +50,8 @@ const group = (name: string) => screen.getByRole('group', { name });
 const lastChange = () => changes.mock.lastCall?.[0];
 
 beforeEach(() => {
+  // jsdom has no layout, and the select scrolls its chosen option into view.
+  Element.prototype.scrollIntoView = vi.fn();
   onRemove.mockReset();
   changes.mockReset();
   autocomplete.mockReset().mockResolvedValue(makeApiResponse(200, { results: [{ label: '/projects/alpha' }] }));
@@ -117,6 +123,7 @@ describe('FeedConditionRow', () => {
         { id: 's2', user: null },
       ],
       viewer: false,
+      roles: [],
     });
     const removes = () => screen.queryAllByRole('button', { name: m['feeds.builder.remove_user']() });
 
@@ -127,7 +134,7 @@ describe('FeedConditionRow', () => {
   });
 
   it('chooses people or the person viewing', () => {
-    renderRow({ id: 'c1', kind: 'author', users: [{ id: 's1', user: null }], viewer: false });
+    renderRow({ id: 'c1', kind: 'author', users: [{ id: 's1', user: null }], viewer: false, roles: [] });
     expect(screen.getByRole('combobox', { name: m['feeds.builder.people_add']() })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('checkbox', { name: m['feeds.builder.viewer']() }));
 
@@ -190,5 +197,103 @@ describe('FeedConditionRow', () => {
     await act(async () => fireEvent.click(screen.getByRole('button', { name: m['feeds.builder.remove_condition']() })));
     expect(onRemove).toHaveBeenCalled();
     expect(changes).not.toHaveBeenCalled();
+  });
+
+  const [DESIGN, PLATFORM] = FEED_ROLES;
+  const choices = (patch: Partial<FeedRoleChoices> = {}): FeedRoleChoices => ({ ...NO_ROLES, catalog: makeRoleSchemaResponse(), ...patch });
+  const authorRow = (roles: Extract<FeedFormCondition, { kind: 'author' }>['roles']): FeedFormCondition => ({
+    id: 'c1',
+    kind: 'author',
+    users: [],
+    viewer: false,
+    roles,
+  });
+  const roleSelect = () => screen.getByRole('combobox', { name: m['feeds.roles.add']() });
+  const removeRole = (name: string) => screen.getByRole('button', { name: m['feeds.roles.remove']({ name }) });
+
+  it('adds roles from the keyboard, never the same one twice', async () => {
+    renderRow(authorRow([DESIGN]), undefined, choices());
+
+    fireEvent.keyDown(roleSelect(), { key: 'Enter' });
+    expect(screen.queryByRole('option', { name: DESIGN.name })).not.toBeInTheDocument();
+    await act(async () => fireEvent.keyDown(screen.getByRole('option', { name: PLATFORM.name }), { key: 'Enter' }));
+
+    expect(lastChange().roles).toEqual([DESIGN, PLATFORM]);
+    expect(roleSelect()).toBeDisabled();
+  });
+
+  it('stops at the cap', () => {
+    renderRow(authorRow(Array.from({ length: FEED_LIMITS.maxValuesPerCondition }, (_, i) => ({ id: `r${i}`, name: `R${i}` }))), undefined, choices());
+
+    expect(roleSelect()).toBeDisabled();
+  });
+
+  it('shows the latest name, marks what cannot be selected, and lets either be removed', () => {
+    renderRow(authorRow([{ id: DESIGN.id, name: 'Old name' }, { hidden: true }]), undefined, choices());
+
+    expect(screen.getByText(DESIGN.name)).toBeInTheDocument();
+    expect(screen.queryByText('Old name')).not.toBeInTheDocument();
+    fireEvent.click(removeRole(m['feeds.roles.hidden']()));
+    expect(lastChange().roles).toEqual([{ id: DESIGN.id, name: 'Old name' }]);
+    fireEvent.click(removeRole(DESIGN.name));
+    expect(lastChange().roles).toEqual([]);
+  });
+
+  it('keeps the focus in the row when a role is removed while none can be added', () => {
+    renderRow(authorRow([DESIGN, PLATFORM]), undefined, choices({ pending: true }));
+
+    fireEvent.click(removeRole(DESIGN.name));
+    expect(removeRole(PLATFORM.name)).toHaveFocus();
+    fireEvent.click(removeRole(PLATFORM.name));
+    expect(screen.getByRole('button', { name: m['feeds.builder.remove_condition']() })).toHaveFocus();
+  });
+
+  it('shows control characters in a role name as text', () => {
+    renderRow(authorRow([DESIGN]), undefined, choices({ catalog: makeRoleSchemaResponse([{ id: DESIGN.id, name: 'a\u009bb' }]) }));
+
+    expect(screen.getByText('a\\u009bb')).toBeInTheDocument();
+  });
+
+  it.each([
+    ['nothing to select', { catalog: makeRoleSchemaResponse([]) }, m['feeds.roles.empty']()],
+    ['no page access policies', { catalog: makeFeedSchemaResponse() }, m['feeds.roles.unavailable']()],
+    ['a failed read', { catalog: undefined, failed: true }, m['feeds.roles.load_error']()],
+    ['a read in flight', { pending: true }, undefined],
+  ] as const)('does not add a role with %s', (_label, patch, note) => {
+    const retry = vi.fn();
+    renderRow(authorRow([]), undefined, choices({ ...patch, retry }));
+
+    expect(roleSelect()).toBeDisabled();
+    if (note) expect(screen.getByText(note)).toBeInTheDocument();
+    if ('failed' in patch) {
+      fireEvent.click(screen.getByRole('button', { name: m['common.retry']() }));
+      expect(retry).toHaveBeenCalled();
+    }
+  });
+
+  it('ties a role error to the role select instead of the people controls', () => {
+    const error = m['feeds.validation.role_unavailable']();
+    renderRow(authorRow([{ hidden: true }]), error, choices());
+
+    expect(roleSelect()).toHaveAttribute('aria-invalid', 'true');
+    expect(roleSelect()).toHaveAccessibleDescription(error);
+    expect(screen.getByRole('checkbox', { name: m['feeds.builder.viewer']() })).not.toHaveAttribute('aria-invalid');
+  });
+
+  it('leads a role error to the chip to remove while no role can be added', () => {
+    const error = m['feeds.validation.role_unavailable']();
+    renderRow(authorRow([DESIGN, { hidden: true }]), error, choices({ pending: true }));
+
+    expect(roleSelect()).not.toHaveAttribute('aria-invalid');
+    const remove = removeRole(m['feeds.roles.hidden']());
+    expect(remove).toHaveAttribute('data-error-focus');
+    expect(remove).toHaveAccessibleDescription(error);
+    expect(removeRole(DESIGN.name)).not.toHaveAttribute('data-error-focus');
+  });
+
+  it('offers no role on a last-updater condition', () => {
+    renderRow({ id: 'c1', kind: 'lastUpdater', users: [], viewer: false }, undefined, choices());
+
+    expect(screen.queryByRole('combobox', { name: m['feeds.roles.add']() })).not.toBeInTheDocument();
   });
 });

@@ -18332,14 +18332,12 @@
                                 "required": [
                                   "id",
                                   "name"
-                                ]
+                                ],
+                                "additionalProperties": false
                               },
                               {
                                 "type": "object",
                                 "properties": {
-                                  "id": {
-                                    "type": "string"
-                                  },
                                   "hidden": {
                                     "type": "boolean",
                                     "enum": [
@@ -18348,9 +18346,9 @@
                                   }
                                 },
                                 "required": [
-                                  "id",
                                   "hidden"
-                                ]
+                                ],
+                                "additionalProperties": false
                               }
                             ]
                           },
@@ -18639,14 +18637,12 @@
                                 "required": [
                                   "id",
                                   "name"
-                                ]
+                                ],
+                                "additionalProperties": false
                               },
                               {
                                 "type": "object",
                                 "properties": {
-                                  "id": {
-                                    "type": "string"
-                                  },
                                   "hidden": {
                                     "type": "boolean",
                                     "enum": [
@@ -18655,9 +18651,9 @@
                                   }
                                 },
                                 "required": [
-                                  "id",
                                   "hidden"
-                                ]
+                                ],
+                                "additionalProperties": false
                               }
                             ]
                           },
@@ -18857,6 +18853,12 @@
                 "items": {
                   "type": "string"
                 }
+              },
+              "roleConditionsUnavailable": {
+                "type": "boolean",
+                "enum": [
+                  true
+                ]
               }
             },
             "required": [
@@ -18979,14 +18981,12 @@
             "required": [
               "id",
               "name"
-            ]
+            ],
+            "additionalProperties": false
           },
           {
             "type": "object",
             "properties": {
-              "id": {
-                "type": "string"
-              },
               "hidden": {
                 "type": "boolean",
                 "enum": [
@@ -18995,9 +18995,9 @@
               }
             },
             "required": [
-              "id",
               "hidden"
-            ]
+            ],
+            "additionalProperties": false
           }
         ]
       },
@@ -19131,11 +19131,20 @@
                       "items": {
                         "type": "string",
                         "minLength": 1,
-                        "maxLength": 100,
-                        "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$"
+                        "maxLength": 16384
                       },
                       "minItems": 1,
                       "maxItems": 50
+                    },
+                    "expectedRoleIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{24}$"
+                      },
+                      "minItems": 1,
+                      "maxItems": 50,
+                      "description": "Request only. The id of each entry of `roles`, in the same order, as picked from the schema roles. The request is refused when a name no longer resolves to that id."
                     }
                   },
                   "required": [
@@ -19369,11 +19378,20 @@
                       "items": {
                         "type": "string",
                         "minLength": 1,
-                        "maxLength": 100,
-                        "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$"
+                        "maxLength": 16384
                       },
                       "minItems": 1,
                       "maxItems": 50
+                    },
+                    "expectedRoleIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string",
+                        "pattern": "^[0-9a-f]{24}$"
+                      },
+                      "minItems": 1,
+                      "maxItems": 50,
+                      "description": "Request only. The id of each entry of `roles`, in the same order, as picked from the schema roles. The request is refused when a name no longer resolves to that id."
                     }
                   },
                   "required": [
@@ -19677,14 +19695,12 @@
                             "required": [
                               "id",
                               "name"
-                            ]
+                            ],
+                            "additionalProperties": false
                           },
                           {
                             "type": "object",
                             "properties": {
-                              "id": {
-                                "type": "string"
-                              },
                               "hidden": {
                                 "type": "boolean",
                                 "enum": [
@@ -19693,9 +19709,9 @@
                               }
                             },
                             "required": [
-                              "id",
                               "hidden"
-                            ]
+                            ],
+                            "additionalProperties": false
                           }
                         ]
                       },
@@ -19984,14 +20000,12 @@
                             "required": [
                               "id",
                               "name"
-                            ]
+                            ],
+                            "additionalProperties": false
                           },
                           {
                             "type": "object",
                             "properties": {
-                              "id": {
-                                "type": "string"
-                              },
                               "hidden": {
                                 "type": "boolean",
                                 "enum": [
@@ -20000,9 +20014,9 @@
                               }
                             },
                             "required": [
-                              "id",
                               "hidden"
-                            ]
+                            ],
+                            "additionalProperties": false
                           }
                         ]
                       },
@@ -20202,6 +20216,12 @@
             "items": {
               "type": "string"
             }
+          },
+          "roleConditionsUnavailable": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
           }
         },
         "required": [
@@ -20220,7 +20240,7 @@
         "minLength": 1,
         "maxLength": 128,
         "pattern": "^[A-Za-z0-9_-]+$",
-        "description": "Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission or path change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor."
+        "description": "Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor."
       },
       "FeedResponse": {
         "type": "object",
@@ -20414,14 +20434,12 @@
                                     "required": [
                                       "id",
                                       "name"
-                                    ]
+                                    ],
+                                    "additionalProperties": false
                                   },
                                   {
                                     "type": "object",
                                     "properties": {
-                                      "id": {
-                                        "type": "string"
-                                      },
                                       "hidden": {
                                         "type": "boolean",
                                         "enum": [
@@ -20430,9 +20448,9 @@
                                       }
                                     },
                                     "required": [
-                                      "id",
                                       "hidden"
-                                    ]
+                                    ],
+                                    "additionalProperties": false
                                   }
                                 ]
                               },
@@ -20721,14 +20739,12 @@
                                     "required": [
                                       "id",
                                       "name"
-                                    ]
+                                    ],
+                                    "additionalProperties": false
                                   },
                                   {
                                     "type": "object",
                                     "properties": {
-                                      "id": {
-                                        "type": "string"
-                                      },
                                       "hidden": {
                                         "type": "boolean",
                                         "enum": [
@@ -20737,9 +20753,9 @@
                                       }
                                     },
                                     "required": [
-                                      "id",
                                       "hidden"
-                                    ]
+                                    ],
+                                    "additionalProperties": false
                                   }
                                 ]
                               },
@@ -20939,6 +20955,12 @@
                     "items": {
                       "type": "string"
                     }
+                  },
+                  "roleConditionsUnavailable": {
+                    "type": "boolean",
+                    "enum": [
+                      true
+                    ]
                   }
                 },
                 "required": [
@@ -21040,7 +21062,7 @@
             "minLength": 1,
             "maxLength": 128,
             "pattern": "^[A-Za-z0-9_-]+$",
-            "description": "Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission or path change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor."
+            "description": "Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor."
           }
         },
         "required": [
@@ -21605,14 +21627,14 @@
             "minLength": 1,
             "maxLength": 128,
             "pattern": "^[A-Za-z0-9_-]+$",
-            "description": "Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission or path change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor."
+            "description": "Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor."
           },
           "newestCursor": {
             "type": "string",
             "minLength": 1,
             "maxLength": 128,
             "pattern": "^[A-Za-z0-9_-]+$",
-            "description": "Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission or path change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor."
+            "description": "Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor."
           },
           "degraded": {
             "type": "object",
@@ -21622,6 +21644,12 @@
                 "items": {
                   "type": "string"
                 }
+              },
+              "roleConditionsUnavailable": {
+                "type": "boolean",
+                "enum": [
+                  true
+                ]
               }
             },
             "required": [
@@ -21761,11 +21789,20 @@
                           "items": {
                             "type": "string",
                             "minLength": 1,
-                            "maxLength": 100,
-                            "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$"
+                            "maxLength": 16384
                           },
                           "minItems": 1,
                           "maxItems": 50
+                        },
+                        "expectedRoleIds": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{24}$"
+                          },
+                          "minItems": 1,
+                          "maxItems": 50,
+                          "description": "Request only. The id of each entry of `roles`, in the same order, as picked from the schema roles. The request is refused when a name no longer resolves to that id."
                         }
                       },
                       "required": [
@@ -21999,11 +22036,20 @@
                           "items": {
                             "type": "string",
                             "minLength": 1,
-                            "maxLength": 100,
-                            "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$"
+                            "maxLength": 16384
                           },
                           "minItems": 1,
                           "maxItems": 50
+                        },
+                        "expectedRoleIds": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{24}$"
+                          },
+                          "minItems": 1,
+                          "maxItems": 50,
+                          "description": "Request only. The id of each entry of `roles`, in the same order, as picked from the schema roles. The request is refused when a name no longer resolves to that id."
                         }
                       },
                       "required": [
@@ -22308,11 +22354,20 @@
                           "items": {
                             "type": "string",
                             "minLength": 1,
-                            "maxLength": 100,
-                            "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$"
+                            "maxLength": 16384
                           },
                           "minItems": 1,
                           "maxItems": 50
+                        },
+                        "expectedRoleIds": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{24}$"
+                          },
+                          "minItems": 1,
+                          "maxItems": 50,
+                          "description": "Request only. The id of each entry of `roles`, in the same order, as picked from the schema roles. The request is refused when a name no longer resolves to that id."
                         }
                       },
                       "required": [
@@ -22546,11 +22601,20 @@
                           "items": {
                             "type": "string",
                             "minLength": 1,
-                            "maxLength": 100,
-                            "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$"
+                            "maxLength": 16384
                           },
                           "minItems": 1,
                           "maxItems": 50
+                        },
+                        "expectedRoleIds": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{24}$"
+                          },
+                          "minItems": 1,
+                          "maxItems": 50,
+                          "description": "Request only. The id of each entry of `roles`, in the same order, as picked from the schema roles. The request is refused when a name no longer resolves to that id."
                         }
                       },
                       "required": [
@@ -22744,7 +22808,7 @@
             "minLength": 1,
             "maxLength": 128,
             "pattern": "^[A-Za-z0-9_-]+$",
-            "description": "Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission or path change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor."
+            "description": "Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor."
           }
         }
       },
@@ -22762,14 +22826,14 @@
             "minLength": 1,
             "maxLength": 128,
             "pattern": "^[A-Za-z0-9_-]+$",
-            "description": "Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission or path change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor."
+            "description": "Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor."
           },
           "since": {
             "type": "string",
             "minLength": 1,
             "maxLength": 128,
             "pattern": "^[A-Za-z0-9_-]+$",
-            "description": "Only items strictly newer than this cursor position (a timestamp watermark, not a complete change log). A permission change or a path change makes pages appear or disappear from the feed without producing a new item (no backfill); a move that keeps a page's updatedAt is invisible to since; there are no removal events. To poll: follow nextCursor with the same since until it is absent, then store newestCursor as the next since."
+            "description": "Only items strictly newer than this cursor position (a timestamp watermark, not a complete change log). A permission change, a path change or a role membership change makes pages appear or disappear from the feed without producing a new item (no backfill); a move that keeps a page's updatedAt is invisible to since; there are no removal events. To poll: follow nextCursor with the same since until it is absent, then store newestCursor as the next since."
           }
         }
       },
@@ -22881,11 +22945,20 @@
                           "items": {
                             "type": "string",
                             "minLength": 1,
-                            "maxLength": 100,
-                            "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$"
+                            "maxLength": 16384
                           },
                           "minItems": 1,
                           "maxItems": 50
+                        },
+                        "expectedRoleIds": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{24}$"
+                          },
+                          "minItems": 1,
+                          "maxItems": 50,
+                          "description": "Request only. The id of each entry of `roles`, in the same order, as picked from the schema roles. The request is refused when a name no longer resolves to that id."
                         }
                       },
                       "required": [
@@ -23119,11 +23192,20 @@
                           "items": {
                             "type": "string",
                             "minLength": 1,
-                            "maxLength": 100,
-                            "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$"
+                            "maxLength": 16384
                           },
                           "minItems": 1,
                           "maxItems": 50
+                        },
+                        "expectedRoleIds": {
+                          "type": "array",
+                          "items": {
+                            "type": "string",
+                            "pattern": "^[0-9a-f]{24}$"
+                          },
+                          "minItems": 1,
+                          "maxItems": 50,
+                          "description": "Request only. The id of each entry of `roles`, in the same order, as picked from the schema roles. The request is refused when a name no longer resolves to that id."
                         }
                       },
                       "required": [
@@ -23302,7 +23384,7 @@
             "minLength": 1,
             "maxLength": 128,
             "pattern": "^[A-Za-z0-9_-]+$",
-            "description": "Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission or path change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor."
+            "description": "Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor."
           }
         },
         "required": [
@@ -133456,10 +133538,10 @@
               "minLength": 1,
               "maxLength": 128,
               "pattern": "^[A-Za-z0-9_-]+$",
-              "description": "Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission or path change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor."
+              "description": "Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor."
             },
             "required": false,
-            "description": "Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission or path change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor.",
+            "description": "Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor.",
             "name": "cursor",
             "in": "query"
           }
@@ -133544,7 +133626,7 @@
                       "minLength": 1,
                       "maxLength": 128,
                       "pattern": "^[A-Za-z0-9_-]+$",
-                      "description": "Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission or path change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor."
+                      "description": "Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor."
                     }
                   },
                   "required": [
@@ -133910,11 +133992,20 @@
                                   "items": {
                                     "type": "string",
                                     "minLength": 1,
-                                    "maxLength": 100,
-                                    "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$"
+                                    "maxLength": 16384
                                   },
                                   "minItems": 1,
                                   "maxItems": 50
+                                },
+                                "expectedRoleIds": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string",
+                                    "pattern": "^[0-9a-f]{24}$"
+                                  },
+                                  "minItems": 1,
+                                  "maxItems": 50,
+                                  "description": "Request only. The id of each entry of `roles`, in the same order, as picked from the schema roles. The request is refused when a name no longer resolves to that id."
                                 }
                               },
                               "required": [
@@ -134148,11 +134239,20 @@
                                   "items": {
                                     "type": "string",
                                     "minLength": 1,
-                                    "maxLength": 100,
-                                    "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$"
+                                    "maxLength": 16384
                                   },
                                   "minItems": 1,
                                   "maxItems": 50
+                                },
+                                "expectedRoleIds": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string",
+                                    "pattern": "^[0-9a-f]{24}$"
+                                  },
+                                  "minItems": 1,
+                                  "maxItems": 50,
+                                  "description": "Request only. The id of each entry of `roles`, in the same order, as picked from the schema roles. The request is refused when a name no longer resolves to that id."
                                 }
                               },
                               "required": [
@@ -134332,7 +134432,7 @@
         },
         "responses": {
           "201": {
-            "description": "Created feed",
+            "description": "Created feed. Roles the caller cannot select are returned as hidden",
             "content": {
               "application/json": {
                 "schema": {
@@ -134527,14 +134627,12 @@
                                               "required": [
                                                 "id",
                                                 "name"
-                                              ]
+                                              ],
+                                              "additionalProperties": false
                                             },
                                             {
                                               "type": "object",
                                               "properties": {
-                                                "id": {
-                                                  "type": "string"
-                                                },
                                                 "hidden": {
                                                   "type": "boolean",
                                                   "enum": [
@@ -134543,9 +134641,9 @@
                                                 }
                                               },
                                               "required": [
-                                                "id",
                                                 "hidden"
-                                              ]
+                                              ],
+                                              "additionalProperties": false
                                             }
                                           ]
                                         },
@@ -134834,14 +134932,12 @@
                                               "required": [
                                                 "id",
                                                 "name"
-                                              ]
+                                              ],
+                                              "additionalProperties": false
                                             },
                                             {
                                               "type": "object",
                                               "properties": {
-                                                "id": {
-                                                  "type": "string"
-                                                },
                                                 "hidden": {
                                                   "type": "boolean",
                                                   "enum": [
@@ -134850,9 +134946,9 @@
                                                 }
                                               },
                                               "required": [
-                                                "id",
                                                 "hidden"
-                                              ]
+                                              ],
+                                              "additionalProperties": false
                                             }
                                           ]
                                         },
@@ -135052,6 +135148,12 @@
                               "items": {
                                 "type": "string"
                               }
+                            },
+                            "roleConditionsUnavailable": {
+                              "type": "boolean",
+                              "enum": [
+                                true
+                              ]
                             }
                           },
                           "required": [
@@ -135309,7 +135411,7 @@
         "summary": "Describe the feed definition grammar",
         "responses": {
           "200": {
-            "description": "Machine readable description of the grammar",
+            "description": "Machine readable description of the grammar, with the roles the caller may select",
             "content": {
               "application/json": {
                 "schema": {
@@ -135800,11 +135902,20 @@
                                   "items": {
                                     "type": "string",
                                     "minLength": 1,
-                                    "maxLength": 100,
-                                    "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$"
+                                    "maxLength": 16384
                                   },
                                   "minItems": 1,
                                   "maxItems": 50
+                                },
+                                "expectedRoleIds": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string",
+                                    "pattern": "^[0-9a-f]{24}$"
+                                  },
+                                  "minItems": 1,
+                                  "maxItems": 50,
+                                  "description": "Request only. The id of each entry of `roles`, in the same order, as picked from the schema roles. The request is refused when a name no longer resolves to that id."
                                 }
                               },
                               "required": [
@@ -136038,11 +136149,20 @@
                                   "items": {
                                     "type": "string",
                                     "minLength": 1,
-                                    "maxLength": 100,
-                                    "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$"
+                                    "maxLength": 16384
                                   },
                                   "minItems": 1,
                                   "maxItems": 50
+                                },
+                                "expectedRoleIds": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string",
+                                    "pattern": "^[0-9a-f]{24}$"
+                                  },
+                                  "minItems": 1,
+                                  "maxItems": 50,
+                                  "description": "Request only. The id of each entry of `roles`, in the same order, as picked from the schema roles. The request is refused when a name no longer resolves to that id."
                                 }
                               },
                               "required": [
@@ -136221,7 +136341,7 @@
                     "minLength": 1,
                     "maxLength": 128,
                     "pattern": "^[A-Za-z0-9_-]+$",
-                    "description": "Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission or path change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor."
+                    "description": "Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor."
                   }
                 },
                 "required": [
@@ -136234,7 +136354,7 @@
         },
         "responses": {
           "200": {
-            "description": "Matching pages the caller may read",
+            "description": "Matching pages the caller may read, evaluated for this reader and the roles they can select",
             "content": {
               "application/json": {
                 "schema": {
@@ -136795,14 +136915,14 @@
                       "minLength": 1,
                       "maxLength": 128,
                       "pattern": "^[A-Za-z0-9_-]+$",
-                      "description": "Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission or path change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor."
+                      "description": "Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor."
                     },
                     "newestCursor": {
                       "type": "string",
                       "minLength": 1,
                       "maxLength": 128,
                       "pattern": "^[A-Za-z0-9_-]+$",
-                      "description": "Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission or path change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor."
+                      "description": "Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor."
                     },
                     "degraded": {
                       "type": "object",
@@ -136812,6 +136932,12 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "roleConditionsUnavailable": {
+                          "type": "boolean",
+                          "enum": [
+                            true
+                          ]
                         }
                       },
                       "required": [
@@ -137147,7 +137273,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Feed",
+            "description": "Feed, as this reader sees it: roles the reader cannot select are returned as hidden",
             "content": {
               "application/json": {
                 "schema": {
@@ -137342,14 +137468,12 @@
                                               "required": [
                                                 "id",
                                                 "name"
-                                              ]
+                                              ],
+                                              "additionalProperties": false
                                             },
                                             {
                                               "type": "object",
                                               "properties": {
-                                                "id": {
-                                                  "type": "string"
-                                                },
                                                 "hidden": {
                                                   "type": "boolean",
                                                   "enum": [
@@ -137358,9 +137482,9 @@
                                                 }
                                               },
                                               "required": [
-                                                "id",
                                                 "hidden"
-                                              ]
+                                              ],
+                                              "additionalProperties": false
                                             }
                                           ]
                                         },
@@ -137649,14 +137773,12 @@
                                               "required": [
                                                 "id",
                                                 "name"
-                                              ]
+                                              ],
+                                              "additionalProperties": false
                                             },
                                             {
                                               "type": "object",
                                               "properties": {
-                                                "id": {
-                                                  "type": "string"
-                                                },
                                                 "hidden": {
                                                   "type": "boolean",
                                                   "enum": [
@@ -137665,9 +137787,9 @@
                                                 }
                                               },
                                               "required": [
-                                                "id",
                                                 "hidden"
-                                              ]
+                                              ],
+                                              "additionalProperties": false
                                             }
                                           ]
                                         },
@@ -137867,6 +137989,12 @@
                               "items": {
                                 "type": "string"
                               }
+                            },
+                            "roleConditionsUnavailable": {
+                              "type": "boolean",
+                              "enum": [
+                                true
+                              ]
                             }
                           },
                           "required": [
@@ -138240,11 +138368,20 @@
                                   "items": {
                                     "type": "string",
                                     "minLength": 1,
-                                    "maxLength": 100,
-                                    "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$"
+                                    "maxLength": 16384
                                   },
                                   "minItems": 1,
                                   "maxItems": 50
+                                },
+                                "expectedRoleIds": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string",
+                                    "pattern": "^[0-9a-f]{24}$"
+                                  },
+                                  "minItems": 1,
+                                  "maxItems": 50,
+                                  "description": "Request only. The id of each entry of `roles`, in the same order, as picked from the schema roles. The request is refused when a name no longer resolves to that id."
                                 }
                               },
                               "required": [
@@ -138478,11 +138615,20 @@
                                   "items": {
                                     "type": "string",
                                     "minLength": 1,
-                                    "maxLength": 100,
-                                    "pattern": "^[^\\u0000-\\u001f\\u007f-\\u009f]*$"
+                                    "maxLength": 16384
                                   },
                                   "minItems": 1,
                                   "maxItems": 50
+                                },
+                                "expectedRoleIds": {
+                                  "type": "array",
+                                  "items": {
+                                    "type": "string",
+                                    "pattern": "^[0-9a-f]{24}$"
+                                  },
+                                  "minItems": 1,
+                                  "maxItems": 50,
+                                  "description": "Request only. The id of each entry of `roles`, in the same order, as picked from the schema roles. The request is refused when a name no longer resolves to that id."
                                 }
                               },
                               "required": [
@@ -138658,7 +138804,7 @@
         },
         "responses": {
           "200": {
-            "description": "Updated feed",
+            "description": "Updated feed. Roles the caller cannot select are returned as hidden",
             "content": {
               "application/json": {
                 "schema": {
@@ -138853,14 +138999,12 @@
                                               "required": [
                                                 "id",
                                                 "name"
-                                              ]
+                                              ],
+                                              "additionalProperties": false
                                             },
                                             {
                                               "type": "object",
                                               "properties": {
-                                                "id": {
-                                                  "type": "string"
-                                                },
                                                 "hidden": {
                                                   "type": "boolean",
                                                   "enum": [
@@ -138869,9 +139013,9 @@
                                                 }
                                               },
                                               "required": [
-                                                "id",
                                                 "hidden"
-                                              ]
+                                              ],
+                                              "additionalProperties": false
                                             }
                                           ]
                                         },
@@ -139160,14 +139304,12 @@
                                               "required": [
                                                 "id",
                                                 "name"
-                                              ]
+                                              ],
+                                              "additionalProperties": false
                                             },
                                             {
                                               "type": "object",
                                               "properties": {
-                                                "id": {
-                                                  "type": "string"
-                                                },
                                                 "hidden": {
                                                   "type": "boolean",
                                                   "enum": [
@@ -139176,9 +139318,9 @@
                                                 }
                                               },
                                               "required": [
-                                                "id",
                                                 "hidden"
-                                              ]
+                                              ],
+                                              "additionalProperties": false
                                             }
                                           ]
                                         },
@@ -139378,6 +139520,12 @@
                               "items": {
                                 "type": "string"
                               }
+                            },
+                            "roleConditionsUnavailable": {
+                              "type": "boolean",
+                              "enum": [
+                                true
+                              ]
                             }
                           },
                           "required": [
@@ -139976,10 +140124,10 @@
               "minLength": 1,
               "maxLength": 128,
               "pattern": "^[A-Za-z0-9_-]+$",
-              "description": "Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission or path change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor."
+              "description": "Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor."
             },
             "required": false,
-            "description": "Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission or path change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor.",
+            "description": "Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor.",
             "name": "cursor",
             "in": "query"
           },
@@ -139989,17 +140137,17 @@
               "minLength": 1,
               "maxLength": 128,
               "pattern": "^[A-Za-z0-9_-]+$",
-              "description": "Only items strictly newer than this cursor position (a timestamp watermark, not a complete change log). A permission change or a path change makes pages appear or disappear from the feed without producing a new item (no backfill); a move that keeps a page's updatedAt is invisible to since; there are no removal events. To poll: follow nextCursor with the same since until it is absent, then store newestCursor as the next since."
+              "description": "Only items strictly newer than this cursor position (a timestamp watermark, not a complete change log). A permission change, a path change or a role membership change makes pages appear or disappear from the feed without producing a new item (no backfill); a move that keeps a page's updatedAt is invisible to since; there are no removal events. To poll: follow nextCursor with the same since until it is absent, then store newestCursor as the next since."
             },
             "required": false,
-            "description": "Only items strictly newer than this cursor position (a timestamp watermark, not a complete change log). A permission change or a path change makes pages appear or disappear from the feed without producing a new item (no backfill); a move that keeps a page's updatedAt is invisible to since; there are no removal events. To poll: follow nextCursor with the same since until it is absent, then store newestCursor as the next since.",
+            "description": "Only items strictly newer than this cursor position (a timestamp watermark, not a complete change log). A permission change, a path change or a role membership change makes pages appear or disappear from the feed without producing a new item (no backfill); a move that keeps a page's updatedAt is invisible to since; there are no removal events. To poll: follow nextCursor with the same since until it is absent, then store newestCursor as the next since.",
             "name": "since",
             "in": "query"
           }
         ],
         "responses": {
           "200": {
-            "description": "Matching pages the caller may read",
+            "description": "Matching pages the caller may read, evaluated for this reader and the roles they can select",
             "content": {
               "application/json": {
                 "schema": {
@@ -140560,14 +140708,14 @@
                       "minLength": 1,
                       "maxLength": 128,
                       "pattern": "^[A-Za-z0-9_-]+$",
-                      "description": "Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission or path change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor."
+                      "description": "Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor."
                     },
                     "newestCursor": {
                       "type": "string",
                       "minLength": 1,
                       "maxLength": 128,
                       "pattern": "^[A-Za-z0-9_-]+$",
-                      "description": "Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission or path change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor."
+                      "description": "Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor."
                     },
                     "degraded": {
                       "type": "object",
@@ -140577,6 +140725,12 @@
                           "items": {
                             "type": "string"
                           }
+                        },
+                        "roleConditionsUnavailable": {
+                          "type": "boolean",
+                          "enum": [
+                            true
+                          ]
                         }
                       },
                       "required": [

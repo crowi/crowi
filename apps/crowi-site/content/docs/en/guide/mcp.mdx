@@ -101,8 +101,10 @@ A feed is a saved set of conditions on page metadata, evaluated against the page
 
 Work in the order describe, preview, create: read the grammar, try the definition, then save it. To poll a feed, follow `nextCursor` with the same `since` until it is absent, then store `newestCursor` as the next `since`. A result with `degraded` was not fully evaluated for you.
 
+An author condition can also name roles ([Narrowing authors by role](./search#narrowing-authors-by-role)). Before previewing or saving, check with `crowi_describe_feed_schema` whether this wiki supports role conditions and which roles you can select. An external connection such as ChatGPT or Claude.ai carries no `roles:read`, so even an administrator sees only their own roles there, and a role saved on the web that they do not belong to is unavailable. Membership changes apply from the next read, so read the feed again from the top.
+
 <Callout type="warn">
-  A `workspace` feed's name, description and every string in its definition (path values, usernames) are visible to every active user, whatever pages those users can read. Keep a feed `private` (the default) unless you want to share it.
+  A `workspace` feed's name, description, path values, usernames and keywords are visible to every active user, whatever pages those users can read. Role names are shown only to readers who can select those roles, but readers may infer role membership from the authors of pages they can read. Keep a feed `private` (the default) unless you want to share it.
 </Callout>
 
 The strings written by a feed's author (name, description, definition) and the page paths and usernames in the results are fenced as untrusted wiki content, your own feeds included.

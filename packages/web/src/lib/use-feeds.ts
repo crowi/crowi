@@ -14,6 +14,7 @@ import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tansta
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiClient } from './api-client';
 import { type FeedScope, type FeedValidationIssue, parseFeedValidationDetails, serializeFeedDefinition } from './feed-definition';
+import { useAuth } from './use-auth';
 
 export const FEED_LIST_PAGE_SIZE = 50;
 export const FEED_VIEW_PAGE_SIZE = 20;
@@ -21,7 +22,6 @@ export const FEED_PREVIEW_PAGE_SIZE = 10;
 export const FEED_OWN_COUNT_LIMIT = 100;
 
 const FEED_STALE_MS = 30_000;
-const FEED_SCHEMA_STALE_MS = 5 * 60_000;
 const PREVIEW_AUTO_INTERVAL_MS = 2000;
 const DEFAULT_RETRY_AFTER_SECONDS = 60;
 
@@ -44,11 +44,13 @@ export type FeedPreviewState = {
 
 export const feedKeys = {
   all: ['feeds'] as const,
-  schema: () => ['feeds', 'schema'] as const,
+  schema: (actorId: string, isAdmin: boolean) => ['feeds', 'schema', actorId, isAdmin] as const,
   own: () => ['feeds', 'own'] as const,
   list: (scope: FeedScope) => ['feeds', 'list', scope] as const,
-  detail: (id: string) => ['feeds', 'detail', id] as const,
-  items: (id: string, updatedAt: string) => ['feeds', 'items', id, updatedAt] as const,
+  // Role names and hidden entries depend on the reader, so what is cached per feed is cached per account.
+  detailOf: (id: string) => ['feeds', 'detail', id] as const,
+  detail: (id: string, actorId: string) => [...feedKeys.detailOf(id), actorId] as const,
+  items: (id: string, updatedAt: string, actorId: string) => ['feeds', 'items', id, updatedAt, actorId] as const,
 };
 
 type FeedApiErrorInit = {
@@ -109,16 +111,20 @@ async function toFeedApiError(response: ErrorResponse): Promise<FeedApiError> {
   });
 }
 
+/** The roles listed depend on who asks and change outside this screen, so it is read again whenever one is opened. */
 export function useFeedSchema() {
+  const { user } = useAuth();
   return useQuery({
-    queryKey: feedKeys.schema(),
+    queryKey: feedKeys.schema(user?.id ?? '', user?.admin === true),
     queryFn: async (): Promise<FeedSchemaResponse> => {
       const response = await apiClient.feeds.schema.$get();
       if (!response.ok) throw await toFeedApiError(response);
       return response.json();
     },
-    staleTime: FEED_SCHEMA_STALE_MS,
-    refetchOnWindowFocus: false,
+    enabled: !!user,
+    staleTime: 0,
+    refetchOnWindowFocus: true,
+    refetchOnReconnect: true,
     meta: queryMeta,
   });
 }
@@ -157,10 +163,11 @@ async function fetchFeed(id: string): Promise<Feed> {
 }
 
 export function useFeed(id: string | null, options?: { refetchOnMount?: 'always' }) {
+  const { user } = useAuth();
   return useQuery({
-    queryKey: feedKeys.detail(id ?? ''),
+    queryKey: feedKeys.detail(id ?? '', user?.id ?? ''),
     queryFn: () => fetchFeed(id ?? ''),
-    enabled: !!id,
+    enabled: !!id && !!user,
     ...freshness,
     ...options,
   });
@@ -169,8 +176,9 @@ export function useFeed(id: string | null, options?: { refetchOnMount?: 'always'
 export function useFeedItems(id: string | null, updatedAt: string | null, options?: { enabled?: boolean; limit?: number }) {
   const limit = options?.limit ?? FEED_VIEW_PAGE_SIZE;
   const queryClient = useQueryClient();
+  const actorId = useAuth().user?.id ?? '';
   return useInfiniteQuery({
-    queryKey: feedKeys.items(id ?? '', updatedAt ?? ''),
+    queryKey: feedKeys.items(id ?? '', updatedAt ?? '', actorId),
     queryFn: async ({ pageParam }): Promise<FeedItemsResponse> => {
       const response = await apiClient.feeds[':id'].items.$get({
         param: { id: id ?? '' },
@@ -181,13 +189,13 @@ export function useFeedItems(id: string | null, updatedAt: string | null, option
       // A cursor is not bound to the conditions, so a later page may follow others than the pages before it.
       // Reading the feed again moves this query to the new `updatedAt`, which starts over from the first page.
       if (pageParam) {
-        await queryClient.fetchQuery({ queryKey: feedKeys.detail(id ?? ''), queryFn: () => fetchFeed(id ?? ''), staleTime: 0, meta: queryMeta });
+        await queryClient.fetchQuery({ queryKey: feedKeys.detail(id ?? '', actorId), queryFn: () => fetchFeed(id ?? ''), staleTime: 0, meta: queryMeta });
       }
       return page;
     },
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (lastPage) => lastPage.nextCursor,
-    enabled: !!id && !!updatedAt && (options?.enabled ?? true),
+    enabled: !!id && !!updatedAt && !!actorId && (options?.enabled ?? true),
     ...freshness,
   });
 }
@@ -197,7 +205,7 @@ function useInvalidateFeeds() {
   return useCallback(
     (id?: string) => {
       void queryClient.invalidateQueries({ queryKey: feedKeys.all });
-      if (id) void queryClient.invalidateQueries({ queryKey: feedKeys.detail(id) });
+      if (id) void queryClient.invalidateQueries({ queryKey: feedKeys.detailOf(id) });
     },
     [queryClient],
   );
@@ -247,6 +255,12 @@ export function useAdminDeleteFeed() {
     mutationFn: async (id: string) => deleted(await apiClient.admin.feeds[':id'].$delete({ param: { id } })),
     onSuccess: (_data, id) => invalidate(id),
   });
+}
+
+/** The warnings of every page shown: a later page without one does not clear an earlier one. */
+function mergeDegraded(previous: FeedDegraded | undefined, next: FeedDegraded | undefined): FeedDegraded | undefined {
+  if (!previous || !next) return previous ?? next;
+  return { ...previous, ...next, clauses: [...new Set([...previous.clauses, ...next.clauses])] };
 }
 
 const INITIAL_PREVIEW: FeedPreviewState = { items: [], status: 'idle' };
@@ -303,7 +317,7 @@ export function useFeedPreview() {
         setState((previous) => ({
           items: cursor === undefined ? body.items : [...previous.items, ...body.items],
           nextCursor: body.nextCursor,
-          degraded: body.degraded,
+          degraded: cursor === undefined ? body.degraded : mergeDegraded(previous.degraded, body.degraded),
           definitionKey: key,
           status: 'ready',
         }));

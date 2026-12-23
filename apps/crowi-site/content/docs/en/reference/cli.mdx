@@ -103,7 +103,20 @@ The commands are `crowi feed list`, `crowi feed show <id>`, `crowi feed read <id
 
 The feed scopes are not in the default login scope. A command that lacks one exits `3` and prints the command to run: `crowi login --scope "pages:read pages:write feeds:read feeds:write"`.
 
-The definition for `preview`, `create` and `edit` comes from exactly one of `--file <path>` (JSON; `-` is not stdin), `--stdin`, or the flags `--path-glob`, `--path-prefix`, `--author`, `--last-updater` (repeatable) and `--within <n><h|d|w>`. The flags always sort by `updatedAt` descending; `exclude` needs a JSON source. A definition, name or description that fails the contract check, locally or on the server, exits `6` with one `path: message` entry per problem.
+The definition for `preview`, `create` and `edit` comes from exactly one of `--file <path>` (JSON; `-` is not stdin), `--stdin`, or the flags `--path-glob`, `--path-prefix`, `--author`, `--author-role`, `--last-updater` (repeatable) and `--within <n><h|d|w>`. The flags always sort by `updatedAt` descending; `exclude` needs a JSON source. A definition, name or description that fails the contract check, locally or on the server, exits `6` with one `path: message` entry per problem.
+
+`--author-role <name>` takes a role's display name. With `--author` they form one author condition that matches either. Excluding a role, and checking IDs (`expectedRoleIds`, IDs in the same order as `roles`, which rejects a name that has moved to another role), need JSON.
+
+```json
+{
+  "schemaVersion": 1,
+  "match": [{ "field": "author", "users": ["alice"], "roles": ["Engineering"] }],
+  "exclude": [{ "field": "author", "roles": ["Bots"] }],
+  "sort": { "by": "updatedAt", "dir": "desc" }
+}
+```
+
+On a wiki without role conditions, `preview`, `create` and `edit` with a definition that names a role exit `6`, and so does `read` of a saved feed that names one. `feed schema` shows whether they are available and which roles you can select.
 
 `list` and `read` take `--format` / `--template` like `ls`. `read` adds `Continue:` and `Newest:` lines to human output and warns on stderr when some clauses could not be evaluated. `--json` prints the server response unchanged.
 

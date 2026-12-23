@@ -2,6 +2,7 @@
  * RFC-0027 — the feed tools through `/api/mcp`: dispatch, boundary validation, fencing and the scope matrix.
  */
 import type { UserDocument } from 'src/models/user';
+import { asModelAuthority } from 'src/test/feed-services';
 import { app, crowi } from 'src/test/setup';
 import { createPageViaApi, createTestUser } from 'src/test/test-helpers';
 import request from 'supertest';
@@ -121,6 +122,63 @@ describe('feed tools over /api/mcp', () => {
     expect(result.content[0].text).toContain('definition.match.0');
     expect(outsideFences(result.content[0].text)).not.toContain('nobodyHere');
     expect(result.structuredContent).toMatchObject({ status: 400, trust: 'untrusted' });
+  });
+
+  describe('role conditions', () => {
+    let admin: UserDocument;
+    let token: string;
+    let connector: string;
+    let webToken: string;
+    let roleId: string;
+
+    const roleDefinition = { schemaVersion: 1, match: [{ field: 'author', roles: ['Mcp Role'] }], sort: { by: 'updatedAt', dir: 'desc' } };
+    const textOf = (result: ToolResult) => result.content[0].text;
+
+    beforeAll(async () => {
+      const seeded = await createTestUser({ name: 'Mcp Feed Admin', username: 'mcpFeedAdmin', email: 'mcp-feed-admin@example.com', admin: true });
+      admin = seeded.user;
+      webToken = seeded.accessToken;
+      const { createRole } = await import('src/models/role');
+      const role = await createRole(crowi, { displayName: 'Mcp Role' });
+      if (role.kind !== 'created') throw new Error(`role fixture: ${role.kind}`);
+      roleId = role.role._id.toHexString();
+      token = await issueToken(admin, ['pages:read', 'feeds:write', 'roles:read']);
+      connector = await issueToken(admin, ['pages:read', 'feeds:write']);
+    });
+
+    it('lists, previews, saves and reads a visible role, and hides it from a token without roles:read', async () => {
+      await asModelAuthority(async () => {
+        const schema = await callMcp(token, 'crowi_describe_feed_schema');
+        expect(textOf(schema)).toContain('Mcp Role');
+        expect(outsideFences(textOf(schema))).not.toContain('Mcp Role');
+        const preview = await callMcp(token, 'crowi_preview_feed', { definition: roleDefinition });
+        expect(preview.isError).toBeFalsy();
+        const saved = await request(app).post('/api/feeds').set('Authorization', `Bearer ${webToken}`).send({ name: 'web roles', definition: roleDefinition });
+        expect(saved.status).toBe(201);
+        const id = saved.body.feed.id as string;
+        expect(textOf(await callMcp(token, 'crowi_get_feed', { feed_id: id }))).toContain('Mcp Role');
+        expect((await callMcp(token, 'crowi_read_feed', { feed_id: id })).isError).toBeFalsy();
+        const viaMcp = await created(token, { name: 'mcp roles', definition: roleDefinition });
+        expect(textOf(await callMcp(token, 'crowi_get_feed', { feed_id: viaMcp }))).toContain('Mcp Role');
+
+        expect(textOf(await callMcp(connector, 'crowi_describe_feed_schema'))).not.toContain('Mcp Role');
+        const hidden = await callMcp(connector, 'crowi_get_feed', { feed_id: id });
+        expect(textOf(hidden)).toContain('degraded clauses: match.0.roles');
+        for (const value of ['Mcp Role', roleId]) expect(textOf(hidden)).not.toContain(value);
+        expect(textOf(await callMcp(connector, 'crowi_read_feed', { feed_id: id }))).toContain('degraded clauses: match.0.roles');
+        const refused = await callMcp(connector, 'crowi_preview_feed', { definition: roleDefinition });
+        expect(refused.isError).toBe(true);
+        expect(textOf(refused)).toContain('Role is not available to the caller.');
+      });
+    });
+
+    it('reports the legacy refusal', async () => {
+      const schema = await callMcp(token, 'crowi_describe_feed_schema');
+      expect(textOf(schema)).toContain('unavailable. Role conditions require page access policies.');
+      const refused = await callMcp(token, 'crowi_create_feed', { name: 'legacy roles', definition: roleDefinition });
+      expect(refused.isError).toBe(true);
+      expect(textOf(refused)).toContain('Role conditions require page access policies.');
+    });
   });
 
   describe('scope matrix', () => {

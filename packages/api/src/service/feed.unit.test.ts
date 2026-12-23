@@ -3,6 +3,7 @@ import type { FeedDefinition } from '@crowi/api-contract';
 import type { FeedRecord, FeedRepository } from 'src/repository/feed-repository';
 import { FeedPageQueryTimeoutError, type PageListRowSource } from 'src/repository/page-repository';
 import type { UserProfileRow } from 'src/repository/user-repository';
+import type { FeedRoleActor, FeedRoleCatalog } from 'src/service/feed-role-reader';
 import type { PageListReadAuthorizer } from 'src/service/page-list-read-authorizer';
 import type { PageListReadScope } from 'src/service/page-list-read-scope';
 
@@ -38,7 +39,17 @@ const record = (extra: Partial<FeedRecord> = {}): FeedRecord => ({
   ...extra,
 });
 
-const setup = (options: { found?: FeedRecord | null; users?: UserProfileRow[]; count?: number; rows?: PageListRowSource[]; hasMore?: boolean } = {}) => {
+type SetupOptions = {
+  found?: FeedRecord | null;
+  users?: UserProfileRow[];
+  count?: number;
+  rows?: PageListRowSource[];
+  hasMore?: boolean;
+  catalog?: FeedRoleCatalog;
+  members?: Record<string, string[]>;
+};
+
+const setup = (options: SetupOptions = {}) => {
   const users = options.users ?? [user(OWNER, 'owner'), user(OTHER, 'other')];
   const feeds = {
     create: jest.fn(async (input) => record({ ...input, id: FEED })),
@@ -62,8 +73,16 @@ const setup = (options: { found?: FeedRecord | null; users?: UserProfileRow[]; c
     likes: { countByPageIds: jest.fn(async () => new Map()), findLikedPageIds: jest.fn(async () => new Set<string>()) },
     seen: { countByPageIds: jest.fn(async () => new Map()) },
   };
-  const deps: FeedServiceDependencies = { feeds, users: userRepository, pages, authorizer, access, relations };
-  return { services: createFeedServices(deps), feeds, userRepository, pages, access };
+  let catalog: FeedRoleCatalog = options.catalog ?? { available: true, roles: [] };
+  const roleReader = {
+    readCatalog: jest.fn(async (_actor: FeedRoleActor) => catalog),
+    readMembers: jest.fn(async (ids: readonly string[]) => new Map(ids.map((roleId) => [roleId, options.members?.[roleId] ?? []]))),
+  };
+  const deps: FeedServiceDependencies = { feeds, users: userRepository, pages, authorizer, access, relations, roleReader };
+  const setCatalog = (next: FeedRoleCatalog) => {
+    catalog = next;
+  };
+  return { services: createFeedServices(deps), feeds, userRepository, pages, access, roleReader, setCatalog };
 };
 
 const request = (extra: Record<string, unknown> = {}) => ({ name: 'f', visibility: 'private' as const, definition: DEFINITION, ...extra });
@@ -71,7 +90,11 @@ const request = (extra: Record<string, unknown> = {}) => ({ name: 'f', visibilit
 describe('createFeed', () => {
   it('stores usernames as ids, resolving them in one batch, and returns current names', async () => {
     const { services, feeds, userRepository } = setup();
-    const result = await services.createFeed({ actorId: OWNER, request: request({ definition: withUsers(['owner', 'other', 'owner']) }) });
+    const result = await services.createFeed({
+      actorId: OWNER,
+      hasRolesReadScope: false,
+      request: request({ definition: withUsers(['owner', 'other', 'owner']) }),
+    });
     expect(userRepository.findByUsernames).toHaveBeenCalledTimes(1);
     expect(feeds.create.mock.calls[0][0].definition.match[0]).toEqual({ field: 'author', users: [OWNER, OTHER, OWNER] });
     expect(result).toMatchObject({
@@ -92,7 +115,7 @@ describe('createFeed', () => {
     ['deleted', [user(OTHER, 'ghost', 4)]],
   ])('gives the same error for an %s user', async (_label, users) => {
     const { services, feeds } = setup({ users });
-    const result = await services.createFeed({ actorId: OWNER, request: request({ definition: withUsers(['ghost']) }) });
+    const result = await services.createFeed({ actorId: OWNER, hasRolesReadScope: false, request: request({ definition: withUsers(['ghost']) }) });
     expect(result).toEqual({
       kind: 'validation-error',
       details: { fieldErrors: { definition: ['definition.match.0.users.0: no user named "ghost"'] }, formErrors: [] },
@@ -104,6 +127,7 @@ describe('createFeed', () => {
     const { services } = setup();
     const result = await services.createFeed({
       actorId: OWNER,
+      hasRolesReadScope: false,
       request: request({ definition: { ...DEFINITION, match: [{ field: 'text', query: 'x' }] } }),
     });
     expect(result).toMatchObject({ kind: 'validation-error' });
@@ -116,7 +140,7 @@ describe('createFeed', () => {
     const definition: FeedDefinition = { ...DEFINITION, match: Array.from({ length: 13 }, () => ({ field: 'author' as const, users: many })) };
     expect(new TextEncoder().encode(JSON.stringify(definition)).length).toBeLessThanOrEqual(16 * 1024);
     const { services } = setup({ users });
-    const result = await services.createFeed({ actorId: OWNER, request: request({ definition }) });
+    const result = await services.createFeed({ actorId: OWNER, hasRolesReadScope: false, request: request({ definition }) });
     expect(result).toMatchObject({
       kind: 'validation-error',
       details: { fieldErrors: { definition: [expect.stringMatching(/^definition: must be at most/)] } },
@@ -125,16 +149,16 @@ describe('createFeed', () => {
 
   it('stops at 50 feeds', async () => {
     const atCap = setup({ count: 50 });
-    const result = await atCap.services.createFeed({ actorId: OWNER, request: request() });
+    const result = await atCap.services.createFeed({ actorId: OWNER, hasRolesReadScope: false, request: request() });
     expect(result).toMatchObject({ kind: 'validation-error', details: { formErrors: [expect.stringContaining('50')] } });
     expect(atCap.feeds.create).not.toHaveBeenCalled();
-    expect(await setup({ count: 49 }).services.createFeed({ actorId: OWNER, request: request() })).toMatchObject({ kind: 'ok' });
+    expect(await setup({ count: 49 }).services.createFeed({ actorId: OWNER, hasRolesReadScope: false, request: request() })).toMatchObject({ kind: 'ok' });
   });
 
   it('adds the disclosure notice for a workspace feed only', async () => {
-    const shared = await setup().services.createFeed({ actorId: OWNER, request: request({ visibility: 'workspace' }) });
+    const shared = await setup().services.createFeed({ actorId: OWNER, hasRolesReadScope: false, request: request({ visibility: 'workspace' }) });
     expect(shared).toMatchObject({ response: { notice: FEED_WORKSPACE_NOTICE } });
-    const own = await setup().services.createFeed({ actorId: OWNER, request: request() });
+    const own = await setup().services.createFeed({ actorId: OWNER, hasRolesReadScope: false, request: request() });
     expect((own as { response: { notice?: string } }).response.notice).toBeUndefined();
   });
 });
@@ -144,8 +168,8 @@ describe('get / update / delete', () => {
     const s = setup({ found });
     return {
       s,
-      get: () => s.services.getFeed({ actorId, feedId: FEED }),
-      update: () => s.services.updateFeed({ actorId, feedId: FEED, request: { name: 'n' } }),
+      get: () => s.services.getFeed({ actorId, hasRolesReadScope: false, feedId: FEED }),
+      update: () => s.services.updateFeed({ actorId, hasRolesReadScope: false, feedId: FEED, request: { name: 'n' } }),
       remove: () => s.services.deleteFeed({ actorId, feedId: FEED }),
     };
   };
@@ -158,7 +182,7 @@ describe('get / update / delete', () => {
       expect(s.feeds.deleteByOwner).not.toHaveBeenCalled();
     }
     const { services, feeds } = setup();
-    expect(await services.getFeed({ actorId: OWNER, feedId: 'bad' })).toEqual({ kind: 'not-found' });
+    expect(await services.getFeed({ actorId: OWNER, hasRolesReadScope: false, feedId: 'bad' })).toEqual({ kind: 'not-found' });
     expect(feeds.findById).not.toHaveBeenCalled();
   });
 
@@ -174,11 +198,11 @@ describe('get / update / delete', () => {
   it('writes the given keys only, and nothing for an empty request', async () => {
     const found = record({ visibility: 'workspace' });
     const { services, feeds } = setup({ found });
-    const noop = await services.updateFeed({ actorId: OWNER, feedId: FEED, request: {} });
+    const noop = await services.updateFeed({ actorId: OWNER, hasRolesReadScope: false, feedId: FEED, request: {} });
     expect(feeds.updateByOwner).not.toHaveBeenCalled();
     expect(noop).toMatchObject({ kind: 'ok', response: { notice: FEED_WORKSPACE_NOTICE } });
 
-    const made = await services.updateFeed({ actorId: OWNER, feedId: FEED, request: { description: null, visibility: 'private' } });
+    const made = await services.updateFeed({ actorId: OWNER, hasRolesReadScope: false, feedId: FEED, request: { description: null, visibility: 'private' } });
     expect(feeds.updateByOwner).toHaveBeenCalledWith(FEED, OWNER, { description: null, visibility: 'private' });
     expect((made as { response: { notice?: string } }).response.notice).toBeUndefined();
   });
@@ -187,7 +211,7 @@ describe('get / update / delete', () => {
     const { services, feeds } = setup();
     feeds.updateByOwner.mockResolvedValueOnce(null as never);
     feeds.deleteByOwner.mockResolvedValueOnce(false);
-    expect(await services.updateFeed({ actorId: OWNER, feedId: FEED, request: { name: 'n' } })).toEqual({ kind: 'not-found' });
+    expect(await services.updateFeed({ actorId: OWNER, hasRolesReadScope: false, feedId: FEED, request: { name: 'n' } })).toEqual({ kind: 'not-found' });
     expect(await services.deleteFeed({ actorId: OWNER, feedId: FEED })).toEqual({ kind: 'not-found' });
   });
 
@@ -229,7 +253,7 @@ describe('listFeeds and responses', () => {
   it('resolves definition users to names, tombstones deleted and missing ones and hides roles', async () => {
     const definition: FeedDefinition = { ...DEFINITION, match: [{ field: 'author', users: [OTHER, id(9)], roles: [id(50)] }] };
     const { services } = setup({ found: record({ definition }), users: [user(OWNER, 'owner'), user(OTHER, 'gone', 4)] });
-    const result = await services.getFeed({ actorId: OWNER, feedId: FEED });
+    const result = await services.getFeed({ actorId: OWNER, hasRolesReadScope: false, feedId: FEED });
     expect(result).toMatchObject({
       response: {
         feed: {
@@ -240,14 +264,14 @@ describe('listFeeds and responses', () => {
                   { id: OTHER, deleted: true, username: '' },
                   { id: id(9), deleted: true },
                 ],
-                roles: [{ id: id(50), hidden: true }],
+                roles: [{ hidden: true }],
               },
             ],
           },
         },
       },
     });
-    expect(result).not.toHaveProperty('response.feed.degraded');
+    expect(result).toMatchObject({ response: { feed: { degraded: { clauses: ['match.0.roles'] } } } });
   });
 });
 
@@ -257,39 +281,66 @@ describe('items and preview', () => {
 
   it('reads nothing for a feed the caller cannot see, not even the cursors', async () => {
     const { services, pages } = setup();
-    const result = await services.listFeedItems({ actorId: OTHER, credential, feedId: FEED, query: { limit: 2, cursor: 'AAAA' }, now: DATE });
+    const result = await services.listFeedItems({
+      actorId: OTHER,
+      hasRolesReadScope: false,
+      credential,
+      feedId: FEED,
+      query: { limit: 2, cursor: 'AAAA' },
+      now: DATE,
+    });
     expect(result).toEqual({ kind: 'not-found' });
     expect(pages.findFeedPage).not.toHaveBeenCalled();
   });
 
   it('rejects bad cursor and since together', async () => {
     const { services, pages } = setup();
-    const result = await services.listFeedItems({ actorId: OWNER, credential, feedId: FEED, query: { limit: 2, cursor: 'AAAA', since: 'BBBB' }, now: DATE });
+    const result = await services.listFeedItems({
+      actorId: OWNER,
+      hasRolesReadScope: false,
+      credential,
+      feedId: FEED,
+      query: { limit: 2, cursor: 'AAAA', since: 'BBBB' },
+      now: DATE,
+    });
     expect(result).toMatchObject({ details: { fieldErrors: { cursor: [expect.any(String)], since: [expect.any(String)] } } });
     expect(pages.findFeedPage).not.toHaveBeenCalled();
   });
 
   it('builds cursors from the returned rows: next only with more, newest only without a cursor', async () => {
     const { services, access } = setup({ rows: [row(2), row(1)], hasMore: true });
-    const first = await services.listFeedItems({ actorId: OWNER, credential, feedId: FEED, query, now: DATE });
+    const first = await services.listFeedItems({ actorId: OWNER, hasRolesReadScope: false, credential, feedId: FEED, query, now: DATE });
     const response = (first as { response: { items: { access: unknown }[]; nextCursor: string; newestCursor: string } }).response;
     expect(response.items.map((item) => item.access)).toEqual([null, null]);
     expect(decodeFeedCursor(response.nextCursor).id).toBe(row(1).id);
     expect(decodeFeedCursor(response.newestCursor).id).toBe(row(2).id);
     expect(access.projectCallerAccess).toHaveBeenCalledTimes(1);
 
-    const second = await services.listFeedItems({ actorId: OWNER, credential, feedId: FEED, query: { limit: 2, cursor: response.nextCursor }, now: DATE });
+    const second = await services.listFeedItems({
+      actorId: OWNER,
+      hasRolesReadScope: false,
+      credential,
+      feedId: FEED,
+      query: { limit: 2, cursor: response.nextCursor },
+      now: DATE,
+    });
     expect(second).not.toHaveProperty('response.newestCursor');
   });
 
   it('returns no cursor on an empty page', async () => {
-    const result = await setup().services.listFeedItems({ actorId: OWNER, credential, feedId: FEED, query, now: DATE });
+    const result = await setup().services.listFeedItems({ actorId: OWNER, hasRolesReadScope: false, credential, feedId: FEED, query, now: DATE });
     expect(result).toEqual({ kind: 'ok', response: { items: [] } });
   });
 
   it('previews without touching the feed repository', async () => {
     const { services, feeds, pages } = setup();
-    const result = await services.previewFeed({ actorId: OWNER, credential, request: { definition: DEFINITION, limit: 5 }, now: DATE });
+    const result = await services.previewFeed({
+      actorId: OWNER,
+      hasRolesReadScope: false,
+      credential,
+      request: { definition: DEFINITION, limit: 5 },
+      now: DATE,
+    });
     expect(result).toMatchObject({ kind: 'ok' });
     for (const method of Object.values(feeds)) expect(method).not.toHaveBeenCalled();
     expect(pages.findFeedPage).toHaveBeenCalledWith(expect.objectContaining({ limit: 5, plan: expect.anything() }));
@@ -298,8 +349,118 @@ describe('items and preview', () => {
   it('answers unavailable on a query timeout and passes other errors through', async () => {
     const { services, pages } = setup();
     pages.findFeedPage.mockRejectedValueOnce(new FeedPageQueryTimeoutError());
-    expect(await services.listFeedItems({ actorId: OWNER, credential, feedId: FEED, query, now: DATE })).toEqual({ kind: 'unavailable' });
+    expect(await services.listFeedItems({ actorId: OWNER, hasRolesReadScope: false, credential, feedId: FEED, query, now: DATE })).toEqual({
+      kind: 'unavailable',
+    });
     pages.findFeedPage.mockRejectedValueOnce(new Error('boom'));
-    await expect(services.listFeedItems({ actorId: OWNER, credential, feedId: FEED, query, now: DATE })).rejects.toThrow('boom');
+    await expect(services.listFeedItems({ actorId: OWNER, hasRolesReadScope: false, credential, feedId: FEED, query, now: DATE })).rejects.toThrow('boom');
+  });
+});
+
+describe('role conditions', () => {
+  const [DEV, OPS, GONE] = [id(50), id(51), id(52)];
+  const catalog = (...roles: [string, string][]): FeedRoleCatalog => ({ available: true, roles: roles.map(([roleId, name]) => ({ id: roleId, name })) });
+  const withRoles = (match: string[], exclude?: string[]): FeedDefinition => ({
+    ...DEFINITION,
+    match: [{ field: 'author', roles: match }],
+    ...(exclude ? { exclude: [{ field: 'author', roles: exclude }] } : {}),
+  });
+  const actor = { actorId: OWNER, hasRolesReadScope: false };
+  const items = (s: ReturnType<typeof setup>) => s.services.listFeedItems({ ...actor, credential, feedId: FEED, query: { limit: 10 }, now: DATE });
+  const planOf = (s: ReturnType<typeof setup>) => (s.pages.findFeedPage.mock.calls as unknown as [{ plan: unknown }][])[0][0].plan;
+
+  it('hides an invisible, missing or inactive role in one shape, on the definition and on the items', async () => {
+    const found = record({ definition: withRoles([DEV, OPS, OPS], [GONE]) });
+    const s = setup({ found, catalog: catalog([DEV, 'dev']), members: { [DEV]: [OTHER] } });
+
+    const got = await s.services.getFeed({ ...actor, feedId: FEED });
+    expect(got).toMatchObject({
+      response: {
+        feed: {
+          definition: {
+            match: [{ roles: [{ id: DEV, name: 'dev' }, { hidden: true }, { hidden: true }] }],
+            exclude: [{ roles: [{ hidden: true }] }],
+          },
+          degraded: { clauses: ['match.0.roles', 'exclude.0.roles'] },
+        },
+      },
+    });
+    expect(JSON.stringify(got)).not.toContain(OPS);
+    expect(JSON.stringify(got)).not.toContain('roleConditionsUnavailable');
+    expect(s.roleReader.readMembers).not.toHaveBeenCalled();
+
+    expect(await items(s)).toMatchObject({ response: { degraded: { clauses: ['match.0.roles', 'exclude.0.roles'] } } });
+    expect(s.roleReader.readMembers.mock.calls).toEqual([[[DEV]]]);
+    expect(planOf(s)).toEqual({
+      match: [{ kind: 'user', field: 'creator', userIds: [OTHER] }],
+      exclude: [{ kind: 'user', field: 'creator', userIds: [] }],
+    });
+  });
+
+  it('reports nothing for a visible role without members', async () => {
+    const s = setup({ found: record({ definition: withRoles([DEV]) }), catalog: catalog([DEV, 'dev']) });
+    const result = await items(s);
+    expect((result as { response: { degraded?: unknown } }).response.degraded).toBeUndefined();
+    expect(planOf(s)).toMatchObject({ match: [{ userIds: [] }] });
+  });
+
+  it('drops a role the reader lost between the membership read and the second catalog read', async () => {
+    const s = setup({ found: record({ definition: withRoles([DEV, OPS]) }), members: { [DEV]: [OWNER], [OPS]: [OTHER] } });
+    s.roleReader.readCatalog.mockResolvedValueOnce(catalog([DEV, 'dev'], [OPS, 'ops'])).mockResolvedValueOnce(catalog([DEV, 'dev']));
+    expect(await items(s)).toMatchObject({ response: { degraded: { clauses: ['match.0.roles'] } } });
+    expect(s.roleReader.readCatalog).toHaveBeenCalledTimes(2);
+    expect(planOf(s)).toMatchObject({ match: [{ userIds: [OWNER] }] });
+  });
+
+  it('reads no catalog and no membership for a feed without roles or a feed the caller cannot see', async () => {
+    const free = setup();
+    await items(free);
+    await free.services.getFeed({ ...actor, feedId: FEED });
+    const unseen = setup({ found: record({ ownerId: OTHER, definition: withRoles([DEV]) }) });
+    await items(unseen);
+    await unseen.services.getFeed({ ...actor, feedId: FEED });
+    for (const s of [free, unseen]) {
+      expect(s.roleReader.readCatalog).not.toHaveBeenCalled();
+      expect(s.roleReader.readMembers).not.toHaveBeenCalled();
+    }
+  });
+
+  it('expands hundreds of members of only the visible roles in one read', async () => {
+    const members = Array.from({ length: 501 }, (_, i) => id(2000 + i));
+    const s = setup({
+      found: record({ definition: withRoles([DEV], [OPS]) }),
+      catalog: catalog([DEV, 'dev'], [OPS, 'ops']),
+      members: { [DEV]: members, [OPS]: [] },
+    });
+    await items(s);
+    expect(s.roleReader.readMembers.mock.calls).toEqual([[[DEV, OPS]]]);
+    expect(planOf(s)).toMatchObject({ match: [{ userIds: members }] });
+    expect(s.pages.findFeedPage).toHaveBeenCalledTimes(1);
+  });
+
+  it('passes a failed catalog or membership read on instead of answering an empty result', async () => {
+    const found = record({ definition: withRoles([DEV]) });
+    for (const method of ['readCatalog', 'readMembers'] as const) {
+      const s = setup({ found, catalog: catalog([DEV, 'dev']) });
+      s.roleReader[method].mockRejectedValueOnce(new Error(`${method} failed`));
+      await expect(items(s)).rejects.toThrow(`${method} failed`);
+      expect(s.pages.findFeedPage).not.toHaveBeenCalled();
+    }
+  });
+
+  it('replaces a driver error of the expanded Page query with a fixed one, and keeps the timeout result', async () => {
+    const s = setup({ found: record({ definition: withRoles([DEV]) }), catalog: catalog([DEV, 'dev']) });
+    s.pages.findFeedPage.mockRejectedValueOnce(new Error(`bad filter ${OTHER}`));
+    const thrown = (await items(s).catch((err: unknown) => err)) as Error & { cause?: unknown };
+    expect([thrown.message, thrown.cause]).toEqual(['feed page query failed', undefined]);
+    s.pages.findFeedPage.mockRejectedValueOnce(new FeedPageQueryTimeoutError());
+    expect(await items(s)).toEqual({ kind: 'unavailable' });
+  });
+
+  it('asks no membership under the legacy authority', async () => {
+    const s = setup({ found: record({ definition: withRoles([DEV]) }), catalog: { available: false, roles: [] } });
+    expect(await items(s)).toMatchObject({ kind: 'validation-error' });
+    expect(s.roleReader.readMembers).not.toHaveBeenCalled();
+    expect(s.pages.findFeedPage).not.toHaveBeenCalled();
   });
 });

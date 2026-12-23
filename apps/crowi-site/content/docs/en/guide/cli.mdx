@@ -385,7 +385,7 @@ crowi login https://wiki.example.com --scope "pages:read pages:write feeds:read 
 
 The commands are `crowi feed list`, `crowi feed show <id>`, `crowi feed read <id>`, `crowi feed preview`, `crowi feed create`, `crowi feed edit <id>`, `crowi feed delete <id>` and `crowi feed schema` (the grammar and the conditions this server supports).
 
-A definition is JSON given with `--file <path>` or `--stdin`, or built from flags: `--path-glob`, `--path-prefix`, `--author`, `--last-updater` (each repeatable, one condition per flag name) and `--within <n><h|d|w>` (updated within). Choose one of the three; the flags and a JSON source cannot be combined. The definition, name and description are checked before anything is sent, and a mistake is reported with its position, such as `definition.match.0.field: ...`.
+A definition is JSON given with `--file <path>` or `--stdin`, or built from flags: `--path-glob`, `--path-prefix`, `--author`, `--author-role`, `--last-updater` (each repeatable, one condition per flag name) and `--within <n><h|d|w>` (updated within). Choose one of the three; the flags and a JSON source cannot be combined. The definition, name and description are checked before anything is sent, and a mistake is reported with its position, such as `definition.match.0.field: ...`.
 
 For example, "everyone's daily reports from the last two weeks, except my own" (`depth` `min: 6` keeps the day pages and the reports under them, and drops the month and year folders):
 
@@ -410,7 +410,16 @@ crowi feed create --name "Team daily reports" --visibility workspace --file dail
 crowi feed read <id>
 ```
 
-A `workspace` feed's name, description and every string in its definition are visible to every active user, whatever pages they can read; `create` and `edit` print that notice. `edit` changes only what you give it, and `--clear-description` removes the description.
+`--author-role` takes a role's display name and matches pages created by a member of that role ([Narrowing authors by role](./search#narrowing-authors-by-role)). With `--author`, a page matches either one.
+
+```bash
+crowi feed schema                                       # availability and the roles you can select
+crowi feed preview --author-role "Engineering" --within 7d
+```
+
+A wiki with the older permission system does not support role conditions, and `preview` or `create` with a role, or `read` of a saved feed that names one, exits `6`. Reading a feed that names a role you cannot select treats it as a role with no members and warns on stderr: users and "the person viewing this feed" in the same author condition still match, a match condition naming only that role returns nothing, and an exclusion naming only that role excludes nothing. A token without `roles:read` can select only the roles you belong to.
+
+A `workspace` feed's name, description, path values, usernames and keywords are visible to every active user, whatever pages they can read. Role names are shown only to readers who can select those roles, but readers may infer role membership from the authors of pages they can read. `create` and `edit` print that notice. `edit` changes only what you give it, and `--clear-description` removes the description.
 
 ### Polling a feed
 

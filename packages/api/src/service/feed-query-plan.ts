@@ -3,8 +3,10 @@ import type { FeedCondition, FeedDefinition } from '@crowi/api-contract';
 import { isValidObjectId } from 'src/util/object-id';
 import type { FeedPageType } from 'src/util/page-type';
 
-/** A definition as stored: every user and role reference is an id. */
-export type StoredFeedDefinition = FeedDefinition;
+type StoredFeedCondition = Exclude<FeedCondition, { field: 'author' }> | Omit<Extract<FeedCondition, { field: 'author' }>, 'expectedRoleIds'>;
+
+/** A definition as stored: every user and role reference is an id, and the request-only `expectedRoleIds` is gone. */
+export type StoredFeedDefinition = Omit<FeedDefinition, 'match' | 'exclude'> & { match: StoredFeedCondition[]; exclude?: StoredFeedCondition[] };
 
 export type FeedPathPlanValue = Readonly<{ op: 'exact'; path: string }> | Readonly<{ op: 'prefix' | 'glob'; segments: readonly (string | '*')[] }>;
 
@@ -33,6 +35,8 @@ export type FeedQueryCompileInput = Readonly<{
   definition: StoredFeedDefinition;
   readerId: string;
   now: Date;
+  /** Member user ids by stored role id. A role without an entry selects nobody. */
+  roleMembers: ReadonlyMap<string, readonly string[]>;
 }>;
 
 const UNIT_MS = { h: 60 * 60 * 1000, d: 24 * 60 * 60 * 1000, w: 7 * 24 * 60 * 60 * 1000 } as const;
@@ -52,7 +56,23 @@ const compileUserIds = (condition: { users?: readonly string[]; viewer?: true },
   return [...new Set(condition.viewer ? [...ids, readerId] : ids)];
 };
 
-const compileClause = (condition: FeedCondition, clausePath: string, { readerId, now }: FeedQueryCompileInput): FeedQueryClause => {
+const compileAuthorIds = (
+  condition: Extract<StoredFeedCondition, { field: 'author' }>,
+  clausePath: string,
+  { readerId, roleMembers }: FeedQueryCompileInput,
+): string[] => {
+  if ('expectedRoleIds' in condition) {
+    throw new FeedPlanValidationError(`${clausePath}.expectedRoleIds`, 'is not part of a stored definition');
+  }
+  const roleIds = condition.roles ?? [];
+  roleIds.forEach((id, index) => {
+    if (!isValidObjectId(id)) throw new FeedPlanValidationError(`${clausePath}.roles.${index}`, 'is not a role reference');
+  });
+  return [...new Set([...compileUserIds(condition, readerId, clausePath), ...roleIds.flatMap((id) => roleMembers.get(id) ?? [])])];
+};
+
+const compileClause = (condition: StoredFeedCondition, clausePath: string, input: FeedQueryCompileInput): FeedQueryClause => {
+  const { readerId, now } = input;
   switch (condition.field) {
     case 'path': {
       const { op } = condition;
@@ -68,10 +88,7 @@ const compileClause = (condition: FeedCondition, clausePath: string, { readerId,
         ...(condition.max !== undefined ? { max: condition.max } : {}),
       };
     case 'author':
-      if (condition.roles !== undefined) {
-        throw new FeedPlanValidationError(`${clausePath}.roles`, 'roles is not available until role-based access conditions are enabled');
-      }
-      return { kind: 'user', field: 'creator', userIds: compileUserIds(condition, readerId, clausePath) };
+      return { kind: 'user', field: 'creator', userIds: compileAuthorIds(condition, clausePath, input) };
     case 'lastUpdater':
       return { kind: 'user', field: 'lastUpdateUser', userIds: compileUserIds(condition, readerId, clausePath) };
     case 'createdAt':

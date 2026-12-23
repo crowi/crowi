@@ -214,6 +214,35 @@ export async function hasRoleMembersPrimary(crowi: Crowi, roleId: Types.ObjectId
   return guarded(MODULE, async () => (await compileUserAuthorizationState(crowi).exists({ roleIds: roleId }).read('primary')) != null);
 }
 
+const ROLE_MEMBERS_MAX_TIME_MS = 2000;
+
+/**
+ * Every (role, user) pair of `roleIds` from the settled Role sets on the primary, whatever the account's status. The
+ * RoleMembership rows are only materialized afterwards, so they are not read.
+ */
+export async function readRoleMembersByRoleIdsPrimary(
+  crowi: Crowi,
+  roleIds: readonly Types.ObjectId[],
+): Promise<readonly Readonly<{ roleId: Types.ObjectId; userId: Types.ObjectId }>[]> {
+  if (roleIds.length === 0) return [];
+  return guarded(MODULE, async () => {
+    const wanted = new Map(roleIds.map((id) => [hex(id), id]));
+    const rows = await compileUserAuthorizationState(crowi)
+      .find({ roleIds: { $in: [...roleIds] } })
+      .select('-_id userId roleIds')
+      .read('primary')
+      .maxTimeMS(ROLE_MEMBERS_MAX_TIME_MS)
+      .lean<{ userId: Types.ObjectId; roleIds: Types.ObjectId[] }[]>()
+      .exec();
+    return rows.flatMap(({ userId, roleIds: held }) =>
+      held.flatMap((id) => {
+        const roleId = wanted.get(hex(id));
+        return roleId ? [{ roleId, userId }] : [];
+      }),
+    );
+  });
+}
+
 /**
  * The first ACTIVE member of `roleId`, in user-id order, that is not in `excludeUserIds`. The
  * search is bounded — 20 batches of 50 candidates — and gives up with `null` rather than scanning

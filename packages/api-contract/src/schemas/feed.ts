@@ -9,8 +9,9 @@ import { DeletedUserMarkerSchema } from './user-public';
 /**
  * RFC-0027 — customized feeds: definition grammar, caps, cursor and request / response shapes.
  *
- * The grammar carries `text` and `author.roles` although they are not evaluated yet; `FeedDefinitionSchema` rejects them
- * with one definition-level gate, so enabling them later only removes a condition.
+ * The grammar carries `text` although it is not evaluated yet; `FeedDefinitionSchema` rejects it with one
+ * definition-level gate, so enabling it later only removes a condition. Whether `author.roles` can be used depends on the
+ * wiki's authorization mode, which only the server knows.
  */
 
 export const FEED_SCHEMA_VERSION = 1;
@@ -46,7 +47,7 @@ export const FeedCursorSchema = z
   .regex(/^[A-Za-z0-9_-]+$/)
   .describe(
     'Opaque base64url cursor. It is a position, not a filter: it is not signed, not bound to a feed definition and never expires, ' +
-      'and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission or path change ' +
+      'and it grants no extra access. Used as `since` it is a timestamp watermark, not a complete change log: a permission, path or role membership change ' +
       "makes pages appear or disappear without producing a new item (no backfill), a move that keeps a page's updatedAt is invisible to it, " +
       'and there are no removal events. To poll, follow nextCursor with the same since until it is absent, then store newestCursor.',
   );
@@ -71,7 +72,10 @@ const FeedPathValueSchema = withoutControlCharacters(z.string().min(1).max(FEED_
 );
 
 const FeedUsernameRefSchema = withoutControlCharacters(z.string().min(1).max(64));
-const FeedRoleNameSchema = withoutControlCharacters(z.string().min(1).max(100));
+// An existing Role keeps whatever display name it was stored with; the definition byte cap bounds the total.
+const FeedRoleNameSchema = z.string().min(1).max(FEED_LIMITS.maxDefinitionBytes);
+
+const FeedRoleIdSchema = z.string().regex(/^[0-9a-f]{24}$/);
 
 export const FeedPathOpSchema = z.enum(['prefix', 'glob', 'exact']);
 export type FeedPathOp = z.infer<typeof FeedPathOpSchema>;
@@ -159,15 +163,22 @@ export type FeedTextCondition = z.infer<typeof FeedTextConditionSchema>;
 
 const REQUIRES_SELECTOR = 'needs at least one selector';
 
-// The request and response grammars differ only in how users and roles are referenced.
-function userConditionSchemas<U extends z.ZodType, R extends z.ZodType>(userRef: U, roleRef: R) {
+// The request and response grammars differ in how users and roles are referenced, and only a request may carry `expectedRoleIds`.
+function userConditionSchemas<U extends z.ZodType, R extends z.ZodType, A extends z.ZodRawShape>(userRef: U, roleRef: R, authorExtras: A) {
   const users = z.array(userRef).min(1).max(FEED_LIMITS.maxValuesPerCondition).optional();
   const viewer = z.literal(true).optional();
   const author = z
-    .object({ field: z.literal('author'), users, viewer, roles: z.array(roleRef).min(1).max(FEED_LIMITS.maxValuesPerCondition).optional() })
+    .object({
+      field: z.literal('author'),
+      users,
+      viewer,
+      roles: z.array(roleRef).min(1).max(FEED_LIMITS.maxValuesPerCondition).optional(),
+      ...authorExtras,
+    })
     .strict()
     .superRefine((condition, ctx) => {
-      if (condition.users === undefined && condition.viewer === undefined && condition.roles === undefined) {
+      const { users: chosen, viewer: self, roles } = condition as { users?: unknown; viewer?: unknown; roles?: unknown };
+      if (chosen === undefined && self === undefined && roles === undefined) {
         ctx.addIssue({ code: 'custom', path: [], message: REQUIRES_SELECTOR });
       }
     });
@@ -182,9 +193,22 @@ function userConditionSchemas<U extends z.ZodType, R extends z.ZodType>(userRef:
   return { author, lastUpdater };
 }
 
-const requestUserConditions = userConditionSchemas(FeedUsernameRefSchema, FeedRoleNameSchema);
+const requestUserConditions = userConditionSchemas(FeedUsernameRefSchema, FeedRoleNameSchema, {
+  expectedRoleIds: z
+    .array(FeedRoleIdSchema)
+    .min(1)
+    .max(FEED_LIMITS.maxValuesPerCondition)
+    .optional()
+    .describe(
+      'Request only. The id of each entry of `roles`, in the same order, as picked from the schema roles. The request is refused when a name no longer resolves to that id.',
+    ),
+});
 
-export const FeedAuthorConditionSchema = requestUserConditions.author;
+export const FeedAuthorConditionSchema = requestUserConditions.author.superRefine((condition, ctx) => {
+  if (condition.expectedRoleIds !== undefined && condition.expectedRoleIds.length !== condition.roles?.length) {
+    ctx.addIssue({ code: 'custom', path: ['expectedRoleIds'], message: 'needs one id for each entry of roles' });
+  }
+});
 export type FeedAuthorCondition = z.infer<typeof FeedAuthorConditionSchema>;
 export const FeedLastUpdaterConditionSchema = requestUserConditions.lastUpdater;
 export type FeedLastUpdaterCondition = z.infer<typeof FeedLastUpdaterConditionSchema>;
@@ -226,9 +250,6 @@ export const FeedDefinitionSchema = z
     }
     for (const { condition, path } of clauses) {
       if (condition.field === 'text') issue([...path, 'field'], 'text is not available until keyword feeds are enabled');
-      if (condition.field === 'author' && condition.roles !== undefined) {
-        issue([...path, 'roles'], 'roles is not available until role-based access conditions are enabled');
-      }
     }
     if (clauses.length > FEED_LIMITS.maxConditions) {
       issue([], `at most ${FEED_LIMITS.maxConditions} conditions across match and exclude`);
@@ -257,13 +278,14 @@ export const FeedUserRefSchema = z.object({
 });
 export type FeedUserRef = z.infer<typeof FeedUserRefSchema>;
 
-export const FeedRoleRefSchema = z.union([z.object({ id: z.string(), name: z.string() }), z.object({ id: z.string(), hidden: z.literal(true) })]);
+/** A role the reader cannot select (or that no longer exists) carries no id and no name. */
+export const FeedRoleRefSchema = z.union([z.object({ id: z.string(), name: z.string() }).strict(), z.object({ hidden: z.literal(true) }).strict()]);
 export type FeedRoleRef = z.infer<typeof FeedRoleRefSchema>;
 
 export const FeedOwnerSchema = FeedUserRefSchema;
 export type FeedOwner = z.infer<typeof FeedOwnerSchema>;
 
-const responseUserConditions = userConditionSchemas(FeedUserRefSchema, FeedRoleRefSchema);
+const responseUserConditions = userConditionSchemas(FeedUserRefSchema, FeedRoleRefSchema, {});
 
 const FeedResponseConditionSchema = z.discriminatedUnion('field', [
   FeedPathConditionSchema,
@@ -286,8 +308,11 @@ export const FeedResponseDefinitionSchema = z
   .strict();
 export type FeedResponseDefinition = z.infer<typeof FeedResponseDefinitionSchema>;
 
-/** Clauses that could not be evaluated, as dot and index paths such as `match.2.roles`. */
-export const FeedDegradedSchema = z.object({ clauses: z.array(z.string()) });
+/**
+ * Clauses that could not be evaluated, as dot and index paths such as `match.2.roles`. `roleConditionsUnavailable` is set
+ * when the wiki's authorization mode cannot evaluate role conditions at all.
+ */
+export const FeedDegradedSchema = z.object({ clauses: z.array(z.string()), roleConditionsUnavailable: z.literal(true).optional() });
 export type FeedDegraded = z.infer<typeof FeedDegradedSchema>;
 
 export const FeedSummarySchema = z.object({
@@ -354,7 +379,7 @@ export const FeedItemsRequestSchema = z.object({
   cursor: FeedCursorSchema.optional(),
   since: FeedCursorSchema.optional().describe(
     'Only items strictly newer than this cursor position (a timestamp watermark, not a complete change log). ' +
-      'A permission change or a path change makes pages appear or disappear from the feed without producing a new item (no backfill); ' +
+      'A permission change, a path change or a role membership change makes pages appear or disappear from the feed without producing a new item (no backfill); ' +
       "a move that keeps a page's updatedAt is invisible to since; there are no removal events. " +
       'To poll: follow nextCursor with the same since until it is absent, then store newestCursor as the next since.',
   ),

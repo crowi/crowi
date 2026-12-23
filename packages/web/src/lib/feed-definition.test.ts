@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   buildCreateFeedPayload,
   buildUpdateFeedPayload,
+  describeDegradedClauses,
   describeFeedDefinition,
   type FeedFormCondition,
   type FeedFormDefinition,
@@ -18,9 +19,18 @@ import {
   toLocalDateTimeInput,
   validateFeedForm,
 } from './feed-definition';
-import { DELETED_FEED_USER, FEED_OWNER, makeFeedResponseDefinition, makeFeedSchemaResponse } from './test-utils/feed-factories';
+import {
+  DELETED_FEED_USER,
+  FEED_OWNER,
+  FEED_ROLES,
+  makeFeedResponseDefinition,
+  makeFeedSchemaResponse,
+  makeRoleSchemaResponse,
+} from './test-utils/feed-factories';
 
-const { limits, conditions } = makeFeedSchemaResponse();
+const catalog = makeRoleSchemaResponse();
+const { limits, conditions } = catalog;
+const [DESIGN, PLATFORM] = FEED_ROLES;
 const PATH = { field: 'path', op: 'prefix', values: ['/projects'] } as const;
 const FIELDS = { name: 'Daily', description: '', visibility: 'private' as const };
 
@@ -28,7 +38,7 @@ const definitionOf = (match: unknown[], rest: Partial<FeedResponseDefinition> = 
   makeFeedResponseDefinition({ match: match as FeedResponseDefinition['match'], ...rest });
 const formOf = (match: unknown[], rest: Partial<FeedResponseDefinition> = {}) => toFeedFormDefinition(definitionOf(match, rest)).definition;
 const initialOf = (definition: FeedResponseDefinition) => ({ name: 'Daily', description: null, visibility: 'private' as const, definition });
-const check = (form: FeedFormDefinition) => validateFeedForm(form, limits, conditions);
+const check = (form: FeedFormDefinition) => validateFeedForm(form, limits, conditions, catalog);
 
 const pathRow = (values: string[], op: 'prefix' | 'exact' | 'glob' = 'prefix'): FeedFormCondition => ({ id: newConditionId(), kind: 'path', op, values });
 const formWith = (match: FeedFormCondition[], exclude: FeedFormCondition[] = []): FeedFormDefinition => ({
@@ -66,7 +76,7 @@ describe('toFeedFormDefinition / toFeedRequestDefinition', () => {
 
     expect(lockedCount).toBe(0);
     expect(form.match.map((row) => row.kind)).toEqual(['path', 'depth', 'author', 'lastUpdater', 'createdAt', 'updatedAt', 'type']);
-    expect(toFeedRequestDefinition(form).definition).toEqual({
+    expect(toFeedRequestDefinition(form, catalog).definition).toEqual({
       ...definition,
       match: definition.match.map((clause) => ('users' in clause ? { ...clause, users: ['alice'] } : clause)),
     });
@@ -76,7 +86,7 @@ describe('toFeedFormDefinition / toFeedRequestDefinition', () => {
   it('keeps unknown, unsupported and extended clauses as locked rows, mapping only the refs', () => {
     const clauses = [
       { field: 'commenter', users: [FEED_OWNER], weight: 2 },
-      { field: 'author', roles: [{ id: 'r1', name: 'eng' }] },
+      { field: 'author', roles: [DESIGN], extra: true },
       { field: 'text', query: 'release' },
       { ...PATH, caseInsensitive: true },
       { field: 'path', op: 'regex', values: ['/a'] },
@@ -92,9 +102,9 @@ describe('toFeedFormDefinition / toFeedRequestDefinition', () => {
       'unsupported',
     ]);
     expect([hasDeletedUser, hasHiddenRole]).toEqual([false, false]);
-    expect(toFeedRequestDefinition(form).definition.match).toEqual([
+    expect(toFeedRequestDefinition(form, catalog).definition.match).toEqual([
       { field: 'commenter', users: ['alice'], weight: 2 },
-      { field: 'author', roles: ['eng'] },
+      { field: 'author', roles: ['Design'], expectedRoleIds: [DESIGN.id], extra: true },
       { field: 'text', query: 'release' },
       { ...PATH, caseInsensitive: true },
       { field: 'path', op: 'regex', values: ['/a'] },
@@ -115,14 +125,14 @@ describe('toFeedFormDefinition / toFeedRequestDefinition', () => {
     const editable = toFeedFormDefinition(definitionOf([{ field: 'author', users: [DELETED_FEED_USER] }]));
     expect(editable.definition.match[0].kind).toBe('author');
     expect(editable.hasDeletedUser).toBe(true);
-    expect(toFeedRequestDefinition(editable.definition).blockedByDeletedUser).toBe(true);
+    expect(toFeedRequestDefinition(editable.definition, catalog).blockedByDeletedUser).toBe(true);
     // The banner reports it; the values themselves are not invalid.
     expect(check(editable.definition).valid).toBe(true);
 
-    const locked = toFeedFormDefinition(definitionOf([{ field: 'author', users: [DELETED_FEED_USER], roles: [{ id: 'r1', hidden: true }] }]));
+    const locked = toFeedFormDefinition(definitionOf([{ field: 'author', users: [DELETED_FEED_USER], roles: [{ hidden: true }], extra: true }]));
     expect(locked.definition.match[0].kind).toBe('locked');
     expect([locked.hasDeletedUser, locked.hasHiddenRole]).toEqual([true, true]);
-    const request = toFeedRequestDefinition(locked.definition);
+    const request = toFeedRequestDefinition(locked.definition, catalog);
     expect([request.blockedByDeletedUser, request.blockedByHiddenRole]).toEqual([true, true]);
   });
 
@@ -132,12 +142,12 @@ describe('toFeedFormDefinition / toFeedRequestDefinition', () => {
       expect(form.lockedDefinition).toBe(true);
       expect(form.match).toEqual([]);
       expect(check(form).valid).toBe(true);
-      expect(buildUpdateFeedPayload(initialOf(definitionOf([PATH], rest)), form, { ...FIELDS, name: 'New' }, limits)).toEqual({ name: 'New' });
+      expect(buildUpdateFeedPayload(initialOf(definitionOf([PATH], rest)), form, { ...FIELDS, name: 'New' }, limits, catalog)).toEqual({ name: 'New' });
     }
   });
 
   it('serializes independently of key order', () => {
-    const a = toFeedRequestDefinition(formOf([PATH])).definition;
+    const a = toFeedRequestDefinition(formOf([PATH]), catalog).definition;
     const b = JSON.parse('{"sort":{"dir":"desc","by":"updatedAt"},"match":[{"values":["/projects"],"op":"prefix","field":"path"}],"schemaVersion":1}');
     expect(serializeFeedDefinition(a)).toBe(serializeFeedDefinition(b));
   });
@@ -155,8 +165,8 @@ describe('date and time conditions', () => {
       const definition = definitionOf([{ field: 'updatedAt', after }]);
       const form = toFeedFormDefinition(definition).definition;
       expect(form.match[0]).toMatchObject({ kind: 'updatedAt', start: 'after', after });
-      expect(toFeedRequestDefinition(form).definition.match[0]).toEqual({ field: 'updatedAt', after });
-      expect(buildUpdateFeedPayload(initialOf(definition), form, FIELDS, limits)).toBeNull();
+      expect(toFeedRequestDefinition(form, catalog).definition.match[0]).toEqual({ field: 'updatedAt', after });
+      expect(buildUpdateFeedPayload(initialOf(definition), form, FIELDS, limits, catalog)).toBeNull();
       expect(toLocalDateTimeInput(after)).toBe('2026-01-01T09:00:00');
     }
     expect(fromLocalDateTimeInput('2026-01-01T09:00:30')).toBe('2026-01-01T00:00:30Z');
@@ -173,7 +183,7 @@ describe('date and time conditions', () => {
 
 describe('payloads', () => {
   it('creates without an empty description', () => {
-    const payload = buildCreateFeedPayload(formWith([pathRow(['/a', ''])]), { ...FIELDS, description: '  ', visibility: 'workspace' }, limits);
+    const payload = buildCreateFeedPayload(formWith([pathRow(['/a', ''])]), { ...FIELDS, description: '  ', visibility: 'workspace' }, limits, catalog);
     expect(payload).toEqual({
       name: 'Daily',
       visibility: 'workspace',
@@ -186,9 +196,9 @@ describe('payloads', () => {
     const initial = { ...initialOf(definition), description: 'old' };
     const form = toFeedFormDefinition(definition).definition;
 
-    expect(buildUpdateFeedPayload(initial, form, { ...FIELDS, description: 'old' }, limits)).toBeNull();
-    expect(buildUpdateFeedPayload(initial, form, FIELDS, limits)).toEqual({ description: null });
-    expect(buildUpdateFeedPayload(initial, formWith([pathRow(['/b'])]), { ...FIELDS, description: 'old' }, limits)).toEqual({
+    expect(buildUpdateFeedPayload(initial, form, { ...FIELDS, description: 'old' }, limits, catalog)).toBeNull();
+    expect(buildUpdateFeedPayload(initial, form, FIELDS, limits, catalog)).toEqual({ description: null });
+    expect(buildUpdateFeedPayload(initial, formWith([pathRow(['/b'])]), { ...FIELDS, description: 'old' }, limits, catalog)).toEqual({
       definition: expect.objectContaining({ match: [{ field: 'path', op: 'prefix', values: ['/b'] }] }),
     });
   });
@@ -200,16 +210,16 @@ describe('payloads', () => {
     if (row.kind !== 'author') throw new Error('expected an author row');
     const changed = formWith([row, pathRow(['/b'])]);
 
-    expect(buildUpdateFeedPayload(initialOf(definition), changed, { ...FIELDS, name: 'New' }, limits)).toEqual({ name: 'New' });
+    expect(buildUpdateFeedPayload(initialOf(definition), changed, { ...FIELDS, name: 'New' }, limits, catalog)).toEqual({ name: 'New' });
     const broken = formWith([pathRow(['bad'])]);
-    expect(validateFeedForm(broken, limits, conditions, { detailsOnly: true, fields: FIELDS }).valid).toBe(true);
-    expect(validateFeedForm(broken, limits, conditions, { detailsOnly: true, fields: { ...FIELDS, name: ' ' } }).fieldErrors).toEqual({
+    expect(validateFeedForm(broken, limits, conditions, catalog, { detailsOnly: true, fields: FIELDS }).valid).toBe(true);
+    expect(validateFeedForm(broken, limits, conditions, catalog, { detailsOnly: true, fields: { ...FIELDS, name: ' ' } }).fieldErrors).toEqual({
       name: m['feeds.builder.required'](),
     });
 
     row.users = [{ id: newConditionId(), user: { id: 'u2', username: 'bob', name: 'Bob' } }];
-    expect(toFeedRequestDefinition(form).blockedByDeletedUser).toBe(false);
-    expect(buildUpdateFeedPayload(initialOf(definition), form, FIELDS, limits)).toEqual({
+    expect(toFeedRequestDefinition(form, catalog).blockedByDeletedUser).toBe(false);
+    expect(buildUpdateFeedPayload(initialOf(definition), form, FIELDS, limits, catalog)).toEqual({
       definition: expect.objectContaining({ match: [{ field: 'author', users: ['bob'] }] }),
     });
   });
@@ -228,7 +238,7 @@ describe('validateFeedForm limits', () => {
     const filler = Array.from({ length: limits.maxConditions - rows.length }, () => pathRow(['/a']));
     expect(check(formWith([...rows, ...filler])).valid).toBe(true);
     const fields = { ...FIELDS, name: 'n'.repeat(limits.maxNameLength), description: 'd'.repeat(limits.maxDescriptionLength) };
-    expect(validateFeedForm(formWith([pathRow(['/a'])]), limits, conditions, { fields }).valid).toBe(true);
+    expect(validateFeedForm(formWith([pathRow(['/a'])]), limits, conditions, catalog, { fields }).valid).toBe(true);
   });
 
   it.each([
@@ -246,7 +256,7 @@ describe('validateFeedForm limits', () => {
     ['start without a value', timeRow({ start: 'after' })],
     ['start not before end', timeRow({ start: 'after', after: '2026-01-02T00:00:00Z', before: '2026-01-02T00:00:00Z' })],
     ['no kind of page', { id: newConditionId(), kind: 'type', in: [] } as FeedFormCondition],
-    ['nobody chosen', { id: newConditionId(), kind: 'author', users: [], viewer: false } as FeedFormCondition],
+    ['nobody chosen', { id: newConditionId(), kind: 'author', users: [], viewer: false, roles: [] } as FeedFormCondition],
   ])('rejects a row with %s', (_name, row) => {
     expect(Object.keys(check(formWith([row])).rowErrors)).toEqual([row.id]);
   });
@@ -260,7 +270,7 @@ describe('validateFeedForm limits', () => {
     expect(check(formWith(huge)).formErrors).toContain(m['feeds.validation.definition_size']());
 
     const fields = { ...FIELDS, name: 'n'.repeat(limits.maxNameLength + 1), description: 'd'.repeat(limits.maxDescriptionLength + 1) };
-    expect(validateFeedForm(formWith([pathRow(['/a'])]), limits, conditions, { fields }).fieldErrors).toEqual({
+    expect(validateFeedForm(formWith([pathRow(['/a'])]), limits, conditions, catalog, { fields }).fieldErrors).toEqual({
       name: m['feeds.builder.max_length']({ max: limits.maxNameLength }),
       description: m['feeds.builder.max_length']({ max: limits.maxDescriptionLength }),
     });
@@ -294,7 +304,7 @@ describe('server validation errors', () => {
       formErrors: [],
     });
 
-    expect(localizeFeedValidationErrors(issues, form, limits, 0)).toEqual({
+    expect(localizeFeedValidationErrors(issues, form, limits, 0, catalog)).toEqual({
       fieldErrors: {
         name: m['feeds.validation.name']({ max: limits.maxNameLength }),
         description: m['feeds.validation.description']({ max: limits.maxDescriptionLength }),
@@ -312,10 +322,10 @@ describe('server validation errors', () => {
   it('reads a form-level error as the feed cap only when the owner is at it', () => {
     const issues = parseFeedValidationDetails({ fieldErrors: {}, formErrors: ['You can own at most 50 feeds'] });
     const form = formWith([pathRow(['/a'])]);
-    expect(localizeFeedValidationErrors(issues, form, limits, limits.maxFeedsPerOwner).formErrors).toEqual([
+    expect(localizeFeedValidationErrors(issues, form, limits, limits.maxFeedsPerOwner, catalog).formErrors).toEqual([
       m['feeds.validation.too_many_feeds']({ max: limits.maxFeedsPerOwner }),
     ]);
-    expect(localizeFeedValidationErrors(issues, form, limits, 1).formErrors).toEqual([m['feeds.validation.generic']()]);
+    expect(localizeFeedValidationErrors(issues, form, limits, 1, catalog).formErrors).toEqual([m['feeds.validation.generic']()]);
   });
 });
 
@@ -331,5 +341,90 @@ describe('describeFeedDefinition', () => {
       exclude: [{ kind: 'type', in: ['user'] }],
       lockedDefinition: false,
     });
+  });
+});
+
+describe('role conditions', () => {
+  const authorWith = (roles: unknown[], extra: Record<string, unknown> = {}) => ({ field: 'author', roles, ...extra });
+  const rowOf = (form: FeedFormDefinition) => {
+    const row = form.match[0];
+    if (row.kind !== 'author') throw new Error('expected an author row');
+    return row;
+  };
+
+  it('turns role refs into an editable row and sends current names with the picked ids', () => {
+    const definition = definitionOf([authorWith([{ id: DESIGN.id, name: 'Old name' }, PLATFORM])]);
+    const form = toFeedFormDefinition(definition).definition;
+
+    expect(form.match[0]).toMatchObject({ kind: 'author', roles: [{ id: DESIGN.id }, PLATFORM], viewer: false });
+    expect(toFeedRequestDefinition(form, catalog).definition.match[0]).toEqual({
+      field: 'author',
+      roles: ['Design', 'Platform'],
+      expectedRoleIds: [DESIGN.id, PLATFORM.id],
+    });
+    expect(check(form).valid).toBe(true);
+    // A rename is not a change of conditions, so only the description goes out.
+    expect(buildUpdateFeedPayload(initialOf(definition), form, { ...FIELDS, description: 'new' }, limits, catalog)).toEqual({ description: 'new' });
+    expect(buildUpdateFeedPayload(initialOf(definition), form, FIELDS, limits, undefined)).toBeNull();
+  });
+
+  it.each([
+    ['hidden', { hidden: true }, catalog],
+    ['not listed', { id: 'c'.repeat(24), name: 'Gone' }, catalog],
+    ['unreadable', DESIGN, undefined],
+    ['unsupported here', DESIGN, makeFeedSchemaResponse()],
+  ])('blocks a role that is %s until it is removed or replaced', (_label, ref, current) => {
+    const definition = definitionOf([authorWith([ref])]);
+    const form = toFeedFormDefinition(definition).definition;
+    const request = toFeedRequestDefinition(form, current);
+
+    expect([request.blockedByHiddenRole, request.blockedInLockedRow]).toEqual([true, false]);
+    expect(validateFeedForm(form, limits, conditions, current).rowErrors).toEqual({ [form.match[0].id]: m['feeds.validation.role_unavailable']() });
+    expect(buildUpdateFeedPayload(initialOf(definition), form, { ...FIELDS, name: 'New' }, limits, current)).toEqual({ name: 'New' });
+
+    rowOf(form).roles = [PLATFORM];
+    expect(buildUpdateFeedPayload(initialOf(definition), form, FIELDS, limits, catalog)).toEqual({
+      definition: expect.objectContaining({ match: [{ field: 'author', roles: ['Platform'], expectedRoleIds: [PLATFORM.id] }] }),
+    });
+  });
+
+  it('sends a path-only definition once the last role is removed', () => {
+    const definition = definitionOf([authorWith([DESIGN]), PATH]);
+    const form = toFeedFormDefinition(definition).definition;
+
+    expect(buildUpdateFeedPayload(initialOf(definition), formWith([form.match[1]]), FIELDS, limits, catalog)).toEqual({
+      definition: expect.objectContaining({ match: [PATH] }),
+    });
+  });
+
+  it('accepts a role alone, asks for one selector, and caps the roles', () => {
+    const row = (roles: { id: string; name: string }[]): FeedFormCondition => ({ id: newConditionId(), kind: 'author', users: [], viewer: false, roles });
+    expect(check(formWith([row([DESIGN])])).valid).toBe(true);
+
+    const empty = row([]);
+    expect(check(formWith([empty])).rowErrors).toEqual({ [empty.id]: m['feeds.builder.condition_author_required']() });
+    const lastUpdater: FeedFormCondition = { id: newConditionId(), kind: 'lastUpdater', users: [], viewer: false };
+    expect(check(formWith([lastUpdater])).rowErrors).toEqual({ [lastUpdater.id]: m['feeds.builder.condition_users_required']() });
+
+    const many = row(Array.from({ length: limits.maxValuesPerCondition + 1 }, () => DESIGN));
+    expect(Object.keys(check(formWith([many])).rowErrors)).toEqual([many.id]);
+  });
+
+  it('writes its own copy for a refused role', () => {
+    const form = formWith([pathRow(['/a'])]);
+    const messageFor = (line: string) =>
+      localizeFeedValidationErrors(parseFeedValidationDetails({ fieldErrors: { definition: [line] }, formErrors: [] }), form, limits, 0, catalog).rowErrors[
+        form.match[0].id
+      ];
+
+    expect(messageFor('definition.match.0.roles.0: Role is not available to the caller.')).toBe(m['feeds.validation.role_unavailable']());
+    expect(messageFor('definition.match.0.roles: Role conditions require page access policies.')).toBe(m['feeds.view.degraded_role_legacy']());
+  });
+
+  it('describes roles and words degraded paths by whether this wiki supports them', () => {
+    const definition = definitionOf([authorWith([DESIGN, { hidden: true }])]);
+    expect(describeFeedDefinition(definition).match).toEqual([{ kind: 'author', users: [], roles: [DESIGN, { hidden: true }] }]);
+    expect(describeDegradedClauses(definition, ['match.0.roles'])).toEqual([m['feeds.view.degraded_role']()]);
+    expect(describeDegradedClauses(definition, ['match.0.roles'], true)).toEqual([m['feeds.view.degraded_role_legacy']()]);
   });
 });

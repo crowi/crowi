@@ -38,6 +38,44 @@ describe('feed request validation', () => {
     }
   });
 
+  it('refuses role conditions under the legacy authority on every write and on evaluation, keeping the other fields usable', async () => {
+    const roles = { ...definition, exclude: [{ field: 'author', roles: ['secret-role'] }] };
+    const expected = ['definition.exclude.0.roles: Role conditions require page access policies.'];
+    const plain = await post('/feeds', { name: 'role-free', definition });
+    expect(plain.status).toBe(201);
+    const url = `/api/feeds/${plain.body.feed.id}`;
+
+    for (const res of [
+      await post('/feeds', { name: 'x', definition: roles }),
+      await post('/feeds/preview', { definition: roles }),
+      await request(app).patch(url).set(authHeaders(token)).send({ definition: roles }),
+    ]) {
+      expect(invalid(res).fieldErrors.definition).toEqual(expected);
+      expect(res.text).not.toContain('secret-role');
+    }
+
+    // A definition saved under the policy model stays readable once the authority is legacy again.
+    const roleId = 'c'.repeat(24);
+    await crowi.model('Feed').updateOne({ _id: plain.body.feed.id }, { $set: { 'definition.exclude': [{ field: 'author', roles: [roleId] }] } });
+    const detail = await request(app).get(url).set(authHeaders(token));
+    expect(detail.status).toBe(200);
+    expect(detail.body.feed.definition.exclude).toEqual([{ field: 'author', roles: [{ hidden: true }] }]);
+    expect(detail.body.feed.degraded).toEqual({ clauses: ['exclude.0.roles'], roleConditionsUnavailable: true });
+    expect(detail.text).not.toContain(roleId);
+
+    const items = await request(app).get(`${url}/items`).set(authHeaders(token));
+    expect(invalid(items).fieldErrors.definition).toEqual(expected);
+
+    const renamed = await request(app).patch(url).set(authHeaders(token)).send({ description: 'kept' });
+    expect(renamed.status).toBe(200);
+    expect((await crowi.model('Feed').findById(plain.body.feed.id).lean())?.definition).toHaveProperty('exclude');
+  });
+
+  it('refuses a hidden role marker in a request', async () => {
+    const hidden = { ...definition, match: [{ field: 'author', roles: [{ hidden: true }] }] };
+    expect(invalid(await post('/feeds/preview', { definition: hidden })).fieldErrors.definition[0]).toMatch(/^definition\.match\.0\.roles\.0: /);
+  });
+
   it('names the offending query parameter', async () => {
     for (const path of ['/feeds?limit=0', '/feeds/507f1f77bcf86cd799439011/items?limit=0']) {
       const res = await request(app).get(`/api${path}`).set(authHeaders(token));

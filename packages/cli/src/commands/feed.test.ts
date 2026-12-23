@@ -101,7 +101,7 @@ describe('registration', () => {
   it('registers the eight subcommands and their flags', () => {
     const group = createProgram().commands.find((c) => c.name() === 'feed');
     const flags = Object.fromEntries((group?.commands ?? []).map((c) => [c.name(), c.options.map((o) => o.long)]));
-    const source = ['--file', '--stdin', '--path-glob', '--path-prefix', '--author', '--last-updater', '--within'];
+    const source = ['--file', '--stdin', '--path-glob', '--path-prefix', '--author', '--author-role', '--last-updater', '--within'];
     const format = ['--format', '--template'];
     expect(Object.keys(flags).sort()).toEqual(['create', 'delete', 'edit', 'list', 'preview', 'read', 'schema', 'show']);
     expect(flags.list).toEqual(expect.arrayContaining(['--scope', '--limit', '--cursor', ...format]));
@@ -350,6 +350,89 @@ describe('output', () => {
     await run('feed', 'show', 'f1');
     expect(out()).toContain('name: Reports');
     expect(out()).toContain('"/team/"');
+  });
+});
+
+describe('role conditions', () => {
+  const sort = { by: 'updatedAt', dir: 'desc' };
+  const roleId = 'a'.repeat(24);
+  const create = (...args: string[]) => run('feed', 'create', '--name', 'Reports', ...args);
+  const sent = () => request().body.definition;
+
+  it('sends repeated --author-role alone, or with --author as one condition', async () => {
+    answer = () => jsonResponse(201, { feed: feed() });
+    await create('--author-role', 'Design', '--author-role', 'Platform Team');
+    expect(sent()).toEqual({ schemaVersion: 1, match: [{ field: 'author', roles: ['Design', 'Platform Team'] }], sort });
+
+    fetchMock.mockClear();
+    await create('--author', 'alice', '--author-role', 'Design');
+    expect(sent().match).toEqual([{ field: 'author', users: ['alice'], roles: ['Design'] }]);
+  });
+
+  it('sends exclusions and expectedRoleIds from JSON, and refuses mixing it with the flag', async () => {
+    answer = () => jsonResponse(201, { feed: feed() });
+    const definition = {
+      schemaVersion: 1,
+      match: [{ field: 'author', roles: ['Design'], expectedRoleIds: [roleId] }],
+      exclude: [{ field: 'author', roles: ['Platform'] }],
+      sort,
+    };
+    await create('--file', file(JSON.stringify(definition)));
+    expect(sent()).toEqual(definition);
+
+    const mixed = await fail('feed', 'create', '--name', 'Reports', '--author-role', 'Design', '--file', file(JSON.stringify(definition)));
+    expect(mixed.exitCode).toBe(EXIT.INVALID);
+    const none = await fail('feed', 'preview');
+    expect(none.message).toContain('--author-role');
+  });
+
+  it('leaves availability to the server and exits with the validation code on its refusal', async () => {
+    answer = () =>
+      jsonResponse(
+        400,
+        errBody('VALIDATION_ERROR', 'Request validation failed', {
+          fieldErrors: { definition: ['definition.match.0.roles: Role conditions require page access policies.'] },
+          formErrors: [],
+        }),
+      );
+    const error = await fail('feed', 'preview', '--author-role', 'Design');
+    expect(error.exitCode).toBe(EXIT.INVALID);
+    expect(error.message).toBe('definition.match.0.roles: Role conditions require page access policies.');
+  });
+
+  it('shows that author.roles is unavailable, and why, in the schema', async () => {
+    const condition = { field: 'author.roles', available: false, unavailableReason: 'Role conditions require page access policies.' };
+    answer = () => jsonResponse(200, { conditions: [condition], roles: [] });
+    await run('feed', 'schema');
+
+    expect(JSON.parse(out())).toEqual({ conditions: [condition], roles: [] });
+  });
+
+  const hostile = 'a\u007fb\u009bc';
+  const roleFeed = feed({
+    definition: { schemaVersion: 1, match: [{ field: 'author', roles: [{ id: roleId, name: hostile }, { hidden: true }] }], sort },
+    degraded: { clauses: ['match.0.roles'] },
+  });
+
+  it.each([
+    ['the human view', ['feed', 'show', 'f1'], { feed: roleFeed }],
+    ['--json', ['--json', 'feed', 'show', 'f1'], { feed: roleFeed }],
+    ['the schema', ['feed', 'schema'], { roles: [{ id: roleId, name: hostile }] }],
+  ])('leaves no control character raw in %s', async (_label, args, body) => {
+    answer = () => jsonResponse(200, body);
+    await run(...args);
+
+    expect(out()).not.toMatch(/[\u007f-\u009f]/);
+    expect(out()).toContain('a\\u007fb\\u009bc');
+    if (args[0] !== 'feed' || args[1] === 'schema') expect(JSON.parse(out())).toEqual(body);
+  });
+
+  it('shows a hidden role and warns about it on stderr', async () => {
+    answer = () => jsonResponse(200, { feed: roleFeed });
+    await run('feed', 'show', 'f1');
+
+    expect(out()).toContain('"hidden": true');
+    expect(err()).toContain('not evaluated (results are incomplete): match.0.roles');
   });
 });
 

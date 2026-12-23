@@ -176,7 +176,45 @@ describe('schemas/feed other conditions', () => {
   });
 });
 
-describe('schemas/feed Phase 1 gate', () => {
+describe('schemas/feed role selectors', () => {
+  const id = (n: number) => String(n).padStart(24, '0');
+
+  it('accepts author.roles in match and exclude, alone or mixed with users and viewer', () => {
+    accepts({ field: 'author', roles: ['dev'] });
+    accepts({ field: 'author', users: ['taro'], viewer: true, roles: ['dev', ' Spaced Name '] });
+    assert.equal(FeedDefinitionSchema.safeParse(definition([PATH], { exclude: [{ field: 'author', roles: ['dev'] }] })).success, true);
+  });
+
+  it('takes any existing display name, bounded by the definition byte cap', () => {
+    accepts({ field: 'author', roles: ['x'.repeat(256), 'tab\tand\u0085control'] });
+    rejectsAt({ field: 'author', roles: [''] }, 'definition.match.0.roles.0');
+    rejectsAt({ field: 'author', roles: Array.from({ length: 51 }, (_, i) => `r${i}`) }, 'definition.match.0.roles');
+    assert.deepEqual(wireErrors(definition([{ field: 'author', roles: ['x'.repeat(FEED_LIMITS.maxDefinitionBytes)] }])), [
+      'definition: must be at most 16384 bytes when serialized',
+    ]);
+  });
+
+  it('takes expectedRoleIds only as one lowercase hex id for each entry of roles', () => {
+    accepts({ field: 'author', roles: ['a', 'b'], expectedRoleIds: [id(1), id(2)] });
+    rejectsAt({ field: 'author', roles: ['a', 'b'], expectedRoleIds: [id(1)] }, 'definition.match.0.expectedRoleIds');
+    rejectsAt({ field: 'author', users: ['taro'], expectedRoleIds: [id(1)] }, 'definition.match.0.expectedRoleIds');
+    rejectsAt({ field: 'author', roles: ['a'], expectedRoleIds: [] }, 'definition.match.0.expectedRoleIds');
+    rejectsAt({ field: 'author', roles: ['a'], expectedRoleIds: ['ABCDEFABCDEFABCDEFABCDEF'] }, 'definition.match.0.expectedRoleIds.0');
+    rejectsAt({ field: 'lastUpdater', viewer: true, expectedRoleIds: [id(1)] }, 'definition.match.0');
+  });
+
+  it('refuses a hidden marker in a request and an id or name on the hidden branch of a response', () => {
+    rejectsAt({ field: 'author', roles: [{ hidden: true }] }, 'definition.match.0.roles.0');
+    const response = (role: unknown) => FeedResponseDefinitionSchema.safeParse(definition([{ field: 'author', roles: [role] }])).success;
+    assert.equal(response({ hidden: true }), true);
+    assert.equal(response({ id: id(1), name: 'dev' }), true);
+    assert.equal(response({ id: id(1), hidden: true }), false);
+    assert.equal(response({ name: 'dev', hidden: true }), false);
+    assert.equal(FeedResponseDefinitionSchema.safeParse(definition([{ field: 'author', roles: [{ hidden: true }], expectedRoleIds: [id(1)] }])).success, false);
+  });
+});
+
+describe('schemas/feed text gate', () => {
   const TEXT = { field: 'text', query: 'hello' };
   const NOT_YET = 'text is not available until keyword feeds are enabled';
 
@@ -186,12 +224,8 @@ describe('schemas/feed Phase 1 gate', () => {
     for (const query of ['   ', 'a'.repeat(201), '\thello', 'hello\n', 'a\u009fb']) assert.ok(issues(query)?.includes('match.0.query'), JSON.stringify(query));
   });
 
-  it('rejects text in match and author.roles, naming the clause', () => {
+  it('rejects text in match, naming the clause', () => {
     assert.deepEqual(wireErrors(definition([TEXT])), [`definition.match.0.field: ${NOT_YET}`]);
-    assert.deepEqual(wireErrors(definition([PATH], { exclude: [{ field: 'author', roles: ['dev'] }] })), [
-      'definition.exclude.0.roles: roles is not available until role-based access conditions are enabled',
-    ]);
-    rejectsAt({ field: 'author', roles: ['dev'] }, 'definition.match.0.roles');
   });
 
   it('reports the grammar rules for text before the gate', () => {
@@ -271,10 +305,7 @@ describe('schemas/feed requests and responses', () => {
         {
           field: 'author',
           users: [deleted],
-          roles: [
-            { id: 'r1', name: 'dev' },
-            { id: 'r2', hidden: true },
-          ],
+          roles: [{ id: 'r1', name: 'dev' }, { hidden: true }],
         },
         { field: 'lastUpdater', users: [user] },
         { field: 'text', query: 'q' },
@@ -283,10 +314,7 @@ describe('schemas/feed requests and responses', () => {
     assert.deepEqual(parsed.match[0], {
       field: 'author',
       users: [deleted],
-      roles: [
-        { id: 'r1', name: 'dev' },
-        { id: 'r2', hidden: true },
-      ],
+      roles: [{ id: 'r1', name: 'dev' }, { hidden: true }],
     });
     assert.equal(FeedResponseDefinitionSchema.safeParse(definition([{ field: 'author', users: ['taro'] }])).success, false);
   });

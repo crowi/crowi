@@ -52,6 +52,21 @@ describe('feed route contract', () => {
     });
   });
 
+  it('describes what each reader can select and see of roles', () => {
+    const described = (route: { responses: object }, status: number) => (route.responses as Record<number, { description: string }>)[status].description;
+    for (const [route, status] of [
+      [feedRoutes.createFeedRoute, 201],
+      [feedRoutes.getFeedRoute, 200],
+      [feedRoutes.updateFeedRoute, 200],
+    ] as const) {
+      assert.match(described(route, status), /[Rr]oles the (caller|reader) cannot select are returned as hidden/);
+    }
+    for (const route of [feedRoutes.previewFeedRoute, feedRoutes.listFeedItemsRoute]) {
+      assert.match(described(route, 200), /evaluated for this reader and the roles they can select/);
+    }
+    assert.match(described(feedRoutes.getFeedSchemaRoute, 200), /with the roles the caller may select/);
+  });
+
   it('states that after and before include their boundary', () => {
     assert.match(FeedTimeConditionSchema.shape.after.description ?? '', /inclusive.*within includes the exact instant now - duration/);
     assert.match(FeedTimeConditionSchema.shape.before.description ?? '', /inclusive/);

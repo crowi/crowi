@@ -186,6 +186,9 @@ describe('Routes /api/feeds (Hono)', () => {
     expect(res.body.withinUnits).toEqual(['h', 'd', 'w']);
     expect(res.body.roles).toEqual([]);
     expect(res.body.visibility).toEqual({ values: ['private', 'workspace'], default: 'private', disclosure: FEED_WORKSPACE_NOTICE });
+    for (const phrase of ['Role names are visible only to readers who can select those roles', 'infer role membership', 'only pages they can read']) {
+      expect(FEED_WORKSPACE_NOTICE).toContain(phrase);
+    }
     expect(res.body.conditions.map((c: { field: string; available: boolean }) => [c.field, c.available])).toEqual([
       ['path', true],
       ['depth', true],
@@ -197,7 +200,8 @@ describe('Routes /api/feeds (Hono)', () => {
       ['type', true],
       ['text', false],
     ]);
-    expect(res.body.conditions[3].unavailableReason).toBe('roles is not available until role-based access conditions are enabled');
+    expect(res.body.conditions[3].unavailableReason).toBe('Role conditions require page access policies.');
+    expect(res.headers['cache-control']).toBe('private, no-store');
     expect(res.body.conditions[8].unavailableReason).toBe('text is not available until keyword feeds are enabled');
     expect(res.body.description).toContain('after and before are inclusive of their boundary');
     expect(res.body.description).toContain('then store newestCursor as the next since.');

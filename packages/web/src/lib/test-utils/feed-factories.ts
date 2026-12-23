@@ -59,3 +59,14 @@ export function makeFeedSchemaResponse(overrides: Partial<FeedSchemaResponse> = 
     ...overrides,
   };
 }
+
+/** The schema of a wiki under page access policies, listing `roles` as the ones the reader can select. */
+export function makeRoleSchemaResponse(roles: FeedSchemaResponse['roles'] = FEED_ROLES, overrides: Partial<FeedSchemaResponse> = {}): FeedSchemaResponse {
+  const schema = makeFeedSchemaResponse(overrides);
+  return { ...schema, conditions: schema.conditions.map((doc) => (doc.field === 'author.roles' ? { field: doc.field, available: true } : doc)), roles };
+}
+
+export const FEED_ROLES: FeedSchemaResponse['roles'] = [
+  { id: 'a'.repeat(24), name: 'Design' },
+  { id: 'b'.repeat(24), name: 'Platform' },
+];
