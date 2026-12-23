@@ -89,6 +89,16 @@ export function isIssuableScope(value: string): value is Scope {
   return ISSUABLE_SCOPE_SET.has(value);
 }
 
+/**
+ * The two grants an external (client ID metadata document) connector can be
+ * offered. The server compares the consent screen's submitted `scope` with these
+ * as sets, so server and web must both read them from here.
+ */
+export const EXTERNAL_SCOPE_CHOICES: Readonly<Record<'read' | 'read_write', readonly Scope[]>> = {
+  read: ['pages:read', 'feeds:read'],
+  read_write: ['pages:read', 'pages:write', 'feeds:read', 'feeds:write'],
+};
+
 const SCOPE_SET: ReadonlySet<string> = new Set(SCOPES);
 
 /** Type guard: is `value` a known catalog scope? */

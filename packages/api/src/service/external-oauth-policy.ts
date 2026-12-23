@@ -5,7 +5,7 @@
  * saved on one replica applies to the next request on all of them. The
  * in-process config snapshot (`crowi.getConfig()`) is never used here.
  */
-import type { Scope } from '@crowi/api-contract';
+import { EXTERNAL_SCOPE_CHOICES, type Scope } from '@crowi/api-contract';
 import Debug from 'debug';
 
 import type Crowi from 'src/crowi';
@@ -103,11 +103,11 @@ export async function saveExternalOAuthPolicy(crowi: Crowi, input: ExternalOAuth
 }
 
 /** The widest set of scopes an external client can ever hold. */
-export const EXTERNAL_CLIENT_SCOPES: readonly Scope[] = ['pages:read', 'pages:write'];
+export const EXTERNAL_CLIENT_SCOPES: readonly Scope[] = EXTERNAL_SCOPE_CHOICES.read_write;
 
 /** The scopes an external client may hold under `policy`. */
 export function permittedExternalScopes(policy: ExternalOAuthPolicy): readonly Scope[] {
-  return policy.scopeCap === 'read' ? ['pages:read'] : EXTERNAL_CLIENT_SCOPES;
+  return policy.scopeCap === 'read' ? EXTERNAL_SCOPE_CHOICES.read : EXTERNAL_SCOPE_CHOICES.read_write;
 }
 
 export async function readPermittedExternalScopes(crowi: Crowi): Promise<readonly Scope[]> {

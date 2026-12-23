@@ -2,6 +2,7 @@ import { crowi } from 'src/test/setup';
 
 import {
   DEFAULT_EXTERNAL_OAUTH_POLICY,
+  EXTERNAL_CLIENT_SCOPES,
   EXTERNAL_OAUTH_POLICY_KEY,
   ExternalOAuthPolicyValidationError,
   type ExternalOAuthPolicy,
@@ -44,7 +45,7 @@ describe('external OAuth policy', () => {
     await writeRaw(JSON.stringify(valid));
     expect(await readExternalOAuthPolicy(crowi)).toEqual(valid);
     await writeRaw(JSON.stringify({ ...valid, scopeCap: 'read' }));
-    expect(await readPermittedExternalScopes(crowi)).toEqual(['pages:read']);
+    expect(await readPermittedExternalScopes(crowi)).toEqual(['pages:read', 'feeds:read']);
 
     jest.spyOn(Config(), 'findOne').mockImplementation(() => {
       throw new Error('db down');
@@ -71,7 +72,9 @@ describe('external OAuth policy', () => {
     }
     expect(await readExternalOAuthPolicy(crowi)).toEqual(saved);
 
-    expect(permittedExternalScopes({ ...base, scopeCap: 'read_write' })).toEqual(['pages:read', 'pages:write']);
-    expect(permittedExternalScopes({ ...base, scopeCap: 'read' })).toEqual(['pages:read']);
+    const readWrite = ['pages:read', 'pages:write', 'feeds:read', 'feeds:write'];
+    expect(EXTERNAL_CLIENT_SCOPES).toEqual(readWrite);
+    expect(permittedExternalScopes({ ...base, scopeCap: 'read_write' })).toEqual(readWrite);
+    expect(permittedExternalScopes({ ...base, scopeCap: 'read' })).toEqual(['pages:read', 'feeds:read']);
   });
 });

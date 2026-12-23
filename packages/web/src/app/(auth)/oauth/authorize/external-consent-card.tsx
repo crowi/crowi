@@ -2,7 +2,7 @@
 
 import { useId, useState } from 'react';
 import { ShieldCheck, TriangleAlert } from 'lucide-react';
-import type { AuthorizeContextResponse } from '@crowi/api-contract';
+import { EXTERNAL_SCOPE_CHOICES, type AuthorizeContextResponse } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -11,7 +11,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 type ScopeChoice = NonNullable<AuthorizeContextResponse['scopeChoice']>;
 type Choice = ScopeChoice['preselect'];
 
-const CHOICE_SCOPE = { read: 'pages:read', read_write: 'pages:read pages:write' } as const;
+const CHOICE_SCOPE: Record<Choice, string> = { read: EXTERNAL_SCOPE_CHOICES.read.join(' '), read_write: EXTERNAL_SCOPE_CHOICES.read_write.join(' ') };
 
 export interface ExternalConsentCardProps {
   clientName: string;
@@ -23,7 +23,7 @@ export interface ExternalConsentCardProps {
   error: string | null;
   isSubmitting: boolean;
   disabled: boolean;
-  onApprove: (scope: (typeof CHOICE_SCOPE)[Choice]) => void;
+  onApprove: (scope: string) => void;
   onDeny: () => void;
 }
 

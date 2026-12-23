@@ -70,7 +70,7 @@ describe('external client records', () => {
       },
     });
     expect(await resolveCimdClientWithMetadata(crowi, CLIENT_ID, user)).toMatchObject({ kind: 'resolved', returnedToPending: false });
-    expect(await row()).toMatchObject({ status: 'active', lastMetadata: stored, allowedScopes: ['pages:read', 'pages:write'] });
+    expect(await row()).toMatchObject({ status: 'active', lastMetadata: stored, allowedScopes: ['pages:read', 'pages:write', 'feeds:read', 'feeds:write'] });
 
     // Revoked while the fetch was in flight: the metadata write leaves the status alone.
     redirects = [OTHER_REDIRECT];

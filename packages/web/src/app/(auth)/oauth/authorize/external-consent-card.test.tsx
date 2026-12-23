@@ -46,12 +46,12 @@ describe('ExternalConsentCard', () => {
     expect(screen.getByRole('group', { name: '許可する権限' })).toBeInTheDocument();
     expect(radio('読み書き')).toBeChecked();
     approve();
-    expect(onApprove).toHaveBeenLastCalledWith('pages:read pages:write');
+    expect(onApprove).toHaveBeenLastCalledWith('pages:read pages:write feeds:read feeds:write');
 
     fireEvent.click(radio('読むだけ'));
     expect(onApprove).toHaveBeenCalledTimes(1);
     approve();
-    expect(onApprove).toHaveBeenLastCalledWith('pages:read');
+    expect(onApprove).toHaveBeenLastCalledWith('pages:read feeds:read');
   });
 
   it('starts on the preselected choice', () => {
@@ -60,8 +60,8 @@ describe('ExternalConsentCard', () => {
   });
 
   it.each([
-    ['read', '読むだけ', 'pages:read'],
-    ['read_write', '書き込み (このアプリは読み取りを求めていません)', 'pages:read pages:write'],
+    ['read', '読むだけ', 'pages:read feeds:read'],
+    ['read_write', '書き込み (このアプリは読み取りを求めていません)', 'pages:read pages:write feeds:read feeds:write'],
   ] as const)('states a single %s permission without radios', (only, label, scope) => {
     const onApprove = vi.fn();
     render(<ExternalConsentCard {...props({ scopeChoice: { options: [only], preselect: only }, onApprove })} />);

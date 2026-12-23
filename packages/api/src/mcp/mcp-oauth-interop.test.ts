@@ -24,7 +24,8 @@ import { buildMcpBinding, type McpBinding, PROTECTED_RESOURCE_METADATA_PATH } fr
 import request from 'supertest';
 
 const PATH_PREFIX = '/mcp-oauth-interop-test/';
-const BOTH_SCOPES = 'pages:read pages:write';
+const BOTH_SCOPES = 'pages:read pages:write feeds:read feeds:write';
+const READ_SCOPES = 'pages:read feeds:read';
 const OPEN_POLICY = { enabled: true, allowedHosts: ['claude.ai', 'chatgpt.com'], scopeCap: 'read_write' };
 const DOCUMENTS: Record<string, Record<string, unknown>> = { [claudeAi.client_id]: claudeAi, [chatgpt.client_id]: chatgpt };
 
@@ -361,9 +362,9 @@ describe('MCP OAuth interoperability (end to end)', () => {
 
   it('a read-only cap blocks writes on the existing connection and narrows the refresh', async () => {
     await admin.savePolicy({ scopeCap: 'read' });
-    expect((await postMcp()).headers['www-authenticate']).toContain('scope="pages:read"');
+    expect((await postMcp()).headers['www-authenticate']).toContain(`scope="${READ_SCOPES}"`);
     const resourceMetadata = await request(app).get(PROTECTED_RESOURCE_METADATA_PATH);
-    expect(resourceMetadata.body.scopes_supported).toEqual(['pages:read']);
+    expect(resourceMetadata.body.scopes_supported).toEqual(READ_SCOPES.split(' '));
 
     const read = await claudeClient.callTool({ name: 'crowi_get_page', arguments: { path: `${PATH_PREFIX}written` } });
     expect(read.isError).toBeFalsy();
@@ -372,7 +373,7 @@ describe('MCP OAuth interoperability (end to end)', () => {
     expect(denied._meta?.['mcp/www_authenticate']).toBeUndefined();
     expect(await findPage('capped')).toBeNull();
 
-    expect(await refreshInto(claude)).toBe('pages:read');
+    expect(await refreshInto(claude)).toBe(READ_SCOPES);
     await admin.savePolicy();
     expect((await createPage(claudeClient, 'after-cap')).isError).toBe(true);
     expect(await findPage('after-cap')).toBeNull();
@@ -410,6 +411,8 @@ describe('MCP OAuth interoperability (end to end)', () => {
     const { redirect } = await consentAs(url, BOTH_SCOPES, { thenUnreachable: true });
     const reconnected = await finishConnection(claude, transport, redirect);
     expect((await toolNames(reconnected.client)).length).toBeGreaterThan(0);
+    // The narrowed connection above never widened; only this new consent carries the feed scopes again.
+    expect(claude.storedTokens?.scope).toBe(BOTH_SCOPES);
 
     const after = await claudeSessions();
     expect(after).toHaveLength(1);
@@ -437,15 +440,29 @@ describe('MCP OAuth interoperability (end to end)', () => {
 
     const provider = new MemoryProvider(chatgpt);
     const { transport, url } = await startAuthorization(provider);
-    const { context, redirect } = await consentAs(url, 'pages:read', { thenUnreachable: true });
+    const { context, redirect } = await consentAs(url, READ_SCOPES, { thenUnreachable: true });
     expect(context.client.metadataHost).toBe('chatgpt.com');
 
     const { client } = await finishConnection(provider, transport, redirect);
-    expect(provider.storedTokens?.scope).toBe('pages:read');
+    expect(provider.storedTokens?.scope).toBe(READ_SCOPES);
     expect(provider.refreshToken !== '').toBe(true);
     expect((await toolNames(client)).length).toBeGreaterThan(0);
     expect((await createPage(client, 'read-only')).isError).toBe(true);
     expect(await findPage('read-only')).toBeNull();
     expect(fetched.filter((clientId) => !(clientId in DOCUMENTS))).toEqual([]);
+  });
+
+  it('a client whose document declares only page scopes gets no feed scope', async () => {
+    documentsReachable = true;
+    DOCUMENTS[chatgpt.client_id] = { ...chatgpt, scope: 'pages:read pages:write' };
+    try {
+      const provider = new MemoryProvider(chatgpt);
+      const { transport, url } = await startAuthorization(provider);
+      const { redirect } = await consentAs(url, BOTH_SCOPES);
+      await finishConnection(provider, transport, redirect);
+      expect(provider.storedTokens?.scope).toBe('pages:read pages:write');
+    } finally {
+      DOCUMENTS[chatgpt.client_id] = chatgpt;
+    }
   });
 });

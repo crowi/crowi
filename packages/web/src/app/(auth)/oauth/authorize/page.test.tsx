@@ -245,7 +245,7 @@ describe('OAuth authorize page — context outcomes', () => {
     fireEvent.click(approveButton() as HTMLElement);
 
     await waitFor(() => expect(hrefAssignments).toEqual(['https://claude.ai/cb?code=c']));
-    expect(authorizePost).toHaveBeenCalledWith({ json: { context: 'handle-1', scope: 'pages:read' } }, INCLUDE);
+    expect(authorizePost).toHaveBeenCalledWith({ json: { context: 'handle-1', scope: 'pages:read feeds:read' } }, INCLUDE);
   });
 });
 
