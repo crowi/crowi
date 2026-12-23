@@ -14,6 +14,7 @@ export * from './schemas/admin/mail';
 export * from './schemas/admin/plugins';
 export * from './schemas/admin/roles';
 export * from './schemas/admin/search';
+export * from './schemas/admin/search-misses';
 export * from './schemas/admin/security';
 export * from './schemas/admin/ai-integrations';
 export * from './schemas/admin/storage';
