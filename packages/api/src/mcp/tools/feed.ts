@@ -188,7 +188,7 @@ export const feedTools: ToolDescriptor[] = [
   },
   {
     name: 'crowi_update_feed',
-    description: `Change a feed you own. Omitted fields stay as they are, \`description: null\` removes it, and a given \`definition\` replaces the whole one. ${WORKSPACE_DISCLOSURE}`,
+    description: `Change a feed you own. Omitted fields stay as they are, \`description: null\` removes it, and a given \`definition\` replaces the whole one, including conditions hidden from you. Without \`visibility\` a shared feed stays shared, so what you add is shown to everyone at once. ${WORKSPACE_DISCLOSURE}`,
     method: 'PATCH',
     path: '/feeds/{feed_id}',
     schema: UpdateFeedRequestSchema.extend({ feed_id: z.string() }).strict(),
@@ -233,7 +233,7 @@ export const feedTools: ToolDescriptor[] = [
   {
     name: 'crowi_read_feed',
     description:
-      'Evaluate a saved feed and return the pages you may read, newest first. To poll, follow `nextCursor` with the same `since` until it is absent, then store `newestCursor` as the next `since`.',
+      'Evaluate a saved feed and return the pages you may read, newest first. To poll, keep the `newestCursor` of the first page, follow `nextCursor` with the same `since` until it is absent, then use the kept value as the next `since`.',
     method: 'GET',
     path: '/feeds/{feed_id}/items',
     schema: FeedItemsRequestSchema.extend({ feed_id: z.string() }).strict(),

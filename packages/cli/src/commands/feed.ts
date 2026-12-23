@@ -257,7 +257,7 @@ export function registerFeed(program: Command): void {
     .option('--since <cursor>', 'only pages newer than a previous newestCursor')
     .option('--cursor <c>', 'continue from a previous nextCursor')
     .option('--limit <n>', 'max pages (1-100, default 50)')
-    .addHelpText('after', '\nTo poll: follow the Continue line with the same --since until there is none, then store the first Newest value.')
+    .addHelpText('after', '\nTo poll: follow the Continue line with the same --since until there is none, then store the Newest value of the first page.')
     .action(async (id: string, options: OutputModeOptions & { since?: string; cursor?: string; limit?: string }, command: Command) => {
       const { profile, globals } = requireProfile(command);
       const mode = resolveFormat({ format: options.format, template: options.template, json: globals.json });
@@ -325,12 +325,19 @@ export function registerFeed(program: Command): void {
       renderFeedValue(body, () => savedText('Created', body), globals);
     });
 
-  withDefinitionOptions(feed.command('edit <id>').description('Change a feed you own; what you do not give stays as it is'))
+  withDefinitionOptions(
+    feed
+      .command('edit <id>')
+      .description('Change a feed you own. The name, description and visibility you do not give stay; any condition option replaces the whole definition'),
+  )
     .option('--name <name>', 'new name')
     .option('--description <text>', 'new description')
     .option('--clear-description', 'remove the description')
     .option('--visibility <visibility>', 'private | workspace')
-    .addHelpText('after', SHARING_HELP)
+    .addHelpText(
+      'after',
+      `\nConditions are not merged: give every condition the feed should keep, or edit the definition "crowi feed show" prints\nand pass it with --file. A condition hidden from you is lost when you replace the definition.\n${SHARING_HELP}`,
+    )
     .action(
       async (
         id: string,

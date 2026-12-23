@@ -98,8 +98,9 @@ Feeds (saved page conditions, evaluated under the reader's own access):
   crowi_describe_feed_schema answers it.
 - \`createdAt\` is when the page draft was first opened, not when it was
   published.
-- To poll, follow \`nextCursor\` with the same \`since\` until it is absent,
-  then store \`newestCursor\` as the next \`since\`.
+- To poll, keep the \`newestCursor\` of the first page, follow \`nextCursor\`
+  with the same \`since\` until it is absent, then use the kept value as the
+  next \`since\`.
 - \`degraded\` lists clauses that could not be evaluated, so the result may not
   match the whole definition.
 - \`author\` conditions can name roles: crowi_describe_feed_schema says whether
