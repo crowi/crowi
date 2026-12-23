@@ -1,9 +1,9 @@
 'use client';
 
+import { m } from '@paraglide/messages.js';
 import { useState } from 'react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
-import { m } from '@paraglide/messages.js';
 
 export interface BackupCodesPanelProps {
   codes: string[];
@@ -39,7 +39,7 @@ export function BackupCodesPanel({ codes, acknowledging = false, onAcknowledge, 
   return (
     <div className="min-w-0 space-y-4">
       <p className="text-muted-foreground text-sm">{m['me.two_factor.codes_lead']()}</p>
-      <ul className="bg-muted space-y-1 rounded-md p-3 font-mono text-sm break-all">
+      <ul aria-label={m['me.two_factor.codes_heading']()} className="bg-muted space-y-1 rounded-md p-3 font-mono text-sm break-all">
         {codes.map((code) => (
           <li key={code}>{code}</li>
         ))}

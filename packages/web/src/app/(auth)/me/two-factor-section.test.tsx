@@ -252,6 +252,15 @@ describe('changing an enabled account', () => {
     fireEvent.click(button(submit));
   }
 
+  it('names the list of backup codes for screen readers', async () => {
+    await renderSection();
+    await submitPassword();
+    await screen.findByTestId('qr');
+    type(m['me.two_factor.setup_code_label'](), '123456');
+    fireEvent.click(button(m['me.two_factor.setup_confirm']()));
+    expect(await screen.findByRole('list', { name: m['me.two_factor.codes_heading']() })).toBeInTheDocument();
+  });
+
   it('stops before the QR code when the sign-in cookie did not come back', async () => {
     api.setup.mockResolvedValue(makeApiResponse(409, { error: { code: 'TWO_FACTOR_COOKIE_BLOCKED', message: 'no' } }));
     await renderSection();
