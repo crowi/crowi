@@ -66,6 +66,18 @@ At `/admin/wiki-guidelines`, edit as Markdown the policy for where and under wha
 - They are given to AI assistants connected through MCP when they connect, and `crowi guidelines` prints them in the CLI.
 - **Everyone who can read pages (`pages:read`) while signed in, and every MCP / CLI client, can read this text.** Do not write the names or contents of projects whose viewing is restricted.
 
+## Search misses
+
+At `/admin/search-misses`, record searches and see what people looked for and did not find.
+
+- **Recording is off by default.** Turn it on to record the searches made from then on.
+- **Stored**: the query (up to 200 characters), the number of results, the time and the kind of client (web, MCP, CLI or another API client). **Not stored**: user IDs, IP addresses, result pages or page content.
+- The number of results is what the searcher was allowed to see, so 0 results can also be caused by permissions.
+- Searches made while still typing (the suggestions in the header, and `/_search` before Enter is pressed) are not recorded.
+- The list groups queries regardless of case and spacing. By default it shows only queries whose most recent search returned no result; "Show all queries" lists every recorded query.
+- Records are kept for 90 days by default (1 to 3650 days) and then deleted. Saving a new period also applies it to the existing records.
+- Turning recording off stops new records and keeps the existing ones. "Delete stored records" removes all of them.
+
 ## Security
 
 New-user registration settings.

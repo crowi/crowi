@@ -24,6 +24,7 @@
 import { createHash } from 'node:crypto';
 import { Types } from 'mongoose';
 import type { UserDocument } from 'src/models/user';
+import { SEARCH_RECORDING_ENABLED_KEY } from 'src/service/search-miss-recording';
 import { VALID_ARTIFACT_HTML, validArtifactHtml } from 'src/test/artifact-fixtures';
 import { type ConfigRow, restoreCrowiConfig, snapshotCrowiConfig } from 'src/test/config-snapshot';
 import { creationFor } from 'src/test/page-write-helpers';
@@ -530,6 +531,62 @@ describe('MCP server (/api/mcp)', () => {
         ['crowi_get_page_access', 'GET', '/pages/{pageId}/access/summary', 'pages:read'],
         ['crowi_check_page_access', 'GET', '/pages/{pageId}/access/check', 'pages:read (roles:read for another user)'],
       ]);
+    });
+  });
+
+  describe('search recording', () => {
+    let snapshot: ConfigRow[];
+    let token: string;
+
+    beforeAll(async () => {
+      snapshot = await snapshotCrowiConfig(crowi);
+      // A caller of its own: the per-user MCP rate limit of `user` is nearly spent by the rest of this file.
+      const searcher = await createTestUser({ name: 'MCP Searcher', username: 'mcpSearcher', email: 'mcp-searcher@example.com' });
+      token = await patToken(searcher, ['pages:read']);
+      await crowi.getConfigService().saveConfigValue('crowi', SEARCH_RECORDING_ENABLED_KEY, true);
+    });
+
+    afterAll(async () => {
+      await crowi.model('SearchQueryRecord').deleteMany({});
+      await restoreCrowiConfig(crowi, snapshot);
+    });
+
+    it('records a crowi_search_pages call as an mcp search, with no preview input on the tool', async () => {
+      const listed = parseRpc(await callMcp(token, { jsonrpc: '2.0', id: 91, method: 'tools/list' })).result as {
+        tools: Array<{ name: string; inputSchema: { properties: Record<string, unknown> } }>;
+      };
+      const tool = listed.tools.find((t) => t.name === 'crowi_search_pages');
+      expect(Object.keys(tool?.inputSchema.properties ?? {})).not.toContain('preview');
+
+      const registries = crowi.pluginRegistries;
+      if (!registries) throw new Error('pluginRegistries not initialized');
+      const original = registries.active.search;
+      registries.active.search = {
+        supportsAuthorizationFilter: true,
+        async index() {},
+        async remove() {},
+        async query() {
+          return { total: 0, hits: [] };
+        },
+      };
+      try {
+        const called = await callMcp(token, {
+          jsonrpc: '2.0',
+          id: 92,
+          method: 'tools/call',
+          params: { name: 'crowi_search_pages', arguments: { q: 'via mcp' } },
+        });
+        const { result, error } = parseRpc(called);
+        expect({ status: called.status, error, isError: result?.isError ?? false }).toEqual({ status: 200, error: undefined, isError: false });
+        // The tool runs inside the streamed response, after the harness's response barrier.
+        await crowi.drainSideEffects();
+      } finally {
+        registries.active.search = original;
+      }
+
+      const rows = await crowi.model('SearchQueryRecord').find({ normalized: 'via mcp' }).lean();
+      expect(rows).toHaveLength(1);
+      expect(rows[0].source).toBe('mcp');
     });
   });
 

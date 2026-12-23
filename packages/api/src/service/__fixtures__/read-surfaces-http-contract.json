@@ -85,7 +85,7 @@
   "GET /pages/{pageId}/attachments/usage": "fd15fd99cdf93cfaf1df3db7a2c5878aa0727ab6a2d46c87a28a529719cc2f10",
   "GET /pages/{pageId}/history": "a7f47020a5314dd1914d714fc6a811fc14dc89fa065d8ba302a13140ec9f5473",
   "GET /pages/{page_id}/revisions": "18c4efa3b1ab39c09939a3a700ebdffa08e8c127a3454c74a1b6b8689d09cf01",
-  "GET /search": "1329d01d77bc90b1bf9d8c1e5f047994fd725b427df0a6e30fa25e2ff6b2bb60",
+  "GET /search": "72d10ae3c40175bfc0b3c7e3146088f311e89a89a6b772f110349986dfbee4d7",
   "GET /user/{username}": "de0c3ad67c3560e1fec131f82f1f038d97a2732139daec2e6e8e4989f5c8289f",
   "GET /user/{username}/bookmarks": "c8c3c38d25e5d4b88b83facc48e4b2cd6cd95ab9bb0cefd873612f0346f5f357",
   "GET /user/{username}/pages": "ad4876ece5d7aaf39defc59b443724b8122258f798818e62d67bf75e9581ddfd",

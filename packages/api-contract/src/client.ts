@@ -89,6 +89,7 @@ import { adminPageDeletionRoutes } from './contracts/admin/page-deletion';
 import { adminPluginsRoutes } from './contracts/admin/plugins';
 import { adminRolesRoutes } from './contracts/admin/roles';
 import { adminSearchRoutes } from './contracts/admin/search';
+import { adminSearchMissRoutes } from './contracts/admin/search-misses';
 import { adminSecurityRoutes } from './contracts/admin/security';
 import { adminStorageRoutes } from './contracts/admin/storage';
 import { adminUsersRoutes } from './contracts/admin/users';
@@ -143,6 +144,7 @@ import type {
   UpdatePluginConfigResponseSchema,
 } from './schemas/admin/plugins';
 import type { GetSearchStatusResponseSchema } from './schemas/admin/search';
+import type { AdminSearchMissQueryList, AdminSearchMissSettings, DeleteAdminSearchMissQueriesResponse } from './schemas/admin/search-misses';
 import type { GetSecuritySettingsResponseSchema, UpdateSecuritySettingsResponseSchema } from './schemas/admin/security';
 import type { GetStorageStatusResponseSchema } from './schemas/admin/storage';
 import type {
@@ -691,6 +693,9 @@ const stubUpdateMailSettings: UpdateMailSettingsResponse = { ok: true };
 const stubSendTestMail: SendTestMailResponse = { ok: true, to: '' };
 const stubStorageStatus: GetStorageStatusResponse = { active: null, drivers: [] };
 const stubSearchStatus: GetSearchStatusResponse = { active: null, drivers: [] };
+const stubSearchMissSettings: AdminSearchMissSettings = { enabled: false, retentionDays: 90, storedCount: 0 };
+const stubSearchMissQueries: AdminSearchMissQueryList = { meta: { groups: 0, truncated: false }, data: [] };
+const stubDeleteSearchMissQueries: DeleteAdminSearchMissQueriesResponse = { deleted: 0 };
 const stubAdminPager = {
   page: 1,
   pagesCount: 0,
@@ -919,7 +924,7 @@ const lateContractApp = new OpenAPIHono()
  *
  * - `adminSettingsContractApp`: the read+write settings sub-contracts
  *   (app / artifact / auth / security / wiki-guidelines / mail / storage /
- *   search) = 14 routes.
+ *   search / search-misses) = 18 routes.
  * - `adminUsersPluginsContractApp`: the larger users (10) + plugins (6)
  *   sub-contracts = 16 routes.
  *
@@ -944,7 +949,11 @@ const adminSettingsContractApp = new OpenAPIHono()
   .openapi(adminMailRoutes.updateMailSettingsRoute, (c) => c.json(stubUpdateMailSettings, 200))
   .openapi(adminMailRoutes.sendTestMailRoute, (c) => c.json(stubSendTestMail, 200))
   .openapi(adminStorageRoutes.getStorageStatusRoute, (c) => c.json(stubStorageStatus, 200))
-  .openapi(adminSearchRoutes.getSearchStatusRoute, (c) => c.json(stubSearchStatus, 200));
+  .openapi(adminSearchRoutes.getSearchStatusRoute, (c) => c.json(stubSearchStatus, 200))
+  .openapi(adminSearchMissRoutes.getSearchMissSettingsRoute, (c) => c.json(stubSearchMissSettings, 200))
+  .openapi(adminSearchMissRoutes.updateSearchMissSettingsRoute, (c) => c.json(stubSearchMissSettings, 200))
+  .openapi(adminSearchMissRoutes.listSearchMissQueryGroupsRoute, (c) => c.json(stubSearchMissQueries, 200))
+  .openapi(adminSearchMissRoutes.deleteSearchMissQueriesRoute, (c) => c.json(stubDeleteSearchMissQueries, 200));
 
 const adminUsersPluginsContractApp = new OpenAPIHono()
   // admin.users — 14 endpoints. Literal `/admin/users/search` and

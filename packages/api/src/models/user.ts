@@ -563,8 +563,6 @@ export default (crowi: Crowi) => {
 
     // Fall back to legacy SHA-256 verification for backward compatibility
     const inputHash = generatePasswordLegacy(password);
-    debug('Password check - stored:', this.password);
-    debug('Password check - input hash (legacy):', inputHash);
     debug('Password check - PASSWORD_SEED exists:', !!crowi.env.PASSWORD_SEED);
     return this.password == inputHash;
   };
