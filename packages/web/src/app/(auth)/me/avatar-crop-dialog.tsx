@@ -51,7 +51,8 @@ export function AvatarCropDialog({ imageSrc, open, onOpenChange, onCropped, isUp
 
   return (
     <Dialog open={open} onOpenChange={(next) => !busy && onOpenChange(next)}>
-      <DialogContent className="sm:max-w-md">
+      {/* The cropper measures itself with getBoundingClientRect as soon as the image loads. The default zoom-in is still running then, and a scaled-down measurement leaves the crop circle smaller than the area that is saved. */}
+      <DialogContent className="data-[state=open]:zoom-in-100! sm:max-w-md">
         <DialogHeader>
           <DialogTitle>{m['me.profile_picture.crop_title']()}</DialogTitle>
           <DialogDescription>{m['me.profile_picture.crop_description']()}</DialogDescription>
