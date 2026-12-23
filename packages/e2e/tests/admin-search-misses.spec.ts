@@ -104,7 +104,7 @@ test.describe('search miss recording', () => {
     await expect(list.getByText(typed, { exact: true })).toHaveCount(0);
   });
 
-  test('fits a 320px screen and adds no motion of its own', async ({ adminPage }) => {
+  test('fits 320px and 1280px screens and adds no motion of its own', async ({ adminPage }) => {
     const long = `${`long${Date.now()}`}${'x'.repeat(200)}`.slice(0, 200);
     await adminApi(adminPage.context(), `/search?q=${long}`);
     await expect.poll(() => recordedCounts(adminPage.context(), long)).toEqual({ [long]: 1 });
@@ -129,5 +129,11 @@ test.describe('search miss recording', () => {
           }).length,
       );
     expect(moving).toBe(0);
+
+    // The two-column layout from `lg` up must not grow to the width of an unwrapped query.
+    await adminPage.setViewportSize({ width: 1280, height: 800 });
+    await expect(row).toBeVisible();
+    const wide = await adminPage.evaluate(() => ({ scroll: document.documentElement.scrollWidth, client: document.documentElement.clientWidth }));
+    expect(wide.scroll).toBeLessThanOrEqual(wide.client);
   });
 });
