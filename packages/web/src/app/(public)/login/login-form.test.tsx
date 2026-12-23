@@ -1,24 +1,26 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { m } from '@paraglide/messages.js';
 import { type AppInfoQuery, makeAppInfo } from '@/lib/use-app-info.test-helpers';
 
 // LoginForm reads /app/info to decide whether to surface the "sign up" link.
 // Mock the hook + navigation + the login helper so the test is pure layout.
 // Paraglide messages are the real compiled output (aliased in
 // vitest.config.ts).
-const { useAppInfo, useAuthProviders, buildProviderStartUrl, useAuth, loginWithPassword, router } = vi.hoisted(() => ({
+const { useAppInfo, useAuthProviders, buildProviderStartUrl, useAuth, loginWithPassword, verifyTwoFactor, router } = vi.hoisted(() => ({
   useAppInfo: vi.fn(),
   useAuthProviders: vi.fn(),
   buildProviderStartUrl: vi.fn(),
   useAuth: vi.fn(),
   loginWithPassword: vi.fn(),
+  verifyTwoFactor: vi.fn(),
   router: { push: vi.fn(), replace: vi.fn(), back: vi.fn() },
 }));
 vi.mock('@/lib/use-auth', () => ({ useAuth }));
 vi.mock('@/lib/use-app-info', () => ({ useAppInfo }));
 vi.mock('@/lib/use-auth-providers', () => ({ useAuthProviders }));
 vi.mock('@/lib/auth-handoff', () => ({ buildProviderStartUrl }));
-vi.mock('@/lib/auth-login', () => ({ loginWithPassword }));
+vi.mock('@/lib/auth-login', () => ({ loginWithPassword, verifyTwoFactor }));
 const searchParams = { current: new URLSearchParams() };
 vi.mock('next/navigation', () => ({
   useRouter: () => router,
@@ -42,6 +44,7 @@ beforeEach(() => {
   buildProviderStartUrl.mockReset();
   useAuth.mockReturnValue(signedOut);
   loginWithPassword.mockReset();
+  verifyTwoFactor.mockReset();
   router.push.mockReset();
   router.replace.mockReset();
 });
@@ -263,7 +266,7 @@ describe('LoginForm when a session already exists', () => {
 
   it('leaves the navigation after a submit to the submit handler', async () => {
     searchParams.current = new URLSearchParams({ continue: '/foo?a=1#b' });
-    loginWithPassword.mockResolvedValue({ ok: true, username: 'alice' });
+    loginWithPassword.mockResolvedValue({ kind: 'authenticated', username: 'alice' });
     const { rerender } = render(<LoginForm />);
 
     fireEvent.submit(emailInput()!.closest('form')!);
@@ -281,5 +284,83 @@ describe('LoginForm when a session already exists', () => {
     render(<LoginForm />);
 
     expect(screen.getByText('サインインを完了できませんでした。もう一度お試しください。')).toBeInTheDocument();
+  });
+});
+
+describe('LoginForm two-factor step', () => {
+  const challenge = { kind: 'two_factor_required', methods: ['totp', 'backup_code'], challengeToken: 'challenge-token-1', expiresIn: 300 };
+  const submitPassword = () => fireEvent.submit(document.querySelector('#email')!.closest('form')!);
+
+  beforeEach(() => {
+    mockAppInfo({ data: makeAppInfo({ canSelfRegister: true }), isLoading: false, isError: false });
+    localStorage.clear();
+    sessionStorage.clear();
+  });
+
+  it('switches to the code step and signs in without persisting the challenge', async () => {
+    searchParams.current = new URLSearchParams({ continue: '/foo' });
+    loginWithPassword.mockResolvedValue(challenge);
+    verifyTwoFactor.mockResolvedValue({ kind: 'authenticated', username: 'alice' });
+    render(<LoginForm />);
+
+    submitPassword();
+    const input = await screen.findByLabelText('確認コード');
+    expect(router.push).not.toHaveBeenCalled();
+    const persisted = JSON.stringify([{ ...localStorage }, { ...sessionStorage }, document.cookie, window.location.href]);
+    expect(persisted).not.toContain('challenge-token-1');
+
+    fireEvent.change(input, { target: { value: '123456' } });
+    fireEvent.submit(input.closest('form')!);
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith('/foo'));
+    expect(verifyTwoFactor).toHaveBeenCalledWith({ challengeToken: 'challenge-token-1', method: 'totp', code: '123456' });
+  });
+
+  it('goes back to the password step on start over', async () => {
+    loginWithPassword.mockResolvedValue(challenge);
+    render(<LoginForm />);
+
+    submitPassword();
+    fireEvent.click(await screen.findByRole('button', { name: '最初からやり直す' }));
+
+    expect(document.querySelector('#password')).toBeInTheDocument();
+    expect(router.push).not.toHaveBeenCalled();
+  });
+
+  it('returns to an emptied password step with a notice when the challenge expires', async () => {
+    vi.useFakeTimers();
+    try {
+      loginWithPassword.mockResolvedValue(challenge);
+      render(<LoginForm />);
+      fireEvent.change(document.querySelector('#password')!, { target: { value: 'secret-password' } });
+
+      await act(async () => {
+        submitPassword();
+      });
+      expect(screen.getByLabelText('確認コード')).toBeInTheDocument();
+      act(() => vi.advanceTimersByTime(challenge.expiresIn * 1000));
+
+      expect(screen.getByRole('alert')).toHaveTextContent(m['two_factor.expired_notice']());
+      expect(document.querySelector('#password')).toHaveValue('');
+      expect(router.push).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('stays on the password step when the sign-in check rejects the request', async () => {
+    loginWithPassword.mockResolvedValue({ kind: 'error', message: 'rejected-by-origin' });
+    render(<LoginForm />);
+
+    submitPassword();
+
+    expect(await screen.findByText('rejected-by-origin')).toBeInTheDocument();
+    expect(document.querySelector('#password')).toBeInTheDocument();
+  });
+
+  it('confirms that two-factor authentication was turned off', () => {
+    searchParams.current = new URLSearchParams({ notice: 'two_factor_disabled' });
+    render(<LoginForm />);
+
+    expect(screen.getByRole('alert')).toHaveTextContent('2 段階認証を無効にしました。もう一度サインインしてください。');
   });
 });

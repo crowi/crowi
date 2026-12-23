@@ -27,6 +27,7 @@ import {
   TokenAuthResponseSchema,
 } from '../schemas/auth';
 import { SCOPES } from '../schemas/oauth';
+import { TwoFactorChallengeResponseSchema } from '../schemas/two-factor';
 import { ApiErrorSchema, ApplicationNotInstalledErrorSchema, AuthenticationRequiredErrorSchema, InternalServerErrorSchema } from '../schemas/common';
 
 const TokenLogoutResponseSchema = z.object({ message: z.string() });
@@ -68,6 +69,10 @@ export const tokenLoginRoute = createRoute({
     200: {
       description: 'Successful login',
       content: { 'application/json': { schema: TokenAuthResponseSchema } },
+    },
+    202: {
+      description: 'Second factor required; a pending challenge was issued',
+      content: { 'application/json': { schema: TwoFactorChallengeResponseSchema } },
     },
     401: {
       description: 'Invalid email or password',

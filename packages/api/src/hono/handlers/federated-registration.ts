@@ -136,6 +136,7 @@ export function submitPendingRegistration(deps: FederatedRegistrationRouteDeps):
             userId: outcome.user._id.toString(),
             handoffJkt: outcome.handoffJkt,
             identityFence: { userId: outcome.user._id.toString(), provider: outcome.identity.provider, providerUserId: outcome.identity.providerUserId },
+            authVersion: outcome.user.authVersion ?? 0,
           });
           return c.json({ status: 'active' as const, code: handoffCode }, 200);
         }

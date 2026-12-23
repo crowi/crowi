@@ -1,10 +1,10 @@
 'use client';
 
-import { encodeProviderRouteSegment, ProviderRouteSegmentError } from './provider-route-codec';
 import { m } from '@paraglide/messages.js';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from './api-client';
 import { errorMessage } from './error-message';
+import { encodeProviderRouteSegment, ProviderRouteSegmentError } from './provider-route-codec';
 
 /**
  * RFC-0014 phase 4 / React Query
@@ -131,7 +131,7 @@ export class ProviderLinkError extends Error {
  * reach a dot-only provider either, so this narrows nothing that used to
  * work — see the contract in `./provider-route-codec`).
  */
-function encodeProviderOrThrow(provider: string): string {
+export function encodeProviderOrThrow(provider: string): string {
   try {
     return encodeProviderRouteSegment(provider);
   } catch (err) {
@@ -183,7 +183,7 @@ export function useStartProviderLink() {
     mutationFn: async (provider: string) => {
       const segment = encodeProviderOrThrow(provider);
       const response = await sendOrNetworkError(() =>
-        apiClient.auth.providers[':name']['link-start'].$post({ param: { name: segment } }, { init: { credentials: 'include' } }),
+        apiClient.auth.providers[':name']['link-start'].$post({ param: { name: segment }, json: {} }, { init: { credentials: 'include' } }),
       );
       if (response.status !== 200) throw await toProviderLinkError(response);
       return response.json();

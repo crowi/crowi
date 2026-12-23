@@ -1,9 +1,9 @@
 import { createClient } from '@crowi/api-contract';
-import { encodeProviderRouteSegment } from './provider-route-codec';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, renderHook, waitFor } from '@testing-library/react';
 import { act, createElement, type PropsWithChildren } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { encodeProviderRouteSegment } from './provider-route-codec';
 
 /**
  * Hook tests for the 3-stage link
@@ -75,7 +75,7 @@ describe('useStartProviderLink', () => {
       resolved = await result.current.mutateAsync('google');
     });
 
-    expect(startPost).toHaveBeenCalledWith({ param: { name: 'google' } }, { init: { credentials: 'include' } });
+    expect(startPost).toHaveBeenCalledWith({ param: { name: 'google' }, json: {} }, { init: { credentials: 'include' } });
     expect(resolved).toEqual({ authorizationUrl: 'https://api.example.com/x' });
   });
 
@@ -133,7 +133,7 @@ describe('useStartProviderLink', () => {
     await act(async () => {
       await result.current.mutateAsync(provider);
     });
-    expect(startPost).toHaveBeenCalledWith({ param: { name: expected } }, { init: { credentials: 'include' } });
+    expect(startPost).toHaveBeenCalledWith({ param: { name: expected }, json: {} }, { init: { credentials: 'include' } });
   });
 
   it.each(['.', '..', ''])('rejects an invalid provider (%j) without ever calling the typed client', async (provider) => {
@@ -381,7 +381,7 @@ describe('real typed-client transport — the actual outgoing URL never collapse
     const { client, requestedUrls } = recordingClient();
     const segment = encodeProviderRouteSegment(rawProvider);
 
-    await client.auth.providers[':name']['link-start'].$post({ param: { name: segment } }, { init: { credentials: 'include' } });
+    await client.auth.providers[':name']['link-start'].$post({ param: { name: segment }, json: {} }, { init: { credentials: 'include' } });
 
     expect(requestedUrls).toHaveLength(1);
     const requestedUrl = new URL(requestedUrls[0]);

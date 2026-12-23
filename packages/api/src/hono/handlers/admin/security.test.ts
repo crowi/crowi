@@ -84,6 +84,7 @@ describe('Routes /api/admin/security (Hono)', () => {
         registrationWhiteList: [],
         linkCardEnabled: true,
         htmlSanitizationEnabled: true,
+        trustedProxyCidrs: [],
       });
     });
 
@@ -101,6 +102,7 @@ describe('Routes /api/admin/security (Hono)', () => {
         registrationWhiteList: ['allowed@example.com', 'team@example.org'],
         linkCardEnabled: true,
         htmlSanitizationEnabled: true,
+        trustedProxyCidrs: [],
       });
     });
 
@@ -210,6 +212,7 @@ describe('Routes /api/admin/security (Hono)', () => {
         registrationWhiteList: ['user@example.com'],
         linkCardEnabled: false,
         htmlSanitizationEnabled: true,
+        trustedProxyCidrs: [],
       });
 
       // Round-trip via GET to verify the in-memory cache and the persisted
@@ -301,6 +304,7 @@ describe('Routes /api/admin/security (Hono)', () => {
           registrationWhiteList: [],
           linkCardEnabled: true,
           htmlSanitizationEnabled: true,
+          trustedProxyCidrs: [],
         });
       });
     });
@@ -364,7 +368,13 @@ describe('Routes /api/admin/security (Hono)', () => {
 
         const res = await put({});
         expect(res.status).toBe(200);
-        expect(res.body).toEqual({ registrationMode: 'Open', registrationWhiteList: [], linkCardEnabled: true, htmlSanitizationEnabled: true });
+        expect(res.body).toEqual({
+          registrationMode: 'Open',
+          registrationWhiteList: [],
+          linkCardEnabled: true,
+          htmlSanitizationEnabled: true,
+          trustedProxyCidrs: [],
+        });
         expect(saveConfig).not.toHaveBeenCalled();
         expect(saveConfigValue).not.toHaveBeenCalled();
         expect(notify).not.toHaveBeenCalled();
@@ -436,6 +446,27 @@ describe('Routes /api/admin/security (Hono)', () => {
       });
     });
 
+    describe('trustedProxyCidrs', () => {
+      const put = (trustedProxyCidrs: string[]) =>
+        request(app).put('/api/admin/security').set(authHeaders(adminToken)).send({ trustedProxyCidrs, registrationMode: 'Closed' });
+      const get = () => request(app).get('/api/admin/security').set(authHeaders(adminToken));
+
+      it('stores trimmed addresses and ranges, and clears them with an empty list', async () => {
+        const res = await put([' 10.0.0.0/8 ', '', 'fd00::1']);
+        expect(res.status).toBe(200);
+        expect(res.body.trustedProxyCidrs).toEqual(['10.0.0.0/8', 'fd00::1']);
+        expect((await get()).body.trustedProxyCidrs).toEqual(['10.0.0.0/8', 'fd00::1']);
+        expect((await put([])).body.trustedProxyCidrs).toEqual([]);
+      });
+
+      it('rejects an entry that is not an address or range, saving nothing', async () => {
+        const res = await put(['10.0.0.0/8', 'proxy.internal']);
+        expect(res.status).toBe(400);
+        expect(res.body.error.code).toBe('VALIDATION_ERROR');
+        expect((await get()).body).toMatchObject({ trustedProxyCidrs: [], registrationMode: 'Open' });
+      });
+    });
+
     describe('html-policy-schema-shape', () => {
       const put = (body: unknown) =>
         request(app)
@@ -443,12 +474,13 @@ describe('Routes /api/admin/security (Hono)', () => {
           .set(authHeaders(adminToken))
           .send(body as object);
 
-      it('GET and PUT 200 bodies carry all four fields with the right types', async () => {
+      it('GET and PUT 200 bodies carry all five fields with the right types', async () => {
         const shape = {
           registrationMode: expect.any(String),
           registrationWhiteList: expect.any(Array),
           linkCardEnabled: expect.any(Boolean),
           htmlSanitizationEnabled: expect.any(Boolean),
+          trustedProxyCidrs: expect.any(Array),
         };
         const getRes = await request(app).get('/api/admin/security').set(authHeaders(adminToken));
         expect(getRes.body).toEqual(shape);

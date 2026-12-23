@@ -3,12 +3,14 @@
 import { useId, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { KeyRound, Loader2, Mail } from 'lucide-react';
+import { TwoFactorCodeForm } from '@/components/two-factor/two-factor-code-form';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/dialog';
 import { FormErrorList } from '@/components/ui/form-error-list';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { loginWithPassword } from '@/lib/auth-login';
+import { loginWithPassword, type TwoFactorChallenge } from '@/lib/auth-login';
 import { buildLoginRedirectUrl } from '@/lib/login-redirect';
 import { useSessionReauthRequired } from '@/lib/session-reauth-context';
 import { clearTokens } from '@/lib/auth-token';
@@ -30,6 +32,9 @@ import { m } from '@paraglide/messages.js';
  *     that wipes tokens and navigates to `/login?continue=…`, accepting
  *     the loss of the unsaved buffer.
  *
+ * With two-factor authentication the code step replaces the password step
+ * inside the same dialog; restarting or timing out returns to the password.
+ *
  * Multi-tab recovery (another tab re-authenticated) closes this modal via
  * the provider's `storage` listener — no interaction needed here.
  */
@@ -43,6 +48,8 @@ export function SessionReauthModal() {
   const [password, setPassword] = useState('');
   const [errors, setErrors] = useState<string[]>([]);
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [challenge, setChallenge] = useState<TwoFactorChallenge | null>(null);
+  const [challengeExpired, setChallengeExpired] = useState(false);
 
   // Pre-fill the email + clear the password/errors when the modal opens.
   // Following the React docs "adjust state when a prop changes" pattern:
@@ -56,6 +63,8 @@ export function SessionReauthModal() {
       setEmail(reauthEmail);
       setPassword('');
       setErrors([]);
+      setChallenge(null);
+      setChallengeExpired(false);
     }
   }
 
@@ -63,17 +72,26 @@ export function SessionReauthModal() {
     e.preventDefault();
     setIsSubmitting(true);
     setErrors([]);
+    setChallengeExpired(false);
 
     const result = await loginWithPassword(email, password);
-    if (result.ok) {
+    if (result.kind === 'authenticated') {
       // Fresh tokens are persisted by `loginWithPassword`. Resolving the
       // context clears `isReauthing` and refetches the collab / presence
       // tokens so both WebSockets reconnect.
       resolveReauth();
+    } else if (result.kind === 'two_factor_required') {
+      setChallenge(result);
     } else {
       setErrors([result.message]);
     }
     setIsSubmitting(false);
+  };
+
+  const handleRestart = (reason: 'user' | 'expired') => {
+    setChallenge(null);
+    setChallengeExpired(reason === 'expired');
+    setPassword('');
   };
 
   const handleDiscard = () => {
@@ -98,59 +116,76 @@ export function SessionReauthModal() {
           <DialogDescription>{m['edit.reauth_description']()}</DialogDescription>
         </DialogHeader>
 
-        <FormErrorList errors={errors} />
-
-        <form onSubmit={handleSubmit} className="space-y-4">
-          <div className="space-y-2">
-            <Label htmlFor={emailId}>{m['edit.reauth_email_label']()}</Label>
-            <div className="relative">
-              <Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-              <Input
-                id={emailId}
-                name="email"
-                type="email"
-                placeholder="E-mail"
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                className="pl-10"
-                required
-                autoComplete="email"
-              />
-            </div>
-          </div>
-
-          <div className="space-y-2">
-            <Label htmlFor={passwordId}>{m['edit.reauth_password_label']()}</Label>
-            <div className="relative">
-              <KeyRound className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-              <Input
-                id={passwordId}
-                name="password"
-                type="password"
-                placeholder="Password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                className="pl-10"
-                required
-                autoComplete="current-password"
-                // Focus the password field on open — email is usually
-                // pre-filled, so the user only needs to type the password.
-                autoFocus
-              />
-            </div>
-          </div>
-
-          <Button type="submit" className="w-full" disabled={isSubmitting}>
-            {isSubmitting ? (
-              <>
-                <Loader2 className="mr-1 h-4 w-4 animate-spin" />
-                {m['edit.reauth_submitting']()}
-              </>
-            ) : (
-              m['edit.reauth_submit']()
+        {challenge ? (
+          <TwoFactorCodeForm
+            challengeToken={challenge.challengeToken}
+            methods={challenge.methods}
+            expiresIn={challenge.expiresIn}
+            onVerified={() => resolveReauth()}
+            onRestart={handleRestart}
+          />
+        ) : (
+          <>
+            {challengeExpired && (
+              <Alert>
+                <AlertDescription>{m['two_factor.expired_notice']()}</AlertDescription>
+              </Alert>
             )}
-          </Button>
-        </form>
+            <FormErrorList errors={errors} />
+
+            <form onSubmit={handleSubmit} className="space-y-4">
+              <div className="space-y-2">
+                <Label htmlFor={emailId}>{m['edit.reauth_email_label']()}</Label>
+                <div className="relative">
+                  <Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                  <Input
+                    id={emailId}
+                    name="email"
+                    type="email"
+                    placeholder="E-mail"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    className="pl-10"
+                    required
+                    autoComplete="username"
+                  />
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <Label htmlFor={passwordId}>{m['edit.reauth_password_label']()}</Label>
+                <div className="relative">
+                  <KeyRound className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                  <Input
+                    id={passwordId}
+                    name="password"
+                    type="password"
+                    placeholder="Password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    className="pl-10"
+                    required
+                    autoComplete="current-password"
+                    // Focus the password field on open — email is usually
+                    // pre-filled, so the user only needs to type the password.
+                    autoFocus
+                  />
+                </div>
+              </div>
+
+              <Button type="submit" className="w-full" disabled={isSubmitting}>
+                {isSubmitting ? (
+                  <>
+                    <Loader2 className="mr-1 h-4 w-4 animate-spin" />
+                    {m['edit.reauth_submitting']()}
+                  </>
+                ) : (
+                  m['edit.reauth_submit']()
+                )}
+              </Button>
+            </form>
+          </>
+        )}
 
         <div className="border-t pt-4 text-center">
           <p className="text-muted-foreground mb-2 text-xs">{m['edit.reauth_discard_warning']()}</p>

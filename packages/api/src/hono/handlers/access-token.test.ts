@@ -1,6 +1,7 @@
 import request from 'supertest';
 
 import { app, crowi } from 'src/test/setup';
+import { enrollTotpForTest } from 'src/test/mfa-fixtures';
 import { type ConfigRow, restoreCrowiConfig, snapshotCrowiConfig } from 'src/test/config-snapshot';
 import type { UserDocument } from 'src/models/user';
 import { createJwtUtil } from 'src/util/jwt';
@@ -220,5 +221,16 @@ describe('Routes /api/me/access-tokens (Hono)', () => {
       expect(res.status).toBe(401);
       expect(res.body.error.code).toBe('AUTHENTICATION_REQUIRED');
     });
+  });
+
+  it('issues a PAT to a two-factor account without a second-factor prompt', async () => {
+    await enrollTotpForTest(crowi, user._id);
+    try {
+      const res = await web(request(app).post('/api/me/access-tokens')).send({ name: 'two-factor', scopes: ['pages:read'] });
+      expect(res.status).toBe(201);
+      expect(res.body.token).toEqual(expect.any(String));
+    } finally {
+      await User().collection.updateOne({ _id: user._id }, { $unset: { mfa: '' } });
+    }
   });
 });

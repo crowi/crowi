@@ -8,8 +8,10 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Alert, AlertDescription } from '@/components/ui/alert';
 import { FormErrorList } from '@/components/ui/form-error-list';
-import { loginWithPassword } from '@/lib/auth-login';
+import { TwoFactorCodeForm } from '@/components/two-factor/two-factor-code-form';
+import { loginWithPassword, type TwoFactorChallenge } from '@/lib/auth-login';
 import { buildProviderStartUrl } from '@/lib/auth-handoff';
 import { postLoginDestination, safeContinueUrl } from '@/lib/login-redirect';
 import { useAuth } from '@/lib/use-auth';
@@ -99,6 +101,10 @@ export function LoginForm() {
     email: '',
     password: '',
   });
+  // Present while the second factor is being asked for. The challenge token
+  // lives only here: never in storage, a cookie or the URL.
+  const [challenge, setChallenge] = useState<TwoFactorChallenge | null>(null);
+  const [challengeExpired, setChallengeExpired] = useState(false);
 
   // A visitor who is already signed in leaves right away. Once the form has
   // been submitted the submit handler owns the navigation — the successful
@@ -137,19 +143,49 @@ export function LoginForm() {
     setSubmitted(true);
     setIsSubmitting(true);
     setErrors([]);
+    setChallengeExpired(false);
 
     // RFC-0006 Phase 4 Batch 1 — `POST /auth/login` (Hono). The wire
     // format + token persistence live in the shared `loginWithPassword`
     // helper, reused by the editor's inline session-reauth modal.
     const result = await loginWithPassword(formData.email, formData.password);
-    if (result.ok) {
+    if (result.kind === 'authenticated') {
       router.push(postLoginDestination(rawContinue, result.username));
+    } else if (result.kind === 'two_factor_required') {
+      setChallenge(result);
     } else {
       setErrors([result.message]);
       setSubmitted(false);
     }
     setIsSubmitting(false);
   };
+
+  const handleRestart = (reason: 'user' | 'expired') => {
+    setChallenge(null);
+    setChallengeExpired(reason === 'expired');
+    setFormData((prev) => ({ ...prev, password: '' }));
+    setSubmitted(false);
+  };
+
+  // Ahead of the loading fallback, which would otherwise remount the code step.
+  if (challenge) {
+    return (
+      <Card className="shadow-2xl">
+        <CardHeader className="space-y-1">
+          <CardTitle className="text-xl text-center">{m['auth.login.title']()}</CardTitle>
+        </CardHeader>
+        <CardContent>
+          <TwoFactorCodeForm
+            challengeToken={challenge.challengeToken}
+            methods={challenge.methods}
+            expiresIn={challenge.expiresIn}
+            onVerified={(username) => router.push(postLoginDestination(rawContinue, username))}
+            onRestart={handleRestart}
+          />
+        </CardContent>
+      </Card>
+    );
+  }
 
   if (isLoading || leaving) return <LoginFormFallback />;
 
@@ -159,6 +195,16 @@ export function LoginForm() {
         <CardTitle className="text-xl text-center">{m['auth.login.title']()}</CardTitle>
       </CardHeader>
       <CardContent>
+        {searchParams.get('notice') === 'two_factor_disabled' && (
+          <Alert className="mb-4">
+            <AlertDescription>{m['auth.login.two_factor_disabled_notice']()}</AlertDescription>
+          </Alert>
+        )}
+        {challengeExpired && (
+          <Alert className="mb-4">
+            <AlertDescription>{m['two_factor.expired_notice']()}</AlertDescription>
+          </Alert>
+        )}
         <FormErrorList errors={errors} />
 
         <form onSubmit={handleSubmit} className="space-y-4">
@@ -175,7 +221,7 @@ export function LoginForm() {
                 onChange={handleChange}
                 className="pl-10"
                 required
-                autoComplete="email"
+                autoComplete="username"
               />
             </div>
           </div>

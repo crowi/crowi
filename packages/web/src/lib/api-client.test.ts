@@ -250,3 +250,65 @@ describe('apiFetch — token-missing send-avoidance', () => {
     expect(new Headers(init.headers).get('authorization')).toBe('Bearer explicit-caller-token');
   });
 });
+
+describe('apiFetch — two-factor sign-in', () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+  const respond = (status = 200) => new Response('{}', { status, headers: { 'content-type': 'application/json' } });
+  const sentInit = () => (fetchMock.mock.calls[0] as [unknown, RequestInit])[1];
+
+  beforeEach(() => {
+    envMock.mockReset();
+    envMock.mockReturnValue(undefined);
+    localStorage.clear();
+    fetchMock = vi.fn(async () => respond());
+    vi.stubGlobal('fetch', fetchMock);
+  });
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it.each([
+    ['both tokens', { accessToken: 'access-1', refreshToken: 'refresh-1' }],
+    ['only a refresh token', { refreshToken: 'refresh-1' }],
+    ['no token', {}],
+  ])('sends the verify request once, unauthenticated and without any refresh, with %s', async (_label, tokens) => {
+    for (const [key, value] of Object.entries(tokens)) localStorage.setItem(key, value);
+    fetchMock.mockImplementation(async () => respond(401));
+
+    const res = await apiFetch('/api/auth/two-factor/verify', { method: 'POST' });
+
+    expect(res.status).toBe(401);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(String(fetchMock.mock.calls[0]?.[0])).toContain('/auth/two-factor/verify');
+    expect(new Headers(sentInit().headers).has('authorization')).toBe(false);
+  });
+
+  it.each([
+    '/auth/login',
+    '/auth/reset-password',
+    '/auth/activate',
+    '/invite/accept',
+    '/auth/two-factor/verify',
+    '/me/two-factor',
+    '/me/two-factor/setup',
+  ])('sends %s with credentials, with or without the /api prefix', async (path) => {
+    // `/me/*` is not sent at all without a session.
+    localStorage.setItem('accessToken', 'access-1');
+    for (const target of [`/api${path}`, path]) {
+      fetchMock.mockClear();
+      await apiFetch(target, { method: 'POST' });
+      expect(sentInit().credentials).toBe('include');
+    }
+  });
+
+  it('leaves other paths alone and lets the caller override', async () => {
+    localStorage.setItem('accessToken', 'access-1');
+    await apiFetch('/api/me', { method: 'GET' });
+    expect(sentInit().credentials).toBeUndefined();
+
+    fetchMock.mockClear();
+    await apiFetch('/api/auth/login', { method: 'POST', credentials: 'omit' });
+    expect(sentInit().credentials).toBe('omit');
+  });
+});

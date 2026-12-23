@@ -242,6 +242,13 @@ export const CLI_SKIP_STEPS: ReadonlySet<string> = new Set([
 ]);
 
 /**
+ * `initForCli({ withoutConfig: true })`: nothing reads the Config collection, so a deployment whose
+ * `CROWI_ENCRYPTION_KEY` was lost or changed still boots. `plugins` needs the config and `renderer`
+ * is only there for them, so both go with it.
+ */
+export const CLI_NO_CONFIG_SKIP_STEPS: ReadonlySet<string> = new Set([...CLI_SKIP_STEPS, 'config', 'renderer', 'plugins']);
+
+/**
  * Topologically sort `steps` by their `after` edges. Mirrors
  * `plugin/topo-sort.ts`'s `topoSortPlugins()` (DFS + `visiting`/`visited` +
  * `trail`-based cycle reporting) with the vocabulary read as `after`/`skip`

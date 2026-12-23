@@ -58,6 +58,19 @@ export const ERROR_MESSAGE_KEYS = {
   USER_INVITED: m['errors.user_invited'],
   USER_NOT_ACTIVE: m['errors.user_not_active'],
   EMAIL_NOT_CONFIRMED: m['errors.email_not_confirmed'],
+  AUTH_REQUEST_REJECTED: m['errors.auth_request_rejected'],
+  TWO_FACTOR_INVALID: m['errors.two_factor_invalid'],
+  // two-factor self-service
+  CURRENT_PASSWORD_INVALID: m['errors.current_password_invalid'],
+  TWO_FACTOR_ALREADY_ENABLED: m['errors.two_factor_already_enabled'],
+  TWO_FACTOR_CODE_INVALID: m['errors.two_factor_code_invalid'],
+  TWO_FACTOR_ENCRYPTION_UNAVAILABLE: m['errors.two_factor_encryption_unavailable'],
+  TWO_FACTOR_ENROLLMENT_EXPIRED: m['errors.two_factor_enrollment_expired'],
+  TWO_FACTOR_NOT_ENABLED: m['errors.two_factor_not_enabled'],
+  TWO_FACTOR_PASSWORD_REQUIRED: m['errors.two_factor_password_required'],
+  TWO_FACTOR_RATE_LIMITED: m['errors.two_factor_rate_limited'],
+  TWO_FACTOR_CONFIRMATION_REQUIRED: m['errors.two_factor_confirmation_required'],
+  TWO_FACTOR_COOKIE_BLOCKED: m['errors.two_factor_cookie_blocked'],
   // generic / transport
   INTERNAL_ERROR: m['errors.internal_error'],
   VALIDATION_ERROR: m['errors.validation_error'],
@@ -92,6 +105,7 @@ export const ERROR_MESSAGE_KEYS = {
   EMAIL_TAKEN: m['errors.email_taken'],
   EMAIL_NOT_ALLOWED: m['errors.email_not_allowed'],
   // token flows
+  ACTIVATION_ALREADY_COMPLETED: m['errors.activation_already_completed'],
   INVALID_ACTIVATION_TOKEN: m['errors.invalid_activation_token'],
   INVALID_INVITE_TOKEN: m['errors.invalid_invite_token'],
   INVITE_ALREADY_ACCEPTED: m['errors.invite_already_accepted'],

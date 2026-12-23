@@ -2,9 +2,12 @@ process.env.WS_TOKEN_SECRET = process.env.WS_TOKEN_SECRET ?? 'test-ws-token-secr
 
 import crypto from 'node:crypto';
 
+import type { Types } from 'mongoose';
 import request from 'supertest';
 import { app, crowi, Fixture } from 'src/test/setup';
 import type { UserDocument } from 'src/models/user';
+import { enrollTotpForTest, totpCodeForTest } from 'src/test/mfa-fixtures';
+import { BAD_ORIGINS, claimsOf, ORIGIN, preauthCookie, userRow, verifySecondFactor, withOrigin } from 'src/test/two-factor-http';
 import { createJwtUtil } from 'src/util/jwt';
 import { createMailTokenUtil } from 'src/util/mail-token';
 
@@ -284,5 +287,157 @@ describe('Routes /api/auth password reset (Hono)', () => {
       const res = await request(app).post('/api/auth/reset-password').set(jsonHeaders).send({ token: inviteToken, password: 'whatever123' });
       expect(res.status).toBe(401);
     });
+  });
+
+  describe('when two-factor changes while the reset of an account without it is running', () => {
+    it.each([
+      ['is enabled', (userId: Types.ObjectId) => enrollTotpForTest(crowi, userId)],
+      ['bumps the credential fence', (userId: Types.ObjectId) => crowi.model('User').collection.updateOne({ _id: userId }, { $inc: { mfaFenceVersion: 1 } })],
+    ] as const)('writes no password when two-factor %s', async (label, interleave) => {
+      const email = `reset-race-${label.split(' ')[0]}@example.com`;
+      const user = await createActiveUser(email);
+      const before = await userRow(user._id);
+      const spy = jest.spyOn(crowi.model('PersonalAccessToken'), 'revokeAllByUser').mockImplementationOnce((async () => {
+        await interleave(user._id);
+      }) as never);
+      try {
+        const res = await request(app)
+          .post('/api/auth/reset-password')
+          .set(jsonHeaders)
+          .send({ token: resetTokenFor(user, email), password: 'raced-password' });
+        expect(res.status).toBe(401);
+        const after = await userRow(user._id);
+        expect(after.password).toBe(before.password);
+        expect(after.passwordResetGeneration).toBe(before.passwordResetGeneration);
+      } finally {
+        spy.mockRestore();
+      }
+    });
+  });
+
+  describe('with two-factor enabled', () => {
+    const User = () => crowi.model('User');
+
+    const enrolledUser = async (email: string) => {
+      const user = await createActiveUser(email);
+      const enrolled = await enrollTotpForTest(crowi, user._id);
+      const fresh = (await User().findById(user._id)) as UserDocument;
+      return { user: fresh, ...enrolled, token: resetTokenFor(fresh, email) };
+    };
+    const reset = (token: string, origin: string | null = ORIGIN) =>
+      withOrigin(request(app).post('/api/auth/reset-password'), origin).send({ token, password: 'staged-password' });
+
+    const grantsOf = async (userId: Types.ObjectId) => ({
+      pats: await crowi.model('PersonalAccessToken').find({ userId }).lean(),
+      refresh: await crowi.model('OAuthRefreshToken').find({ userId }).lean(),
+    });
+
+    it.each(['totp', 'backup_code'] as const)('changes nothing until the second factor succeeds, then applies everything (%s)', async (method) => {
+      const { user, secret, backupCodes, token } = await enrolledUser(`reset-mfa-${method}@example.com`);
+      const pat = crowi.model('PersonalAccessToken').generateToken();
+      await crowi.model('PersonalAccessToken').create({ tokenHash: pat.tokenHash, userId: user._id, name: 'cli', scopes: ['profile:read'] });
+      const refresh = crowi.model('OAuthRefreshToken').generateToken();
+      await crowi.model('OAuthRefreshToken').create({
+        tokenHash: refresh.tokenHash,
+        clientId: 'crowi-cli',
+        userId: user._id,
+        scopes: ['pages:read'],
+        expiresAt: new Date(Date.now() + 86_400_000),
+        familyId: crypto.randomUUID(),
+      });
+      const notice = jest.spyOn(crowi.getMailer(), 'sendPasswordChangedNotice').mockResolvedValue(undefined);
+      try {
+        const before = await userRow(user._id);
+        const grantsBefore = await grantsOf(user._id);
+
+        const res = await reset(token);
+        expect(res.status).toBe(202);
+        expect(res.body).toEqual({ status: 'two_factor_required', expiresIn: 300, methods: ['totp', 'backup_code'], challengeToken: expect.any(String) });
+        const { mfaChallenges, ...rest } = await userRow(user._id);
+        const { mfaChallenges: _none, ...restBefore } = before;
+        expect(rest).toEqual(restBefore);
+        expect(mfaChallenges).toHaveLength(1);
+        expect(await grantsOf(user._id)).toEqual(grantsBefore);
+        expect(notice).not.toHaveBeenCalled();
+
+        const code = method === 'totp' ? await totpCodeForTest(secret, new Date()) : backupCodes[0];
+        const verified = await verifySecondFactor({ challengeToken: res.body.challengeToken, cookie: preauthCookie(res).value, method, code });
+        expect(verified.status).toBe(200);
+        expect(claimsOf(verified.body.accessToken)).toMatchObject({ amr: method === 'totp' ? ['recovery', 'otp'] : ['recovery'] });
+
+        const after = await userRow(user._id);
+        for (const counter of ['passwordResetGeneration', 'authVersion', 'mfaFenceVersion', 'apiCredentialVersion']) {
+          expect([counter, after[counter]]).toEqual([counter, (before[counter] ?? (counter === 'apiCredentialVersion' ? 1 : 0)) + 1]);
+        }
+        const reloaded = await User().findById(user._id).select('+password');
+        expect(reloaded?.isPasswordValid('staged-password')).toBe(true);
+        const revoked = await grantsOf(user._id);
+        expect(revoked.refresh.map((row) => row.revokedAt)).toEqual([expect.any(Date)]);
+        const bearer = await request(app)
+          .get('/api/me')
+          .set({ Authorization: `Bearer ${pat.token}` });
+        expect(bearer.status).toBe(401);
+        expect(notice).toHaveBeenCalledTimes(1);
+      } finally {
+        notice.mockRestore();
+      }
+    });
+
+    it('issues no new challenge from a link that was already used', async () => {
+      const { secret, token } = await enrolledUser('reset-mfa-replay@example.com');
+      const res = await reset(token);
+      const verified = await verifySecondFactor({
+        challengeToken: res.body.challengeToken,
+        cookie: preauthCookie(res).value,
+        code: await totpCodeForTest(secret, new Date()),
+      });
+      expect(verified.status).toBe(200);
+
+      const replay = await reset(token);
+      expect(replay.status).toBe(401);
+      expect(replay.body.error.code).toBe('INVALID_RESET_TOKEN');
+    });
+
+    it('refuses a disallowed Origin without consuming the link or writing anything', async () => {
+      const { user, token } = await enrolledUser('reset-mfa-origin@example.com');
+      const before = await userRow(user._id);
+
+      for (const origin of BAD_ORIGINS) {
+        const res = await reset(token, origin);
+        expect(res.status).toBe(403);
+        expect(res.body.error.code).toBe('AUTH_REQUEST_REJECTED');
+        expect(res.headers['set-cookie']).toBeUndefined();
+      }
+      expect(await userRow(user._id)).toEqual(before);
+      expect((await reset(token)).status).toBe(202);
+    });
+
+    it('refuses an http Origin in production', async () => {
+      const { user, token } = await enrolledUser('reset-mfa-production@example.com');
+      const before = await userRow(user._id);
+      const nodeEnv = crowi.node_env;
+      crowi.node_env = 'production';
+      try {
+        const res = await reset(token);
+        expect(res.status).toBe(403);
+        expect(res.headers['set-cookie']).toBeUndefined();
+        expect(await userRow(user._id)).toEqual(before);
+      } finally {
+        crowi.node_env = nodeEnv;
+      }
+    });
+  });
+
+  it('signs an account without two-factor in from any Origin, recording a recovery sign-in', async () => {
+    for (const [index, origin] of BAD_ORIGINS.entries()) {
+      const email = `reset-any-origin-${index}@example.com`;
+      const user = await createActiveUser(email);
+      const res = await withOrigin(request(app).post('/api/auth/reset-password'), origin).send({
+        token: resetTokenFor(user, email),
+        password: 'owner-regained-pw',
+      });
+      expect(res.status).toBe(200);
+      expect(claimsOf(res.body.accessToken)).toMatchObject({ amr: ['recovery'] });
+    }
   });
 });

@@ -2,7 +2,7 @@
 
 import { m } from '@paraglide/messages.js';
 import { Link2, Link2Off } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import {
   AlertDialog,
@@ -25,6 +25,9 @@ import {
   useStartProviderLink,
   useUnlinkAuthProvider,
 } from '@/lib/use-auth-providers';
+import { TwoFactorFactorDialog } from './two-factor-factor-dialog';
+
+const CONFIRMATION_REQUIRED = 'TWO_FACTOR_CONFIRMATION_REQUIRED';
 
 /** A completion code captured off the callback redirect (`/me?provider=<p>&link_completion=<code>`), owned by the page boundary — see `page.tsx`. */
 export interface PendingLinkCompletion {
@@ -216,6 +219,9 @@ export function LinkedAccountsSection() {
   const startLink = useStartProviderLink();
 
   const [pendingUnlink, setPendingUnlink] = useState<{ name: string; label: string } | null>(null);
+  // Kept after closing, so the dialog's close animation still has its text.
+  const [confirming, setConfirming] = useState<{ name: string; label: string; open: boolean } | null>(null);
+  const triggerRef = useRef<HTMLButtonElement | null>(null);
 
   if (!providers || providers.length === 0) return null;
 
@@ -224,16 +230,20 @@ export function LinkedAccountsSection() {
   // it already carries a specific reason (no password set, password
   // sign-in disabled instance-wide).
   const unlinkError = unlink.isError ? (unlink.error.message ?? m['me.linked_accounts.unlink_failed']()) : null;
-  const startError = startLink.isError ? m['me.linked_accounts.link_failed']() : null;
+  const startError = startLink.isError && startLink.error?.code !== CONFIRMATION_REQUIRED ? m['me.linked_accounts.link_failed']() : null;
 
-  const handleStartLink = (provider: string) => {
-    startLink.mutate(provider, {
+  const handleStartLink = (provider: { name: string; label: string }, trigger: HTMLButtonElement) => {
+    triggerRef.current = trigger;
+    startLink.mutate(provider.name, {
       onSuccess: (data) => {
         // A full top-level navigation, not a client-side route change — the
         // browser is leaving for the IdP. No Authorization header rides
         // this navigation; only the flow-specific cookie `link-start` just
         // set does (design decision 6).
         window.location.assign(data.authorizationUrl);
+      },
+      onError: (error) => {
+        if (error.code === CONFIRMATION_REQUIRED) setConfirming({ ...provider, open: true });
       },
     });
   };
@@ -282,7 +292,13 @@ export function LinkedAccountsSection() {
                     {m['me.linked_accounts.unlink']()}
                   </Button>
                 ) : (
-                  <Button type="button" variant="outline" size="sm" disabled={startLink.isPending} onClick={() => handleStartLink(provider.name)}>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={startLink.isPending}
+                    onClick={(e) => handleStartLink({ name: provider.name, label: provider.buttonLabel }, e.currentTarget)}
+                  >
                     <Link2 className="h-4 w-4" />
                     {m['me.linked_accounts.link']()}
                   </Button>
@@ -292,6 +308,17 @@ export function LinkedAccountsSection() {
           })}
         </ul>
       </CardContent>
+
+      {confirming && (
+        <TwoFactorFactorDialog
+          mode="link"
+          provider={confirming.name}
+          providerLabel={confirming.label}
+          open={confirming.open}
+          onOpenChange={(open) => setConfirming({ ...confirming, open })}
+          onRestoreFocus={() => triggerRef.current?.focus()}
+        />
+      )}
 
       <AlertDialog open={pendingUnlink !== null} onOpenChange={(open) => !open && setPendingUnlink(null)}>
         <AlertDialogContent>

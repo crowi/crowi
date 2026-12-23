@@ -146,10 +146,21 @@ gzip_min_length 1024;
 location ~ "^/api/attachments/([0-9a-fA-F]{24}(/original)?|by-key/.+)$" {
   gzip off;
   proxy_pass http://api:3000;
+  proxy_set_header Host $http_host;
 }
-location /api/         { proxy_pass http://api:3000; }
-location /files/       { proxy_pass http://api:3000; }
-location /.well-known/ { proxy_pass http://api:3000; }  # OAuth discovery, the MCP metadata (/.well-known/oauth-protected-resource and its /api/mcp form), etc.
+location /api/ {
+  proxy_pass http://api:3000;
+  proxy_set_header Host $http_host;
+}
+location /files/ {
+  proxy_pass http://api:3000;
+  proxy_set_header Host $http_host;
+}
+# OAuth discovery, the MCP metadata (/.well-known/oauth-protected-resource and its /api/mcp form), etc.
+location /.well-known/ {
+  proxy_pass http://api:3000;
+  proxy_set_header Host $http_host;
+}
 
 # Realtime WebSocket namespaces — Upgrade-header passthrough is required
 # The trailing (/|$) also catches the bare `/collab` (no segment)
@@ -167,6 +178,8 @@ location / {
   proxy_set_header Host $http_host;
 }
 ```
+
+To use two-step verification, the proxy must pass the browser's `Host` to the api unchanged (`proxy_set_header Host $http_host;` as above; Caddy does this by default) or the api's `CLIENT_URL` must be the public web origin, and in production the site must be served over HTTPS. None of this is needed just to sign in. An api with no `NODE_ENV` set runs as production, so a setup opened over plain HTTP (including trying the bundled docker-compose on localhost) cannot use two-step verification.
 
 Raw attachment delivery (`/api/attachments/<id>`, `<id>/original`, `by-key/*`)
 answers with `Cache-Control: private, no-cache, no-transform` and an `ETag`, and
@@ -206,6 +219,7 @@ reaches the api (and never shows up in the api's logs either). Add this to the
 ```nginx
 location /api/ {
   proxy_pass http://api:3000;
+  proxy_set_header Host $http_host;
   client_max_body_size 51m;  # crowi's CROWI_UPLOAD_MAX_BYTES (default 50 MB), plus headroom for multipart framing (see note below)
 }
 ```
@@ -288,6 +302,8 @@ proxy in front, support is **partial** — prefer (A) for a Crowi wiki.
 
 <Callout type="warn">
   **If web and api are on different sites (different registrable domains, such as `wiki.example.com` and `api.example.net`), allowing and cancelling on the authorization screen always fail.** Not only ChatGPT and Claude.ai but also signing in from the CLI and the iOS app stops working, because the cookie that ties an authorization to the browser that began it is not sent on requests to another site. Separate origins within one site (such as `wiki.example.com` and `api.example.com`) work. See [AI integrations](./ai-integrations).
+
+  On different sites, two-step verification cannot be turned on either, and the same goes for production served over plain HTTP (the `Secure` cookie is not stored). If a wiki where users already have it on is moved to such a setup, those users can no longer sign in. Bring web and api onto one site, served over HTTPS, before moving.
 </Callout>
 
 What works: the browser's **HTTP API calls**. Set the browser-facing api URL on

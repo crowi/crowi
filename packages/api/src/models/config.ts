@@ -114,6 +114,7 @@ export default (crowi: Crowi) => {
 
       'security:registrationMode': 'Open',
       'security:registrationWhiteList': [],
+      'security:trustedProxyCidrs': [],
 
       'auth:requireThirdPartyAuth': false,
       'auth:disablePasswordAuth': false,
