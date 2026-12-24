@@ -63,7 +63,9 @@ struct PageTreeView: View {
     @State private var descendantTotal: Int?
     @State private var isLoadingMore = false
     @State private var isLoading = false
-    @State private var loadErrorMessage: String?
+    /// Why the last load failed. Kept even while page rows are on screen
+    /// (which hide it), so they are refreshed once they can be.
+    @State private var failure: DisplayableFailure?
 
     private var portalBody: String? { portalPage?.revision?.body }
 
@@ -125,6 +127,15 @@ struct PageTreeView: View {
                     // portal body with zero children is a legitimate state
                     // (body-only portal), not an empty/error one.
                     emptyStateView
+                } else if let failure {
+                    // Folders or a portal body alone would pass for a
+                    // directory that has no pages.
+                    CrowiCard {
+                        CrowiRow(showsChevron: false) {
+                            LoadFailureRowContent(title: "Couldn't load this workspace's pages.", failure: failure) { await load() }
+                        }
+                    }
+                    .padding(.top, CrowiMetrics.sectionHeaderTopPadding)
                 }
             }
             .padding(.bottom, CrowiMetrics.screenBottomPadding)
@@ -157,6 +168,7 @@ struct PageTreeView: View {
         }
         .task(id: path) { await load() }
         .refreshable { await load() }
+        .retryingFailedLoad(failure != nil) { await load() }
     }
 
     /// Only the segments worth descending into. A leaf page is not one — it
@@ -212,8 +224,8 @@ struct PageTreeView: View {
         Group {
             if isLoading {
                 ProgressView()
-            } else if let loadErrorMessage {
-                ContentUnavailableView(loadErrorMessage, systemImage: "exclamationmark.triangle")
+            } else if let failure {
+                LoadFailureView(title: "Couldn't load this workspace's pages.", failure: failure) { await load() }
             } else {
                 ContentUnavailableView("No pages here yet", systemImage: "doc.text")
             }
@@ -290,27 +302,35 @@ struct PageTreeView: View {
             portalPage = cached.asPageLenient
         }
         async let portalFetch = fetchPortalDetail()
-        async let descendantFetch = try? ListPagesResponseLenient.fetch(
+        async let descendantFetch = ListPagesResponseLenient.fetch(
             path: path, limit: Self.descendantPageSize, using: session.apiClient
         )
+        var loadError: Error?
         do {
             let response = try await ListPageChildrenResponseLenient.fetch(path: path, using: session.apiClient)
             children = response.children
-            loadErrorMessage = nil
             CachedPageChildren.upsert(path: path, children: response.children, in: session.modelContext)
         } catch {
             if let cached = CachedPageChildren.cached(path: path, in: session.modelContext), !cached.isEmpty {
                 children = cached
             }
-            loadErrorMessage = children.isEmpty ? "Couldn't load this workspace's pages." : nil
+            loadError = error
         }
-        if let descendantResponse = await descendantFetch {
-            descendants = descendantResponse.pages
-            descendantTotal = descendantResponse.total
+        do {
+            let response = try await descendantFetch
+            descendants = response.pages
+            descendantTotal = response.total
+        } catch {
+            loadError = loadError ?? error
         }
         if let portalResponse = await portalFetch {
             portalPage = portalResponse.page
             CachedPage.upsert(from: portalResponse.page, in: session.modelContext)
+        }
+        if let loadError {
+            failure = DisplayableFailure.loadFailure(loadError) ?? failure
+        } else {
+            failure = nil
         }
     }
 

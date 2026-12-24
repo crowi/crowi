@@ -59,7 +59,9 @@ struct RecentlyUpdatedHomeView: View {
     /// name alone rather than a placeholder count.
     @State private var totalPages: Int?
     @State private var isLoading = false
-    @State private var loadErrorMessage: String?
+    /// Why the last load failed. Kept even while an earlier list is still on
+    /// screen (which hides it), so that list is refreshed once it can be.
+    @State private var failure: DisplayableFailure?
 
     /// The home's initial screenful — the server default is 50
     /// (`ListPagesRequestSchema.limit`), more than a home screen needs.
@@ -109,8 +111,10 @@ struct RecentlyUpdatedHomeView: View {
                             if isLoading {
                                 ProgressView()
                                     .frame(maxWidth: .infinity, alignment: .center)
+                            } else if let failure {
+                                LoadFailureRowContent(title: "Couldn't load recently updated pages.", failure: failure) { await load() }
                             } else {
-                                Text(loadErrorMessage ?? "No pages here yet")
+                                Text("No pages here yet")
                                     .font(CrowiTypography.rowMeta)
                                     .foregroundStyle(CrowiTheme.mutedForeground)
                             }
@@ -147,6 +151,7 @@ struct RecentlyUpdatedHomeView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task { await load() }
         .refreshable { await load() }
+        .retryingFailedLoad(failure != nil) { await load() }
     }
 
     private func load() async {
@@ -171,9 +176,9 @@ struct RecentlyUpdatedHomeView: View {
                 pages = response.pages
             }
             totalPages = response.total
-            loadErrorMessage = nil
+            failure = nil
         } catch {
-            loadErrorMessage = pages.isEmpty ? "Couldn't load recently updated pages." : nil
+            failure = DisplayableFailure.loadFailure(error) ?? failure
         }
     }
 }

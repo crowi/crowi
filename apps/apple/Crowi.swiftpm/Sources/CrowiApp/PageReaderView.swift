@@ -53,7 +53,7 @@ struct PageReaderView: View {
     @State private var comments: [CommentLenient] = []
     @State private var backlinks: [BacklinkLenient] = []
     @State private var isLoading = false
-    @State private var loadErrorMessage: String?
+    @State private var failure: DisplayableFailure?
     @State private var showEditor = false
     /// Whether the "Access" item is offered: the RBAC model is in force and the
     /// caller manages this page (`GET /pages/{pageId}/access/summary`).
@@ -93,8 +93,8 @@ struct PageReaderView: View {
                     } else if let page, let body = page.revision?.body {
                         // A refresh that FAILED must not look like one that
                         // confirmed server truth — see `load()`'s catch.
-                        if let loadErrorMessage {
-                            Label(loadErrorMessage, systemImage: "exclamationmark.triangle")
+                        if failure != nil {
+                            Label("Couldn't refresh — showing the last version that loaded.", systemImage: "exclamationmark.triangle")
                                 .font(.footnote)
                                 .foregroundStyle(.secondary)
                         }
@@ -123,8 +123,8 @@ struct PageReaderView: View {
                         ProgressView()
                             .frame(maxWidth: .infinity)
                             .padding(.top, 40)
-                    } else if let loadErrorMessage {
-                        ContentUnavailableView(loadErrorMessage, systemImage: "exclamationmark.triangle")
+                    } else if let failure {
+                        LoadFailureView(title: "Couldn't load this page.", failure: failure) { await load() }
                     }
                 }
                 .padding()
@@ -220,6 +220,7 @@ struct PageReaderView: View {
         .task(id: path) { await load() }
         .task(id: page?.id) { await refreshAccessEntry() }
         .refreshable { await load() }
+        .retryingFailedLoad(failure != nil) { await load() }
     }
 
     // MARK: - Header
@@ -553,7 +554,7 @@ struct PageReaderView: View {
             let response = try await GetPageResponseLenient.fetch(path: path, using: session.apiClient)
             apply(response.page)
             isNotGranted = false
-            loadErrorMessage = nil
+            failure = nil
             CachedPage.upsert(from: response.page, in: session.modelContext)
             let actions = EngagementActions(client: session.apiClient)
             async let profileFetch = try? ProfileLenient.fetchMe(using: session.apiClient)
@@ -593,22 +594,18 @@ struct PageReaderView: View {
             engagement = engagementModel
         } catch PageLenientDecodeError.notGranted {
             isNotGranted = true
-            loadErrorMessage = nil
+            failure = nil
         } catch {
             // A cancelled load is not a failure: the view went away, or the
             // pull-to-refresh control tore its task down. Report nothing and
             // leave whatever is on screen alone.
-            if error is CancellationError || (error as? URLError)?.code == .cancelled {
-                return
-            }
+            //
             // Otherwise SAY SO, even when content is already on screen. This
             // branch used to clear the message whenever `page != nil`, which
             // made a failed pull-to-refresh indistinguishable from one that
             // confirmed server truth — the reader silently kept stale content
             // and looked freshly loaded (reported 2026-07-25).
-            loadErrorMessage = page == nil
-                ? "Couldn't load this page."
-                : "Couldn't refresh — showing the last version that loaded."
+            failure = DisplayableFailure.loadFailure(error) ?? failure
         }
     }
 

@@ -14,16 +14,19 @@ struct RecentlyViewedView: View {
     let onSelectDestination: (ReadDestination) -> Void
 
     @State private var pages: [PageLenient] = []
-    @State private var errorMessage: String?
+    @State private var failure: DisplayableFailure?
 
     var body: some View {
         ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if pages.isEmpty {
-                    ContentUnavailableView(
-                        errorMessage ?? "No recently viewed pages yet",
-                        systemImage: "clock"
-                    )
+                    Group {
+                        if let failure {
+                            LoadFailureView(title: "Couldn't load recently viewed pages.", failure: failure) { await load() }
+                        } else {
+                            ContentUnavailableView("No recently viewed pages yet", systemImage: "clock")
+                        }
+                    }
                     .frame(maxWidth: .infinity, minHeight: 280)
                 } else {
                     CrowiCardRows(pages, id: \.id) { page in
@@ -58,15 +61,16 @@ struct RecentlyViewedView: View {
         .navigationTitle("Recently Viewed")
         .task { await load() }
         .refreshable { await load() }
+        .retryingFailedLoad(failure != nil) { await load() }
     }
 
     private func load() async {
         do {
             let response = try await RecentlyViewedPagesResponseLenient.fetch(using: session.apiClient)
             pages = response.pages
-            errorMessage = nil
+            failure = nil
         } catch {
-            errorMessage = pages.isEmpty ? "Couldn't load recently viewed pages." : nil
+            failure = DisplayableFailure.loadFailure(error) ?? failure
         }
     }
 }

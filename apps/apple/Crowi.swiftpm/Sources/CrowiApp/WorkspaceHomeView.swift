@@ -114,6 +114,11 @@ struct WorkspaceHomeView: View {
                     Group {
                         if let destination = selectedDestination {
                             ReadDestinationView(destination: destination, session: session, onSelect: { detailPath.append($0) })
+                                // Two selections of the same kind are the
+                                // same view to SwiftUI, so the second page
+                                // would inherit the first one's state and any
+                                // reload still pending for it.
+                                .id(destination)
                         } else {
                             ContentUnavailableView("Select a page", systemImage: "doc.text")
                         }

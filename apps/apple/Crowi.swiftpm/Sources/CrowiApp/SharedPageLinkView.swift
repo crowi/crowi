@@ -32,35 +32,54 @@ struct SharedPageLinkView: View {
 
     @Environment(\.openURL) private var openURL
     @State private var path: String?
-    @State private var failure: String?
-    @State private var isNotGranted = false
+    @State private var obstacle: Obstacle?
+
+    /// Why there is no page to show.
+    private enum Obstacle {
+        case notGranted
+        case missing
+        case failed(DisplayableFailure)
+    }
+
+    private var hasFailed: Bool {
+        if case .failed = obstacle { return true }
+        return false
+    }
 
     var body: some View {
         Group {
             if let path {
                 PageReaderView(session: session, path: path, onSelectDestination: onSelectDestination)
-            } else if isNotGranted {
-                PageUnavailableView(browserURL: browserURL)
-            } else if let failure {
-                notice(failure)
             } else {
-                ProgressView()
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background(CrowiTheme.background)
-            }
-        }
-        .task(id: pageId) { await resolve() }
-    }
-
-    private func notice(_ message: String) -> some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: CrowiMetrics.sectionHeaderTopPadding) {
-                CrowiCard {
-                    CrowiRow(showsChevron: false) {
-                        Text(message)
+                switch obstacle {
+                case .notGranted:
+                    PageUnavailableView(browserURL: browserURL)
+                case .missing:
+                    notice {
+                        Text("That page doesn't exist, or it hasn't been shared with you yet.")
                             .font(CrowiTypography.rowMeta)
                             .foregroundStyle(CrowiTheme.mutedForeground)
                     }
+                case .failed(let failure):
+                    notice {
+                        LoadFailureRowContent(title: "Couldn't open that link.", failure: failure) { await resolve() }
+                    }
+                case nil:
+                    ProgressView()
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(CrowiTheme.background)
+                }
+            }
+        }
+        .task(id: pageId) { await resolve() }
+        .retryingFailedLoad(hasFailed) { await resolve() }
+    }
+
+    private func notice(@ViewBuilder content: () -> some View) -> some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: CrowiMetrics.sectionHeaderTopPadding) {
+                CrowiCard {
+                    CrowiRow(showsChevron: false, content: content)
                 }
                 Button("Open in Safari") { openURL(browserURL) }
                     .font(CrowiTypography.sectionAction)
@@ -82,17 +101,13 @@ struct SharedPageLinkView: View {
         do {
             let response = try await GetPageResponseLenient.fetch(pageId: pageId, using: session.apiClient)
             path = response.page.path
-            failure = nil
-            isNotGranted = false
+            obstacle = nil
         } catch PageLenientDecodeError.notGranted {
-            failure = nil
-            isNotGranted = true
+            obstacle = .notGranted
         } catch PageLenientDecodeError.httpError(let status) where status == 404 {
-            isNotGranted = false
-            failure = "That page doesn't exist, or it hasn't been shared with you yet."
+            obstacle = .missing
         } catch {
-            isNotGranted = false
-            failure = "Couldn't open that link."
+            if let failure = DisplayableFailure.loadFailure(error) { obstacle = .failed(failure) }
         }
     }
 }

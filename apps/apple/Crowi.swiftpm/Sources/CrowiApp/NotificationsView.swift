@@ -50,7 +50,7 @@ struct NotificationsView: View {
     @State private var notifications: [NotificationLenient] = []
     @State private var nextOffset: Int?
     @State private var hasLoaded = false
-    @State private var errorMessage: String?
+    @State private var failure: DisplayableFailure?
     @State private var isMarkingAllRead = false
 
     private static let pageSize = 20
@@ -93,14 +93,19 @@ struct NotificationsView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task { await pollWhileVisible() }
         .refreshable { await reload() }
+        .retryingFailedLoad(failure != nil) { await reloadUnlessPagedDeeper() }
     }
 
     private var emptyCard: some View {
         CrowiCard {
             CrowiRow(showsChevron: false) {
-                Text(errorMessage ?? (hasLoaded ? "No notifications yet" : " "))
-                    .font(CrowiTypography.rowMeta)
-                    .foregroundStyle(CrowiTheme.mutedForeground)
+                if let failure {
+                    LoadFailureRowContent(title: "Couldn't load notifications.", failure: failure) { await reload() }
+                } else {
+                    Text(hasLoaded ? "No notifications yet" : " ")
+                        .font(CrowiTypography.rowMeta)
+                        .foregroundStyle(CrowiTheme.mutedForeground)
+                }
             }
         }
     }
@@ -224,11 +229,15 @@ struct NotificationsView: View {
         while !Task.isCancelled {
             try? await Task.sleep(nanoseconds: UInt64(NotificationsPoller.defaultInterval * 1_000_000_000))
             guard !Task.isCancelled else { return }
-            // Skip the periodic replace once the user paged deeper — see the
-            // type doc comment.
-            guard notifications.count <= Self.pageSize else { continue }
-            await reload()
+            await reloadUnlessPagedDeeper()
         }
+    }
+
+    /// Skips the unrequested replace once the user paged deeper — see the
+    /// type doc comment.
+    private func reloadUnlessPagedDeeper() async {
+        guard notifications.count <= Self.pageSize else { return }
+        await reload()
     }
 
     private func reload() async {
@@ -236,9 +245,9 @@ struct NotificationsView: View {
             let response = try await NotificationsAPI.fetchList(limit: Self.pageSize, offset: 0, using: session.apiClient)
             notifications = response.notifications
             nextOffset = response.nextOffset
-            errorMessage = nil
+            failure = nil
         } catch {
-            errorMessage = notifications.isEmpty ? "Couldn't load notifications." : nil
+            failure = DisplayableFailure.loadFailure(error) ?? failure
         }
         hasLoaded = true
     }

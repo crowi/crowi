@@ -32,7 +32,11 @@ struct RevisionHistoryView: View {
     @State private var nextCursor: String?
     @State private var isLoadingMore = false
     @State private var selectedRevision: SelectedRevision?
-    @State private var errorMessage: String?
+    @State private var failure: DisplayableFailure?
+
+    /// Why the tapped revision could not be opened. An alert, because the list
+    /// it was tapped in is still valid and stays on screen.
+    @State private var revisionFailure: DisplayableFailure?
 
     @State private var isCompareMode = false
     @State private var selectedForCompare: [PageHistoryContentRowLenient] = []
@@ -81,6 +85,16 @@ struct RevisionHistoryView: View {
         }
         .task { await load() }
         .refreshable { await load() }
+        .retryingFailedLoad(failure != nil) { await load() }
+        .alert(
+            "Couldn't load this revision.",
+            isPresented: Binding(get: { revisionFailure != nil }, set: { if !$0 { revisionFailure = nil } }),
+            presenting: revisionFailure
+        ) { _ in
+            Button("OK", role: .cancel) {}
+        } message: { failure in
+            Text(failure.message)
+        }
         .sheet(item: $selectedRevision) { revision in
             NavigationStack {
                 ScrollView {
@@ -148,9 +162,13 @@ struct RevisionHistoryView: View {
     private var emptyCard: some View {
         CrowiCard {
             CrowiRow(showsChevron: false) {
-                Text(errorMessage ?? "No history yet")
-                    .font(CrowiTypography.rowMeta)
-                    .foregroundStyle(CrowiTheme.mutedForeground)
+                if let failure {
+                    LoadFailureRowContent(title: "Couldn't load page history.", failure: failure) { await load() }
+                } else {
+                    Text("No history yet")
+                        .font(CrowiTypography.rowMeta)
+                        .foregroundStyle(CrowiTheme.mutedForeground)
+                }
             }
         }
         .padding(.top, CrowiMetrics.sectionHeaderTopPadding)
@@ -267,12 +285,12 @@ struct RevisionHistoryView: View {
             let response = try await PageHistoryResponseLenient.fetch(pageId: pageId, using: session.apiClient)
             entries = response.entries
             nextCursor = response.nextCursor
-            errorMessage = nil
+            failure = nil
             CachedRevisionSummary.upsert(pageId: pageId, entries: response.entries, in: session.modelContext)
         } catch {
             entries = CachedRevisionSummary.cached(pageId: pageId, in: session.modelContext) ?? []
             nextCursor = nil
-            errorMessage = entries.isEmpty ? "Couldn't load page history." : nil
+            failure = DisplayableFailure.loadFailure(error) ?? failure
         }
     }
 
@@ -301,7 +319,7 @@ struct RevisionHistoryView: View {
                 contentType: response.revision.contentType ?? .markdown
             )
         } catch {
-            errorMessage = "Couldn't load this revision."
+            revisionFailure = DisplayableFailure.loadFailure(error)
         }
     }
 

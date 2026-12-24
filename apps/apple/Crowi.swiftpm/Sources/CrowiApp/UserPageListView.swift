@@ -15,7 +15,7 @@ struct UserPageListView: View {
     @State private var nextOffset: Int?
     @State private var isLoading = false
     @State private var isLoadingMore = false
-    @State private var errorMessage: String?
+    @State private var failure: DisplayableFailure?
 
     var body: some View {
         ScrollView {
@@ -55,6 +55,7 @@ struct UserPageListView: View {
         .navigationBarTitleDisplayMode(.inline)
         .task(id: username) { await load() }
         .refreshable { await load() }
+        .retryingFailedLoad(failure != nil) { await load() }
     }
 
     private var title: String {
@@ -68,8 +69,8 @@ struct UserPageListView: View {
     private var emptyState: some View {
         if isLoading {
             ProgressView()
-        } else if let errorMessage {
-            ContentUnavailableView(errorMessage, systemImage: "exclamationmark.triangle")
+        } else if let failure {
+            LoadFailureView(title: "Couldn't load this list.", failure: failure) { await load() }
         } else {
             switch kind {
             case .bookmarks:
@@ -109,12 +110,9 @@ struct UserPageListView: View {
             )
             pages = response.pages
             nextOffset = response.nextOffset
-            errorMessage = nil
+            failure = nil
         } catch {
-            if error is CancellationError || (error as? URLError)?.code == .cancelled {
-                return
-            }
-            errorMessage = NetworkFailureMessage.message(for: error) ?? "Couldn't load this list."
+            failure = DisplayableFailure.loadFailure(error) ?? failure
         }
     }
 

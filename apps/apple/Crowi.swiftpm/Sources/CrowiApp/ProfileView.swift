@@ -45,6 +45,7 @@ struct ProfileView: View {
     @State private var likesCount: Int?
     @State private var commentsCount: Int?
     @State private var notFound = false
+    @State private var failure: DisplayableFailure?
 
     /// Whether this screen is a tab ROOT (own profile) rather than a pushed
     /// destination. A root owns its title area the way Home does; a pushed
@@ -64,6 +65,12 @@ struct ProfileView: View {
                             Text("User not found")
                                 .font(CrowiTypography.rowMeta)
                                 .foregroundStyle(CrowiTheme.mutedForeground)
+                        }
+                    }
+                } else if let failure, displayUsername == nil {
+                    CrowiCard {
+                        CrowiRow(showsChevron: false) {
+                            LoadFailureRowContent(title: "Couldn't load this profile.", failure: failure) { await load() }
                         }
                     }
                 } else {
@@ -94,6 +101,7 @@ struct ProfileView: View {
         .navigationTitle(isRoot ? "" : "@\(username ?? "")")
         .navigationBarTitleDisplayMode(.inline)
         .task(id: username) { await load() }
+        .retryingFailedLoad(failure != nil) { await load() }
     }
 
     private var header: some View {
@@ -202,11 +210,12 @@ struct ProfileView: View {
                 }
             }
             notFound = false
+            failure = nil
         } catch ProfileLenientDecodeError.httpError(let status) where status == 404 {
             notFound = true
+            failure = nil
         } catch {
-            // Best-effort read: leave whatever the previous state was
-            // rather than showing a hard error for a profile screen.
+            failure = DisplayableFailure.loadFailure(error) ?? failure
         }
     }
 

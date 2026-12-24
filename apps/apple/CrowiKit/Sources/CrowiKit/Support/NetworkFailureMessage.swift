@@ -3,9 +3,8 @@ import Foundation
 /// Plain sentences for the transport failures a self-hosted wiki client
 /// actually hits.
 ///
-/// This is deliberately the ONLY place error codes are turned into copy, and
-/// deliberately covers only `URLError`. Everywhere else a screen catches its
-/// own failure and writes the sentence that is true THERE: the same 404 means
+/// This deliberately covers only `URLError`. A screen catches any failure it
+/// can explain itself and writes the sentence that is true THERE: the same 404 means
 /// "no such page" on one screen and "not shared with you yet" on another, so a
 /// central table would have to blur both into one vaguer sentence. `URLError`
 /// is the exception because its codes mean the same thing wherever they occur
@@ -13,6 +12,8 @@ import Foundation
 ///
 /// Returns `nil` for anything else, which is the caller's signal to fall back
 /// to its own wording rather than print Apple's.
+/// `DisplayableFailure.loadFailure` does that for a load the screen has no
+/// better explanation for: it reports the bare status without interpreting it.
 public enum NetworkFailureMessage {
     public static func message(for error: Error) -> String? {
         guard let error = error as? URLError else { return nil }
