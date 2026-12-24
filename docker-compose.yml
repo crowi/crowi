@@ -56,6 +56,9 @@ services:
     image: mongo:8
     container_name: crowi-test-mongodb
     restart: unless-stopped
+    # Left to itself mongod sizes its cache from the whole machine's memory. The limit includes the tmpfs below.
+    command: ['mongod', '--bind_ip_all', '--wiredTigerCacheSizeGB', '1']
+    mem_limit: 6g
     tmpfs:
       - /data/db
     ports:

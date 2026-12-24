@@ -664,7 +664,7 @@ print('PENDING' if p else 'DRAIN')"
 ## 範囲外
 
 - worktree の **作成** (`gw start`) はこの skill の対象外
-- main を origin に push する操作 (常にユーザー指示待ち)。dev-2.1 は例外で、統合して commit したら Step 6 の後に `git push origin dev-2.1:refs/heads/dev-2.1` で送る (draft PR を最新に保つため。Step 8.7 の 6 と同じ)
+- main を origin に push する操作 (main への push は CLAUDE.md の「main-direct commit strategy」に従い、許可を求めずにまとめて送る)。dev-2.1 は例外で、統合して commit したら Step 6 の後に `git push origin dev-2.1:refs/heads/dev-2.1` で送る (draft PR を最新に保つため。Step 8.7 の 6 と同じ)
 - 複数 worktree の連続マージ (1 回の起動で 1 worktree)
 
 ## 補足: なぜ skill 化するか
