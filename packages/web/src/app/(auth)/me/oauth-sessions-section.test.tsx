@@ -89,6 +89,18 @@ describe('OAuthSessionsSection', () => {
     expect(mutateAsync).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['a general-API connection', null, /発行済みのアクセストークンは有効期限 \(既定 1 時間\) まで引き続き利用できます。/],
+    ['an MCP-bound connection', 'https://wiki.example.com/api/mcp', /この接続のアクセストークンは、次の要求から使えなくなります。/],
+  ] as const)('the revoke confirmation describes when %s stops working', (_label, resource, text) => {
+    useOAuthSessions.mockReturnValue({ data: { oauthSessions: [{ ...SESSION, resource }] }, isLoading: false, error: null });
+    render(<OAuthSessionsSection />);
+    fireEvent.click(screen.getByRole('button', { name: '失効' }));
+    const dialog = within(screen.getByRole('alertdialog'));
+    expect(dialog.getByText(text)).toBeInTheDocument();
+    expect(dialog.queryByText(resource === null ? /次の要求から/ : /有効期限 \(既定 1 時間\)/)).not.toBeInTheDocument();
+  });
+
   it('shows a revoke-failed message when the mutation rejects', async () => {
     mutateAsync.mockRejectedValue(new Error('server exploded'));
     render(<OAuthSessionsSection />);

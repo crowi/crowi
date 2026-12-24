@@ -122,7 +122,12 @@ export function OAuthSessionsSection() {
                 <AlertDialogContent>
                   <AlertDialogHeader>
                     <AlertDialogTitle>{m['me.oauth_sessions.revoke_dialog_title']()}</AlertDialogTitle>
-                    <AlertDialogDescription>{m['me.oauth_sessions.revoke_dialog_warn']({ clientName: session.clientName })}</AlertDialogDescription>
+                    <AlertDialogDescription>
+                      {/* An MCP-bound connection is checked against its revocation on every request. */}
+                      {session.resource !== null
+                        ? m['me.oauth_sessions.revoke_dialog_warn_mcp']({ clientName: session.clientName })
+                        : m['me.oauth_sessions.revoke_dialog_warn']({ clientName: session.clientName })}
+                    </AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter>
                     <AlertDialogCancel>{m['me.oauth_sessions.revoke_dialog_cancel']()}</AlertDialogCancel>
