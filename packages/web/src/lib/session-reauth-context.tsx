@@ -1,7 +1,9 @@
 'use client';
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { getAccessToken } from './auth-token';
+import { allowEditorToken, getEditorOwner, readUserId, type ReauthReason, setEditorOwner } from './editor-reauth-account';
 
 /**
  * Module-level layout-suppression signal.
@@ -23,7 +25,7 @@ import { useQueryClient } from '@tanstack/react-query';
  */
 // The signal has two independent contributors, both of which must
 // suppress the layout redirect:
-//   - `providerCount` > 0: an editor with inline-reauth capability is
+//   - `registrations`: an editor with inline-reauth capability is
 //     mounted. This is set on provider mount (BEFORE any session expiry)
 //     so the layout's own `auth:session-expired` handler — which is
 //     registered first, being an ancestor, and would otherwise win the
@@ -31,25 +33,40 @@ import { useQueryClient } from '@tanstack/react-query';
 //   - `pending`: the modal is actually open. Used so the redirect
 //     *effect* (the `!isAuthenticated` route) also holds off.
 // The layout suppresses whenever either is active.
-let providerCount = 0;
+const registrations = new Set<object>();
 let pending = false;
 const listeners = new Set<() => void>();
+const releaseListeners = new Set<(owner: string | null) => void>();
 
 function emit(): void {
   for (const listener of listeners) listener();
 }
 
+function subscribe(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
 function reauthSuppressed(): boolean {
-  return providerCount > 0 || pending;
+  return registrations.size > 0 || pending;
 }
 
-function incrementProviderCount(): void {
-  providerCount += 1;
-  emit();
+function register(registration: object, owner: string | null): void {
+  // The first editor names the owner; it stays until the last one is gone.
+  if (registrations.size === 0) setEditorOwner(owner);
+  registrations.add(registration);
 }
 
-function decrementProviderCount(): void {
-  providerCount = Math.max(0, providerCount - 1);
+function unregister(registration: object): void {
+  registrations.delete(registration);
+  // Clear any lingering `pending` so a stray `true` can't outlive the provider.
+  pending = false;
+  if (registrations.size === 0) {
+    const released = getEditorOwner() ?? null;
+    setEditorOwner(undefined);
+    // Before `emit`, so the auth cache is already being re-checked when the next editor looks at it.
+    for (const listener of releaseListeners) listener(released);
+  }
   emit();
 }
 
@@ -70,14 +87,24 @@ export function isReauthSuppressed(): boolean {
  * Returns `false` everywhere else.
  */
 export function useReauthSuppressed(): boolean {
+  return useSyncExternalStore(subscribe, reauthSuppressed, () => false);
+}
+
+/** Whether an editor is registered. A new editor waits until the previous one is gone. */
+export function useEditorRegistered(): boolean {
   return useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    () => reauthSuppressed(),
+    subscribe,
+    () => registrations.size > 0,
     () => false,
   );
+}
+
+/** Called with the released owner when the last editor goes away. */
+export function subscribeEditorRelease(listener: (owner: string | null) => void): () => void {
+  releaseListeners.add(listener);
+  return () => {
+    releaseListeners.delete(listener);
+  };
 }
 
 /**
@@ -89,14 +116,14 @@ export function useReauthSuppressed(): boolean {
  * to `/login` and throw that buffer away. This context lets the editor
  * keep the buffer mounted and re-authenticate in place instead.
  *
- * Detection is single-sourced through `api-client.ts`'s shared,
- * single-flight `/auth/refresh` path: when the refresh token is still
- * valid the access token is refreshed transparently (silent recovery,
- * no modal); only when refresh itself fails does `refreshAccessToken`
- * dispatch the `auth:session-expired` CustomEvent. This provider
- * listens for that one event and raises `isReauthing`, so there is no
- * per-endpoint 401 handling and the modal can never double-open (one
- * boolean state, riding the `refreshPromise` single-flight).
+ * Detection is single-sourced through the `auth:session-expired`
+ * CustomEvent. An expired access token is refreshed transparently through
+ * `api-client.ts`'s single-flight `/auth/refresh` (silent recovery, no
+ * modal). The event fires when that session cannot be recovered, and also
+ * when `allowEditorToken` refuses a token that is missing or is not the
+ * editor owner's, which needs no failed refresh. This provider listens for
+ * that one event, so there is no per-endpoint 401 handling, and repeated
+ * events cannot double-open the modal (one boolean state).
  *
  * The provider also raises a module-level suppression signal (see
  * `useReauthSuppressed` / `isReauthSuppressed`) that the `(auth)` layout
@@ -109,12 +136,12 @@ export function useReauthSuppressed(): boolean {
 interface SessionReauthContextValue {
   /** `true` while the inline reauth modal should be shown (redirect suppressed). */
   isReauthing: boolean;
-  /**
-   * Email of the user who was editing, captured the instant the session
-   * expired (before `clearTokens` drops `useAuth().user`). Pre-fills the
-   * modal's email field. `''` when unavailable.
-   */
+  /** Email of the user who opened the editor. Pre-fills the modal's email field; `''` when unavailable. */
   reauthEmail: string;
+  /** The account that opened the editor, the only one that may continue it. `null` when it could not be confirmed. */
+  expectedUserId: string | null;
+  /** Why the modal is open. */
+  reauthReason: ReauthReason;
   /**
    * Called by the modal after a successful login (this tab) — clears
    * `isReauthing` and refetches the short-lived collab + presence tokens
@@ -137,54 +164,48 @@ export function useSessionReauthRequired(): SessionReauthContextValue {
 
 export function SessionReauthProvider({
   pageId,
+  currentUserId,
   currentEmail,
+  onRegistered,
   children,
 }: {
-  /** The page being edited — scopes which token queries to refetch on recovery. */
-  pageId: string;
-  /** Current user's email, snapshotted into the modal when the session drops. */
+  /** The page being edited — scopes which token queries to refetch on recovery. `null` when no page is open. */
+  pageId: string | null;
+  /** The confirmed account opening the editor. Read once: later changes of the sign-in state don't move it. */
+  currentUserId: string | null;
+  /** That user's email, read once, shown in the modal when the session drops. */
   currentEmail: string | null | undefined;
+  onRegistered?: () => void;
   children: ReactNode;
 }) {
   const queryClient = useQueryClient();
-  const [isReauthing, setIsReauthingState] = useState(false);
-  const [reauthEmail, setReauthEmail] = useState('');
+  const [owner] = useState(currentUserId);
+  const [email] = useState(currentEmail ?? '');
+  const [isReauthing, setIsReauthingState] = useState(owner === null);
+  const [reauthReason, setReauthReason] = useState<ReauthReason>(owner === null ? 'account-unknown' : 'expired');
+
+  // Mirror of `isReauthing` for the window listeners to read without
+  // re-subscribing on every state flip.
+  const isReauthingRef = useRef(isReauthing);
 
   // Keep the local React state and the module-level layout signal in
   // lock-step so the modal (in-tree) and the (auth) layout (ancestor)
   // see the same value.
   const setIsReauthing = useCallback((next: boolean) => {
+    isReauthingRef.current = next;
     setIsReauthingState(next);
     setReauthPending(next);
   }, []);
 
-  // Register this provider so the (auth) layout knows an inline-reauth-
-  // capable editor is mounted and defers its redirect to the modal. The
-  // cleanup also clears any lingering `pending` so a stray `true` can't
-  // outlive the provider.
-  useEffect(() => {
-    incrementProviderCount();
-    return () => {
-      decrementProviderCount();
-      setReauthPending(false);
-    };
-  }, []);
-
-  // Keep the latest known email in a ref so the `auth:session-expired`
-  // listener (registered once) always snapshots the freshest value —
-  // by the time the event fires `clearTokens` has already run and the
-  // React `user` may be on its way out.
-  const emailRef = useRef(currentEmail ?? '');
-  useEffect(() => {
-    if (currentEmail) emailRef.current = currentEmail;
-  }, [currentEmail]);
-
-  // Mirror of `isReauthing` for the `storage` listener (registered once)
-  // to read without re-subscribing on every state flip.
-  const isReauthingRef = useRef(isReauthing);
-  useEffect(() => {
-    isReauthingRef.current = isReauthing;
-  }, [isReauthing]);
+  const openReauth = useCallback(
+    (reason: ReauthReason) => {
+      const wasOpen = isReauthingRef.current;
+      // A plain expiry notice arriving on top of an account problem must not hide it.
+      setReauthReason((previous) => (wasOpen && reason === 'expired' ? previous : reason));
+      setIsReauthing(true);
+    },
+    [setIsReauthing],
+  );
 
   /**
    * Force a reconnect of the collab + presence WebSockets after fresh
@@ -198,46 +219,82 @@ export function SessionReauthProvider({
    * presence reconnect).
    */
   const refetchTokens = useCallback(() => {
+    if (pageId === null) return;
     void queryClient.invalidateQueries({ queryKey: ['yjsToken', pageId], refetchType: 'active' });
     void queryClient.invalidateQueries({ queryKey: ['presenceToken', pageId], refetchType: 'active' });
   }, [queryClient, pageId]);
 
   const resolveReauth = useCallback(() => {
+    // Another tab may have written someone else's token since the sign-in succeeded.
+    if (!allowEditorToken(getAccessToken())) return;
     setIsReauthing(false);
     refetchTokens();
   }, [refetchTokens, setIsReauthing]);
 
-  // Detection: ride the shared single-flight refresh failure signal.
-  useEffect(() => {
-    const handleSessionExpired = () => {
-      setReauthEmail(emailRef.current);
-      setIsReauthing(true);
+  // Detection: ride the shared refresh-failure / refused-token signal.
+  useLayoutEffect(() => {
+    const handleSessionExpired = (event: Event) => {
+      const detail = (event as CustomEvent<{ reason?: ReauthReason } | null>).detail;
+      openReauth(detail?.reason ?? 'expired');
     };
     window.addEventListener('auth:session-expired', handleSessionExpired);
     return () => window.removeEventListener('auth:session-expired', handleSessionExpired);
-  }, [setIsReauthing]);
+  }, [openReauth]);
 
-  // Multi-tab recovery: another editor tab re-authenticated and wrote a
-  // fresh token pair to localStorage. The `storage` event only fires in
-  // *other* tabs (never the writer), so this closes the modal here and
-  // refetches tokens to reconnect — without the user re-logging in on
-  // every open tab.
-  useEffect(() => {
+  // Multi-tab: `storage` only fires in *other* tabs. The stored value is read
+  // afresh, since a late event may carry a token that has been replaced since.
+  useLayoutEffect(() => {
     const handleStorage = (e: StorageEvent) => {
-      // Only react to an access-token write that produced a value (a
-      // login / refresh). `clearTokens` sets it to null — ignore that,
-      // since a logout in another tab should not silently revive this
-      // editor.
-      if (e.key !== 'accessToken' || e.newValue == null) return;
-      if (!isReauthingRef.current) return;
-      setIsReauthing(false);
-      refetchTokens();
+      if (e.key !== 'accessToken') return;
+      const token = getAccessToken();
+      if (owner === null) {
+        openReauth('account-unknown');
+        return;
+      }
+      if (token === null) {
+        // A logout elsewhere: an open modal stays; a closed one opens at the next request that needs a session.
+        if (isReauthingRef.current) setReauthReason('expired');
+        return;
+      }
+      const userId = readUserId(token);
+      if (userId !== owner) {
+        openReauth(userId === null ? 'account-unknown' : 'account-changed');
+      } else if (isReauthingRef.current) {
+        resolveReauth();
+      }
     };
     window.addEventListener('storage', handleStorage);
     return () => window.removeEventListener('storage', handleStorage);
-  }, [refetchTokens, setIsReauthing]);
+  }, [owner, openReauth, resolveReauth]);
 
-  const value = useMemo<SessionReauthContextValue>(() => ({ isReauthing, reauthEmail, resolveReauth }), [isReauthing, reauthEmail, resolveReauth]);
+  // Register so the (auth) layout defers its redirect to the modal and the
+  // send checks know whose editor this is. Children mount only afterwards.
+  const [registration] = useState(() => ({}));
+  const hasRegisteredRef = useRef(false);
+  const onRegisteredRef = useRef(onRegistered);
+  useLayoutEffect(() => {
+    onRegisteredRef.current = onRegistered;
+  });
+  useLayoutEffect(() => {
+    // The token may have changed between the entry check and this mount; the caller then checks again.
+    if (!hasRegisteredRef.current && owner !== null && readUserId(getAccessToken()) !== owner) return;
+    hasRegisteredRef.current = true;
+    register(registration, owner);
+    if (owner === null) setReauthPending(true);
+    onRegisteredRef.current?.();
+    emit();
+    return () => unregister(registration);
+  }, [registration, owner]);
+  const registered = useSyncExternalStore(
+    subscribe,
+    () => registrations.has(registration),
+    () => false,
+  );
 
-  return <SessionReauthContext.Provider value={value}>{children}</SessionReauthContext.Provider>;
+  const value = useMemo<SessionReauthContextValue>(
+    () => ({ isReauthing, reauthEmail: email, expectedUserId: owner, reauthReason, resolveReauth }),
+    [isReauthing, email, owner, reauthReason, resolveReauth],
+  );
+
+  return <SessionReauthContext.Provider value={value}>{registered ? children : null}</SessionReauthContext.Provider>;
 }

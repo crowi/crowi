@@ -71,6 +71,17 @@ export const ERROR_MESSAGE_KEYS = {
   TWO_FACTOR_RATE_LIMITED: m['errors.two_factor_rate_limited'],
   TWO_FACTOR_CONFIRMATION_REQUIRED: m['errors.two_factor_confirmation_required'],
   TWO_FACTOR_COOKIE_BLOCKED: m['errors.two_factor_cookie_blocked'],
+  // passkeys
+  PASSKEY_DUPLICATE: m['errors.passkey_duplicate'],
+  PASSKEY_INTENT_INVALID: m['errors.passkey_intent_invalid'],
+  PASSKEY_INVALID: m['errors.passkey_invalid'],
+  PASSKEY_LIMIT_REACHED: m['errors.passkey_limit_reached'],
+  PASSKEY_NOT_ELIGIBLE: m['errors.passkey_not_eligible'],
+  PASSKEY_NOT_FOUND: m['errors.passkey_not_found'],
+  PASSKEY_RATE_LIMITED: m['errors.passkey_rate_limited'],
+  PASSKEY_RECENT_AUTH_REQUIRED: m['errors.passkey_recent_auth_required'],
+  PASSKEY_REGISTRATION_ACTIVE: m['errors.passkey_registration_active'],
+  PASSKEY_UNAVAILABLE: m['errors.passkey_unavailable'],
   // generic / transport
   INTERNAL_ERROR: m['errors.internal_error'],
   VALIDATION_ERROR: m['errors.validation_error'],

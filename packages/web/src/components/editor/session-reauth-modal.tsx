@@ -14,6 +14,7 @@ import { loginWithPassword, type TwoFactorChallenge } from '@/lib/auth-login';
 import { buildLoginRedirectUrl } from '@/lib/login-redirect';
 import { useSessionReauthRequired } from '@/lib/session-reauth-context';
 import { clearTokens } from '@/lib/auth-token';
+import { mayClearEditorTokens } from '@/lib/editor-reauth-account';
 import { m } from '@paraglide/messages.js';
 
 /**
@@ -42,7 +43,11 @@ export function SessionReauthModal() {
   const emailId = useId();
   const passwordId = useId();
   const router = useRouter();
-  const { isReauthing, reauthEmail, resolveReauth } = useSessionReauthRequired();
+  const { isReauthing, reauthEmail, expectedUserId, reauthReason, resolveReauth } = useSessionReauthRequired();
+  let accountNotice: string | null = null;
+  if (expectedUserId === null) accountNotice = m['edit.reauth_owner_unknown']();
+  else if (reauthReason === 'account-changed') accountNotice = m['edit.reauth_account_changed']();
+  else if (reauthReason === 'account-unknown') accountNotice = m['edit.reauth_account_unverified']();
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -74,8 +79,10 @@ export function SessionReauthModal() {
     setErrors([]);
     setChallengeExpired(false);
 
-    const result = await loginWithPassword(email, password);
-    if (result.kind === 'authenticated') {
+    const result = await loginWithPassword(email, password, expectedUserId);
+    if (result.kind === 'account_mismatch') {
+      rejectAccount();
+    } else if (result.kind === 'authenticated') {
       // Fresh tokens are persisted by `loginWithPassword`. Resolving the
       // context clears `isReauthing` and refetches the collab / presence
       // tokens so both WebSockets reconnect.
@@ -86,6 +93,13 @@ export function SessionReauthModal() {
       setErrors([result.message]);
     }
     setIsSubmitting(false);
+  };
+
+  const rejectAccount = () => {
+    setChallenge(null);
+    setChallengeExpired(false);
+    setPassword('');
+    setErrors([m['edit.reauth_account_mismatch']()]);
   };
 
   const handleRestart = (reason: 'user' | 'expired') => {
@@ -99,7 +113,8 @@ export function SessionReauthModal() {
     // accepting the loss of the unsaved buffer. `continue` returns the
     // user to the same editor URL after they log in (a fresh page load,
     // so the buffer is gone — the warning made that clear).
-    clearTokens();
+    // A session someone else has since signed in to is left alone.
+    if (mayClearEditorTokens()) clearTokens();
     router.push(buildLoginRedirectUrl(window.location.pathname + window.location.search));
   };
 
@@ -116,6 +131,12 @@ export function SessionReauthModal() {
           <DialogDescription>{m['edit.reauth_description']()}</DialogDescription>
         </DialogHeader>
 
+        {accountNotice && (
+          <Alert>
+            <AlertDescription>{accountNotice}</AlertDescription>
+          </Alert>
+        )}
+
         {challenge ? (
           <TwoFactorCodeForm
             challengeToken={challenge.challengeToken}
@@ -123,6 +144,8 @@ export function SessionReauthModal() {
             expiresIn={challenge.expiresIn}
             onVerified={() => resolveReauth()}
             onRestart={handleRestart}
+            expectedUserId={expectedUserId}
+            onAccountMismatch={rejectAccount}
           />
         ) : (
           <>
@@ -173,7 +196,7 @@ export function SessionReauthModal() {
                 </div>
               </div>
 
-              <Button type="submit" className="w-full" disabled={isSubmitting}>
+              <Button type="submit" className="w-full" disabled={isSubmitting || expectedUserId === null}>
                 {isSubmitting ? (
                   <>
                     <Loader2 className="mr-1 h-4 w-4 animate-spin" />

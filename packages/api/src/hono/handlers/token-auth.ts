@@ -33,7 +33,7 @@ import { deleteCookie } from 'hono/cookie';
 import type Crowi from 'src/crowi';
 import type { UserDocument } from 'src/models/user';
 import { completeInteractiveAuth, reissueSession } from 'src/service/interactive-auth';
-import { PREAUTH_BINDING_COOKIE, PREAUTH_BINDING_COOKIE_PATH } from 'src/service/preauth-binding';
+import { PASSKEY_BINDING_COOKIE, PASSKEY_BINDING_COOKIE_PATH, PREAUTH_BINDING_COOKIE, PREAUTH_BINDING_COOKIE_PATH } from 'src/service/preauth-binding';
 import { createJwtUtil, isCurrentAuthVersion } from 'src/util/jwt';
 import { createMailTokenUtil } from 'src/util/mail-token';
 import { mapDuplicateKeyError } from 'src/util/map-duplicate-key-error';
@@ -292,6 +292,7 @@ export const registerTokenAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>
       // discards the tokens). The middleware already enforced auth, so
       // we just need to ACK, and drop the pre-auth cookie of any challenge left pending.
       deleteCookie(c, PREAUTH_BINDING_COOKIE, { path: PREAUTH_BINDING_COOKIE_PATH });
+      deleteCookie(c, PASSKEY_BINDING_COOKIE, { path: PASSKEY_BINDING_COOKIE_PATH });
       return c.json({ message: 'Logged out successfully' }, 200);
     })
     .openapi(tokenMeRoute, async (c) => {

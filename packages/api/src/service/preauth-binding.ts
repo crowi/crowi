@@ -12,11 +12,11 @@ export const PREAUTH_BINDING_COOKIE = 'crowi.preauth';
 export const PREAUTH_BINDING_COOKIE_PATH = '/api';
 export const PREAUTH_BINDING_COOKIE_TTL_SECONDS = MFA_CHALLENGE_TTL_MS / 1000;
 
-export const preauthBindingCookieOptions = (nodeEnv: string) => ({
+export const preauthBindingCookieOptions = (nodeEnv: string, path: string = PREAUTH_BINDING_COOKIE_PATH) => ({
   httpOnly: true as const,
   sameSite: 'Strict' as const,
   secure: nodeEnv === 'production',
-  path: PREAUTH_BINDING_COOKIE_PATH,
+  path,
   maxAge: PREAUTH_BINDING_COOKIE_TTL_SECONDS,
 });
 
@@ -32,6 +32,13 @@ export const preauthCheckCookieOptions = (nodeEnv: string) => {
   const { maxAge: _maxAge, ...options } = preauthBindingCookieOptions(nodeEnv);
   return options;
 };
+
+/**
+ * The anonymous passkey sign-in has a cookie of its own: sharing `crowi.preauth` would let an options request that
+ * overlaps a password sign-in rebind the pending second-factor challenge to another value.
+ */
+export const PASSKEY_BINDING_COOKIE = 'crowi.passkey-preauth';
+export const PASSKEY_BINDING_COOKIE_PATH = '/api/auth/passkeys';
 
 /** `issued` says the value is new; a `Set-Cookie` is due on every challenge regardless, to extend the lifetime. */
 export const readOrIssuePreauthBinding = (cookieValue: string | undefined): { value: string; issued: boolean } => readOrIssueBindingValue(cookieValue);

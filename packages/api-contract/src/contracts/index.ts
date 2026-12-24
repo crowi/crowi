@@ -5,6 +5,7 @@ export * from './app';
 export * from './installer';
 export * from './token-auth';
 export * from './two-factor';
+export * from './passkeys';
 export * from './federated-auth';
 export * from './federated-registration';
 export * from './feed';

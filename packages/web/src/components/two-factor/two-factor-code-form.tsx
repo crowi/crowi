@@ -18,6 +18,9 @@ export interface TwoFactorCodeFormProps {
   restart?: 'password' | 'signin';
   onVerified: (username: string) => void;
   onRestart: (reason: 'user' | 'expired') => void;
+  /** When given, only this user may complete the step (`null`: unknown, so nobody can). */
+  expectedUserId?: string | null;
+  onAccountMismatch?: () => void;
 }
 
 /**
@@ -25,7 +28,16 @@ export interface TwoFactorCodeFormProps {
  * Shared by every screen that can receive a 202 so the step behaves the same
  * everywhere. `verifyTwoFactor` stores the token pair; callers only navigate.
  */
-export function TwoFactorCodeForm({ challengeToken, methods, expiresIn, restart = 'password', onVerified, onRestart }: TwoFactorCodeFormProps) {
+export function TwoFactorCodeForm({
+  challengeToken,
+  methods,
+  expiresIn,
+  restart = 'password',
+  onVerified,
+  onRestart,
+  expectedUserId,
+  onAccountMismatch,
+}: TwoFactorCodeFormProps) {
   const inputId = useId();
   const helpId = useId();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -61,7 +73,13 @@ export function TwoFactorCodeForm({ challengeToken, methods, expiresIn, restart 
     e.preventDefault();
     setIsSubmitting(true);
     setErrors([]);
-    const result = await verifyTwoFactor({ challengeToken, method, code });
+    const input = { challengeToken, method, code };
+    const result = expectedUserId === undefined ? await verifyTwoFactor(input) : await verifyTwoFactor(input, expectedUserId);
+    if (result.kind === 'account_mismatch') {
+      clearTimeout(expiryRef.current);
+      onAccountMismatch?.();
+      return;
+    }
     if (result.kind === 'authenticated') {
       clearTimeout(expiryRef.current);
       onVerified(result.username);

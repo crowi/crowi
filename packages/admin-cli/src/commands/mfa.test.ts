@@ -1,5 +1,13 @@
 import { createProgram } from '../cli';
-import { type MfaDisableApi, type MfaDisableDeps, type MfaDisableOptions, runMfaDisable } from './mfa';
+import {
+  type MfaDisableApi,
+  type MfaDisableDeps,
+  type MfaDisableOptions,
+  type MfaPurgeApi,
+  type MfaPurgeDeps,
+  runMfaDisable,
+  runMfaPurgePasskeys,
+} from './mfa';
 
 const USER_ID = '0123456789abcdef01234567';
 const REASON = 'reason-sentinel';
@@ -223,5 +231,88 @@ describe('crowi-admin mfa disable', () => {
     expect(human.exitCode).toBe(1);
     expect(human.lines).toEqual([expect.stringContaining('could not locate @crowi/api')]);
     expect(await run(depsOf(null), { json: true })).toEqual({ exitCode: 1, lines: ['{"outcome":"failed","code":"INIT_FAILED"}'] });
+  });
+});
+
+describe('crowi-admin mfa disable with passkeys', () => {
+  const resolved = (twoFactorEnabled: boolean, passkeyCount: number) => ({ ok: true, target: { ...ACCOUNT, twoFactorEnabled, passkeyCount, lang: 'ja' } });
+  const applied = { ok: true, changed: true, auditRecorded: true, linkedProviders: [], passkeysRemoved: 2 };
+
+  it.each<[string, 'sent' | 'unavailable' | 'throws']>([
+    ['sent', 'sent'],
+    ['not sent', 'unavailable'],
+    ['not sent after an error', 'throws'],
+  ])('resets a passkey-only account, lists the factors and reports the notice as %s', async (_label, outcome) => {
+    const { api } = fakeApi({ resolved: resolved(false, 2), applied });
+    const notice = jest.fn(async () => {
+      if (outcome === 'throws') throw new Error(SECRET);
+      return outcome;
+    });
+    api.trySendOperatorPasskeyNotice = notice;
+    const deps = depsOf(api);
+
+    const human = await run(deps);
+    const shown = outcome === 'sent' ? 'sent' : 'unavailable';
+    expect(deps.confirm.mock.calls[0][0]).toContain('two-factor: not enabled\npasskeys: 2 (all are removed)');
+    expect(deps.confirm.mock.calls[0][0]).toContain('Remove passkeys from this account?');
+    expect(notice).toHaveBeenCalledWith(expect.anything(), { to: ACCOUNT.email, lang: 'ja', removedCount: 2 });
+    expect(human).toEqual({ exitCode: 0, lines: expect.arrayContaining(['passkeys removed: 2', `passkey notice: ${shown}`]) });
+    const json = await run(depsOf(api), { json: true, yes: true });
+    expect(JSON.parse(json.lines[0])).toMatchObject({ outcome: 'reset', passkeysRemoved: 2, passkeyNotice: shown });
+  });
+
+  it('changes nothing for an account with neither', async () => {
+    const { api, disable } = fakeApi({ resolved: resolved(false, 0) });
+    expect((await run(depsOf(api), { json: true })).lines[0]).toContain('"outcome":"no-two-factor"');
+    expect(disable).not.toHaveBeenCalled();
+  });
+});
+
+describe('crowi-admin mfa purge-passkeys', () => {
+  const purgeApi = (result: { affectedAccounts: number; remainingPasskeys: number; remainingChallenges: number } | Error, init?: Error) => {
+    const purge = jest.fn(async () => {
+      if (result instanceof Error) throw result;
+      return result;
+    });
+    const initForCli = jest.fn(async (_options?: { withoutConfig?: boolean }) => {
+      if (init) throw init;
+    });
+    const api: MfaPurgeApi = {
+      Crowi: class {
+        initForCli = initForCli;
+        teardownForCli = async () => undefined;
+      },
+      purgePasskeysWhileStopped: purge,
+    };
+    return { api, purge, initForCli };
+  };
+  const depsFor = (api: MfaPurgeApi | null, answer: 'yes' | 'declined' | 'no-tty' = 'yes') =>
+    ({ loadApi: () => api, cwd: () => '/runner', env: {}, confirm: jest.fn(async (_text: string) => answer) }) satisfies MfaPurgeDeps;
+
+  it('confirms with the alternative ways in, boots without Config and reports 0 only when nothing is left', async () => {
+    const { api, initForCli } = purgeApi({ affectedAccounts: 3, remainingPasskeys: 0, remainingChallenges: 0 });
+    const deps = depsFor(api);
+    expect((await runMfaPurgePasskeys({}, deps)).exitCode).toBe(0);
+    expect(deps.confirm.mock.calls[0][0]).toMatch(/Stop every api[\s\S]*password[\s\S]*mail[\s\S]*external provider/);
+    expect(initForCli).toHaveBeenCalledWith({ withoutConfig: true });
+    expect((await runMfaPurgePasskeys({ yes: true, json: true }, depsFor(api))).lines).toEqual([
+      '{"outcome":"purged","affectedAccounts":3,"remainingPasskeys":0,"remainingChallenges":0}',
+    ]);
+  });
+
+  it('is 1 when something remains, the run or the boot fails, or it is declined, without the driver message', async () => {
+    const left = await runMfaPurgePasskeys(
+      { yes: true, json: true },
+      depsFor(purgeApi({ affectedAccounts: 1, remainingPasskeys: 1, remainingChallenges: 0 }).api),
+    );
+    expect([left.exitCode, JSON.parse(left.lines[0]).outcome]).toEqual([1, 'failed']);
+    for (const api of [purgeApi(new Error(DRIVER_MESSAGE)).api, purgeApi(new Error('x'), new Error(DRIVER_MESSAGE)).api, null]) {
+      const result = await runMfaPurgePasskeys({ yes: true }, depsFor(api));
+      expect(result.exitCode).toBe(1);
+      expect(result.lines.join('\n')).not.toContain('10.0.0.1');
+    }
+    const { api, purge } = purgeApi({ affectedAccounts: 0, remainingPasskeys: 0, remainingChallenges: 0 });
+    expect((await runMfaPurgePasskeys({}, depsFor(api, 'no-tty'))).exitCode).toBe(1);
+    expect(purge).not.toHaveBeenCalled();
   });
 });

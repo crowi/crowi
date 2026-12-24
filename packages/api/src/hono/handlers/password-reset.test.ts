@@ -5,6 +5,7 @@ import crypto from 'node:crypto';
 import type { Types } from 'mongoose';
 import request from 'supertest';
 import { app, crowi, Fixture } from 'src/test/setup';
+import { listSecurityEvents } from 'src/models/security-event';
 import type { UserDocument } from 'src/models/user';
 import { enrollTotpForTest, totpCodeForTest } from 'src/test/mfa-fixtures';
 import { BAD_ORIGINS, claimsOf, ORIGIN, preauthCookie, userRow, verifySecondFactor, withOrigin } from 'src/test/two-factor-http';
@@ -326,6 +327,79 @@ describe('Routes /api/auth password reset (Hono)', () => {
     };
     const reset = (token: string, origin: string | null = ORIGIN) =>
       withOrigin(request(app).post('/api/auth/reset-password'), origin).send({ token, password: 'staged-password' });
+
+    const addPasskeys = (userId: Types.ObjectId) =>
+      User().collection.updateOne(
+        { _id: userId },
+        {
+          $set: {
+            'mfa.passkeys': ['here', 'elsewhere'].map((id) => ({ id, credentialId: `${userId}-${id}`, rpId: `${id}.example.com` })),
+            'mfa.passkeyUserHandle': `handle-${userId}`,
+          },
+        },
+      );
+    const recoveries = async (userId: Types.ObjectId) =>
+      (await listSecurityEvents(crowi, { userId, limit: 10 })).filter((event) => event.kind === 'passkey.recovery');
+
+    it.each(['totp', 'backup_code'] as const)('removes every passkey of every RP only once the second factor succeeds (%s)', async (method) => {
+      const { user, secret, backupCodes, token } = await enrolledUser(`reset-pk-${method}@example.com`);
+      await addPasskeys(user._id);
+      const notice = jest.spyOn(crowi.getMailer(), 'sendPasskeyNotice').mockResolvedValue(undefined);
+      try {
+        const res = await reset(token);
+        expect(res.status).toBe(202);
+        expect((await userRow(user._id)).mfa.passkeys).toHaveLength(2);
+        const code = method === 'totp' ? await totpCodeForTest(secret, new Date()) : backupCodes[0];
+        const verified = await verifySecondFactor({ challengeToken: res.body.challengeToken, cookie: preauthCookie(res).value, method, code });
+        expect(verified.status).toBe(200);
+        const after = await userRow(user._id);
+        expect(after.mfa.passkeys).toBeUndefined();
+        expect(after.mfa.passkeyUserHandle).toBe(`handle-${user._id}`);
+        expect(claimsOf(verified.body.accessToken)).toMatchObject({ av: after.authVersion });
+        expect(notice).toHaveBeenCalledTimes(1);
+        expect(notice).toHaveBeenCalledWith(user.email, expect.anything(), 'removed');
+        expect((await recoveries(user._id)).map((event) => event.metadata)).toEqual([expect.objectContaining({ source: 'web' })]);
+      } finally {
+        notice.mockRestore();
+      }
+    });
+
+    it('removes the passkeys and ends the sessions on a reset without two-factor', async () => {
+      const user = await createActiveUser('reset-pk-plain@example.com');
+      await addPasskeys(user._id);
+      const before = (await User().findById(user._id)) as UserDocument;
+      const session = createJwtUtil(crowi).generateTokens(before).accessToken;
+      const notice = jest.spyOn(crowi.getMailer(), 'sendPasskeyNotice').mockResolvedValue(undefined);
+      let res: request.Response;
+      try {
+        res = await request(app)
+          .post('/api/auth/reset-password')
+          .send({ token: resetTokenFor(before, user.email), password: 'another-password' });
+        expect(res.status).toBe(200);
+        expect(notice).toHaveBeenCalledTimes(1);
+        expect(notice).toHaveBeenCalledWith(user.email, expect.anything(), 'removed');
+      } finally {
+        notice.mockRestore();
+      }
+      expect((await recoveries(user._id)).map((event) => event.metadata)).toEqual([expect.objectContaining({ source: 'web' })]);
+      const after = await userRow(user._id);
+      expect(after.mfa.passkeys).toBeUndefined();
+      for (const counter of ['authVersion', 'mfaFenceVersion', 'passwordResetGeneration']) expect([counter, after[counter]]).toEqual([counter, 1]);
+      expect(
+        (
+          await request(app)
+            .get('/api/me')
+            .set({ Authorization: `Bearer ${session}` })
+        ).status,
+      ).toBe(401);
+      expect(
+        (
+          await request(app)
+            .get('/api/me')
+            .set({ Authorization: `Bearer ${res.body.accessToken}` })
+        ).status,
+      ).toBe(200);
+    });
 
     const grantsOf = async (userId: Types.ObjectId) => ({
       pats: await crowi.model('PersonalAccessToken').find({ userId }).lean(),

@@ -1,4 +1,4 @@
-import { promises as fs } from 'node:fs';
+import { existsSync, promises as fs } from 'node:fs';
 import path from 'node:path';
 import Debug from 'debug';
 import type { EmailMessage, MailSender } from '@crowi/plugin-api';
@@ -143,9 +143,13 @@ export class MailService {
 
   constructor(private readonly crowi: Crowi) {}
 
-  /** The directory holding `views/mail/**` templates. */
+  /**
+   * The directory holding `views/mail/**` templates. A CLI's `rootDir` is the runner's directory, which has none, so
+   * the ones shipped in this package are used there.
+   */
   private get templateDir(): string {
-    return path.join(this.crowi.rootDir, 'views', 'mail');
+    const own = path.join(this.crowi.rootDir, 'views', 'mail');
+    return existsSync(own) ? own : path.join(__dirname, '../../views/mail');
   }
 
   private activeSender(): MailSender {
@@ -285,6 +289,11 @@ export class MailService {
    */
   async sendPasswordChangedNotice(to: string, lang?: string): Promise<void> {
     await this.send({ to, htmlTemplate: 'passwordChanged', lang, vars: this.brandVars() });
+  }
+
+  /** Security notification that a passkey was added to, or removed from, the recipient's account. */
+  async sendPasskeyNotice(to: string, lang: string | undefined, action: 'added' | 'removed'): Promise<void> {
+    await this.send({ to, htmlTemplate: action === 'added' ? 'passkeyAdded' : 'passkeyRemoved', lang, vars: this.brandVars() });
   }
 
   /** The password-reset link an administrator sent to the account's owner. */

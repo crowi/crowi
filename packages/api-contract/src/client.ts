@@ -112,10 +112,11 @@ import { installerRoutes } from './contracts/installer';
 import { inviteAcceptRoutes } from './contracts/invite-accept';
 import { meRoutes } from './contracts/me';
 import { meTwoFactorRoutes } from './contracts/me-two-factor';
+import { passkeyRoutes } from './contracts/passkeys';
 import { notificationRoutes } from './contracts/notification';
 import { oauthRoutes } from './contracts/oauth';
 import { oauthSessionRoutes } from './contracts/oauth-session';
-import { pageRoutes } from './contracts/page';
+import { batchMoveRoutes, pageRoutes } from './contracts/page';
 import { accessChangeApprovalRoutes } from './contracts/access-change-approval';
 import { accessChangePlanRoutes } from './contracts/access-change-plans';
 import { accessChangeRestoreRoutes } from './contracts/access-change-restore';
@@ -878,6 +879,37 @@ const pageChain = new OpenAPIHono()
   .openapi(presenceRoutes.getPresenceTokenRoute, (c) => c.json(stubPresenceToken, 200))
   .openapi(presenceRoutes.getLikersRoute, (c) => c.json(stubLikers, 200));
 
+// Batch move (`/pages/batch-moves*`). Its own chain so `pageChain` does not grow toward TS2589.
+const batchMoveChain = new OpenAPIHono()
+  .openapi(batchMoveRoutes.batchMovePreviewRoute, (c) =>
+    c.json(
+      {
+        notice: '',
+        canExecute: false,
+        previewToken: null,
+        accessChange: null,
+        limits: { maxEntries: 0, maxPages: 0, entries: 0, pages: 0 },
+        entries: [],
+        conflicts: [],
+      },
+      200,
+    ),
+  )
+  .openapi(batchMoveRoutes.batchMoveExecuteRoute, (c) => c.json({ outcome: 'pending' as const, operationId: '', retryAt: null }, 202))
+  .openapi(batchMoveRoutes.batchMoveStatusRoute, (c) =>
+    c.json(
+      {
+        operationId: '',
+        state: 'pending' as const,
+        counts: { entries: 0, pages: 0, sealed: 0, moved: 0, released: 0, redirects: 0 },
+        blocked: null,
+        resumable: false,
+        undoable: false,
+      },
+      200,
+    ),
+  );
+
 const lateContractApp = new OpenAPIHono()
   // Batch 6 — draft / autocomplete / attachment (RFC-0004). The
   // literal sub-paths (`/pages/drafts`, `/pages/autocomplete`,
@@ -1395,6 +1427,32 @@ const meTwoFactorContractApp = new OpenAPIHono()
   .openapi(meTwoFactorRoutes.regenerateBackupCodesRoute, (c) => c.json({ ...stubTokens, backupCodes: [], backupCodesGeneratedAt: '' }, 200))
   .openapi(meTwoFactorRoutes.disableTwoFactorRoute, (c) => c.json({ disabled: true as const }, 200));
 
+/** `/auth/passkeys/*` and `/me/passkeys*`, on their own chain (same TS2589 mitigation). */
+const stubPasskeyOptions = { challengeToken: '', expiresIn: 0, options: { challenge: '' } };
+const stubPasskeySummary = { id: '', name: '', rpId: '', usableHere: true, createdAt: '', lastUsedAt: null };
+
+const passkeyContractApp = new OpenAPIHono()
+  .openapi(passkeyRoutes.passkeyCapabilityRoute, (c) => c.json({ available: true as const, rpId: '', origin: '' }, 200))
+  .openapi(passkeyRoutes.passkeyOptionsRoute, (c) => c.json(stubPasskeyOptions, 200))
+  .openapi(passkeyRoutes.passkeyVerifyRoute, (c) => c.json(stubTokens, 200))
+  .openapi(passkeyRoutes.passkeyStatusRoute, (c) =>
+    c.json(
+      { capability: { available: true as const, rpId: '', origin: '' }, passkeys: [], hasPassword: true, localSignInAllowed: true, totpEnabled: false },
+      200,
+    ),
+  )
+  .openapi(passkeyRoutes.passkeyRegistrationStartRoute, (c) => c.json({ intentToken: '', expiresIn: 0, proofOptions: null, totpEnabled: false }, 200))
+  .openapi(passkeyRoutes.passkeyRegistrationAuthorizeRoute, (c) =>
+    c.json(
+      { authorization: '', expiresIn: 0, options: { rp: { name: '' }, user: { id: '', name: '', displayName: '' }, challenge: '', pubKeyCredParams: [] } },
+      200,
+    ),
+  )
+  .openapi(passkeyRoutes.passkeyRegistrationFinishRoute, (c) => c.json({ ...stubTokens, passkeys: [] }, 200))
+  .openapi(passkeyRoutes.passkeyRegistrationCancelRoute, (c) => c.body(null, 204))
+  .openapi(passkeyRoutes.passkeyRenameRoute, (c) => c.json(stubPasskeySummary, 200))
+  .openapi(passkeyRoutes.passkeyRemoveRoute, (c) => c.json({ ...stubTokens, passkeys: [] }, 200));
+
 /**
  * OAuth 2.0 authorization-server endpoints (RFC-0010 Phase 3) plus the
  * self-service OAuth session list/revoke endpoints — 12 routes. Kept on
@@ -1478,6 +1536,7 @@ const federatedRegistrationContractApp = new OpenAPIHono()
 export type AppAuthMeUserChain = typeof appAuthMeUserChain;
 export type BookmarkBacklinkCommentRevisionChain = typeof bookmarkBacklinkCommentRevisionChain;
 export type PageChain = typeof pageChain;
+export type BatchMoveContractApp = typeof batchMoveChain;
 export type LateContractApp = typeof lateContractApp;
 export type AdminSettingsContractApp = typeof adminSettingsContractApp;
 export type AdminUsersPluginsContractApp = typeof adminUsersPluginsContractApp;
@@ -1495,6 +1554,7 @@ export type AdminAuthorizationContractApp = typeof adminAuthorizationContractApp
 export type OAuthContractApp = typeof oauthContractApp;
 export type TwoFactorContractApp = typeof twoFactorContractApp;
 export type MeTwoFactorContractApp = typeof meTwoFactorContractApp;
+export type PasskeyContractApp = typeof passkeyContractApp;
 export type FederatedAuthContractApp = typeof federatedAuthContractApp;
 export type FederatedRegistrationContractApp = typeof federatedRegistrationContractApp;
 
@@ -1531,6 +1591,7 @@ export interface ClientOptions {
 export type CrowiApiClient = ReturnType<typeof hc<AppAuthMeUserChain>> &
   ReturnType<typeof hc<BookmarkBacklinkCommentRevisionChain>> &
   ReturnType<typeof hc<PageChain>> &
+  ReturnType<typeof hc<BatchMoveContractApp>> &
   ReturnType<typeof hc<LateContractApp>> &
   ReturnType<typeof hc<AdminSettingsContractApp>> &
   ReturnType<typeof hc<AdminUsersPluginsContractApp>> &
@@ -1548,6 +1609,7 @@ export type CrowiApiClient = ReturnType<typeof hc<AppAuthMeUserChain>> &
   ReturnType<typeof hc<OAuthContractApp>> &
   ReturnType<typeof hc<TwoFactorContractApp>> &
   ReturnType<typeof hc<MeTwoFactorContractApp>> &
+  ReturnType<typeof hc<PasskeyContractApp>> &
   ReturnType<typeof hc<FederatedAuthContractApp>> &
   ReturnType<typeof hc<FederatedRegistrationContractApp>>;
 

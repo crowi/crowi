@@ -4,6 +4,7 @@ import { ensureAccessChangePlanIndexes } from 'src/models/access-change-plan';
 import { ensureAuthorizationAuditEventIndexes } from 'src/models/authorization-audit-event';
 import { AuthorizationModelError } from 'src/models/authorization-model-support';
 import { ensureAuthorizationOperationIndexes } from 'src/models/authorization-operation';
+import { ensureBatchMoveIndexes } from 'src/models/batch-move';
 import { ensurePageIndexes } from 'src/models/page';
 import { type LowercaseObjectIdHex, objectIdHex } from 'src/models/page-access-canonical';
 import { ensurePageAccessGrantIndexes, readCurrentPolicyGrants, SnapshotIntegrityError } from 'src/models/page-access-grant';
@@ -95,6 +96,7 @@ export async function ensureAccessPolicyBootstrap(crowi: Crowi): Promise<AccessP
   await ensurePointerOperationGateIndexes(crowi);
   await ensureAccessChangePlanIndexes(crowi);
   await ensurePageSearchWorkIndexes(crowi);
+  await ensureBatchMoveIndexes(crowi);
   await ensurePageIndexes(crowi);
 
   const ensured = await ensureEveryoneRoleAtBoot(crowi);

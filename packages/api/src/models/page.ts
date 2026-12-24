@@ -1994,6 +1994,25 @@ export default (crowi: Crowi) => {
 
     const pageData = await Page.findOne({ path });
     if (pageData) {
+      // This same stub, inserted by a call that stopped before giving it its first Revision: finish it.
+      const stub = options.redirectStub;
+      if (
+        stub &&
+        creation.kind === 'system' &&
+        creation.source === 'redirect-stub' &&
+        pageData._id.equals(stub.stubId) &&
+        pageData.redirectTo === redirectTo &&
+        !pageData.revision
+      ) {
+        return seedNewPage(writeService, pageData, {
+          authority: creation,
+          user,
+          body,
+          prepare: { format, contentType: options.contentType },
+          identity: { status: pageData.status, grant: pageData.grant, grantedUsers: pageData.grantedUsers as unknown as Types.ObjectId[], redirectTo },
+          event: 'create',
+        });
+      }
       throw new Error('Cannot create new page to existed path');
     }
 

@@ -14,22 +14,23 @@ import { resolveClientIp } from 'src/util/client-ip';
 export const PREAUTH_IP_WINDOW_MS = 5 * 60 * 1000;
 export const PREAUTH_IP_CAP = 20;
 
-export function createPreauthIpLimit(crowi: Crowi): MiddlewareHandler {
-  const clientIp = (c: Context): string | null => {
-    const trustedCidrs = coerceStringArray(getCrowiConfigNamespace(crowi)['security:trustedProxyCidrs']);
-    if (trustedCidrs.length === 0) return null;
-    // `env.incoming` is absent for an in-process dispatch, which has no peer.
-    const peer = (c.env as { incoming?: unknown } | undefined)?.incoming ? (getConnInfo(c).remote.address ?? null) : null;
-    return resolveClientIp({ peer, forwardedFor: c.req.header('x-forwarded-for'), trustedCidrs }).ip;
-  };
+/** The caller's address, only when a trusted proxy configuration lets one be trusted; `null` otherwise. */
+export function resolvePreauthClientIp(crowi: Crowi, c: Context): string | null {
+  const trustedCidrs = coerceStringArray(getCrowiConfigNamespace(crowi)['security:trustedProxyCidrs']);
+  if (trustedCidrs.length === 0) return null;
+  // `env.incoming` is absent for an in-process dispatch, which has no peer.
+  const peer = (c.env as { incoming?: unknown } | undefined)?.incoming ? (getConnInfo(c).remote.address ?? null) : null;
+  return resolveClientIp({ peer, forwardedFor: c.req.header('x-forwarded-for'), trustedCidrs }).ip;
+}
 
+export function createPreauthIpLimit(crowi: Crowi): MiddlewareHandler {
   return rateLimiter({
     windowMs: PREAUTH_IP_WINDOW_MS,
     limit: PREAUTH_IP_CAP,
     // Also suppresses `Retry-After`, which would reveal that a challenge is being worked on.
     standardHeaders: false,
-    skip: (c) => clientIp(c) === null,
-    keyGenerator: (c) => clientIp(c) ?? '',
+    skip: (c) => resolvePreauthClientIp(crowi, c) === null,
+    keyGenerator: (c) => resolvePreauthClientIp(crowi, c) ?? '',
     handler: (c) => c.json(TWO_FACTOR_INVALID_BODY, 401),
   });
 }

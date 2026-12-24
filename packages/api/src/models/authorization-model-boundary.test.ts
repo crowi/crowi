@@ -385,6 +385,7 @@ describe('authorization model boundary', () => {
       'readRepairCorrelation',
       'reclaimExpiredLease',
       'recordProgress',
+      'releaseAuthorizationOperationLease',
       'renewLease',
       'scanRecoveryRequiredOperations',
       'terminalize',

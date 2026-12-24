@@ -51,6 +51,20 @@ export const en: MailCatalog = {
     intro: 'This is a confirmation that the password for your account was just changed.',
     ignoreNote: "If you didn't make this change, please reset your password immediately and contact your administrator.",
   },
+  passkeyAdded: {
+    subject: 'A passkey was added to your {{ appTitle }} account',
+    preheader: 'A passkey was just added.',
+    heading: 'A passkey was added',
+    intro: 'A new passkey can now be used to sign in to your account.',
+    ignoreNote: "If you didn't do this, contact your administrator.",
+  },
+  passkeyRemoved: {
+    subject: 'A passkey was removed from your {{ appTitle }} account',
+    preheader: 'A passkey was just removed.',
+    heading: 'A passkey was removed',
+    intro: 'A passkey can no longer be used to sign in to your account.',
+    ignoreNote: "If you didn't expect this, contact your administrator.",
+  },
   adminApprovalPending: {
     subject: 'A new user is awaiting approval on {{ appTitle }}',
     preheader: 'A self-registered user needs your approval.',

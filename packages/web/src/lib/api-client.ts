@@ -1,5 +1,6 @@
 import { createClient } from '@crowi/api-contract';
 import { clearTokens, storeTokens } from './auth-token';
+import { allowEditorToken, getEditorOwner, mayClearEditorTokens, readUserId } from './editor-reauth-account';
 import { API_TIMEOUT_MS, fetchWithTimeout } from './fetch-timeout';
 import { env } from './runtime-env';
 import { notifyTokenRefreshed } from './token-refresh-notifier';
@@ -74,8 +75,39 @@ export function acquireRefreshedToken(): Promise<string | null> {
 async function refreshAccessToken(): Promise<string | null> {
   if (typeof window === 'undefined') return null;
 
+  const ownerAtSend = getEditorOwner();
   const refreshToken = localStorage.getItem('refreshToken');
-  if (!refreshToken) return null;
+  if (!refreshToken) {
+    if (ownerAtSend !== undefined) allowEditorToken(null);
+    return null;
+  }
+  if (!allowEditorToken(refreshToken)) return null;
+  const accessToken = localStorage.getItem('accessToken');
+
+  // With an editor open when the request leaves or when the answer arrives, only
+  // the pair the request started from, still the editor owner's, may be replaced
+  // or removed: another tab may have signed someone else in meanwhile.
+  const touchesEditor = () => ownerAtSend !== undefined || getEditorOwner() !== undefined;
+  const pairUnchanged = () => localStorage.getItem('accessToken') === accessToken && localStorage.getItem('refreshToken') === refreshToken;
+  const mayStore = (tokens: { accessToken: string; refreshToken?: string }) => {
+    if (!touchesEditor()) return true;
+    const owner = getEditorOwner();
+    const expected = ownerAtSend !== undefined ? ownerAtSend : owner;
+    if (!pairUnchanged() || !expected || (owner !== undefined && owner !== expected)) return false;
+    return readUserId(tokens.accessToken) === expected && readUserId(tokens.refreshToken ?? null) === expected;
+  };
+  const keepStoredPair = () => {
+    if (getEditorOwner() !== undefined) allowEditorToken(localStorage.getItem('accessToken'));
+  };
+  const dropSession = () => {
+    if (touchesEditor() && !(pairUnchanged() && mayClearEditorTokens(ownerAtSend) && mayClearEditorTokens())) {
+      keepStoredPair();
+      return;
+    }
+    clearTokens();
+    // `(auth)/layout.tsx` listens for this and redirects to /login.
+    window.dispatchEvent(new CustomEvent('auth:session-expired'));
+  };
 
   try {
     const response = await fetchWithTimeout(
@@ -92,6 +124,10 @@ async function refreshAccessToken(): Promise<string | null> {
 
     if (response.ok) {
       const data = await response.json();
+      if (!mayStore(data)) {
+        keepStoredPair();
+        return null;
+      }
       storeTokens({ accessToken: data.accessToken, refreshToken: data.refreshToken }, data.expiresIn);
       // §4 — let the realtime layer (collab / presence token hooks)
       // re-fetch their short-lived tokens now that credentials are
@@ -100,13 +136,10 @@ async function refreshAccessToken(): Promise<string | null> {
       notifyTokenRefreshed();
       return data.accessToken;
     }
-    clearTokens();
-    // `(auth)/layout.tsx` listens for this and redirects to /login.
-    window.dispatchEvent(new CustomEvent('auth:session-expired'));
+    dropSession();
     return null;
   } catch {
-    clearTokens();
-    window.dispatchEvent(new CustomEvent('auth:session-expired'));
+    dropSession();
     return null;
   }
 }
@@ -154,6 +187,9 @@ const PUBLIC_PATHS = [
   '/auth/providers',
   '/auth/handoff',
   '/auth/two-factor/verify',
+  '/auth/passkeys/capability',
+  '/auth/passkeys/options',
+  '/auth/passkeys/verify',
   '/auth/register',
   REFRESH_PATH,
   '/auth/forgot-password',
@@ -176,10 +212,13 @@ const PUBLIC_PATH_PATTERNS = [/^(?:\/api)?\/auth\/federated-registration\/[^/]+(
 
 /**
  * Routes that set or read the `crowi.preauth` cookie of a pending two-factor
- * sign-in, or the `crowi.preauth-check` cookie that two-factor setup requires. They need `credentials: 'include'`, or a cross-origin (same-site)
- * API loses the cookie of the 202.
+ * sign-in, the `crowi.preauth-check` cookie that two-factor setup requires, or the
+ * cookies that bind a passkey ceremony. They need `credentials: 'include'`, or a cross-origin (same-site)
+ * API loses the cookie.
  */
 const TWO_FACTOR_VERIFY_PATH = '/auth/two-factor/verify';
+const PASSKEY_OPTIONS_PATH = '/auth/passkeys/options';
+const PASSKEY_VERIFY_PATH = '/auth/passkeys/verify';
 const PREAUTH_COOKIE_PATHS = [
   '/auth/login',
   '/auth/reset-password',
@@ -188,10 +227,21 @@ const PREAUTH_COOKIE_PATHS = [
   TWO_FACTOR_VERIFY_PATH,
   '/me/two-factor',
   '/me/two-factor/setup',
+  '/auth/passkeys/capability',
+  PASSKEY_OPTIONS_PATH,
+  PASSKEY_VERIFY_PATH,
+  '/me/passkeys/registration/start',
+  '/me/passkeys/registration/authorize',
+  '/me/passkeys/registration/finish',
+  '/me/passkeys/registration/cancel',
 ];
 const PREAUTH_COOKIE_PATH_SET = new Set(PREAUTH_COOKIE_PATHS.flatMap((path) => [path, `/api${path}`]));
 
-const isTwoFactorVerifyPath = (pathname: string): boolean => pathname === TWO_FACTOR_VERIFY_PATH || pathname === `/api${TWO_FACTOR_VERIFY_PATH}`;
+/**
+ * The second-factor and passkey sign-in requests are never authenticated by the ambient session: a refresh-and-resend
+ * after their 401 would spend a second attempt (or challenge) for one try.
+ */
+const CREDENTIALLESS_PATH_SET = new Set([TWO_FACTOR_VERIFY_PATH, PASSKEY_OPTIONS_PATH, PASSKEY_VERIFY_PATH].flatMap((path) => [path, `/api${path}`]));
 
 /**
  * Normalises a bare relative path (same-origin, `resolveApiUrl` returns it
@@ -273,9 +323,12 @@ const authenticatedFetch = async (input: Parameters<typeof fetch>[0], init: Para
   // refresh endpoint and skip the token-missing send-avoidance guard below.
   const pathname = toPathname(urlString);
   const isRefreshEndpoint = pathname === REFRESH_PATH || pathname === `/api${REFRESH_PATH}`;
-  // The second-factor request is never authenticated by the ambient session: a
-  // refresh-and-resend after its 401 would spend two attempts for one typo.
-  const isTwoFactorVerify = isTwoFactorVerifyPath(pathname);
+  // A request that starts inside an editor stays bound to that account, even if the editor is gone before it is resent.
+  const ownerAtStart = getEditorOwner();
+  // The editor's own sign-in must not carry, refresh or retry with whatever session is stored.
+  const isEditorLogin = ownerAtStart !== undefined && (pathname === '/auth/login' || pathname === '/api/auth/login');
+  const isCredentialless = CREDENTIALLESS_PATH_SET.has(pathname) || isEditorLogin;
+  const mayUse = (token: string) => allowEditorToken(token) && (ownerAtStart === undefined || readUserId(token) === ownerAtStart);
   const requestInit = PREAUTH_COOKIE_PATH_SET.has(pathname) ? { ...init, credentials: init?.credentials ?? 'include' } : init;
 
   const headers = new Headers(init?.headers);
@@ -286,7 +339,7 @@ const authenticatedFetch = async (input: Parameters<typeof fetch>[0], init: Para
   // suppress a valid explicit credential just because `refreshAccessToken()`
   // (a DIFFERENT, ambient credential) failed.
   const hasExplicitAuthHeader = headers.has('authorization');
-  let accessToken = typeof window !== 'undefined' && !isTwoFactorVerify ? localStorage.getItem('accessToken') : null;
+  let accessToken = typeof window !== 'undefined' && !isCredentialless ? localStorage.getItem('accessToken') : null;
 
   // No access token on hand. Two sub-cases, both handled without ever
   // letting a headerless request depend on the (now attachment-delivery-only)
@@ -300,7 +353,7 @@ const authenticatedFetch = async (input: Parameters<typeof fetch>[0], init: Para
   //     (`/auth/login`, `/installer`, …) always reach here with BOTH tokens
   //     absent and must keep working headerless; every other ("protected")
   //     path short-circuits locally instead of going out headerless.
-  if (!accessToken && !hasExplicitAuthHeader && typeof window !== 'undefined' && !isRefreshEndpoint && !isTwoFactorVerify) {
+  if (!accessToken && !hasExplicitAuthHeader && typeof window !== 'undefined' && !isRefreshEndpoint && !isCredentialless) {
     const refreshToken = localStorage.getItem('refreshToken');
     if (refreshToken) {
       accessToken = await acquireRefreshedToken();
@@ -319,11 +372,13 @@ const authenticatedFetch = async (input: Parameters<typeof fetch>[0], init: Para
       // `crowi.accessToken` cookie fallback, or fail with an ordinary 401 —
       // short-circuit locally with the same shape instead of depending on
       // either.
+      if (getEditorOwner() !== undefined) allowEditorToken(null);
       return authRequiredResponse();
     }
   }
 
   if (accessToken && !hasExplicitAuthHeader) {
+    if (!mayUse(accessToken)) return authRequiredResponse();
     headers.set('authorization', `Bearer ${accessToken}`);
   }
 
@@ -336,11 +391,13 @@ const authenticatedFetch = async (input: Parameters<typeof fetch>[0], init: Para
   // second-guess, and retrying with a refreshed AMBIENT web-session token
   // would silently swap the caller's explicit principal for a different one
   // on a 401 — see the `hasExplicitAuthHeader` comment above.
-  if (response.status === 401 && !isRefreshEndpoint && !isTwoFactorVerify && !hasExplicitAuthHeader && typeof window !== 'undefined') {
+  if (response.status === 401 && !isRefreshEndpoint && !isCredentialless && !hasExplicitAuthHeader && typeof window !== 'undefined') {
     const refreshToken = localStorage.getItem('refreshToken');
-    if (refreshToken) {
+    if (!refreshToken) {
+      if (getEditorOwner() !== undefined && !isPublicPath(pathname)) allowEditorToken(null);
+    } else if (ownerAtStart === undefined || mayUse(refreshToken)) {
       const newAccessToken = await acquireRefreshedToken();
-      if (newAccessToken) {
+      if (newAccessToken && mayUse(newAccessToken)) {
         headers.set('authorization', `Bearer ${newAccessToken}`);
         // Fresh timeout for the retried request (a new AbortController per
         // attempt so the first attempt's timer can't cancel the retry).

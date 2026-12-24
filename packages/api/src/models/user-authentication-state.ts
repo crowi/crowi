@@ -8,10 +8,31 @@ export const MFA_ATTEMPT_WINDOW_MS = 5 * 60 * 1000;
 export const MFA_ENROLLMENT_TTL_MS = 10 * 60 * 1000;
 /** `mfaAttempts` with nothing spent. */
 export const MFA_NO_ATTEMPTS: Readonly<MfaAttemptState> = { windowStartedAt: null, count: 0 };
-/** `amr` values that show a second factor was presented. */
-export const MFA_ASSURANCE_AMR: readonly string[] = ['otp', 'recovery', 'hwk', 'swk'];
-/** `hwk` / `swk` are reserved for passkeys. */
-export const AMR_VALUES: readonly string[] = ['pwd', 'otp', 'recovery', 'activation', 'invite', 'ext', 'hwk', 'swk'];
+/** `amr` values that show a second factor was presented. A passkey with user verification is two factors in one. */
+export const MFA_ASSURANCE_AMR: readonly string[] = ['otp', 'recovery', 'hwk', 'swk', 'webauthn'];
+/** `hwk` / `swk` are reserved. */
+export const AMR_VALUES: readonly string[] = ['pwd', 'otp', 'recovery', 'activation', 'invite', 'ext', 'hwk', 'swk', 'webauthn'];
+
+/** Pipeline expression: `field` plus one, a row without it counting as 0. */
+export const nextCounter = (field: string) => ({ $add: [{ $ifNull: [`$${field}`, 0] }, 1] });
+
+export const MAX_PASSKEYS = 10;
+
+export interface PasskeyCredential {
+  /** Crowi's own id; new for every registration, so a stale reader cannot mistake a re-registered key for the old one. */
+  id: string;
+  /** Canonical base64url. Compared byte for byte: no case folding. */
+  credentialId: string;
+  publicKey: Buffer;
+  rpId: string;
+  counter: number;
+  deviceType: 'singleDevice' | 'multiDevice';
+  backedUp: boolean;
+  transports: string[];
+  name: string;
+  createdAt: Date;
+  lastUsedAt: Date | null;
+}
 
 export type MfaChallengePurpose = 'login' | 'password_reset' | 'policy_setup' | 'step_up';
 

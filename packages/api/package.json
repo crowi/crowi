@@ -63,6 +63,7 @@
     "@hono/zod-openapi": "^1.4.0",
     "@modelcontextprotocol/sdk": "catalog:",
     "@scalar/hono-api-reference": "^0.12.34",
+    "@simplewebauthn/server": "14.2.1",
     "bcryptjs": "^3.0.3",
     "debug": "^4.4.3",
     "dotenv": "^16.5.0",

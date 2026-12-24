@@ -227,6 +227,8 @@ export interface OperationProgress {
   invalidation?: { accepted: boolean; attempts: number; lastFailureCode?: string };
   /** Page transition: the marking phase is over and the apply phase has begun; never abandoned after this. */
   applyStarted?: boolean;
+  /** Pointer and hierarchy operations: the last Page, in `_id` order, the strict reindex has finished. */
+  strictCursor?: string;
   /** Page transition: every marked Page was observed at the final values. The HTTP-visible latch of a visibility change and a link claim. */
   domainApplied?: boolean;
   /** Visibility: the domain write under the marker landed (or was found already at the target). */
@@ -686,6 +688,11 @@ export interface DispatchContext {
   portNotRegistered(port: 'audit' | 'invalidation'): void;
   /** Present only when the stopped-maintenance repair drives an operation correlated with it. */
   readonly repair?: RepairDispatch;
+  /**
+   * Epoch milliseconds after which a request's drive stops between Pages, gives its lease back and answers pending.
+   * The sweep and the repair give none.
+   */
+  readonly deadline?: number;
 }
 
 /**
@@ -752,7 +759,7 @@ export interface AuthorizationOperationDispatcher {
   /** Whether a kind has a real resumer: known, and not the phase 1 placeholder. */
   isRegistered(kind: string): boolean;
   /** Run the resumer of an operation whose lease this caller holds. A kind this code does not know is reported and left untouched. */
-  dispatch(operation: AuthorizationOperationDocument, token: string): Promise<DispatchResult>;
+  dispatch(operation: AuthorizationOperationDocument, token: string, options?: { deadline?: number }): Promise<DispatchResult>;
   /** The stopped-maintenance repair drives an operation correlated with it through that operation's own resumer. */
   dispatchForRepair(operation: AuthorizationOperationDocument, token: string, repair: RepairDispatch): Promise<DispatchResult>;
 }
@@ -769,7 +776,12 @@ export function createAuthorizationOperationDispatcher(
   const ports: AuthorizationOperationPorts = { ...createDefaultAuthorizationPorts(), ...input.ports };
   const isRegistered = (kind: string): boolean => isKnownKind(kind) && !defaultResumers.has(resumers[kind]);
 
-  const run = async (operation: AuthorizationOperationDocument, token: string, repair: RepairDispatch | undefined): Promise<DispatchResult> => {
+  const run = async (
+    operation: AuthorizationOperationDocument,
+    token: string,
+    repair: RepairDispatch | undefined,
+    deadline?: number,
+  ): Promise<DispatchResult> => {
     if (!isKnownKind(String(operation.kind))) return { kind: 'unknown-operation-kind', operationId: operation._id, storedKind: String(operation.kind) };
     if (!isRegistered(operation.kind)) return { kind: 'resumer-not-registered', operationId: operation._id };
     let unregistered: 'audit' | 'invalidation' | null = null;
@@ -779,6 +791,7 @@ export function createAuthorizationOperationDispatcher(
         unregistered = unregistered ?? port;
       },
       ...(repair ? { repair } : {}),
+      ...(deadline !== undefined ? { deadline } : {}),
     };
     const outcome = await resumers[operation.kind as AuthorizationOperationKind].resume(crowi, operation, token, context);
     if (unregistered !== null) return { kind: 'port-not-registered', operationId: operation._id, port: unregistered };
@@ -789,10 +802,10 @@ export function createAuthorizationOperationDispatcher(
     resumers,
     ports,
     isRegistered,
-    async dispatch(operation, token) {
+    async dispatch(operation, token, options) {
       // An operation a recovery repair holds is isolated from every ordinary resume path, whoever reached it.
       if (operation.kind !== 'recovery-repair' && readRepairCorrelation(operation) !== null) return { kind: 'repair-correlated', operationId: operation._id };
-      return run(operation, token, undefined);
+      return run(operation, token, undefined, options?.deadline);
     },
     async dispatchForRepair(operation, token, repair) {
       const correlation = readRepairCorrelation(operation);

@@ -148,8 +148,8 @@ export const registerAdminUsersRoutes = <E extends OpenAPIHono<CrowiHonoBindings
    * Sign the user out, remove their password and mail them a reset link. `inactive` changed nothing;
    * `mail-failed` leaves the user without a password or a link. The sender's error goes to the debug log only.
    */
-  const sendAdminResetLink = async (userId: UserDocument['_id']) => {
-    const issued = await issueAdminPasswordResetLink(crowi, userId);
+  const sendAdminResetLink = async (userId: UserDocument['_id'], actorId: UserDocument['_id']) => {
+    const issued = await issueAdminPasswordResetLink(crowi, userId, actorId);
     if (!issued) return { kind: 'inactive' as const };
     try {
       await crowi.getMailer().sendAdminPasswordResetLink(issued.user.email, issued.user.lang, issued.url);
@@ -362,7 +362,7 @@ export const registerAdminUsersRoutes = <E extends OpenAPIHono<CrowiHonoBindings
         // Recorded before the user is touched: a reset that cannot be recorded does not happen.
         await appendAdminActionAudit(crowi, { actorId: c.get('user')._id, kind: 'user.password-reset', target: { userId: exists._id } });
 
-        const outcome = await sendAdminResetLink(exists._id);
+        const outcome = await sendAdminResetLink(exists._id, c.get('user')._id);
         if (outcome.kind === 'inactive') return c.json(notActiveResetConflictBody, 409);
         if (outcome.kind === 'mail-failed') return c.json(mailDeliveryFailedBody, 502);
         return c.json({ user: toAdminUserPublic(outcome.user) }, 200);
@@ -477,7 +477,7 @@ export const registerAdminUsersRoutes = <E extends OpenAPIHono<CrowiHonoBindings
 
         // After the removal: signing the user out also cuts a session opened through the removed identity,
         // which could otherwise set a password without knowing an old one.
-        const outcome = needsReset ? await sendAdminResetLink(user._id) : null;
+        const outcome = needsReset ? await sendAdminResetLink(user._id, c.get('user')._id) : null;
         const passwordSetup = outcome === null || outcome.kind === 'inactive' ? null : outcome.kind;
         const current = outcome?.kind === 'mailed' ? outcome.user : user;
 

@@ -28,12 +28,19 @@ vi.mock('next/navigation', () => ({
 }));
 
 // --- inline-reauth suppression (module-level signal) -----------------
-const { suppressed } = vi.hoisted(() => ({ suppressed: { value: false } }));
-vi.mock('./session-reauth-context', () => ({ isReauthSuppressed: () => suppressed.value }));
+const { suppressed, releaseListeners } = vi.hoisted(() => ({ suppressed: { value: false }, releaseListeners: new Set<(owner: string | null) => void>() }));
+vi.mock('./session-reauth-context', () => ({
+  isReauthSuppressed: () => suppressed.value,
+  subscribeEditorRelease: (listener: (owner: string | null) => void) => {
+    releaseListeners.add(listener);
+    return () => releaseListeners.delete(listener);
+  },
+}));
 
 import { AuthSync } from './auth-sync';
 import { notifyAuthTokenChange } from './auth-token-store';
 import { ConnectionProvider, useConnection } from './connection-context';
+import { mkAccessToken } from './test-utils/mocks';
 import { notifyTokenRefreshed } from './token-refresh-notifier';
 import { authKeys } from './use-auth';
 
@@ -50,14 +57,6 @@ function RetryProbe() {
 
 function makeClient(): QueryClient {
   return new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 60_000 } } });
-}
-
-// Mint a fake access-token JWT (header.payload.sig) carrying a `userId` claim,
-// matching the api's access-token shape (util/jwt.ts). `iat` varies the string
-// so a same-user refresh produces a DIFFERENT token with the SAME userId.
-function mkAccessToken(userId: string, iat = 1): string {
-  const b64url = (o: unknown) => btoa(JSON.stringify(o)).replace(/=/g, '').replace(/\+/g, '-').replace(/\//g, '_');
-  return `${b64url({ alg: 'HS256', typ: 'JWT' })}.${b64url({ userId, type: 'access', iat })}.sig`;
 }
 
 function renderSync(client: QueryClient) {
@@ -123,23 +122,72 @@ describe('AuthSync', () => {
     expect(push).not.toHaveBeenCalled();
   });
 
-  it('opens the inline modal (no clear/redirect) on cross-tab logout while suppressed', () => {
+  it.each([
+    ['a logout', mkAccessToken('user-a'), null],
+    ['an account switch', mkAccessToken('user-a'), mkAccessToken('user-b')],
+  ])('leaves the cache and the notice to the mounted editor on %s in another tab', (_label, oldValue, newValue) => {
     suppressed.value = true;
     const client = makeClient();
+    client.setQueryData(['page', 'x'], { foo: 1 });
     const clearSpy = vi.spyOn(client, 'clear');
+    const resetSpy = vi.spyOn(client, 'resetQueries');
     renderSync(client);
 
-    let inlineFired = false;
-    const onExpired = () => {
-      inlineFired = true;
-    };
+    const onExpired = vi.fn();
     window.addEventListener('auth:session-expired', onExpired);
-    dispatchStorage('old-tok', null);
+    dispatchStorage(oldValue, newValue);
     window.removeEventListener('auth:session-expired', onExpired);
 
-    expect(inlineFired).toBe(true); // in-place recovery dispatched
+    expect(onExpired).not.toHaveBeenCalled();
     expect(clearSpy).not.toHaveBeenCalled();
+    expect(resetSpy).not.toHaveBeenCalled();
+    expect(client.getQueryData(['page', 'x'])).toEqual({ foo: 1 });
     expect(push).not.toHaveBeenCalled();
+  });
+
+  describe('when the last editor goes away', () => {
+    const release = (owner: string | null) => act(() => releaseListeners.forEach((listener) => listener(owner)));
+    const seed = () => {
+      const client = makeClient();
+      client.setQueryData(authKeys.me(), { user: { id: 'user-a' } });
+      client.setQueryData(['page', 'x'], { foo: 1 });
+      return client;
+    };
+
+    it('keeps the cache while the editor account is still signed in', () => {
+      localStorage.setItem('accessToken', mkAccessToken('user-a'));
+      const client = seed();
+      const resetSpy = vi.spyOn(client, 'resetQueries');
+      renderSync(client);
+
+      release('user-a');
+
+      expect(resetSpy).not.toHaveBeenCalled();
+      expect(client.getQueryData(['page', 'x'])).toEqual({ foo: 1 });
+    });
+
+    it('drops the old account and asks again when another one is signed in', () => {
+      localStorage.setItem('accessToken', mkAccessToken('user-b'));
+      const client = seed();
+      const resetSpy = vi.spyOn(client, 'resetQueries');
+      renderSync(client);
+
+      release('user-a');
+
+      expect(client.getQueryData(['page', 'x'])).toBeUndefined();
+      expect(client.getQueryData(authKeys.me())).toBeUndefined();
+      expect(resetSpy).toHaveBeenCalledWith({ queryKey: authKeys.me() });
+    });
+
+    it('clears everything when nobody is signed in', () => {
+      const client = seed();
+      renderSync(client);
+
+      release('user-a');
+
+      expect(client.getQueryData(['page', 'x'])).toBeUndefined();
+      expect(client.getQueryData(authKeys.me())).toBeUndefined();
+    });
   });
 
   it('removes non-auth cache and resets the auth query on a DIFFERENT-user account switch', () => {

@@ -69,3 +69,48 @@ describe('models/user two-factor fields', () => {
     expect(index?.unique).toBeFalsy();
   });
 });
+
+describe('models/user passkey fields', () => {
+  const User = () => crowi.model('User');
+  const seed = async (tag: string) => (await createTestUser({ name: tag, username: tag, email: `${tag}@example.com` })).user;
+  const passkey = (credentialId: string) => ({ id: credentialId, credentialId, publicKey: Buffer.from('k'), rpId: 'wiki.example.com', name: 'n' });
+
+  beforeAll(async () => {
+    await User().init();
+  });
+
+  it('reads a row without them as unregistered, and keeps them out of default queries and serialization', async () => {
+    const user = await seed('pk-hidden');
+    expect((await User().findById(user._id).select('+mfa.passkeys +mfa.passkeyUserHandle'))?.mfa?.passkeys).toBeUndefined();
+    await User().collection.updateOne({ _id: user._id }, { $set: { 'mfa.passkeys': [passkey('cred-zzz')], 'mfa.passkeyUserHandle': 'handle' } });
+    const plain = await User().findById(user._id);
+    expect([plain?.mfa?.passkeys, plain?.mfa?.passkeyUserHandle]).toEqual([undefined, undefined]);
+    const selected = (await User().findById(user._id).select('+mfa.passkeys +mfa.passkeyUserHandle'))!;
+    expect(selected.mfa?.passkeys).toHaveLength(1);
+    for (const serialized of [selected.toJSON(), selected.toObject()]) expect(JSON.stringify(serialized)).not.toContain('cred-zzz');
+    for (const serialized of [selected.toJSON(), selected.toObject()]) expect(JSON.stringify(serialized)).not.toContain('passkeyUserHandle');
+  });
+
+  it('serves the credential id lookup of a sign-in from the index', async () => {
+    const plan = await User()
+      .find({ 'mfa.passkeys.credentialId': { $eq: 'some-credential', $type: 'string' } })
+      .explain('queryPlanner');
+    const winning = JSON.stringify((plan as unknown as { queryPlanner: { winningPlan: unknown } }).queryPlanner.winningPlan);
+    expect(winning).toContain('user_passkey_credential_unique');
+    expect(winning).not.toContain('COLLSCAN');
+  });
+
+  it('keeps a credential id and a user handle unique across accounts, without folding case', async () => {
+    const [first, second, third] = [await seed('pk-first'), await seed('pk-second'), await seed('pk-third')];
+    const set = (id: unknown, update: Record<string, unknown>) => User().collection.updateOne({ _id: id as never }, { $set: update });
+    await set(first._id, { 'mfa.passkeys': [passkey('same')], 'mfa.passkeyUserHandle': 'h1' });
+    await expect(set(second._id, { 'mfa.passkeys': [passkey('same')] })).rejects.toMatchObject({ code: 11000 });
+    await expect(set(second._id, { 'mfa.passkeyUserHandle': 'h1' })).rejects.toMatchObject({ code: 11000 });
+    await set(second._id, { 'mfa.passkeys': [passkey('SAME')], 'mfa.passkeyUserHandle': 'H1' });
+    // Rows without them, and empty lists, do not collide.
+    await set(third._id, { 'mfa.passkeys': [] });
+    await set((await seed('pk-fourth'))._id, { 'mfa.passkeys': [] });
+    // MongoDB accepts a repeat within one document, so the registration filter is what stops it.
+    await set(third._id, { 'mfa.passkeys': [passkey('twice'), passkey('twice')] });
+  });
+});

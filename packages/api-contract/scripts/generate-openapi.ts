@@ -75,6 +75,7 @@ import {
   inviteAcceptRoutes,
   meRoutes,
   meTwoFactorRoutes,
+  passkeyRoutes,
   accessTokenRoutes,
   oauthSessionRoutes,
   oauthRoutes,
@@ -83,6 +84,7 @@ import {
   pageCollabRoutes,
   pagePreviewRoutes,
   pageRoutes,
+  batchMoveRoutes,
   presenceRoutes,
   revisionRoutes,
   // RFC-0021 Phase 3 — the merged timeline; a page-scoped read like revisions.
@@ -169,6 +171,13 @@ import {
   TwoFactorSelfServiceErrorSchema,
   TwoFactorSetupResponseSchema,
   TwoFactorStatusResponseSchema,
+  PasskeyCapabilitySchema,
+  PasskeyMutationResponseSchema,
+  PasskeyOptionsResponseSchema,
+  PasskeyRegistrationAuthorizeResponseSchema,
+  PasskeyRegistrationStartResponseSchema,
+  PasskeyStatusSchema,
+  PasskeySummarySchema,
   ListAttachmentsResponseSchema,
   ListDraftsResponseSchema,
   ListPagesRequestSchema,
@@ -317,6 +326,15 @@ const schemas = [
   ['TwoFactorAcknowledgeResponse', TwoFactorAcknowledgeResponseSchema],
   ['TwoFactorDisableResponse', TwoFactorDisableResponseSchema],
   ['TwoFactorSelfServiceError', TwoFactorSelfServiceErrorSchema],
+
+  // passkeys
+  ['PasskeyCapability', PasskeyCapabilitySchema],
+  ['PasskeyStatus', PasskeyStatusSchema],
+  ['PasskeySummary', PasskeySummarySchema],
+  ['PasskeyOptionsResponse', PasskeyOptionsResponseSchema],
+  ['PasskeyRegistrationStartResponse', PasskeyRegistrationStartResponseSchema],
+  ['PasskeyRegistrationAuthorizeResponse', PasskeyRegistrationAuthorizeResponseSchema],
+  ['PasskeyMutationResponse', PasskeyMutationResponseSchema],
 
   // user / shared
   ['UserPublic', UserPublicSchema],
@@ -507,6 +525,8 @@ const routeGroups = [
   oauthSessionRoutes,
   // Self-service two-factor settings, also under `/me/*`.
   meTwoFactorRoutes,
+  // Passkey sign-in and the `/me/passkeys*` settings (RFC-0031).
+  passkeyRoutes,
   // RFC-0010 Phase 3 — OAuth authorization-server endpoints (authorize /
   // token / revoke / discovery). Registered after access-token to mirror
   // the buildHonoApp chain.
@@ -525,6 +545,7 @@ const routeGroups = [
   // -> pageCollab -> presence -> notification — see
   // `packages/api/src/hono/index.ts:buildHonoApp`).
   pageRoutes,
+  batchMoveRoutes,
   // A Page's access policy, registered between page and page-preview to mirror the buildHonoApp chain.
   pageAccessRoutes,
   // Read-only Role routes for an admin's agent, registered right after the page access routes.

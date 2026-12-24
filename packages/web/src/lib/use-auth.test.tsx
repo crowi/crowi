@@ -27,12 +27,23 @@ vi.mock('next/navigation', () => ({
 
 // --- api client ------------------------------------------------------
 const { meGet, logoutPost } = vi.hoisted(() => ({ meGet: vi.fn(), logoutPost: vi.fn() }));
-vi.mock('./api-client', () => ({
-  apiClient: { auth: { me: { $get: meGet }, logout: { $post: logoutPost } } },
-}));
+// One case runs the real client (refresh and all) against a stubbed `fetch`.
+const { useRealClient } = vi.hoisted(() => ({ useRealClient: { value: false } }));
+vi.mock('./api-client', async (importActual) => {
+  const actual = await importActual<typeof import('./api-client')>();
+  return {
+    apiClient: {
+      auth: {
+        me: { $get: () => (useRealClient.value ? actual.apiClient.auth.me.$get() : meGet()) },
+        logout: { $post: logoutPost },
+      },
+    },
+  };
+});
 
 import { useAuth } from './use-auth';
-import { makeApiResponse } from './test-utils/mocks';
+import { setEditorOwner } from './editor-reauth-account';
+import { makeApiResponse, mkAccessToken } from './test-utils/mocks';
 
 interface UserShape {
   id: string;
@@ -70,6 +81,9 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  setEditorOwner(undefined);
+  useRealClient.value = false;
+  vi.unstubAllGlobals();
 });
 
 describe('useAuth', () => {
@@ -163,5 +177,112 @@ describe('useAuth', () => {
     expect(client.getQueryData(['page', 'x'])).toBeUndefined(); // cross-user leak prevented
     expect(push).toHaveBeenCalledWith('/login');
     expect(result.current.isAuthenticated).toBe(false);
+  });
+});
+
+describe('useAuth around an editor', () => {
+  const storeSession = (user: string) => {
+    localStorage.setItem('accessToken', mkAccessToken(user));
+    localStorage.setItem('refreshToken', mkAccessToken(user, 2));
+  };
+  const storedPair = () => [localStorage.getItem('accessToken'), localStorage.getItem('refreshToken')];
+  const signedIn = async () => {
+    meGet.mockResolvedValue(makeApiResponse(200, { user: mkUser({ id: 'user-a' }) }));
+    const view = renderHook(() => useAuth(), { wrapper: wrapperFor(makeClient()) });
+    await waitFor(() => expect(view.result.current.user).not.toBeNull());
+    return view;
+  };
+
+  it('neither sends nor clears a logout while another account is stored', async () => {
+    storeSession('user-a');
+    const { result } = await signedIn();
+    setEditorOwner('user-a');
+    storeSession('user-b');
+    const theirs = storedPair();
+
+    await act(() => result.current.logout());
+
+    expect(logoutPost).not.toHaveBeenCalled();
+    expect(storedPair()).toEqual(theirs);
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it('logs the editor account out as usual', async () => {
+    storeSession('user-a');
+    const { result } = await signedIn();
+    setEditorOwner('user-a');
+    logoutPost.mockResolvedValue(makeApiResponse(200, { message: 'ok' }));
+
+    await act(() => result.current.logout());
+
+    expect(storedPair()).toEqual([null, null]);
+    expect(push).toHaveBeenCalledWith('/login');
+  });
+
+  it('keeps a session written while the logout was out', async () => {
+    storeSession('user-a');
+    const { result } = await signedIn();
+    setEditorOwner('user-a');
+    logoutPost.mockImplementation(async () => {
+      storeSession('user-b');
+      return makeApiResponse(200, { message: 'ok' });
+    });
+
+    await act(() => result.current.logout());
+
+    expect(storedPair()[0]).toBe(mkAccessToken('user-b'));
+    expect(push).not.toHaveBeenCalled();
+  });
+
+  it('keeps the stored pair on a 401 from /auth/me inside an editor', async () => {
+    storeSession('user-b');
+    setEditorOwner('user-a');
+    meGet.mockResolvedValue(makeApiResponse(401, {}));
+    const theirs = storedPair();
+
+    const { result } = renderHook(() => useAuth(), { wrapper: wrapperFor(makeClient()) });
+
+    await waitFor(() => expect(result.current.isVerificationError).toBe(true));
+    expect(storedPair()).toEqual(theirs);
+  });
+
+  it.each([
+    ['succeeds', 200],
+    ['fails', 401],
+  ])('keeps the other account when a refresh that %s answers after the editor was discarded', async (_label, status) => {
+    useRealClient.value = true;
+    storeSession('user-a');
+    setEditorOwner('user-a');
+    const json = (code: number, body: unknown) => new Response(JSON.stringify(body), { status: code, headers: { 'content-type': 'application/json' } });
+    let release!: (response: Response) => void;
+    const refresh = new Promise<Response>((resolve) => {
+      release = resolve;
+    });
+    let meStatus = 401;
+    const fetchMock = vi.fn(async (input: unknown) => {
+      if (String(input).includes('/auth/refresh')) return refresh;
+      return json(meStatus, meStatus === 200 ? { user: mkUser({ id: 'user-b' }) } : {});
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const { result } = renderHook(() => useAuth(), { wrapper: wrapperFor(makeClient()) });
+    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+
+    storeSession('user-b');
+    const theirs = storedPair();
+    // Discard: the editor unregisters without touching the other session.
+    setEditorOwner(undefined);
+    await act(async () => {
+      release(json(status, { accessToken: mkAccessToken('user-a', 3), refreshToken: mkAccessToken('user-a', 4), expiresIn: 3600 }));
+    });
+
+    await waitFor(() => expect(result.current.isVerificationError).toBe(true));
+    expect(storedPair()).toEqual(theirs);
+
+    meStatus = 200;
+    await act(async () => {
+      await result.current.refetch();
+    });
+    await waitFor(() => expect(result.current.user?.id).toBe('user-b'));
   });
 });

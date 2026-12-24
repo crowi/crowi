@@ -2,6 +2,8 @@ import type { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import type { UserDocument } from 'src/models/user';
 import { createMailTokenUtil } from 'src/util/mail-token';
+import { recordPasskeyRecovery } from './passkey-notice';
+import { PASSKEY_IDS_SELECT, recoveryPostImage } from './recovery-image';
 
 /** A reset-page URL bound to the user's current reset generation. */
 export function mintPasswordResetUrl(crowi: Crowi, user: Pick<UserDocument, '_id' | 'email' | 'passwordResetGeneration'>): { url: string; expiresAt: Date } {
@@ -17,17 +19,26 @@ export function mintPasswordResetUrl(crowi: Crowi, user: Pick<UserDocument, '_id
 
 /**
  * The administrator-initiated reset. One update signs the user out of every web session (`authVersion`),
- * removes the current password, kills every reset link issued before (`passwordResetGeneration`) and voids
- * pending second-factor challenges (`mfaFenceVersion`); the returned link carries the new generation.
+ * removes the current password and every passkey, kills every reset link issued before (`passwordResetGeneration`) and
+ * voids pending second-factor challenges (`mfaFenceVersion`); the returned link carries the new generation.
  * `null` when the user is not active, in which case nothing changed.
  */
-export async function issueAdminPasswordResetLink(crowi: Crowi, userId: Types.ObjectId): Promise<{ user: UserDocument; url: string; expiresAt: Date } | null> {
+export async function issueAdminPasswordResetLink(
+  crowi: Crowi,
+  userId: Types.ObjectId,
+  actorId: Types.ObjectId | null = null,
+): Promise<{ user: UserDocument; url: string; expiresAt: Date } | null> {
   const User = crowi.model('User');
-  const user = await User.findOneAndUpdate(
+  const before = await User.findOneAndUpdate(
     { _id: userId, status: User.STATUS_ACTIVE },
-    { $inc: { authVersion: 1, passwordResetGeneration: 1, mfaFenceVersion: 1 }, $unset: { password: '' } },
-    { returnDocument: 'after' },
-  );
-  if (!user) return null;
+    { $inc: { authVersion: 1, passwordResetGeneration: 1, mfaFenceVersion: 1 }, $unset: { password: '', 'mfa.passkeys': '' } },
+    { returnDocument: 'before' },
+  ).select(PASSKEY_IDS_SELECT);
+  if (!before) return null;
+  const { user, passkeysRemoved } = recoveryPostImage(crowi, before, {
+    raise: ['authVersion', 'passwordResetGeneration', 'mfaFenceVersion'],
+    unsetPassword: true,
+  });
+  await recordPasskeyRecovery(crowi, { user, removed: passkeysRemoved, source: 'admin', actorId });
   return { user, ...mintPasswordResetUrl(crowi, user) };
 }
