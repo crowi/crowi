@@ -391,11 +391,14 @@ jobs:
       - *start-test-clock
 
       - name: Run tests
-        run: pnpm turbo run test --output-logs=full --filter=@crowi/web
+        # `--only` for the same reason as in the api job. Naming any reporter
+        # drops vitest's own pair, so both are listed next to `json`.
+        run: pnpm turbo run test --only --output-logs=full --filter=@crowi/web -- --reporter=default --reporter=github-actions --reporter=json --outputFile.json=/tmp/crowi-web-test-result.json
 
       - name: Check the CI time budget
+        # Also lists the slowest test files in the job summary.
         if: always()
-        run: node scripts/ci-budget.mjs check-step "@crowi/web"
+        run: node scripts/ci-budget.mjs check-step "@crowi/web" /tmp/crowi-web-test-result.json
 
   test-rest:
     # Every package with tests except @crowi/api and @crowi/web, chosen by
