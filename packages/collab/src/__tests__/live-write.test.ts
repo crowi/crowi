@@ -1,6 +1,7 @@
 import { Types } from 'mongoose';
 import * as Y from 'yjs';
 import { INVALIDATED_DOC_BASE } from '../invalidation';
+import * as liveChangeRuns from '../live-change-runs';
 import { applyLiveMerge, createLiveWriter, type LiveDocument, type LiveWriteInput } from '../live-write';
 import { prepareTheirs } from '../live-merge';
 import type { CollabSaveErrorCode } from '../models';
@@ -380,5 +381,70 @@ describe("AC-21: the writer's own next write is merged against what it sent", ()
     const coalesce = jest.spyOn(s.h.persistence.port, 'tryCoalesce');
     expect(await s.write(SENT)).toEqual({ kind: 'save-conflict', code: 'CONFLICT' });
     expect(coalesce).not.toHaveBeenCalled();
+  });
+});
+
+describe('the notice of a live write', () => {
+  const actor = { user: { id: 'u1', username: 'writer', name: 'Writer', image: null }, toolName: 'Claude Code', via: 'oauth' as const };
+  const change = BODY.replace('alpha', 'ALPHA').replace('charlie', 'CHARLIE');
+
+  const withNotices = async (send: (payload: string) => void = () => undefined) => {
+    const s = await setup();
+    const broadcast = jest.fn(send);
+    s.document.broadcastStateless = broadcast;
+    return { s, broadcast, write: (body: string, overrides: Partial<LiveWriteInput> = {}) => s.write(body, { actor, ...overrides }) };
+  };
+
+  test('goes out once with the writer and where it changed, never the text', async () => {
+    const { s, broadcast, write } = await withNotices();
+    s.type('bravo\n', `bravo\n${TYPED}`);
+
+    await saved(s, await write(change));
+
+    expect(broadcast).toHaveBeenCalledTimes(1);
+    const payload = broadcast.mock.calls[0][0];
+    expect(JSON.parse(payload)).toMatchObject({ kind: 'crowi:live-edit', actor, total: 2 });
+    expect(JSON.parse(payload).spans).toHaveLength(2);
+    for (const word of ['ALPHA', 'CHARLIE', 'bravo', 'human typed']) expect(payload).not.toContain(word);
+  });
+
+  test('a write that changes nothing and a refused overlap send none', async () => {
+    const { s, broadcast, write } = await withNotices();
+    await saved(s, await write(BODY));
+    s.type('bravo', 'bravo typing');
+    expect((await write(BODY.replace('bravo', 'BRAVO'))).kind).toBe('conflict');
+    expect(broadcast).not.toHaveBeenCalled();
+  });
+
+  test('goes out when the change is in the document but its save failed', async () => {
+    const { s, broadcast, write } = await withNotices();
+    jest.spyOn(s.h.persistence.port, 'prepareRevision').mockResolvedValueOnce({ kind: 'error', code: 'DB_ERROR' });
+    expect(await write(change)).toEqual({ kind: 'applied-unsaved', code: 'DB_ERROR' });
+    expect(broadcast).toHaveBeenCalledTimes(1);
+  });
+
+  test.each<[string, () => void]>([
+    [
+      'computing the change',
+      () => {
+        jest.spyOn(liveChangeRuns, 'describeLiveChange').mockImplementationOnce(() => {
+          throw new Error('describe failed');
+        });
+      },
+    ],
+    ['sending it', () => undefined],
+  ])('a failure %s leaves the write and the snapshot saved as without a notice', async (name, arrange) => {
+    const plain = await setup();
+    const expected = await saved(plain, await plain.write(change));
+
+    const { s, broadcast, write } = await withNotices(() => {
+      if (name === 'sending it') throw new Error('send failed');
+    });
+    arrange();
+    const { row } = await saved(s, await write(change));
+
+    expect(row.body).toBe(expected.row.body);
+    expect(s.text()).toBe(change);
+    expect(broadcast.mock.calls.length).toBe(name === 'sending it' ? 1 : 0);
   });
 });
