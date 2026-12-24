@@ -57,7 +57,9 @@ services:
     container_name: crowi-test-mongodb
     restart: unless-stopped
     # Left to itself mongod sizes its cache from the whole machine's memory. The limit includes the tmpfs below.
-    command: ['mongod', '--bind_ip_all', '--wiredTigerCacheSizeGB', '1']
+    # The suite creates and drops a database per test file, and dropped tables are only released after a checkpoint:
+    # with the default 60s between checkpoints a full run was measured at 110,000 open handles and out of memory.
+    command: ['mongod', '--bind_ip_all', '--wiredTigerCacheSizeGB', '1', '--syncdelay', '5']
     mem_limit: 6g
     tmpfs:
       - /data/db
