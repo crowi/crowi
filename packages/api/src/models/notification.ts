@@ -4,6 +4,7 @@ import Debug from 'debug';
 import type { NotificationPayload } from '@crowi/plugin-api';
 import { NotificationsChangedMessageSchema } from '@crowi/api-contract';
 import ActivityDefine from 'src/util/activity-define';
+import { DECISION_PAGE_FIELDS } from './page-read-evidence';
 import { channelForUser } from 'src/notifications/channel';
 import { resolveRedisKeyspace } from 'src/util/redis-keyspace';
 import { ActivityDocument } from './activity';
@@ -20,6 +21,8 @@ const STATUS_UNREAD = 'UNREAD';
 const STATUS_UNOPENED = 'UNOPENED';
 const STATUS_OPENED = 'OPENED';
 const STATUSES = [STATUS_UNREAD, STATUS_UNOPENED, STATUS_OPENED];
+/** The User fields `toUserPublic` reads to describe who acted. */
+const NOTIFICATION_ACTOR_FIELDS = 'username name email image introduction createdAt admin status';
 
 export interface NotificationDocument extends Document {
   _id: Types.ObjectId;
@@ -114,8 +117,8 @@ export default (crowi: Crowi) => {
       .sort({ createdAt: -1 })
       .skip(offset)
       .limit(limit)
-      .populate(['user', 'target'])
-      .populate({ path: 'activities', populate: { path: 'user' } })
+      .populate({ path: 'target', select: DECISION_PAGE_FIELDS })
+      .populate({ path: 'activities', select: 'user', populate: { path: 'user', select: NOTIFICATION_ACTOR_FIELDS } })
       .exec();
   };
 
