@@ -11,7 +11,6 @@
  * longer STATUS_INVITED (already accepted) is rejected.
  */
 import { inviteAcceptRoutes } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 
 import type Crowi from 'src/crowi';
@@ -20,7 +19,7 @@ import { createJwtUtil } from 'src/util/jwt';
 import { createMailTokenUtil } from 'src/util/mail-token';
 import { mapDuplicateKeyError } from 'src/util/map-duplicate-key-error';
 
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiRouteApp } from '../app';
 
 import { INTERNAL_ERROR_BODY } from './_helpers/errors';
 import { toAuthUser } from './_helpers/user-shape';
@@ -34,7 +33,7 @@ const ALREADY_ACCEPTED_BODY = {
   error: { code: 'INVITE_ALREADY_ACCEPTED' as const, message: 'This invite has already been accepted' as const },
 };
 
-export const registerInviteAcceptRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerInviteAcceptRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   const User = crowi.model('User');
   const jwtUtil = createJwtUtil(crowi);
   const mailTokenUtil = createMailTokenUtil();

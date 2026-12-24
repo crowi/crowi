@@ -23,7 +23,6 @@
  *    directly through the model.
  */
 import { addCommentRoute, deleteCommentRoute, listCommentsRoute, PAGE_OPERATION_REQUIREMENTS } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 import { Types } from 'mongoose';
 
@@ -37,7 +36,7 @@ import type { AddPageComment, DeletePageComment } from 'src/service/page-comment
 import { toCommentResponse } from 'src/util/comment-response';
 import { isValidObjectId } from 'src/util/ts-rest-helpers';
 
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiRouteApp } from '../app';
 import { createJwtAuth } from '../middleware/auth';
 import { applyScope } from '../middleware/require-scope';
 
@@ -54,8 +53,8 @@ import { handlePageComments } from './page-comments';
 
 const debug = Debug('crowi:hono:handlers:comment');
 
-export const registerCommentRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(
-  app: E,
+export const registerCommentRoutes = (
+  app: CrowiRouteApp,
   crowi: Crowi,
   reads: Readonly<{ listPageComments: ListPageComments; toCommentRow: (comment: CommentDocument) => PageCommentRow }>,
   writes: Readonly<{ addPageComment: AddPageComment; deletePageComment: DeletePageComment }>,

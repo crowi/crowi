@@ -9,14 +9,13 @@
  * address) is the credential here, so both routes are public.
  */
 import { emailChangeRoutes } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 
 import type Crowi from 'src/crowi';
 import { createMailTokenUtil } from 'src/util/mail-token';
 import { mapDuplicateKeyError } from 'src/util/map-duplicate-key-error';
 
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiRouteApp } from '../app';
 
 import { INTERNAL_ERROR_BODY } from './_helpers/errors';
 
@@ -40,7 +39,7 @@ const INVALID_TOKEN_BODY = {
 const isConfirmableGeneration = (claimed: number | undefined, user: { emailChangeGeneration?: number }): boolean =>
   (claimed ?? 0) === (user.emailChangeGeneration ?? 0);
 
-export const registerEmailChangeRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerEmailChangeRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   const User = crowi.model('User');
   const mailTokenUtil = createMailTokenUtil();
 

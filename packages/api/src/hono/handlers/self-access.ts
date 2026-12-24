@@ -4,7 +4,6 @@
  * body, never an id, a path or a driver message.
  */
 import { getMyAccessRoute } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import { Types } from 'mongoose';
 
 import type Crowi from 'src/crowi';
@@ -12,7 +11,7 @@ import { AuthorizationModelError } from 'src/models/authorization-model-support'
 import { SelfAccessReadError, readSelfAccessOverview } from 'src/service/page-access/self-access';
 import { createLogger } from 'src/util/logger';
 
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiRouteApp } from '../app';
 import { createJwtAuth } from '../middleware/auth';
 import { applyScope } from '../middleware/require-scope';
 import { callerCredentialOf } from './_helpers/caller-credential';
@@ -29,7 +28,7 @@ const UNAVAILABLE_BODY = {
 const AUTH_REQUIRED_BODY = { error: { code: 'AUTHENTICATION_REQUIRED' as const, message: 'Authentication is required' as const } };
 const INTERNAL_BODY = { error: { code: 'INTERNAL_ERROR' as const, message: 'Internal server error' as const } };
 
-export const registerSelfAccessRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerSelfAccessRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   app.use('/access/me', createJwtAuth(crowi));
   applyScope(app, getMyAccessRoute, 'pages:read');
 

@@ -10,14 +10,13 @@
  *     `admin.security`.
  */
 import { adminArtifactRoutes, type GetArtifactSettingsResponse } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 
 import { ARTIFACT_ADMIN_SAME_ORIGIN_REQUIRES_CLIENT_URL_MESSAGE, ARTIFACT_CONFIG_NAMESPACE, ARTIFACT_POLICY_KEY } from 'src/artifact/config';
 import { resolveArtifactPolicyState } from 'src/artifact/policy';
 import type Crowi from 'src/crowi';
 
-import type { CrowiHonoBindings } from '../../app';
+import type { CrowiRouteApp } from '../../app';
 import { createJwtAdminRequired } from '../../middleware/admin';
 import { INTERNAL_ERROR_BODY } from '../_helpers/errors';
 
@@ -36,7 +35,7 @@ export const readArtifactSettingsResponse = (crowi: Crowi): GetArtifactSettingsR
   };
 };
 
-export const registerAdminArtifactRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerAdminArtifactRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   app.use('/admin/artifact/*', createJwtAdminRequired(crowi));
   app.use('/admin/artifact', createJwtAdminRequired(crowi));
 

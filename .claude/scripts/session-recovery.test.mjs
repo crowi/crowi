@@ -90,6 +90,7 @@ describe('hook', () => {
       ['planner', {}, '/crowi-role-planner'],
       ['dev-2-1', {}, '/agmsg actas dev-2-1'],
       ['dev-2-2', {}, 'release-line.sh checkout dev-2.2'],
+      ['dev-2-5', {}, 'release-line.sh checkout dev-2.5'],
       ['implementer', { taskId: 'feature-x', phase: '3' }, '/crowi-feature feature-x --phase=3'],
       ['implementer', { taskId: 'feature-y' }, '/crowi-feature feature-y です'],
     ];

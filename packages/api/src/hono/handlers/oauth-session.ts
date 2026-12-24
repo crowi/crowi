@@ -10,7 +10,6 @@
  */
 import type { ForbiddenError, NotFoundError, OAuthSession } from '@crowi/api-contract';
 import { deleteOAuthSessionRoute, listOAuthSessionsRoute } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 import { Types } from 'mongoose';
 
@@ -18,7 +17,7 @@ import type Crowi from 'src/crowi';
 import type { OAuthRefreshTokenDocument } from 'src/models/oauth-refresh-token';
 import { type OAuthClientSummary, resolveOAuthClientSummaries } from 'src/service/oauth-client-resolver';
 
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiRouteApp } from '../app';
 import { INTERNAL_ERROR_BODY } from './_helpers/errors';
 
 const debug = Debug('crowi:hono:handlers:oauth-session');
@@ -77,7 +76,7 @@ const toOAuthSessionResponse = (fields: OAuthSessionFields, summaries: Map<strin
   };
 };
 
-export const registerOAuthSessionRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerOAuthSessionRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   const OAuthRefreshToken = crowi.model('OAuthRefreshToken');
 
   // No `app.use('/me/*', createJwtAuth)` here — `registerMeRoutes` owns

@@ -1,5 +1,4 @@
 import { getPageHistoryRoute } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 import { Types } from 'mongoose';
 
@@ -9,7 +8,7 @@ import type { UserDocument } from 'src/models/user';
 import { readViewer } from 'src/service/page-authorization-read';
 import { decodeCursor, PageHistoryCorruptionError, type PageHistoryCursor, PageHistoryCursorError, readPageHistory } from 'src/service/page-history/read';
 
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiRouteApp } from '../app';
 import { applyScope } from '../middleware/require-scope';
 
 const debug = Debug('crowi:hono:page-history');
@@ -24,7 +23,7 @@ const debug = Debug('crowi:hono:page-history');
  * history rows, not the page, so the check only needs the few fields that
  * decide visibility.
  */
-export const registerPageHistoryRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerPageHistoryRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   const Page = crowi.model('Page');
 
   // RFC-0010 — reading a page's history is reading the page.

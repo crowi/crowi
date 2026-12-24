@@ -34,14 +34,13 @@ import {
   type ListRevisionsResponse,
   listRevisionsRoute,
 } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 
 import type Crowi from 'src/crowi';
 import type { GetRevision, GetRevisionsByIds } from 'src/service/revision-detail';
 import type { ListRevisions } from 'src/service/revision-list';
 import { pickRenderedAstShape, varyOnAstVersion } from 'src/util/rendered-ast-negotiation';
 
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiRouteApp } from '../app';
 import { createJwtAuth } from '../middleware/auth';
 import { applyScope } from '../middleware/require-scope';
 
@@ -50,7 +49,7 @@ import { handleRevisionList, type RevisionListHttpResult, revisionListFailure } 
 
 export type RevisionReads = Readonly<{ listRevisions: ListRevisions; getRevision: GetRevision; getRevisionsByIds: GetRevisionsByIds }>;
 
-export const registerRevisionRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi, reads: RevisionReads) => {
+export const registerRevisionRoutes = (app: CrowiRouteApp, crowi: Crowi, reads: RevisionReads) => {
   const { listRevisions, getRevision, getRevisionsByIds } = reads;
   // `/pages/*` covers all three routes; the broad apply is idempotent if
   // the page handler (Batch 4) registers it again with the same middleware

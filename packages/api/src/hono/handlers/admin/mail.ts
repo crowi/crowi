@@ -17,14 +17,13 @@
  *     plus the bare `/admin/mail` path.
  */
 import { adminMailRoutes } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 
 import type Crowi from 'src/crowi';
 import { MailFromNotConfiguredError } from 'src/service/mail';
 import { coerceString, getCrowiConfigNamespace } from 'src/util/admin-config';
 
-import type { CrowiHonoBindings } from '../../app';
+import type { CrowiRouteApp } from '../../app';
 import { createJwtAdminRequired } from '../../middleware/admin';
 import { bodyResultHook } from '../../middleware/default-hook';
 import { INTERNAL_ERROR_BODY } from '../_helpers/errors';
@@ -51,7 +50,7 @@ const resolveActiveSender = (crowi: Crowi): { driver: string; plugin: string } =
   return { driver: entry?.driverName ?? '', plugin: entry?.plugin ?? '' };
 };
 
-export const registerAdminMailRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerAdminMailRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   app.use('/admin/mail/*', createJwtAdminRequired(crowi));
   app.use('/admin/mail', createJwtAdminRequired(crowi));
 
