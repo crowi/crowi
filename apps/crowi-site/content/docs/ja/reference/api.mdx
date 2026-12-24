@@ -199,6 +199,9 @@ feed は、条件の定義を保存したものです。読む人ごとに、そ
 | `crowi_create_page` | ページを作成 (省略可能な `content_type`: `markdown` または `artifact`) | `pages:write` |
 | `crowi_update_page` | ページを更新 (省略可能な `content_type`: `markdown` または `artifact`) | `pages:write` |
 | `crowi_rename_page` | ページをリネーム / 移動 | `pages:write` |
+| `crowi_batch_move` | 対応表によるまとめての移動をプレビュー / 実行する | `pages:write` |
+| `crowi_batch_move_status` | 自分が実行したまとめての移動の状態を読む | `pages:write` |
+| `crowi_batch_move_reverse` | 自分が実行して完了したまとめての移動を戻す対応表を得る | `pages:write` |
 | `crowi_delete_page` | ゴミ箱へ削除 (または完全削除) | `pages:write` |
 | `crowi_revert_page` | ゴミ箱のページを復元 | `pages:write` |
 | `crowi_revert_to_revision` | 過去のリビジョンの内容に戻す | `pages:write` |

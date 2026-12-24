@@ -26,7 +26,6 @@
  *    retryAfterSeconds }` (`AutocompleteRateLimitErrorSchema`).
  */
 import { type AutocompleteResult, autocompletePagesRoute, autocompleteUsersRoute } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 
 import type Crowi from 'src/crowi';
@@ -36,7 +35,7 @@ import { createRateLimiter } from 'src/util/rate-limit';
 import { resolveRedisKeyspaceIfEnabled } from 'src/util/redis-keyspace';
 import { escapeRegExp } from 'src/util/regex';
 
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiRouteApp } from '../app';
 import { createJwtAuth } from '../middleware/auth';
 import { withRateLimit } from '../middleware/rate-limit';
 import { applyScope } from '../middleware/require-scope';
@@ -61,7 +60,7 @@ const buildMatcher = (q: string, anchor: 'substring' | 'prefix'): RegExp => {
   return new RegExp(anchor === 'prefix' ? `^${escaped}` : escaped, 'i');
 };
 
-export const registerAutocompleteRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi, autocompletePages: AutocompletePages) => {
+export const registerAutocompleteRoutes = (app: CrowiRouteApp, crowi: Crowi, autocompletePages: AutocompletePages) => {
   const User = crowi.model('User');
 
   // One shared limiter per process. `crowi.redis` is `null` in

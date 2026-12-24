@@ -128,6 +128,11 @@ export interface AuthedFetchOptions {
    * conflicting `Content-Type`.
    */
   body?: FetchBody;
+  /**
+   * Aborts the request and the reading of its body. The token refresh after a 401 is not handed it: the server may
+   * already have rotated the refresh token, and dropping the answer would sign the user out.
+   */
+  signal?: AbortSignal;
 }
 
 /**
@@ -200,6 +205,16 @@ function buildBody(opts: AuthedFetchOptions): FetchBody | undefined {
  * time. Without a refresh hook a 401 surfaces as an authentication error.
  */
 export async function authedFetch<T = unknown>(profile: Profile, method: HttpMethod, path: string, opts: AuthedFetchOptions = {}): Promise<T> {
+  return (await authedFetchWithStatus<T>(profile, method, path, opts)).body;
+}
+
+/** {@link authedFetch} that also answers the success status, for routes whose statuses mean different things. */
+export async function authedFetchWithStatus<T = unknown>(
+  profile: Profile,
+  method: HttpMethod,
+  path: string,
+  opts: AuthedFetchOptions = {},
+): Promise<{ status: number; body: T }> {
   if (!profile.endpoint) {
     throw new CliError('no server configured — run `crowi login <url>` first', {
       exitCode: EXIT.UNAUTHENTICATED,
@@ -212,6 +227,7 @@ export async function authedFetch<T = unknown>(profile: Profile, method: HttpMet
       method,
       headers: buildHeaders(current, opts),
       body: buildBody(opts),
+      ...(opts.signal ? { signal: opts.signal } : {}),
     });
 
   let response = await doFetch(profile);
@@ -219,6 +235,7 @@ export async function authedFetch<T = unknown>(profile: Profile, method: HttpMet
   // 401 → single coalesced refresh + retry (the next stage wires the hook).
   if (response.status === 401 && refreshHook && profile.tokens?.refreshToken) {
     const newAccess = await refreshHook(profile);
+    opts.signal?.throwIfAborted();
     if (newAccess) {
       const refreshed: Profile = {
         ...profile,
@@ -228,7 +245,7 @@ export async function authedFetch<T = unknown>(profile: Profile, method: HttpMet
     }
   }
 
-  return parseResponse<T>(response);
+  return { status: response.status, body: await parseResponse<T>(response) };
 }
 
 /**

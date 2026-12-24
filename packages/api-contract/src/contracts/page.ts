@@ -59,10 +59,12 @@ import {
   HierarchyMoveConflictSchema,
   BatchMoveBadRequestErrorSchema,
   BatchMoveExecuteRequestSchema,
+  BatchMoveNotFinishedErrorSchema,
   BatchMovePendingSchema,
   BatchMovePreviewRequestSchema,
   BatchMovePreviewSchema,
   BatchMoveResultSchema,
+  BatchMoveReverseSchema,
   BatchMoveStatusSchema,
   HierarchyBusyErrorSchema,
   HierarchyPendingResponseSchema,
@@ -1231,10 +1233,37 @@ export const batchMoveStatusRoute = createRoute({
   },
 });
 
+export const batchMoveReverseRoute = createRoute({
+  method: 'get',
+  path: '/pages/batch-moves/{operationId}/reverse',
+  tags: ['page'],
+  security: [{ bearerAuth: [] }],
+  summary: "The mapping table that moves the caller's own finished batch back",
+  request: { params: z.object({ operationId: z.string() }) },
+  responses: {
+    200: {
+      description: 'A table to preview and execute like any other, with what it leaves behind. Nothing is written.',
+      content: { 'application/json': { schema: BatchMoveReverseSchema } },
+    },
+    401: unauthorizedResponse,
+    403: forbiddenResponse,
+    404: {
+      description: 'No batch of this id belongs to the caller',
+      content: { 'application/json': { schema: PageNotFoundErrorSchema } },
+    },
+    409: {
+      description: 'BATCH_MOVE_NOT_FINISHED',
+      content: { 'application/json': { schema: BatchMoveNotFinishedErrorSchema } },
+    },
+    500: internalErrorResponse,
+  },
+});
+
 export const batchMoveRoutes = {
   batchMovePreviewRoute,
   batchMoveExecuteRoute,
   batchMoveStatusRoute,
+  batchMoveReverseRoute,
 };
 
 /**

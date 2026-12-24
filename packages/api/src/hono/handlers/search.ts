@@ -57,7 +57,6 @@
  */
 import { PAGE_OPERATION_REQUIREMENTS, type SearchHit as SearchHitResponse, searchPagesRoute } from '@crowi/api-contract';
 import type { SearchDriver, SearchHits, SearchQuery } from '@crowi/plugin-api';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 import type { Context } from 'hono';
 import { Types } from 'mongoose';
@@ -71,7 +70,7 @@ import { PAGE_LIST_PAGE_SELECT } from 'src/util/page-list-projection';
 import { pageToListRowResponse, populatePageRelationData } from 'src/util/page-response';
 import { isDraftHiddenFrom } from 'src/util/ts-rest-helpers';
 
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiHonoBindings, CrowiRouteApp } from '../app';
 import { createJwtAuth } from '../middleware/auth';
 import { applyScope } from '../middleware/require-scope';
 import { callerCredentialOf } from './_helpers/caller-credential';
@@ -114,7 +113,7 @@ export const resolveSearchSource = (c: Context<CrowiHonoBindings>): SearchQueryS
   return 'api';
 };
 
-export const registerSearchRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerSearchRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   const Page = crowi.model('Page');
   const Bookmark = crowi.model('Bookmark');
 

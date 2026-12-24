@@ -18,7 +18,6 @@ import {
   updateFeedRoute,
   type ValidationError,
 } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 import type { Context, TypedResponse } from 'hono';
 import type Crowi from 'src/crowi';
@@ -28,7 +27,7 @@ import { createRateLimiter } from 'src/util/rate-limit';
 import { resolveRedisKeyspaceIfEnabled } from 'src/util/redis-keyspace';
 import type { ZodError } from 'zod';
 
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiHonoBindings, CrowiRouteApp } from '../app';
 import { createJwtAuth } from '../middleware/auth';
 import { withRateLimit } from '../middleware/rate-limit';
 import { applyScope } from '../middleware/require-scope';
@@ -91,7 +90,7 @@ export const buildFeedSchemaResponse = (catalog: FeedRoleCatalog): FeedSchemaRes
     'It is a filter only, never a sort key or a cursor key.',
 });
 
-export const registerFeedRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi, services: FeedServices) => {
+export const registerFeedRoutes = (app: CrowiRouteApp, crowi: Crowi, services: FeedServices) => {
   // `/feeds/*` also matches the bare `/feeds`, so a second apply there would authenticate twice.
   app.use('/feeds/*', createJwtAuth(crowi));
 

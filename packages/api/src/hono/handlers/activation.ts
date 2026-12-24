@@ -8,14 +8,13 @@
  * self-registration) is the credential, so both routes are public.
  */
 import { activationRoutes } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 
 import type Crowi from 'src/crowi';
 import { canIssueTwoFactorChallenge, completeInteractiveAuth } from 'src/service/interactive-auth';
 import { createMailTokenUtil } from 'src/util/mail-token';
 
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiRouteApp } from '../app';
 
 import { INTERNAL_ERROR_BODY } from './_helpers/errors';
 import { pendingChallengeBody, readPreauthBinding, requestOriginOf } from './_helpers/two-factor-challenge';
@@ -31,7 +30,7 @@ const ALREADY_COMPLETED_BODY = {
   error: { code: 'ACTIVATION_ALREADY_COMPLETED' as const, message: 'This activation link can no longer be used' as const },
 };
 
-export const registerActivationRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerActivationRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   const User = crowi.model('User');
   const mailTokenUtil = createMailTokenUtil();
 

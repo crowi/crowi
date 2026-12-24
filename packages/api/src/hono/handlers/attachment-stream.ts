@@ -53,7 +53,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 import type { Context } from 'hono';
 
@@ -63,7 +62,7 @@ import { type AttachmentDeliveryVariant, createAttachmentETag, evaluateAttachmen
 import FileUploader, { isMissingFileError } from 'src/util/file-uploader';
 import { isValidObjectId, loadGrantedPage } from 'src/util/ts-rest-helpers';
 
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiHonoBindings, CrowiRouteApp } from '../app';
 import { requireScope } from '../middleware/require-scope';
 
 const debug = Debug('crowi:hono:handlers:attachment-stream');
@@ -329,7 +328,7 @@ type DeliveryAttempt = { kind: 'response'; response: Response } | { kind: 'missi
 
 const isVersionMismatch = (err: unknown): boolean => (err as { code?: string } | null)?.code === 'STORAGE_READ_VERSION_MISMATCH';
 
-export const registerAttachmentStreamRoutes = (app: OpenAPIHono<CrowiHonoBindings>, crowi: Crowi) => {
+export const registerAttachmentStreamRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   const Attachment = crowi.model('Attachment');
   const Page = crowi.model('Page');
   const fileUploader = FileUploader(crowi);

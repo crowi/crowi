@@ -6,7 +6,6 @@
  * authenticates and does not check scope.
  */
 import { mintArtifactUrlRoute } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 import { Types } from 'mongoose';
 
@@ -24,7 +23,7 @@ import { findRevisionOwnerRef } from 'src/service/page-access/revision-reachabil
 import { authorizeRevisionPage } from 'src/service/page-authorization-read';
 import { isValidObjectId } from 'src/util/ts-rest-helpers';
 
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiRouteApp } from '../app';
 import { applyScope } from '../middleware/require-scope';
 import { INTERNAL_ERROR_BODY, INVALID_PAGE_ID_BODY, PAGE_NOT_FOUND_BODY } from './_helpers/errors';
 
@@ -39,7 +38,7 @@ const INVALID_REVISION_ID_BODY = {
   error: { code: 'VALIDATION_ERROR' as const, message: 'Invalid revision id' as const },
 };
 
-export const registerArtifactRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerArtifactRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   // Minting a URL grants the same effective read access as fetching the
   // page itself, so this must require the same scope explicitly —
   // otherwise a token scoped only to e.g. attachments:read could mint a

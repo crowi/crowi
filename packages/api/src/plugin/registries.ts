@@ -14,11 +14,10 @@ import type {
   StorageDriver,
   StorageRegistry,
 } from '@crowi/plugin-api';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 
 import { isRoleSyncingDriver, ROLE_SYNC_PROVIDER_NAME } from 'src/auth/external-roles';
 import type Crowi from 'src/crowi';
-import type { CrowiHonoBindings } from 'src/hono/app';
+import type { CrowiRouteApp } from 'src/hono/app';
 import { createJwtAdminRequired } from 'src/hono/middleware/admin';
 import { createJwtAuth } from 'src/hono/middleware/auth';
 
@@ -130,7 +129,7 @@ export const makeMailScope = (registry: DriverRegistry<MailSender>, plugin: stri
  * handler uses, so a plugin's admin-tier route enforces `user.admin ===
  * true` identically to a core admin endpoint.
  */
-export const makePluginRouterScope = (app: OpenAPIHono<CrowiHonoBindings>, crowi: Crowi, plugin: string): PluginRouterScope => {
+export const makePluginRouterScope = (app: CrowiRouteApp, crowi: Crowi, plugin: string): PluginRouterScope => {
   const mountPath = (path: string): string => {
     // Tolerate a missing leading slash so `route('POST', 'events', …)`
     // and `route('POST', '/events', …)` both land at the same place.

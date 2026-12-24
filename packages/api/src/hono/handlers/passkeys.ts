@@ -6,7 +6,6 @@
  * account shows. The browser cookie is this flow's own (`crowi.passkey-preauth`).
  */
 import { type PasskeyAuthenticationOptions, passkeyCapabilityRoute, passkeyOptionsRoute, passkeyVerifyRoute } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import { generateAuthenticationOptions } from '@simplewebauthn/server';
 import Debug from 'debug';
 import type { Context } from 'hono';
@@ -23,7 +22,7 @@ import { PASSKEY_BINDING_COOKIE } from 'src/service/preauth-binding';
 import { consumeAuthenticationChallenge, issueAuthenticationChallenge, PASSKEY_CHALLENGE_TTL_MS, spendPasskeyBudget } from 'src/service/webauthn-challenge';
 import { isAllowedAuthOrigin } from 'src/util/auth-origin';
 
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiRouteApp } from '../app';
 import { resolvePreauthClientIp } from '../middleware/preauth-ip-limit';
 
 import {
@@ -46,7 +45,7 @@ const OPTIONS_PATH = '/auth/passkeys/options';
 const VERIFY_PATH = '/auth/passkeys/verify';
 const PASSKEY_INVALID_BODY = passkeyErrorBody('PASSKEY_INVALID', 'Passkey sign-in failed');
 
-export const registerPasskeyAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerPasskeyAuthRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   const Config = crowi.model('Config');
 
   /** The capability, or `null` when passkeys cannot be used here at all. */

@@ -6,21 +6,15 @@
  * default site title), but the integration shape is now `app.openapi(
  * route, handler)` chaining against the route definition in
  * `@crowi/api-contract`'s `contracts/app.ts`.
- *
- * The function returns the chained `OpenAPIHono` so callers can keep
- * extending the chain without breaking the typed client's inference
- * (Phase 3 smoke-test guarantee — see
- * `docs/migrations/0006-hono-context.md` §11).
  */
 import { API_SURFACE_VERSION, type AppInfoResponse, type Capability, DYNAMIC_CAPABILITIES, getAppInfoRoute, STATIC_CAPABILITIES } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 
 import { resolveArtifactPolicySnapshot } from 'src/artifact/policy';
 import type Crowi from 'src/crowi';
 import { readRequestAuthority } from 'src/service/page-authorization-evaluator';
 import { isHtmlSanitizationEnabled, isLinkCardEnabled } from 'src/util/admin-config';
 
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiRouteApp } from '../app';
 import { isSearchAvailable } from './search';
 
 // Named refs into DYNAMIC_CAPABILITIES (`@crowi/api-contract`) so the tags
@@ -67,7 +61,7 @@ const buildCapabilities = (crowi: Crowi): Capability[] => {
   return capabilities;
 };
 
-export const registerAppRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) =>
+export const registerAppRoutes = (app: CrowiRouteApp, crowi: Crowi) =>
   app.openapi(getAppInfoRoute, (c) => {
     const config = crowi.getConfig();
     const raw = config?.crowi?.['app:title'] as string | undefined;

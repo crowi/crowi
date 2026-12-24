@@ -15734,6 +15734,134 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/pages/batch-moves/{operationId}/reverse": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The mapping table that moves the caller's own finished batch back */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    operationId: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description A table to preview and execute like any other, with what it leaves behind. Nothing is written. */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": components["schemas"]["BatchMoveReverse"];
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description PAGE_NOT_GRANTED / INSUFFICIENT_SCOPE */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "PAGE_NOT_GRANTED";
+                                /** @enum {string} */
+                                message: "Page is not granted for the user";
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "INSUFFICIENT_SCOPE";
+                                message: string;
+                                details?: {
+                                    requiredScope: string;
+                                };
+                            };
+                        };
+                    };
+                };
+                /** @description No batch of this id belongs to the caller */
+                404: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "PAGE_NOT_FOUND";
+                                /** @enum {string} */
+                                message: "Page not found";
+                            };
+                        };
+                    };
+                };
+                /** @description BATCH_MOVE_NOT_FINISHED */
+                409: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "BATCH_MOVE_NOT_FINISHED";
+                                /** @enum {string} */
+                                message: "This batch has not finished yet. Continue it with the same request and Idempotency-Key, or ask an administrator to repair it, then try again.";
+                            };
+                        };
+                    };
+                };
+                /** @description Internal error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/pages/{pageId}/access/link-share": {
         parameters: {
             query?: never;
@@ -53240,6 +53368,43 @@ export interface components {
             } | null;
             resumable: boolean;
             undoable: boolean;
+        };
+        BatchMoveReverse: {
+            operationId: string;
+            notice: string;
+            /** @enum {string} */
+            state: "succeeded" | "failed";
+            moves: components["schemas"]["BatchMoveEntry"][];
+            remaining: number;
+            entries: components["schemas"]["BatchMoveReverseEntry"][];
+        };
+        BatchMoveReverseEntry: {
+            index: number;
+            fromPath: string;
+            toPath: string;
+            /** @enum {string} */
+            form: "folder" | "pages" | "left-out";
+            /** @enum {string|null} */
+            reason: "TOP_PAGE_NOT_THERE" | "OTHER_PAGES_INSIDE" | "RETURNS_BELOW_ITSELF" | "NOTHING_TO_RETURN" | null;
+            message: string | null;
+            moveIndexes: number[];
+            remaining: number;
+            pageCount: number;
+            comesAlong: {
+                path: string;
+                returnsTo: string;
+            }[];
+            renamedInside: {
+                path: string;
+                originalPath: string;
+                returnsTo: string;
+            }[];
+            notReturned: {
+                path: string;
+                originalPath: string;
+                /** @enum {string} */
+                reason: "MOVED_AWAY" | "TRASHED" | "ALREADY_BACK" | "RETURNS_BELOW_ITSELF" | "OWN_ACCESS_AREA" | "TOO_MANY_TO_SWAP";
+            }[];
         };
     };
     responses: never;

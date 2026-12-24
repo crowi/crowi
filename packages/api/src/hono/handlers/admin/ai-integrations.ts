@@ -14,7 +14,6 @@ import type {
   AiIntegrationSettingsResponse,
 } from '@crowi/api-contract';
 import { adminAiIntegrationsRoutes } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 import type { Types } from 'mongoose';
 
@@ -33,7 +32,7 @@ import { toOAuthClientResolution } from 'src/service/oauth-client-record';
 import { readUserNames } from 'src/service/page-access/active-roles';
 import { buildMcpBinding, buildProtectedResourceMetadataUrl } from 'src/util/oauth-resource';
 
-import type { CrowiHonoBindings } from '../../app';
+import type { CrowiRouteApp } from '../../app';
 import { createJwtAdminRequired } from '../../middleware/admin';
 import { INTERNAL_ERROR_BODY } from '../_helpers/errors';
 
@@ -134,7 +133,7 @@ const toConnectionResponse = (tip: OAuthRefreshTokenDocument, userNames: UserNam
   expiresAt: tip.expiresAt.toISOString(),
 });
 
-export const registerAdminAiIntegrationsRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerAdminAiIntegrationsRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   app.use('/admin/ai-integrations/*', createJwtAdminRequired(crowi));
   app.use('/admin/ai-integrations', createJwtAdminRequired(crowi));
 

@@ -26,7 +26,6 @@
  */
 import { scopeSatisfies, tokenLoginRoute, tokenLogoutRoute, tokenMeRoute, tokenRefreshRoute, tokenRegisterRoute } from '@crowi/api-contract';
 import type { ErrorCode } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 import { deleteCookie } from 'hono/cookie';
 
@@ -38,7 +37,7 @@ import { createJwtUtil, isCurrentAuthVersion } from 'src/util/jwt';
 import { createMailTokenUtil } from 'src/util/mail-token';
 import { mapDuplicateKeyError } from 'src/util/map-duplicate-key-error';
 
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiRouteApp } from '../app';
 import { createJwtAuth } from '../middleware/auth';
 
 import { AUTH_REQUIRED_BODY, INTERNAL_ERROR_BODY } from './_helpers/errors';
@@ -62,7 +61,7 @@ const APP_NOT_INSTALLED_BODY = {
   },
 };
 
-export const registerTokenAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerTokenAuthRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   const User = crowi.model('User');
   const Config = crowi.model('Config');
   const jwtUtil = createJwtUtil(crowi);

@@ -9,19 +9,18 @@
  * text still stored.
  */
 import { updateWikiGuidelinesRoute } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 
 import type Crowi from 'src/crowi';
 import { DEFAULT_WIKI_GUIDELINES, resolveWikiGuidelines, WIKI_GUIDELINES_CONFIG_KEY } from 'src/util/wiki-guidelines';
 
-import type { CrowiHonoBindings } from '../../app';
+import type { CrowiRouteApp } from '../../app';
 import { createJwtAdminRequired } from '../../middleware/admin';
 import { INTERNAL_ERROR_BODY } from '../_helpers/errors';
 
 const debug = Debug('crowi:hono:handlers:admin:wiki-guidelines');
 
-export const registerAdminWikiGuidelinesRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerAdminWikiGuidelinesRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   app.use('/admin/wiki-guidelines/*', createJwtAdminRequired(crowi));
   app.use('/admin/wiki-guidelines', createJwtAdminRequired(crowi));
 

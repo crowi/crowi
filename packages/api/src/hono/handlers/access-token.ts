@@ -20,7 +20,6 @@
  */
 import type { CreateAccessTokenResponse, ForbiddenError, InvalidScopeError } from '@crowi/api-contract';
 import { createAccessTokenRoute, deleteAccessTokenRoute, isIssuableScope, listAccessTokensRoute } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 import { Types } from 'mongoose';
 
@@ -28,7 +27,7 @@ import type Crowi from 'src/crowi';
 import type { PersonalAccessTokenDocument } from 'src/models/personal-access-token';
 import { INITIAL_API_CREDENTIAL_VERSION } from 'src/util/jwt';
 
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiRouteApp } from '../app';
 
 const debug = Debug('crowi:hono:handlers:access-token');
 
@@ -49,7 +48,7 @@ const toAccessTokenResponse = (doc: PersonalAccessTokenDocument) => ({
   createdAt: doc.createdAt.toISOString(),
 });
 
-export const registerAccessTokenRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerAccessTokenRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   const PersonalAccessToken = crowi.model('PersonalAccessToken');
 
   // No `app.use('/me/*', createJwtAuth)` here — `registerMeRoutes` owns

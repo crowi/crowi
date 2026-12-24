@@ -264,13 +264,15 @@ describe('authorization model boundary', () => {
 
   it('exposes exactly readCurrentPolicy readPolicyByScope and readPolicyHeadsByPrincipals for policy reads without exposing the policy model', () => {
     const reads = exportsOf(policyModule).filter((name) => name.startsWith('read'));
-    // The hierarchy operations add one more head read: the page-scope policies of given anchor Pages, for the region scan.
-    expect(reads).toEqual(['readCurrentPolicy', 'readPageScopePoliciesByAnchors', 'readPolicyByScope', 'readPolicyHeadsByPrincipals']);
+    // The hierarchy operations add one more head read (the page-scope policies of given anchor Pages, for the region
+    // scan), and the reverse table of a batch move another (several heads by id in one read).
+    expect(reads).toEqual(['readCurrentPolicies', 'readCurrentPolicy', 'readPageScopePoliciesByAnchors', 'readPolicyByScope', 'readPolicyHeadsByPrincipals']);
     expect(exportsOf(policyModule)).toEqual([
       'ensurePageAccessPolicyIndexes',
       // A yes/no probe that returns no policy content: the boot and the backfill refuse policy data without an activation row.
       'hasPageScopePolicy',
       'insertHeadedPolicy',
+      'readCurrentPolicies',
       'readCurrentPolicy',
       'readPageScopePoliciesByAnchors',
       'readPolicyByScope',
