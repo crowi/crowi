@@ -1,10 +1,12 @@
 import { Suspense } from 'react';
 import { ActivateForm } from './activate-form';
+import { m } from '@paraglide/messages.js';
+import { initRequestLocale } from '@/lib/request-locale';
 
-export const metadata = {
-  title: 'アカウントの有効化 | Crowi',
-  description: 'メールアドレスを確認してアカウントを有効化',
-};
+export async function generateMetadata() {
+  await initRequestLocale();
+  return { title: m['meta.activate.title'](), description: m['meta.activate.description']() };
+}
 
 export default function ActivatePage() {
   return (

@@ -110,11 +110,17 @@ export function useAddAttachment(pageId: string | undefined) {
 
       if (!allowEditorToken(accessToken)) throw new Error('Authentication is required.');
 
-      const response = await fetch(`${apiBaseUrl()}/pages/${encodeURIComponent(pageId)}/attachments`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${accessToken}` },
-        body: formData,
-      });
+      const send = (token: string) =>
+        fetch(`${apiBaseUrl()}/pages/${encodeURIComponent(pageId)}/attachments`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${token}` },
+          body: formData,
+        });
+      let response = await send(accessToken);
+      if (response.status === 401) {
+        const renewedToken = await acquireRefreshedToken();
+        if (renewedToken && allowEditorToken(renewedToken)) response = await send(renewedToken);
+      }
 
       const body: unknown = await response.json().catch(() => ({}));
       if (!response.ok) {

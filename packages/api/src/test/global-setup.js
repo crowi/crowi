@@ -3,6 +3,7 @@ const net = require('node:net');
 const os = require('node:os');
 const { getSentinelPath } = require('./test-mongo-sentinel');
 const { REDIS_SMOKE_TARGETS, writeConnectivitySentinel } = require('./redis-smoke-sentinel');
+const { dropStaleTestDbs } = require('./stale-test-dbs');
 
 // `@crowi/api`'s jest `globalSetup` — the ORIGINAL of this probe cascade
 // (feature-test-parallel-db-flake-hardening, Phase 2 / A2 for the
@@ -366,6 +367,7 @@ function warnOnWorkerPoolDrift(globalConfig, deps) {
  */
 async function globalSetup(globalConfig, _projectConfig, deps = {}) {
   const probe = deps.probeTcp ?? probeTcp;
+  const sweep = deps.dropStaleTestDbs ?? dropStaleTestDbs;
   // Independent of which Mongo strategy ends up resolved below — see
   // `warnOnWorkerPoolDrift`'s doc comment.
   warnOnWorkerPoolDrift(globalConfig, deps);
@@ -471,6 +473,7 @@ async function globalSetup(globalConfig, _projectConfig, deps = {}) {
   } else if (candidateUri === TEST_MONGODB_URI) {
     // eslint-disable-next-line no-console
     console.log(`[test] using crowi-test-mongodb at ${candidateUri} (per-file dbs, tmpfs — dev data untouched).`);
+    await sweep(candidateUri);
   } else {
     // eslint-disable-next-line no-console
     console.log(

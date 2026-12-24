@@ -46,6 +46,8 @@ export function resolveApiUrl(path: string): string {
 }
 
 let refreshPromise: Promise<string | null> | null = null;
+let refreshRetryTimer: ReturnType<typeof setTimeout> | null = null;
+const REFRESH_RETRY_MS = 15_000;
 
 /**
  * Return a single in-flight refresh promise so concurrent 401s coalesce
@@ -64,14 +66,34 @@ let refreshPromise: Promise<string | null> | null = null;
 export function acquireRefreshedToken(): Promise<string | null> {
   let promise = refreshPromise;
   if (promise == null) {
-    promise = refreshAccessToken().finally(() => {
-      refreshPromise = null;
-    });
+    if (refreshRetryTimer) clearTimeout(refreshRetryTimer);
+    refreshRetryTimer = null;
+    promise = refreshAccessToken()
+      .catch((error: unknown) => {
+        // The realtime sockets stop retrying during a long outage and wait for a renewed token to start again.
+        refreshRetryTimer = setTimeout(() => acquireRefreshedToken().catch(() => {}), REFRESH_RETRY_MS);
+        throw error;
+      })
+      .finally(() => {
+        refreshPromise = null;
+      });
     refreshPromise = promise;
   }
   return promise;
 }
 
+/** The refresh got no answer about the session itself: the server is restarting, busy, or not the one that answered. */
+class RefreshUnavailableError extends Error {
+  constructor(readonly status: number) {
+    super('The server could not renew the session. Please try again.');
+    this.name = 'RefreshUnavailableError';
+  }
+}
+
+/**
+ * `null` means the session is over (tokens cleared). When the refresh could not be decided the tokens are kept and
+ * this rejects, so a dropped connection or an API restart never signs anyone out.
+ */
 async function refreshAccessToken(): Promise<string | null> {
   if (typeof window === 'undefined') return null;
 
@@ -109,39 +131,50 @@ async function refreshAccessToken(): Promise<string | null> {
     window.dispatchEvent(new CustomEvent('auth:session-expired'));
   };
 
-  try {
-    const response = await fetchWithTimeout(
-      `${apiBaseUrl()}/auth/refresh`,
-      {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({ refreshToken }),
-      },
-      API_TIMEOUT_MS,
-    );
+  // No verdict: the session stays as it is, unless the editor's account was replaced while waiting.
+  const undecided = (error: unknown): null => {
+    if (!touchesEditor() || pairUnchanged()) throw error;
+    keepStoredPair();
+    return null;
+  };
 
-    if (response.ok) {
-      const data = await response.json();
-      if (!mayStore(data)) {
-        keepStoredPair();
-        return null;
-      }
-      storeTokens({ accessToken: data.accessToken, refreshToken: data.refreshToken }, data.expiresIn);
-      // §4 — let the realtime layer (collab / presence token hooks)
-      // re-fetch their short-lived tokens now that credentials are
-      // fresh, instead of waiting for their own ~5-min interval. This is
-      // the single point a silent refresh becomes observable to them.
-      notifyTokenRefreshed();
-      return data.accessToken;
+  const response = await fetchWithTimeout(
+    `${apiBaseUrl()}/auth/refresh`,
+    {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ refreshToken }),
+    },
+    API_TIMEOUT_MS,
+  ).catch(undecided);
+  if (!response) return null;
+
+  const data = response.ok ? await response.json().catch(() => null) : null;
+  // Signed out, switched account, or renewed in another tab meanwhile: this answer is about a session no longer in use.
+  if (!touchesEditor() && localStorage.getItem('refreshToken') !== refreshToken) return localStorage.getItem('accessToken');
+
+  if (response.ok) {
+    // A captive portal or a proxy's own page also answers 200.
+    if (typeof data?.accessToken !== 'string' || typeof data.refreshToken !== 'string') return undecided(new RefreshUnavailableError(502));
+    if (!mayStore(data)) {
+      keepStoredPair();
+      return null;
     }
-    dropSession();
-    return null;
-  } catch {
-    dropSession();
-    return null;
+    storeTokens({ accessToken: data.accessToken, refreshToken: data.refreshToken }, data.expiresIn);
+    // §4 — let the realtime layer (collab / presence token hooks)
+    // re-fetch their short-lived tokens now that credentials are
+    // fresh, instead of waiting for their own ~5-min interval. This is
+    // the single point a silent refresh becomes observable to them.
+    notifyTokenRefreshed();
+    return data.accessToken;
   }
+  // Anything but a refusal (a proxy's 404 or 429, say) leaves the session undecided.
+  if (![400, 401, 403].includes(response.status)) return undecided(new RefreshUnavailableError(response.status >= 500 ? response.status : 503));
+
+  dropSession();
+  return null;
 }
 
 /**
@@ -310,6 +343,18 @@ export const apiFetchWithTimeout =
     authenticatedFetch(input, init, timeoutMs);
 
 const authenticatedFetch = async (input: Parameters<typeof fetch>[0], init: Parameters<typeof fetch>[1], timeoutMs: number): Promise<Response> => {
+  try {
+    return await fetchWithSession(input, init, timeoutMs);
+  } catch (error) {
+    // Always a 5xx: callers drop the session on a 4xx from the auth endpoints.
+    if (error instanceof RefreshUnavailableError) {
+      return Response.json({ error: { code: 'SESSION_REFRESH_UNAVAILABLE', message: error.message } }, { status: error.status });
+    }
+    throw error;
+  }
+};
+
+const fetchWithSession = async (input: Parameters<typeof fetch>[0], init: Parameters<typeof fetch>[1], timeoutMs: number): Promise<Response> => {
   // `apiClient` is created with a RELATIVE base (`/api`). Resolve
   // through `resolveApiUrl` here — at call time, after the root layout's
   // inline env script has set `window.__ENV` — so a cross-origin

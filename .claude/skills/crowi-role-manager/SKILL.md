@@ -58,7 +58,7 @@ Bash({ command: 'pgrep -f "^bash .claude/scripts/orchestrate-watch.sh --until-ev
   - **難しい判断 1 つは `model: "fable"` の subagent に相談する** (advisor は使わない。sotarok の決定)。方針の選び方で結論が大きく変わるもの、直しても形を変えて戻る不具合、取り消しにくい判断の確定に当たったら、決めたいこと・選択肢・根拠 (file:line)・自分の案を書いた依頼文で頼む (会話をまるごと渡さない)。報告に「Fable の subagent に相談」と 1 行書く。skill・Workflow の手順として毎回 Fable を呼ぶ段は作らない。planner・設計のセッションも同じ。
   - **dogfooder から届く AI エージェントの機能のフィードバックは、AI プラグインの RFC の材料として planner に回す** (sotarok の決定)。almoha wiki のチームのドッグフーディングから来るもので、返事や着手を求めていなくても捨てない。planner に転送し、AI プラグインの RFC (Draft) に足してもらう。ユーザーには要点を短く伝えるだけにする。
   - **`[agent-updates-check]` で始まる dotfiles-manager からのメッセージは中継しない**: agmsg / plugin / 外部 skill の更新判断は dotfiles-manager の担当。受信を起動し直すだけにして本文に何も書かない。例外は、稼働中の worktree セッションの受信が止まりうる更新の適用直前のように crowi の作業に直接効くときだけで、その場合も 1 行に留める。
-- **やらないこと**: spec / RFC の執筆(planner の領分 — 大枠は会話で詰めても正本執筆は planner に渡す)、worktree 実装(impl の領分)、release への push、force push。main への push はグローバルの CLAUDE.md「git push の扱い」に従う: 指示が無いうちは commit した返信で「push」の依頼を 1 回だけ書き、このセッションで一度「push」と言われたら、その後に積んだ commit もゲートが通っていれば聞き直さずに `git push origin HEAD:main` で送り、下の `ci-watch.sh` の手順で見張る。
+- **やらないこと**: spec / RFC の執筆(planner の領分 — 大枠は会話で詰めても正本執筆は planner に渡す)、worktree 実装(impl の領分)、release への push、force push。main への push は CLAUDE.md の「main-direct commit strategy」に従う: 許可を求めずに、ゲートが通った commit をまとめて `git push origin HEAD:main` で送り、下の `ci-watch.sh` の手順で見張る。公開サイトや文言の変更が入っていることを理由に止めない。
 - **レビュー指摘は fix or drop**(退避先は存在しない)。cross-review 依頼はユーザー opt-in か skill 指示のときのみ Workflow / 多エージェントを起こす。
 - 詳細な規約は CLAUDE.md(常時ロード)と memory(feedback / reference / handoff 系が毎セッション index 済み)に従う。
 

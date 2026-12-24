@@ -1,10 +1,12 @@
 import { Suspense } from 'react';
 import { ForgotPasswordForm } from './forgot-form';
+import { m } from '@paraglide/messages.js';
+import { initRequestLocale } from '@/lib/request-locale';
 
-export const metadata = {
-  title: 'パスワードをお忘れですか? | Crowi',
-  description: 'パスワード再設定リンクをメールで受け取る',
-};
+export async function generateMetadata() {
+  await initRequestLocale();
+  return { title: m['meta.forgot_password.title'](), description: m['meta.forgot_password.description']() };
+}
 
 export default function ForgotPasswordPage() {
   return (

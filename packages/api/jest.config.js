@@ -61,6 +61,11 @@ module.exports = {
   // The directory where Jest should store its cached dependency information
   // cacheDirectory: "/tmp/jest_0",
 
+  // A worker keeps some memory from every test file it has run: four of them pass 12 GB before the suite ends. Replacing
+  // a worker over this size holds the same run under 6 GB and takes no longer. Not on CI, whose shards are short enough:
+  // jest can replace a worker that has already been handed its next file, which then starts over.
+  ...(process.env.CI ? {} : { workerIdleMemoryLimit: '1000MB' }),
+
   // Automatically clear mock calls and instances between every test
   clearMocks: true,
 
@@ -219,18 +224,6 @@ module.exports = {
             useESM: false,
           },
         ],
-        // `css-what` >= 8 is ESM-only too, and mail rendering reaches it
-        // through `mjml` → `juice` → `cheerio` → `cheerio-select`, which are
-        // CJS and `require()` it. Production node loads it through native
-        // `require(esm)`; jest's CJS runtime cannot (see the faker note), so
-        // it is down-compiled the same way.
-        '.+/css-what/.+\\.js$': [
-          'ts-jest',
-          {
-            tsconfig: 'tsconfig.json',
-            useESM: false,
-          },
-        ],
         // `otplib`'s dependencies (`@scure/base`, `@noble/hashes`) are
         // ESM-only. Production node loads them through native `require(esm)`;
         // jest's CJS runtime cannot, so they are down-compiled like faker.
@@ -263,7 +256,7 @@ module.exports = {
       // after the SECOND `node_modules/`, and a pattern anchored to the first
       // would still ignore the file.
       transformIgnorePatterns: [
-        '/node_modules/(?!(.*\\.mjs$|.*@scalar/.+|.*@faker-js/.+|(.*/)?css-what/.+|(.*/)?(otplib|@otplib|@noble|@scure)/.+|.*mongodb/lib/runtime_adapters\\.js$))',
+        '/node_modules/(?!(.*\\.mjs$|.*@scalar/.+|.*@faker-js/.+|(.*/)?(otplib|@otplib|@noble|@scure)/.+|.*mongodb/lib/runtime_adapters\\.js$))',
       ],
     },
     {

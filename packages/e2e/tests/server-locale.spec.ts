@@ -44,3 +44,19 @@ for (const [viewer, other, heading] of [
     }
   });
 }
+
+for (const [locale, title] of [
+  ['ja-JP', 'サインイン | Crowi'],
+  ['en-US', 'Sign in | Crowi'],
+] as const) {
+  test(`the sign-in page is titled for a ${locale} browser`, async ({ browser }) => {
+    const context = await browser.newContext({ locale });
+    try {
+      const page = await context.newPage();
+      await page.goto('/login');
+      await expect(page).toHaveTitle(title);
+    } finally {
+      await context.close();
+    }
+  });
+}

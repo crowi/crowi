@@ -287,7 +287,7 @@ export function registerTestModels(): RegisterTestModelsResult {
 export async function startInMemoryMongo(): Promise<SmokeMongo> {
   mongoose.set('strictQuery', true);
 
-  const dbName = `crowi_collab_test_${process.env.JEST_WORKER_ID ?? '1'}_${randomBytes(4).toString('hex')}`;
+  const dbName = `crowi_collab_test_${process.env.JEST_WORKER_ID ?? '1'}_t${Date.now().toString(36)}_${randomBytes(4).toString('hex')}`;
 
   const externalUri = resolvedExternalMongoUri();
   if (externalUri) {
