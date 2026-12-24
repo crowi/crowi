@@ -10,7 +10,13 @@
     "dist",
     "views",
     "public",
-    "README.md"
+    "README.md",
+    "!dist/**/__fixtures__",
+    "!dist/**/*-fixture.*",
+    "!dist/**/*-harness*",
+    "!dist/**/*-test-support*",
+    "!dist/**/*-put-worker*",
+    "!dist/plugin/chunk-string.*"
   ],
   "publishConfig": {
     "access": "public"

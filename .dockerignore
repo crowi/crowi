@@ -38,12 +38,9 @@ node_modules
 **/__tests__
 
 # --- Local secrets (NEVER bake these in) -----------------------------------
-.env
-.env.local
-.env.*.local
-.env.development
-.env.test
-!.env.example
+**/.env
+**/.env.*
+!**/.env.example
 
 # --- Runtime data dirs from `docker compose up` ----------------------------
 data

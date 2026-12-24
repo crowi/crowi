@@ -23,7 +23,8 @@
 #     --build-arg RUNNER_APP_DIR=apps/crowi-runner-slim .
 #
 # Stages:
-#   1. base     — Node + pnpm 10.34.3 (matches root packageManager).
+#   1. base     — Node + pnpm 10.34.3 (matches root packageManager), for the
+#                 build stages only.
 #   2. builder  — install the runner-app subgraph, build @crowi/api and all
 #                 transitive workspace deps (api-contract, plugin-*, runner)
 #                 with tsup/tsc.
@@ -107,11 +108,21 @@ ARG RUNNER_APP
 # copy into node_modules) this stage relies on, scoped to this build step so dev
 # installs are unaffected (vs. flipping inject-workspace-packages repo-wide).
 RUN pnpm deploy --legacy --filter=${RUNNER_APP} --prod /deploy
+# Nothing reads third-party source maps or type declarations at runtime, and
+# they are about half of node_modules. Those of @crowi/* stay, for images built
+# on this one.
+RUN find /deploy -type f \( -name '*.map' -o -name '*.d.ts' -o -name '*.d.mts' -o -name '*.d.cts' \) -not -path '*/@crowi/*' -delete
 
 # -----------------------------------------------------------------------------
 # Stage 4: runtime
 # -----------------------------------------------------------------------------
-FROM base AS runtime
+FROM node:${NODE_VERSION} AS runtime
+# The `pnpm` command without pnpm itself, which the server does not need:
+# corepack downloads it on first use. The pin keeps root (images built on this
+# one) on the repository's version instead of the latest release.
+RUN corepack enable \
+  && mkdir -p /root/.cache/node/corepack \
+  && echo '{"pnpm":"10.34.3"}' > /root/.cache/node/corepack/lastKnownGood.json
 
 ENV NODE_ENV=production
 ENV PORT=3000
