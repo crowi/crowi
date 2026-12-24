@@ -635,6 +635,7 @@
   "admin.security.field_whitelist_label": "Email whitelist",
   "admin.security.field_whitelist_placeholder": "example.com\n@example.org",
   "admin.security.heading": "Security settings",
+  "admin.security.invalid_trusted_proxy_cidrs": "Some lines are not an IP address or CIDR range: {entries}",
   "admin.security.html_sanitization_activation_help": "The change applies from the next time a page or the edit preview is opened. Screens that are already open do not switch by themselves; reload them.",
   "admin.security.mode_closed_description": "Public sign-up is disabled. Accounts are created only when an administrator invites the user.",
   "admin.security.mode_closed_label": "Closed (invite only)",

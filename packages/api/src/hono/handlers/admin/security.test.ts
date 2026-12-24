@@ -460,9 +460,12 @@ describe('Routes /api/admin/security (Hono)', () => {
       });
 
       it('rejects an entry that is not an address or range, saving nothing', async () => {
-        const res = await put(['10.0.0.0/8', 'proxy.internal']);
+        const res = await put(['10.0.0.0/8', 'proxy.internal', ' 10.0.0.1/99 ']);
         expect(res.status).toBe(400);
-        expect(res.body.error.code).toBe('VALIDATION_ERROR');
+        expect(res.body.error).toMatchObject({
+          code: 'VALIDATION_ERROR',
+          details: { fieldErrors: { trustedProxyCidrs: ['proxy.internal', '10.0.0.1/99'] }, formErrors: [] },
+        });
         expect((await get()).body).toMatchObject({ trustedProxyCidrs: [], registrationMode: 'Open' });
       });
     });

@@ -635,6 +635,7 @@
   "admin.security.field_whitelist_label": "登録許可メールアドレス",
   "admin.security.field_whitelist_placeholder": "example.com\n@example.org",
   "admin.security.heading": "セキュリティ設定",
+  "admin.security.invalid_trusted_proxy_cidrs": "IP アドレスか CIDR の形になっていない行があります: {entries}",
   "admin.security.html_sanitization_activation_help": "保存後、次にページまたは編集プレビューを開いたときから反映されます。すでに開いている画面は自動では切り替わらないため、再読み込みしてください。",
   "admin.security.mode_closed_description": "公開登録は受け付けません。管理者がユーザーを招待した場合のみアカウントを作成できます。",
   "admin.security.mode_closed_label": "Closed (招待のみ)",
