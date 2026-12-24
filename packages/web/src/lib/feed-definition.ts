@@ -5,12 +5,14 @@ import {
   type FeedDefinition,
   FeedDefinitionSchema,
   FeedDescriptionSchema,
+  type FeedKeywordUnavailableCode,
   FeedNameSchema,
   type FeedPathOp,
   type FeedResponseDefinition,
   type FeedRoleRef,
   type FeedSchemaConditionDoc,
   type FeedSchemaResponse,
+  FeedTextConditionSchema,
   type FeedUserRef,
   type FeedVisibility,
   isWellFormedFeedPath,
@@ -53,6 +55,7 @@ export type FeedFormCondition =
       before: string;
     }
   | { id: string; kind: 'type'; in: SearchPageType[] }
+  | { id: string; kind: 'text'; query: string }
   | { id: string; kind: 'locked'; raw: unknown; reason: 'unsupported' | 'unknown' };
 
 export type FeedFormDefinition = {
@@ -88,6 +91,7 @@ export type FeedDefinitionViewRow =
   | { kind: 'author' | 'lastUpdater'; users: FeedUserRef[]; roles?: FeedRoleRef[]; viewer?: true }
   | { kind: 'createdAt' | 'updatedAt'; after?: string | { within: string }; before?: string }
   | { kind: 'type'; in: SearchPageType[] }
+  | { kind: 'text'; query: string }
   | { kind: 'locked' };
 
 export type FeedDefinitionView = {
@@ -107,7 +111,7 @@ type FieldsInput = { name: string; description: string; visibility: FeedVisibili
 
 const SORT = { by: 'updatedAt', dir: 'desc' } as const;
 const DEFINITION_KEYS = new Set(['schemaVersion', 'match', 'exclude', 'sort']);
-const KNOWN_FIELDS = new Set(['path', 'depth', 'author', 'lastUpdater', 'createdAt', 'updatedAt', 'type']);
+const KNOWN_FIELDS = new Set(['path', 'depth', 'author', 'lastUpdater', 'createdAt', 'updatedAt', 'type', 'text']);
 const WITHIN_PATTERN = /^([0-9]+)([hdw])$/;
 const LOCAL_DATE_TIME_PATTERN = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.0{1,3})?)?$/;
 
@@ -139,6 +143,36 @@ function stableStringify(value: unknown): string {
 export function serializeFeedDefinition(definition: FeedDefinition): string {
   return stableStringify(definition);
 }
+
+const KEYWORD_UNAVAILABLE: Record<FeedKeywordUnavailableCode, () => string> = {
+  unsupported: m['feeds.view.keyword_unavailable_unsupported'],
+  'rebuild-required': m['feeds.view.keyword_unavailable_rebuild_required'],
+  'not-configured': m['feeds.view.keyword_unavailable_not_configured'],
+  unreachable: m['feeds.view.keyword_unavailable_unreachable'],
+};
+
+/** This wiki's sentence for why keywords cannot be used; `undefined` for no code or one this build does not know. */
+export const keywordUnavailableReason = (code: string | undefined): string | undefined =>
+  code !== undefined && Object.hasOwn(KEYWORD_UNAVAILABLE, code) ? KEYWORD_UNAVAILABLE[code as FeedKeywordUnavailableCode]() : undefined;
+
+/** What a reader is told when a request failed on the keyword condition. */
+export const keywordFailureMessage = (code: string | undefined): string | undefined =>
+  code === 'unreachable' ? m['feeds.view.keyword_error']() : keywordUnavailableReason(code);
+
+export type FeedKeywordState = {
+  /** Why a keyword cannot be evaluated; `undefined` when it can. */
+  unavailableReason?: string;
+  /** How long a saved page may take to show up; 0 when at once or unknown. */
+  lagMs: number;
+};
+
+export function keywordStateOf(conditions: readonly FeedSchemaConditionDoc[]): FeedKeywordState {
+  const doc = conditions.find((condition) => condition.field === 'text');
+  if (doc?.available) return { lagMs: doc.indexLagMs ?? 0 };
+  return { unavailableReason: keywordUnavailableReason(doc?.unavailableCode) ?? m['feeds.view.degraded_keyword'](), lagMs: 0 };
+}
+
+export const hasKeywordCondition = (definition: { match: readonly { field: string }[] }): boolean => definition.match.some((clause) => clause.field === 'text');
 
 // The server's fixed sentences for the two ways a role condition is refused.
 const ROLE_NOT_AVAILABLE = 'Role is not available to the caller.';
@@ -258,6 +292,8 @@ function formConditionOf(clause: unknown): FeedFormCondition | null {
       if (!Array.isArray(types) || !types.every((t) => SearchPageTypeSchema.safeParse(t).success)) return null;
       return { id, kind: 'type', in: [...(types as SearchPageType[])] };
     }
+    case 'text':
+      return typeof clause.query === 'string' ? { id, kind: 'text', query: clause.query } : null;
     default:
       return null;
   }
@@ -296,6 +332,8 @@ function requestClauseOf(row: FeedFormCondition): unknown {
     }
     case 'type':
       return { field: 'type', in: row.in };
+    case 'text':
+      return { field: 'text', query: row.query };
     case 'locked':
       return row.raw;
   }
@@ -417,6 +455,8 @@ function rowMessage(row: FeedFormCondition, limits: FeedLimits): string {
       return m['feeds.validation.depth']({ maxDepth: limits.maxDepth });
     case 'type':
       return m['feeds.validation.type']();
+    case 'text':
+      return m['feeds.validation.keyword']({ max: limits.maxTextQueryLength });
     case 'locked':
       return m['feeds.validation.condition']();
   }
@@ -465,6 +505,9 @@ function validateRow(row: FeedFormCondition, limits: FeedLimits): string | null 
     }
     case 'type':
       return row.in.length === 0 ? m['feeds.builder.condition_type_required']() : null;
+    case 'text':
+      if (row.query.trim() === '') return m['feeds.builder.condition_values_required']();
+      return FeedTextConditionSchema.safeParse({ field: 'text', query: row.query }).success ? null : rowMessage(row, limits);
     case 'locked':
       return null;
   }
@@ -478,10 +521,14 @@ function validateDefinition(form: FeedFormDefinition, limits: FeedLimits, availa
   if (form.match.length === 0) formErrors.push(m['feeds.builder.condition_required']());
   if (rows.length > limits.maxConditions) formErrors.push(m['feeds.builder.condition_too_many']({ max: limits.maxConditions }));
 
+  const firstKeyword = form.match.find((row) => row.kind === 'text');
   for (const row of rows) {
     if (row.kind === 'locked') continue;
     const unavailable = available.some((doc) => doc.field === row.kind && !doc.available);
-    let message = unavailable ? m['feeds.validation.condition']() : validateRow(row, limits);
+    let message: string | null;
+    if (row.kind === 'text' && row !== firstKeyword) message = m['feeds.builder.keyword_duplicate']();
+    else if (row.kind === 'text' && unavailable) message = keywordStateOf(available).unavailableReason ?? null;
+    else message = unavailable ? m['feeds.validation.condition']() : validateRow(row, limits);
     if (!message && hasUnsendableRole(row, catalog)) message = m['feeds.validation.role_unavailable']();
     if (message) rowErrors[row.id] = message;
   }
@@ -565,6 +612,8 @@ export function buildUpdateFeedPayload(
   // eslint-disable-next-line @typescript-eslint/no-unused-vars -- `limits` belongs to the public signature
   _limits: FeedLimits,
   catalog: FeedRoleCatalogInput,
+  /** The definition holds a keyword this wiki cannot evaluate, so it is left as saved. */
+  keywordBlocked = false,
 ): UpdateFeedRequest | null {
   const payload: UpdateFeedRequest = {};
   if (fields.name !== initial.name) payload.name = fields.name;
@@ -574,7 +623,7 @@ export function buildUpdateFeedPayload(
 
   if (!form.lockedDefinition) {
     const next = toFeedRequestDefinition(form, catalog);
-    const sendable = !next.blockedByDeletedUser && !next.blockedByHiddenRole;
+    const sendable = !keywordBlocked && !next.blockedByDeletedUser && !next.blockedByHiddenRole;
     if (sendable && comparisonKey(form) !== comparisonKey(toFeedFormDefinition(initial.definition).definition)) payload.definition = next.definition;
   }
   return Object.keys(payload).length > 0 ? payload : null;
@@ -612,6 +661,7 @@ export function localizeFeedValidationErrors(
   limits: FeedLimits,
   ownCount: number,
   catalog: FeedRoleCatalogInput,
+  keywordUnavailableCode?: string,
 ): FeedLocalizedValidation {
   const formErrors = new Set<string>();
   const fieldErrors: FeedLocalizedValidation['fieldErrors'] = {};
@@ -639,7 +689,8 @@ export function localizeFeedValidationErrors(
     } else if (topKey === 'definition') {
       const [, section, index] = path;
       const row = (section === 'match' || section === 'exclude') && /^\d+$/.test(index ?? '') ? form[section][Number(index)] : undefined;
-      if (row) rowErrors[row.id] = roleIssueCopy(message) ?? rowMessage(row, limits);
+      const keywordReason = row?.kind === 'text' ? keywordUnavailableReason(keywordUnavailableCode) : undefined;
+      if (row) rowErrors[row.id] = keywordReason ?? roleIssueCopy(message) ?? rowMessage(row, limits);
       else fieldErrors.definition = roleIssueCopy(message) ?? definitionMessage();
     } else if (topKey === 'cursor' || topKey === 'limit') {
       formErrors.add(m['feeds.validation.preview_query']());
@@ -681,6 +732,8 @@ export function describeFeedDefinition(definition: FeedResponseDefinition): Feed
         };
       case 'type':
         return { kind: 'type', in: row.in };
+      case 'text':
+        return { kind: 'text', query: row.query };
       case 'locked':
         return { kind: 'locked' };
     }

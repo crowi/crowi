@@ -11,11 +11,11 @@ import { Button } from '@/components/ui/button';
 import { ErrorAlert } from '@/components/ui/error-alert';
 import { NotFoundCard } from '@/components/ui/not-found-card';
 import { formatDistanceToNow } from '@/lib/date-utils';
-import { isRoleConditionsUnavailable } from '@/lib/feed-definition';
+import { hasKeywordCondition, isRoleConditionsUnavailable, keywordFailureMessage, keywordStateOf } from '@/lib/feed-definition';
 import { canDeleteFeedAsAdmin, canDeleteFeedAsOwner, canEditFeed } from '@/lib/feed-permissions';
 import { displayUserName } from '@/lib/page-display-user';
 import { useAuth } from '@/lib/use-auth';
-import { FeedNotFoundError, FeedUnavailableError, FeedValidationError, useFeed, useFeedItems } from '@/lib/use-feeds';
+import { FeedNotFoundError, FeedUnavailableError, FeedValidationError, useFeed, useFeedItems, useFeedSchema } from '@/lib/use-feeds';
 import { usePageTitle } from '@/lib/use-page-title';
 import { FeedDefinitionPanel } from './feed-definition-panel';
 import { FeedDegradedNote } from './feed-degraded-note';
@@ -28,7 +28,8 @@ export interface FeedViewProps {
 
 const loadErrorMessage = (error: Error) => {
   if (error instanceof FeedValidationError && isRoleConditionsUnavailable(error.fieldErrors)) return m['feeds.view.degraded_role_legacy']();
-  return error instanceof FeedUnavailableError ? m['feeds.view.timeout']() : m['feeds.list.error']();
+  if (!(error instanceof FeedUnavailableError)) return m['feeds.list.error']();
+  return keywordFailureMessage(error.keywordUnavailableCode) ?? m['feeds.view.timeout']();
 };
 
 function BackLink() {
@@ -77,6 +78,10 @@ function FeedContent({ feed, items }: { feed: Feed; items: ReturnType<typeof use
   const canDelete = !!user && canDeleteFeedAsOwner(user, feed);
   const canAdminDelete = !!user && canDeleteFeedAsAdmin(user, feed);
   const rows = items.data?.pages.flatMap((page) => page.items) ?? [];
+  // Only a keyword feed depends on how far search lags behind, so only it reads the schema.
+  const keyword = hasKeywordCondition(feed.definition);
+  const schema = useFeedSchema({ enabled: keyword });
+  const lagMs = keyword && schema.data ? keywordStateOf(schema.data.conditions).lagMs : 0;
 
   const openDelete = (mode: FeedDeleteMode, opener: HTMLButtonElement) => {
     setTrigger(opener);
@@ -132,6 +137,15 @@ function FeedContent({ feed, items }: { feed: Feed; items: ReturnType<typeof use
         clauses={[feed.degraded, ...(items.data?.pages ?? []).map((page) => page.degraded)].flatMap((entry) => entry?.clauses ?? [])}
         roleConditionsUnavailable={feed.degraded?.roleConditionsUnavailable}
       />
+
+      {lagMs > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="min-w-0 text-xs text-muted-foreground">{m['feeds.view.keyword_lag']({ seconds: Math.ceil(lagMs / 1000) })}</p>
+          <Button type="button" variant="outline" size="sm" disabled={items.isFetching} onClick={() => void items.refetch()}>
+            {m['feeds.view.keyword_refresh']()}
+          </Button>
+        </div>
+      )}
 
       {items.isLoading && <PageRowsSkeleton rows={5} />}
 

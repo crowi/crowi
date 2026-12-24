@@ -121,9 +121,11 @@ describe('FeedBuilder conditions', () => {
         .getAllByRole('menuitem')
         .map((item) => item.textContent),
     ).toEqual(
-      ['add_path', 'add_author', 'add_last_updater', 'add_updated_within', 'add_created', 'add_updated', 'add_type'].map((key) =>
-        m[`feeds.builder.${key}` as 'feeds.builder.add_path'](),
-      ),
+      ['add_path', 'add_keyword', 'add_author', 'add_last_updater', 'add_updated_within', 'add_created', 'add_updated', 'add_type'].map((key) => {
+        const label = m[`feeds.builder.${key}` as 'feeds.builder.add_path']();
+        // The keyword stays listed, with why it cannot be added.
+        return key === 'add_keyword' ? `${label}${m['feeds.view.degraded_keyword']()}` : label;
+      }),
     );
   });
 
@@ -671,5 +673,101 @@ describe('feed list filter at narrow widths', () => {
 
     expect(screen.getByRole('tablist').closest('.hidden.sm\\:flex')).not.toBeNull();
     expect(screen.getByRole('combobox', { name: m['feeds.list.filter_label']() }).closest('.sm\\:hidden')).not.toBeNull();
+  });
+});
+
+describe('FeedBuilder keyword condition', () => {
+  const withText = (doc: Record<string, unknown>) =>
+    makeApiResponse(200, {
+      ...makeFeedSchemaResponse(),
+      conditions: makeFeedSchemaResponse().conditions.map((c) => (c.field === 'text' ? { field: 'text', ...doc } : c)),
+    });
+  const usable = () => withText({ available: true, indexLagMs: 10_000 });
+  const stale = () => withText({ available: false, unavailableReason: 'server', unavailableCode: 'rebuild-required' });
+  const keywordInput = () => screen.getByRole('textbox', { name: m['feeds.builder.keyword_label']() });
+  const keywordFeed = () => makeFeed({ definition: makeFeedResponseDefinition({ match: [{ field: 'text', query: 'release' }] }), visibility: 'workspace' });
+  const refusal = (code: string) => ({
+    error: { code: 'VALIDATION_ERROR', message: 'x', keywordUnavailableCode: code, details: { fieldErrors: { definition: ['definition.match.1.field: x'] } } },
+  });
+  const addKeyword = () => addCondition(m['feeds.builder.add_keyword']());
+
+  it('adds one keyword to the conditions, not to the exclusions, previews it and tells of the lag', async () => {
+    schema.mockResolvedValue(usable());
+    renderBuilder();
+    await ready();
+    fillValid();
+    await addKeyword();
+    type(keywordInput(), 'release');
+
+    expect(screen.getByText(m['feeds.view.keyword_lag']({ seconds: 10 }))).toBeInTheDocument();
+    let menu = await openMenu();
+    expect(within(menu).getByRole('menuitem', { name: new RegExp(m['feeds.builder.add_keyword']()) })).toHaveAttribute('aria-disabled', 'true');
+    fireEvent.keyDown(menu, { key: 'Escape' });
+    menu = await openMenu(m['feeds.builder.exclude_add']());
+    expect(within(menu).queryByRole('menuitem', { name: new RegExp(m['feeds.builder.add_keyword']()) })).not.toBeInTheDocument();
+    fireEvent.keyDown(menu, { key: 'Escape' });
+
+    await act(async () => fireEvent.click(button(m['feeds.builder.preview']())));
+    expect(preview.mock.lastCall?.[0].json.definition.match[1]).toEqual({ field: 'text', query: 'release' });
+  });
+
+  it('words a refused save by the code of the response, over a schema that said it was usable', async () => {
+    schema.mockResolvedValue(usable());
+    create.mockResolvedValue(makeApiResponse(400, refusal('rebuild-required')));
+    renderBuilder();
+    await ready();
+    fillValid();
+    await addKeyword();
+    type(keywordInput(), 'release');
+    await save();
+
+    expect(await screen.findAllByText(m['feeds.view.keyword_unavailable_rebuild_required']())).not.toHaveLength(0);
+    expect(schema).toHaveBeenCalledTimes(2);
+  });
+
+  it('says to contact an administrator when the search engine is down on save', async () => {
+    schema.mockResolvedValue(usable());
+    create.mockResolvedValue(makeApiResponse(503, { error: { code: 'SERVICE_UNAVAILABLE', keywordUnavailableCode: 'unreachable' } }));
+    renderBuilder();
+    await ready();
+    fillValid();
+    await addKeyword();
+    type(keywordInput(), 'release');
+    await save();
+
+    expect(await screen.findByText(m['feeds.view.keyword_error']())).toBeInTheDocument();
+  });
+
+  it('saves the name and who can see it while the keyword cannot be evaluated, until the keyword is removed', async () => {
+    schema.mockResolvedValue(stale());
+    renderBuilder({ mode: 'edit', feed: keywordFeed() });
+    await ready();
+
+    expect(keywordInput()).toBeDisabled();
+    expect(screen.getByText(m['feeds.view.keyword_unavailable_rebuild_required']())).toBeInTheDocument();
+    expect(screen.getByText(m['feeds.builder.keyword_blocked_banner']())).toBeInTheDocument();
+    expect(button(m['feeds.builder.preview']())).toBeDisabled();
+    fireEvent.click(screen.getByRole('radio', { name: m['feeds.builder.visibility_private']() }));
+    await save();
+    expect(patch.mock.lastCall?.[0].json).toEqual({ visibility: 'private' });
+    expect(preview).not.toHaveBeenCalled();
+  });
+
+  it('saves the other conditions once the unusable keyword is removed', async () => {
+    schema.mockResolvedValue(stale());
+    const feed = makeFeed({
+      definition: makeFeedResponseDefinition({
+        match: [
+          { field: 'path', op: 'prefix', values: ['/projects'] },
+          { field: 'text', query: 'release' },
+        ],
+      }),
+    });
+    renderBuilder({ mode: 'edit', feed });
+    await ready();
+    fireEvent.click(screen.getAllByRole('button', { name: m['feeds.builder.remove_condition']() })[1]);
+    await save();
+
+    expect(patch.mock.lastCall?.[0].json.definition.match).toEqual([{ field: 'path', op: 'prefix', values: ['/projects'] }]);
   });
 });

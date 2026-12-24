@@ -59,6 +59,7 @@ type FeedApiErrorInit = {
   fieldErrors?: Record<string, string[]>;
   formErrors?: string[];
   retryAfterSeconds?: number;
+  keywordUnavailableCode?: string;
 };
 
 /** The message is for logs only; screens choose their own copy by class. */
@@ -68,6 +69,7 @@ export class FeedApiError extends Error {
   readonly fieldErrors?: Record<string, string[]>;
   readonly formErrors?: string[];
   readonly retryAfterSeconds?: number;
+  readonly keywordUnavailableCode?: string;
 
   constructor(init: FeedApiErrorInit) {
     super(`Feed request failed (${init.status})`);
@@ -77,6 +79,7 @@ export class FeedApiError extends Error {
     this.fieldErrors = init.fieldErrors;
     this.formErrors = init.formErrors;
     this.retryAfterSeconds = init.retryAfterSeconds;
+    this.keywordUnavailableCode = init.keywordUnavailableCode;
   }
 }
 export class FeedValidationError extends FeedApiError {}
@@ -97,7 +100,11 @@ type ErrorResponse = { status: number; headers?: Headers; json: () => Promise<un
 
 async function toFeedApiError(response: ErrorResponse): Promise<FeedApiError> {
   const body = (await response.json().catch(() => null)) as {
-    error?: { code?: string; details?: { fieldErrors?: Record<string, string[]>; formErrors?: string[]; retryAfterSeconds?: number } };
+    error?: {
+      code?: string;
+      keywordUnavailableCode?: string;
+      details?: { fieldErrors?: Record<string, string[]>; formErrors?: string[]; retryAfterSeconds?: number };
+    };
   } | null;
   const details = body?.error?.details;
   const header = Number(response.headers?.get('Retry-After') ?? Number.NaN);
@@ -105,6 +112,7 @@ async function toFeedApiError(response: ErrorResponse): Promise<FeedApiError> {
   return new ErrorClass({
     status: response.status,
     code: body?.error?.code,
+    keywordUnavailableCode: body?.error?.keywordUnavailableCode,
     fieldErrors: details?.fieldErrors,
     formErrors: details?.formErrors,
     retryAfterSeconds: details?.retryAfterSeconds ?? (Number.isFinite(header) && header > 0 ? header : undefined),
@@ -112,7 +120,7 @@ async function toFeedApiError(response: ErrorResponse): Promise<FeedApiError> {
 }
 
 /** The roles listed depend on who asks and change outside this screen, so it is read again whenever one is opened. */
-export function useFeedSchema() {
+export function useFeedSchema(options?: { enabled?: boolean }) {
   const { user } = useAuth();
   return useQuery({
     queryKey: feedKeys.schema(user?.id ?? '', user?.admin === true),
@@ -121,7 +129,7 @@ export function useFeedSchema() {
       if (!response.ok) throw await toFeedApiError(response);
       return response.json();
     },
-    enabled: !!user,
+    enabled: !!user && (options?.enabled ?? true),
     staleTime: 0,
     refetchOnWindowFocus: true,
     refetchOnReconnect: true,

@@ -59,6 +59,26 @@ beforeEach(() => {
 });
 
 describe('FeedConditionRow', () => {
+  it('takes a keyword with its length and how it is searched', () => {
+    renderRow({ id: 'c1', kind: 'text', query: '' });
+    const input = screen.getByRole('textbox', { name: m['feeds.builder.keyword_label']() });
+
+    fireEvent.change(input, { target: { value: 'release' } });
+
+    expect(lastChange()).toEqual({ id: 'c1', kind: 'text', query: 'release' });
+    expect(input).toHaveAttribute('maxLength', String(FEED_LIMITS.maxTextQueryLength));
+    expect(input).toHaveAccessibleDescription(m['feeds.builder.keyword_help']());
+    expect(screen.getByText(`7 / ${FEED_LIMITS.maxTextQueryLength}`)).toBeInTheDocument();
+  });
+
+  it('shows why the keyword was refused', () => {
+    renderRow({ id: 'c1', kind: 'text', query: '' }, m['feeds.validation.keyword']({ max: 200 }));
+
+    const input = screen.getByRole('textbox', { name: m['feeds.builder.keyword_label']() });
+    expect(input).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByText(m['feeds.validation.keyword']({ max: 200 }))).toBeInTheDocument();
+  });
+
   it('groups a path condition in a fieldset and offers paths for what is typed', async () => {
     renderRow({ id: 'c1', kind: 'path', op: 'prefix', values: [''] });
     expect(group(m['feeds.builder.add_path']()).tagName).toBe('FIELDSET');
@@ -188,7 +208,7 @@ describe('FeedConditionRow', () => {
   });
 
   it('keeps a clause it cannot show as one row that can only be removed', async () => {
-    const raw = { field: 'text', query: 'secret' };
+    const raw = { field: 'commenter', query: 'secret' };
     renderRow({ id: 'c1', kind: 'locked', raw, reason: 'unknown' });
 
     const row = group(m['feeds.builder.locked_condition']());
