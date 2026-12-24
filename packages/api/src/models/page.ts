@@ -2386,7 +2386,6 @@ export default (crowi: Crowi) => {
    */
   pageSchema.statics.updatePage = async function (context: PageContentWriteContext, body: string, user: UserDocument, options: UpdatePageOptions = {}) {
     const Revision = crowi.model('Revision');
-    const Bookmark = crowi.model('Bookmark');
     const writeService = await loadWriteService();
     if (!writeService.isIssuedPageContentWriteContext(context) || context.kind === 'creation' || context.kind === 'creation-publication')
       throw new PageWriteBoundaryError('profile-violation');
@@ -2406,11 +2405,11 @@ export default (crowi: Crowi) => {
     });
 
     cleanupSupersededLineage(page.pageId, committed.previousEpoch);
-    const bookmarkCount = await Bookmark.countByPageId(page.pageId);
     const snapshot = await buildCommittedPageSnapshot(committed.base, committed.commandSet, committed.revision);
     // The 4th arg flags "a new revision was created" so events/page.ts fans out an UPDATE notification only for
     // body updates (not rename / metadata-only 'update' emits).
-    pageEvent.emit('update', snapshot, user, bookmarkCount, true);
+    // The third argument is the update event's unused bookmark-count position.
+    pageEvent.emit('update', snapshot, user, undefined, true);
     // feature-editor-preview-reliability G1 — the persisted Y.Doc was just dropped and `currentRevision` moved, so a
     // live collab session on this Page in this process is stale. Best-effort and after the write committed.
     invalidateLiveCollabDoc(page.pageId);

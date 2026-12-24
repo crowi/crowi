@@ -4406,3 +4406,30 @@ describe('permanent delete: the Page first, then its rows; the stub closure unde
     expect(invalidate).toHaveBeenCalledWith(page._id, 'page-deleted');
   });
 });
+
+describe('Page.updatePage event payload', () => {
+  it('does not count bookmarks on a save, and hands no bookmark count to the update listeners', async () => {
+    const Page = crowi.model('Page');
+    const [actor] = await Fixture.generate('User', [{ name: 'Save Count', username: 'saveCountActor', email: 'save-count-actor@example.com' }]);
+    const created = await Page.createPage('/save-bookmark-count/page', 'before', actor, { creation: creationFor(actor) });
+    const count = jest.spyOn(crowi.model('Bookmark'), 'countByPageId');
+    const listener = jest.fn();
+    crowi.event('Page').on('update', listener);
+    try {
+      await updatePageForTest(created, 'after', actor, {});
+
+      expect(count).not.toHaveBeenCalled();
+      expect(listener).toHaveBeenCalledTimes(1);
+      const [page, user, bookmarkCount, revisionCreated] = listener.mock.calls[0];
+      expect(String(page._id)).toBe(String(created._id));
+      expect(String(user._id)).toBe(String(actor._id));
+      expect(bookmarkCount).toBeUndefined();
+      expect(revisionCreated).toBe(true);
+    } finally {
+      crowi.event('Page').off('update', listener);
+      count.mockRestore();
+      await crowi.drainSideEffects();
+      await Page.deleteMany({ path: '/save-bookmark-count/page' });
+    }
+  });
+});
