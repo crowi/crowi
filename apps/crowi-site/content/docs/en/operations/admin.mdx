@@ -219,7 +219,7 @@ Inviting, resetting a password and resending an invite need [mail to be configur
 | Edit profile | Change a user's display name and email address |
 | Admin permission | Grant or revoke admin permission |
 | Status change | Activate (ACTIVE) or suspend (SUSPENDED) a user |
-| Reset password | Mail an **active** user a password-reset link (valid for 1 hour, single use). Their current password stops working as soon as it is sent. Neither a password nor the link is shown to the administrator. Suspended, pending and invited users cannot be sent one, and neither can you yourself (change your own password in your personal settings). It is also refused while `CLIENT_URL` is not set on the server |
+| Reset password | Mail an **active** user a password-reset link (valid for 1 hour, single use). Their current password stops working and **every passkey is removed** as soon as it is sent. Neither a password nor the link is shown to the administrator. Suspended, pending and invited users cannot be sent one, and neither can you yourself (change your own password in your personal settings). It is also refused while `CLIENT_URL` is not set on the server |
 | Resend invite | Resend the invitation email to an **INVITED** user (a fresh invite token is issued) |
 | Delete | Physically remove an **INVITED** user (users who have ever activated cannot be deleted) |
 | View / unlink a federated identity | A row shows that provider's brand mark when the account is linked to an external provider, and the row menu can unlink it. If the target is an active user with no password, unlinking also mails them a password-reset link and signs them out (the unlink is refused unless both mail and `CLIENT_URL` are configured). Otherwise refused are **unlinking your own identity** and **an instance with password sign-in disabled** |
@@ -254,7 +254,7 @@ are hidden).
 
 Clicking "Resend invite" issues a new invite token and resends the invitation email. The invite token is valid for **7 days**. There is no need to explicitly invalidate the old token — the status check on acceptance prevents a double acceptance. A send failure surfaces an inline error.
 
-> **Note**: An admin-initiated password reset **signs that account out of every existing login session and disables its current password** at the moment the link is sent, so when you suspect an account has been taken over the reset is itself what evicts the intruder. The user gets back in by setting a new password from the link in the mail. The reset also kills password-reset links already mailed to the user, and an email-address change they requested but have not confirmed yet (they can request it again after signing in). If the mail cannot be sent, reset again, or have the user use "Forgot your password?" on the sign-in screen. **Personal access tokens and OAuth-connected apps are revoked when the user uses the link to set the new password**. If you need them cut off before that, set the account's status to **SUSPENDED**: a suspended user's requests are refused whatever credential they present.
+> **Note**: An admin-initiated password reset **signs that account out of every existing login session and disables its current password** at the moment the link is sent, so when you suspect an account has been taken over the reset is itself what evicts the intruder. The user gets back in by setting a new password from the link in the mail. The reset also kills password-reset links already mailed to the user, and an email-address change they requested but have not confirmed yet (they can request it again after signing in). Two-factor authentication and backup codes stay as they are. If the mail cannot be sent, the password and passkeys are already disabled: fix the mail setup and reset again, or have the user use "Forgot your password?" on the sign-in screen. **Personal access tokens and OAuth-connected apps are revoked when the user uses the link to set the new password**. If you need them cut off before that, set the account's status to **SUSPENDED**: a suspended user's requests are refused whatever credential they present.
 
 Password resets, external-account unlinks and email-address changes are recorded in the change history on the admin "Access" screen, with the administrator who did it, the target and the time. Cancelling a pending page creation is recorded in the same list.
 
@@ -475,7 +475,7 @@ Grant changes and draft publishes do not move a path, so they are never part of 
 
 ## Recovering an account locked out of two-factor authentication (mfa disable)
 
-A user who has lost both the authenticator device and the backup codes cannot sign in. `crowi-admin mfa disable` removes two-factor authentication from that one account. It is also the way back after `CROWI_ENCRYPTION_KEY` was lost or changed, when authenticator codes no longer verify.
+A user who has lost both the authenticator device and the backup codes cannot sign in. `crowi-admin mfa disable` removes two-factor authentication, backup codes and every passkey from that one account, including an account that only has passkeys (one with neither is left unchanged). The password and linked external accounts stay. It is also the way back after `CROWI_ENCRYPTION_KEY` was lost or changed, when authenticator codes no longer verify.
 
 ```bash
 crowi-admin mfa disable --user alice@example.com --reason "lost phone, identity checked by phone"
@@ -519,10 +519,11 @@ On `mfa disable failed.`, run the same command again.
 
 ### What happens afterwards
 
-- The account's web sessions, personal access tokens and OAuth tokens are rejected immediately. Open realtime connections (the editor, presence, notifications) close within 15 seconds.
+- The account's web sessions, personal access tokens, OAuth tokens and pending password recoveries are rejected immediately. Open realtime connections (the editor, presence, notifications) close within 15 seconds.
 - Password reset links already sent to the account stop working too. If the user needs to reset their password, request a new link after running the command.
 - The user signs in with their password as before, without a second factor, and can set up two-factor authentication again from `/me`.
 - Linked external accounts (Google and so on) stay and can still sign in. The command names the ones that remain (`linkedProviders` with `--json`; `null` if they could not be read). Unlink any the owner does not recognize from the row menu under [Users](#users).
+- When passkeys were removed, the command prints their number and tries to notify the owner by mail (`passkey notice: sent` or `unavailable`). The reset succeeds either way, also when mail or the encryption key is not working.
 - A `two_factor.admin_reset` security event is recorded with your reason. The command prints `audit: recorded` or `audit: not recorded`; the removal stands either way.
 
 ### No downtime needed
@@ -532,3 +533,17 @@ Run it while the api is up. Redis is not used, and no Crowi administrator accoun
 ### If it stops partway
 
 The removal is a single update of the user. If the process dies before it, nothing has changed. If it dies after it, the removal is in effect but the security event may be missing. Running the command again then reports that two-factor authentication is not enabled, changes nothing and records no event.
+
+## Going back to a version without passkeys (mfa purge-passkeys)
+
+An older build does not know about passkeys: resetting a password there does **not** revoke them, and they would come back after upgrading again. Remove them all before you start an older version.
+
+1. Tell users that every passkey will be removed, and make sure they can still sign in: a password, two-factor codes or backup codes, mail for a password reset, or an external sign-in.
+2. Stop **every** api replica.
+3. With the **new** version's CLI, run `crowi-admin mfa purge-passkeys --yes` (add `--json` for one line of JSON).
+4. Check that the exit code is `0` and that both `remainingPasskeys` and `remainingChallenges` are `0`.
+5. Start the older version.
+
+The command removes the keys of every account, whatever its status or address, and the pending passkey challenges, and ends the web sessions of the accounts that had keys. Passwords, two-factor settings, backup codes and linked external accounts stay. Everyone has to register again after you upgrade.
+
+Exit code `1` means it did not finish (including an interruption): run it again, or stay on a version that knows passkeys. Exit code `2` means an invalid option. Do not start an older version before the purge completes. Run it again after restoring a backup or importing a database that may hold keys.

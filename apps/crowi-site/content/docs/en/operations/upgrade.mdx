@@ -92,6 +92,18 @@ db.oauthrefreshtokens.updateMany({ revokedAt: null }, { $set: { revokedAt: new D
 
 4. Start.
 
+### The release that added passkeys
+
+Passkey sign-in is available as soon as you upgrade (see "Passkeys" in [Deployment](./deployment) for the conditions on the public URL).
+
+1. **Stop every api replica**, then start web and api together on the same version. Do not replace them one at a time.
+2. The indexes that passkey storage needs are created automatically by a boot-time migration (`user-passkey-indexes`) before the server listens; there is nothing to run. If it fails, boot fails and the log names the index.
+3. Ask people to reload any tab they had open from before the upgrade.
+
+A replica left on the old version cannot answer passkey sign-in, and a password reset completed on it (or a similar action) leaves passkeys usable. Always replace all replicas together.
+
+To go back to a version without passkeys, delete every passkey **before** starting the old version, following "Going back to a version without passkeys" in [Admin](./admin).
+
 ### A release that bumps the renderer version
 
 Rendered page output is stored on the revision and reused only when the renderer version that produced it matches the running one exactly. After a bump, older pages are re-rendered on every read and the result is not stored. Rebuild the stored output once, **immediately after** deploying.

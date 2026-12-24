@@ -392,6 +392,25 @@ front proxy. **`:4304` is the canonical dev entry point**:
 
 No `CROWI_API_URL` or `NEXT_PUBLIC_*` configuration is needed in dev.
 
+## Passkeys
+
+Passkeys are bound to the address people type, so settle these before letting anyone register one.
+
+- The **relying-party ID** is the host name of the public web URL, and the **origin** is its scheme, host name and port. The public web URL is `AUTH_PUBLIC_WEB_URL`, or `CLIENT_URL` when that is unset (it must be an origin only). Set `AUTH_PUBLIC_API_URL` when the api answers on a different origin.
+- Use **one origin** for web and api where you can. A separate api origin works only within the same site, so that the cookies reach it and CORS allows it. **Passkeys do not work when web and api are on different sites** (different registrable domains); use the same origin or the same site.
+- The host must be a **DNS name served over HTTPS**. Plain HTTP works only for `localhost` in development, and IP addresses are never accepted. On an intranet, check with real browsers on your network that the name resolves and the certificate is trusted.
+- Passkeys are not offered when password sign-in is disabled or third-party sign-in is required.
+
+### Before changing the public URL
+
+1. Compare the relying-party ID in the api's boot log (`passkey availability`) with the new host name. If they differ, **no key registered at the old host can sign anyone in**: announce it.
+2. Make sure users have another way in: a password with two-factor codes or backup codes, working mail for a password reset, or an external sign-in.
+3. Stop every replica, change the setting, start them again, then check the boot log for the warning that counts accounts with keys for another address.
+
+Changing only the upstream (the proxy's target) keeps the public origin, so existing keys keep working. Changing only the HTTPS port keeps them once the trusted origin is updated. A copy of the database on another host name cannot use them.
+
+If you go from HTTPS to plain HTTP in production, people with two-factor authentication on can no longer finish sign-in by password and code, backup code or password reset. Restore HTTPS first, or remove their second factor with [`crowi-admin mfa disable`](./admin), then recover with a known password or working mail. A passkey user without two-factor authentication still needs a password or mail.
+
 ## Health checks and shutdown
 
 The api exposes two unauthenticated probe endpoints for orchestrators and load balancers. The body is only `{"status":"ok"}` or `{"status":"unavailable"}`; no internal detail such as which dependency failed is returned.
