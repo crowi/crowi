@@ -112,7 +112,7 @@ export function EditPageClient() {
   );
 }
 
-/** The account an editor is opened for. `userId: null` means it could not be confirmed. */
+/** The account an editor is opened for. `userId: null` means the stored token belongs to someone else, or to nobody. */
 interface EditorAccount {
   userId: string | null;
   email: string | undefined;
@@ -148,7 +148,7 @@ function useTokenUserId(): string | null {
  * account, later sign-in changes no longer take it down.
  */
 function EditorEntry({ pageId, children }: { pageId: string | null; children: ReactNode }) {
-  const { user, isAuthenticated, isVerifying, isVerificationError } = useAuth();
+  const { user, isAuthenticated, isVerifying, isVerificationError, refetch } = useAuth();
   const queryClient = useQueryClient();
   const tokenUserId = useTokenUserId();
   const otherEditorRegistered = useEditorRegistered();
@@ -172,9 +172,20 @@ function EditorEntry({ pageId, children }: { pageId: string | null; children: Re
   if (account === null && !otherEditorRegistered && isAuthenticated) {
     if (user && user.id === tokenUserId) {
       account = { userId: user.id, email: user.email };
-    } else if (!isVerifying && (tokenUserId === null || (user ? recheckedFor === tokenUserId : isVerificationError))) {
+    } else if (!isVerifying && (tokenUserId === null || (user !== null && recheckedFor === tokenUserId))) {
       account = { userId: null, email: undefined };
     }
+  }
+
+  // Not an answer about the account: nothing is being edited yet, so asking again is enough.
+  if (account === null && !otherEditorRegistered && isAuthenticated && !user && !isVerifying && isVerificationError) {
+    return (
+      <div className="flex flex-1 items-center justify-center p-4">
+        <div className="w-full max-w-md">
+          <ErrorAlert message={m['edit.account_load_failed']()} onRetry={() => void refetch()} />
+        </div>
+      </div>
+    );
   }
 
   if (account === null) {

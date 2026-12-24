@@ -971,6 +971,7 @@
   "doc_title.history": "{path} の履歴",
   "doc_title.new_page": "新規ページ: {path}",
   "doc_title.trash": "ゴミ箱",
+  "edit.account_load_failed": "アカウントの情報を読み込めませんでした。再試行すると編集を始められます。",
   "edit.aria_body": "ページ本文",
   "edit.attach_button": "ファイルを添付",
   "edit.attach_failed": "ファイルの添付に失敗しました",

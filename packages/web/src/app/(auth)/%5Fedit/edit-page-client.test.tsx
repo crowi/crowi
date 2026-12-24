@@ -44,7 +44,8 @@ vi.mock('@/lib/use-drafts', async () => {
 });
 
 // --- auth ------------------------------------------------------------
-const { authUser, authQuery } = vi.hoisted(() => ({
+const { authUser, authQuery, authRefetch } = vi.hoisted(() => ({
+  authRefetch: vi.fn(),
   authUser: { value: { id: 'me' } as { id: string } | null },
   authQuery: { isVerifying: false, isVerificationError: false, signedIn: null as boolean | null },
 }));
@@ -54,6 +55,7 @@ vi.mock('@/lib/use-auth', () => ({
     isAuthenticated: authQuery.signedIn ?? authUser.value != null,
     isVerifying: authQuery.isVerifying,
     isVerificationError: authQuery.isVerificationError,
+    refetch: authRefetch,
   }),
   authKeys: { all: ['auth'], me: () => ['auth', 'me'] },
 }));
@@ -1332,15 +1334,47 @@ describe('EditPageClient — the account the editor is opened for', () => {
     resetSpy.mockRestore();
   });
 
-  it('offers only to discard when the account cannot be confirmed, and starts no editor', () => {
+  it('offers a retry when the account could not be fetched, and opens the editor once it is', () => {
+    authRefetch.mockReset();
     authUser.value = null;
     authQuery.signedIn = true;
     authQuery.isVerificationError = true;
-    renderWithClient(<EditPageClient />);
+    const view = renderWithClient(<EditPageClient />);
 
+    expect(screen.getByText(m['edit.account_load_failed']())).toBeTruthy();
+    expect(screen.queryByText(m['edit.reauth_owner_unknown']())).toBeNull();
+    expect(usePage).not.toHaveBeenCalled();
+    expect(getEditorOwner()).toBeUndefined();
+    fireEvent.click(screen.getByRole('button', { name: m['common.retry']() }));
+    expect(authRefetch).toHaveBeenCalledTimes(1);
+
+    authUser.value = { id: 'me' };
+    authQuery.isVerificationError = false;
+    view.rerender(<EditPageClient />);
+    expect(screen.queryByText(m['edit.account_load_failed']())).toBeNull();
+    expect(getEditorOwner()).toBe('me');
+    expect(editor().length).toBeGreaterThan(0);
+  });
+
+  const expectOnlyDiscard = () => {
     expect(screen.getByText(m['edit.reauth_owner_unknown']())).toBeTruthy();
     expect(usePage).not.toHaveBeenCalled();
     expect(presenceMounts.value).toBe(0);
     expect(getEditorOwner()).toBeNull();
+  };
+
+  it('offers only to discard when the re-checked account is still someone else', async () => {
+    const resetSpy = vi.spyOn(useQueryClient(), 'resetQueries').mockResolvedValue(undefined);
+    signInAs('other');
+    renderWithClient(<EditPageClient />);
+    await waitFor(expectOnlyDiscard);
+    resetSpy.mockRestore();
+  });
+
+  it('offers only to discard when the stored token names nobody', () => {
+    localStorage.setItem('accessToken', 'unreadable');
+    notifyAuthTokenChange();
+    renderWithClient(<EditPageClient />);
+    expectOnlyDiscard();
   });
 });

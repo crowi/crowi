@@ -971,6 +971,7 @@
   "doc_title.history": "History: {path}",
   "doc_title.new_page": "New page: {path}",
   "doc_title.trash": "Trash",
+  "edit.account_load_failed": "Your account could not be loaded. Retry to start editing.",
   "edit.aria_body": "Page body",
   "edit.attach_button": "Attach file",
   "edit.attach_failed": "Failed to attach file",
