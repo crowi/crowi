@@ -95,8 +95,12 @@ Feeds (saved page conditions, evaluated under the reader's own access):
   crowi_preview_feed (saves nothing), then crowi_create_feed.
 - \`viewer: true\` resolves to whoever reads the feed, so one feed shows each
   reader different pages.
-- Whether keyword conditions work depends on the server's search driver;
-  crowi_describe_feed_schema answers it.
+- A \`text\` condition (one keyword, in \`match\` only) works only if the
+  server's search driver supports it; crowi_describe_feed_schema answers that.
+  Results stay newest first, and a search engine may show a saved or renamed
+  page only after its index lag.
+- A response may hold few or no items and still carry \`nextCursor\`; follow
+  it. A 503 means the pages could not be read, not that none matched.
 - \`createdAt\` is when the page draft was first opened, not when it was
   published.
 - To poll, keep the \`newestCursor\` of the first page, follow \`nextCursor\`
