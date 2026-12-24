@@ -27,7 +27,6 @@
  * `loadGrantedPage` when the page is private.
  */
 import { type Liker, getLikersRoute, getPresenceTokenRoute, PAGE_OPERATION_REQUIREMENTS } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 
 import type Crowi from 'src/crowi';
@@ -38,14 +37,14 @@ import { createPresenceTokenUtil } from 'src/util/presence-token';
 import { isValidObjectId, loadGrantedPage } from 'src/util/ts-rest-helpers';
 import { credentialRefOf } from 'src/util/ws-credential';
 
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiRouteApp } from '../app';
 import { applyScope } from '../middleware/require-scope';
 
 import { INTERNAL_ERROR_BODY, INVALID_PAGE_ID_BODY, PAGE_NOT_FOUND_BODY } from './_helpers/errors';
 
 const debug = Debug('crowi:hono:handlers:presence');
 
-export const registerPresenceRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerPresenceRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   const Page = crowi.model('Page');
   const User = crowi.model('User');
   const Activity = crowi.model('Activity');

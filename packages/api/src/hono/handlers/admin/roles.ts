@@ -9,7 +9,6 @@
  * Auth: `createJwtAdminRequired(crowi)` on `/admin/roles/*` and the bare `/admin/roles` — web-session admins only.
  */
 import { adminRolesRoutes } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import type { Context } from 'hono';
 import type { Types } from 'mongoose';
 
@@ -29,7 +28,7 @@ import { adminRoleUsageToWire, readAdminRoleList, readAdminRoleMembers, readAdmi
 import type { AuthorizationOperationDispatcher } from 'src/service/page-access/authorization-operations';
 import { createLogger } from 'src/util/logger';
 
-import type { CrowiHonoBindings } from '../../app';
+import type { CrowiHonoBindings, CrowiRouteApp } from '../../app';
 import { createJwtAdminRequired } from '../../middleware/admin';
 import {
   adminOperationContext,
@@ -81,8 +80,8 @@ const externalKeyToWire = (entry: RoleExternalKeyEntry) => ({
   createdAt: entry.createdAt.toISOString(),
 });
 
-export const registerAdminRolesRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(
-  app: E,
+export const registerAdminRolesRoutes = (
+  app: CrowiRouteApp,
   crowi: Crowi,
   dispatcher: AuthorizationOperationDispatcher = createAdminAuthorizationDispatcher(crowi),
 ) => {

@@ -53,7 +53,6 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { Readable } from 'node:stream';
 
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 import type { Context } from 'hono';
 
@@ -62,7 +61,7 @@ import type { AttachmentDocument } from 'src/models/attachment';
 import FileUploader, { isMissingFileError } from 'src/util/file-uploader';
 import { isValidObjectId, loadGrantedPage } from 'src/util/ts-rest-helpers';
 
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiHonoBindings, CrowiRouteApp } from '../app';
 import { requireScope } from '../middleware/require-scope';
 
 const debug = Debug('crowi:hono:handlers:attachment-stream');
@@ -254,7 +253,7 @@ const streamResponse = (stream: Readable, delivery: Delivery): Response => {
   return new Response(toWebStream(stream), { status: 200, headers });
 };
 
-export const registerAttachmentStreamRoutes = (app: OpenAPIHono<CrowiHonoBindings>, crowi: Crowi) => {
+export const registerAttachmentStreamRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   const Attachment = crowi.model('Attachment');
   const Page = crowi.model('Page');
   const fileUploader = FileUploader(crowi);

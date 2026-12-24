@@ -29,7 +29,6 @@ import {
   regeneratePageLinkShareRoute,
   revokePageLinkClaimRoute,
 } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import type { Context } from 'hono';
 import { createMiddleware } from 'hono/factory';
 import { Types } from 'mongoose';
@@ -74,7 +73,7 @@ import { authorizePageAccessView, authorizePageRead, evaluatePageAccessLevel, ty
 import { type CallerAccessCredential, projectCallerAccess } from 'src/service/page-caller-access';
 import { toPageHistoryEventSource } from 'src/service/page-history/page-event-command';
 import { createLogger } from 'src/util/logger';
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiHonoBindings, CrowiRouteApp } from '../app';
 import { AUTH_REQUIRED_BODY } from '../middleware/auth';
 import { applyScope } from '../middleware/require-scope';
 import { isWebSession } from './federated-auth';
@@ -413,7 +412,7 @@ const WEB_APPROVAL_REQUIRED_BODY = {
   error: { code: 'WEB_APPROVAL_REQUIRED' as const, message: 'A page access policy is changed from a Web session; propose it as an access change plan' },
 };
 
-export const registerPageAccessRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerPageAccessRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   for (const route of [
     replacePageAccessPolicyRoute,
     removePageAccessPolicyRoute,

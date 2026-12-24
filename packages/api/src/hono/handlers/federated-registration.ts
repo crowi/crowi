@@ -15,14 +15,14 @@
  * section.
  */
 import { getFederatedRegistrationRoute, logoutFederatedRegistrationRoute, submitFederatedRegistrationRoute } from '@crowi/api-contract';
-import type { OpenAPIHono, RouteHandler } from '@hono/zod-openapi';
+import type { RouteHandler } from '@hono/zod-openapi';
 import Debug from 'debug';
 
 import type Crowi from 'src/crowi';
 import type { FederatedHandoffStore } from 'src/service/federated-handoff';
 import { provisionPendingRegistration, terminalExpiry } from 'src/services/auth-registration';
 
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiHonoBindings, CrowiRouteApp } from '../app';
 
 import { INTERNAL_ERROR_BODY } from './_helpers/errors';
 import { resolveRequestLang } from 'src/util/request-lang';
@@ -221,7 +221,7 @@ export function logoutPendingRegistration(deps: FederatedRegistrationRouteDeps):
   };
 }
 
-export const registerFederatedRegistrationRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi, handoffStore: FederatedHandoffStore) => {
+export const registerFederatedRegistrationRoutes = (app: CrowiRouteApp, crowi: Crowi, handoffStore: FederatedHandoffStore) => {
   const deps: FederatedRegistrationRouteDeps = { crowi, handoffStore };
 
   return app

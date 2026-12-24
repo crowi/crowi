@@ -26,7 +26,6 @@
  * subpages-specific query.
  */
 import { getUserBookmarksRoute, getUserPageRoute, getUserPagesRoute, getUserSubpagesRoute, listMembersRoute } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 import type { Types } from 'mongoose';
 
@@ -39,7 +38,7 @@ import { type EnrichedPage, pageToListRowResponse, populatePageRelationData } fr
 import { escapeRegExp } from 'src/util/regex';
 import { toStringId, toUserPublic } from 'src/util/ts-rest-helpers';
 
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiRouteApp } from '../app';
 import { createJwtAuth } from '../middleware/auth';
 import { applyScope } from '../middleware/require-scope';
 
@@ -52,7 +51,7 @@ const USER_NOT_FOUND_BODY = {
   error: { code: 'USER_NOT_FOUND' as const, message: 'User not found' as const },
 };
 
-export const registerUserRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerUserRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   const User = crowi.model('User');
   const Page = crowi.model('Page');
   const Bookmark = crowi.model('Bookmark');

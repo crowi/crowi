@@ -26,14 +26,13 @@
  */
 
 import { StreamableHTTPTransport } from '@hono/mcp';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import { HTTPException } from 'hono/http-exception';
 
 import type Crowi from 'src/crowi';
 import { createRateLimiter } from 'src/util/rate-limit';
 import { resolveRedisKeyspaceIfEnabled } from 'src/util/redis-keyspace';
 
-import type { CrowiHonoBindings } from '../hono/app';
+import type { CrowiRouteApp } from '../hono/app';
 import { createMcpAuth } from './auth';
 import { makeDispatch } from './dispatch';
 import { buildMcpServer } from './server';
@@ -59,7 +58,7 @@ const JSONRPC_METHOD_NOT_ALLOWED = -32000;
 /** A bare JSON-RPC error envelope (`id: null` — pre-dispatch, no request id). */
 const jsonRpcError = (code: number, message: string) => ({ jsonrpc: '2.0' as const, error: { code, message }, id: null });
 
-export const attachMcp = (app: OpenAPIHono<CrowiHonoBindings>, crowi: Crowi): void => {
+export const attachMcp = (app: CrowiRouteApp, crowi: Crowi): void => {
   // One shared limiter per process (Redis-backed when `crowi.redis !==
   // null`, in-memory fallback otherwise — same pattern as autocomplete).
   const limiter = createRateLimiter({

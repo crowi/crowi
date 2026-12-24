@@ -8,7 +8,6 @@
  * register after registerRevisionRoutes to inherit the /pages/* JWT
  * middleware.
  */
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 import { Types } from 'mongoose';
 
@@ -21,7 +20,7 @@ import { findRevisionOwnerRef } from 'src/service/page-access/revision-reachabil
 import { authorizeRevisionPage } from 'src/service/page-authorization-read';
 import { invalidPageIdResponse, isValidObjectId } from 'src/util/ts-rest-helpers';
 
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiRouteApp } from '../app';
 import { requireScope } from '../middleware/require-scope';
 
 import { PAGE_NOT_FOUND_BODY } from './_helpers/errors';
@@ -44,7 +43,7 @@ const INVALID_REVISION_ID_BODY = {
   error: { code: 'VALIDATION_ERROR' as const, message: 'Invalid revision id' as const },
 };
 
-export const registerArtifactStreamRoutes = (app: OpenAPIHono<CrowiHonoBindings>, crowi: Crowi) => {
+export const registerArtifactStreamRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   // Same guard shape `attachment-stream.ts` installs for `/original` and
   // `/download` (`requireScope`, not `applyScope` — this is a hand-coded
   // route, not a `createRoute(...)` contract). MUST run after the

@@ -26,7 +26,6 @@
  *    retryAfterSeconds }` (`AutocompleteRateLimitErrorSchema`).
  */
 import { type AutocompleteResult, autocompletePagesRoute, autocompleteUsersRoute } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 
 import type Crowi from 'src/crowi';
@@ -37,7 +36,7 @@ import { resolveRedisKeyspaceIfEnabled } from 'src/util/redis-keyspace';
 import { escapeRegExp } from 'src/util/regex';
 import { toISOStringOrNull } from 'src/util/ts-rest-helpers';
 
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiRouteApp } from '../app';
 import { createJwtAuth } from '../middleware/auth';
 import { withRateLimit } from '../middleware/rate-limit';
 import { applyScope } from '../middleware/require-scope';
@@ -68,7 +67,7 @@ const pathLeaf = (path: string): string => {
   return idx >= 0 ? trimmed.slice(idx + 1) : trimmed;
 };
 
-export const registerAutocompleteRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerAutocompleteRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   const User = crowi.model('User');
   const Page = crowi.model('Page');
 

@@ -16,13 +16,12 @@
  */
 import type { SecuritySettings } from '@crowi/api-contract';
 import { adminSecurityRoutes } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 
 import type Crowi from 'src/crowi';
 import { coerceStringArray, getCrowiConfigNamespace, isHtmlSanitizationEnabled, isLinkCardEnabled, readRegistrationMode } from 'src/util/admin-config';
 
-import type { CrowiHonoBindings } from '../../app';
+import type { CrowiRouteApp } from '../../app';
 import { createJwtAdminRequired } from '../../middleware/admin';
 import { INTERNAL_ERROR_BODY } from '../_helpers/errors';
 
@@ -43,7 +42,7 @@ const readSecuritySettings = (crowi: Crowi): SecuritySettings => {
   };
 };
 
-export const registerAdminSecurityRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerAdminSecurityRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   app.use('/admin/security/*', createJwtAdminRequired(crowi));
   app.use('/admin/security', createJwtAdminRequired(crowi));
 

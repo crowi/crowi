@@ -20,7 +20,6 @@
  *    work.
  */
 import { addCommentRoute, deleteCommentRoute, listCommentsRoute, PAGE_OPERATION_REQUIREMENTS, type PageUser } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 import { Types } from 'mongoose';
 
@@ -33,7 +32,7 @@ import { authorizePageMutation } from 'src/service/page-authorization-write';
 import { autoWatchPage } from 'src/util/auto-watch';
 import { isValidObjectId, loadGrantedPage, resolvePageUser, toISOStringOrNull } from 'src/util/ts-rest-helpers';
 
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiRouteApp } from '../app';
 import { createJwtAuth } from '../middleware/auth';
 import { applyScope } from '../middleware/require-scope';
 
@@ -75,7 +74,7 @@ const commentToResponse = (comment: CommentDocument) => {
   };
 };
 
-export const registerCommentRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerCommentRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   const Comment = crowi.model('Comment');
   const Page = crowi.model('Page');
   const Watcher = crowi.model('Watcher');

@@ -14,7 +14,6 @@
  * appears in the list.
  */
 import { type Backlink as BacklinkResponse, getBacklinksRoute } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 
 import type Crowi from 'src/crowi';
@@ -22,7 +21,7 @@ import type { ReadableBacklinkRow } from 'src/models/backlink';
 import { readViewer } from 'src/service/page-authorization-read';
 import { isValidObjectId, loadGrantedPage, resolveUserPublic, toISOStringOrNull, toStringId } from 'src/util/ts-rest-helpers';
 
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiRouteApp } from '../app';
 import { createJwtAuth } from '../middleware/auth';
 import { applyScope } from '../middleware/require-scope';
 
@@ -41,7 +40,7 @@ const toBacklinkResponse = (row: ReadableBacklinkRow, pageId: string): BacklinkR
   updatedAt: toISOStringOrNull(row.updatedAt) ?? new Date(0).toISOString(),
 });
 
-export const registerBacklinkRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerBacklinkRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   const Backlink = crowi.model('Backlink');
   const Page = crowi.model('Page');
 

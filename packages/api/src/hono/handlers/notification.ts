@@ -34,7 +34,6 @@ import {
   type PageRef,
   type UserPublic,
 } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 import { Types } from 'mongoose';
 
@@ -54,7 +53,7 @@ import {
 } from 'src/util/ts-rest-helpers';
 import { credentialRefOf } from 'src/util/ws-credential';
 
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiRouteApp } from '../app';
 import { createJwtAuth } from '../middleware/auth';
 import { applyScope } from '../middleware/require-scope';
 
@@ -183,7 +182,7 @@ const notificationToResponse = (doc: NotificationDocument, readableTargets: Read
   };
 };
 
-export const registerNotificationRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerNotificationRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   const Notification = crowi.model('Notification');
 
   // Resolve / sign helper once per server (closure-captures the secret).

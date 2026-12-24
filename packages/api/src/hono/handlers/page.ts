@@ -56,7 +56,6 @@ import {
   unlikePageRoute,
   updatePageRoute,
 } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 import type { Context } from 'hono';
 import { createMiddleware } from 'hono/factory';
@@ -157,7 +156,7 @@ import { escapeRegExp } from 'src/util/regex';
 import { pickRenderedAstShape, varyOnAstVersion } from 'src/util/rendered-ast-negotiation';
 import { actorFromUser, isValidObjectId, loadGrantedPage, toUserPublic } from 'src/util/ts-rest-helpers';
 
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiHonoBindings, CrowiRouteApp } from '../app';
 import { withRateLimit } from '../middleware/rate-limit';
 import { applyScope } from '../middleware/require-scope';
 
@@ -431,7 +430,7 @@ function classifyArtifactModelError(err: unknown, action: string): ArtifactModel
   return undefined;
 }
 
-export const registerPageRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerPageRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   const Page = crowi.model('Page');
   const User = crowi.model('User');
   const Watcher = crowi.model('Watcher');

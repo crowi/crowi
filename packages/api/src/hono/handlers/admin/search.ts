@@ -12,14 +12,13 @@
  *     the user-facing `/search` endpoint (Batch 7).
  */
 import { type SearchDriverEntry, adminSearchRoutes } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 
 import type Crowi from 'src/crowi';
 
-import type { CrowiHonoBindings } from '../../app';
+import type { CrowiRouteApp } from '../../app';
 import { createJwtAdminRequired } from '../../middleware/admin';
 
-export const registerAdminSearchRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerAdminSearchRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   app.use('/admin/search/*', createJwtAdminRequired(crowi));
   app.use('/admin/search', createJwtAdminRequired(crowi));
 

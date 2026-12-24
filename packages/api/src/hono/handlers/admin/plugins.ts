@@ -16,14 +16,13 @@
  */
 import { adminPluginsRoutes, type ConfigReadinessIssue, type PluginInfo, type PluginVerificationResult } from '@crowi/api-contract';
 import type { CrowiPlugin } from '@crowi/plugin-api';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 
 import type Crowi from 'src/crowi';
 import { readCrowiConfigNamespace } from 'src/plugin/plugin-namespace';
 import { type SerializedPluginField, serializeConfigSchema } from 'src/plugin/schema-serializer';
 
-import type { CrowiHonoBindings } from '../../app';
+import type { CrowiRouteApp } from '../../app';
 import { createJwtAdminRequired } from '../../middleware/admin';
 import { INTERNAL_ERROR_BODY } from '../_helpers/errors';
 
@@ -144,7 +143,7 @@ const readPluginNamespace = (crowi: Crowi, pluginName: string): Record<string, u
   return out;
 };
 
-export const registerAdminPluginsRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerAdminPluginsRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   app.use('/admin/plugins/*', createJwtAdminRequired(crowi));
   app.use('/admin/plugins', createJwtAdminRequired(crowi));
 

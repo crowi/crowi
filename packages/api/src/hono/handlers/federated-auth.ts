@@ -36,7 +36,7 @@ import {
   unlinkAuthProviderRoute,
 } from '@crowi/api-contract';
 import type { AuthDriver, AuthProfile, AuthVerifyResult, OAuth2AuthDriver, OAuthClientConfig, OAuthTokens, OidcAuthDriver } from '@crowi/plugin-api';
-import type { OpenAPIHono, RouteHandler } from '@hono/zod-openapi';
+import type { RouteHandler } from '@hono/zod-openapi';
 import Debug from 'debug';
 import type { Context } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
@@ -79,7 +79,7 @@ import { createJwtUtil } from 'src/util/jwt';
 import { computePkceCodeChallengeS256 } from 'src/util/pkce';
 import { resolveRedisKeyspaceIfEnabled } from 'src/util/redis-keyspace';
 
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiHonoBindings, CrowiRouteApp } from '../app';
 import { createJwtAuth } from '../middleware/auth';
 import { AUTH_REQUIRED_BODY, INTERNAL_ERROR_BODY, invalidRequestBody } from './_helpers/errors';
 import { toAuthUser } from './_helpers/user-shape';
@@ -936,11 +936,7 @@ export function completeProviderLink(deps: FederatedAuthRouteDeps): RouteHandler
   };
 }
 
-export const registerFederatedAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(
-  app: E,
-  crowi: Crowi,
-  options: RegisterFederatedAuthRoutesOptions = {},
-) => {
+export const registerFederatedAuthRoutes = (app: CrowiRouteApp, crowi: Crowi, options: RegisterFederatedAuthRoutesOptions = {}) => {
   const terminal = options.terminal ?? createUnavailableFederatedProfileTerminal();
   const stateUtil = options.stateUtil ?? createFederatedAuthStateUtil(crowi);
   const handoffStore =

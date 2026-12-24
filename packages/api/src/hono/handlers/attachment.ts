@@ -85,7 +85,6 @@ import {
   type UserPublic,
   uploadAttachmentRoute,
 } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 import { createMiddleware } from 'hono/factory';
 import { Types } from 'mongoose';
@@ -110,7 +109,7 @@ import {
 } from 'src/util/ts-rest-helpers';
 import { resolveUploadMaxBytes } from 'src/util/upload-limit';
 
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiHonoBindings, CrowiRouteApp } from '../app';
 import { createAttachmentAuth } from '../middleware/auth';
 import { withRateLimit } from '../middleware/rate-limit';
 import { applyScope } from '../middleware/require-scope';
@@ -472,7 +471,7 @@ const rejectOversizedContentLength = (maxBytes: number, tooLargeBody: () => Reco
     await next();
   });
 
-export const registerAttachmentRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerAttachmentRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   const Attachment = crowi.model('Attachment');
   const Page = crowi.model('Page');
   const fileUploader = FileUploader(crowi);

@@ -25,7 +25,6 @@
  *    authorization decision covers the whole answer.
  */
 import { getRevisionRoute, getRevisionsRoute, listRevisionsRoute, type PageUser } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 import { Types } from 'mongoose';
 
@@ -45,7 +44,7 @@ import { computeRevisionRenderArtifactsAsync, type PopulatedRevision, toRevision
 import { pickRenderedAstShape, varyOnAstVersion } from 'src/util/rendered-ast-negotiation';
 import { actorFromUser, isValidObjectId, resolvePageUser, toISOStringOrNull } from 'src/util/ts-rest-helpers';
 
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiRouteApp } from '../app';
 import { createJwtAuth } from '../middleware/auth';
 import { applyScope } from '../middleware/require-scope';
 
@@ -102,7 +101,7 @@ const revisionToMetaResponse = (revision: RevisionDocument) => {
   };
 };
 
-export const registerRevisionRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerRevisionRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   const Revision = crowi.model('Revision');
 
   /**

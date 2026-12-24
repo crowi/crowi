@@ -8,9 +8,8 @@
  * TS2589 on a deeper chain).
  *
  * Production traffic arrives as `/api/<path>`. Rather than re-mount
- * every route through `app.route('/api', child)` (which re-engages
- * the chain-depth problem — see the TS2589 note in
- * `packages/api-contract/src/client.ts`), we strip the prefix on the
+ * every route through `app.route('/api', child)`, so that the runtime
+ * paths stay identical to the contract's, we strip the prefix on the
  * boundary: the production listener in `crowi/index.ts:start()` and
  * the test request listener in `src/test/setup.ts` both pre-process
  * the inbound `Request` here.

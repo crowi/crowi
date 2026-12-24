@@ -28,7 +28,6 @@ import {
   PAGE_OPERATION_REQUIREMENTS,
   putAttachmentUploadRoute,
 } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 import { createMiddleware } from 'hono/factory';
 
@@ -40,7 +39,7 @@ import { resolveRedisKeyspaceIfEnabled } from 'src/util/redis-keyspace';
 import { isValidObjectId } from 'src/util/ts-rest-helpers';
 import { resolveUploadMaxBytes } from 'src/util/upload-limit';
 
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiHonoBindings, CrowiRouteApp } from '../app';
 import { withRateLimit } from '../middleware/rate-limit';
 import { applyScope } from '../middleware/require-scope';
 
@@ -103,7 +102,7 @@ export const buildUploadInstructions = (input: { uploadUrl: string; maxBytes: nu
     '- If the PUT ends in a dropped or reset connection, treat the URL as rejected: start over with a new upload URL, and check that size_bytes equals the byte size of the body, that the body is the raw bytes, and that the URL has not expired.',
   ].join('\n');
 
-export const registerAttachmentUploadUrlRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerAttachmentUploadUrlRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   const Attachment = crowi.model('Attachment');
   const Page = crowi.model('Page');
   const User = crowi.model('User');

@@ -41,7 +41,6 @@
  */
 import { randomUUID } from 'node:crypto';
 import { type PreviewPageResponse, previewPageRoute } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 import type { Root, RootContent } from 'mdast';
 
@@ -52,7 +51,7 @@ import { resolveRedisKeyspaceIfEnabled } from 'src/util/redis-keyspace';
 import { pickRenderedAstShape, varyOnAstVersion } from 'src/util/rendered-ast-negotiation';
 import { actorFromUser } from 'src/util/ts-rest-helpers';
 
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiRouteApp } from '../app';
 import { withRateLimit } from '../middleware/rate-limit';
 
 import { INTERNAL_ERROR_BODY } from './_helpers/errors';
@@ -91,7 +90,7 @@ const injectSourceLineAnchors = (tree: Root): void => {
   }
 };
 
-export const registerPagePreviewRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerPagePreviewRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   // One shared limiter per process. `crowi.redis` is `null` in
   // single-instance dev, which selects the in-memory fallback (see
   // `util/rate-limit.ts`).
