@@ -28,7 +28,15 @@ function CodeBlock({ code }: { code: string }) {
       <pre className="overflow-x-auto rounded-md border bg-muted p-3 pr-12 text-xs leading-relaxed">
         <code className="font-mono">{code}</code>
       </pre>
-      <Button type="button" variant="ghost" size="icon" className="absolute right-1 top-1" onClick={() => copy(code)} title={title} aria-label={title}>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        className="absolute right-1 top-1 bg-muted dark:hover:bg-accent"
+        onClick={() => copy(code)}
+        title={title}
+        aria-label={title}
+      >
         {copied ? <Check className="size-4 text-green-600" /> : failed ? <AlertCircle className="size-4 text-destructive" /> : <Copy className="size-4" />}
       </Button>
     </div>
