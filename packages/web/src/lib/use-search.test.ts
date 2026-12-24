@@ -8,6 +8,7 @@ vi.mock('./api-client', () => ({ apiClient: { search: { $get: searchGet } } }));
 
 import { searchKeys, useSearchPages } from './use-search';
 
+const found = (total: number) => ({ ok: true, status: 200, json: async () => ({ meta: { total, results: total }, data: [] }) });
 const makeClient = () => new QueryClient({ defaultOptions: { queries: { retry: false } } });
 
 const wrapperFor = (client: QueryClient) => {
@@ -17,23 +18,24 @@ const wrapperFor = (client: QueryClient) => {
 
 beforeEach(() => {
   searchGet.mockReset();
-  searchGet.mockResolvedValue({ ok: true, status: 200, json: async () => ({ meta: { total: 0, results: 0 }, data: [] }) });
+  searchGet.mockResolvedValue(found(1));
 });
 
-const runTwice = async (preview: boolean) => {
-  const client = makeClient();
+/** Open the results of each search in turn, leaving the page in between. Returns the `preview` each request carried. */
+const visit = async (searches: Parameters<typeof useSearchPages>[0][], client = makeClient()) => {
   const wrapper = wrapperFor(client);
-  const first = renderHook(() => useSearchPages({ q: 'foo', preview }), { wrapper });
-  await waitFor(() => expect(first.result.current.data).toBeDefined());
-  first.unmount();
-  const second = renderHook(() => useSearchPages({ q: 'foo', preview }), { wrapper });
-  await waitFor(() => expect(second.result.current.isFetching).toBe(false));
-  return client;
+  for (const params of searches) {
+    const view = renderHook(() => useSearchPages(params), { wrapper });
+    await waitFor(() => expect(view.result.current.isFetching).toBe(false));
+    view.unmount();
+  }
+  return searchGet.mock.calls.map(([{ query }]) => query.preview);
 };
 
 describe('useSearchPages preview', () => {
   it('sends preview and caches it apart, keeping the result fresh', async () => {
-    const client = await runTwice(true);
+    const client = makeClient();
+    await visit(Array(2).fill({ q: 'foo', preview: true }), client);
     expect(searchGet).toHaveBeenCalledTimes(1);
     expect(searchGet.mock.calls[0][0].query.preview).toBe('true');
     expect(client.getQueryData(searchKeys.query({ q: 'foo', preview: true }))).toBeDefined();
@@ -41,7 +43,7 @@ describe('useSearchPages preview', () => {
   });
 
   it('asks the server again each time for a committed search', async () => {
-    await runTwice(false);
+    await visit([{ q: 'foo' }, { q: 'foo' }]);
     expect(searchGet).toHaveBeenCalledTimes(2);
     expect(searchGet.mock.calls[0][0].query.preview).toBeUndefined();
   });
@@ -56,5 +58,23 @@ describe('useSearchPages preview', () => {
       onlineManager.setOnline(true);
     });
     expect(searchGet).toHaveBeenCalledTimes(1);
+  });
+
+  it('marks a return to the results of the last search, so it is not recorded again', async () => {
+    expect(await visit([{ q: 'back' }, { q: 'back' }, { q: 'back', page: 2 }, { q: 'back' }])).toEqual([undefined, 'true', undefined, 'true']);
+  });
+
+  it('lets a search be recorded again after another one', async () => {
+    expect(await visit([{ q: 'one' }, { q: 'two' }, { q: 'one' }])).toEqual([undefined, undefined, undefined]);
+  });
+
+  it('lets a search that found nothing be recorded again, so finding it later is seen', async () => {
+    searchGet.mockResolvedValueOnce(found(0));
+    expect(await visit([{ q: 'missing' }, { q: 'missing' }, { q: 'missing' }])).toEqual([undefined, undefined, 'true']);
+  });
+
+  it('does not count a search the server never records, or one that failed', async () => {
+    searchGet.mockResolvedValueOnce({ ok: false, status: 500, json: async () => ({}) });
+    expect(await visit([{ q: 'only' }, { q: 'only', type: 'portal' }, { q: 'only' }, { q: 'only' }])).toEqual([undefined, undefined, undefined, 'true']);
   });
 });

@@ -36,6 +36,15 @@ export const searchKeys = {
 };
 
 /**
+ * The search this tab had recorded last: showing its results again is not another search. One that found nothing is
+ * not kept, because the server lists a search as a miss until a later record of it has a hit.
+ */
+let lastRecordedQuery: string | null = null;
+
+/** Whether the server records this request; it skips suggestions, later pages and narrowed searches. */
+const isRecorded = (params: UseSearchPagesParams): boolean => !params.preview && (params.page ?? 1) === 1 && !params.tree && !params.type;
+
+/**
  * RFC-0006 Phase 4 Batch 7 — switched from `apiClient.search.*`
  * (ts-rest) to `apiClient.search.$get` (`createClient`). Wire payload
  * unchanged. 503 SERVICE_UNAVAILABLE branches to `SearchDisabledError`
@@ -47,6 +56,8 @@ export function useSearchPages(params: UseSearchPagesParams) {
   return useQuery({
     queryKey: searchKeys.query(params),
     queryFn: async (): Promise<SearchPagesResponse> => {
+      const recorded = isRecorded(params);
+      const shownAgain = recorded && params.q === lastRecordedQuery;
       // `apiClient` serialises query values as strings. `page` / `limit`
       // are coerced by the Zod schema on the server side
       // (`z.coerce.number`); `tree` / `type` stay verbatim.
@@ -57,7 +68,7 @@ export function useSearchPages(params: UseSearchPagesParams) {
           limit: params.limit !== undefined ? String(params.limit) : undefined,
           type: params.type,
           tree: params.tree,
-          preview: params.preview ? 'true' : undefined,
+          preview: params.preview || shownAgain ? 'true' : undefined,
         },
       });
       if (response.status === 503) {
@@ -67,7 +78,9 @@ export function useSearchPages(params: UseSearchPagesParams) {
         const body = (await response.json().catch(() => null)) as { error?: { message?: string } } | null;
         throw new Error(body?.error?.message ?? 'Failed to search pages');
       }
-      return (await response.json()) as SearchPagesResponse;
+      const found = (await response.json()) as SearchPagesResponse;
+      if (recorded) lastRecordedQuery = found.meta.total > 0 ? params.q : null;
+      return found;
     },
     enabled,
     placeholderData: keepPreviousData,
