@@ -10,6 +10,7 @@ import {
   type PendingAnswer,
   renderPreview,
   reportPending,
+  rethrowMissingPreviewHint,
 } from '../lib/hierarchy';
 import { authedFetch, CliError, EXIT } from '../lib/http';
 import { info, render } from '../lib/output';
@@ -109,7 +110,7 @@ export function registerRm(program: Command): void {
       const result = await authedFetch<DeletePageResponse | PendingAnswer>(profile, 'DELETE', '/pages', {
         json: body,
         headers: { 'idempotency-key': idempotencyKey },
-      });
+      }).catch((err: unknown) => rethrowMissingPreviewHint(err, options));
       if (isPending(result)) reportPending(result, idempotencyKey, globals);
       return result;
     };

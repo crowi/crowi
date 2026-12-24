@@ -26,7 +26,7 @@
  * populated so the real pub/sub path runs.
  */
 import ConfigService from 'src/service/config';
-import { markRedisSmokeRan, REDIS_SMOKE_URLS, redisSmokeReachable, waitUntil } from 'src/test/redis-smoke';
+import { markRedisSmokeRan, REDIS_SMOKE_URLS, redisSmokeReachable, uniqueRedisSmokeId, waitUntil } from 'src/test/redis-smoke';
 import { buildRedisOpts } from 'src/util/redis-opts';
 
 const describeMaybe = redisSmokeReachable.config ? describe : describe.skip;
@@ -34,11 +34,12 @@ const describeMaybe = redisSmokeReachable.config ? describe : describe.skip;
 /**
  * Every `fakeCrowi` fixture in this file shares this `REDIS_KEY_PREFIX`
  * (feature-redis-key-prefix §1/§2) so instance A and B resolve the SAME
- * `crowi:config-smoke:config` pub/sub channel — matching "two replicas of
- * the same Crowi instance", which is exactly the cross-replica relay this
- * smoke test asserts.
+ * pub/sub channel — matching "two replicas of the same Crowi instance",
+ * which is exactly the cross-replica relay this smoke test asserts. Unique
+ * per run: another run of this suite on the same Redis would otherwise
+ * publish into the "never reaches instance B" tests.
  */
-const SMOKE_REDIS_KEY_PREFIX = 'config-smoke';
+const SMOKE_REDIS_KEY_PREFIX = uniqueRedisSmokeId('config-smoke');
 
 /**
  * Minimal fake `Crowi` — only the fields `ConfigService`'s constructor +
@@ -135,18 +136,20 @@ describeMaybe('Config pub/sub smoke (real Redis 8, dedicated crowi-test-redis in
     const setupMailerA = jest.fn(async () => undefined);
     const loadAllConfigB = jest.fn(async () => ({}));
     const setupMailerB = jest.fn(async () => undefined);
+    const prefixA = uniqueRedisSmokeId('config-smoke-iso-a');
+    const prefixB = uniqueRedisSmokeId('config-smoke-iso-b');
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const serviceA = new ConfigService(fakeCrowi(loadAllConfigA, setupMailerA, undefined, 'config-smoke-iso-a') as any);
+    const serviceA = new ConfigService(fakeCrowi(loadAllConfigA, setupMailerA, undefined, prefixA) as any);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const serviceB = new ConfigService(fakeCrowi(loadAllConfigB, setupMailerB, undefined, 'config-smoke-iso-b') as any);
+    const serviceB = new ConfigService(fakeCrowi(loadAllConfigB, setupMailerB, undefined, prefixB) as any);
 
     try {
       await Promise.all([serviceA.setupPubSub(), serviceB.setupPubSub()]);
       // Sanity check before proving no cross-talk: each instance resolved
       // its OWN instance-scoped channel, not a shared one.
-      expect(serviceA.pubSub.channel).toBe('crowi:config-smoke-iso-a:config');
-      expect(serviceB.pubSub.channel).toBe('crowi:config-smoke-iso-b:config');
+      expect(serviceA.pubSub.channel).toBe(`crowi:${prefixA}:config`);
+      expect(serviceB.pubSub.channel).toBe(`crowi:${prefixB}:config`);
       expect(serviceA.pubSub.channel).not.toBe(serviceB.pubSub.channel);
 
       await serviceA.notifyUpdated(['app']);

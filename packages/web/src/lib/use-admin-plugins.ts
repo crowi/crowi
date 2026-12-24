@@ -11,6 +11,7 @@ import type {
 } from '@crowi/api-contract';
 import { getLocale } from '@paraglide/runtime.js';
 import { apiClient } from './api-client';
+import { authProviderKeys } from './use-auth-providers';
 
 export const adminPluginsKeys = {
   all: ['admin', 'plugins'] as const,
@@ -194,6 +195,8 @@ export function useUpdateAdminPluginConfig(name: string) {
       // the banner/list/edit-page readiness UI reflects the new value
       // immediately rather than the pre-save snapshot.
       queryClient.invalidateQueries({ queryKey: adminPluginsKeys.readiness() });
+      // Saving or clearing a provider's credentials adds or removes a login method.
+      queryClient.invalidateQueries({ queryKey: authProviderKeys.list() });
     },
   });
 }

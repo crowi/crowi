@@ -69,6 +69,20 @@ export function idempotencyKeyFor(flags: HierarchyFlags, globals: OutputOptions)
   return key;
 }
 
+/**
+ * Rethrow a refused execute. The API answers PREVIEW_STALE both for a token that no longer matches and for one that
+ * was never sent; to someone who has not previewed anything "stale" says nothing about what to do, so name the step.
+ */
+export function rethrowMissingPreviewHint(err: unknown, flags: HierarchyFlags): never {
+  if (err instanceof CliError && err.apiCode === 'PREVIEW_STALE' && flags.previewToken === undefined) {
+    throw new CliError(
+      'this wiki asks you to review the operation before it runs. Run the same command with --preview first, then again with every flag it prints (--preview-token and any confirmations).',
+      { exitCode: err.exitCode, apiCode: err.apiCode, status: err.status, rawBody: err.rawBody },
+    );
+  }
+  throw err;
+}
+
 /** Print a preview: what it changes as far as the caller can see, and the flags an execute needs. */
 export function renderPreview(preview: MovePreview, globals: OutputOptions): void {
   render(

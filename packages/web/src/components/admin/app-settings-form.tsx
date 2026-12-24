@@ -54,7 +54,7 @@ function buildUpdateBody(state: FormState, initial: FormState): UpdateAppSetting
 
 /**
  * Localise the `registrationMode` enum, using the same labels as the
- * Security admin page (`admin.security.mode_*_label`) so the two pages never
+ * Authentication admin page (`admin.security.mode_*_label`) so the two pages never
  * describe the same mode differently.
  */
 const REGISTRATION_MODE_LABELS: Record<RegistrationMode, () => string> = {

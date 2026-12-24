@@ -10,8 +10,8 @@ import { m } from '@paraglide/messages.js';
 /**
  * /admin/security
  *
- * Manages the registration `security:*` config keys: registrationMode and
- * registrationWhiteList. (Legacy site-wide HTTP Basic auth was removed — gate
+ * Manages how external content and raw HTML in pages are shown. (Registration
+ * settings are on /admin/auth. Site-wide HTTP Basic auth is not offered — gate
  * the site at a reverse proxy instead.) Authorization (admin only) is already
  * enforced by the surrounding (admin) layout, so this page assumes the current
  * user is admin and only handles fetch / form state.
