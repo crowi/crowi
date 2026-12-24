@@ -163,7 +163,7 @@
   "admin.auth_providers.delta_refused": "Refused",
   "admin.auth_providers.deltas_heading": "Membership changes",
   "admin.auth_providers.departed_heading": "Users who left the server or lack a required role",
-  "admin.auth_providers.departed_lead": "These accounts are not suspended. To lock them out, suspend them in user management.",
+  "admin.auth_providers.departed_lead": "Accounts not marked \"Suspended\" are not suspended. To lock them out, suspend them in user management.",
   "admin.auth_providers.departed_left": "Left the server",
   "admin.auth_providers.departed_required_role_missing": "No required role",
   "admin.auth_providers.departed_truncated": "The list is cut off because there are too many users.",
