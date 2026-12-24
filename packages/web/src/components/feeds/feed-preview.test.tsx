@@ -172,3 +172,20 @@ describe('FeedPreview role conditions', () => {
     expect(screen.queryByRole('note')).not.toBeInTheDocument();
   });
 });
+
+describe('FeedPreview keyword failures', () => {
+  it.each([
+    ['a search failure', new FeedUnavailableError({ status: 503, keywordUnavailableCode: 'unreachable' }), () => m['feeds.view.keyword_error']()],
+    [
+      'a definition refused for its keyword',
+      new FeedValidationError({ status: 400, keywordUnavailableCode: 'rebuild-required' }),
+      () => m['feeds.view.keyword_unavailable_rebuild_required'](),
+    ],
+    ['an unknown code', new FeedUnavailableError({ status: 503, keywordUnavailableCode: 'later' }), () => m['feeds.builder.preview_timeout']()],
+  ])('words %s', (_label, error, message) => {
+    renderPreview({ status: 'error', error });
+
+    expect(screen.getByText(message())).toBeInTheDocument();
+    expect(screen.queryByText(m['feeds.builder.preview_empty']())).not.toBeInTheDocument();
+  });
+});

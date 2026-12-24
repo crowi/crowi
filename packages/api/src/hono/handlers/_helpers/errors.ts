@@ -1,4 +1,4 @@
-import { PAGE_OPERATION_REQUIREMENTS, type PageWriteNotGrantedError } from '@crowi/api-contract';
+import { type FeedKeywordUnavailableCode, PAGE_OPERATION_REQUIREMENTS, type PageWriteNotGrantedError } from '@crowi/api-contract';
 import type { DirectPageReadOptions } from 'src/models/page';
 
 /**
@@ -31,8 +31,17 @@ export const FEED_FORBIDDEN_BODY = {
 };
 
 export const FEED_UNAVAILABLE_BODY = {
-  error: { code: 'SERVICE_UNAVAILABLE' as const, feature: 'feed', message: 'Feed evaluation timed out' as const },
+  error: {
+    code: 'SERVICE_UNAVAILABLE' as const,
+    feature: 'feed',
+    message:
+      'Feed evaluation is unavailable. Try again. If the problem persists, contact an administrator to check the search engine and inspect search work with crowi-admin rebuild search-work.' as const,
+  },
 };
+
+/** `FEED_UNAVAILABLE_BODY`, naming why a `text` condition could not be served when that was the cause. */
+export const feedUnavailableBody = (keywordUnavailableCode?: FeedKeywordUnavailableCode) =>
+  keywordUnavailableCode ? { error: { ...FEED_UNAVAILABLE_BODY.error, keywordUnavailableCode } } : FEED_UNAVAILABLE_BODY;
 
 export const AUTH_REQUIRED_BODY = {
   error: { code: 'AUTHENTICATION_REQUIRED' as const, message: 'Authentication is required' as const },

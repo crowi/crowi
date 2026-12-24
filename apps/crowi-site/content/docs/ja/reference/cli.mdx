@@ -104,7 +104,9 @@ crowi mv /team/a /team/b --preview-token <token> --confirm-scope-change <digest>
 
 feed のスコープは既定のログインに含まれません。足りないコマンドは終了コード `3` で、実行するコマンド (`crowi login --scope "pages:read pages:write feeds:read feeds:write"`) を表示します。
 
-`preview`、`create`、`edit` の定義は、`--file <path>` (JSON。`-` は標準入力ではありません)、`--stdin`、フラグ (`--path-glob`、`--path-prefix`、`--author`、`--author-role`、`--last-updater` は繰り返し指定可、`--within <n><h|d|w>`) のどれか 1 つから取ります。フラグで作る定義は常に `updatedAt` の降順で、`exclude` は JSON で指定します。定義、名前、説明が検査に通らないときは、手元でもサーバでも、問題ごとに `パス: メッセージ` を表示して終了コード `6` になります。
+`preview`、`create`、`edit` の定義は、`--file <path>` (JSON。`-` は標準入力ではありません)、`--stdin`、フラグ (`--path-glob`、`--path-prefix`、`--author`、`--author-role`、`--last-updater` は繰り返し指定可、`--within <n><h|d|w>`、`--text <キーワード>` は 1 回だけ) のどれか 1 つから取ります。フラグで作る定義は常に `updatedAt` の降順で、`exclude` は JSON で指定します。定義、名前、説明が検査に通らないときは、手元でもサーバでも、問題ごとに `パス: メッセージ` を表示して終了コード `6` になります。
+
+`--text` を 2 回指定すると終了コード `6` です。キーワードは前後の空白を除いた 1〜200 文字で、制御文字は使えません。サーバがキーワードの条件を使えないときは、`preview`、`create`、定義を置き換える `edit` は理由を表示して終了コード `6` になります。保存済み feed の `read` は、その条件を評価できなかったという警告 (`not evaluated`) を表示します。検索エンジンに接続できないときは `503` のメッセージを表示して失敗します。ページが 0 件でも `Continue:` の行があれば続きがあります。
 
 `--author-role <name>` はロールの表示名です。`--author` と併用すると、同じ作成者の条件にまとめて「どちらか」になります。ロールの除外と、ID の照合 (`expectedRoleIds`。`roles` と同じ順の ID で、名前が別のロールに移っていたら拒否します) は JSON で指定します。
 

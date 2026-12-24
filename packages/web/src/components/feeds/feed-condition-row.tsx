@@ -52,6 +52,8 @@ export interface FeedConditionRowProps {
   resolve: (id: string) => ResolvedUser;
   remember: (user: PickerUser) => void;
   roleChoices: FeedRoleChoices;
+  /** Why the keyword cannot be evaluated, which disables its input. */
+  keywordUnavailableReason?: string;
   error?: string;
   onChange: (row: FeedFormCondition) => void;
   onRemove: () => void;
@@ -548,6 +550,56 @@ export function FeedTypeFields({ row, aria, onChange }: { row: RowOf<'type'>; ar
   );
 }
 
+function FeedTextFields({
+  row,
+  limits,
+  aria,
+  unavailableReason,
+  error,
+  onChange,
+}: {
+  row: RowOf<'text'>;
+  limits: Limits;
+  aria: ErrorAria;
+  unavailableReason?: string;
+  error?: string;
+  onChange: (row: FeedFormCondition) => void;
+}) {
+  const id = useId();
+  const helpId = useId();
+  const reasonId = useId();
+  // A refused save or preview already says why under the row.
+  const reason = unavailableReason === error ? undefined : unavailableReason;
+  return (
+    <div className="min-w-0 space-y-1">
+      <Label htmlFor={id}>{m['feeds.builder.keyword_label']()}</Label>
+      <Input
+        id={id}
+        type="text"
+        autoComplete="off"
+        className="min-w-0"
+        maxLength={limits.maxTextQueryLength}
+        disabled={unavailableReason !== undefined}
+        value={row.query}
+        onChange={(event) => onChange({ ...row, query: event.target.value })}
+        {...aria}
+        aria-describedby={[helpId, reason ? reasonId : '', aria['aria-describedby']].filter(Boolean).join(' ')}
+      />
+      <p className="text-right text-xs text-muted-foreground">
+        {row.query.length} / {limits.maxTextQueryLength}
+      </p>
+      {reason && (
+        <p id={reasonId} className="text-sm text-destructive">
+          {reason}
+        </p>
+      )}
+      <p id={helpId} className="text-xs text-muted-foreground">
+        {m['feeds.builder.keyword_help']()}
+      </p>
+    </div>
+  );
+}
+
 const rowClass = 'min-w-0 space-y-3 rounded-md border p-3';
 const legendClass = 'max-w-full px-1 text-sm font-medium [overflow-wrap:anywhere]';
 
@@ -577,7 +629,20 @@ const staysInRow = (event: FocusEvent<HTMLFieldSetElement>) => {
   return event.currentTarget.contains(next) || next.closest('[data-radix-popper-content-wrapper], [role="listbox"]') !== null;
 };
 
-export function FeedConditionRow({ row, limits, withinUnits, resolve, remember, roleChoices, error, onChange, onRemove, onLeave, ref }: FeedConditionRowProps) {
+export function FeedConditionRow({
+  row,
+  limits,
+  withinUnits,
+  resolve,
+  remember,
+  roleChoices,
+  keywordUnavailableReason,
+  error,
+  onChange,
+  onRemove,
+  onLeave,
+  ref,
+}: FeedConditionRowProps) {
   const errorId = useId();
   if (row.kind === 'locked') return <FeedLockedRow ref={ref} onRemove={onRemove} />;
   const aria: ErrorAria = error ? { 'aria-invalid': true, 'aria-describedby': errorId } : {};
@@ -600,6 +665,9 @@ export function FeedConditionRow({ row, limits, withinUnits, resolve, remember, 
       {(row.kind === 'createdAt' || row.kind === 'updatedAt') && <FeedTimeFields row={row} withinUnits={withinUnits} aria={aria} onChange={onChange} />}
       {row.kind === 'depth' && <FeedDepthFields row={row} aria={aria} onChange={onChange} />}
       {row.kind === 'type' && <FeedTypeFields row={row} aria={aria} onChange={onChange} />}
+      {row.kind === 'text' && (
+        <FeedTextFields row={row} limits={limits} aria={aria} unavailableReason={keywordUnavailableReason} error={error} onChange={onChange} />
+      )}
       {error && (
         <p id={errorId} className="text-sm text-destructive">
           {error}

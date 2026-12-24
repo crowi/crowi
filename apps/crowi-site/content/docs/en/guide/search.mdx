@@ -65,9 +65,20 @@ list.
 
 ## Saved feeds
 
-A feed is a saved set of conditions on page metadata (path, depth, author, last updater, creation and update time, page type). Unlike a search, it is evaluated again each time someone reads it, against **the pages that reader may see**, and the result is always ordered by `(updatedAt desc, _id desc)`. Sharing a feed shares the conditions, never the access to pages. Keyword conditions are not available yet.
+A feed is a saved set of conditions on page metadata (path, depth, author, last updater, creation and update time, page type) and on a keyword. Unlike a search, it is evaluated again each time someone reads it, against **the pages that reader may see**, and the result is always ordered by `(updatedAt desc, _id desc)`. Sharing a feed shares the conditions, never the access to pages.
 
 You can use feeds on the Feeds screen of the web app, from AI clients ([Using Crowi from AI tools (MCP)](./mcp)) and from the command line with `crowi feed` ([CLI](./cli#saved-feeds-crowi-feed)).
+
+### Narrowing by keyword
+
+A feed takes one keyword condition (not among the exclusions). Combined with other conditions, a page has to meet all of them. The order stays newest update first, not the relevance order of search results.
+
+- **Default search (MongoDB)**: pages whose path or current body contains the text as written, ignoring case (artifact pages by path only). Saved changes count at once.
+- **Elasticsearch / OpenSearch**: the text is read like a query on the search page, with the configured analyzer. A keyword made only of excluded words matches nothing. A saved or renamed page may take about 10 seconds to appear. If it does not, ask your administrator.
+
+One read of a keyword feed looks through a limited number of matches. Few or no pages with "Load more" still shown means there is more to read. When the search engine cannot be reached, you see a loading failure, not an empty result: try again, and contact your administrator if it continues.
+
+When the search of the wiki does not support keywords, or its index needs a rebuild, the condition cannot be added and the reason is shown. A saved keyword feed lists no pages and says that the condition cannot be evaluated. Remove the keyword to save the conditions; the name, description and visibility can be changed either way.
 
 ### Narrowing authors by role
 

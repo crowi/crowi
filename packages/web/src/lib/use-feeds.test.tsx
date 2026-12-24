@@ -346,3 +346,24 @@ describe('preview warnings across pages', () => {
     expect(result.current.state.degraded).toBeUndefined();
   });
 });
+
+describe('keyword failure codes', () => {
+  const failure = (status: number) => makeApiResponse(status, { error: { code: 'X', keywordUnavailableCode: 'unreachable' } });
+
+  it('keeps the code on the errors of a save, a preview and a read', async () => {
+    api.create.mockResolvedValue(failure(400));
+    api.preview.mockResolvedValue(failure(503));
+    api.items.mockResolvedValue(failure(503));
+    const { result } = setup(() => ({ create: useCreateFeed(), preview: useFeedPreview(), items: useFeedItems('feed-1', '2026-05-01T00:00:00.000Z') }));
+
+    await act(async () => {
+      await expect(result.current.create.mutateAsync({ name: 'n', visibility: 'private', definition: A })).rejects.toMatchObject({
+        keywordUnavailableCode: 'unreachable',
+      });
+      await result.current.preview.request(A);
+    });
+
+    expect(result.current.preview.state.error?.keywordUnavailableCode).toBe('unreachable');
+    await waitFor(() => expect(result.current.items.error).toMatchObject({ keywordUnavailableCode: 'unreachable' }));
+  });
+});

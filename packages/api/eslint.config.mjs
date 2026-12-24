@@ -344,6 +344,7 @@ export default defineConfig([
       '@crowi/api-contract',
       'debug',
       'src/service/feed',
+      'src/service/feed-search',
       'src/util/rate-limit',
       'src/util/redis-keyspace',
       '../middleware/auth',
@@ -571,7 +572,15 @@ export default defineConfig([
   ),
   readLayerDependencyGuard(['src/util/page-type.ts'], [], 'The page type helper', ['@crowi/api-contract']),
   readLayerDependencyGuard(['src/service/feed-cursor.ts'], ['@crowi/api-contract', 'src/util/object-id'], 'The feed cursor codec', ['src/repository/page-repository']),
-  readLayerDependencyGuard(['src/service/feed-query-plan.ts'], ['src/util/object-id'], 'The feed query compiler', ['@crowi/api-contract', 'src/util/page-type']),
+  readLayerDependencyGuard(['src/service/feed-query-plan.ts'], ['@crowi/api-contract', 'src/util/object-id'], 'The feed query compiler', [
+    'src/util/page-type',
+  ]),
+  readLayerDependencyGuard(['src/service/feed-search.ts'], ['src/service/feed-cursor', 'src/service/feed-query-plan'], 'The keyword feed evaluator', [
+    '@crowi/api-contract',
+    '@crowi/plugin-api',
+    'src/repository/page-repository',
+    'src/service/page-list-read-scope',
+  ]),
   readLayerDependencyGuard(
     ['src/service/feed.ts'],
     [
@@ -580,6 +589,7 @@ export default defineConfig([
       'src/repository/page-repository',
       'src/service/feed-cursor',
       'src/service/feed-query-plan',
+      'src/service/feed-search',
       'src/service/page-list-read-authorizer',
       'src/service/page-list-relations',
       'src/service/user-profile-status',
@@ -588,7 +598,14 @@ export default defineConfig([
       'src/util/response-fields',
     ],
     'The feed service',
-    ['src/repository/feed-repository', 'src/repository/user-repository', 'src/service/feed-role-reader', 'src/service/page-caller-access'],
+    [
+      '@crowi/plugin-api',
+      'src/repository/feed-repository',
+      'src/repository/user-repository',
+      'src/service/feed-role-reader',
+      'src/service/page-caller-access',
+      'src/service/page-list-read-scope',
+    ],
   ),
   readLayerDependencyGuard(['src/service/feed-role-reader.ts'], [], 'The feed role reader port'),
   readLayerDependencyGuard(
@@ -629,6 +646,11 @@ export default defineConfig([
   readLayerUnitTestDependencyGuard(['src/service/feed-query-plan.unit.test.ts'], ['./feed-query-plan'], 'The feed query compiler unit test', [
     '@crowi/api-contract',
   ]),
+  readLayerUnitTestDependencyGuard(['src/service/feed-search.unit.test.ts'], ['./feed-cursor', './feed-search'], 'The keyword feed evaluator unit test', [
+    '@crowi/plugin-api',
+    'src/repository/page-repository',
+    'src/service/page-list-read-scope',
+  ]),
   readLayerUnitTestDependencyGuard(
     ['src/service/feed.unit.test.ts'],
     ['./feed', './feed-cursor', 'src/repository/page-repository'],
@@ -640,6 +662,7 @@ export default defineConfig([
       'src/service/page-list-read-authorizer',
       'src/service/feed-role-reader',
       '@crowi/api-contract',
+      '@crowi/plugin-api',
     ],
   ),
   readLayerDependencyGuard(

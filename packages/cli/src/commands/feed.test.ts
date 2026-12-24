@@ -101,7 +101,7 @@ describe('registration', () => {
   it('registers the eight subcommands and their flags', () => {
     const group = createProgram().commands.find((c) => c.name() === 'feed');
     const flags = Object.fromEntries((group?.commands ?? []).map((c) => [c.name(), c.options.map((o) => o.long)]));
-    const source = ['--file', '--stdin', '--path-glob', '--path-prefix', '--author', '--author-role', '--last-updater', '--within'];
+    const source = ['--file', '--stdin', '--path-glob', '--path-prefix', '--author', '--author-role', '--last-updater', '--within', '--text'];
     const format = ['--format', '--template'];
     expect(Object.keys(flags).sort()).toEqual(['create', 'delete', 'edit', 'list', 'preview', 'read', 'schema', 'show']);
     expect(flags.list).toEqual(expect.arrayContaining(['--scope', '--limit', '--cursor', ...format]));
@@ -153,6 +153,52 @@ describe('definition sources', () => {
         sort: { by: 'updatedAt', dir: 'desc' },
       },
     });
+  });
+
+  it('adds the trimmed --text keyword to the other conditions, or sends it alone', async () => {
+    answer = () => jsonResponse(200, items());
+    await run('feed', 'preview', '--text', '  release notes ', '--path-prefix', '/team/');
+    expect(request().body.definition.match).toEqual([
+      { field: 'path', op: 'prefix', values: ['/team/'] },
+      { field: 'text', query: 'release notes' },
+    ]);
+    fetchMock.mockClear();
+    await run('feed', 'preview', '--text', 'release');
+    expect(request().body.definition.match).toEqual([{ field: 'text', query: 'release' }]);
+  });
+
+  it('replaces the whole definition when edit is given --text', async () => {
+    answer = () => jsonResponse(200, { feed: feed() });
+    await run('feed', 'edit', 'f1', '--text', 'release');
+    expect(request().body).toEqual({ definition: { schemaVersion: 1, match: [{ field: 'text', query: 'release' }], sort: { by: 'updatedAt', dir: 'desc' } } });
+  });
+
+  it.each([
+    ['a second --text', ['--text', 'a', '--text', 'b'], 'only once'],
+    ['both --file and --text', ['--file', 'x.json', '--text', 'a'], 'only one definition source'],
+    ['a blank keyword', ['--text', '  '], 'definition.match.0.query'],
+    ['a control character in the keyword', ['--text', 'a\tb'], 'definition.match.0.query'],
+    ['a keyword over the limit', ['--text', 'a'.repeat(201)], 'definition.match.0.query'],
+  ])('refuses %s without a round trip', async (_label, args, message) => {
+    const e = await fail('feed', 'preview', ...args);
+    expect(e.exitCode).toBe(EXIT.INVALID);
+    expect(e.message).toContain(message);
+    expect(calls()).toHaveLength(0);
+  });
+
+  it('shows why a keyword feed is refused, and keeps the continuation of an empty page', async () => {
+    const reason = 'definition.match.0.field: Keyword feeds require a rebuilt search index. Ask an administrator to run crowi-admin rebuild search.';
+    answer = () => jsonResponse(400, errBody('VALIDATION_ERROR', 'Request validation failed', { fieldErrors: { definition: [reason] } }));
+    const refused = await fail('feed', 'preview', '--text', 'a');
+    expect([refused.exitCode, refused.message]).toEqual([EXIT.INVALID, reason]);
+
+    answer = () => jsonResponse(503, errBody('SERVICE_UNAVAILABLE', 'Feed evaluation is unavailable. Try again.'));
+    const down = await fail('feed', 'preview', '--text', 'a');
+    expect(down.message).toContain('Feed evaluation is unavailable');
+
+    answer = () => jsonResponse(200, items({ items: [], nextCursor: 'CURSOR' }));
+    await run('feed', 'read', 'f1');
+    expect(out()).toContain('Continue: crowi feed read f1 --cursor CURSOR');
   });
 
   it('reads the definition from --file', async () => {

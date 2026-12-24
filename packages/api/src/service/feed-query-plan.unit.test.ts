@@ -1,6 +1,6 @@
 import type { FeedCondition } from '@crowi/api-contract';
 
-import { compileFeedQueryPlan, FeedPlanValidationError, type FeedQueryPlan } from './feed-query-plan';
+import { compileFeedQueryPlan, FeedPlanValidationError, type FeedQueryPlan, keywordPathHint } from './feed-query-plan';
 
 const READER = 'aaaaaaaaaaaaaaaaaaaaaaaa';
 const OTHER = 'bbbbbbbbbbbbbbbbbbbbbbbb';
@@ -95,9 +95,35 @@ describe('compileFeedQueryPlan', () => {
     ]);
   });
 
-  it('rejects text, a non-id user or role and a stored expectedRoleIds with the clause path', () => {
+  it('keeps the keyword beside the Page clauses, with the place it stood at', () => {
     const path: FeedCondition = { field: 'path', op: 'prefix', values: ['/a'] };
-    expect(errorOf(() => compile([path, { field: 'text', query: 'x' }])).path).toBe('match.1.field');
+    expect(compile([path, { field: 'text', query: '  hello world ' }])).toEqual({
+      match: [{ kind: 'path', values: [{ op: 'prefix', segments: ['a'] }] }],
+      exclude: [],
+      keyword: { query: 'hello world', matchIndex: 1 },
+    });
+    expect(compile([{ field: 'text', query: 'only' }])).toEqual({ match: [], exclude: [], keyword: { query: 'only', matchIndex: 0 } });
+    expect(compile([path])).not.toHaveProperty('keyword');
+  });
+
+  it('hints the deepest path prefix that keeps every selectable page under it', () => {
+    const hint = (...values: ['exact' | 'prefix' | 'glob', string][]) =>
+      keywordPathHint(compile(values.map(([op, value]) => ({ field: 'path', op, values: [value] }))));
+    expect(hint(['prefix', '/team'])).toBeUndefined();
+    expect(hint(['prefix', '/'])).toBeUndefined();
+    expect(hint(['glob', '/user/*/memo'])).toBe('/user');
+    expect(hint(['glob', '/*/memo'])).toBeUndefined();
+    expect(hint(['exact', '/a/b/c'])).toBe('/a/b');
+    expect(hint(['exact', '/a/x'], ['exact', '/a/y'])).toBe('/a');
+    expect(hint(['exact', '/a/x'], ['exact', '/b/y'])).toBeUndefined();
+    const types = compile([{ field: 'type', in: ['user'] }], [{ field: 'path', op: 'prefix', values: ['/a/b'] }]);
+    expect(keywordPathHint(types)).toBeUndefined();
+  });
+
+  it('rejects a misplaced or unusable text, a non-id user or role and a stored expectedRoleIds with the clause path', () => {
+    const path: FeedCondition = { field: 'path', op: 'prefix', values: ['/a'] };
+    expect(errorOf(() => compile([{ field: 'text', query: 'x' }, path, { field: 'text', query: 'y' }])).path).toBe('match.2.field');
+    for (const query of ['a\nb', '   ', 'x'.repeat(201)]) expect(errorOf(() => compile([{ field: 'text', query }])).path).toBe('match.0.query');
     expect(errorOf(() => compile([path], [{ field: 'text', query: 'x' }])).path).toBe('exclude.0.field');
     expect(errorOf(() => compile([{ field: 'author', roles: ['admins'] }])).path).toBe('match.0.roles.0');
     expect(errorOf(() => compile([path], [{ field: 'author', viewer: true, roles: ['admins'] }])).path).toBe('exclude.0.roles.0');

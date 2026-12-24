@@ -20,6 +20,10 @@ import type { ApiToolError } from '../dispatch';
 import { errorResult, generateNonce, type McpToolResult, okResult, wrapUntrusted } from '../result';
 import type { ToolDescriptor } from '../server';
 
+/** What the tools that take or evaluate a definition say about a `text` condition. */
+const KEYWORD_EVALUATION =
+  'A `text` condition takes one keyword, in `match` only, and keeps the newest-first order. A search engine may show a saved or renamed page only after its index lag. A response may hold few or no items and still carry `nextCursor`; follow it. A 503 means the pages could not be read, not that none matched: try again.';
+
 const WORKSPACE_DISCLOSURE =
   'A `workspace` feed is shared: its name, description, and the path values, keyword and usernames in its definition are visible to every active user, whatever pages they can read. Role names are visible only to readers who can select those roles; other role entries are hidden and their conditions may be only partially evaluated. Each reader sees only pages they can read, and may infer role membership from the authors of matching pages. Read crowi_describe_feed_schema first to see whether role conditions are available. Use `private` (the default) unless the user wants to share the feed.';
 
@@ -44,8 +48,11 @@ const makeFence = () => {
 export const mapFeedSchemaResult = (body: unknown): McpToolResult => {
   const { conditions, visibility } = body as Partial<FeedSchemaResponse>;
   const roles = conditions?.find((condition) => condition.field === 'author.roles');
+  const text = conditions?.find((condition) => condition.field === 'text');
+  const lag = text?.indexLagMs ? ` (a saved page may take ${text.indexLagMs} ms to show up)` : '';
   const lines = [
     ...(roles ? [`author.roles: ${roles.available ? 'available' : `unavailable. ${roles.unavailableReason}`}`] : []),
+    ...(text ? [`text: ${text.available ? `available${lag}` : `unavailable. ${text.unavailableReason}`}`] : []),
     ...(visibility ? [`disclosure: ${visibility.disclosure}`] : []),
     makeFence()(JSON.stringify(body, null, 2)),
   ];
@@ -154,7 +161,7 @@ export const feedTools: ToolDescriptor[] = [
   {
     name: 'crowi_describe_feed_schema',
     description:
-      'Describe the feed definition grammar: conditions and whether each is available on this server (keyword conditions depend on the search driver), limits, visibility and how `since` polling works. `roles` lists the roles you can name in an `author` condition; when you pick from it, send `expectedRoleIds` (the ids, in the same order) with `roles`. Role conditions need page access policies. A token without `roles:read` (every external connector) lists only your own roles, so a role condition saved on the Web may be hidden and reported as `degraded`. Read this first, before writing a definition.',
+      'Describe the feed definition grammar: conditions and whether each is available on this server (`text`, the keyword condition, depends on the search driver: the default one matches the path or current body literally and case-insensitively, a search engine reads its own search syntax), limits, visibility and how `since` polling works. `roles` lists the roles you can name in an `author` condition; when you pick from it, send `expectedRoleIds` (the ids, in the same order) with `roles`. Role conditions need page access policies. A token without `roles:read` (every external connector) lists only your own roles, so a role condition saved on the Web may be hidden and reported as `degraded`. Read this first, before writing a definition.',
     method: 'GET',
     path: '/feeds/schema',
     schema: {},
@@ -165,8 +172,7 @@ export const feedTools: ToolDescriptor[] = [
   },
   {
     name: 'crowi_preview_feed',
-    description:
-      'Evaluate a feed definition without saving it, returning the pages you may read. Saves nothing. Use it to check a definition before crowi_create_feed. It takes no `since`; use crowi_read_feed to poll a saved feed.',
+    description: `Evaluate a feed definition without saving it, returning the pages you may read. Saves nothing. Use it to check a definition before crowi_create_feed. It takes no \`since\`; use crowi_read_feed to poll a saved feed. ${KEYWORD_EVALUATION}`,
     method: 'POST',
     path: '/feeds/preview',
     schema: FeedPreviewRequestSchema,
@@ -177,7 +183,7 @@ export const feedTools: ToolDescriptor[] = [
   },
   {
     name: 'crowi_create_feed',
-    description: `Save a feed definition. ${WORKSPACE_DISCLOSURE}`,
+    description: `Save a feed definition. A definition with a \`text\` condition is refused when this server cannot evaluate it. ${WORKSPACE_DISCLOSURE}`,
     method: 'POST',
     path: '/feeds',
     schema: CreateFeedRequestSchema,
@@ -188,7 +194,7 @@ export const feedTools: ToolDescriptor[] = [
   },
   {
     name: 'crowi_update_feed',
-    description: `Change a feed you own. Omitted fields stay as they are, \`description: null\` removes it, and a given \`definition\` replaces the whole one, including conditions hidden from you. Without \`visibility\` a shared feed stays shared, so what you add is shown to everyone at once. ${WORKSPACE_DISCLOSURE}`,
+    description: `Change a feed you own. Omitted fields stay as they are, \`description: null\` removes it, and a given \`definition\` replaces the whole one, including conditions hidden from you. A new definition with a \`text\` condition is refused when this server cannot evaluate it. Without \`visibility\` a shared feed stays shared, so what you add is shown to everyone at once. ${WORKSPACE_DISCLOSURE}`,
     method: 'PATCH',
     path: '/feeds/{feed_id}',
     schema: UpdateFeedRequestSchema.extend({ feed_id: z.string() }).strict(),
@@ -233,7 +239,8 @@ export const feedTools: ToolDescriptor[] = [
   {
     name: 'crowi_read_feed',
     description:
-      'Evaluate a saved feed and return the pages you may read, newest first. To poll, keep the `newestCursor` of the first page, follow `nextCursor` with the same `since` until it is absent, then use the kept value as the next `since`.',
+      'Evaluate a saved feed and return the pages you may read, newest first. To poll, keep the `newestCursor` of the first page, follow `nextCursor` with the same `since` until it is absent, then use the kept value as the next `since`. ' +
+      KEYWORD_EVALUATION,
     method: 'GET',
     path: '/feeds/{feed_id}/items',
     schema: FeedItemsRequestSchema.extend({ feed_id: z.string() }).strict(),

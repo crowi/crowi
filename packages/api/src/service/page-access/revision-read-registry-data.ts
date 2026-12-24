@@ -1067,6 +1067,16 @@ export const REVISION_READ_SITE_ENTRIES: readonly RevisionReadSite[] = [
     true,
   ),
   site(
+    'terminal-read',
+    'packages/plugin-search-mongo/src/driver.ts#createMongoSearchDriver.queryTimeSorted:find',
+    'B',
+    'search-plugin-capture',
+    PHASE6,
+    'user',
+    "first-party plugin capture of the Revision model; ids come only from the pointers of Pages the viewer's read filter returned, and each matched row is checked against its Page before it counts",
+    true,
+  ),
+  site(
     'model-access',
     'packages/plugin-search-mongo/src/driver.ts#createMongoSearchDriver:model-access',
     'B',

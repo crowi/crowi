@@ -1,4 +1,5 @@
 import { ValidationErrorSchema } from '@crowi/api-contract';
+import { withSearchDriver } from 'src/test/feed-services';
 import { app, crowi } from 'src/test/setup';
 import { authHeaders, createTestUser } from 'src/test/test-helpers';
 import request from 'supertest';
@@ -24,17 +25,24 @@ describe('feed request validation', () => {
   };
 
   it('names the offending clause of a definition without repeating the value', async () => {
-    const gated = { ...definition, match: [{ field: 'text', query: 'secret-keyword' }] };
+    const misplaced = { ...definition, exclude: [{ field: 'text', query: 'secret-keyword' }] };
     const unknownKey = { ...definition, match: [{ field: 'depth', max: 3, extra: 'secret-keyword' }] };
     for (const path of ['/feeds', '/feeds/preview']) {
-      const body = path === '/feeds' ? { name: 'x', definition: gated } : { definition: gated };
-      const res = await post(path, body);
-      expect(invalid(res).fieldErrors.definition[0]).toBe('definition.match.0.field: text is not available until keyword feeds are enabled');
+      const body = (given: object) => (path === '/feeds' ? { name: 'x', definition: given } : { definition: given });
+      const res = await post(path, body(misplaced));
+      expect(invalid(res).fieldErrors.definition[0]).toBe('definition.exclude.0.field: text may appear only in match');
       expect(res.text).not.toContain('secret-keyword');
 
-      const strict = await post(path, path === '/feeds' ? { name: 'x', definition: unknownKey } : { definition: unknownKey });
+      const strict = await post(path, body(unknownKey));
       expect(invalid(strict).fieldErrors.definition[0]).toMatch(/^definition\.match\.0/);
       expect(strict.text).not.toContain('secret-keyword');
+
+      const unsupported = await withSearchDriver({ supportsAuthorizationFilter: true }, () =>
+        post(path, body({ ...definition, match: [...definition.match, { field: 'text', query: 'secret-keyword' }] })),
+      );
+      expect(invalid(unsupported).fieldErrors.definition).toEqual(['definition.match.1.field: The active search driver does not support keyword feeds.']);
+      expect(unsupported.body.error.keywordUnavailableCode).toBe('unsupported');
+      expect(unsupported.text).not.toContain('secret-keyword');
     }
   });
 

@@ -11,7 +11,6 @@ import {
   ForbiddenErrorSchema,
   InternalServerErrorSchema,
   NotFoundErrorSchema,
-  ServiceUnavailableErrorSchema,
   UserStatusErrorSchema,
   ValidationErrorSchema,
 } from '../schemas/common';
@@ -24,6 +23,8 @@ import {
   FeedRateLimitedErrorSchema,
   FeedResponseSchema,
   FeedSchemaResponseSchema,
+  FeedServiceUnavailableErrorSchema,
+  FeedValidationErrorSchema,
   ListFeedsRequestSchema,
   UpdateFeedRequestSchema,
 } from '../schemas/feed';
@@ -45,7 +46,9 @@ const ownerForbidden = json(
 const invalid = json('Validation error', ValidationErrorSchema);
 const notFound = json('Feed not found', NotFoundErrorSchema);
 const internal = json('Internal server error', InternalServerErrorSchema);
-const unavailable = json('Feed evaluation timed out', ServiceUnavailableErrorSchema);
+const definitionInvalid = json('Validation error. `keywordUnavailableCode` says why a `text` condition cannot be used', FeedValidationErrorSchema);
+const unavailable = json('Feed evaluation timed out, or the search engine is unavailable', FeedServiceUnavailableErrorSchema);
+const writeUnavailable = json('The search engine could not be asked whether keyword feeds are available', FeedServiceUnavailableErrorSchema);
 
 export const listFeedsRoute = createRoute({
   method: 'get',
@@ -72,10 +75,11 @@ export const createFeedRoute = createRoute({
   request: { body: { required: true, content: { 'application/json': { schema: CreateFeedRequestSchema } } } },
   responses: {
     201: json('Created feed. Roles the caller cannot select are returned as hidden', FeedResponseSchema),
-    400: invalid,
+    400: definitionInvalid,
     401: unauthorized,
     403: forbidden,
     500: internal,
+    503: writeUnavailable,
   },
 });
 
@@ -102,7 +106,7 @@ export const previewFeedRoute = createRoute({
   request: { body: { required: true, content: { 'application/json': { schema: FeedPreviewRequestSchema } } } },
   responses: {
     200: json('Matching pages the caller may read, evaluated for this reader and the roles they can select', FeedItemsResponseSchema),
-    400: invalid,
+    400: definitionInvalid,
     401: unauthorized,
     403: forbidden,
     429: json('Rate limited', FeedRateLimitedErrorSchema),
@@ -139,11 +143,12 @@ export const updateFeedRoute = createRoute({
   },
   responses: {
     200: json('Updated feed. Roles the caller cannot select are returned as hidden', FeedResponseSchema),
-    400: invalid,
+    400: definitionInvalid,
     401: unauthorized,
     403: ownerForbidden,
     404: notFound,
     500: internal,
+    503: writeUnavailable,
   },
 });
 
@@ -172,7 +177,7 @@ export const listFeedItemsRoute = createRoute({
   request: { params: FeedIdParamSchema, query: FeedItemsRequestSchema },
   responses: {
     200: json('Matching pages the caller may read, evaluated for this reader and the roles they can select', FeedItemsResponseSchema),
-    400: invalid,
+    400: definitionInvalid,
     401: unauthorized,
     403: forbidden,
     404: notFound,

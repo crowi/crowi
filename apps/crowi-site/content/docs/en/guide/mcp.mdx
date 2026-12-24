@@ -86,7 +86,7 @@ Writing to a page someone is editing in the browser does not reload their screen
 
 ### Saved feeds
 
-A feed is a saved set of conditions on page metadata, evaluated against the pages the reader may see and ordered newest update first. Eight tools work with feeds.
+A feed is a saved set of conditions on page metadata and a keyword, evaluated against the pages the reader may see and ordered newest update first. Eight tools work with feeds.
 
 | Tool | What it does | Scope |
 | --- | --- | --- |
@@ -100,6 +100,8 @@ A feed is a saved set of conditions on page metadata, evaluated against the page
 | `crowi_read_feed` | The pages of a feed; supports `cursor` and `since` | `feeds:read` and `pages:read` |
 
 Work in the order describe, preview, create: read the grammar, try the definition, then save it. To poll a feed, follow `nextCursor` with the same `since` until it is absent, then store `newestCursor` as the next `since`. A result with `degraded` was not fully evaluated for you.
+
+A feed takes one keyword condition (`text`; see [Narrowing by keyword](./search#narrowing-by-keyword)). Check with `crowi_describe_feed_schema` whether it works here; where it does not, previewing or saving a definition with a keyword is an error. With Elasticsearch or OpenSearch a saved or renamed page can take about 10 seconds to appear. A response with few or no pages but a `nextCursor` has more to read. A search engine failure comes back as an error (503), not as no matches.
 
 An author condition can also name roles ([Narrowing authors by role](./search#narrowing-authors-by-role)). Before previewing or saving, check with `crowi_describe_feed_schema` whether this wiki supports role conditions and which roles you can select. An external connection such as ChatGPT or Claude.ai carries no `roles:read`, so even an administrator sees only their own roles there, and a role saved on the web that they do not belong to is unavailable. Membership changes apply from the next read, so read the feed again from the top.
 

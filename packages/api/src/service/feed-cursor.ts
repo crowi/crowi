@@ -8,7 +8,7 @@ export type FeedPosition = Readonly<{ updatedAt: Date | null; id: string }>;
 
 export class FeedCursorDecodeError extends Error {}
 
-const PAYLOAD = new RegExp(`^${FEED_CURSOR_PREFIX}\\|(u|0|[1-9][0-9]{0,15})\\|([0-9a-f]{24})$`);
+const PAYLOAD = new RegExp(`^${FEED_CURSOR_PREFIX}\\|(u|0|-?[1-9][0-9]{0,15})\\|([0-9a-f]{24})$`);
 
 export function encodeFeedCursor(position: FeedPosition): FeedCursor {
   const stamp = position.updatedAt === null ? 'u' : String(position.updatedAt.getTime());

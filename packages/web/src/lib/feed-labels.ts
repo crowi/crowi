@@ -14,6 +14,7 @@ export const FIELD_LABELS = {
   createdAt: m['feeds.builder.add_created'],
   updatedAt: m['feeds.builder.add_updated'],
   type: m['feeds.builder.add_type'],
+  text: m['feeds.builder.add_keyword'],
   locked: m['feeds.builder.conditions'],
 } as const;
 

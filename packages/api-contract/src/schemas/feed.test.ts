@@ -214,26 +214,22 @@ describe('schemas/feed role selectors', () => {
   });
 });
 
-describe('schemas/feed text gate', () => {
+describe('schemas/feed text condition', () => {
   const TEXT = { field: 'text', query: 'hello' };
-  const NOT_YET = 'text is not available until keyword feeds are enabled';
 
-  it('validates text.query after trimming, and rejects control characters before it', () => {
+  it('accepts one text condition in match, trimmed to 1 to 200 characters', () => {
+    const parsed = FeedDefinitionSchema.parse(definition([PATH, { field: 'text', query: ` ${'a'.repeat(200)} ` }]));
+    assert.deepEqual(parsed.match[1], { field: 'text', query: 'a'.repeat(200) });
     const issues = (query: string) => FeedDefinitionSchema.safeParse(definition([{ field: 'text', query }])).error?.issues.map((i) => i.path.join('.'));
-    assert.deepEqual(issues(` ${'a'.repeat(200)} `), ['match.0.field']);
     for (const query of ['   ', 'a'.repeat(201), '\thello', 'hello\n', 'a\u009fb']) assert.ok(issues(query)?.includes('match.0.query'), JSON.stringify(query));
   });
 
-  it('rejects text in match, naming the clause', () => {
-    assert.deepEqual(wireErrors(definition([TEXT])), [`definition.match.0.field: ${NOT_YET}`]);
-  });
-
-  it('reports the grammar rules for text before the gate', () => {
-    assert.deepEqual(wireErrors(definition([PATH], { exclude: [TEXT] })), [
-      'definition.exclude.0.field: text may appear only in match',
-      `definition.exclude.0.field: ${NOT_YET}`,
-    ]);
-    assert.equal(wireErrors(definition([TEXT, TEXT]))[0], 'definition.match.1.field: text may appear at most once');
+  it('refuses text in exclude, a second one, unknown keys and a definition over the byte cap, naming the clause', () => {
+    assert.deepEqual(wireErrors(definition([PATH], { exclude: [TEXT] })), ['definition.exclude.0.field: text may appear only in match']);
+    assert.deepEqual(wireErrors(definition([TEXT, TEXT])), ['definition.match.1.field: text may appear at most once']);
+    assert.match(wireErrors(definition([{ ...TEXT, mode: 'all' }]))[0], /^definition\.match\.0/);
+    const wide = { field: 'path', op: 'prefix', values: Array.from({ length: 50 }, (_, i) => `/${'p'.repeat(400)}${i}`) };
+    assert.match(wireErrors(definition([TEXT, wide]))[0], /^definition: must be at most/);
   });
 });
 
@@ -345,6 +341,12 @@ describe('schemas/feed requests and responses', () => {
     assert.deepEqual(FeedSchemaResponseSchema.parse(response).limits, { ...FEED_LIMITS });
     assert.equal(FeedSchemaConditionDocSchema.safeParse({ field: 'text', available: false }).success, false);
     assert.equal(FeedSchemaConditionDocSchema.safeParse({ field: 'text', available: false, unavailableReason: 'later' }).success, true);
+    assert.equal(
+      FeedSchemaConditionDocSchema.safeParse({ field: 'text', available: false, unavailableReason: 'x', unavailableCode: 'rebuild-required' }).success,
+      true,
+    );
+    assert.equal(FeedSchemaConditionDocSchema.safeParse({ field: 'text', available: true, indexLagMs: 10000 }).success, true);
+    assert.equal(FeedSchemaConditionDocSchema.safeParse({ field: 'text', available: true, indexLagMs: -1 }).success, false);
   });
 
   it('shapes the rate-limit error', () => {

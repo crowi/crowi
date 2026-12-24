@@ -34046,7 +34046,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Validation error */
+                /** @description Validation error. `keywordUnavailableCode` says why a `text` condition cannot be used */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -34063,6 +34063,8 @@ export interface paths {
                                     };
                                     formErrors: string[];
                                 };
+                                /** @enum {string} */
+                                keywordUnavailableCode?: "unsupported" | "rebuild-required" | "not-configured" | "unreachable";
                             };
                         };
                     };
@@ -34121,6 +34123,24 @@ export interface paths {
                                 code: "INTERNAL_ERROR";
                                 /** @enum {string} */
                                 message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+                /** @description The search engine could not be asked whether keyword feeds are available */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "SERVICE_UNAVAILABLE";
+                                feature: string;
+                                message: string;
+                                /** @enum {string} */
+                                keywordUnavailableCode?: "unsupported" | "rebuild-required" | "not-configured" | "unreachable";
                             };
                         };
                     };
@@ -34194,6 +34214,13 @@ export interface paths {
                                 field: "path" | "depth" | "author" | "author.roles" | "lastUpdater" | "createdAt" | "updatedAt" | "type" | "text";
                                 available: boolean;
                                 unavailableReason?: string;
+                                /**
+                                 * @description Set on an unavailable `text` condition.
+                                 * @enum {string}
+                                 */
+                                unavailableCode?: "unsupported" | "rebuild-required" | "not-configured" | "unreachable";
+                                /** @description Set on an available `text` condition: how long a saved page may take to show up in a keyword feed. */
+                                indexLagMs?: number;
                             }[];
                             roles: {
                                 id: string;
@@ -34536,7 +34563,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Validation error */
+                /** @description Validation error. `keywordUnavailableCode` says why a `text` condition cannot be used */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -34553,6 +34580,8 @@ export interface paths {
                                     };
                                     formErrors: string[];
                                 };
+                                /** @enum {string} */
+                                keywordUnavailableCode?: "unsupported" | "rebuild-required" | "not-configured" | "unreachable";
                             };
                         };
                     };
@@ -34633,7 +34662,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Feed evaluation timed out */
+                /** @description Feed evaluation timed out, or the search engine is unavailable */
                 503: {
                     headers: {
                         [name: string]: unknown;
@@ -34645,6 +34674,8 @@ export interface paths {
                                 code: "SERVICE_UNAVAILABLE";
                                 feature: string;
                                 message: string;
+                                /** @enum {string} */
+                                keywordUnavailableCode?: "unsupported" | "rebuild-required" | "not-configured" | "unreachable";
                             };
                         };
                     };
@@ -35321,7 +35352,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Validation error */
+                /** @description Validation error. `keywordUnavailableCode` says why a `text` condition cannot be used */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -35338,6 +35369,8 @@ export interface paths {
                                     };
                                     formErrors: string[];
                                 };
+                                /** @enum {string} */
+                                keywordUnavailableCode?: "unsupported" | "rebuild-required" | "not-configured" | "unreachable";
                             };
                         };
                     };
@@ -35417,6 +35450,24 @@ export interface paths {
                                 code: "INTERNAL_ERROR";
                                 /** @enum {string} */
                                 message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+                /** @description The search engine could not be asked whether keyword feeds are available */
+                503: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "SERVICE_UNAVAILABLE";
+                                feature: string;
+                                message: string;
+                                /** @enum {string} */
+                                keywordUnavailableCode?: "unsupported" | "rebuild-required" | "not-configured" | "unreachable";
                             };
                         };
                     };
@@ -35583,7 +35634,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Validation error */
+                /** @description Validation error. `keywordUnavailableCode` says why a `text` condition cannot be used */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -35600,6 +35651,8 @@ export interface paths {
                                     };
                                     formErrors: string[];
                                 };
+                                /** @enum {string} */
+                                keywordUnavailableCode?: "unsupported" | "rebuild-required" | "not-configured" | "unreachable";
                             };
                         };
                     };
@@ -35677,7 +35730,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Feed evaluation timed out */
+                /** @description Feed evaluation timed out, or the search engine is unavailable */
                 503: {
                     headers: {
                         [name: string]: unknown;
@@ -35689,6 +35742,8 @@ export interface paths {
                                 code: "SERVICE_UNAVAILABLE";
                                 feature: string;
                                 message: string;
+                                /** @enum {string} */
+                                keywordUnavailableCode?: "unsupported" | "rebuild-required" | "not-configured" | "unreachable";
                             };
                         };
                     };
@@ -39082,6 +39137,12 @@ export interface paths {
                                 driverName: string;
                                 pluginName: string;
                                 supportsRebuild: boolean;
+                                keywordFeeds?: {
+                                    available: boolean;
+                                    /** @enum {string} */
+                                    unavailableCode?: "unsupported" | "rebuild-required" | "not-configured" | "unreachable";
+                                    indexLagMs?: number;
+                                };
                             } | null;
                             drivers: {
                                 driverName: string;
@@ -53014,6 +53075,13 @@ export interface components {
             field: "path" | "depth" | "author" | "author.roles" | "lastUpdater" | "createdAt" | "updatedAt" | "type" | "text";
             available: boolean;
             unavailableReason?: string;
+            /**
+             * @description Set on an unavailable `text` condition.
+             * @enum {string}
+             */
+            unavailableCode?: "unsupported" | "rebuild-required" | "not-configured" | "unreachable";
+            /** @description Set on an available `text` condition: how long a saved page may take to show up in a keyword feed. */
+            indexLagMs?: number;
         };
         /** @description after and before are inclusive of their boundary. */
         FeedSchemaResponse: {
@@ -53054,6 +53122,13 @@ export interface components {
                 field: "path" | "depth" | "author" | "author.roles" | "lastUpdater" | "createdAt" | "updatedAt" | "type" | "text";
                 available: boolean;
                 unavailableReason?: string;
+                /**
+                 * @description Set on an unavailable `text` condition.
+                 * @enum {string}
+                 */
+                unavailableCode?: "unsupported" | "rebuild-required" | "not-configured" | "unreachable";
+                /** @description Set on an available `text` condition: how long a saved page may take to show up in a keyword feed. */
+                indexLagMs?: number;
             }[];
             roles: {
                 id: string;

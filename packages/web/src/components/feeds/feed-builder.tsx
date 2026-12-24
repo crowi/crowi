@@ -23,6 +23,8 @@ import {
   hasUnavailableRoleIssue,
   hasUnsendableRole,
   isGoneUser,
+  keywordFailureMessage,
+  keywordStateOf,
   localizeFeedValidationErrors,
   newConditionId,
   parseFeedValidationDetails,
@@ -78,6 +80,8 @@ function newCondition(kind: FeedAddConditionKind): FeedFormCondition {
       return { id, kind, min: '', max: '' };
     case 'type':
       return { id, kind, in: [] };
+    case 'text':
+      return { id, kind, query: '' };
   }
 }
 
@@ -168,6 +172,7 @@ function FeedBuilderForm({
   const [errors, setErrors] = useState<FeedLocalizedValidation>(NO_ERRORS);
   const [previewInvalid, setPreviewInvalid] = useState(false);
   const [saveFailure, setSaveFailure] = useState<SaveFailure | null>(null);
+  const [keywordFailure, setKeywordFailure] = useState<string | null>(null);
   const [excludeOpen, setExcludeOpen] = useState(() => form.exclude.length > 0);
   const [announcement, setAnnouncement] = useState({ text: '', count: 0 });
   const [focusInvalid, setFocusInvalid] = useState(0);
@@ -188,7 +193,10 @@ function FeedBuilderForm({
 
   const converted = useMemo(() => toFeedRequestDefinition(form, catalog), [form, catalog]);
   const locked = form.lockedDefinition;
-  const blocked = !locked && (converted.blockedByDeletedUser || converted.blockedByHiddenRole);
+  const keywordState = keywordStateOf(conditions);
+  const hasKeyword = [...form.match, ...form.exclude].some((row) => row.kind === 'text');
+  const keywordBlocked = !locked && hasKeyword && keywordState.unavailableReason !== undefined;
+  const blocked = !locked && (converted.blockedByDeletedUser || converted.blockedByHiddenRole || keywordBlocked);
   // A new feed has no saved conditions to keep, so there the row errors stop the save instead.
   const detailsOnly = locked || (blocked && snapshot !== null);
   const deletedUserInRows =
@@ -221,14 +229,15 @@ function FeedBuilderForm({
 
   const ownCount = own.data?.count ?? (props.mode === 'create' ? limits.maxFeedsPerOwner : 0);
   const previewErrors = useMemo(
-    () => (preview.validation ? localizeFeedValidationErrors(preview.validation, form, limits, ownCount, catalog) : NO_ERRORS),
-    [preview.validation, form, limits, ownCount, catalog],
+    () =>
+      preview.validation ? localizeFeedValidationErrors(preview.validation, form, limits, ownCount, catalog, preview.error?.keywordUnavailableCode) : NO_ERRORS,
+    [preview.validation, preview.error, form, limits, ownCount, catalog],
   );
 
   const onRoleRefused = useEffectEvent(() => refetchSchema());
   useEffect(() => {
-    if (preview.validation && hasUnavailableRoleIssue(preview.validation)) onRoleRefused();
-  }, [preview.validation]);
+    if (preview.validation && (hasUnavailableRoleIssue(preview.validation) || preview.error?.keywordUnavailableCode)) onRoleRefused();
+  }, [preview.validation, preview.error]);
   const fieldErrors = { ...previewErrors.fieldErrors, ...errors.fieldErrors };
   const rowErrors = { ...previewErrors.rowErrors, ...errors.rowErrors };
   const summary = [...new Set([...Object.values(fieldErrors), ...Object.values(rowErrors), ...errors.formErrors, ...previewErrors.formErrors])].filter(
@@ -252,6 +261,7 @@ function FeedBuilderForm({
   const clearFeedback = () => {
     setPreviewInvalid(false);
     setSaveFailure(null);
+    setKeywordFailure(null);
   };
 
   const changeFields = (patch: Partial<Fields>) => {
@@ -350,20 +360,25 @@ function FeedBuilderForm({
     requestPreview();
   };
 
-  const payload = useMemo(() => (snapshot ? buildUpdateFeedPayload(snapshot, form, fields, limits, catalog) : null), [snapshot, form, fields, limits, catalog]);
+  const payload = useMemo(
+    () => (snapshot ? buildUpdateFeedPayload(snapshot, form, fields, limits, catalog, keywordBlocked) : null),
+    [snapshot, form, fields, limits, catalog, keywordBlocked],
+  );
   const saving = create.isPending || update.isPending;
   const saved = create.isSuccess || update.isSuccess;
 
   const onFailure = (error: unknown) => {
     if (error instanceof FeedValidationError) {
       const issues = parseFeedValidationDetails({ fieldErrors: error.fieldErrors ?? {}, formErrors: error.formErrors ?? [] });
-      if (hasUnavailableRoleIssue(issues)) refetchSchema();
-      const result = localizeFeedValidationErrors(issues, form, limits, ownCount, catalog);
+      if (hasUnavailableRoleIssue(issues) || error.keywordUnavailableCode) refetchSchema();
+      const result = localizeFeedValidationErrors(issues, form, limits, ownCount, catalog, error.keywordUnavailableCode);
       showInvalid(issues.length > 0 ? result : { ...result, formErrors: [m['feeds.validation.generic']()] });
     } else if (error instanceof FeedForbiddenError) setSaveFailure('forbidden');
     else if (error instanceof FeedNotFoundError) setSaveFailure('not_found');
-    else if (error instanceof FeedUnavailableError) setSaveFailure('unavailable');
-    else setSaveFailure('failed');
+    else if (error instanceof FeedUnavailableError) {
+      setKeywordFailure(keywordFailureMessage(error.keywordUnavailableCode) ?? null);
+      setSaveFailure('unavailable');
+    } else setSaveFailure('failed');
   };
 
   const save = () => {
@@ -375,6 +390,7 @@ function FeedBuilderForm({
     }
     setErrors(NO_ERRORS);
     setSaveFailure(null);
+    setKeywordFailure(null);
     const options = {
       onSuccess: (data: { feed: { id: string } }) => {
         notify.info(m['feeds.builder.save_success']());
@@ -396,6 +412,9 @@ function FeedBuilderForm({
   }
 
   const total = form.match.length + form.exclude.length;
+  let keywordAddBlocked = keywordState.unavailableReason;
+  if (hasKeyword) keywordAddBlocked = m['feeds.builder.keyword_duplicate']();
+  else if (schemaFailed) keywordAddBlocked ??= m['feeds.builder.keyword_unchecked']();
   const section = (name: Section, addLabel: string): ReactNode => (
     <>
       {form[name].map((row, index) => (
@@ -411,6 +430,7 @@ function FeedBuilderForm({
           resolve={resolve}
           remember={remember}
           roleChoices={roleChoices}
+          keywordUnavailableReason={keywordState.unavailableReason}
           error={rowErrors[row.id]}
           onChange={(next) => changeCondition(name, next)}
           onRemove={() => removeCondition(name, index)}
@@ -422,6 +442,7 @@ function FeedBuilderForm({
         disabled={total >= limits.maxConditions}
         label={addLabel}
         describedBy={name === 'match' && fieldErrors.definition ? ids.definitionError : undefined}
+        keyword={name === 'match' ? { disabledReason: keywordAddBlocked } : undefined}
         onAdd={(kind) => addCondition(name, kind)}
         onAdded={focusAddedRow}
         triggerRef={(element) => {
@@ -541,6 +562,11 @@ function FeedBuilderForm({
               <AlertDescription>{m['feeds.builder.role_blocked_banner']()}</AlertDescription>
             </Alert>
           )}
+          {keywordBlocked && snapshot !== null && (
+            <Alert>
+              <AlertDescription>{m['feeds.builder.keyword_blocked_banner']()}</AlertDescription>
+            </Alert>
+          )}
           {lockedRowBlocks && (
             <Alert>
               <AlertDescription>{m['feeds.builder.locked_blocked_banner']()}</AlertDescription>
@@ -580,13 +606,16 @@ function FeedBuilderForm({
               {m['feeds.builder.preview_invalid']()}
             </p>
           )}
+          {hasKeyword && keywordState.lagMs > 0 && (
+            <p className="text-xs text-muted-foreground">{m['feeds.view.keyword_lag']({ seconds: Math.ceil(keywordState.lagMs / 1000) })}</p>
+          )}
           <FeedPreview state={preview} definitionKey={previewKey} onRequestMore={requestPreview} onRetry={() => requestPreview(preview.failedCursor)} />
         </div>
       </fieldset>
 
       <div className="sticky bottom-0 space-y-2 border-t bg-background py-3">
         {saveFailure === 'forbidden' && <ErrorAlert message={m['feeds.builder.forbidden']()} />}
-        {saveFailure === 'unavailable' && <ErrorAlert message={m['feeds.view.timeout']()} />}
+        {saveFailure === 'unavailable' && <ErrorAlert message={keywordFailure ?? m['feeds.view.timeout']()} />}
         {saveFailure === 'failed' && <ErrorAlert message={m['feeds.builder.save_error']()} onRetry={save} />}
         <p className="text-xs text-muted-foreground">{m['feeds.builder.unsaved_note']()}</p>
         <div className="flex flex-wrap justify-end gap-2">

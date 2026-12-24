@@ -1,11 +1,12 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { FEED_ROLES, makeFeed, makeFeedPage, makeFeedResponseDefinition } from '@/lib/test-utils/feed-factories';
+import { FEED_ROLES, makeFeed, makeFeedPage, makeFeedResponseDefinition, makeFeedSchemaResponse } from '@/lib/test-utils/feed-factories';
 import { makeApiResponse, nextLinkMockModule } from '@/lib/test-utils/mocks';
 
-const { get, items, remove, adminRemove, useAuth, push } = vi.hoisted(() => ({
+const { get, schema, items, remove, adminRemove, useAuth, push } = vi.hoisted(() => ({
   get: vi.fn(),
+  schema: vi.fn(),
   items: vi.fn(),
   remove: vi.fn(),
   adminRemove: vi.fn(),
@@ -13,7 +14,10 @@ const { get, items, remove, adminRemove, useAuth, push } = vi.hoisted(() => ({
   push: vi.fn(),
 }));
 vi.mock('@/lib/api-client', () => ({
-  apiClient: { feeds: { ':id': { $get: get, $delete: remove, items: { $get: items } } }, admin: { feeds: { ':id': { $delete: adminRemove } } } },
+  apiClient: {
+    feeds: { schema: { $get: schema }, ':id': { $get: get, $delete: remove, items: { $get: items } } },
+    admin: { feeds: { ':id': { $delete: adminRemove } } },
+  },
 }));
 vi.mock('@/lib/use-auth', () => ({ useAuth }));
 vi.mock('@/lib/use-app-info', () => ({ useAppInfo: () => ({ data: undefined }) }));
@@ -50,6 +54,7 @@ const notFound = () => screen.findByText(m['feeds.view.not_found_body']());
 beforeEach(() => {
   signIn();
   get.mockReset();
+  schema.mockReset().mockResolvedValue(makeApiResponse(200, makeFeedSchemaResponse()));
   items.mockReset();
   remove.mockReset();
   adminRemove.mockReset();
@@ -222,7 +227,7 @@ describe('FeedView', () => {
             { field: 'updatedAt', after: { within: '7d' } },
             { field: 'author', users: [{ id: 'u9', username: '', name: '', deleted: true }], viewer: true },
           ],
-          exclude: [{ field: 'text', query: 'secret' } as never],
+          exclude: [{ field: 'commenter', query: 'secret' } as never],
         }),
       }),
     );
@@ -324,5 +329,47 @@ describe('FeedView role conditions', () => {
 
     await waitFor(() => expect(screen.getAllByText(m['feeds.view.degraded_role_legacy']())).toHaveLength(2));
     expect(screen.queryByText(m['feeds.list.error']())).not.toBeInTheDocument();
+  });
+});
+
+describe('FeedView keyword feeds', () => {
+  const keywordFeed = () => makeFeed({ definition: makeFeedResponseDefinition({ match: [{ field: 'text', query: 'release' }] }) });
+  const lagging = () =>
+    makeApiResponse(200, {
+      ...makeFeedSchemaResponse(),
+      conditions: makeFeedSchemaResponse().conditions.map((c) => (c.field === 'text' ? { field: 'text', available: true, indexLagMs: 10_000 } : c)),
+    });
+
+  it('shows the keyword, says search may trail, and reads again on request', async () => {
+    serveFeed(keywordFeed());
+    schema.mockResolvedValue(lagging());
+    renderView();
+
+    expect(await screen.findByText(m['feeds.view.keyword_lag']({ seconds: 10 }))).toBeInTheDocument();
+    fireEvent.click(toggle());
+    expect(screen.getByText('release')).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('button', { name: m['feeds.view.keyword_refresh']() })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: m['feeds.view.keyword_refresh']() }));
+    await waitFor(() => expect(items).toHaveBeenCalledTimes(2));
+  });
+
+  it('reads no schema for a feed without a keyword', async () => {
+    renderView();
+    await ready();
+
+    expect(schema).not.toHaveBeenCalled();
+  });
+
+  it('shows a search failure with a retry, apart from an empty result', async () => {
+    serveFeed(keywordFeed());
+    items
+      .mockResolvedValueOnce(makeApiResponse(503, { error: { code: 'SERVICE_UNAVAILABLE', keywordUnavailableCode: 'unreachable' } }))
+      .mockResolvedValue(makeApiResponse(200, makeFeedPage(0, { nextCursor: 'c1' })));
+    renderView();
+
+    expect(await screen.findByText(m['feeds.view.keyword_error']())).toBeInTheDocument();
+    expect(screen.queryByText(m['feeds.view.empty']())).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: m['common.retry']() }));
+    expect(await screen.findByText(m['feeds.view.empty_page_more']())).toBeInTheDocument();
   });
 });

@@ -1,8 +1,9 @@
 /**
  * RFC-0027 — the feed tools through `/api/mcp`: dispatch, boundary validation, fencing and the scope matrix.
  */
+import type { SearchDriver } from '@crowi/plugin-api';
 import type { UserDocument } from 'src/models/user';
-import { asModelAuthority } from 'src/test/feed-services';
+import { asModelAuthority, withSearchDriver } from 'src/test/feed-services';
 import { app, crowi } from 'src/test/setup';
 import { createPageViaApi, createTestUser } from 'src/test/test-helpers';
 import request from 'supertest';
@@ -122,6 +123,48 @@ describe('feed tools over /api/mcp', () => {
     expect(result.content[0].text).toContain('definition.match.0');
     expect(outsideFences(result.content[0].text)).not.toContain('nobodyHere');
     expect(result.structuredContent).toMatchObject({ status: 400, trust: 'untrusted' });
+  });
+
+  describe('keyword conditions', () => {
+    const keywordDefinition = { ...definition, match: [{ field: 'text', query: 'body' }, ...definition.match] };
+
+    it('dispatches a text definition and keeps the cursor of an empty page', async () => {
+      const page = await crowi.model('Page').findOne({ path: '/mcp-feed/page' }).lean<{ _id: { toString: () => string }; updatedAt: Date }>();
+      const reached = { id: String(page?._id), updatedAt: (page?.updatedAt as Date).toISOString() };
+      // Every call stops on its scan bound without a hit, each further back than the last.
+      let calls = 0;
+      const driver: Partial<SearchDriver> = {
+        supportsAuthorizationFilter: true,
+        capabilities: async () => ({ timeSort: true }),
+        query: async () => {
+          const next = { id: reached.id, updatedAt: new Date(Date.parse(reached.updatedAt) - calls).toISOString() };
+          calls += 1;
+          return { hits: [], total: 0, next };
+        },
+      };
+
+      const result = await withSearchDriver(driver, () => callMcp(ownerToken, 'crowi_preview_feed', { definition: keywordDefinition }));
+
+      expect(result.isError).toBeFalsy();
+      expect(result.structuredContent?.items).toEqual([]);
+      expect(result.content[0].text).toContain('No matching pages.');
+      expect(result.content[0].text).toContain('nextCursor: ');
+    });
+
+    it('returns a search engine failure as an error, not as no matches', async () => {
+      const driver: Partial<SearchDriver> = {
+        supportsAuthorizationFilter: true,
+        capabilities: async () => ({ timeSort: true }),
+        query: async () => {
+          throw new Error('search is down');
+        },
+      };
+
+      const result = await withSearchDriver(driver, () => callMcp(ownerToken, 'crowi_preview_feed', { definition: keywordDefinition }));
+
+      expect(result.isError).toBe(true);
+      expect(result.structuredContent).toMatchObject({ status: 503, error: { code: 'SERVICE_UNAVAILABLE' } });
+    });
   });
 
   describe('role conditions', () => {

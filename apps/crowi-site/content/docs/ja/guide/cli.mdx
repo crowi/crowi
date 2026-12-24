@@ -459,6 +459,13 @@ crowi feed create --name "チームの日報" --visibility workspace --file dail
 crowi feed read <id>
 ```
 
+`--text <キーワード>` は、キーワードの条件を 1 つ加えます ([キーワードで絞る](./search#キーワードで絞る))。`--file` や `--stdin` とは併用できません。`edit` で指定すると、ほかの条件フラグと同じく定義全体を置き換えます。
+
+```bash
+crowi feed schema                                       # text が使えるかと、反映にかかる時間を確認
+crowi feed preview --text "リリース" --path-prefix /team/
+```
+
 `--author-role` はロールの表示名を指定し、そのロールのメンバーが作成したページを対象にします ([ロールで作成者を絞る](./search#ロールで作成者を絞る))。`--author` と併用すると、どちらかに当てはまるページが一致します。
 
 ```bash

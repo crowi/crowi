@@ -1,5 +1,14 @@
-import { FEED_LIMITS, FeedListResponseSchema, FeedResponseSchema, FeedSchemaResponseSchema, InsufficientScopeErrorSchema } from '@crowi/api-contract';
+import {
+  FEED_LIMITS,
+  FeedListResponseSchema,
+  FeedResponseSchema,
+  FeedSchemaResponseSchema,
+  FeedServiceUnavailableErrorSchema,
+  FeedValidationErrorSchema,
+  InsufficientScopeErrorSchema,
+} from '@crowi/api-contract';
 import { FEED_WORKSPACE_NOTICE } from 'src/service/feed';
+import { withSearchDriver } from 'src/test/feed-services';
 import { app, crowi } from 'src/test/setup';
 import { authHeaders, createTestUser } from 'src/test/test-helpers';
 import { createJwtUtil } from 'src/util/jwt';
@@ -198,13 +207,61 @@ describe('Routes /api/feeds (Hono)', () => {
       ['createdAt', true],
       ['updatedAt', true],
       ['type', true],
-      ['text', false],
+      ['text', true],
     ]);
     expect(res.body.conditions[3].unavailableReason).toBe('Role conditions require page access policies.');
     expect(res.headers['cache-control']).toBe('private, no-store');
-    expect(res.body.conditions[8].unavailableReason).toBe('text is not available until keyword feeds are enabled');
+    // The test server runs the mongo driver, which reads saved data directly.
+    expect(res.body.conditions[8]).toEqual({ field: 'text', available: true, indexLagMs: 0 });
+    expect(res.body.description).toContain('no relevance ranking');
     expect(res.body.description).toContain('after and before are inclusive of their boundary');
     expect(res.body.description).toContain('then store newestCursor as the next since.');
     expect(res.body.createdAtMeaning).toContain('a web editor draft is created when the editor opens');
+  });
+
+  describe('keyword availability', () => {
+    const textDefinition = { ...definition, match: [...definition.match, { field: 'text', query: 'needle' }] };
+    const oldIndex = {
+      supportsAuthorizationFilter: true,
+      capabilities: async () => ({ timeSort: false, timeSortUnavailableReason: 'rebuild-required' as const }),
+    };
+    const down = {
+      supportsAuthorizationFilter: true,
+      capabilities: async () => {
+        throw new Error('https://user:secret@engine.invalid is down');
+      },
+    };
+
+    it.each([
+      ['rebuild-required', oldIndex, 'Keyword feeds require a rebuilt search index. Ask an administrator to run crowi-admin rebuild search.'],
+      ['not-configured', null, 'Configure the active search driver to enable keyword feeds.'],
+      ['unsupported', { supportsAuthorizationFilter: true }, 'The active search driver does not support keyword feeds.'],
+      ['unreachable', down, 'The search engine is unavailable. Try again or contact an administrator.'],
+    ])('describes %s in the schema and refuses a text definition with its code, keeping details writable', async (code, driver, reason) => {
+      const id = (await create(owner.accessToken, { definition: textDefinition, visibility: 'workspace' })).body.feed.id;
+      await withSearchDriver(driver, async () => {
+        const schema = await api('get', '/feeds/schema', owner.accessToken);
+        expect(schema.status).toBe(200);
+        expect(FeedSchemaResponseSchema.safeParse(schema.body).success).toBe(true);
+        expect(schema.body.conditions[8]).toEqual({ field: 'text', available: false, unavailableReason: reason, unavailableCode: code });
+
+        const writes = [
+          await api('post', '/feeds', owner.accessToken).send({ name: 'x', definition: textDefinition }),
+          await api('patch', `/feeds/${id}`, owner.accessToken).send({ definition: textDefinition }),
+        ];
+        for (const res of writes) {
+          expect(res.status).toBe(code === 'unreachable' ? 503 : 400);
+          expect(res.body.error.keywordUnavailableCode).toBe(code);
+          expect(res.text).not.toContain('secret');
+          const schemaOfBody = code === 'unreachable' ? FeedServiceUnavailableErrorSchema : FeedValidationErrorSchema;
+          expect(schemaOfBody.safeParse(res.body).success).toBe(true);
+        }
+
+        const details = await api('patch', `/feeds/${id}`, owner.accessToken).send({ visibility: 'private', name: 'kept', description: 'd' });
+        expect([details.status, details.body.feed.visibility, details.body.feed.definition]).toEqual([200, 'private', textDefinition]);
+        expect((await api('patch', `/feeds/${id}`, owner.accessToken).send({})).status).toBe(200);
+        expect((await api('patch', `/feeds/${id}`, other.accessToken).send({ definition: textDefinition })).status).toBe(404);
+      });
+    });
   });
 });

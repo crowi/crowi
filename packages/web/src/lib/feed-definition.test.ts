@@ -18,6 +18,9 @@ import {
   toFeedRequestDefinition,
   toLocalDateTimeInput,
   validateFeedForm,
+  keywordFailureMessage,
+  keywordStateOf,
+  keywordUnavailableReason,
 } from './feed-definition';
 import {
   DELETED_FEED_USER,
@@ -87,7 +90,7 @@ describe('toFeedFormDefinition / toFeedRequestDefinition', () => {
     const clauses = [
       { field: 'commenter', users: [FEED_OWNER], weight: 2 },
       { field: 'author', roles: [DESIGN], extra: true },
-      { field: 'text', query: 'release' },
+      { field: 'summary', query: 'release' },
       { ...PATH, caseInsensitive: true },
       { field: 'path', op: 'regex', values: ['/a'] },
     ];
@@ -105,7 +108,7 @@ describe('toFeedFormDefinition / toFeedRequestDefinition', () => {
     expect(toFeedRequestDefinition(form, catalog).definition.match).toEqual([
       { field: 'commenter', users: ['alice'], weight: 2 },
       { field: 'author', roles: ['Design'], expectedRoleIds: [DESIGN.id], extra: true },
-      { field: 'text', query: 'release' },
+      { field: 'summary', query: 'release' },
       { ...PATH, caseInsensitive: true },
       { field: 'path', op: 'regex', values: ['/a'] },
     ]);
@@ -426,5 +429,71 @@ describe('role conditions', () => {
     expect(describeFeedDefinition(definition).match).toEqual([{ kind: 'author', users: [], roles: [DESIGN, { hidden: true }] }]);
     expect(describeDegradedClauses(definition, ['match.0.roles'])).toEqual([m['feeds.view.degraded_role']()]);
     expect(describeDegradedClauses(definition, ['match.0.roles'], true)).toEqual([m['feeds.view.degraded_role_legacy']()]);
+  });
+});
+
+describe('keyword conditions', () => {
+  const keyword = (query: string): FeedFormCondition => ({ id: newConditionId(), kind: 'text', query });
+  const available = conditions.map((doc) => (doc.field === 'text' ? { field: doc.field, available: true, indexLagMs: 10_000 } : doc));
+  const rebuild = conditions.map((doc) =>
+    doc.field === 'text' ? { field: doc.field, available: false, unavailableReason: 'server', unavailableCode: 'rebuild-required' as const } : doc,
+  );
+  const validate = (form: FeedFormDefinition, docs = available) => validateFeedForm(form, limits, docs, catalog);
+
+  it('round-trips a saved keyword as an editable row', () => {
+    const form = formOf([{ field: 'text', query: 'release' }, PATH]);
+
+    expect(form.match[0]).toMatchObject({ kind: 'text', query: 'release' });
+    expect(toFeedRequestDefinition(form, catalog).definition.match[0]).toEqual({ field: 'text', query: 'release' });
+    expect(describeFeedDefinition(definitionOf([{ field: 'text', query: 'release' }])).match).toEqual([{ kind: 'text', query: 'release' }]);
+    expect(validate(form).valid).toBe(true);
+  });
+
+  it.each([
+    ['blank', '  ', () => m['feeds.builder.condition_values_required']()],
+    ['over the limit', 'a'.repeat(201), () => m['feeds.validation.keyword']({ max: limits.maxTextQueryLength })],
+    ['holding a control character', 'a\tb', () => m['feeds.validation.keyword']({ max: limits.maxTextQueryLength })],
+  ])('refuses a keyword that is %s', (_label, query, message) => {
+    const row = keyword(query);
+
+    expect(validate(formWith([row])).rowErrors[row.id]).toBe(message());
+  });
+
+  it('allows one keyword, among the conditions pages must meet', () => {
+    const [first, second, excluded] = [keyword('a'), keyword('b'), keyword('c')];
+
+    expect(validate(formWith([first, second], [excluded])).rowErrors).toEqual({
+      [second.id]: m['feeds.builder.keyword_duplicate'](),
+      [excluded.id]: m['feeds.builder.keyword_duplicate'](),
+    });
+  });
+
+  it('gives the wiki reason for a keyword it cannot evaluate, and says nothing new for an unknown code', () => {
+    const row = keyword('a');
+
+    expect(validate(formWith([row]), rebuild).rowErrors[row.id]).toBe(m['feeds.view.keyword_unavailable_rebuild_required']());
+    expect(keywordStateOf(rebuild).unavailableReason).toContain('crowi-admin rebuild search');
+    expect(keywordStateOf(conditions).unavailableReason).toBe(m['feeds.view.degraded_keyword']());
+    expect(keywordStateOf(available)).toEqual({ lagMs: 10_000 });
+    expect(keywordUnavailableReason('later-code')).toBeUndefined();
+    expect(keywordFailureMessage('unreachable')).toBe(m['feeds.view.keyword_error']());
+  });
+
+  it('words a refused save by the code of the response', () => {
+    const form = formWith([keyword('a')]);
+    const issues = parseFeedValidationDetails({ fieldErrors: { definition: ['definition.match.0.field: server'] }, formErrors: [] });
+    const localized = (code?: string) => localizeFeedValidationErrors(issues, form, limits, 0, catalog, code).rowErrors[form.match[0].id];
+
+    expect(localized('not-configured')).toBe(m['feeds.view.keyword_unavailable_not_configured']());
+    expect(localized(undefined)).toBe(m['feeds.validation.keyword']({ max: limits.maxTextQueryLength }));
+  });
+
+  it('leaves the saved definition alone while its keyword cannot be evaluated', () => {
+    const definition = definitionOf([{ field: 'text', query: 'release' }, PATH]);
+    const changed = formOf([{ field: 'text', query: 'other' }, PATH]);
+    const fields = { ...FIELDS, name: 'New' };
+
+    expect(buildUpdateFeedPayload(initialOf(definition), changed, fields, limits, catalog, true)).toEqual({ name: 'New' });
+    expect(buildUpdateFeedPayload(initialOf(definition), changed, fields, limits, catalog)).toHaveProperty('definition');
   });
 });

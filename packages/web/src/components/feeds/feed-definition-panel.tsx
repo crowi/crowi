@@ -88,6 +88,8 @@ function ConditionValue({ row }: { row: FeedDefinitionViewRow }) {
           ))}
         </>
       );
+    case 'text':
+      return <div className="whitespace-pre-wrap [overflow-wrap:anywhere]">{row.query}</div>;
     case 'locked':
       return <div>{m['feeds.view.locked_condition']()}</div>;
   }

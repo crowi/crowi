@@ -32,7 +32,16 @@
     }
   },
   "mappings": {
+    "_meta": {
+      "crowi_feed_time_sort": 1
+    },
     "properties": {
+      "page_id": {
+        "type": "keyword"
+      },
+      "feed_time_eligible": {
+        "type": "boolean"
+      },
       "path": {
         "type": "text",
         "fields": {

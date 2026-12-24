@@ -2,7 +2,7 @@ import mongoose, { Schema, Types } from 'mongoose';
 
 import type { PluginContext, SearchAuthorizationFilter, SearchQuery } from '@crowi/plugin-api';
 
-import { SEARCH_BATCH_SIZE, buildSnippet, createMongoSearchDriver } from '../driver';
+import { SEARCH_BATCH_SIZE, TIME_SORT_BATCH_SIZE, TIME_SORT_CANDIDATE_CAP, TIME_SORT_MAX_TIME_MS, buildSnippet, createMongoSearchDriver } from '../driver';
 import { keywordRegex } from '../query-builder';
 import { startTestMongo, type TestMongo } from './setup';
 
@@ -611,5 +611,280 @@ describe('同一fixtureでlive queryのhits/total、no rebuild', () => {
     await seedPage({ path: '/fixture/late', body: 'fixture body', grant: 1, effectiveAccessPolicyId: policy });
     const after = await driver.query({ q: 'fixture', viewer, authorization: modelAuthorization({ allowedPolicyIds: [policy.toString()] }) } as SearchQuery);
     expect(after.total).toBe(2);
+  });
+});
+
+describe('newest-first walk (sort: updatedAtDesc)', () => {
+  const at = (minutes: number) => new Date(Date.parse('2026-05-01T00:00:00.000Z') + minutes * 60_000);
+
+  /** Insert a Page and its Revision exactly as given: nothing is cast, so stored types are what the walk sees. */
+  async function insert(
+    spec: {
+      path: string;
+      body?: string;
+      updatedAt?: unknown;
+      revision?: unknown;
+      rev?: Record<string, unknown> | ((pageId: Types.ObjectId) => Record<string, unknown>);
+    } & Record<string, unknown>,
+  ): Promise<string> {
+    const { body = '', updatedAt = at(0), rev, revision, ...page } = spec;
+    const _id = new Types.ObjectId();
+    const revisionId = new Types.ObjectId();
+    await Revision.collection.insertOne({ _id: revisionId, body, page: _id, ...(typeof rev === 'function' ? rev(_id) : rev) });
+    await Page.collection.insertOne({
+      _id,
+      status: 'published',
+      grant: 1,
+      grantedUsers: [],
+      revision: revision === undefined ? revisionId : revision,
+      updatedAt,
+      ...page,
+    });
+    return _id.toString();
+  }
+
+  /** Bulk pages with strictly descending dates, oldest last. */
+  async function insertMany(count: number, spec: (i: number) => { path: string; body: string; minutes: number }) {
+    const specs = Array.from({ length: count }, (_, i) => ({ ...spec(i), _id: new Types.ObjectId(), revision: new Types.ObjectId() }));
+    await Revision.collection.insertMany(specs.map((s) => ({ _id: s.revision, body: s.body, page: s._id })));
+    await Page.collection.insertMany(
+      specs.map((s) => ({ _id: s._id, path: s.path, status: 'published', grant: 1, grantedUsers: [], revision: s.revision, updatedAt: at(s.minutes) })),
+    );
+    return specs.map((s) => s._id.toString());
+  }
+
+  const driver = () => createMongoSearchDriver(makeCtx());
+  const walk = (q: Partial<SearchQuery> = {}) => driver().query({ q: 'needle', sort: 'updatedAtDesc', ...q });
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it('reports the capability', async () => {
+    await expect(driver().capabilities?.()).resolves.toEqual({ timeSort: true, indexLagMs: 0 });
+  });
+
+  it('matches path, current body and artifact path literally, newest first, breaking ties by id and skipping undated pages', async () => {
+    const tieLow = await insert({ path: '/a', body: 'needle', updatedAt: at(5) });
+    const tieHigh = await insert({ path: '/b', body: 'needle', updatedAt: at(5) });
+    const byPath = await insert({ path: '/needle-title', updatedAt: at(9) });
+    const artifactByPath = await insert({ path: '/needle-artifact', contentType: 'artifact', updatedAt: at(3) });
+    await insert({ path: '/artifact-body', body: 'needle', contentType: 'artifact', updatedAt: at(8) });
+    await insert({ path: '/old-body', body: 'none', updatedAt: at(7) });
+    await insert({ path: '/string-date', body: 'needle', updatedAt: '2026-06-01T00:00:00.000Z' });
+    await insert({ path: '/no-date', body: 'needle', updatedAt: null });
+    await insert({ path: '/string-pointer', body: 'needle', revision: 'not-an-object-id', updatedAt: at(6) });
+
+    const res = await walk();
+
+    expect(res.hits.map((h) => h.id)).toEqual([byPath, tieHigh, tieLow, artifactByPath]);
+    expect(res.hits[0]).toEqual({ id: byPath, path: '/needle-title', updatedAt: at(9).toISOString() });
+    expect(res.total).toBe(0);
+    expect(res.next).toBeUndefined();
+
+    // A position between the two tied pages continues with the other one.
+    const tied = { updatedAtMax: at(5).toISOString(), limit: 1 };
+    const high = await walk(tied);
+    expect(high.hits.map((h) => h.id)).toEqual([tieHigh]);
+    const low = await walk({ ...tied, after: high.next });
+    expect(low.hits.map((h) => h.id)).toEqual([tieLow]);
+  });
+
+  it('treats the keyword as literal text and an empty keyword as no hits', async () => {
+    await insert({ path: '/dot', body: 'a.c' });
+    await insert({ path: '/abc', body: 'abc' });
+    expect((await walk({ q: 'a.c' })).hits.map((h) => h.path)).toEqual(['/dot']);
+    await expect(walk({ q: '   ' })).resolves.toMatchObject({ total: 0, hits: [] });
+  });
+
+  it('matches the same pages as the ranked search for case folding beyond ASCII', async () => {
+    await insert({ path: '/k-lower', body: 'key' });
+    await insert({ path: '/k-upper', body: 'KEY' });
+    await insert({ path: '/kelvin', body: '\u212Aey' });
+    await insert({ path: '/s-long', body: 'gla\u017F' });
+    await insert({ path: '/\u212Aey-path' });
+    await insert({ path: '/gla\u017F-path' });
+
+    for (const q of ['key', 'glas']) {
+      const ranked = await driver().query({ q });
+      const timed = await walk({ q });
+      expect(ranked.hits.length).toBeGreaterThan(0);
+      expect(timed.hits.map((h) => h.id).sort()).toEqual(ranked.hits.map((h) => h.id).sort());
+    }
+  });
+
+  it('honours the bound and the position, and chains full pages through next without gaps', async () => {
+    const ids = await insertMany(5, (i) => ({ path: `/p${i}`, body: 'needle', minutes: 100 - i }));
+
+    const seen: string[] = [];
+    let after: SearchQuery['after'];
+    for (let i = 0; i < 6; i++) {
+      const res = await walk({ limit: 2, after });
+      seen.push(...res.hits.map((h) => h.id));
+      if (res.hits.length === 2) {
+        expect(res.next).toEqual({ updatedAt: res.hits[1].updatedAt, id: res.hits[1].id });
+      }
+      if (!res.next) break;
+      after = res.next;
+    }
+    expect(seen).toEqual(ids);
+
+    const bounded = await walk({ updatedAtMax: at(98).toISOString() });
+    expect(bounded.hits.map((h) => h.id)).toEqual(ids.slice(2));
+  });
+
+  it('returns a full page with a continuation even when nothing is left, then an empty end', async () => {
+    const ids = await insertMany(1, () => ({ path: '/only', body: 'needle', minutes: 1 }));
+    const first = await walk({ limit: 1 });
+    expect(first.hits.map((h) => h.id)).toEqual(ids);
+    expect(first.next).toBeDefined();
+    await expect(walk({ limit: 1, after: first.next })).resolves.toMatchObject({ hits: [] });
+  });
+
+  it('defaults the page size to 50 and caps it at 200', async () => {
+    await insertMany(201, (i) => ({ path: `/p${i}`, body: 'needle', minutes: 1000 - i }));
+    expect((await walk()).hits).toHaveLength(50);
+    expect((await walk({ limit: 9999 })).hits).toHaveLength(200);
+  });
+
+  it('stops after the candidate cap with an empty continuation from the last examined page', async () => {
+    const ids = await insertMany(TIME_SORT_CANDIDATE_CAP + 1, (i) => ({
+      path: `/p${i}`,
+      body: i === TIME_SORT_CANDIDATE_CAP ? 'needle' : 'other',
+      minutes: 100_000 - i,
+    }));
+
+    const first = await walk();
+    expect(first.hits).toEqual([]);
+    expect(first.next?.id).toBe(ids[TIME_SORT_CANDIDATE_CAP - 1]);
+
+    const second = await walk({ after: first.next });
+    expect(second.hits.map((h) => h.id)).toEqual([ids[TIME_SORT_CANDIDATE_CAP]]);
+    expect(second.next).toBeUndefined();
+  }, 60_000);
+
+  describe('limits and failures', () => {
+    let ids: string[];
+    beforeEach(async () => {
+      ids = await insertMany(TIME_SORT_BATCH_SIZE + 5, (i) => ({ path: `/p${i}`, body: i % 100 === 0 ? 'needle' : 'other', minutes: 10_000 - i }));
+    });
+
+    /** Make the nth Revision read fail with `error`. */
+    const failRevisionRead = (nth: number, error: Error) => {
+      const original = Revision.find.bind(Revision);
+      let calls = 0;
+      jest.spyOn(Revision, 'find').mockImplementation(((filter: never) => {
+        if (++calls === nth) throw error;
+        return original(filter);
+      }) as never);
+    };
+
+    it('keeps the finished batches when a later read runs out of time, without moving past the unfinished one', async () => {
+      failRevisionRead(2, Object.assign(new Error('timed out'), { code: 50 }));
+      const res = await walk();
+      expect(res.hits.map((h) => h.id)).toEqual([ids[0], ids[100]]);
+      expect(res.next?.id).toBe(ids[TIME_SORT_BATCH_SIZE - 1]);
+    });
+
+    it('rejects when the first batch runs out of time or a read fails for another reason', async () => {
+      failRevisionRead(1, Object.assign(new Error('timed out'), { code: 50 }));
+      await expect(walk()).rejects.toThrow('timed out');
+      jest.restoreAllMocks();
+      failRevisionRead(2, new Error('connection reset'));
+      await expect(walk()).rejects.toThrow('connection reset');
+    });
+
+    it('starts no read past the deadline and hands back the finished position', async () => {
+      // The clock passes the deadline while the second batch is being checked.
+      let now = 0;
+      let calls = 0;
+      jest.spyOn(Date, 'now').mockImplementation(() => now);
+      const original = Revision.find.bind(Revision);
+      const reads = jest.spyOn(Revision, 'find').mockImplementation(((filter: never) => {
+        if (++calls === 2) now = TIME_SORT_MAX_TIME_MS + 1;
+        return original(filter);
+      }) as never);
+
+      const res = await walk();
+
+      expect(res.hits.map((h) => h.id)).toEqual([ids[0], ids[100]]);
+      expect(res.next?.id).toBe(ids[TIME_SORT_BATCH_SIZE - 1]);
+      // The second batch's Revision query was built but never run.
+      expect(reads).toHaveBeenCalledTimes(2);
+    });
+
+    it('reads Pages and Revisions from the primary only, each within the time left', async () => {
+      let now = 0;
+      jest.spyOn(Date, 'now').mockImplementation(() => now);
+      // Every read spends some of the budget, so each limit must be smaller than the one before.
+      const original = mongoose.Query.prototype.maxTimeMS;
+      const maxTimeMS = jest.spyOn(mongoose.Query.prototype, 'maxTimeMS').mockImplementation(function (this: mongoose.Query<unknown, unknown>, ms: number) {
+        now += 100;
+        return original.call(this, ms);
+      });
+      const read = jest.spyOn(mongoose.Query.prototype, 'read');
+      const exec = jest.spyOn(mongoose.Query.prototype, 'exec');
+      await walk({ limit: 1 });
+      expect(exec.mock.calls.length).toBe(3);
+      expect(read.mock.calls.map(([preference]) => preference)).toEqual(['primary', 'primary', 'primary']);
+      expect(maxTimeMS.mock.calls.map(([ms]) => ms)).toEqual([TIME_SORT_MAX_TIME_MS, TIME_SORT_MAX_TIME_MS - 100, TIME_SORT_MAX_TIME_MS - 200]);
+    });
+  });
+
+  describe('authorization before the walk', () => {
+    const viewer = { id: new Types.ObjectId().toString(), username: 'viewer' };
+
+    it('returns the same hits and position however many hidden pages are added', async () => {
+      const open = await insert({ path: '/open', body: 'needle', updatedAt: at(1) });
+      const before = await walk({ viewer, authorization: legacyAuthorization(), limit: 1 });
+      await insert({ path: '/hidden', body: 'needle', grant: 4, updatedAt: at(9) });
+      await insert({ path: '/hidden-2', body: 'needle', grant: 4, updatedAt: at(8) });
+      const afterwards = await walk({ viewer, authorization: legacyAuthorization(), limit: 1 });
+      expect(before.hits.map((h) => h.id)).toEqual([open]);
+      expect(afterwards).toMatchObject({ hits: before.hits, next: before.next });
+    });
+
+    it('applies model authorization and refuses an unavailable one', async () => {
+      const policy = new Types.ObjectId();
+      const allowed = await insert({ path: '/allowed', body: 'needle', grant: 4, effectiveAccessPolicyId: policy });
+      await insert({ path: '/public-unpointed', body: 'needle' });
+      const res = await walk({ viewer, authorization: modelAuthorization({ allowedPolicyIds: [policy.toString()] }) });
+      expect(res.hits.map((h) => h.id)).toEqual([allowed]);
+      await expect(walk({ viewer, authorization: modelAuthorization({ modelState: 'unavailable' }) })).rejects.toThrow(/unavailable/);
+    });
+
+    it('never counts a match from a Revision that does not belong to the page', async () => {
+      const owner = new Types.ObjectId();
+      // Readable page A whose pointer names a non-public page's matching Revision.
+      const secretRevision = new Types.ObjectId();
+      await Revision.collection.insertOne({ _id: secretRevision, body: 'needle', page: owner });
+      await insert({ path: '/points-elsewhere', body: 'other', revision: secretRevision });
+      const wellFormed = (pageId: unknown) => ({ id: new Types.ObjectId(), pageId, accessVectorDigest: 'd' });
+      await insert({ path: '/stage-other-page', body: 'needle', rev: { authorizationStage: wellFormed(new Types.ObjectId()) } });
+      await insert({ path: '/stage-null', body: 'needle', rev: { authorizationStage: null } });
+      // Each stage below names the candidate Page itself and is broken in exactly one field.
+      const broken: Array<[string, (pageId: Types.ObjectId) => Record<string, unknown>]> = [
+        ['no-digest', (pageId) => ({ id: new Types.ObjectId(), pageId })],
+        ['numeric-digest', (pageId) => ({ ...wellFormed(pageId), accessVectorDigest: 1 })],
+        ['no-id', (pageId) => ({ pageId, accessVectorDigest: 'd' })],
+        ['string-id', (pageId) => ({ ...wellFormed(pageId), id: new Types.ObjectId().toString() })],
+        ['no-page-id', () => ({ id: new Types.ObjectId(), accessVectorDigest: 'd' })],
+        ['string-page-id', (pageId) => wellFormed(pageId.toString())],
+      ];
+      for (const [name, authorizationStage] of broken) {
+        await insert({ path: `/stage-${name}`, body: 'needle', rev: (pageId) => ({ authorizationStage: authorizationStage(pageId) }) });
+      }
+      // The candidate's own id, stored as a string: only the type of `page` is wrong.
+      await insert({ path: '/page-wrong-type', body: 'needle', rev: (pageId) => ({ page: pageId.toString() }) });
+
+      const stagedRevision = new Types.ObjectId();
+      const committed = new Types.ObjectId();
+      await Page.collection.insertOne({ _id: committed, path: '/staged-ok', status: 'published', grant: 1, revision: stagedRevision, updatedAt: at(3) });
+      await Revision.collection.insertOne({ _id: stagedRevision, body: 'needle', page: committed, authorizationStage: wellFormed(committed) });
+      const legacyRow = await insert({ path: '/ownerless', body: 'needle', rev: { page: null }, updatedAt: at(2) });
+      const plain = await insert({ path: '/committed', body: 'needle', updatedAt: at(1) });
+
+      const res = await walk();
+
+      expect(res.hits.map((h) => h.id)).toEqual([committed.toString(), legacyRow, plain]);
+    });
   });
 });

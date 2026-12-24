@@ -108,7 +108,26 @@ export type FeedPageReadInput = Readonly<{
 }>;
 export type FeedPageReadResult = Readonly<{ rows: readonly PageListRowSource[]; hasMore: boolean }>;
 
+/** A position of a Page that has an update time. */
+export type DatedFeedPosition = Readonly<{ updatedAt: Date; id: string }>;
+export type FeedPositionReadInput = Readonly<{
+  scope: PageListReadScope;
+  /** At most 200 for `findFeedCandidates`, at most 1005 for `findReadableFeedPositions`. */
+  candidates: readonly DatedFeedPosition[];
+  upperBound: Date;
+  cursor?: FeedPosition;
+  since?: FeedPosition;
+}>;
+export type FeedCandidateReadInput = FeedPositionReadInput & Readonly<{ plan: FeedQueryPlan }>;
+
 export type PageRepository = Readonly<{
+  /**
+   * The rows of the candidates that are still published Pages `scope` may read, at exactly the candidate's `updatedAt`,
+   * that the Page conditions of `plan` select. In no particular order; read from the primary.
+   */
+  findFeedCandidates: (input: FeedCandidateReadInput) => Promise<readonly PageListRowSource[]>;
+  /** Which candidates are published Pages `scope` may read at exactly that `updatedAt`, whatever a feed selects. */
+  findReadableFeedPositions: (input: FeedPositionReadInput) => Promise<readonly DatedFeedPosition[]>;
   /** Published Pages `scope` may read that `plan` selects, between the two positions, newest `updatedAt` then id first. */
   findFeedPage: (input: FeedPageReadInput) => Promise<FeedPageReadResult>;
   /** Pages `creatorId` created that `scope` may read, newest `createdAt` first. `total` counts the same set. */

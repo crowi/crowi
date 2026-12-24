@@ -130,6 +130,95 @@ describe('feed page query', () => {
     expect((await repository.findFeedPage({ scope, plan: { match: [], exclude: [creator([])] }, limit: 5 })).rows).toHaveLength(5);
   });
 
+  it('reads search candidates at their exact time, under the scope, lifecycle, plan and bounds, from the primary', async () => {
+    const repository = createMongoosePageRepository(crowi.model('Page'), crowi);
+    const scope = await scopeOf();
+    const stored = await collectionOf('pages')
+      .find({ path: { $in: [`${ROOT}/sub/p0`, `${ROOT}/sub/p10`, `${ROOT}/p1`, `${ROOT}/p2`] } })
+      .toArray();
+    const positionOf = (path: string) => {
+      const doc = stored.find((page) => page.path === path) as { _id: Types.ObjectId; updatedAt: Date };
+      return { id: doc._id.toHexString(), updatedAt: doc.updatedAt };
+    };
+    const stale = { ...positionOf(`${ROOT}/p2`), updatedAt: new Date(positionOf(`${ROOT}/p2`).updatedAt.getTime() + 1) };
+    const candidates = [positionOf(`${ROOT}/sub/p10`), positionOf(`${ROOT}/sub/p0`), positionOf(`${ROOT}/p1`), stale];
+    const upperBound = new Date('2026-05-01T00:00:00Z');
+
+    const capture = captureQueries();
+    let rows: Awaited<ReturnType<typeof repository.findFeedCandidates>>;
+    try {
+      rows = await repository.findFeedCandidates({ scope, plan: anchored, candidates, upperBound });
+    } finally {
+      capture.restore();
+    }
+    expect(rows.map((row) => row.path).sort()).toEqual([`${ROOT}/sub/p0`, `${ROOT}/sub/p10`]);
+    const finds = capture.records.filter((record) => record.model === 'Page');
+    expect(finds).toHaveLength(1);
+    expect(finds[0].options).toMatchObject({ maxTimeMS: 2000, readPreference: expect.objectContaining({ mode: 'primary' }) });
+    // The access projection of the same request finds the document each row was read from.
+    expect(rows.every((row) => repository.listStorage.getRowPage(row, scope) !== undefined)).toBe(true);
+
+    const positionCapture = captureQueries();
+    let positions: Awaited<ReturnType<typeof repository.findReadableFeedPositions>>;
+    try {
+      positions = await repository.findReadableFeedPositions({ scope, candidates, upperBound });
+    } finally {
+      positionCapture.restore();
+    }
+    const positionFinds = positionCapture.records.filter((record) => record.model === 'Page');
+    expect(positionFinds).toHaveLength(1);
+    expect(positionFinds[0].options).toMatchObject({ maxTimeMS: 2000, readPreference: expect.objectContaining({ mode: 'primary' }) });
+    expect(positions.map((position) => position.id).sort()).toEqual(
+      candidates
+        .slice(0, 3)
+        .map((position) => position.id)
+        .sort(),
+    );
+    expect(Object.keys(positions[0]).sort()).toEqual(['id', 'updatedAt']);
+
+    const at = positionOf(`${ROOT}/sub/p10`);
+    const bounded = async (extra: object) =>
+      (await repository.findReadableFeedPositions({ scope, candidates, upperBound, ...extra })).map((position) => position.id);
+    expect(await bounded({ cursor: at })).not.toContain(at.id);
+    expect(await bounded({ since: at })).not.toContain(at.id);
+    expect(await bounded({ upperBound: positionOf(`${ROOT}/p1`).updatedAt })).not.toContain(at.id);
+    expect(await repository.findFeedCandidates({ scope, plan: anchored, candidates: [], upperBound })).toEqual([]);
+  });
+
+  it('reads no search candidate the reader may not be shown, even at its exact time', async () => {
+    const repository = createMongoosePageRepository(crowi.model('Page'), crowi);
+    const scope = await scopeOf();
+    const other = new Types.ObjectId();
+    const updatedAt = new Date('2026-02-01T00:00:00Z');
+    const hidden = {
+      draft: { status: 'draft' },
+      stub: { redirectTo: `${ROOT}/p1` },
+      private: { grant: 4, grantedUsers: [other], creator: other },
+      visible: {},
+    };
+    const ids = new Map(Object.keys(hidden).map((name) => [name, new Types.ObjectId()]));
+    await collectionOf('pages').insertMany(
+      Object.entries(hidden).map(([name, fields]) => ({
+        _id: ids.get(name),
+        path: `${ROOT}/sub/unreadable-${name}`,
+        status: 'published',
+        grant: 1,
+        grantedUsers: [],
+        creator: user.user._id,
+        lastUpdateUser: user.user._id,
+        redirectTo: null,
+        createdAt: updatedAt,
+        updatedAt,
+        ...fields,
+      })),
+    );
+    const candidates = [...ids.values()].map((id) => ({ id: id.toHexString(), updatedAt }));
+    const upperBound = new Date('2026-05-01T00:00:00Z');
+    const visible = ids.get('visible')?.toHexString();
+    expect((await repository.findFeedCandidates({ scope, plan: anchored, candidates, upperBound })).map((row) => row.id)).toEqual([visible]);
+    expect((await repository.findReadableFeedPositions({ scope, candidates, upperBound })).map((position) => position.id)).toEqual([visible]);
+  });
+
   const stagesOf = async (plan: FeedQueryPlan): Promise<string[]> => {
     const explained = (await crowi
       .model('Page')

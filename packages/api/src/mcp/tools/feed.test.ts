@@ -127,6 +127,31 @@ describe('feed MCP tools', () => {
     expectFenced(legacy, [], ['author.roles: unavailable. Role conditions require page access policies.']);
   });
 
+  it.each([
+    [{ field: 'text', available: true, indexLagMs: 10000 }, 'text: available (a saved page may take 10000 ms to show up)'],
+    [{ field: 'text', available: true, indexLagMs: 0 }, 'text: available\n'],
+    [
+      { field: 'text', available: false, unavailableReason: 'Configure the active search driver to enable keyword feeds.' },
+      'text: unavailable. Configure the active search driver to enable keyword feeds.',
+    ],
+  ])('repeats whether the keyword condition works outside the fence', (text, line) => {
+    expectFenced(mapFeedSchemaResult({ conditions: [text], roles: [] }), [], [line]);
+  });
+
+  it('keeps a keyword inside the definition fence', () => {
+    const result = mapFeedResult({ feed: { ...summary, definition: { ...definition, match: [{ field: 'text', query: 'FEED_KEYWORD' }] } } });
+    expectFenced(result, ['FEED_KEYWORD'], ['feed-id-1']);
+  });
+
+  it('says how a keyword is evaluated where a definition is described, saved or read', () => {
+    const descriptionOf = (name: string) => (feedTools.find((tool) => tool.name === name) as (typeof feedTools)[number]).description;
+    for (const name of ['crowi_preview_feed', 'crowi_read_feed']) {
+      for (const phrase of ['one keyword', 'index lag', 'nextCursor', '503']) expect(descriptionOf(name)).toContain(phrase);
+    }
+    for (const name of ['crowi_create_feed', 'crowi_update_feed']) expect(descriptionOf(name)).toContain('cannot evaluate it');
+    expect(descriptionOf('crowi_describe_feed_schema')).toContain('literally and case-insensitively');
+  });
+
   it('keeps a hidden role and the notice as the route returned them', () => {
     const roles = { field: 'author', roles: [{ hidden: true }] };
     const result = mapFeedResult({ feed: { ...summary, definition: { ...definition, match: [roles] } }, notice: NOTICE });
@@ -195,6 +220,9 @@ describe('feed MCP tools', () => {
       'describe → preview → create',
       'viewer: true',
       'search driver',
+      'newest first',
+      'index lag',
+      '503',
       'crowi_describe_feed_schema',
       'createdAt',
       'draft was first opened',
