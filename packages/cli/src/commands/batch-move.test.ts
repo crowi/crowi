@@ -624,3 +624,59 @@ describe('crowi batch-move --reverse over more than one table (AC-26)', () => {
     expect(stderrText()).toContain(`1 row was moved back. Run \`crowi batch-move --reverse ${OP}\` again to continue.`);
   });
 });
+
+// --- AC-21..AC-23 -----------------------------------------------------------
+
+const doc = (lang: 'en' | 'ja', page: string): string => readFileSync(join(__dirname, '../../../../apps/crowi-site/content/docs', lang, `${page}.mdx`), 'utf8');
+
+/** The section under `heading`, up to the next heading of the same or a higher level. */
+const section = (lang: 'en' | 'ja', page: string, heading: string): string => {
+  const [, body] = doc(lang, page).split(`\n${heading}\n`);
+  expect({ lang, page, heading, found: body !== undefined }).toMatchObject({ found: true });
+  const level = heading.indexOf(' ');
+  return body.split(new RegExp(`\\n#{1,${level}} `))[0];
+};
+
+describe('the published guides (AC-21..AC-23)', () => {
+  it.each([
+    [
+      'en',
+      '## Moving many pages at once',
+      ['reorg.csv', 'cannot be opened', 'start with the newest', 'up to 100 rows', 'more than 500 pages', 'current names'],
+    ],
+    ['ja', '## 多くのページをまとめて移動する', ['reorg.csv', '開けず', '新しいバッチから順に', '100 行まで', '500 を超える', '今の名前']],
+  ] as const)('%s guide/pages walks through reorganizing one area and moving it back', (lang, heading, words) => {
+    const text = section(lang, 'guide/pages', heading);
+    for (const word of [...words, '--reverse', 'crowi mv --recursive', '/a/y']) expect(text).toContain(word);
+  });
+
+  it.each(['en', 'ja'] as const)('%s names the three MCP tools and the batch-move flags', (lang) => {
+    for (const page of ['guide/mcp', 'reference/api']) {
+      for (const tool of ['crowi_batch_move', 'crowi_batch_move_status', 'crowi_batch_move_reverse']) expect(doc(lang, page)).toContain(`\`${tool}\``);
+    }
+    const guide = doc(lang, 'guide/cli');
+    for (const word of ['crowi batch-move reorg.csv', '"moves"', '--preview', '--reverse', '--print-table', '--resume', '--yes']) expect(guide).toContain(word);
+    const reference = doc(lang, 'reference/cli');
+    for (const word of ['| `batch-move [file]` |', 'include_descendants', '--preview', '--reverse', '--print-table', '--resume', '--yes']) {
+      expect(reference).toContain(word);
+    }
+  });
+
+  it.each([
+    ['en', '### A batch move that stopped', 'Do not use `repoint-page`'],
+    ['ja', '### まとめての移動が止まったとき', '`repoint-page` を使わないでください'],
+  ] as const)('%s operations/admin tells how to settle a stopped batch', (lang, heading, warning) => {
+    const text = section(lang, 'operations/admin', heading);
+    for (const word of [
+      'recovery/sweep',
+      'crowi-admin access-repair',
+      'resume-operation',
+      'close-unproven-operation',
+      'adopt-marker',
+      'crowi batch-move --reverse',
+    ]) {
+      expect(text).toContain(word);
+    }
+    expect(text).toContain(warning);
+  });
+});

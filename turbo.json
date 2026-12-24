@@ -92,6 +92,15 @@
         "^build"
       ]
     },
+    "@crowi/cli#test": {
+      "dependsOn": [
+        "^build"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "$TURBO_ROOT$/apps/crowi-site/content/docs/**"
+      ]
+    },
     "@crowi/runner-app#build": {
       "dependsOn": [
         "^build"
