@@ -5,7 +5,7 @@
  * converts them to its storage representation and supplies the repository, the shared fixture says what it must
  * answer.
  */
-import type { RevisionListRow, RevisionListUser, RevisionReadScope, RevisionRepository } from 'src/repository/revision-repository';
+import type { RevisionListRow, RevisionUser, RevisionReadScope, RevisionRepository } from 'src/repository/revision-repository';
 
 export const fixtureId = (prefix: string, n: number): string => `${prefix}${n.toString(16).padStart(24 - prefix.length, '0')}`;
 const pageIdOf = (n: number) => fixtureId('a1', n);
@@ -156,9 +156,9 @@ export function revisionListFixture(): RevisionListFixture {
 
   // Related users and optional historical fields.
   const projection = (() => {
-    const a = addUser({ username: 'rl-a', name: 'A Name', email: 'rl-a@example.com', image: 'https://img.example.com/a.png' });
-    const b = addUser({ username: 'rl-b', email: 'rl-b@example.com' });
-    const c = addUser({ username: 'rl-c', name: null, email: 'rl-c@example.com' });
+    const a = addUser({ username: 'rl-a', name: 'A Name', email: 'rl-a@example.com', image: 'https://img.example.com/a.png', status: 2 });
+    const b = addUser({ username: 'rl-b', email: 'rl-b@example.com', status: 3 });
+    const c = addUser({ username: 'rl-c', name: null, email: 'rl-c@example.com', status: 2 });
     const missing = userIdOf(950);
     const pageId = addPage(null, null);
     const p1 = addRevision(pageId, 1, { author: a._id, savedBy: b._id, contributors: [a._id, missing, c._id], editVia: 'web', contentType: 'artifact' });
@@ -173,6 +173,7 @@ export function revisionListFixture(): RevisionListFixture {
       email: u.email,
       ...(u.image === undefined ? {} : { image: u.image }),
       createdAt: (u.createdAt as Date).toISOString(),
+      status: u.status,
     });
     const row = (id: string, seconds: number, rest: Record<string, unknown>) => ({
       id,
@@ -240,17 +241,18 @@ const byStoredDateThenId = (x: RawRevision, y: RawRevision): number => {
   return x._id < y._id ? 1 : -1;
 };
 
-const toUser = (raw: RawUser): RevisionListUser => ({
+const toUser = (raw: RawUser): RevisionUser => ({
   id: raw._id,
   username: raw.username,
-  ...('name' in raw ? { name: raw.name as string | null } : {}),
+  name: raw.name as string | null | undefined,
   email: raw.email,
   image: raw.image as string | undefined,
   createdAt: raw.createdAt as Date,
+  status: raw.status as number | undefined,
 });
 
 export function createInMemoryRevisionRepository(fixture: RevisionListFixture): Pick<RevisionRepository, 'listReachable'> {
-  const userOf = (ref: unknown): RevisionListUser | undefined => {
+  const userOf = (ref: unknown): RevisionUser | undefined => {
     const found = fixture.users.find((user) => user._id === ref);
     return found ? toUser(found) : undefined;
   };
@@ -263,7 +265,7 @@ export function createInMemoryRevisionRepository(fixture: RevisionListFixture): 
       const rows = window.slice(0, limit).map((doc): RevisionListRow => {
         const savedBy = userOf(doc.savedBy);
         const contributors = Array.isArray(doc.contributors)
-          ? doc.contributors.map(userOf).filter((user): user is RevisionListUser => user !== undefined)
+          ? doc.contributors.map(userOf).filter((user): user is RevisionUser => user !== undefined)
           : undefined;
         return {
           id: doc._id,
@@ -338,10 +340,6 @@ export function describeRevisionListRepositoryContract(
       const page = await list(fixture.projection.pageId, { offset: 0, limit: 200 });
       expect(page.hasNext).toBe(false);
       expect(json(page.rows)).toStrictEqual(fixture.projection.expected);
-      // JSON cannot tell an absent `name` from an undefined one, so the missing key is asserted on the rows themselves.
-      const withoutName = page.rows.flatMap((row) => [row.author, row.savedBy, ...(row.contributors ?? [])]).filter((user) => user?.username === 'rl-b');
-      expect(withoutName.length).toBeGreaterThan(0);
-      for (const user of withoutName) expect(user && 'name' in user).toBe(false);
     });
 
     it('orders by stored dates before applying display defaults', async () => {

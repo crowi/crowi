@@ -1,4 +1,4 @@
-import type { RevisionDetailAuthor, RevisionDetailRow } from 'src/repository/revision-repository';
+import type { RevisionUser, RevisionDetailRow } from 'src/repository/revision-repository';
 import type { ListPagesSort, PageContentType } from '@crowi/api-contract';
 
 import type { PageListReadScope } from 'src/service/page-list-read-scope';
@@ -14,8 +14,8 @@ export type PageListRowSource = Readonly<{
   redirectTo?: string | null;
   status?: string | null;
   grant?: number;
-  creator: RevisionDetailAuthor | null;
-  lastUpdateUser: RevisionDetailAuthor | null;
+  creator: RevisionUser | null;
+  lastUpdateUser: RevisionUser | null;
   commentCount?: number;
   /** As the model getter returned it: an object, or whatever legacy data held (a non-object JSON value, an unparsable string). */
   extended?: unknown;
@@ -32,7 +32,7 @@ export type PageListResult = Readonly<{ rows: readonly PageListRowSource[]; tota
 export type PageViewReadEvidence = Readonly<{ kind: 'allowed' }> & PageViewReadScope;
 
 /** Stored dates are Dates (or absent); a value that is not a Date is null. */
-export type PageViewAuthorRow = Readonly<Omit<RevisionDetailAuthor, 'createdAt'> & { createdAt: Date | null }>;
+export type PageViewAuthorRow = Readonly<Omit<RevisionUser, 'createdAt'> & { createdAt: Date | null }>;
 export type PageViewRevisionRow = Readonly<
   Omit<RevisionDetailRow, 'createdAt' | 'author'> & {
     createdAt: Date | null;

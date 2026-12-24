@@ -3,41 +3,20 @@ import { Types } from 'mongoose';
 import type { RevisionDocument, RevisionModel } from 'src/models/revision';
 import { guarded, isObjectId } from 'src/models/authorization-model-support';
 import { revisionReachabilityClauseFor } from 'src/service/page-access/revision-reachability';
-import {
-  DELETED_USER_PROFILE,
-  isDeletedUserStatus,
-  isPopulatedUser,
-  isPopulatedUserRef,
-  type PopulatedUserRef,
-  toPlainPageUserSource,
-} from 'src/util/ts-rest-helpers';
+import { isPopulatedUserRef, type PopulatedUserRef, resolvePageUserSource, toPlainPageUserSource } from 'src/util/ts-rest-helpers';
 
 import type {
   RevisionDetailRow,
   RevisionListPage,
   RevisionListRow,
-  RevisionListUser,
+  RevisionUser,
   RevisionListWindow,
   RevisionReadScope,
   RevisionRepository,
   RevisionRenderMeta,
 } from '../revision-repository';
 
-const toRevisionListUser = (value: unknown): RevisionListUser | undefined => {
-  if (isPopulatedUserRef(value) && isDeletedUserStatus(value.status)) {
-    const { name, username, email, image, deleted } = DELETED_USER_PROFILE;
-    return { id: value._id.toString(), username, name, email, image, createdAt: value.createdAt, deleted };
-  }
-  if (!isPopulatedUser(value)) return undefined;
-  return {
-    id: value._id.toString(),
-    username: value.username,
-    ...('name' in value ? { name: value.name } : {}),
-    email: value.email,
-    image: value.image,
-    createdAt: value.createdAt,
-  };
-};
+const toRevisionUser = (value: unknown): RevisionUser | undefined => resolvePageUserSource(value) ?? undefined;
 
 const toRevisionListRow = (revision: RevisionDocument): RevisionListRow => {
   const obj = revision.toObject() as {
@@ -45,14 +24,14 @@ const toRevisionListRow = (revision: RevisionDocument): RevisionListRow => {
     savedBy?: unknown;
     contributors?: unknown[];
   };
-  const savedBy = toRevisionListUser(obj.savedBy);
+  const savedBy = toRevisionUser(obj.savedBy);
   const contributors = Array.isArray(obj.contributors)
-    ? obj.contributors.map(toRevisionListUser).filter((user): user is RevisionListUser => user !== undefined)
+    ? obj.contributors.map(toRevisionUser).filter((user): user is RevisionUser => user !== undefined)
     : undefined;
   return {
     id: revision._id.toString(),
     path: revision.path,
-    author: toRevisionListUser(obj.author) ?? null,
+    author: toRevisionUser(obj.author) ?? null,
     ...(savedBy !== undefined ? { savedBy } : {}),
     ...(contributors !== undefined ? { contributors } : {}),
     ...(revision.editVia !== undefined ? { editVia: revision.editVia } : {}),
