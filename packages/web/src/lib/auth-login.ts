@@ -17,6 +17,14 @@ export type TwoFactorChallenge = Extract<LoginResult, { kind: 'two_factor_requir
 
 export type VerifyTwoFactorResult = { kind: 'authenticated'; username: string } | { kind: 'error'; message: string };
 
+/** The credentials were right but belong to someone other than the expected user; nothing was stored. */
+export type AccountMismatchResult = { kind: 'account_mismatch' };
+
+/** `undefined` expects nobody in particular; `null` expects someone unknown, which no sign-in can satisfy. */
+function isOtherAccount(userId: string, expectedUserId: string | null | undefined): boolean {
+  return expectedUserId !== undefined && (!expectedUserId || userId !== expectedUserId);
+}
+
 /**
  * Shared email/password login. Posts to `/auth/login`, and on a 200
  * persists the returned token pair via `storeTokens` (which also mirrors
@@ -29,7 +37,9 @@ export type VerifyTwoFactorResult = { kind: 'authenticated'; username: string } 
  * navigation / UI state and never stores tokens itself. The challenge
  * token of a 202 is only returned, never persisted.
  */
-export async function loginWithPassword(email: string, password: string): Promise<LoginResult> {
+export function loginWithPassword(email: string, password: string, expectedUserId?: undefined): Promise<LoginResult>;
+export function loginWithPassword(email: string, password: string, expectedUserId: string | null): Promise<LoginResult | AccountMismatchResult>;
+export async function loginWithPassword(email: string, password: string, expectedUserId?: string | null): Promise<LoginResult | AccountMismatchResult> {
   try {
     const response = await apiClient.auth.login.$post({
       json: { email, password },
@@ -37,6 +47,7 @@ export async function loginWithPassword(email: string, password: string): Promis
 
     if (response.status === 200) {
       const body = await response.json();
+      if (isOtherAccount(body.user.id, expectedUserId)) return { kind: 'account_mismatch' };
       storeTokens(body, body.expiresIn);
       // The login response already carries the signed-in user, so the
       // caller can compute its default landing path (`/user/<username>`)
@@ -60,13 +71,18 @@ export async function loginWithPassword(email: string, password: string): Promis
   }
 }
 
+type VerifyTwoFactorInput = { challengeToken: string; method: TwoFactorMethod; code: string };
+
 /** Second factor for a challenge returned by a sign-in route. Stores the token pair itself on success. */
-export async function verifyTwoFactor(input: { challengeToken: string; method: TwoFactorMethod; code: string }): Promise<VerifyTwoFactorResult> {
+export function verifyTwoFactor(input: VerifyTwoFactorInput, expectedUserId?: undefined): Promise<VerifyTwoFactorResult>;
+export function verifyTwoFactor(input: VerifyTwoFactorInput, expectedUserId: string | null): Promise<VerifyTwoFactorResult | AccountMismatchResult>;
+export async function verifyTwoFactor(input: VerifyTwoFactorInput, expectedUserId?: string | null): Promise<VerifyTwoFactorResult | AccountMismatchResult> {
   try {
     const response = await apiClient.auth['two-factor'].verify.$post({ json: input });
 
     if (response.status === 200) {
       const body = await response.json();
+      if (isOtherAccount(body.user.id, expectedUserId)) return { kind: 'account_mismatch' };
       storeTokens(body, body.expiresIn);
       return { kind: 'authenticated', username: body.user.username };
     }

@@ -7,6 +7,8 @@ const envMock = vi.fn<(key: string) => string | undefined>();
 vi.mock('./runtime-env', () => ({ env: (key: string) => envMock(key) }));
 
 import { apiBaseUrl, apiFetch, apiOrigin, resolveApiUrl } from './api-client';
+import { setEditorOwner } from './editor-reauth-account';
+import { mkAccessToken } from './test-utils/mocks';
 
 describe('api base resolution', () => {
   beforeEach(() => {
@@ -366,5 +368,166 @@ describe('apiFetch — passkeys', () => {
     expect(fetchMock).toHaveBeenCalledTimes(3);
     expect(headersOf(2).get('authorization')).toBe('Bearer access-2');
     for (const index of [0, 2]) expect(callOf(index)[1].credentials).toBe('include');
+  });
+});
+
+describe('apiFetch — inside an editor', () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+  let onExpired: ReturnType<typeof vi.fn<(event: Event) => void>>;
+  const respond = (status = 200, body: object = {}) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  const pairOf = (user: string, iat = 1) => ({ accessToken: mkAccessToken(user, iat), refreshToken: mkAccessToken(user, iat + 100) });
+  const store = (pair: { accessToken: string; refreshToken: string }) => {
+    localStorage.setItem('accessToken', pair.accessToken);
+    localStorage.setItem('refreshToken', pair.refreshToken);
+  };
+  const storedPair = () => ({ accessToken: localStorage.getItem('accessToken'), refreshToken: localStorage.getItem('refreshToken') });
+  const authorizationOf = (index: number) => new Headers((fetchMock.mock.calls[index] as [unknown, RequestInit])[1].headers).get('authorization');
+  const reasons = () => onExpired.mock.calls.map(([event]) => (event as CustomEvent<{ reason: string } | null>).detail?.reason);
+  const deferred = () => {
+    let resolve!: (response: Response) => void;
+    let reject!: (error: unknown) => void;
+    const promise = new Promise<Response>((res, rej) => {
+      resolve = res;
+      reject = rej;
+    });
+    return { promise, resolve, reject };
+  };
+
+  beforeEach(() => {
+    envMock.mockReset();
+    envMock.mockReturnValue(undefined);
+    localStorage.clear();
+    fetchMock = vi.fn(async () => respond());
+    vi.stubGlobal('fetch', fetchMock);
+    onExpired = vi.fn();
+    window.addEventListener('auth:session-expired', onExpired);
+    setEditorOwner('user-a');
+  });
+
+  afterEach(() => {
+    window.removeEventListener('auth:session-expired', onExpired);
+    setEditorOwner(undefined);
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+
+  it.each([
+    ['another account', mkAccessToken('user-b'), 'account-changed'],
+    ['an unreadable token', 'not-a-jwt', 'account-unknown'],
+  ])('sends nothing with %s and keeps it stored', async (_label, token, reason) => {
+    localStorage.setItem('accessToken', token);
+
+    expect((await apiFetch('/api/pages')).status).toBe(401);
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(localStorage.getItem('accessToken')).toBe(token);
+    expect(reasons()).toEqual([reason]);
+  });
+
+  it('answers 401 and raises the notice when both tokens are gone', async () => {
+    expect((await apiFetch('/api/pages')).status).toBe(401);
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(reasons()).toEqual(['expired']);
+  });
+
+  it('raises the notice on a 401 with no refresh token', async () => {
+    localStorage.setItem('accessToken', mkAccessToken('user-a'));
+    fetchMock.mockResolvedValue(respond(401));
+
+    expect((await apiFetch('/api/pages')).status).toBe(401);
+    expect(reasons()).toEqual(['expired']);
+  });
+
+  it('refreshes and resends for the editor account', async () => {
+    store(pairOf('user-a'));
+    const next = pairOf('user-a', 2);
+    fetchMock.mockResolvedValueOnce(respond(401)).mockResolvedValueOnce(respond(200, { ...next, expiresIn: 3600 }));
+
+    expect((await apiFetch('/api/pages')).status).toBe(200);
+
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(authorizationOf(2)).toBe(`Bearer ${next.accessToken}`);
+    expect(storedPair()).toEqual(next);
+    expect(reasons()).toEqual([]);
+  });
+
+  it('does not store a refresh answer for another account', async () => {
+    const mine = pairOf('user-a');
+    store(mine);
+    fetchMock.mockResolvedValueOnce(respond(401)).mockResolvedValueOnce(respond(200, { ...pairOf('user-b'), expiresIn: 3600 }));
+
+    expect((await apiFetch('/api/pages')).status).toBe(401);
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(storedPair()).toEqual(mine);
+  });
+
+  it.each(['success', 'failure', 'network error'] as const)('keeps a pair written by another tab while the refresh is out (%s)', async (outcome) => {
+    store(pairOf('user-a'));
+    const refresh = deferred();
+    fetchMock
+      .mockResolvedValueOnce(respond(401))
+      .mockResolvedValueOnce(respond(401))
+      .mockImplementationOnce(() => refresh.promise);
+    const requests = [apiFetch('/api/pages'), apiFetch('/api/pages')];
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(3));
+
+    const theirs = pairOf('user-b');
+    store(theirs);
+    if (outcome === 'success') refresh.resolve(respond(200, { ...pairOf('user-a', 2), expiresIn: 3600 }));
+    else if (outcome === 'failure') refresh.resolve(respond(401));
+    else refresh.reject(new TypeError('offline'));
+
+    const responses = await Promise.all(requests);
+    expect(responses.map((response) => response.status)).toEqual([401, 401]);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/auth/refresh'))).toHaveLength(1);
+    expect(storedPair()).toEqual(theirs);
+    expect(reasons()).toEqual(['account-changed']);
+  });
+
+  it('keeps the other pair, resends nothing and stays quiet when the answer lands after the editor is gone', async () => {
+    store(pairOf('user-a'));
+    const refresh = deferred();
+    fetchMock.mockResolvedValueOnce(respond(401)).mockImplementationOnce(() => refresh.promise);
+    const request = apiFetch('/api/pages');
+    await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+
+    const theirs = pairOf('user-b');
+    store(theirs);
+    setEditorOwner(undefined);
+    refresh.resolve(respond(401));
+
+    expect((await request).status).toBe(401);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(storedPair()).toEqual(theirs);
+    expect(reasons()).toEqual([]);
+  });
+
+  it('does not refresh with another account once a request it started is resolved after release', async () => {
+    store(pairOf('user-a'));
+    const first = deferred();
+    fetchMock.mockImplementationOnce(() => first.promise);
+    const request = apiFetch('/api/pages');
+
+    store(pairOf('user-b'));
+    setEditorOwner(undefined);
+    first.resolve(respond(401));
+
+    expect((await request).status).toBe(401);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(reasons()).toEqual([]);
+  });
+
+  it.each(['/api/auth/login', '/auth/login'])('sends %s without the stored session and never retries it', async (path) => {
+    store(pairOf('user-b'));
+    fetchMock.mockResolvedValue(respond(401));
+
+    expect((await apiFetch(path, { method: 'POST' })).status).toBe(401);
+
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(authorizationOf(0)).toBeNull();
+    expect((fetchMock.mock.calls[0] as [unknown, RequestInit])[1].credentials).toBe('include');
+    expect(reasons()).toEqual([]);
   });
 });

@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
-import { act } from 'react';
+import { act, StrictMode } from 'react';
 import { render, cleanup, screen, waitFor, fireEvent } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 
@@ -31,19 +31,23 @@ const { loginWithPassword, clearTokens } = vi.hoisted(() => ({
   clearTokens: vi.fn(),
 }));
 vi.mock('@/lib/auth-login', () => ({ loginWithPassword }));
-vi.mock('@/lib/auth-token', () => ({ clearTokens }));
+vi.mock('@/lib/auth-token', async (importActual) => ({ ...(await importActual<typeof import('@/lib/auth-token')>()), clearTokens }));
 
 import { m } from '@paraglide/messages.js';
+import { getEditorOwner } from './editor-reauth-account';
 import { SessionReauthProvider, useReauthSuppressed, isReauthSuppressed } from './session-reauth-context';
+import { mkAccessToken } from './test-utils/mocks';
 import { SessionReauthModal } from '@/components/editor/session-reauth-modal';
 
 // A spy on the real QueryClient so we can assert the token queries get
 // invalidated with `refetchType: 'active'` (the reconnect trigger).
 let invalidateSpy: ReturnType<typeof vi.fn>;
 
-function Harness({ email = 'editor@example.com' }: { email?: string | null }) {
+type HarnessProps = { email?: string | null; userId?: string | null };
+
+function Harness({ email = 'editor@example.com', userId = 'user-a' }: HarnessProps) {
   return (
-    <SessionReauthProvider pageId="page-1" currentEmail={email}>
+    <SessionReauthProvider pageId="page-1" currentUserId={userId} currentEmail={email}>
       {/* Sentinel standing in for the live editor (Y.Doc / CodeMirror).
           It must stay mounted across the whole reauth round-trip. */}
       <div data-testid="editor-sentinel">editor</div>
@@ -58,15 +62,31 @@ function SuppressionProbe() {
   return <div data-testid="suppressed">{String(suppressed)}</div>;
 }
 
-function renderHarness(props?: { email?: string | null }) {
+function renderHarness(props?: HarnessProps, { strict = false } = {}) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   invalidateSpy = vi.fn().mockResolvedValue(undefined);
   queryClient.invalidateQueries = invalidateSpy as unknown as typeof queryClient.invalidateQueries;
-  return render(
+  const tree = (next?: HarnessProps) => (
     <QueryClientProvider client={queryClient}>
-      <Harness {...props} />
-    </QueryClientProvider>,
+      <Harness {...next} />
+    </QueryClientProvider>
   );
+  const view = render(strict ? <StrictMode>{tree(props)}</StrictMode> : tree(props));
+  return { ...view, rerenderWith: (next: HarnessProps) => view.rerender(tree(next)) };
+}
+
+function storeSession(accessUser: string, refreshUser = accessUser) {
+  localStorage.setItem('accessToken', mkAccessToken(accessUser));
+  localStorage.setItem('refreshToken', mkAccessToken(refreshUser));
+}
+
+/** Another tab writes the access token (or removes it) and this tab hears of it. */
+function otherTabWrites(token: string | null) {
+  act(() => {
+    if (token === null) localStorage.removeItem('accessToken');
+    else localStorage.setItem('accessToken', token);
+    window.dispatchEvent(new StorageEvent('storage', { key: 'accessToken', newValue: token }));
+  });
 }
 
 function dispatchSessionExpired() {
@@ -79,10 +99,12 @@ beforeEach(() => {
   push.mockReset();
   loginWithPassword.mockReset();
   clearTokens.mockReset();
+  storeSession('user-a');
 });
 
 afterEach(() => {
   cleanup();
+  localStorage.clear();
 });
 
 describe('SessionReauthProvider + SessionReauthModal', () => {
@@ -156,10 +178,8 @@ describe('SessionReauthProvider + SessionReauthModal', () => {
     dispatchSessionExpired();
     expect(screen.getByText(m['edit.reauth_title']())).toBeDefined();
 
-    // Another tab logged in → localStorage write → `storage` event here.
-    act(() => {
-      window.dispatchEvent(new StorageEvent('storage', { key: 'accessToken', newValue: 'fresh-token' }));
-    });
+    // Another tab logged in as the same user.
+    otherTabWrites(mkAccessToken('user-a', 2));
 
     await waitFor(() => expect(screen.queryByText(m['edit.reauth_title']())).toBeNull());
     expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['yjsToken', 'page-1'], refetchType: 'active' });
@@ -171,9 +191,7 @@ describe('SessionReauthProvider + SessionReauthModal', () => {
   it('ignores a storage token *removal* (a logout elsewhere must not revive the editor)', () => {
     renderHarness();
     dispatchSessionExpired();
-    act(() => {
-      window.dispatchEvent(new StorageEvent('storage', { key: 'accessToken', newValue: null }));
-    });
+    otherTabWrites(null);
     // Modal stays open — a null write is a logout, not a recovery.
     expect(screen.getByText(m['edit.reauth_title']())).toBeDefined();
     expect(invalidateSpy).not.toHaveBeenCalled();
@@ -188,5 +206,99 @@ describe('SessionReauthProvider + SessionReauthModal', () => {
     expect(clearTokens).toHaveBeenCalledTimes(1);
     expect(push).toHaveBeenCalledTimes(1);
     expect(String(push.mock.calls[0][0])).toContain('/login');
+  });
+});
+
+describe('SessionReauthProvider account pinning', () => {
+  const dialogTitle = () => screen.queryByText(m['edit.reauth_title']());
+
+  it('keeps the account it opened with through re-renders and lets it go on unmount', () => {
+    const view = renderHarness();
+    const sentinel = screen.getByTestId('editor-sentinel');
+
+    view.rerenderWith({ userId: 'user-b', email: 'b@example.com' });
+    expect(getEditorOwner()).toBe('user-a');
+    view.rerenderWith({ userId: null });
+    expect(getEditorOwner()).toBe('user-a');
+    expect(screen.getByTestId('editor-sentinel')).toBe(sentinel);
+
+    view.unmount();
+    expect(getEditorOwner()).toBeUndefined();
+    expect(isReauthSuppressed()).toBe(false);
+  });
+
+  it('registers the same account again under StrictMode', () => {
+    renderHarness(undefined, { strict: true });
+    expect(screen.getByTestId('editor-sentinel')).toBeDefined();
+    expect(getEditorOwner()).toBe('user-a');
+  });
+
+  it.each([
+    ['another account', mkAccessToken('user-b'), 'edit.reauth_account_changed' as const],
+    ['an unreadable token', 'not-a-jwt', 'edit.reauth_account_unverified' as const],
+  ])('opens on %s written by another tab, keeping the editor and the token', (_label, token, key) => {
+    renderHarness();
+    const sentinel = screen.getByTestId('editor-sentinel');
+
+    otherTabWrites(token);
+
+    expect(screen.getByText(m[key]())).toBeDefined();
+    expect(localStorage.getItem('accessToken')).toBe(token);
+    expect(screen.getByTestId('editor-sentinel')).toBe(sentinel);
+    expect(invalidateSpy).not.toHaveBeenCalled();
+
+    // A plain expiry notice on top keeps the specific reason.
+    dispatchSessionExpired();
+    expect(screen.getByText(m[key]())).toBeDefined();
+
+    otherTabWrites(mkAccessToken('user-a', 3));
+    expect(dialogTitle()).toBeNull();
+    expect(invalidateSpy).toHaveBeenCalledWith({ queryKey: ['yjsToken', 'page-1'], refetchType: 'active' });
+  });
+
+  it('stays closed on a logout elsewhere until something needs the session', () => {
+    renderHarness();
+
+    otherTabWrites(null);
+
+    expect(dialogTitle()).toBeNull();
+    dispatchSessionExpired();
+    expect(dialogTitle()).not.toBeNull();
+    expect(screen.queryByText(m['edit.reauth_account_changed']())).toBeNull();
+  });
+
+  it('ignores a same-account write while closed', () => {
+    renderHarness();
+    otherTabWrites(mkAccessToken('user-a', 2));
+    expect(dialogTitle()).toBeNull();
+    expect(invalidateSpy).not.toHaveBeenCalled();
+  });
+
+  it('opens with discard only when the opening account is unknown', () => {
+    renderHarness({ userId: null });
+
+    expect(screen.getByText(m['edit.reauth_owner_unknown']())).toBeDefined();
+    expect(screen.getByRole('button', { name: m['edit.reauth_submit']() })).toBeDisabled();
+    otherTabWrites(mkAccessToken('user-a', 2));
+    expect(screen.getByText(m['edit.reauth_owner_unknown']())).toBeDefined();
+
+    fireEvent.click(screen.getByRole('button', { name: m['edit.reauth_discard']() }));
+    expect(clearTokens).not.toHaveBeenCalled();
+    expect(push).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['both tokens are another account', 'user-b', 'user-b'],
+    ['the tokens are mixed', 'user-a', 'user-b'],
+    ['a token is unreadable', 'user-a', ''],
+  ])('discards without clearing when %s', (_label, accessUser, refreshUser) => {
+    renderHarness();
+    storeSession(accessUser, refreshUser);
+    dispatchSessionExpired();
+
+    fireEvent.click(screen.getByRole('button', { name: m['edit.reauth_discard']() }));
+
+    expect(clearTokens).not.toHaveBeenCalled();
+    expect(push).toHaveBeenCalledTimes(1);
   });
 });

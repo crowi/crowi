@@ -3,6 +3,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testi
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { m } from '@paraglide/messages.js';
 import { SessionReauthProvider } from '@/lib/session-reauth-context';
+import { mkAccessToken } from '@/lib/test-utils/mocks';
 
 const { loginWithPassword, verifyTwoFactor, clearTokens, router } = vi.hoisted(() => ({
   loginWithPassword: vi.fn(),
@@ -11,7 +12,7 @@ const { loginWithPassword, verifyTwoFactor, clearTokens, router } = vi.hoisted((
   router: { push: vi.fn(), replace: vi.fn() },
 }));
 vi.mock('@/lib/auth-login', () => ({ loginWithPassword, verifyTwoFactor }));
-vi.mock('@/lib/auth-token', () => ({ clearTokens }));
+vi.mock('@/lib/auth-token', async (importActual) => ({ ...(await importActual<typeof import('@/lib/auth-token')>()), clearTokens }));
 vi.mock('next/navigation', () => ({ useRouter: () => router }));
 
 import { SessionReauthModal } from './session-reauth-modal';
@@ -25,7 +26,7 @@ const renderModals = (count = 1) => {
   render(
     <QueryClientProvider client={queryClient}>
       {Array.from({ length: count }, (_, i) => (
-        <SessionReauthProvider key={i} pageId={`page-${i}`} currentEmail="editor@example.com">
+        <SessionReauthProvider key={i} pageId={`page-${i}`} currentUserId="user-a" currentEmail="editor@example.com">
           <SessionReauthModal />
         </SessionReauthProvider>
       ))}
@@ -56,11 +57,14 @@ beforeEach(() => {
   verifyTwoFactor.mockReset();
   clearTokens.mockReset();
   router.push.mockReset();
+  localStorage.setItem('accessToken', mkAccessToken('user-a'));
+  localStorage.setItem('refreshToken', mkAccessToken('user-a'));
 });
 
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
+  localStorage.clear();
 });
 
 describe('SessionReauthModal two-factor step', () => {
@@ -120,11 +124,48 @@ describe('SessionReauthModal two-factor step', () => {
     await submitPassword(first);
     await submitPassword(second);
     await submitCode(first);
-    expect(verifyTwoFactor).toHaveBeenCalledWith(expect.objectContaining({ challengeToken: 'tab-a' }));
+    expect(verifyTwoFactor).toHaveBeenCalledWith(expect.objectContaining({ challengeToken: 'tab-a' }), 'user-a');
 
     act(() => {
+      localStorage.setItem('accessToken', mkAccessToken('user-a', 2));
       window.dispatchEvent(new StorageEvent('storage', { key: 'accessToken', newValue: 'fresh' }));
     });
     await waitFor(() => expect(screen.queryByRole('dialog', { hidden: true })).not.toBeInTheDocument());
+  });
+});
+
+describe('SessionReauthModal signing in as someone else', () => {
+  const passwordStep = (dialog: HTMLElement) => within(dialog).getByLabelText(m['edit.reauth_password_label']());
+
+  it('returns to the password step after a password sign-in as another account', async () => {
+    loginWithPassword.mockResolvedValue({ kind: 'account_mismatch' });
+    const invalidate = renderModals();
+    const dialog = screen.getByRole('dialog');
+
+    await submitPassword(dialog);
+
+    expect(loginWithPassword).toHaveBeenCalledWith('editor@example.com', 'pw', 'user-a');
+    expect(screen.getByRole('dialog')).toBe(dialog);
+    expect(passwordStep(dialog)).toHaveValue('');
+    expect(within(dialog).getByText(m['edit.reauth_account_mismatch']())).toBeInTheDocument();
+    expect(invalidate).not.toHaveBeenCalled();
+  });
+
+  it('returns to the password step after a code sign-in as another account', async () => {
+    vi.useFakeTimers();
+    loginWithPassword.mockResolvedValue(challenge('t1'));
+    verifyTwoFactor.mockResolvedValue({ kind: 'account_mismatch' });
+    renderModals();
+    const dialog = screen.getByRole('dialog');
+
+    await submitPassword(dialog);
+    await submitCode(dialog);
+
+    expect(verifyTwoFactor).toHaveBeenCalledWith(expect.objectContaining({ challengeToken: 't1' }), 'user-a');
+    expect(passwordStep(dialog)).toHaveValue('');
+    expect(within(dialog).getByText(m['edit.reauth_account_mismatch']())).toBeInTheDocument();
+    // The expiry timer of the dropped challenge is gone.
+    act(() => vi.advanceTimersByTime(300_000));
+    expect(within(dialog).queryByText(m['two_factor.expired_notice']())).not.toBeInTheDocument();
   });
 });

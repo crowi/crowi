@@ -6,7 +6,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { AlertCircle, Loader2, Save, X } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { createContext, type ReactNode, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { toast } from 'sonner';
 import type * as Y from 'yjs';
 import { CollabForceReloadDialog } from '@/components/editor/collab-force-reload-dialog';
@@ -27,12 +27,16 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { ErrorAlert } from '@/components/ui/error-alert';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { getAccessToken } from '@/lib/auth-token';
+import { subscribeAuthTokenChange } from '@/lib/auth-token-store';
+import { resetAccountCache } from '@/lib/auth-sync';
 import { type CollabToastState, reduceCollabStatusToast } from '@/lib/collab-status-toast';
+import { readUserId } from '@/lib/editor-reauth-account';
 import { notify } from '@/lib/notify';
 import { observeYTextUntil } from '@/lib/observe-ytext-until';
 import { levelLabel } from '@/lib/page-access-labels';
 import { defaultDraftBody, pageDisplayName, pagePathToHref } from '@/lib/page-path';
-import { SessionReauthProvider } from '@/lib/session-reauth-context';
+import { SessionReauthProvider, useEditorRegistered } from '@/lib/session-reauth-context';
 import { useAppInfo, useLinkCardEnabled } from '@/lib/use-app-info';
 import { useAuth } from '@/lib/use-auth';
 import type { CollabStatus } from '@/lib/use-collab-document';
@@ -94,8 +98,109 @@ export function EditPageClient() {
   // Keyed by the resolved target so a query change (another page id or path)
   // never reuses the previous page's editor state, presence or collab session.
   if (mode.kind === 'invalid') return <InvalidParamsView />;
-  if (mode.kind === 'update') return <UpdatePageEditor key={`id:${mode.pageId}`} pageId={mode.pageId} />;
-  return <CreatePageResolver key={`path:${mode.path}`} path={mode.path} />;
+  if (mode.kind === 'update') {
+    return (
+      <EditorEntry key={`id:${mode.pageId}`} pageId={mode.pageId}>
+        <UpdatePageEditor pageId={mode.pageId} />
+      </EditorEntry>
+    );
+  }
+  return (
+    <EditorEntry key={`path:${mode.path}`} pageId={null}>
+      <CreatePageResolver path={mode.path} />
+    </EditorEntry>
+  );
+}
+
+/** The account an editor is opened for. `userId: null` means it could not be confirmed. */
+interface EditorAccount {
+  userId: string | null;
+  email: string | undefined;
+}
+
+const EditorAccountContext = createContext<(EditorAccount & { userId: string; onRegistered: () => void }) | null>(null);
+
+function subscribeTokenUser(listener: () => void): () => void {
+  const unsubscribe = subscribeAuthTokenChange(listener);
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === 'accessToken') listener();
+  };
+  window.addEventListener('storage', onStorage);
+  return () => {
+    unsubscribe();
+    window.removeEventListener('storage', onStorage);
+  };
+}
+
+/** userId of the stored access token, followed across same-tab and cross-tab writes. */
+function useTokenUserId(): string | null {
+  return useSyncExternalStore(
+    subscribeTokenUser,
+    () => readUserId(getAccessToken()),
+    () => null,
+  );
+}
+
+/**
+ * Holds back everything the editor does (page fetch, draft creation, presence,
+ * collab) until the confirmed user and the stored token name the same account
+ * and the previous editor is gone. Once an editor has registered for that
+ * account, later sign-in changes no longer take it down.
+ */
+function EditorEntry({ pageId, children }: { pageId: string | null; children: ReactNode }) {
+  const { user, isAuthenticated, isVerifying, isVerificationError } = useAuth();
+  const queryClient = useQueryClient();
+  const tokenUserId = useTokenUserId();
+  const otherEditorRegistered = useEditorRegistered();
+  const [started, setStarted] = useState<EditorAccount | null>(null);
+  // The account whose re-check has finished.
+  const [recheckedFor, setRecheckedFor] = useState<string | null>(null);
+
+  // A re-check says nothing about a token that has been replaced since.
+  if (recheckedFor !== null && recheckedFor !== tokenUserId) setRecheckedFor(null);
+
+  const cachedUserId = user?.id ?? null;
+  const stale = cachedUserId !== null && tokenUserId !== null && cachedUserId !== tokenUserId;
+  const waiting = started !== null || otherEditorRegistered;
+
+  useEffect(() => {
+    if (waiting || !stale || tokenUserId === null || recheckedFor === tokenUserId) return;
+    void resetAccountCache(queryClient, tokenUserId).then(() => setRecheckedFor(tokenUserId));
+  }, [waiting, stale, tokenUserId, recheckedFor, queryClient]);
+
+  let account = started;
+  if (account === null && !otherEditorRegistered && isAuthenticated) {
+    if (user && user.id === tokenUserId) {
+      account = { userId: user.id, email: user.email };
+    } else if (!isVerifying && (tokenUserId === null || (user ? recheckedFor === tokenUserId : isVerificationError))) {
+      account = { userId: null, email: undefined };
+    }
+  }
+
+  if (account === null) {
+    return (
+      <div className="flex flex-1 items-center justify-center">
+        <LoadingSpinner message={m['edit.loading_page']()} />
+      </div>
+    );
+  }
+
+  const onRegistered = () => setStarted(account);
+
+  if (account.userId === null) {
+    return (
+      <SessionReauthProvider pageId={pageId} currentUserId={null} currentEmail={undefined} onRegistered={onRegistered}>
+        <SessionReauthModal />
+      </SessionReauthProvider>
+    );
+  }
+
+  return (
+    // Keyed by the account: a change before the editor starts discards what was fetched for the previous one.
+    <EditorAccountContext.Provider key={account.userId} value={{ userId: account.userId, email: account.email, onRegistered }}>
+      {children}
+    </EditorAccountContext.Provider>
+  );
 }
 
 /**
@@ -1171,6 +1276,7 @@ interface UpdatePageEditorProps {
  */
 function UpdatePageEditor({ pageId, autoFocusOnReady = false }: UpdatePageEditorProps) {
   const router = useRouter();
+  const account = useContext(EditorAccountContext);
   const { page, isLoading, isError, isFetching, error } = usePage({ page_id: pageId });
   const gate = usePageLevelGate(pageId);
   // Decided once, on the first known level: a later answer (a refetch, a summary that arrives after the viewer
@@ -1227,7 +1333,17 @@ function UpdatePageEditor({ pageId, autoFocusOnReady = false }: UpdatePageEditor
     return <ArtifactEditBlocked path={page.path} />;
   }
 
-  return <MarkdownPageEditor page={page} autoFocusOnReady={autoFocusOnReady} pageQueryStatus={{ isFetching, isError }} onModified={onModified} />;
+  if (!account) return null;
+
+  // The provider + modal live *outside* the editor, so a JWT expiry shows an
+  // inline modal instead of the `(auth)` redirect (which would unmount the Y.Doc
+  // + lose the unsaved buffer), and a reauth never remounts the editor.
+  return (
+    <SessionReauthProvider pageId={page._id} currentUserId={account.userId} currentEmail={account.email} onRegistered={account.onRegistered}>
+      <MarkdownPageEditor page={page} autoFocusOnReady={autoFocusOnReady} pageQueryStatus={{ isFetching, isError }} onModified={onModified} />
+      <SessionReauthModal />
+    </SessionReauthProvider>
+  );
 }
 
 interface MarkdownPageEditorProps {
@@ -1325,43 +1441,34 @@ function MarkdownPageEditor({ page, autoFocusOnReady, pageQueryStatus, onModifie
     }
   };
 
-  // Wrap the realtime editor in the session-reauth provider so a JWT
-  // expiry shows an inline modal instead of the `(auth)` redirect (which
-  // would unmount the Y.Doc + lose the unsaved buffer). The provider +
-  // modal live *outside* `EditorShell`, so a reauth never remounts the
-  // editor — the buffer survives. Only the Y.Doc-bearing update flow is
-  // wrapped; the create flow (no page id yet) is out of scope.
   return (
-    <SessionReauthProvider pageId={page._id} currentEmail={user?.email}>
-      <EditorShell
-        title={m['edit.title_update']()}
-        subtitle={page.path}
-        body={body ?? ''}
-        onChangeBody={setBody}
-        onLocalEdit={onModified}
-        // HTTP save path kept as a fallback signature; the realtime
-        // shell ignores `onSave` when `useRealtimeSave` is true.
-        onSave={handleSave}
-        onCancel={handleCancel}
-        isSaving={updateMutation.isPending}
-        feedback={feedback}
-        pageId={page._id}
-        pagePath={page.path}
-        onAttachError={(message) => setFeedback({ kind: 'error', message })}
-        realtimePageId={page._id}
-        onReadonlyChange={handleReadonlyChange}
-        readonly={readonly}
-        // Phase 8: in-flight edits land via `crowi:save` over Hocuspocus
-        // — the HTTP path stays around for the create flow only.
-        useRealtimeSave={true}
-        grantControl={grantControl}
-        onAfterSave={handleAfterSave}
-        autoFocusOnReady={autoFocusOnReady}
-        presenceViewers={presenceViewers}
-        selfUserId={user?.id ?? null}
-      />
-      <SessionReauthModal />
-    </SessionReauthProvider>
+    <EditorShell
+      title={m['edit.title_update']()}
+      subtitle={page.path}
+      body={body ?? ''}
+      onChangeBody={setBody}
+      onLocalEdit={onModified}
+      // HTTP save path kept as a fallback signature; the realtime
+      // shell ignores `onSave` when `useRealtimeSave` is true.
+      onSave={handleSave}
+      onCancel={handleCancel}
+      isSaving={updateMutation.isPending}
+      feedback={feedback}
+      pageId={page._id}
+      pagePath={page.path}
+      onAttachError={(message) => setFeedback({ kind: 'error', message })}
+      realtimePageId={page._id}
+      onReadonlyChange={handleReadonlyChange}
+      readonly={readonly}
+      // Phase 8: in-flight edits land via `crowi:save` over Hocuspocus
+      // — the HTTP path stays around for the create flow only.
+      useRealtimeSave={true}
+      grantControl={grantControl}
+      onAfterSave={handleAfterSave}
+      autoFocusOnReady={autoFocusOnReady}
+      presenceViewers={presenceViewers}
+      selfUserId={user?.id ?? null}
+    />
   );
 }
 
