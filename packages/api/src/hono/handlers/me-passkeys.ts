@@ -17,7 +17,6 @@ import {
   passkeyRenameRoute,
   passkeyStatusRoute,
 } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import { generateAuthenticationOptions } from '@simplewebauthn/server';
 import Debug from 'debug';
 import type { Context } from 'hono';
@@ -55,7 +54,7 @@ import {
 } from 'src/service/webauthn-challenge';
 import { isAllowedAuthOrigin } from 'src/util/auth-origin';
 
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiHonoBindings, CrowiRouteApp } from '../app';
 
 import {
   JSON_CONTENT_TYPE,
@@ -91,7 +90,7 @@ const sessionVersions = (c: Context<CrowiHonoBindings>) => ({
 
 const failureBody = (failure: PasskeyFailure) => passkeyErrorBody(failure.code, failure.message);
 
-export const registerMePasskeyRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerMePasskeyRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   const User = crowi.model('User');
 
   // `/x/*` also matches `/x`. Refusals here come before the validator, the budgets and any write.

@@ -35,14 +35,13 @@
  *     path.
  */
 import { type SensitiveConfigEntry, adminCryptoRoutes } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 
 import type Crowi from 'src/crowi';
 import { listSensitiveConfigKeys } from 'src/models/config-sensitive';
 import { encrypt, isEncrypted, isEncryptionConfigured } from 'src/util/crypto';
 
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiRouteApp } from '../app';
 import { createJwtAdminRequired } from '../middleware/admin';
 import { INTERNAL_ERROR_BODY } from './_helpers/errors';
 
@@ -60,7 +59,7 @@ const ENCRYPTION_NOT_CONFIGURED_BODY = {
   },
 };
 
-export const registerAdminCryptoRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerAdminCryptoRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   const Config = crowi.model('Config');
 
   // `/admin/crypto/*` is admin-only — install `createJwtAdminRequired`

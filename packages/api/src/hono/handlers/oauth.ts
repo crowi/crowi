@@ -81,7 +81,6 @@ import {
   TokenRequestSchema,
   tokenRoute,
 } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 import type { Context } from 'hono';
 import { getCookie, setCookie } from 'hono/cookie';
@@ -124,7 +123,7 @@ import {
 import { verifyPkceS256 } from 'src/util/pkce';
 import { normalizeUserCode } from 'src/util/user-code';
 
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiRouteApp } from '../app';
 import { createJwtAuth } from '../middleware/auth';
 import { INTERNAL_ERROR_BODY } from './_helpers/errors';
 
@@ -229,7 +228,7 @@ async function readRawResource(c: Context): Promise<unknown> {
   }
 }
 
-export const registerOAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerOAuthRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   const OAuthAuthorizationCode = crowi.model('OAuthAuthorizationCode');
   const OAuthAuthorizationContext = crowi.model('OAuthAuthorizationContext');
   const OAuthRefreshToken = crowi.model('OAuthRefreshToken');

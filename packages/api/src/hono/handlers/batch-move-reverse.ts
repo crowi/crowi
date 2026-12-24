@@ -5,11 +5,10 @@
  * scope is attached here. The table is built by `batch-move-reverse`.
  */
 import { BATCH_MOVE_NOT_FINISHED_MESSAGE, batchMoveReverseRoute } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 import type Crowi from 'src/crowi';
 import { buildBatchMoveReverse } from 'src/service/page-access/batch-move-reverse';
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiRouteApp } from '../app';
 import { applyScope } from '../middleware/require-scope';
 import { INTERNAL_ERROR_BODY, PAGE_NOT_FOUND_BODY } from './_helpers/errors';
 
@@ -19,7 +18,7 @@ const NOT_FINISHED_BODY = {
   error: { code: 'BATCH_MOVE_NOT_FINISHED', message: BATCH_MOVE_NOT_FINISHED_MESSAGE },
 } as const;
 
-export const registerBatchMoveReverseRoute = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerBatchMoveReverseRoute = (app: CrowiRouteApp, crowi: Crowi) => {
   applyScope(app, batchMoveReverseRoute, 'pages:write');
 
   return app.openapi(batchMoveReverseRoute, async (c) => {

@@ -5,7 +5,6 @@
  * guards with `createJwtAdminRequired(crowi)`, so that must be registered first.
  */
 import { adminAuthTestSignInRoutes } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import { setCookie } from 'hono/cookie';
 
 import type Crowi from 'src/crowi';
@@ -19,7 +18,7 @@ import {
 } from 'src/util/federated-auth-state';
 import { createLogger } from 'src/util/logger';
 
-import type { CrowiHonoBindings } from '../../app';
+import type { CrowiRouteApp } from '../../app';
 import { INTERNAL_ERROR_BODY, invalidRequestBody } from '../_helpers/errors';
 import { getEnabledFederatedDriver, PROVIDER_NOT_FOUND_BODY, prepareIdpAuthorization } from '../federated-auth';
 
@@ -42,11 +41,7 @@ export interface RegisterAdminAuthTestSignInRoutesOptions {
   stateUtil?: FederatedAuthStateUtil;
 }
 
-export const registerAdminAuthTestSignInRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(
-  app: E,
-  crowi: Crowi,
-  options: RegisterAdminAuthTestSignInRoutesOptions,
-) => {
+export const registerAdminAuthTestSignInRoutes = (app: CrowiRouteApp, crowi: Crowi, options: RegisterAdminAuthTestSignInRoutesOptions) => {
   const { getAuthTestResultStore } = options;
   const stateUtil = options.stateUtil ?? createFederatedAuthStateUtil(crowi);
 

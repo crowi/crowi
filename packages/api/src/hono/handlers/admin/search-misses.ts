@@ -10,7 +10,6 @@
  * them: the client gets the generic 500 body and debug gets the error name.
  */
 import { adminSearchMissRoutes } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 
 import type Crowi from 'src/crowi';
@@ -24,7 +23,7 @@ import {
   SEARCH_RECORDING_RETENTION_DAYS_KEY,
 } from 'src/service/search-miss-recording';
 
-import type { CrowiHonoBindings } from '../../app';
+import type { CrowiRouteApp } from '../../app';
 import { createJwtAdminRequired } from '../../middleware/admin';
 import { INTERNAL_ERROR_BODY } from '../_helpers/errors';
 
@@ -32,7 +31,7 @@ const debug = Debug('crowi:hono:handlers:admin:search-misses');
 
 const logFailure = (operation: string, err: unknown) => debug('%s failed: %s', operation, (err as Error).name);
 
-export const registerAdminSearchMissRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerAdminSearchMissRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   app.use('/admin/search-misses/*', createJwtAdminRequired(crowi));
   app.use('/admin/search-misses', createJwtAdminRequired(crowi));
 

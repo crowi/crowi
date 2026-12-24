@@ -26,7 +26,6 @@
  * subpages-specific query.
  */
 import { getUserBookmarksRoute, getUserPageRoute, getUserPagesRoute, getUserSubpagesRoute } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 
 import type Crowi from 'src/crowi';
@@ -34,7 +33,7 @@ import type { ListUserBookmarks } from 'src/service/bookmark-list';
 import type { GetUserPage } from 'src/service/user-page';
 import type { UserPageListServices } from 'src/service/user-page-list';
 
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiRouteApp } from '../app';
 import { createJwtAuth } from '../middleware/auth';
 import { applyScope } from '../middleware/require-scope';
 
@@ -45,8 +44,8 @@ import { handleUserPageList, USER_NOT_FOUND_BODY } from './user-page-list';
 
 const debug = Debug('crowi:hono:handlers:user');
 
-export const registerUserRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(
-  app: E,
+export const registerUserRoutes = (
+  app: CrowiRouteApp,
   crowi: Crowi,
   services: UserPageListServices & Readonly<{ getUserPage: GetUserPage; listUserBookmarks: ListUserBookmarks }>,
 ) => {

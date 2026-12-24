@@ -22,10 +22,9 @@
  * so the tool layer can map them to an MCP `isError` result that carries
  * the API error envelope's `error.code` / `error.message` (RFC-0011 §9).
  */
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import { createMiddleware } from 'hono/factory';
 
-import type { CrowiHonoBindings } from '../hono/app';
+import type { CrowiRouteApp } from '../hono/app';
 import type { DispatchAuth, HonoAuthVariables } from '../hono/middleware/auth';
 import { REQUEST_ID_HEADER } from '../hono/middleware/request-scope';
 
@@ -136,7 +135,7 @@ export const createDispatchAuthMiddleware = () =>
  * satisfies the grammar), so the outer and inner dispatches correlate
  * under one request ID without any request-scope middleware special case.
  */
-export const makeDispatch = (honoApp: OpenAPIHono<CrowiHonoBindings>, auth: DispatchAuth, requestId: string): Dispatch => {
+export const makeDispatch = (honoApp: CrowiRouteApp, auth: DispatchAuth, requestId: string): Dispatch => {
   return async (method, path, init) => {
     const url = `http://localhost${path}${init?.query ? buildQueryString(init.query) : ''}`;
 

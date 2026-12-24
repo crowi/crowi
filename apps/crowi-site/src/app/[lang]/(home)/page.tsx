@@ -13,6 +13,7 @@ import { SelfHosted } from '@/components/lp/self-hosted';
 import { SharedPageMap } from '@/components/lp/shared-page-map';
 import { Trust } from '@/components/lp/trust';
 import { UseCases } from '@/components/lp/use-cases';
+import { Video } from '@/components/lp/video';
 import { WhyMarkdown } from '@/components/lp/why-markdown';
 import { getDictionary } from '@/lib/dictionaries';
 import { isLocale, locales } from '@/lib/i18n';
@@ -44,6 +45,7 @@ export default async function MarketingHome({ params }: { params: Promise<{ lang
         <SharedPageMap lang={lang} sharedPage={dict.sharedPage} />
       </Hero>
       <ProofStrip proof={dict.proof} />
+      <Video lang={lang} video={dict.video} />
       <WhyMarkdown whyMarkdown={dict.whyMarkdown} />
       <UseCases useCases={dict.useCases} />
       <Trust lang={lang} trust={dict.trust} />
