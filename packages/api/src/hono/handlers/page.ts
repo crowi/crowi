@@ -52,6 +52,7 @@ import {
   unlikePageRoute,
   updatePageRoute,
 } from '@crowi/api-contract';
+import type { LiveWriteAvoid } from '@crowi/collab';
 import Debug from 'debug';
 import type { Context } from 'hono';
 import { createMiddleware } from 'hono/factory';
@@ -194,12 +195,37 @@ const pageRevisionConflictBody = () => ({
   error: { code: 'PAGE_REVISION_ERROR' as const, message: 'Revision error.' },
 });
 
-const pageLiveEditConflictBody = () => ({
-  error: {
-    code: 'PAGE_LIVE_EDIT_CONFLICT' as const,
-    message: 'The change overlaps edits that someone editing this page has not saved, so nothing was written. Read the page again and retry.',
-  },
-});
+/** How many runs of lines the message spells out; `details` carries them all. */
+const LIVE_EDIT_CONFLICT_MESSAGE_RANGES = 5;
+
+/**
+ * The 409 of a write that overlapped unsaved typing. With `avoid`, the lines are written into `message` as well, so a
+ * client that shows only `code` and `message` (the MCP tool, the CLI) still tells the writer where not to write. Only
+ * line numbers and a revision id go out: never the unsaved text, the body sent, or who is editing.
+ */
+const pageLiveEditConflictBody = (avoid?: LiveWriteAvoid) => {
+  if (!avoid) {
+    return {
+      error: {
+        code: 'PAGE_LIVE_EDIT_CONFLICT' as const,
+        message:
+          'The change overlaps edits by someone else, so nothing was written. Read the page again and retry. If it fails again, wait until the person editing the page saves.',
+      },
+    };
+  }
+  const avoidLines = avoid.lines.map(({ start, end }) => ({ start, end }));
+  const shown = avoidLines.slice(0, LIVE_EDIT_CONFLICT_MESSAGE_RANGES).map(({ start, end }) => (start === end ? `${start}` : `${start}-${end}`));
+  const more = avoidLines.length > LIVE_EDIT_CONFLICT_MESSAGE_RANGES ? ' and more' : '';
+  return {
+    error: {
+      code: 'PAGE_LIVE_EDIT_CONFLICT' as const,
+      message:
+        `Someone is editing lines ${shown.join(', ')}${more} of revision ${avoid.revisionId} and has not saved, so nothing was written. ` +
+        'Reading the page again does not show their edits. Send the change again without touching those lines or inserting between them, or wait until they save.',
+      details: { revisionId: avoid.revisionId, avoidLines, truncated: avoid.truncated },
+    },
+  };
+};
 
 const pageLiveWriteNotSavedBody = () => ({
   error: {
@@ -1024,7 +1050,7 @@ export const registerPageRoutes = (
               case 'save-conflict':
                 return c.json(pageRevisionConflictBody(), 409);
               case 'conflict':
-                return c.json(pageLiveEditConflictBody(), 409);
+                return c.json(pageLiveEditConflictBody(result.avoid), 409);
               case 'applied-unsaved':
                 return c.json(pageLiveWriteNotSavedBody(), 503);
             }
