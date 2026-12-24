@@ -154,7 +154,7 @@ const SAVE_CONFLICT_CODES: ReadonlySet<CollabSaveErrorCode> = new Set(['CONFLICT
 type Rejected = Extract<LiveWriteResult, { kind: 'not-live' | 'stale' | 'conflict' }>;
 type Merged =
   | Extract<ApplyLiveMergeResult, { kind: 'applied' }>
-  /** The merge against `liveWriteBase` overlapped: try once more against the revision body. */
+  /** The merge against `liveWriteBase` overlapped or was too complex: try once more against the revision body. */
   | Readonly<{ kind: 'retry-on-body' }>
   | Rejected;
 
@@ -211,8 +211,11 @@ export function createLiveWriter(opts: CreateLiveWriterOptions): LiveWriter {
     if (docEpochRevisions.documentEpoch(document) !== page.epoch) return notLive('epoch-mismatch');
 
     // A merge too complex to do may still go the ordinary way, but only when that way discards no unsaved typing. Against
-    // `liveWriteBase` it never does: the saved body already holds others' input the writer did not send.
-    const tooComplex = (oursEqualsBase: boolean): Rejected => (!onSent && oursEqualsBase ? notLive('too-complex') : conflict);
+    // `liveWriteBase` it is retried on the saved body, where `dropsAbsorbedInput` refuses to lose others' input.
+    const tooComplex = (oursEqualsBase: boolean): Merged => {
+      if (onSent) return { kind: 'retry-on-body' };
+      return oursEqualsBase ? notLive('too-complex') : conflict;
+    };
     if (prepared.kind === 'too-complex') return tooComplex(document.getText(CONTENT_FIELD).toString() === base);
     const applied = applyLiveMerge({ document, prepared, docBase, epoch: page.epoch, actor: { userId, pageId }, notice: input.actor });
     if (applied.kind === 'too-complex') return tooComplex(applied.oursEqualsBase);
