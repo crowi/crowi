@@ -608,6 +608,7 @@
   "admin.users.pending.approve": "承認",
   "admin.users.pending.approve_failed": "ユーザーの承認に失敗しました。",
   "admin.users.pending.approving": "承認中...",
+  "admin.users.pending.badge_label": "承認待ち {count} 人",
   "admin.users.pending.empty_body": "新しい登録申請があると、ここに表示されます。",
   "admin.users.pending.empty_title": "承認待ちのユーザーはいません",
   "admin.users.pending.heading": "ユーザー承認",
