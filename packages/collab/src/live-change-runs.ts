@@ -42,7 +42,10 @@ export function describeLiveChange(text: Y.Text, ops: readonly LiveTextOp[]): Li
   let lastLine = Number.NEGATIVE_INFINITY;
   let delta = 0;
 
-  for (const op of ops) {
+  for (const [i, op] of ops.entries()) {
+    // Finding a position walks the text, so only the ones that are sent are looked up.
+    const kept = spans.length < COLLAB_LIVE_EDIT_MAX_SPANS;
+    const isLast = i === ops.length - 1;
     const from = op.index + delta;
     const to = from + op.insert.length;
     delta += op.insert.length - op.deleteLength;
@@ -54,15 +57,13 @@ export function describeLiveChange(text: Y.Text, ops: readonly LiveTextOp[]): Li
     let firstLine: number;
     let endLine: number;
     if (start >= to) {
-      const point = pointAt(text, from);
-      if (spans.length < COLLAB_LIVE_EDIT_MAX_SPANS) spans.push({ start: point, end: point });
-      last = point;
+      if (kept || isLast) last = pointAt(text, from);
+      if (kept) spans.push({ start: last, end: last });
       firstLine = lineOf(from);
       endLine = firstLine;
     } else {
-      const end = toJson(text, to, -1);
-      if (spans.length < COLLAB_LIVE_EDIT_MAX_SPANS) spans.push({ start: toJson(text, start, 0), end });
-      last = end;
+      if (kept || isLast) last = toJson(text, to, -1);
+      if (kept) spans.push({ start: toJson(text, start, 0), end: last });
       firstLine = lineOf(start);
       endLine = lineOf(to - 1);
     }

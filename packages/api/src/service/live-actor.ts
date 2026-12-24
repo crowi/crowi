@@ -3,7 +3,7 @@
  * `crowi:live-read`). The tool's name is decided here, on the server, and is one of a few names: a request header is
  * matched, never passed on.
  */
-import type { CollabLiveActor } from '@crowi/api-contract';
+import { type CollabLiveActor, CROWI_MCP_CLIENT_ID } from '@crowi/api-contract';
 import Debug from 'debug';
 
 import type Crowi from 'src/crowi';
@@ -29,6 +29,8 @@ const toolFromUserAgent = (userAgent: string | null): string | null => {
 };
 
 async function oauthClientName(crowi: Crowi, clientId: string): Promise<string | null> {
+  // Looked up on every read and write of a page: skip the client that never has a name to show.
+  if (clientId === CROWI_MCP_CLIENT_ID) return null;
   try {
     const resolved = await resolveOAuthClient(crowi, clientId);
     if (!resolved.ok) return null;
