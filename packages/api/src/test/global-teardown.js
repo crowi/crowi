@@ -1,6 +1,7 @@
 const fs = require('node:fs');
 const { getSentinelPath } = require('./test-mongo-sentinel');
 const { REDIS_SMOKE_CATEGORIES, listMarkedCategories, removeAllMarkersAndSentinel } = require('./redis-smoke-sentinel');
+const { baselineCatalogPath, dropRunDbs, runMongoUri } = require('./worker-db');
 
 /**
  * feature-redis-8-upgrade Phase 2 — CI-gate the 9 Redis smoke categories
@@ -41,7 +42,40 @@ function checkRedisSmokeCategoryCoverage() {
   );
 }
 
+const DROP_RUN_DBS_TIMEOUT_MS = 20_000;
+
+/**
+ * Drops the databases this run's workers reused and removes the baseline they were compared against. Best effort: a
+ * failure must not change the run's result, and a database left behind is dropped by a run six hours later
+ * (`stale-test-dbs.js`). Must run before the sentinel is removed, since the server address is read from it.
+ */
+async function dropThisRunsDbs() {
+  let timer;
+  try {
+    const uri = runMongoUri();
+    if (uri) {
+      await Promise.race([
+        dropRunDbs({ uri }),
+        new Promise((_resolve, reject) => {
+          timer = setTimeout(() => reject(new Error('timed out')), DROP_RUN_DBS_TIMEOUT_MS);
+        }),
+      ]);
+    }
+  } catch (err) {
+    console.warn(`[test] could not drop this run's test databases (${err.message}).`);
+  } finally {
+    clearTimeout(timer);
+  }
+  try {
+    fs.rmSync(baselineCatalogPath(), { force: true });
+  } catch {
+    // best-effort — including an unset CROWI_TEST_RUN_ID / CROWI_TEST_DB_STAMP.
+  }
+}
+
 module.exports = async function globalTeardown() {
+  await dropThisRunsDbs();
+
   // Best-effort: remove the Mongo-strategy sentinel written by
   // global-setup.js for THIS run only. Safe now that the sentinel path is
   // run-scoped (`CROWI_TEST_RUN_ID`, set in global-setup.js before any
