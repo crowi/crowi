@@ -299,6 +299,16 @@ export function readResumeFile(path: string, endpoint: string): ResumeFile {
 /** The bodies a first request can be refused with before any operation exists. */
 const RefusedBeforeAcceptSchema = z.union([BatchMoveBadRequestErrorSchema, ValidationErrorSchema, IdempotencyKeyRequiredErrorSchema]);
 
+/**
+ * Whether the answer to a first request leaves nothing to continue: it was refused before any operation existed, or
+ * the operation ended as failed, which the same key only answers again. Another operation in the way passes by itself.
+ */
+function isFinalRefusal(err: CliError): boolean {
+  if (err.status === 400) return RefusedBeforeAcceptSchema.safeParse(err.rawBody).success;
+  if (err.apiCode === undefined || err.apiCode === 'AUTHORIZATION_OPERATION_IN_PROGRESS') return false;
+  return err.status === 403 || err.status === 404 || err.status === 409;
+}
+
 export type DriveOutcome =
   | { kind: 'succeeded'; result: BatchMoveResult }
   /** Verified to have ended without a resumable operation: the resume file is of no further use. */
@@ -387,8 +397,10 @@ export async function driveBatchMove(input: {
     }
   } catch (err) {
     if (expired()) return timedOut();
-    if (err instanceof CliError && firstRequest && !resumed && err.status === 400 && RefusedBeforeAcceptSchema.safeParse(err.rawBody).success) {
-      return { kind: 'rejected', message: err.message };
+    if (err instanceof CliError && firstRequest && !resumed && isFinalRefusal(err)) {
+      const message =
+        err.apiCode === 'PREVIEW_STALE' ? 'the pages changed since the preview. Run the command again to preview the batch as it is now' : err.message;
+      return { kind: 'rejected', message };
     }
     return stopped((err as Error).message);
   } finally {

@@ -9,6 +9,7 @@ import { DialogDescription, DialogHeader, DialogTitle } from '@/components/ui/di
 import { FormErrorList } from '@/components/ui/form-error-list';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { halfWidthInput } from '@/lib/half-width-input';
 import { useConfirmTwoFactorSetup, useStartTwoFactorSetup } from '@/lib/use-two-factor';
 import { m } from '@paraglide/messages.js';
 import { BackupCodesStep, TwoFactorDialogShell } from './two-factor-dialog-shell';
@@ -179,7 +180,7 @@ function SetupFlow({
             maxLength={6}
             aria-describedby={`${id}-code-help`}
             value={code}
-            onChange={(e) => setCode(e.target.value)}
+            {...halfWidthInput(setCode)}
             required
             autoFocus
           />

@@ -173,6 +173,44 @@ describe('MCP batch move tools', () => {
     expect(await pathOf(one._id)).toBe(at('/b/x'));
   });
 
+  it('says to preview again, not to resend, when the pages changed after the preview', async () => {
+    await page('/a/x');
+    const shown = (await preview()).structuredContent;
+    await page('/a/y');
+
+    const stale = await call('crowi_batch_move', { moves: moves(), previewToken: shown.preview.previewToken, idempotencyKey: shown.idempotencyKey });
+
+    expect(stale.isError).toBe(true);
+    expect(stale.structuredContent.error.code).toBe('PREVIEW_STALE');
+    expect(stale.content[0].text).toContain('preview: true');
+    expect(stale.content[0].text).not.toContain('To continue this same operation');
+  });
+
+  it.each([
+    [403, 'PAGE_NOT_GRANTED', false],
+    [404, 'PAGE_NOT_FOUND', false],
+    [409, 'POLICY_UNUSABLE', false],
+    // Refused before the batch was looked up, so it says nothing about an operation the key may name.
+    [403, 'INSUFFICIENT_SCOPE', true],
+    [409, 'AUTHORIZATION_OPERATION_IN_PROGRESS', true],
+  ])('after a %i %s, offers the same call again: %p', async (status, code, resend) => {
+    interceptDispatch(async () => {
+      throw new dispatchModule.ApiToolError(status, { error: { code, message: 'x' } });
+    });
+    const answer = await call('crowi_batch_move', { moves: moves(), previewToken: 'v1.token' });
+    expect(answer.content[0].text.includes('To continue this same operation')).toBe(resend);
+  });
+
+  it('keeps the way back to an unfinished batch when its key is sent with other arguments', async () => {
+    interceptDispatch(async () => {
+      throw new dispatchModule.ApiToolError(409, { error: { code: 'IDEMPOTENCY_KEY_CONFLICT', message: 'x' } });
+    });
+    const { text } = (await call('crowi_batch_move', { moves: moves(), previewToken: 'v1.token', idempotencyKey: 'k'.repeat(16) })).content[0];
+    expect(text).toContain('the moves and previewToken it was first sent with');
+    expect(text).toContain('For another batch, preview with no idempotencyKey');
+    expect(text).not.toContain('To continue this same operation');
+  });
+
   it('refuses arguments it does not know, without dispatching (AC-13)', async () => {
     const recorded = interceptDispatch();
     const answers = [

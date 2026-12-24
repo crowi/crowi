@@ -31,10 +31,10 @@ const debug = Debug('crowi:hono:handlers:admin:security');
 const sanitizeWhiteList = (list: string[]): string[] => list.map((entry) => entry.trim()).filter((entry) => entry.length > 0);
 
 // An unreadable entry is refused rather than dropped: dropping it would switch the IP limit off without anyone noticing.
-const sanitizeTrustedProxyCidrs = (list: string[]): { ok: true; cidrs: string[] } | { ok: false; invalid: string } => {
+const sanitizeTrustedProxyCidrs = (list: string[]): { ok: true; cidrs: string[] } | { ok: false; invalid: string[] } => {
   const cidrs = sanitizeWhiteList(list);
-  const invalid = cidrs.find((entry) => parseTrustedRange(entry) === null);
-  return invalid === undefined ? { ok: true, cidrs } : { ok: false, invalid };
+  const invalid = cidrs.filter((entry) => parseTrustedRange(entry) === null);
+  return invalid.length === 0 ? { ok: true, cidrs } : { ok: false, invalid };
 };
 
 const readSecuritySettings = (crowi: Crowi): SecuritySettings => {
@@ -72,7 +72,14 @@ export const registerAdminSecurityRoutes = (app: CrowiRouteApp, crowi: Crowi) =>
       const proxies = body.trustedProxyCidrs === undefined ? undefined : sanitizeTrustedProxyCidrs(body.trustedProxyCidrs);
       if (proxies && !proxies.ok) {
         return c.json(
-          { error: { code: 'VALIDATION_ERROR' as const, message: `trustedProxyCidrs: "${proxies.invalid}" is not an IP address or CIDR range` } },
+          {
+            error: {
+              code: 'VALIDATION_ERROR' as const,
+              message: `trustedProxyCidrs: not an IP address or CIDR range: ${proxies.invalid.map((entry) => `"${entry}"`).join(', ')}`,
+              // The refused entries themselves, so a client can word the error in its own language.
+              details: { fieldErrors: { trustedProxyCidrs: proxies.invalid }, formErrors: [] },
+            },
+          },
           400,
         );
       }

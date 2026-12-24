@@ -418,6 +418,9 @@ describe('crowi batch-move — the resume file (AC-19)', () => {
   it.each([
     ['a fixed refusal of the first request', [error(400, 'BATCH_MOVE_TOO_LARGE')]],
     ['a validation refusal of the first request', [error(400, 'VALIDATION_ERROR')]],
+    ['a 403 of the first request', [error(403, 'PAGE_NOT_GRANTED')]],
+    ['a 404 of the first request', [error(404, 'PAGE_NOT_FOUND')]],
+    ['a policy conflict of the first request', [error(409, 'POLICY_MODEL_REQUIRED')]],
     ['a failed batch', [reply(202, pendingBody()), reply(200, statusBody('failed'))]],
   ] as Array<[string, Response[]]>)('is removed after %s', async (_name, steps) => {
     useClock();
@@ -434,13 +437,29 @@ describe('crowi batch-move — the resume file (AC-19)', () => {
     ['an HTML 200', reply(200, '<html></html>')],
     ['a 200 that is not a result', reply(200, { outcome: 'succeeded' })],
     ['an unknown 400', reply(400, { error: { code: 'SOMETHING', message: 'x' } })],
-    ['a 403', error(403, 'FORBIDDEN')],
-    ['a 404', error(404, 'PAGE_NOT_FOUND')],
-    ['a 409', error(409, 'PREVIEW_STALE')],
+    ['a 403 that is not from Crowi', reply(403, '<html></html>')],
+    ['a 409 for another operation in progress', error(409, 'AUTHORIZATION_OPERATION_IN_PROGRESS')],
     ['a 500', error(500, 'INTERNAL_ERROR')],
   ])('stays after %s', async (_name, answer) => {
     serve(reply(200, previewBody([1])), answer);
     await expect(start()).rejects.toMatchObject({ exitCode: 1 });
+    expect(resumeFiles()).toHaveLength(1);
+  });
+
+  it('says to preview again, not to resume, when the pages changed after the preview', async () => {
+    serve(reply(200, previewBody([1])), error(409, 'PREVIEW_STALE', 'Move preview is stale'));
+    await expect(start()).rejects.toMatchObject({ exitCode: 1, message: expect.stringMatching(/changed since the preview.*Run the command again/) });
+    expect(resumeFiles()).toEqual([]);
+    expect(stderrText()).not.toContain('--resume');
+  });
+
+  it('stays after a refusal that follows an accepted request', async () => {
+    useClock();
+    serve(reply(200, previewBody([1])), reply(202, pendingBody()), reply(200, statusBody('pending')), error(409, 'PREVIEW_STALE'));
+    const done = expect(start()).rejects.toMatchObject({ exitCode: 1 });
+    await sent(2);
+    await jest.advanceTimersByTimeAsync(1000);
+    await done;
     expect(resumeFiles()).toHaveLength(1);
   });
 

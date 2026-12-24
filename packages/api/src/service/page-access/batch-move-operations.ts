@@ -731,9 +731,10 @@ export const batchMoveExtension: HierarchyOperationExtension = {
     }
 
     const members: RegionMember[] = [];
-    for (const row of await readBatchMovePages(crowi, operation._id)) {
+    const rows = await readBatchMovePages(crowi, operation._id);
+    if ((await control.renew()) === 'lease-lost') return 'lease-lost';
+    for (const row of rows) {
       if (row.role !== 'mover') continue;
-      if ((await control.renew()) === 'lease-lost') return 'lease-lost';
       if (control.expired()) return 'pending';
       members.push({
         _id: row.pageId,

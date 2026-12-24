@@ -4,7 +4,8 @@ import { apiClient } from './api-client';
 import { createAdminSettingsHooks } from './admin-settings-factory';
 import { appInfoKeys } from './use-app-info';
 import { adminAppSettingsKeys } from './use-admin-app-settings';
-import type { SecuritySettings, UpdateSecuritySettingsRequest } from '@crowi/api-contract';
+import { type SecuritySettings, type UpdateSecuritySettingsRequest, ValidationErrorSchema } from '@crowi/api-contract';
+import { m } from '@paraglide/messages.js';
 
 export const adminSecurityKeys = {
   all: ['admin', 'security'] as const,
@@ -27,6 +28,11 @@ const hooks = createAdminSettingsHooks<SecuritySettings, UpdateSecuritySettingsR
   update: (body) => apiClient.admin.security.$put({ json: body }),
   fetchErrorMessage: 'Failed to fetch security settings',
   updateErrorMessage: 'Failed to update security settings',
+  mapValidationError: (body) => {
+    const parsed = ValidationErrorSchema.safeParse(body);
+    const entries = parsed.success ? parsed.data.error.details?.fieldErrors.trustedProxyCidrs : undefined;
+    return new Error(entries ? m['admin.security.invalid_trusted_proxy_cidrs']({ entries: entries.join(', ') }) : m['admin.security.failed_to_save']());
+  },
   onUpdateSuccess: (_data, queryClient) => {
     queryClient.invalidateQueries({ queryKey: appInfoKeys.all });
     // registrationMode on the App settings page is read from this same

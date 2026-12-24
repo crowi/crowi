@@ -77,7 +77,7 @@ export function BackupCodesStep({
   return (
     <>
       <DialogHeader>
-        <DialogTitle>{m['me.two_factor.codes_heading']()}</DialogTitle>
+        <DialogTitle data-print-area>{m['me.two_factor.codes_heading']()}</DialogTitle>
       </DialogHeader>
       <FormErrorList errors={acknowledge.error ? [acknowledge.error.message] : []} />
       <BackupCodesPanel codes={codes} acknowledging={acknowledge.pending} onAcknowledge={handleAcknowledge} onClose={onClose} />
