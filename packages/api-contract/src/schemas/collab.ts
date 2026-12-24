@@ -259,3 +259,46 @@ export const CollabForceReloadMessageSchema = z.object({
   reason: z.string().optional(),
 });
 export type CollabForceReloadMessage = z.infer<typeof CollabForceReloadMessageSchema>;
+
+/** Most change spans one `crowi:live-edit` message carries; `total` and `last` still describe the whole change. */
+export const COLLAB_LIVE_EDIT_MAX_SPANS = 50;
+
+/**
+ * Who wrote or read a page from outside the editor, as the editor shows it. The server builds it from the
+ * authenticated user; `toolName` is one of a few names the server picked (never a raw client header), `null` when the
+ * tool is not known. The editor derives the colour from `user.id` itself.
+ */
+export const CollabLiveActorSchema = z.object({
+  user: z.object({
+    id: z.string(),
+    username: z.string(),
+    name: z.string(),
+    image: z.string().nullable(),
+  }),
+  toolName: z.string().nullable(),
+  via: z.enum(['web', 'oauth', 'pat']),
+});
+export type CollabLiveActor = z.infer<typeof CollabLiveActorSchema>;
+
+/**
+ * Server → client: a write from outside the editor was merged into the live document. Positions are Yjs relative
+ * positions (JSON), so they keep pointing at the same characters after later edits; a span whose start and end are
+ * the same value marks a deletion. No text of the document is carried.
+ */
+export const CollabLiveEditSchema = z.object({
+  kind: z.literal('crowi:live-edit'),
+  actor: CollabLiveActorSchema,
+  spans: z.array(z.object({ start: z.unknown(), end: z.unknown() })).max(COLLAB_LIVE_EDIT_MAX_SPANS),
+  /** Where the change ends, for the name tag. */
+  last: z.unknown(),
+  /** How many places changed, as a person counts them. */
+  total: z.number().int().nonnegative(),
+});
+export type CollabLiveEdit = z.infer<typeof CollabLiveEditSchema>;
+
+/** Server → the reader's own connections only: the reader's tool read this page. */
+export const CollabLiveReadSchema = z.object({
+  kind: z.literal('crowi:live-read'),
+  actor: CollabLiveActorSchema,
+});
+export type CollabLiveRead = z.infer<typeof CollabLiveReadSchema>;
