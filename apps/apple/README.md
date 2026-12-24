@@ -224,6 +224,18 @@ it and succeeds with it, using an identical source tree both times).
 `swift test` needs no equivalent flag — the bare `swift` CLI's plugin
 execution isn't gated the same way Xcode's build system's is.
 
+**Release builds and archives need `LINKER_DRIVER=clang`**:
+
+```bash
+xcodebuild build -scheme Crowi -configuration Release -destination 'generic/platform=iOS' \
+  -skipPackagePluginValidation -allowProvisioningUpdates LINKER_DRIVER=clang
+```
+
+Xcode 27 otherwise links a `.swiftpm` app through `swiftc`, which stamps the
+deployment target (17.0) into the binary as its SDK version, and iOS then
+draws the bars in their pre-Liquid Glass style. Debug builds are not affected.
+`xcrun vtool -show-build <Crowi.app>/Crowi` must report the current SDK.
+
 ## Setup
 
 - Xcode 16+ with the iOS 17 SDK and an iOS Simulator runtime installed
