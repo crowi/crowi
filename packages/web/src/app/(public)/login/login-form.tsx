@@ -10,6 +10,7 @@ import { Label } from '@/components/ui/label';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { FormErrorList } from '@/components/ui/form-error-list';
+import { PasskeySignIn } from '@/components/passkey/passkey-sign-in';
 import { TwoFactorCodeForm } from '@/components/two-factor/two-factor-code-form';
 import { loginWithPassword, type TwoFactorChallenge } from '@/lib/auth-login';
 import { buildProviderStartUrl } from '@/lib/auth-handoff';
@@ -17,6 +18,8 @@ import { postLoginDestination, safeContinueUrl } from '@/lib/login-redirect';
 import { useAuth } from '@/lib/use-auth';
 import { useAppInfo } from '@/lib/use-app-info';
 import { type AuthProviderSummary, useAuthProviders } from '@/lib/use-auth-providers';
+import { usePasskeyAttempt } from '@/lib/use-passkey-attempt';
+import { usePasskeyCapability } from '@/lib/use-passkeys';
 import { BRAND_MARK_BY_PROVIDER } from '@/components/brand-icons';
 import { m } from '@paraglide/messages.js';
 
@@ -113,6 +116,23 @@ export function LoginForm() {
   const [submitted, setSubmitted] = useState(false);
   const leaving = user !== null && !submitted;
 
+  // Storing a passkey sign-in makes `useAuth` load again; the same form stays up until the sign-in has been reported.
+  const passkeyAttempt = usePasskeyAttempt();
+  const { usable: passkeyUsable } = usePasskeyCapability();
+  const [passkeyActive, setPasskeyActive] = useState(false);
+
+  const beginPasskey = () => {
+    setSubmitted(true);
+    setPasskeyActive(true);
+    setErrors([]);
+    setChallengeExpired(false);
+    return passkeyAttempt.begin();
+  };
+  const abandonPasskey = () => {
+    passkeyAttempt.cancel();
+    setPasskeyActive(false);
+  };
+
   useEffect(() => {
     if (user && !submitted) router.replace(postLoginDestination(rawContinue, user.username));
   }, [user, submitted, rawContinue, router]);
@@ -128,6 +148,9 @@ export function LoginForm() {
   // after an async step. Once built we hand over with a full-page
   // navigation — the flow leaves the SPA for the identity provider.
   const handleProviderClick = async (provider: string) => {
+    // A passkey attempt had taken over the navigation; hand it back.
+    if (passkeyActive) setSubmitted(false);
+    abandonPasskey();
     setStartingProvider(provider);
     setErrors([]);
     try {
@@ -140,6 +163,7 @@ export function LoginForm() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    abandonPasskey();
     setSubmitted(true);
     setIsSubmitting(true);
     setErrors([]);
@@ -187,7 +211,9 @@ export function LoginForm() {
     );
   }
 
-  if (isLoading || leaving) return <LoginFormFallback />;
+  if (!passkeyActive && (isLoading || leaving)) return <LoginFormFallback />;
+
+  const hasProviders = authProviders !== undefined && authProviders.length > 0;
 
   return (
     <Card className="shadow-2xl">
@@ -249,13 +275,21 @@ export function LoginForm() {
           </Button>
         </form>
 
-        {authProviders && authProviders.length > 0 && (
+        {(hasProviders || passkeyUsable) && (
           <div className="mt-6 space-y-3">
             <div className="relative text-center">
               <span className="absolute inset-x-0 top-1/2 border-t" />
               <span className="relative bg-card px-2 text-xs text-muted-foreground">{m['auth.providers.divider']()}</span>
             </div>
-            {authProviders.map((provider) => (
+            <PasskeySignIn
+              begin={beginPasskey}
+              onAuthenticated={(username) => router.push(postLoginDestination(rawContinue, username))}
+              onSettled={() => {
+                setPasskeyActive(false);
+                setSubmitted(false);
+              }}
+            />
+            {authProviders?.map((provider) => (
               <Button
                 key={provider.name}
                 type="button"

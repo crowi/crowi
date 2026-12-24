@@ -1,9 +1,12 @@
 'use client';
 
+import { m } from '@paraglide/messages.js';
 import { apiClient } from './api-client';
 import { storeTokens } from './auth-token';
+import { readUserId } from './editor-reauth-account';
 import { errorMessage } from './error-message';
-import { m } from '@paraglide/messages.js';
+import { authenticatePasskey, type PasskeyAttempt, type PasskeyFailure, passkeyError, readHttpFailure, stoppedFailure } from './passkey-browser';
+import { signInNotice } from './passkey-messages';
 
 export type TwoFactorMethod = 'totp' | 'backup_code';
 
@@ -15,7 +18,7 @@ export type LoginResult =
 /** The pending second factor: kept in component state only, never persisted. */
 export type TwoFactorChallenge = Extract<LoginResult, { kind: 'two_factor_required' }>;
 
-export type VerifyTwoFactorResult = { kind: 'authenticated'; username: string } | { kind: 'error'; message: string };
+export type VerifyTwoFactorResult = { kind: 'authenticated'; username: string } | { kind: 'error'; message: string; failure?: PasskeyFailure };
 
 /** The credentials were right but belong to someone other than the expected user; nothing was stored. */
 export type AccountMismatchResult = { kind: 'account_mismatch' };
@@ -96,5 +99,51 @@ export async function verifyTwoFactor(input: VerifyTwoFactorInput, expectedUserI
     return { kind: 'error', message: m['auth.login.unexpected_error']() };
   } catch {
     return { kind: 'error', message: m['auth.common.server_error']() };
+  }
+}
+
+/** `cancelled`, `expired` and `interrupted` stored nothing; only an `interrupted` one says nothing to the user. */
+export type PasskeyLoginResult = VerifyTwoFactorResult | { kind: 'cancelled' | 'expired' | 'interrupted'; failure?: PasskeyFailure };
+
+function stopped(failure: PasskeyFailure): PasskeyLoginResult {
+  if (failure.kind === 'cancelled' || failure.kind === 'expired' || failure.kind === 'interrupted') return { kind: failure.kind, failure };
+  return { kind: 'error', message: signInNotice(failure).text, failure };
+}
+
+/**
+ * Sign-in with a passkey alone. Stores the token pair itself, and only while
+ * the attempt is still the current one. With `expectedUserId`, a session for
+ * anyone else is not stored.
+ */
+export function loginWithPasskey(attempt: PasskeyAttempt, expectedUserId?: undefined): Promise<PasskeyLoginResult>;
+export function loginWithPasskey(attempt: PasskeyAttempt, expectedUserId: string | null): Promise<PasskeyLoginResult | AccountMismatchResult>;
+export async function loginWithPasskey(attempt: PasskeyAttempt, expectedUserId?: string | null): Promise<PasskeyLoginResult | AccountMismatchResult> {
+  const halted = () => stopped(stoppedFailure(attempt));
+  try {
+    const requestedAt = Date.now();
+    const optionsResponse = await apiClient.auth.passkeys.options.$post({ json: {} }, { init: { signal: attempt.signal } });
+    if (optionsResponse.status !== 200) return stopped(passkeyError(await readHttpFailure(optionsResponse), attempt));
+    const { challengeToken, expiresIn, options } = await optionsResponse.json();
+    attempt.setDeadline(expiresIn, requestedAt);
+    if (!attempt.isActive() || attempt.isExpired()) return halted();
+
+    const assertion = await authenticatePasskey(options, attempt);
+    if (!attempt.isActive() || attempt.isExpired()) return halted();
+
+    const response = await apiClient.auth.passkeys.verify.$post({ json: { challengeToken, response: assertion } }, { init: { signal: attempt.signal } });
+    if (response.status !== 200) return stopped(passkeyError(await readHttpFailure(response), attempt));
+    const body = await response.json();
+    // No `await` from here to `storeTokens`: nothing may cancel the attempt in between.
+    if (!attempt.isActive()) return halted();
+    const claimed = [body.user.id, readUserId(body.accessToken), readUserId(body.refreshToken)];
+    if (expectedUserId === undefined) {
+      if (!claimed.every((userId) => userId !== null && userId === body.user.id)) return stopped({ kind: 'refused' });
+    } else if (!expectedUserId || !claimed.every((userId) => userId === expectedUserId)) {
+      return { kind: 'account_mismatch' };
+    }
+    storeTokens(body, body.expiresIn);
+    return { kind: 'authenticated', username: body.user.username };
+  } catch (error) {
+    return stopped(passkeyError(error, attempt));
   }
 }

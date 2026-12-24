@@ -7,20 +7,25 @@ import { type AppInfoQuery, makeAppInfo } from '@/lib/use-app-info.test-helpers'
 // Mock the hook + navigation + the login helper so the test is pure layout.
 // Paraglide messages are the real compiled output (aliased in
 // vitest.config.ts).
-const { useAppInfo, useAuthProviders, buildProviderStartUrl, useAuth, loginWithPassword, verifyTwoFactor, router } = vi.hoisted(() => ({
-  useAppInfo: vi.fn(),
-  useAuthProviders: vi.fn(),
-  buildProviderStartUrl: vi.fn(),
-  useAuth: vi.fn(),
-  loginWithPassword: vi.fn(),
-  verifyTwoFactor: vi.fn(),
-  router: { push: vi.fn(), replace: vi.fn(), back: vi.fn() },
-}));
+const { useAppInfo, useAuthProviders, buildProviderStartUrl, useAuth, loginWithPassword, verifyTwoFactor, router, loginWithPasskey, usable } = vi.hoisted(
+  () => ({
+    loginWithPasskey: vi.fn(),
+    usable: { current: false },
+    useAppInfo: vi.fn(),
+    useAuthProviders: vi.fn(),
+    buildProviderStartUrl: vi.fn(),
+    useAuth: vi.fn(),
+    loginWithPassword: vi.fn(),
+    verifyTwoFactor: vi.fn(),
+    router: { push: vi.fn(), replace: vi.fn(), back: vi.fn() },
+  }),
+);
 vi.mock('@/lib/use-auth', () => ({ useAuth }));
 vi.mock('@/lib/use-app-info', () => ({ useAppInfo }));
 vi.mock('@/lib/use-auth-providers', () => ({ useAuthProviders }));
 vi.mock('@/lib/auth-handoff', () => ({ buildProviderStartUrl }));
-vi.mock('@/lib/auth-login', () => ({ loginWithPassword, verifyTwoFactor }));
+vi.mock('@/lib/auth-login', () => ({ loginWithPassword, verifyTwoFactor, loginWithPasskey }));
+vi.mock('@/lib/use-passkeys', () => ({ usePasskeyCapability: () => ({ usable: usable.current }) }));
 const searchParams = { current: new URLSearchParams() };
 vi.mock('next/navigation', () => ({
   useRouter: () => router,
@@ -45,6 +50,8 @@ beforeEach(() => {
   useAuth.mockReturnValue(signedOut);
   loginWithPassword.mockReset();
   verifyTwoFactor.mockReset();
+  loginWithPasskey.mockReset();
+  usable.current = false;
   router.push.mockReset();
   router.replace.mockReset();
 });
@@ -362,5 +369,118 @@ describe('LoginForm two-factor step', () => {
     render(<LoginForm />);
 
     expect(screen.getByRole('alert')).toHaveTextContent('2 段階認証を無効にしました。もう一度サインインしてください。');
+  });
+});
+
+describe('LoginForm passkey sign-in', () => {
+  const signInWithPasskey = () => screen.getByRole('button', { name: m['passkey.s19']() });
+  const press = async () => {
+    await act(async () => {
+      fireEvent.click(signInWithPasskey());
+    });
+  };
+
+  beforeEach(() => {
+    mockAppInfo({ data: makeAppInfo({ canSelfRegister: true }), isLoading: false, isError: false });
+    usable.current = true;
+  });
+
+  it('shows the button without any provider, under the password form', () => {
+    render(<LoginForm />);
+    expect(signInWithPasskey()).toHaveAttribute('type', 'button');
+  });
+
+  it.each([
+    ['', '/user/alice'],
+    ['continue=%2Fwiki%2Fpage', '/wiki/page'],
+    ['continue=https%3A%2F%2Fevil.example', '/'],
+  ])('goes on to the destination for "%s"', async (query, destination) => {
+    searchParams.current = new URLSearchParams(query);
+    loginWithPasskey.mockResolvedValue({ kind: 'authenticated', username: 'alice' });
+    render(<LoginForm />);
+
+    await press();
+
+    expect(router.push).toHaveBeenCalledTimes(1);
+    expect(router.push).toHaveBeenCalledWith(destination);
+    expect(router.replace).not.toHaveBeenCalled();
+  });
+
+  it('keeps the form while storing the session makes the auth state load, and navigates once', async () => {
+    let finish!: (value: unknown) => void;
+    loginWithPasskey.mockImplementation(() => new Promise((resolve) => (finish = resolve)));
+    const view = render(<LoginForm />);
+    await press();
+
+    useAuth.mockReturnValue({ user: null, isLoading: true, isAuthenticated: true });
+    view.rerender(<LoginForm />);
+    expect(screen.getByLabelText(m['auth.login.password_label']())).toBeInTheDocument();
+
+    useAuth.mockReturnValue(signedIn);
+    await act(async () => {
+      finish({ kind: 'authenticated', username: 'alice' });
+    });
+
+    expect(router.push).toHaveBeenCalledTimes(1);
+    expect(router.replace).not.toHaveBeenCalled();
+  });
+
+  it('cancels the passkey attempt when another way of signing in is chosen, and ignores its late answer', async () => {
+    let finish!: (value: unknown) => void;
+    let signal!: AbortSignal;
+    loginWithPasskey.mockImplementation((attempt: { signal: AbortSignal }) => {
+      signal = attempt.signal;
+      return new Promise((resolve) => (finish = resolve));
+    });
+    loginWithPassword.mockResolvedValue({ kind: 'error', message: 'wrong' });
+    render(<LoginForm />);
+    await press();
+
+    fireEvent.change(screen.getByLabelText(m['auth.login.email_label']()), { target: { value: 'a@example.com' } });
+    fireEvent.change(screen.getByLabelText(m['auth.login.password_label']()), { target: { value: 'pw' } });
+    await act(async () => {
+      fireEvent.submit(screen.getByLabelText(m['auth.login.password_label']()).closest('form')!);
+    });
+    expect(signal.aborted).toBe(true);
+    await act(async () => {
+      finish({ kind: 'interrupted' });
+    });
+
+    expect(router.push).not.toHaveBeenCalled();
+    expect(signInWithPasskey()).toBeEnabled();
+  });
+
+  it('cancels the passkey attempt for a provider button, and takes the navigation back', async () => {
+    useAuthProviders.mockReturnValue({ data: [{ name: 'google', buttonLabel: 'Google' }] });
+    buildProviderStartUrl.mockReturnValue(new Promise(() => {}));
+    let signal!: AbortSignal;
+    loginWithPasskey.mockImplementation((attempt: { signal: AbortSignal }) => {
+      signal = attempt.signal;
+      return new Promise(() => {});
+    });
+    const view = render(<LoginForm />);
+    await press();
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Google でサインイン' }));
+    });
+    expect(signal.aborted).toBe(true);
+    useAuth.mockReturnValue(signedIn);
+    view.rerender(<LoginForm />);
+
+    await waitFor(() => expect(router.replace).toHaveBeenCalledWith('/user/alice'));
+    expect(router.push).not.toHaveBeenCalled();
+  });
+
+  it('hides the button on the second-factor step', async () => {
+    loginWithPassword.mockResolvedValue({ kind: 'two_factor_required', methods: ['totp'], challengeToken: 't', expiresIn: 300 });
+    render(<LoginForm />);
+    fireEvent.change(screen.getByLabelText(m['auth.login.email_label']()), { target: { value: 'a@example.com' } });
+    fireEvent.change(screen.getByLabelText(m['auth.login.password_label']()), { target: { value: 'pw' } });
+    await act(async () => {
+      fireEvent.submit(screen.getByLabelText(m['auth.login.password_label']()).closest('form')!);
+    });
+
+    expect(screen.queryByRole('button', { name: m['passkey.s19']() })).toBeNull();
   });
 });

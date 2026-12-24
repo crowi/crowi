@@ -2,7 +2,9 @@
 
 import { useId, useState } from 'react';
 import { useRouter } from 'next/navigation';
+import Link from 'next/link';
 import { KeyRound, Loader2, Mail } from 'lucide-react';
+import { PasskeySignIn } from '@/components/passkey/passkey-sign-in';
 import { TwoFactorCodeForm } from '@/components/two-factor/two-factor-code-form';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
@@ -13,6 +15,7 @@ import { Label } from '@/components/ui/label';
 import { loginWithPassword, type TwoFactorChallenge } from '@/lib/auth-login';
 import { buildLoginRedirectUrl } from '@/lib/login-redirect';
 import { useSessionReauthRequired } from '@/lib/session-reauth-context';
+import { usePasskeyAttempt } from '@/lib/use-passkey-attempt';
 import { clearTokens } from '@/lib/auth-token';
 import { mayClearEditorTokens } from '@/lib/editor-reauth-account';
 import { m } from '@paraglide/messages.js';
@@ -43,6 +46,7 @@ export function SessionReauthModal() {
   const emailId = useId();
   const passwordId = useId();
   const router = useRouter();
+  const passkeyAttempt = usePasskeyAttempt();
   const { isReauthing, reauthEmail, expectedUserId, reauthReason, resolveReauth } = useSessionReauthRequired();
   let accountNotice: string | null = null;
   if (expectedUserId === null) accountNotice = m['edit.reauth_owner_unknown']();
@@ -75,6 +79,7 @@ export function SessionReauthModal() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    passkeyAttempt.cancel();
     setIsSubmitting(true);
     setErrors([]);
     setChallengeExpired(false);
@@ -121,6 +126,7 @@ export function SessionReauthModal() {
   return (
     <Dialog open={isReauthing}>
       <DialogContent
+        className="max-h-[90vh] overflow-y-auto"
         showCloseButton={false}
         onEscapeKeyDown={(e) => e.preventDefault()}
         onInteractOutside={(e) => e.preventDefault()}
@@ -207,6 +213,24 @@ export function SessionReauthModal() {
                 )}
               </Button>
             </form>
+
+            <PasskeySignIn
+              begin={passkeyAttempt.begin}
+              expectedUserId={expectedUserId}
+              onAuthenticated={() => resolveReauth()}
+              onAccountMismatch={rejectAccount}
+              onSettled={() => setErrors([])}
+              disabled={expectedUserId === null}
+            />
+
+            {expectedUserId !== null && (
+              <p className="text-muted-foreground text-xs">
+                {m['passkey.s50.hint']()}{' '}
+                <Link href="/login" target="_blank" rel="noopener" className="text-primary underline underline-offset-2">
+                  {m['passkey.s50.link']()}
+                </Link>
+              </p>
+            )}
           </>
         )}
 
