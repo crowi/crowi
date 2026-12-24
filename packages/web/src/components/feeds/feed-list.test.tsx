@@ -133,20 +133,11 @@ describe('FeedList', () => {
     expect(create).toBeDisabled();
     expect(create).toHaveAccessibleDescription(m['feeds.list.cap']({ max: 50 }));
     expect(list.mock.calls.filter(([args]) => args.query.limit === '100')).toEqual([[{ query: { scope: 'mine', limit: '100' } }]]);
+    expect(schema).not.toHaveBeenCalled();
   });
 
-  it('keeps creating open while the schema cannot be read', async () => {
-    schema.mockResolvedValue(makeApiResponse(503, {}));
-    serve([makeFeedSummary()], { own: 50 });
-    renderList();
-
-    await screen.findByRole('link', { name: 'Daily reports' });
-    expect(screen.getByRole('link', { name: m['feeds.list.create']() })).toBeInTheDocument();
-  });
-
-  it.each(['list', 'schema'])('says feeds are unavailable rather than empty when the %s route is missing', async (route) => {
-    serve([]);
-    (route === 'list' ? list : schema).mockResolvedValue(makeApiResponse(404, {}));
+  it('says feeds are unavailable rather than empty when the server has no feed routes', async () => {
+    list.mockResolvedValue(makeApiResponse(404, {}));
     renderList();
 
     expect(await screen.findByText(m['feeds.list.unavailable']())).toBeInTheDocument();

@@ -1,6 +1,6 @@
 'use client';
 
-import type { FeedSummary } from '@crowi/api-contract';
+import { FEED_LIMITS, type FeedSummary } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import { ListFilter } from 'lucide-react';
 import Link from 'next/link';
@@ -12,7 +12,7 @@ import { Card } from '@/components/ui/card';
 import { ErrorAlert } from '@/components/ui/error-alert';
 import type { FeedScope } from '@/lib/feed-definition';
 import { useAuth } from '@/lib/use-auth';
-import { FEED_LIST_PAGE_SIZE, FeedNotFoundError, useFeedSchema, useFeedsInfinite, useOwnFeedCount } from '@/lib/use-feeds';
+import { FEED_LIST_PAGE_SIZE, FeedNotFoundError, useFeedsInfinite, useOwnFeedCount } from '@/lib/use-feeds';
 import { usePageTitle } from '@/lib/use-page-title';
 import { FeedDeleteDialog, type FeedDeleteMode } from './feed-delete-dialog';
 import { FeedListItem } from './feed-list-item';
@@ -49,7 +49,6 @@ export function FeedList({ scope, onScopeChange }: FeedListProps) {
   const { user } = useAuth();
   const list = useFeedsInfinite(scope, FEED_LIST_PAGE_SIZE);
   const ownCount = useOwnFeedCount();
-  const schema = useFeedSchema();
   const capId = useId();
   const headingRef = useRef<HTMLHeadingElement>(null);
   const [target, setTarget] = useState<DeleteTarget | null>(null);
@@ -57,9 +56,9 @@ export function FeedList({ scope, onScopeChange }: FeedListProps) {
   usePageTitle(m['feeds.title']());
 
   // A 404 here means the server has no feed routes, which must not read as an empty list.
-  const unavailable = list.error instanceof FeedNotFoundError || schema.error instanceof FeedNotFoundError;
-  const max = schema.data?.limits.maxFeedsPerOwner;
-  const atCap = max !== undefined && !!ownCount.data && (ownCount.data.count >= max || ownCount.data.hasMore);
+  const unavailable = list.error instanceof FeedNotFoundError;
+  const max = FEED_LIMITS.maxFeedsPerOwner;
+  const atCap = !!ownCount.data && (ownCount.data.count >= max || ownCount.data.hasMore);
   const feeds = list.data?.pages.flatMap((page) => page.feeds) ?? [];
 
   const createButton = (label: string) =>
