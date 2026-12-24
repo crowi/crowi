@@ -33,12 +33,14 @@ function extractStatus(error: unknown): number | undefined {
  * 4xx → no retry (the request is wrong, retrying won't help). 5xx / network /
  * timeout → retry a couple of times for transient blips. Anything else → also
  * retry sparingly. Keeps spinner→error transitions snappy for hard errors.
+ * An error can opt out with `autoRetry: false`.
  */
 function shouldRetryQuery(failureCount: number, error: unknown): boolean {
   const status = extractStatus(error);
   if (status !== undefined && status >= 400 && status < 500) {
     return false;
   }
+  if ((error as { autoRetry?: unknown } | null)?.autoRetry === false) return false;
   return failureCount < 2;
 }
 

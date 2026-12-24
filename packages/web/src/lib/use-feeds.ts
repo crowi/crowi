@@ -26,7 +26,7 @@ const PREVIEW_AUTO_INTERVAL_MS = 2000;
 const DEFAULT_RETRY_AFTER_SECONDS = 60;
 
 // A broad feed hitting the query timeout is an ordinary outcome its screen shows inline, not a server outage.
-const queryMeta = { handlesInline: (error: unknown) => error instanceof FeedUnavailableError && error.code === 'SERVICE_UNAVAILABLE' };
+const queryMeta = { handlesInline: (error: unknown) => error instanceof FeedUnavailableError && error.fromApi };
 
 const freshness = { staleTime: FEED_STALE_MS, refetchOnWindowFocus: true, refetchOnReconnect: true, meta: queryMeta } as const;
 
@@ -86,7 +86,15 @@ export class FeedValidationError extends FeedApiError {}
 export class FeedForbiddenError extends FeedApiError {}
 export class FeedNotFoundError extends FeedApiError {}
 export class FeedRateLimitError extends FeedApiError {}
-export class FeedUnavailableError extends FeedApiError {}
+export class FeedUnavailableError extends FeedApiError {
+  /** Whether the API itself gave up on the query, which sending the same one again at once does not help; a proxy's 503 has no code. */
+  get fromApi(): boolean {
+    return this.code === 'SERVICE_UNAVAILABLE';
+  }
+  get autoRetry(): boolean {
+    return !this.fromApi;
+  }
+}
 
 const ERROR_CLASSES: Record<number, typeof FeedApiError> = {
   400: FeedValidationError,

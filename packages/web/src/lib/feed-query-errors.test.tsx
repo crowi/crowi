@@ -1,5 +1,5 @@
 import { QueryClientProvider } from '@tanstack/react-query';
-import { renderHook, waitFor } from '@testing-library/react';
+import { act, renderHook, waitFor } from '@testing-library/react';
 import { createElement, type PropsWithChildren } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -31,6 +31,33 @@ beforeEach(() => {
   setConnectionErrorHandlers(handlers);
 });
 afterEach(() => setConnectionErrorHandlers(null));
+
+describe('retrying a failed feed query', () => {
+  const load = () => {
+    const client = createQueryClient();
+    client.setDefaultOptions({ queries: { ...client.getDefaultOptions().queries, retryDelay: 0 } });
+    return renderHook(() => useFeed('feed-1'), {
+      wrapper: ({ children }: PropsWithChildren) => createElement(QueryClientProvider, { client }, children),
+    });
+  };
+
+  it('sends a query that timed out once, and again only when asked', async () => {
+    api.get.mockResolvedValue(makeApiResponse(503, { error: { code: 'SERVICE_UNAVAILABLE' } }));
+    const { result } = load();
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(api.get).toHaveBeenCalledTimes(1);
+
+    await act(() => result.current.refetch());
+    expect(api.get).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([500, 503])('still retries a %i that is not the feed timeout', async (status) => {
+    api.get.mockResolvedValue(makeApiResponse(status, {}));
+    const { result } = load();
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(api.get).toHaveBeenCalledTimes(3);
+  });
+});
 
 describe('feed query errors and the app-wide server error modal', () => {
   it('leaves a feed query timeout to the screen', async () => {
