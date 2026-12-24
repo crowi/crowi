@@ -10,7 +10,7 @@ import type {
   PageListRowWithCallerAccess,
   UpdateFeedRequest,
 } from '@crowi/api-contract';
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { partialMatchKey, useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { apiClient } from './api-client';
 import { type FeedScope, type FeedValidationIssue, parseFeedValidationDetails, serializeFeedDefinition } from './feed-definition';
@@ -50,7 +50,8 @@ export const feedKeys = {
   // Role names and hidden entries depend on the reader, so what is cached per feed is cached per account.
   detailOf: (id: string) => ['feeds', 'detail', id] as const,
   detail: (id: string, actorId: string) => [...feedKeys.detailOf(id), actorId] as const,
-  items: (id: string, updatedAt: string, actorId: string) => ['feeds', 'items', id, updatedAt, actorId] as const,
+  itemsOf: (id: string) => ['feeds', 'items', id] as const,
+  items: (id: string, updatedAt: string, actorId: string) => [...feedKeys.itemsOf(id), updatedAt, actorId] as const,
 };
 
 type FeedApiErrorInit = {
@@ -218,10 +219,17 @@ export function useFeedItems(id: string | null, updatedAt: string | null, option
 
 function useInvalidateFeeds() {
   const queryClient = useQueryClient();
+  return useCallback(() => void queryClient.invalidateQueries({ queryKey: feedKeys.all }), [queryClient]);
+}
+
+/** The deleted feed may still be on screen: its own queries are only marked stale, since reading them now would answer 404. */
+function useInvalidateDeletedFeed() {
+  const queryClient = useQueryClient();
   return useCallback(
-    (id?: string) => {
-      void queryClient.invalidateQueries({ queryKey: feedKeys.all });
-      if (id) void queryClient.invalidateQueries({ queryKey: feedKeys.detailOf(id) });
+    (id: string) => {
+      const own = [feedKeys.detailOf(id), feedKeys.itemsOf(id)];
+      for (const queryKey of own) void queryClient.invalidateQueries({ queryKey, refetchType: 'none' });
+      void queryClient.invalidateQueries({ queryKey: feedKeys.all, predicate: (query) => !own.some((key) => partialMatchKey(query.queryKey, key)) });
     },
     [queryClient],
   );
@@ -235,7 +243,7 @@ export function useCreateFeed() {
       if (!response.ok) throw await toFeedApiError(response);
       return response.json();
     },
-    onSuccess: (data) => invalidate(data.feed.id),
+    onSuccess: invalidate,
   });
 }
 
@@ -247,7 +255,7 @@ export function useUpdateFeed(id: string) {
       if (!response.ok) throw await toFeedApiError(response);
       return response.json();
     },
-    onSuccess: () => invalidate(id),
+    onSuccess: invalidate,
   });
 }
 
@@ -258,7 +266,7 @@ async function deleted(response: ErrorResponse): Promise<{ ok: true }> {
 }
 
 export function useDeleteFeed() {
-  const invalidate = useInvalidateFeeds();
+  const invalidate = useInvalidateDeletedFeed();
   return useMutation({
     mutationFn: async (id: string) => deleted(await apiClient.feeds[':id'].$delete({ param: { id } })),
     onSuccess: (_data, id) => invalidate(id),
@@ -266,7 +274,7 @@ export function useDeleteFeed() {
 }
 
 export function useAdminDeleteFeed() {
-  const invalidate = useInvalidateFeeds();
+  const invalidate = useInvalidateDeletedFeed();
   return useMutation({
     mutationFn: async (id: string) => deleted(await apiClient.admin.feeds[':id'].$delete({ param: { id } })),
     onSuccess: (_data, id) => invalidate(id),

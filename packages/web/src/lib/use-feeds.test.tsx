@@ -161,27 +161,52 @@ describe('feed queries', () => {
 
     await act(() => result.current.create.mutateAsync(created));
     expect(api.create).toHaveBeenCalledWith({ json: created });
-    expect(invalidate.mock.calls).toEqual([[{ queryKey: feedKeys.all }], [{ queryKey: feedKeys.detailOf('feed-new') }]]);
+    expect(invalidate.mock.calls).toEqual([[{ queryKey: feedKeys.all }]]);
 
     invalidate.mockClear();
     await act(() => result.current.update.mutateAsync(changes));
     expect(api.update).toHaveBeenCalledWith({ param: { id: 'feed-1' }, json: changes });
-    expect(invalidate.mock.calls).toEqual([[{ queryKey: feedKeys.all }], [{ queryKey: feedKeys.detailOf('feed-1') }]]);
+    expect(invalidate.mock.calls).toEqual([[{ queryKey: feedKeys.all }]]);
   });
 
-  it('treats deleting an already deleted feed as done and refreshes the feed queries', async () => {
+  it('reads an open feed once more after it is saved', async () => {
+    api.get.mockResolvedValue(makeApiResponse(200, { feed: makeFeed() }));
+    api.update.mockResolvedValue(makeApiResponse(200, { feed: makeFeed() }));
+    const { result } = setup(() => ({ feed: useFeed('feed-1'), update: useUpdateFeed('feed-1') }));
+    await waitFor(() => expect(result.current.feed.isSuccess).toBe(true));
+
+    await act(() => result.current.update.mutateAsync({ name: 'Weekly' }));
+    await waitFor(() => expect(result.current.feed.isFetching).toBe(false));
+    expect(api.get).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ['owner', () => useDeleteFeed()],
+    ['admin', () => useAdminDeleteFeed()],
+  ] as const)('refreshes the lists after a delete by the %s without reading the deleted feed, which is read again when next opened', async (_mode, useRemove) => {
+    // A 404 is a feed somebody else already deleted, which counts as done.
     api.remove.mockResolvedValue(errorResponse(404));
     api.adminRemove.mockResolvedValue(makeApiResponse(200, { ok: true }));
-    const { result, client } = setup(() => ({ remove: useDeleteFeed(), adminRemove: useAdminDeleteFeed() }));
-    const invalidate = vi.spyOn(client, 'invalidateQueries');
+    api.list.mockResolvedValue(makeApiResponse(200, { feeds: [] }));
+    api.get.mockImplementation(async ({ param }) => makeApiResponse(200, { feed: makeFeed({ id: param.id }) }));
+    api.items.mockResolvedValue(makeApiResponse(200, makeFeedPage(1)));
+    const { result, client } = setup(() => ({
+      list: useFeedsInfinite('all'),
+      feed: useFeed('feed-1'),
+      items: useFeedItems('feed-1', '2026-05-01T00:00:00.000Z'),
+      other: useFeed('feed-2'),
+      remove: useRemove(),
+    }));
+    await waitFor(() => expect([result.current.list, result.current.feed, result.current.items, result.current.other].every((q) => q.isSuccess)).toBe(true));
 
     await act(() => result.current.remove.mutateAsync('feed-1'));
-    await act(() => result.current.adminRemove.mutateAsync('feed-2'));
+    await waitFor(() => expect(client.isFetching()).toBe(0));
 
-    expect(api.remove).toHaveBeenCalledWith({ param: { id: 'feed-1' } });
-    expect(api.adminRemove).toHaveBeenCalledWith({ param: { id: 'feed-2' } });
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: feedKeys.all });
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: feedKeys.detailOf('feed-2') });
+    expect(api.list).toHaveBeenCalledTimes(2);
+    expect(api.get.mock.calls.map(([{ param }]) => param.id).sort()).toEqual(['feed-1', 'feed-2', 'feed-2']);
+    expect(api.items).toHaveBeenCalledTimes(1);
+    expect(client.getQueryState(feedKeys.detail('feed-1', 'u1'))?.isInvalidated).toBe(true);
+    expect(client.getQueryState(feedKeys.items('feed-1', '2026-05-01T00:00:00.000Z', 'u1'))?.isInvalidated).toBe(true);
   });
 });
 

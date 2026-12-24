@@ -294,7 +294,6 @@ describe('FeedBuilder save', () => {
     await waitFor(() => expect(push).toHaveBeenCalledWith('/_feeds/feed-new'));
     expect(info).toHaveBeenCalledWith(m['feeds.builder.save_success']());
     expect(invalidate).toHaveBeenCalledWith({ queryKey: feedKeys.all });
-    expect(invalidate).toHaveBeenCalledWith({ queryKey: feedKeys.detailOf('feed-new') });
   });
 
   it('shows local errors and focuses the first one instead of sending', async () => {
