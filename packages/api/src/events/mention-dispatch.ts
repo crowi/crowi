@@ -118,7 +118,8 @@ export async function dispatchMentions(crowi: Crowi, savedPage: PageLike | undef
     debug('skip: page %s has no current revision', String(pageId));
     return;
   }
-  const currentRev = (await Revision.findById(evidence.revision).read('primary').exec()) as RevisionDocument | null;
+  // Only what `isCanonicalPointerRow` and the mention diff read; `body` / `renderedAst` stay in the database.
+  const currentRev = (await Revision.findById(evidence.revision).select('page authorizationStage meta').read('primary').exec()) as RevisionDocument | null;
   if (!currentRev || !isCanonicalPointerRow(currentRev.toObject({ depopulate: true }), evidence.pageId)) {
     debug('skip: latest revision of page %s not readable', String(pageId));
     return;
@@ -155,27 +156,33 @@ export async function dispatchMentions(crowi: Crowi, savedPage: PageLike | undef
   const authorId = user._id;
 
   // Resolve every new username first, so who may read the page is decided for all of them in one call.
+  let users: UserDocument[];
+  try {
+    users = (await User.find({ username: { $in: newUsernames } }).exec()) as UserDocument[];
+  } catch (err: unknown) {
+    const message = err instanceof Error ? err.message : String(err);
+    console.warn(`[crowi:mention-dispatch] failed to resolve the mentions on page ${String(pageId)}: ${message}`);
+    return;
+  }
+  const userByName = new Map(users.map((found) => [found.username, found]));
+
+  // Walked in the order the body names them, which is the order the notifications are made in.
   const candidates: Array<{ username: string; mentionedUser: UserDocument }> = [];
   for (const username of newUsernames) {
-    try {
-      const mentionedUser = (await User.findOne({ username }).exec()) as UserDocument | null;
-      if (!mentionedUser) {
-        console.warn(`[crowi:mention-dispatch] unknown username '@${username}' on page ${String(pageId)} — skipping`);
-        continue;
-      }
-      if (mentionedUser.status !== User.STATUS_ACTIVE) {
-        debug('skip: user %s status %s != ACTIVE', username, mentionedUser.status);
-        continue;
-      }
-      if (String(mentionedUser._id) === String(authorId)) {
-        debug('skip: self-mention by %s', username);
-        continue;
-      }
-      candidates.push({ username, mentionedUser });
-    } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : String(err);
-      console.warn(`[crowi:mention-dispatch] failed to dispatch mention for '@${username}': ${message}`);
+    const mentionedUser = userByName.get(username);
+    if (!mentionedUser) {
+      console.warn(`[crowi:mention-dispatch] unknown username '@${username}' on page ${String(pageId)} — skipping`);
+      continue;
     }
+    if (mentionedUser.status !== User.STATUS_ACTIVE) {
+      debug('skip: user %s status %s != ACTIVE', username, mentionedUser.status);
+      continue;
+    }
+    if (String(mentionedUser._id) === String(authorId)) {
+      debug('skip: self-mention by %s', username);
+      continue;
+    }
+    candidates.push({ username, mentionedUser });
   }
   if (candidates.length === 0) {
     return;
