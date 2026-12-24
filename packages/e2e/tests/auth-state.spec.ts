@@ -1,6 +1,8 @@
-import { e2eUsers } from '../src/config';
+import { accessTokenFromContext, createPageViaApi, currentUserIdFromContext, deletePageViaApi, getPageBody, getPageLatestRevisionId } from '../src/api';
+import { E2E_API_URL, e2eUsers } from '../src/config';
 import { expectUserMenuIdentity, loginViaUI, logoutViaUI, overwriteTokensViaApi } from '../src/auth';
 import { expect, test } from '../src/fixtures';
+import { EditorPage } from '../src/pages/editor-page';
 
 test.describe('auth state propagation', () => {
   test('opening /login?continue= while signed in moves on without leaving a history entry', async ({ userAPage }) => {
@@ -104,5 +106,59 @@ test.describe('auth state propagation', () => {
     await userAPage.unroute('**/api/auth/me');
     await expect(userAPage.getByRole('dialog')).not.toBeVisible({ timeout: 15_000 });
     await expectUserMenuIdentity(userAPage, e2eUsers.userA);
+  });
+
+  test('the editor only resumes with the account that opened it, and saves as that account', async ({ browser }) => {
+    const context = await browser.newContext();
+    const editorTab = await context.newPage();
+    await loginViaUI(editorTab, e2eUsers.userA);
+    const userAId = await currentUserIdFromContext(context);
+    const pageId = await createPageViaApi(context, { path: `/e2e/editor-reauth-${Date.now()}`, body: '# editor reauth\n' });
+    const marker = `reauth-marker-${Date.now()}`;
+
+    try {
+      const editor = new EditorPage(editorTab);
+      await editor.openSharedPage(pageId);
+      await editor.appendText(` ${marker}`);
+      const revisionBefore = await getPageLatestRevisionId(context, pageId);
+
+      const otherTab = await context.newPage();
+      await otherTab.goto(`/user/${e2eUsers.userA.username}`);
+      await logoutViaUI(otherTab, e2eUsers.userA);
+      await loginViaUI(otherTab, e2eUsers.userB);
+
+      const dialog = editorTab.getByRole('dialog');
+      await expect(dialog).toContainText(/You are signed in with a different account|別のアカウントでログインされています/);
+      await expect(editorTab.locator('.cm-content').first()).toContainText(marker);
+
+      await dialog.locator('input[type="email"]').fill(e2eUsers.userA.email);
+      await dialog.locator('input[type="password"]').fill(e2eUsers.userA.password);
+      await dialog.locator('form button[type="submit"]').click();
+      await expect(dialog).toBeHidden({ timeout: 30_000 });
+
+      // The collab session is rebuilt with the new token; a click before it is back does nothing, so retry until saved.
+      await expect(async () => {
+        await editor.waitUntilEditable();
+        await editor.clickSave();
+        await expect(editorTab).not.toHaveURL(/\/_edit/, { timeout: 5_000 });
+      }).toPass({ timeout: 45_000 });
+
+      const revisionAfter = await getPageLatestRevisionId(context, pageId);
+      expect(revisionAfter).not.toBe(revisionBefore);
+      expect(await getPageBody(context, pageId)).toContain(marker);
+
+      const response = await fetch(`${E2E_API_URL}/api/pages/${pageId}/revisions`, {
+        headers: { authorization: `Bearer ${await accessTokenFromContext(context)}` },
+      });
+      const { revisions } = (await response.json()) as { revisions: { _id: string; author?: { _id: string }; savedBy?: { _id: string } }[] };
+      const saved = revisions.find((revision) => revision._id === revisionAfter);
+      expect(saved?.author?._id).toBe(userAId);
+      expect(saved?.savedBy?._id).toBe(userAId);
+    } finally {
+      // The stored token is the editor account's again only if the sign-in above went through.
+      await overwriteTokensViaApi(editorTab, e2eUsers.userA);
+      await deletePageViaApi(context, { pageId });
+      await context.close();
+    }
   });
 });
