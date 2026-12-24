@@ -4,7 +4,6 @@
  * dispatch to them. Every route reads state only and answers `409 POLICY_MODEL_REQUIRED` under legacy authority.
  */
 import { getAccessRoleRoute, getAccessRoleUsageRoute, getAccessUserRolesRoute, listAccessRoleMembersRoute, listAccessRolesRoute } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import type { Context } from 'hono';
 import { Types } from 'mongoose';
 
@@ -16,7 +15,7 @@ import { adminRoleUsageToWire, readAdminRole, readAdminRoleList, readAdminRoleMe
 import { readActiveUserPrimary, readRequestAuthority } from 'src/service/page-authorization-evaluator';
 import { createLogger } from 'src/util/logger';
 
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiHonoBindings, CrowiRouteApp } from '../app';
 import { createJwtAuth } from '../middleware/auth';
 import { applyScope } from '../middleware/require-scope';
 import { createAdminGuard, errorBody, isScopeMismatch, readPageQuery, reply, scopeMismatch } from './_helpers/admin-authorization';
@@ -29,7 +28,7 @@ const POLICY_MODEL_REQUIRED_BODY = {
 };
 const USER_NOT_FOUND_BODY = { error: { code: 'USER_NOT_FOUND' as const, message: 'User not found' as const } };
 
-export const registerAccessRoleRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerAccessRoleRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   // `/access-roles/*` also matches the bare `/access-roles`.
   app.use('/access-roles/*', createJwtAuth(crowi));
   applyScope(app, listAccessRolesRoute, 'roles:read');

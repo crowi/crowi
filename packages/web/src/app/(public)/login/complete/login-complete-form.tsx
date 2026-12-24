@@ -7,7 +7,7 @@ import { ArrowLeft, Loader2 } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { completeAuthHandoff } from '@/lib/auth-handoff';
-import { defaultLandingPath, safeContinueUrl } from '@/lib/login-redirect';
+import { buildLoginRedirectUrl, defaultLandingPath, safeContinueUrl } from '@/lib/login-redirect';
 import { m } from '@paraglide/messages.js';
 
 /**
@@ -62,7 +62,7 @@ export function LoginCompleteForm() {
           <Alert variant="destructive">
             <AlertDescription>{error}</AlertDescription>
           </Alert>
-          <Link href="/login" className="inline-flex items-center gap-1 text-sm text-primary hover:underline">
+          <Link href={buildLoginRedirectUrl(safeContinueUrl(rawContinue))} className="inline-flex items-center gap-1 text-sm text-primary hover:underline">
             <ArrowLeft className="h-4 w-4" />
             {m['auth.handoff.back_to_login']()}
           </Link>

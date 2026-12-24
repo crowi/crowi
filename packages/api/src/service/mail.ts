@@ -3,6 +3,7 @@ import path from 'node:path';
 import Debug from 'debug';
 import type { EmailMessage, MailSender } from '@crowi/plugin-api';
 import type Crowi from 'src/crowi';
+import { mailBodySource } from 'src/mail/html-body';
 import { type MailCatalog, getMailCatalog } from 'src/mail/i18n';
 
 const debug = Debug('crowi:service:mail');
@@ -22,10 +23,10 @@ export class MailFromNotConfiguredError extends Error {
 }
 
 /**
- * HTML email types. Each maps 1:1 to a MJML body template
- * (`views/mail/<name>.mjml` + `<name>.text`) AND to a catalog section
- * (`MailCatalog[<name>]`), so the name alone resolves both the template
- * files and the i18n strings — no mapping table. Derived from the catalog
+ * HTML email types. Each maps 1:1 to a body in `src/mail/html-body.ts`,
+ * a `views/mail/<name>.text` template AND a catalog section
+ * (`MailCatalog[<name>]`), so the name alone resolves the bodies and
+ * the i18n strings — no mapping table. Derived from the catalog
  * keys so a new section automatically extends this union.
  */
 export type MailTemplateName = Exclude<keyof MailCatalog, 'common'>;
@@ -45,8 +46,8 @@ export interface SendMailOptions {
    */
   subject?: string;
   /**
-   * MJML HTML email. Renders `views/mail/<name>.mjml` (wrapped in
-   * `layout.mjml`) to html plus `<name>.text` to the text part, and
+   * HTML email. Renders the `<name>` body (wrapped in
+   * `views/mail/layout.html`) to html plus `<name>.text` to the text part, and
    * auto-injects the localized catalog as `vars.t`. Takes precedence
    * over `template` / `text`.
    */
@@ -69,35 +70,9 @@ export interface SendMailOptions {
   bcc?: string | string[];
 }
 
-/**
- * `mjml2html` as actually shipped by mjml v5: asynchronous, returning a
- * `Promise<{ html, errors }>` (it was synchronous in v4). Typed locally
- * because `@types/mjml` models the signature differently across versions;
- * this matches the runtime.
- */
-type Mjml2Html = (
-  input: string,
-  options?: { validationLevel?: 'strict' | 'soft' | 'skip' },
-) => Promise<{ html: string; errors: Array<{ message?: string; formattedMessage?: string }> }>;
-
-/**
- * Lazily-loaded `mjml`. It pulls in a large dependency tree, so we defer
- * the require to the first HTML render rather than paying it at module
- * load (which happens during api boot and in every jest file touching
- * the model layer). The CJS module default-exports the function.
- */
-let mjml2htmlFn: Mjml2Html | null = null;
-async function loadMjml(): Promise<Mjml2Html> {
-  if (!mjml2htmlFn) {
-    const mod = (await import('mjml')) as unknown as Mjml2Html | { default: Mjml2Html };
-    mjml2htmlFn = typeof mod === 'function' ? mod : mod.default;
-  }
-  return mjml2htmlFn;
-}
-
 const HTML_ESCAPES: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };
 
-/** Escape a value for HTML text and for a quoted attribute value (MJML passes both through to the output). */
+/** Escape a value for HTML text and for a quoted attribute value. */
 export function escapeHtml(value: string): string {
   return value.replace(/[&<>"']/g, (ch) => HTML_ESCAPES[ch]);
 }
@@ -204,29 +179,16 @@ export class MailService {
   }
 
   /**
-   * Render a MJML email to `{ html, text }`. Order is strict: inject the
-   * body template into the layout (plain marker replace) → expand
-   * `{{ vars }}` over the merged source → `mjml2html`. Variable expansion
-   * must happen on the MJML *source* (not the output HTML) so `mjml`
-   * sees only valid markup. The `.text` sibling is expanded separately.
+   * Render an HTML email to `{ html, text }`: put the body rows into the
+   * layout, then expand `{{ vars }}` over the whole document, so every value
+   * is escaped in one place. The `.text` sibling is expanded separately.
    */
-  private async renderMjml(name: MailTemplateName, vars: Record<string, unknown>): Promise<{ html: string; text: string }> {
-    const [layout, body, textSource] = await Promise.all([
-      this.loadTemplateSource('layout.mjml'),
-      this.loadTemplateSource(`${name}.mjml`),
-      this.loadTemplateSource(`${name}.text`),
-    ]);
-    const mergedSource = renderTemplateString(layout.replace('<!--BODY-->', body), vars, 'html');
-    const mjml2html = await loadMjml();
-    const { html, errors } = await mjml2html(mergedSource, { validationLevel: 'soft' });
-    if (errors && errors.length > 0) {
-      debug(
-        'mjml warnings for %s: %o',
-        name,
-        errors.map((e) => e.formattedMessage ?? e.message),
-      );
-    }
-    return { html, text: renderTemplateString(textSource, vars, 'text') };
+  private async renderHtmlTemplate(name: MailTemplateName, vars: Record<string, unknown>): Promise<{ html: string; text: string }> {
+    const [layout, textSource] = await Promise.all([this.loadTemplateSource('layout.html'), this.loadTemplateSource(`${name}.text`)]);
+    return {
+      html: renderTemplateString(layout.replace('<!--BODY-->', mailBodySource(name)), vars, 'html'),
+      text: renderTemplateString(textSource, vars, 'text'),
+    };
   }
 
   /**
@@ -250,7 +212,7 @@ export class MailService {
       // both before the layout embeds them.
       subject = subject ?? renderTemplateString(catalog[options.htmlTemplate].subject, vars, 'text');
       const preheader = renderTemplateString(catalog[options.htmlTemplate].preheader, vars, 'text');
-      const rendered = await this.renderMjml(options.htmlTemplate, { ...vars, subject, preheader });
+      const rendered = await this.renderHtmlTemplate(options.htmlTemplate, { ...vars, subject, preheader });
       html = rendered.html;
       text = rendered.text;
     } else {

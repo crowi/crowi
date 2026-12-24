@@ -9,7 +9,6 @@
 import type { Readable } from 'node:stream';
 
 import { mintEmbeddedArtifactUrlRoute } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 import { Types } from 'mongoose';
 
@@ -23,7 +22,7 @@ import { authorizeRevisionPage } from 'src/service/page-authorization-read';
 import { isMissingFileError } from 'src/util/file-uploader';
 import { isValidObjectId } from 'src/util/ts-rest-helpers';
 
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiRouteApp } from '../app';
 import { applyScope } from '../middleware/require-scope';
 import { INTERNAL_ERROR_BODY, INVALID_PAGE_ID_BODY, PAGE_NOT_FOUND_BODY } from './_helpers/errors';
 
@@ -65,7 +64,7 @@ async function readUpTo(stream: Readable, maxBytes: number): Promise<string | nu
   return Buffer.concat(chunks).toString('utf8');
 }
 
-export const registerEmbeddedArtifactRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerEmbeddedArtifactRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   const Attachment = crowi.model('Attachment');
 
   // The URL serves the attachment's content, so it takes the attachment read scope.

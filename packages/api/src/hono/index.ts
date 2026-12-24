@@ -61,6 +61,7 @@ import { createHonoApp, createJwtAuth } from './app';
 import { registerAccessTokenRoutes } from './handlers/access-token';
 import { registerActivationRoutes } from './handlers/activation';
 import { registerBatchMoveRoutes } from './handlers/batch-move';
+import { registerBatchMoveReverseRoute } from './handlers/batch-move-reverse';
 import { createAdminAuthorizationDispatcher } from '../service/page-access/admin-operations';
 import { registerAdminAccessRoutes } from './handlers/admin/access';
 import { registerAdminAppRoutes } from './handlers/admin/app';
@@ -201,11 +202,9 @@ const mountPluginRoutes = (app: ReturnType<typeof createHonoApp>, crowi: Crowi):
 /**
  * Build the Hono application chain.
  *
- * Phase 4 commits extend this chain by wrapping the previous return
- * value with the next `registerXRoutes(...)`. Keeping the entire chain
- * inside a single expression preserves OpenAPIHono's per-route type
- * accumulation, which keeps the contract's `CrowiApiClient` and the
- * runtime chain in lock-step.
+ * Each `registerXRoutes(...)` adds its routes to the same app and returns it.
+ * The types of the routes are not accumulated here (see `CrowiRouteApp` in
+ * `./app`); the contract's `CrowiApiClient` carries them.
  *
  * Order doesn't affect routing (Hono dispatches by `method + path`) but
  * we keep it aligned with the contract stub chain in
@@ -487,7 +486,8 @@ export const buildHonoApp = (crowi: Crowi) => {
   // A Page's access policy rides on the same `/pages/*` JWT apply.
   const withPageAccess = registerPageAccessRoutes(withPage, crowi);
   const withBatchMove = registerBatchMoveRoutes(withPageAccess, crowi);
-  const withPagePreview = registerPagePreviewRoutes(withBatchMove, crowi);
+  const withBatchMoveReverse = registerBatchMoveReverseRoute(withBatchMove, crowi);
+  const withPagePreview = registerPagePreviewRoutes(withBatchMoveReverse, crowi);
   // `/pages/section` is one fixed segment, so no `/pages/{id}` route can shadow it.
   const withPageSection = registerPageSectionRoutes(withPagePreview, crowi);
   // pageCollab (RFC-0003 wsToken) + presence (RFC-0005 token + likers)
@@ -615,11 +615,8 @@ export const buildHonoApp = (crowi: Crowi) => {
   // `packages/api-contract/scripts/generate-openapi.ts` which emits the
   // commit-tracked artefact), so admins always see the live shape.
   //
-  // We intentionally call `.doc31` / `.get` on the chained app for
-  // their side-effect only — capturing the return type would extend
-  // an already-TS2589-deep chain. The mutation registers the routes
-  // on the same underlying Hono instance, which is what consumers
-  // observe at runtime.
+  // `.doc31` / `.get` register these routes on the same Hono instance, so
+  // their return values are not needed.
   //
   // Scalar (`@scalar/hono-api-reference`) is ESM-only with a `.js`
   // extension, which Jest's CJS runtime cannot statically parse. We

@@ -908,6 +908,9 @@ const batchMoveChain = new OpenAPIHono()
       },
       200,
     ),
+  )
+  .openapi(batchMoveRoutes.batchMoveReverseRoute, (c) =>
+    c.json({ operationId: '', notice: '', state: 'succeeded' as const, moves: [], remaining: 0, entries: [] }, 200),
   );
 
 const lateContractApp = new OpenAPIHono()

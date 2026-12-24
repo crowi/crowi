@@ -15,9 +15,9 @@ async function requestMe(context: BrowserContext, init?: { method: 'PUT'; body: 
 }
 
 // Both directions: Japanese is also what an uninitialised request falls back to.
-for (const [viewer, other, heading] of [
-  ['ja', 'en', 'メール設定'],
-  ['en', 'ja', 'Mail settings'],
+for (const [viewer, other, mailHeading, guidelinesHeading] of [
+  ['ja', 'en', 'メール設定', 'ページ整理方針'],
+  ['en', 'ja', 'Mail settings', 'Page organization guidelines'],
 ] as const) {
   test(`a server-rendered heading stays in ${viewer} for a ${viewer} viewer while someone else uses ${other}`, async ({ adminPage, userAPage }) => {
     const admin = await requestMe(adminPage.context());
@@ -35,12 +35,33 @@ for (const [viewer, other, heading] of [
       await expect(userAPage.locator('html')).toHaveAttribute('lang', other);
 
       // A client-side navigation: the root layout is not rendered again, only the page is.
-      await adminPage.locator('a[href="/admin/mail"]').first().click();
-      await expect(adminPage).toHaveURL(/\/admin\/mail$/);
-      await expect(adminPage.getByRole('heading', { level: 1 })).toHaveText(heading);
+      for (const [path, heading] of [
+        ['/admin/mail', mailHeading],
+        ['/admin/wiki-guidelines', guidelinesHeading],
+      ] as const) {
+        await adminPage.locator(`a[href="${path}"]`).first().click();
+        await expect(adminPage).toHaveURL(new RegExp(`${path}$`));
+        await expect(adminPage.getByRole('heading', { level: 1 })).toHaveText(heading);
+      }
     } finally {
       await save(adminPage, admin, admin.lang);
       await save(userAPage, user, user.lang);
+    }
+  });
+}
+
+for (const [locale, title] of [
+  ['ja-JP', 'サインイン | Crowi'],
+  ['en-US', 'Sign in | Crowi'],
+] as const) {
+  test(`the sign-in page is titled for a ${locale} browser`, async ({ browser }) => {
+    const context = await browser.newContext({ locale });
+    try {
+      const page = await context.newPage();
+      await page.goto('/login');
+      await expect(page).toHaveTitle(title);
+    } finally {
+      await context.close();
     }
   });
 }

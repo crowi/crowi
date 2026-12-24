@@ -5,7 +5,6 @@
  * the refusal rules live in `batch-move-planner`; this module only shapes requests and answers.
  */
 import { BATCH_MOVE_CONFLICT_MESSAGES, batchMoveExecuteRoute, batchMovePreviewRoute, batchMoveStatusRoute, IDEMPOTENCY_KEY_PATTERN } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 import type { Context } from 'hono';
 import { Types } from 'mongoose';
@@ -14,7 +13,7 @@ import { createAdminAuthorizationDispatcher } from 'src/service/page-access/admi
 import { type BatchMoveRefusal, executeBatchMoveCommand, readBatchMoveResult, readBatchMoveStatus } from 'src/service/page-access/batch-move-operations';
 import { assertBatchMoveNotBusy, planBatchMove, toBatchMovePreview } from 'src/service/page-access/batch-move-planner';
 import { toPageHistoryEventSource } from 'src/service/page-history/page-event-command';
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiRouteApp } from '../app';
 import { applyScope } from '../middleware/require-scope';
 import { INTERNAL_ERROR_BODY, PAGE_NOT_FOUND_BODY } from './_helpers/errors';
 import { answerFailure, answerRefusal, hierarchyConflictBody, IDEMPOTENCY_KEY_CONFLICT_BODY, sendHierarchyAnswer } from './page-hierarchy-responses';
@@ -43,7 +42,7 @@ function answerBatchRefusal(c: Context, refusal: BatchMoveRefusal): Response {
   }
 }
 
-export const registerBatchMoveRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerBatchMoveRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   applyScope(app, batchMovePreviewRoute, 'pages:write');
   applyScope(app, batchMoveExecuteRoute, 'pages:write');
   applyScope(app, batchMoveStatusRoute, 'pages:write');

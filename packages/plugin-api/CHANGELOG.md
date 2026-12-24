@@ -1,5 +1,11 @@
 # @crowi/plugin-api
 
+## 2.0.2
+
+### Patch Changes
+
+- 7361018: Update the `hono` dependency to 4.13.28, which contains fixes for reported vulnerabilities in hono. Requests whose `Content-Type` names more than one media type are now rejected with `400` instead of being handled as if the body were empty.
+
 ## 2.0.1
 
 No changes in this release.

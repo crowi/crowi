@@ -45,7 +45,7 @@ import type {
   OAuthTokens,
   OidcAuthDriver,
 } from '@crowi/plugin-api';
-import type { OpenAPIHono, RouteHandler } from '@hono/zod-openapi';
+import type { RouteHandler } from '@hono/zod-openapi';
 import Debug from 'debug';
 import type { Context } from 'hono';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
@@ -96,7 +96,7 @@ import {
 import { computePkceCodeChallengeS256 } from 'src/util/pkce';
 import { resolveRedisKeyspaceIfEnabled } from 'src/util/redis-keyspace';
 
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiHonoBindings, CrowiRouteApp } from '../app';
 import { createJwtAuth } from '../middleware/auth';
 import { AUTH_REQUIRED_BODY, INTERNAL_ERROR_BODY, invalidRequestBody } from './_helpers/errors';
 import { CODE_INVALID_BODY, checkSelfServiceFactor, selfServiceFailure, selfServiceLimiter, TOO_MANY_ATTEMPTS_MESSAGE } from './_helpers/two-factor-factor';
@@ -756,7 +756,7 @@ export function completeFederatedCallback(deps: FederatedAuthRouteDeps): RouteHa
     }
 
     if (error || !code) {
-      return c.redirect(buildLoginErrorUrl(urls.webUrl, 'idp_error'), 302);
+      return c.redirect(buildLoginErrorUrl(urls.webUrl, 'idp_error', state.continuePath), 302);
     }
 
     const exchangeResult = await exchangeProviderProfile({
@@ -768,7 +768,7 @@ export function completeFederatedCallback(deps: FederatedAuthRouteDeps): RouteHa
       state,
     });
     if (!exchangeResult.ok) {
-      return c.redirect(buildLoginErrorUrl(urls.webUrl, exchangeResult.reason), 302);
+      return c.redirect(buildLoginErrorUrl(urls.webUrl, exchangeResult.reason, state.continuePath), 302);
     }
     // Normalised once, here: the registration snapshot and the sync below both read this value.
     const report = classifyExternalRoles(driver, exchangeResult.profile.externalRoles);
@@ -778,7 +778,7 @@ export function completeFederatedCallback(deps: FederatedAuthRouteDeps): RouteHa
 
     const terminalResult = await terminal.resolve({ provider: name, profile, providerLabel: driver.buttonLabel, handoffJkt: state.handoffJkt });
     if (terminalResult.kind === 'redirect_error') {
-      return c.redirect(buildLoginErrorUrl(urls.webUrl, terminalResult.code), 302);
+      return c.redirect(buildLoginErrorUrl(urls.webUrl, terminalResult.code, state.continuePath), 302);
     }
     if (terminalResult.kind === 'registration') {
       // RFC-0014 phase 2 — unknown-but-verified identity: no User was
@@ -790,7 +790,7 @@ export function completeFederatedCallback(deps: FederatedAuthRouteDeps): RouteHa
     const User = crowi.model('User');
     const activeUser = terminalResult.user;
     if (activeUser.status !== User.STATUS_ACTIVE) {
-      return c.redirect(buildLoginErrorUrl(urls.webUrl, 'account_inactive'), 302);
+      return c.redirect(buildLoginErrorUrl(urls.webUrl, 'account_inactive', state.continuePath), 302);
     }
 
     // Before the handoff, so a Role the user lost is gone before the new session makes its first request.
@@ -1029,11 +1029,7 @@ export function completeProviderLink(deps: FederatedAuthRouteDeps): RouteHandler
   };
 }
 
-export const registerFederatedAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(
-  app: E,
-  crowi: Crowi,
-  options: RegisterFederatedAuthRoutesOptions = {},
-) => {
+export const registerFederatedAuthRoutes = (app: CrowiRouteApp, crowi: Crowi, options: RegisterFederatedAuthRoutesOptions = {}) => {
   const terminal = options.terminal ?? createUnavailableFederatedProfileTerminal();
   const stateUtil = options.stateUtil ?? createFederatedAuthStateUtil(crowi);
   const handoffStore =

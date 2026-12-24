@@ -3,6 +3,7 @@
 import { RefreshCw, Wifi, WifiOff } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useConnection } from '@/lib/connection-context';
+import { m } from '@paraglide/messages.js';
 
 export function ConnectionBanner() {
   const { state, error, retryIn, retry } = useConnection();
@@ -24,8 +25,8 @@ export function ConnectionBanner() {
           <div className="flex items-center gap-3">
             <WifiOff className="h-5 w-5 shrink-0" aria-hidden="true" />
             <div className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-3">
-              <span className="font-medium">{error || 'ネットワーク接続に問題があります'}</span>
-              <span className="text-amber-900 text-sm">{retryIn > 0 ? <>次のリトライ: {retryIn}秒後</> : <>リトライ中...</>}</span>
+              <span className="font-medium">{error || m['connection.network_error']()}</span>
+              <span className="text-amber-900 text-sm">{retryIn > 0 ? m['connection.retry_in']({ seconds: retryIn }) : m['connection.retrying']()}</span>
             </div>
           </div>
           <Button
@@ -35,7 +36,7 @@ export function ConnectionBanner() {
             className="bg-amber-100 border-amber-600 text-amber-900 hover:bg-amber-200 hover:text-amber-950 shrink-0"
           >
             <RefreshCw className="h-4 w-4 mr-2" />
-            今すぐ再接続
+            {m['connection.reconnect_now']()}
           </Button>
         </div>
       </div>
@@ -57,7 +58,7 @@ export function ConnectionRestoredBanner({ show, onHide }: { show: boolean; onHi
       <div className="bg-green-500 text-green-950 px-4 py-3 shadow-lg">
         <div className="max-w-4xl mx-auto flex items-center gap-3">
           <Wifi className="h-5 w-5 shrink-0" aria-hidden="true" />
-          <span className="font-medium">接続が回復しました</span>
+          <span className="font-medium">{m['connection.restored']()}</span>
         </div>
       </div>
     </div>

@@ -20,14 +20,13 @@
  * stays on Hono's public surface (no `createJwtAuth` wrap).
  */
 import { createAdminRoute, getInstallerStatusRoute } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 
 import type Crowi from 'src/crowi';
 import type { ConfigModel } from 'src/models/config';
 import type { UserDocument } from 'src/models/user';
 
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiRouteApp } from '../app';
 import { resolveRequestLang } from 'src/util/request-lang';
 
 const debug = Debug('crowi:hono:handlers:installer');
@@ -45,7 +44,7 @@ export const isAppInstalled = async (Config: ConfigModel): Promise<boolean> => {
   return count > 0;
 };
 
-export const registerInstallerRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerInstallerRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   const Config = crowi.model('Config');
   const User = crowi.model('User');
 
@@ -91,7 +90,8 @@ export const registerInstallerRoutes = <E extends OpenAPIHono<CrowiHonoBindings>
         // Legacy parity: user-creation failures surface as HTTP 200 +
         // `status: 'error'` so the installer UI can render `errors[]`
         // without branching on the wire status.
-        return c.json({ status: 'error' as const, errors: [`管理ユーザーの作成に失敗しました。${message}`] }, 200);
+        const summary = userLang === 'ja' ? '管理ユーザーの作成に失敗しました。' : 'Could not create the administrator. ';
+        return c.json({ status: 'error' as const, errors: [`${summary}${message}`] }, 200);
       }
     });
 };

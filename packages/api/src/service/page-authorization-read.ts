@@ -629,6 +629,27 @@ export async function projectViewerCallerAccess(
 }
 
 /**
+ * Re-check that the model snapshot `viewer`'s filter was built from still holds, after every read it filtered. Throws
+ * instead of answering when it moved, or when the viewer has no model snapshot (legacy, denied): a response that
+ * names paths must not be built from a state that stopped being true while it was read.
+ */
+export async function assertCurrentModelReadViewer(crowi: Crowi, viewer: PageViewer): Promise<void> {
+  const context = viewerModelContexts.get(viewer);
+  if (!context) throw new AuthorizationUnstableError();
+  let current = false;
+  try {
+    if ((await revalidateModelQueryHandle(crowi, context.handle)) === 'current') {
+      // The authority is the last thing read.
+      const settled = readRequestAuthority(crowi);
+      current = settled.mode === 'model' && settled.version === describeModelHandle(context.handle).authorityVersion;
+    }
+  } catch {
+    throw new AuthorizationUnstableError();
+  }
+  if (!current) throw new AuthorizationUnstableError();
+}
+
+/**
  * Whether the snapshot that authorized this Page's read may also decide the caller's operations on it: the same actor,
  * a model snapshot of the authority in force now, resting on the very evidence the Page was read with. Anything
  * else is resolved afresh.

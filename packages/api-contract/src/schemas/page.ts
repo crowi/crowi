@@ -840,6 +840,74 @@ export type HierarchyPendingResponse = z.infer<typeof HierarchyPendingResponseSc
 const fixedConflict = <C extends string, M extends string>(code: C, message: M) =>
   z.object({ error: z.object({ code: z.literal(code), message: z.literal(message) }).strict() }).strict();
 
+/**
+ * `GET /pages/batch-moves/{operationId}/reverse`: the mapping table that moves a finished batch back, read-only. The
+ * caller previews and executes `moves` like any other table.
+ */
+
+/** How many entries one batch (and so one reverse table) takes. */
+export const BATCH_MOVE_MAX_ENTRIES = 100;
+
+export const BATCH_MOVE_REVERSE_MESSAGES = {
+  TOP_PAGE_NOT_THERE: 'The top page of this folder is no longer where the batch put it, so only the pages still in place are returned, one by one.',
+  OTHER_PAGES_INSIDE:
+    'Other pages, possibly including pages you cannot see, are also under the new path, so only the pages this batch moved are returned, one by one. Everything else stays.',
+  RETURNS_BELOW_ITSELF:
+    'This entry moved a folder up one or more levels, so its pages are returned one by one. A page that would return below its own path has to be moved on its own.',
+  NOTHING_TO_RETURN: 'No page of this entry can be returned with this table. See the reason given for each page.',
+} as const;
+export type BatchMoveReverseReason = keyof typeof BATCH_MOVE_REVERSE_MESSAGES;
+const BATCH_MOVE_REVERSE_REASONS = Object.keys(BATCH_MOVE_REVERSE_MESSAGES) as [BatchMoveReverseReason, ...BatchMoveReverseReason[]];
+
+/** Returned with every table, whether or not any page was left out of it. */
+export const BATCH_MOVE_REVERSE_NOTICE =
+  'Pages that no longer exist or that you cannot see are not listed here. They may stay at the new path, or move together with their folder. Up to 501 newly created pages are listed per folder. Preview the table to check the move limit.';
+
+export const BATCH_MOVE_NOT_FINISHED_MESSAGE =
+  'This batch has not finished yet. Continue it with the same request and Idempotency-Key, or ask an administrator to repair it, then try again.';
+
+export const BatchMoveNotFinishedErrorSchema = fixedConflict('BATCH_MOVE_NOT_FINISHED', BATCH_MOVE_NOT_FINISHED_MESSAGE);
+
+export const BatchMoveReverseEntrySchema = z
+  .object({
+    index: nonNegativeCount,
+    fromPath: z.string(),
+    toPath: z.string(),
+    form: z.enum(['folder', 'pages', 'left-out']),
+    reason: z.enum(BATCH_MOVE_REVERSE_REASONS).nullable(),
+    message: z.string().nullable(),
+    moveIndexes: z.array(nonNegativeCount),
+    remaining: nonNegativeCount,
+    pageCount: nonNegativeCount,
+    comesAlong: z.array(z.object({ path: z.string(), returnsTo: z.string() }).strict()),
+    renamedInside: z.array(z.object({ path: z.string(), originalPath: z.string(), returnsTo: z.string() }).strict()),
+    notReturned: z.array(
+      z
+        .object({
+          path: z.string(),
+          originalPath: z.string(),
+          reason: z.enum(['MOVED_AWAY', 'TRASHED', 'ALREADY_BACK', 'RETURNS_BELOW_ITSELF', 'OWN_ACCESS_AREA', 'TOO_MANY_TO_SWAP']),
+        })
+        .strict(),
+    ),
+  })
+  .strict()
+  .openapi('BatchMoveReverseEntry');
+export type BatchMoveReverseEntry = z.infer<typeof BatchMoveReverseEntrySchema>;
+
+export const BatchMoveReverseSchema = z
+  .object({
+    operationId: z.string(),
+    notice: z.string(),
+    state: z.enum(['succeeded', 'failed']),
+    moves: z.array(BatchMoveEntrySchema).max(BATCH_MOVE_MAX_ENTRIES),
+    remaining: nonNegativeCount,
+    entries: z.array(BatchMoveReverseEntrySchema),
+  })
+  .strict()
+  .openapi('BatchMoveReverse');
+export type BatchMoveReverse = z.infer<typeof BatchMoveReverseSchema>;
+
 export const HierarchyBusyErrorSchema = fixedConflict('AUTHORIZATION_OPERATION_IN_PROGRESS', 'Another authorization operation is in progress');
 export const PolicyModelRequiredErrorSchema = fixedConflict('POLICY_MODEL_REQUIRED', 'Page access policies are not in effect on this server yet');
 export const HierarchyPolicyUnusableErrorSchema = fixedConflict('POLICY_UNUSABLE', 'Hierarchy policy is unavailable');

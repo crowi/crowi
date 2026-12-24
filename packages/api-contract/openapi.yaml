@@ -17826,6 +17826,145 @@ components:
         - resumable
         - undoable
       additionalProperties: false
+    BatchMoveReverse:
+      type: object
+      properties:
+        operationId:
+          type: string
+        notice:
+          type: string
+        state:
+          type: string
+          enum:
+            - succeeded
+            - failed
+        moves:
+          type: array
+          items:
+            $ref: '#/components/schemas/BatchMoveEntry'
+          maxItems: 100
+        remaining:
+          type: integer
+          minimum: 0
+        entries:
+          type: array
+          items:
+            $ref: '#/components/schemas/BatchMoveReverseEntry'
+      required:
+        - operationId
+        - notice
+        - state
+        - moves
+        - remaining
+        - entries
+      additionalProperties: false
+    BatchMoveReverseEntry:
+      type: object
+      properties:
+        index:
+          type: integer
+          minimum: 0
+        fromPath:
+          type: string
+        toPath:
+          type: string
+        form:
+          type: string
+          enum:
+            - folder
+            - pages
+            - left-out
+        reason:
+          type:
+            - string
+            - 'null'
+          enum:
+            - TOP_PAGE_NOT_THERE
+            - OTHER_PAGES_INSIDE
+            - RETURNS_BELOW_ITSELF
+            - NOTHING_TO_RETURN
+            - null
+        message:
+          type:
+            - string
+            - 'null'
+        moveIndexes:
+          type: array
+          items:
+            type: integer
+            minimum: 0
+        remaining:
+          type: integer
+          minimum: 0
+        pageCount:
+          type: integer
+          minimum: 0
+        comesAlong:
+          type: array
+          items:
+            type: object
+            properties:
+              path:
+                type: string
+              returnsTo:
+                type: string
+            required:
+              - path
+              - returnsTo
+            additionalProperties: false
+        renamedInside:
+          type: array
+          items:
+            type: object
+            properties:
+              path:
+                type: string
+              originalPath:
+                type: string
+              returnsTo:
+                type: string
+            required:
+              - path
+              - originalPath
+              - returnsTo
+            additionalProperties: false
+        notReturned:
+          type: array
+          items:
+            type: object
+            properties:
+              path:
+                type: string
+              originalPath:
+                type: string
+              reason:
+                type: string
+                enum:
+                  - MOVED_AWAY
+                  - TRASHED
+                  - ALREADY_BACK
+                  - RETURNS_BELOW_ITSELF
+                  - OWN_ACCESS_AREA
+                  - TOO_MANY_TO_SWAP
+            required:
+              - path
+              - originalPath
+              - reason
+            additionalProperties: false
+      required:
+        - index
+        - fromPath
+        - toPath
+        - form
+        - reason
+        - message
+        - moveIndexes
+        - remaining
+        - pageCount
+        - comesAlong
+        - renamedInside
+        - notReturned
+      additionalProperties: false
   parameters: {}
 paths:
   /app/info:
@@ -46329,6 +46468,174 @@ paths:
                       - message
                 required:
                   - error
+        '500':
+          description: Internal error
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - INTERNAL_ERROR
+                      message:
+                        type: string
+                        enum:
+                          - Internal server error
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+  /pages/batch-moves/{operationId}/reverse:
+    get:
+      tags:
+        - page
+      security:
+        - bearerAuth: []
+      summary: The mapping table that moves the caller's own finished batch back
+      parameters:
+        - schema:
+            type: string
+          required: true
+          name: operationId
+          in: path
+      responses:
+        '200':
+          description: >-
+            A table to preview and execute like any other, with what it leaves
+            behind. Nothing is written.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BatchMoveReverse'
+        '401':
+          description: Authentication required
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - AUTHENTICATION_REQUIRED
+                      message:
+                        type: string
+                        enum:
+                          - Authentication is required
+                      redirectTo:
+                        type: string
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '403':
+          description: PAGE_NOT_GRANTED / INSUFFICIENT_SCOPE
+          content:
+            application/json:
+              schema:
+                anyOf:
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - PAGE_NOT_GRANTED
+                          message:
+                            type: string
+                            enum:
+                              - Page is not granted for the user
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+                  - type: object
+                    properties:
+                      error:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                            enum:
+                              - INSUFFICIENT_SCOPE
+                          message:
+                            type: string
+                          details:
+                            type: object
+                            properties:
+                              requiredScope:
+                                type: string
+                            required:
+                              - requiredScope
+                        required:
+                          - code
+                          - message
+                    required:
+                      - error
+        '404':
+          description: No batch of this id belongs to the caller
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - PAGE_NOT_FOUND
+                      message:
+                        type: string
+                        enum:
+                          - Page not found
+                    required:
+                      - code
+                      - message
+                required:
+                  - error
+        '409':
+          description: BATCH_MOVE_NOT_FINISHED
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  error:
+                    type: object
+                    properties:
+                      code:
+                        type: string
+                        enum:
+                          - BATCH_MOVE_NOT_FINISHED
+                      message:
+                        type: string
+                        enum:
+                          - >-
+                            This batch has not finished yet. Continue it with
+                            the same request and Idempotency-Key, or ask an
+                            administrator to repair it, then try again.
+                    required:
+                      - code
+                      - message
+                    additionalProperties: false
+                required:
+                  - error
+                additionalProperties: false
         '500':
           description: Internal error
           content:

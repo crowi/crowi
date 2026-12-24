@@ -191,6 +191,25 @@ describe('useAddAttachment — token-missing send-avoidance', () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  it('renews an expired token and sends the file again', async () => {
+    getAccessToken.mockReturnValue('expired-access');
+    acquireRefreshedToken.mockResolvedValue('fresh-access');
+    fetchMock.mockResolvedValueOnce(makeResponse(401, {})).mockResolvedValueOnce(makeResponse(200, { attachment: makeMeta() }));
+
+    const client = makeClient();
+    const wrapper = ({ children }: PropsWithChildren) => createElement(QueryClientProvider, { client }, children);
+    const { result } = renderHook(() => useAddAttachment('page-1'), { wrapper });
+
+    await act(async () => {
+      await result.current.mutateAsync(file);
+    });
+
+    expect(fetchMock.mock.calls.map(([, init]) => new Headers((init as RequestInit).headers).get('authorization'))).toEqual([
+      'Bearer expired-access',
+      'Bearer fresh-access',
+    ]);
+  });
+
   it('sends the request with the existing token directly when one is already loaded (unchanged behaviour)', async () => {
     getAccessToken.mockReturnValue('existing-access');
     fetchMock.mockResolvedValue(makeResponse(200, { attachment: makeMeta() }));

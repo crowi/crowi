@@ -10,6 +10,8 @@ import { Label } from '@/components/ui/label';
 import { apiClient } from '@/lib/api-client';
 import { loginWithPassword } from '@/lib/auth-login';
 import { getLocale } from '@paraglide/runtime.js';
+import { errorMessage } from '@/lib/error-message';
+import { m } from '@paraglide/messages.js';
 
 export function InstallerForm() {
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -60,12 +62,14 @@ export function InstallerForm() {
           setErrors(body.errors);
         } else if (body.message) {
           setErrors([body.message]);
+        } else {
+          setErrors([errorMessage((body as { error?: { code?: string } }).error?.code, m['installer.unexpected_error']())]);
         }
       } else {
-        setErrors(['予期しないエラーが発生しました']);
+        setErrors([m['installer.unexpected_error']()]);
       }
     } catch {
-      setErrors(['サーバーとの通信中にエラーが発生しました']);
+      setErrors([m['installer.network_error']()]);
     } finally {
       setIsSubmitting(false);
     }
@@ -74,8 +78,8 @@ export function InstallerForm() {
   return (
     <Card className="shadow-2xl">
       <CardHeader className="space-y-1">
-        <CardTitle className="text-xl text-center">管理者の作成</CardTitle>
-        <CardDescription className="text-center">はじめに、管理者アカウントを作成してください。</CardDescription>
+        <CardTitle className="text-xl text-center">{m['installer.title']()}</CardTitle>
+        <CardDescription className="text-center">{m['installer.description']()}</CardDescription>
       </CardHeader>
       <CardContent>
         {errors.length > 0 && (
@@ -92,32 +96,32 @@ export function InstallerForm() {
 
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="space-y-2">
-            <Label htmlFor="username">ユーザーID</Label>
+            <Label htmlFor="username">{m['installer.username_label']()}</Label>
             <div className="relative">
               <AtSign className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
               <Input
                 id="username"
                 name="username"
                 type="text"
-                placeholder="記入例: taroyama"
+                placeholder={m['installer.username_placeholder']()}
                 value={formData.username}
                 onChange={handleChange}
                 className="pl-10"
                 required
               />
             </div>
-            <p className="text-xs text-muted-foreground">ユーザーIDは、ユーザーページのURLなどに利用されます。半角英数字と一部の記号のみ利用できます。</p>
+            <p className="text-xs text-muted-foreground">{m['installer.username_hint']()}</p>
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="name">名前</Label>
+            <Label htmlFor="name">{m['installer.name_label']()}</Label>
             <div className="relative">
               <User className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
               <Input
                 id="name"
                 name="name"
                 type="text"
-                placeholder="記入例: 山田 太郎"
+                placeholder={m['installer.name_placeholder']()}
                 value={formData.name}
                 onChange={handleChange}
                 className="pl-10"
@@ -127,7 +131,7 @@ export function InstallerForm() {
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="email">メールアドレス</Label>
+            <Label htmlFor="email">{m['installer.email_label']()}</Label>
             <div className="relative">
               <Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
               <Input id="email" name="email" type="email" placeholder="E-mail" value={formData.email} onChange={handleChange} className="pl-10" required />
@@ -135,7 +139,7 @@ export function InstallerForm() {
           </div>
 
           <div className="space-y-2">
-            <Label htmlFor="password">パスワード</Label>
+            <Label htmlFor="password">{m['installer.password_label']()}</Label>
             <div className="relative">
               <KeyRound className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
               <Input
@@ -150,11 +154,11 @@ export function InstallerForm() {
                 minLength={6}
               />
             </div>
-            <p className="text-xs text-muted-foreground">パスワードは6文字以上の半角英数字または記号</p>
+            <p className="text-xs text-muted-foreground">{m['installer.password_hint']()}</p>
           </div>
 
           <Button type="submit" className="w-full" size="lg" disabled={isSubmitting}>
-            {isSubmitting ? '作成中...' : '作成'}
+            {isSubmitting ? m['installer.submitting']() : m['installer.submit']()}
           </Button>
         </form>
       </CardContent>

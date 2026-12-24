@@ -19,20 +19,19 @@
  *   - A rejected body answers the legacy `bodyResult` shape via `bodyResultHook`.
  */
 import { adminAppRoutes } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 
 import type Crowi from 'src/crowi';
 import { coerceBoolean, coerceString, getCrowiConfigNamespace, readRegistrationMode } from 'src/util/admin-config';
 
-import type { CrowiHonoBindings } from '../../app';
+import type { CrowiRouteApp } from '../../app';
 import { createJwtAdminRequired } from '../../middleware/admin';
 import { bodyResultHook } from '../../middleware/default-hook';
 import { INTERNAL_ERROR_BODY } from '../_helpers/errors';
 
 const debug = Debug('crowi:hono:handlers:admin:app');
 
-export const registerAdminAppRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerAdminAppRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   const Config = crowi.model('Config');
 
   // `/admin/app/*` plus the bare `/admin/app` literal. Hono routes the

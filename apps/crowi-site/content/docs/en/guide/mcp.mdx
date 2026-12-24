@@ -235,6 +235,16 @@ Both take the operation ID of the change to undo as `operationId`. It is `execut
 
 The reasons for a refusal are in `error.details.blockers` of `structuredContent`. The list of reasons is in [Restoring a completed permission change](./cli#restoring-a-completed-permission-change) in the CLI guide.
 
+### Moving many pages at once
+
+`crowi_batch_move` moves pages by a mapping table: up to 100 entries and 500 pages, and only moves that change nobody's access. The rules for the table and for moving back are in [Moving many pages at once](./pages#moving-many-pages-at-once).
+
+1. Call it with `preview: true`. Nothing is moved; the answer lists every collision and returns a `previewToken` and an `idempotencyKey`.
+2. Save the `moves`, the `previewToken` and the `idempotencyKey`, then call it again with all three. If the answer is lost, only the same arguments and the same key continue the operation, so the key has to be saved before executing.
+3. A `pending` answer is not a success. Call `crowi_batch_move` again with the same arguments and the same `idempotencyKey`. A failed call also returns the key it sent, so it can be sent again the same way. `crowi_batch_move_status` reports where the batch stands; it never resumes it.
+
+`crowi_batch_move_reverse` returns the table that moves a finished batch of yours back. Pass its `moves` to `crowi_batch_move` with `preview: true`, and have the AI show you what the table says about each entry before anything is executed: the pages that come along (`comesAlong`), the pages renamed inside (`renamedInside`), the pages that are not returned (`notReturned`) and the entries left out entirely (`left-out`). If the preview's page counts differ from `pageCount`, fetch the table again. When `remaining` is 1 or more, execute this table first and then call the tool again with the same operation ID.
+
 ## Things to keep in mind
 
 - **The token is your own permissions.** A page you cannot see is invisible over MCP too — and conversely, a write-scoped token can edit anything you can edit.

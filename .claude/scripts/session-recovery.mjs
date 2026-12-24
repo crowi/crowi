@@ -12,7 +12,7 @@
 //           or nothing when the session has no record
 //   release [--session <id>]
 //
-// Roles: manager, planner, dev-2-1, dev-2-2 (one session each) and implementer
+// Roles: manager, planner, dev-2-x (the owner of a release line; one session each) and implementer
 // (one session per task). A record held by another session is taken over only
 // once that session's process is gone; a live session, or one whose process
 // cannot be checked, keeps its role. The owner process is the Claude Code
@@ -24,7 +24,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-export const ROLES = ['manager', 'planner', 'dev-2-1', 'dev-2-2', 'implementer'];
+export const ROLES = ['manager', 'planner', 'dev-2-1', 'dev-2-2', 'dev-2-4', 'dev-2-5', 'implementer'];
 const SAFE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const PHASE = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 const LOCK_STALE_MS = 30_000;
@@ -212,7 +212,9 @@ function resumeLines(rec, source) {
       lines.push('[session-recovery] このセッションは crowi の planner として記録されています。', `- 最初に /crowi-role-planner を実行して、agmsg・進行中の spec を復元してください。${bg}`);
       break;
     case 'dev-2-1':
-    case 'dev-2-2': {
+    case 'dev-2-2':
+    case 'dev-2-4':
+    case 'dev-2-5': {
       const line = `dev-${rec.role.slice(4).replace('-', '.')}`;
       lines.push(
         `[session-recovery] このセッションは ${line} の担当 (${rec.role}) として記録されています。`,

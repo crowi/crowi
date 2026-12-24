@@ -1,11 +1,13 @@
 import { Suspense } from 'react';
 import { FederatedRegisterForm } from './federated-register-form';
 import { FederatedRegisterFormFallback } from './federated-register-form-fallback';
+import { m } from '@paraglide/messages.js';
+import { initRequestLocale } from '@/lib/request-locale';
 
-export const metadata = {
-  title: '新規登録 | Crowi',
-  description: 'Crowi に新規登録',
-};
+export async function generateMetadata() {
+  await initRequestLocale();
+  return { title: m['meta.register.title'](), description: m['meta.register.description']() };
+}
 
 export default function FederatedRegisterPage() {
   return (

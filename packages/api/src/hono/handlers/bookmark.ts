@@ -23,7 +23,6 @@
  *    bookmark to delete (legacy `/_api/bookmarks.remove` did the same).
  */
 import { addBookmarkRoute, getBookmarkRoute, listMyBookmarksRoute, removeBookmarkRoute } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 import { Types } from 'mongoose';
 
@@ -35,7 +34,7 @@ import { populatePageRelationData } from 'src/util/page-response';
 import { toBookmarkMetadataResponse } from 'src/util/bookmark-list-response';
 import { isValidObjectId, loadGrantedPage, toBookmarkListMetadata, toStringId } from 'src/util/ts-rest-helpers';
 
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiRouteApp } from '../app';
 import { createJwtAuth } from '../middleware/auth';
 import { applyScope } from '../middleware/require-scope';
 
@@ -45,7 +44,7 @@ import { INTERNAL_ERROR_BODY, INVALID_PAGE_ID_BODY } from './_helpers/errors';
 
 const debug = Debug('crowi:hono:handlers:bookmark');
 
-export const registerBookmarkRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi, listMyBookmarks: ListMyBookmarks) => {
+export const registerBookmarkRoutes = (app: CrowiRouteApp, crowi: Crowi, listMyBookmarks: ListMyBookmarks) => {
   const Page = crowi.model('Page');
   const Bookmark = crowi.model('Bookmark');
 

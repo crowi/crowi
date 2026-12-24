@@ -34,7 +34,6 @@
  *    one response (existence leak guard).
  */
 import { cancelDraftRoute, createDraftRoute, listDraftsRoute, type PageContentType } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 
 import type Crowi from 'src/crowi';
@@ -47,7 +46,7 @@ import { isArtifactBody } from 'src/service/page-body-write';
 import { deletePageWithMode } from 'src/service/page-history/deletion';
 import { isDeletedUserStatus, isDraftHiddenFrom, isValidObjectId, toISOStringOrNull } from 'src/util/ts-rest-helpers';
 
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiRouteApp } from '../app';
 import { applyScope } from '../middleware/require-scope';
 import { creationConflictBody, creationPendingBody } from './page-creation-responses';
 
@@ -63,7 +62,7 @@ const DRAFT_NOT_FOUND_BODY = {
   message: 'Draft not found.',
 };
 
-export const registerDraftRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerDraftRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   const Page = crowi.model('Page');
   const User = crowi.model('User');
 

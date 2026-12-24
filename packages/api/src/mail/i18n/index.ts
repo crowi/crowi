@@ -7,7 +7,7 @@
  * Catalog strings are brand-neutral and contain NO `{{ }}` placeholders
  * (except `subject`, which the MailService renders standalone). Dynamic
  * brand values (appTitle / appUrl / logoUrl / link URLs) come from
- * `vars` and are placed by the MJML template structure, because a string
+ * `vars` and are placed by the HTML layout and body blocks, because a string
  * injected via `{{ t.invite.intro }}` is not re-scanned for further
  * placeholders.
  */

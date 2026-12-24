@@ -43,6 +43,7 @@ The scope names are the ones in the catalog on [HTTP API](./api). The default lo
 | `edit <path>` | Edit interactively in your editor (works on artifact pages too — opens an `.html` temp file) | `--editor <bin>` / `--force` | `pages:write` |
 | `update <path>` | Replace the body non-interactively | `-m, --message <text>` / `-f, --file <path>` / `--stdin` / `--force` / `--type <kind>` | `pages:write` |
 | `mv <old> <new>` | Move or rename a page | `--no-redirect` / `--recursive` / `--preview` / `--preview-token <token>` / `--strategy <strategy>` / `--confirm-scope-change <digest>` / `--confirm-destructive <digest>` / `--confirmation-reason <reason>` / `--idempotency-key <key>` | `pages:write` |
+| `batch-move [file]` | Move many pages at once by a mapping table (see [below](#batch-move)) | `--reverse <operationId>` / `--resume <file>` / `--preview` / `--print-table` / `--yes` | `pages:write` |
 | `rm <path>` | Delete a page | `--completely` / `--force` / `--preview` / `--preview-token <token>` / `--confirm-scope-change <digest>` / `--confirm-destructive <digest>` / `--confirmation-reason <reason>` / `--idempotency-key <key>` | `pages:write` |
 | `watch status <path-or-id>` | Show whether you watch a page | — | `pages:read` |
 | `watch subscribe <path-or-id>` | Start watching a page | — | `pages:write` |
@@ -169,6 +170,39 @@ crowi recent --template '{{path}}\t{{updatedAt}}\t{{lastUpdateUser.username}}\t{
 - Rows carry no page body: `revision` in `--json` has no `body`, and `{{revision.body}}` in `--template` is empty. Read a body with `crowi get <path>`.
 - `--json` prints the server response unchanged. `--format template` without `--template` reads the same four fields from the raw page, so `lastUpdateUser` is a JSON object there; take the name with `{{lastUpdateUser.username}}`.
 - `--prefix` needs a server that supports `path_prefix`. If the response does not confirm the prefix, nothing is written to stdout and the command exits `7` with `server did not confirm literal prefix filtering; upgrade Crowi and retry`. Without `--prefix` (or with `--prefix /`) it works against older servers too.
+
+## batch-move
+
+Give exactly one of a mapping file (`-` reads standard input), `--reverse <operationId>` or `--resume <file>`. A guide with an example is in [Moving many pages at once](../guide/cli#moving-many-pages-at-once-batch-move).
+
+### Mapping file
+
+A file whose name ends in `.csv` is read as CSV, any other file as JSON. Standard input is JSON when its first character is `[` or `{`, otherwise CSV.
+
+- **CSV**: the first line names the columns. `source` and `to_path` are required; `include_descendants` and `create_redirect` are optional and take `true`, `false` or nothing (false). A `source` of 24 hexadecimal characters is a page ID, anything else a path. Quoted values may hold commas and newlines.
+- **JSON**: an array, or `{ "moves": [...] }`. Each row has exactly one of `page_id` or `from_path`, then `to_path`, and optionally `include_descendants` and `create_redirect`.
+
+A table has 1 to 100 rows. An invalid row or table is refused before anything is sent.
+
+### Flags
+
+| Flag | Meaning |
+| --- | --- |
+| `--preview` | Show what the batch would do and stop. Not usable with `--resume` |
+| `--yes` | Do not ask for confirmation. Required when standard input is not a terminal and with `--json` |
+| `--reverse <operationId>` | Move a finished batch of yours back using its reverse table |
+| `--print-table` | With `--reverse`: print the current part of the table (at most 100 rows) as JSON to standard output and stop; notes go to standard error |
+| `--resume <file>` | Continue an unfinished batch from its resume file, with the same body and key, without asking |
+
+With `--json`, standard output carries only the final answer: the preview, the result, or `{ "outcome": "pending", ... }` when the batch stopped.
+
+### Resume file
+
+Before sending, the command writes `crowi-batch-move-<key>.json` to the working directory, readable only by you. It holds page paths and no credentials. It is removed when the batch has finished, has failed, or was refused before being accepted. Otherwise it is kept, and `--resume` continues from it against the same server. It holds only the part that was being run, so after resuming a `--reverse` run, run the `--reverse` command again for the remaining rows. When the server says the batch cannot be resumed, ask an administrator to repair it.
+
+### Exit codes of batch-move
+
+`0` done (or a preview without conflicts); `1` not finished, failed or declined at the question; `4` unknown operation ID, or nothing to move back; `5` the preview has conflicts, the pages changed since the reverse table was fetched, or more rows appeared during a `--reverse --yes` run; `6` invalid table, flags or resume file, or a missing `--yes`.
 
 ## Output formats
 

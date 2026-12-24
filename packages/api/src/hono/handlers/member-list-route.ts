@@ -1,11 +1,10 @@
 import { listMembersRoute, type ListUsersResponse } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 
 import type Crowi from 'src/crowi';
 import type { ListMembers } from 'src/service/member-list';
 
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiRouteApp } from '../app';
 import { createJwtAuth } from '../middleware/auth';
 import { applyScope } from '../middleware/require-scope';
 
@@ -14,7 +13,7 @@ import { handleMemberList } from './member-list';
 
 const debug = Debug('crowi:hono:handlers:user');
 
-export const registerMemberListRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi, listMembers: ListMembers) => {
+export const registerMemberListRoutes = (app: CrowiRouteApp, crowi: Crowi, listMembers: ListMembers) => {
   // The member directory lives at the plural `/users`, which the `/user/*` auth of `registerUserRoutes` does not cover.
   app.use('/users', createJwtAuth(crowi));
   // RFC-0010 — the member directory is profile:read.

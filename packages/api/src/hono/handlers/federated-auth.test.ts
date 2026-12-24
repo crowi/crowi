@@ -468,6 +468,12 @@ describe('federated auth (RFC-0014 phase 1)', () => {
 
       const res = await request(app).get(`/api/auth/providers/fed-oauth2/callback?error=access_denied&state=${state}`).set('Cookie', cookie).redirects(0);
       expect(res.status).toBe(302);
+      expect(res.headers.location).toBe('https://web.test.example/login?error=idp_error&continue=%2Fdashboard');
+    });
+
+    it('leaves `continue` out of the failure redirect when the sign-in named no destination', async () => {
+      const { cookie, state } = await startFlow('fed-oauth2', '/');
+      const res = await request(app).get(`/api/auth/providers/fed-oauth2/callback?error=access_denied&state=${state}`).set('Cookie', cookie).redirects(0);
       expect(res.headers.location).toBe('https://web.test.example/login?error=idp_error');
     });
 
@@ -480,7 +486,7 @@ describe('federated auth (RFC-0014 phase 1)', () => {
 
         const res = await request(app).get(`/api/auth/providers/fed-oauth2-reject/callback?code=abc&state=${state}`).set('Cookie', cookie).redirects(0);
         expect(res.status).toBe(302);
-        expect(res.headers.location).toBe('https://web.test.example/login?error=profile_rejected');
+        expect(res.headers.location).toBe('https://web.test.example/login?error=profile_rejected&continue=%2Fdashboard');
       } finally {
         restoreFetch();
       }
@@ -504,7 +510,7 @@ describe('federated auth (RFC-0014 phase 1)', () => {
 
         const res = await request(app).get(`/api/auth/providers/fed-oauth2-throw/callback?code=abc&state=${state}`).set('Cookie', cookie).redirects(0);
         expect(res.status).toBe(302);
-        expect(res.headers.location).toBe('https://web.test.example/login?error=profile_rejected');
+        expect(res.headers.location).toBe('https://web.test.example/login?error=profile_rejected&continue=%2Fdashboard');
       } finally {
         restoreFetch();
       }
@@ -517,7 +523,7 @@ describe('federated auth (RFC-0014 phase 1)', () => {
 
         const res = await request(app).get(`/api/auth/providers/fed-oauth2/callback?code=abc&state=${state}`).set('Cookie', cookie).redirects(0);
         expect(res.status).toBe(302);
-        expect(res.headers.location).toBe('https://web.test.example/login?error=exchange_failed');
+        expect(res.headers.location).toBe('https://web.test.example/login?error=exchange_failed&continue=%2Fdashboard');
       } finally {
         restoreFetch();
       }
@@ -529,7 +535,7 @@ describe('federated auth (RFC-0014 phase 1)', () => {
 
       const res = await request(app).get(`/api/auth/providers/fed-oidc/callback?code=abc&state=${state}`).set('Cookie', cookie).redirects(0);
       expect(res.status).toBe(302);
-      expect(res.headers.location).toBe('https://web.test.example/login?error=oidc_verification_failed');
+      expect(res.headers.location).toBe('https://web.test.example/login?error=oidc_verification_failed&continue=%2Fdashboard');
     });
 
     test('OIDC getConfiguration() REJECTED Promise (discovery failure) redirects to a safe login error, never 500 (AC-3)', async () => {
@@ -562,7 +568,7 @@ describe('federated auth (RFC-0014 phase 1)', () => {
 
       const res = await request(app).get(`/api/auth/providers/fed-oidc-discovery-fail/callback?code=abc&state=${state}`).set('Cookie', cookie).redirects(0);
       expect(res.status).toBe(302);
-      expect(res.headers.location).toBe('https://web.test.example/login?error=oidc_verification_failed');
+      expect(res.headers.location).toBe('https://web.test.example/login?error=oidc_verification_failed&continue=%2Fdashboard');
     });
 
     test('OIDC authorize() policy rejection redirects to a safe login error (AC-3)', async () => {
@@ -579,7 +585,7 @@ describe('federated auth (RFC-0014 phase 1)', () => {
 
       const res = await request(app).get(`/api/auth/providers/fed-oidc-authorize-reject/callback?code=abc&state=${state}`).set('Cookie', cookie).redirects(0);
       expect(res.status).toBe(302);
-      expect(res.headers.location).toBe('https://web.test.example/login?error=profile_rejected');
+      expect(res.headers.location).toBe('https://web.test.example/login?error=profile_rejected&continue=%2Fdashboard');
     });
 
     test('the Phase-1 default (always-decline) terminal declines with registration_unavailable and performs no User/UserIdentity write (AC-5)', async () => {
@@ -604,7 +610,7 @@ describe('federated auth (RFC-0014 phase 1)', () => {
 
       const callbackRes = await localApp.request(`/auth/providers/fed-oidc/callback?code=abc&state=${state}`, { headers: { cookie } });
       expect(callbackRes.status).toBe(302);
-      expect(callbackRes.headers.get('location')).toBe('https://web.test.example/login?error=registration_unavailable');
+      expect(callbackRes.headers.get('location')).toBe('https://web.test.example/login?error=registration_unavailable&continue=%2Fdashboard');
 
       const after = await User.countDocuments({ email: 'brand-new@example.com' });
       expect(after).toBe(0);

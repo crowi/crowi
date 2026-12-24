@@ -1,5 +1,6 @@
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { m } from '@paraglide/messages.js';
 
 const { createAdmin, loginWithPassword } = vi.hoisted(() => ({ createAdmin: vi.fn(), loginWithPassword: vi.fn() }));
 vi.mock('@/lib/api-client', () => ({ apiClient: { installer: { createAdmin: { $post: createAdmin } } } }));
@@ -9,7 +10,17 @@ import { InstallerForm } from './installer-form';
 
 afterEach(cleanup);
 
-describe('InstallerForm auto sign-in', () => {
+describe('InstallerForm', () => {
+  it('says so when the API refuses the input', async () => {
+    createAdmin.mockResolvedValue(Response.json({ error: { code: 'VALIDATION_ERROR', message: 'Validation failed' } }, { status: 400 }));
+    const { container } = render(<InstallerForm />);
+
+    fireEvent.change(screen.getByLabelText(m['installer.username_label']()), { target: { value: 'alex.smith' } });
+    fireEvent.submit(container.querySelector('form')!);
+
+    expect(await screen.findByText(m['errors.validation_error']())).toBeInTheDocument();
+  });
+
   it.each([
     [{ kind: 'authenticated', username: 'admin' }, '/admin?welcome=installed'],
     [{ kind: 'error', message: 'no' }, '/login'],

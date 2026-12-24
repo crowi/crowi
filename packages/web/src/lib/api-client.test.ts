@@ -6,9 +6,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const envMock = vi.fn<(key: string) => string | undefined>();
 vi.mock('./runtime-env', () => ({ env: (key: string) => envMock(key) }));
 
-import { apiBaseUrl, apiFetch, apiOrigin, resolveApiUrl } from './api-client';
+import { apiBaseUrl, apiFetch, apiFetchWithTimeout, apiOrigin, resolveApiUrl } from './api-client';
 import { setEditorOwner } from './editor-reauth-account';
 import { mkAccessToken } from './test-utils/mocks';
+import { subscribeTokenRefreshed } from './token-refresh-notifier';
 
 describe('api base resolution', () => {
   beforeEach(() => {
@@ -156,6 +157,119 @@ describe('apiFetch — token-missing send-avoidance', () => {
     expect(localStorage.getItem('accessToken')).toBeNull();
     expect(localStorage.getItem('refreshToken')).toBeNull();
     expect(dispatchSpy.mock.calls.some(([e]) => (e as CustomEvent).type === 'auth:session-expired')).toBe(true);
+  });
+
+  describe('when the refresh gets no verdict on the session', () => {
+    const expired = () => jsonResponse({ error: { code: 'AUTHENTICATION_REQUIRED' } }, 401);
+    let expiredEvents: number;
+    const onExpired = () => {
+      expiredEvents += 1;
+    };
+
+    beforeEach(() => {
+      expiredEvents = 0;
+      window.addEventListener('auth:session-expired', onExpired);
+      localStorage.setItem('accessToken', 'old-access');
+      localStorage.setItem('refreshToken', 'refresh-1');
+    });
+    afterEach(() => window.removeEventListener('auth:session-expired', onExpired));
+
+    const expectStillSignedIn = () => {
+      expect(localStorage.getItem('accessToken')).toBe('old-access');
+      expect(localStorage.getItem('refreshToken')).toBe('refresh-1');
+      expect(expiredEvents).toBe(0);
+    };
+
+    it('keeps the session and fails like any lost connection when the network drops', async () => {
+      fetchMock.mockResolvedValueOnce(expired()).mockRejectedValueOnce(new TypeError('Failed to fetch'));
+
+      await expect(apiFetch('/api/auth/me')).rejects.toThrow('Failed to fetch');
+      expectStillSignedIn();
+    });
+
+    it.each([
+      [404, 503],
+      [429, 503],
+      [502, 502],
+      [503, 503],
+    ])('keeps the session on a %i and reports %i to the caller', async (status, reported) => {
+      fetchMock.mockResolvedValueOnce(expired()).mockResolvedValueOnce(new Response('<html>unavailable</html>', { status }));
+
+      expect((await apiFetch('/api/auth/me')).status).toBe(reported);
+      expectStillSignedIn();
+    });
+
+    it('reports it the same way to a call with its own timeout', async () => {
+      fetchMock.mockResolvedValueOnce(expired()).mockResolvedValueOnce(new Response('', { status: 503 }));
+
+      expect((await apiFetchWithTimeout(60_000)('/api/auth/me')).status).toBe(503);
+      expectStillSignedIn();
+    });
+
+    it('keeps the session when something other than the API answers 200', async () => {
+      fetchMock.mockResolvedValueOnce(expired()).mockResolvedValueOnce(new Response('<html>sign in to this Wi-Fi</html>', { status: 200 }));
+
+      expect((await apiFetch('/api/auth/me')).status).toBe(502);
+      expectStillSignedIn();
+    });
+
+    it('renews in the background once the API is back, and tells the realtime sockets', async () => {
+      vi.useFakeTimers();
+      const refreshed = vi.fn();
+      const unsubscribe = subscribeTokenRefreshed(refreshed);
+      try {
+        fetchMock
+          .mockResolvedValueOnce(expired())
+          .mockResolvedValueOnce(new Response('', { status: 503 }))
+          .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+          .mockResolvedValueOnce(jsonResponse({ accessToken: 'fresh-access', refreshToken: 'refresh-2', expiresIn: 3600 }));
+
+        await apiFetch('/api/auth/me');
+        await vi.advanceTimersByTimeAsync(15_000);
+        expect(refreshed).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(15_000);
+
+        expect(refreshed).toHaveBeenCalledTimes(1);
+        expect(localStorage.getItem('accessToken')).toBe('fresh-access');
+        await vi.advanceTimersByTimeAsync(60_000);
+        expect(fetchMock).toHaveBeenCalledTimes(4);
+      } finally {
+        unsubscribe();
+        vi.useRealTimers();
+      }
+    });
+
+    it.each([
+      ['a success', () => jsonResponse({ accessToken: 'a-2', refreshToken: 'a-refresh-2', expiresIn: 3600 })],
+      ['a refusal', () => jsonResponse({ error: { code: 'INVALID_TOKEN' } }, 401)],
+    ])('ignores %s that arrives after another account signed in', async (_name, answer) => {
+      fetchMock
+        .mockResolvedValueOnce(expired())
+        .mockImplementationOnce(async () => {
+          localStorage.setItem('accessToken', 'b-access');
+          localStorage.setItem('refreshToken', 'b-refresh');
+          return answer();
+        })
+        .mockResolvedValueOnce(jsonResponse({ ok: true }));
+
+      await apiFetch('/api/auth/me');
+      expect(localStorage.getItem('accessToken')).toBe('b-access');
+      expect(localStorage.getItem('refreshToken')).toBe('b-refresh');
+      expect(expiredEvents).toBe(0);
+    });
+
+    it('refreshes again on the next request', async () => {
+      fetchMock
+        .mockResolvedValueOnce(expired())
+        .mockResolvedValueOnce(new Response('', { status: 503 }))
+        .mockResolvedValueOnce(expired())
+        .mockResolvedValueOnce(jsonResponse({ accessToken: 'fresh-access', refreshToken: 'refresh-2', expiresIn: 3600 }))
+        .mockResolvedValueOnce(jsonResponse({ ok: true }));
+
+      await apiFetch('/api/auth/me');
+      expect((await apiFetch('/api/auth/me')).status).toBe(200);
+      expect(localStorage.getItem('accessToken')).toBe('fresh-access');
+    });
   });
 
   it('sends the Bearer header directly when an access token is already present (unchanged behaviour)', async () => {

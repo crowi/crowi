@@ -44,6 +44,12 @@
     "screenshotAlt": "共有ページの上部。閲覧中の 3 人のアイコン、ページ名、作成者、更新日時が表示されている"
   },
   "proof": ["2014 年から続くオープンソース", "MongoDB + Node.js で動く", "S3 · GCS · ローカルに保存", "Elasticsearch · OpenSearch で全文検索"],
+  "video": {
+    "title": "40 秒で見る Crowi",
+    "body": "AI が書いた 1 週間のまとめを、チームで読んで直します。変更の履歴もすべて残ります。音声は英語です。",
+    "playLabel": "Crowi を紹介する 40 秒の動画を再生する",
+    "frameTitle": "Crowi の紹介動画"
+  },
   "whyMarkdown": {
     "eyebrow": "WHY MARKDOWN",
     "title": ["2014 年に選んだ Markdown が、", "いま、もっと意味を持つ。"],

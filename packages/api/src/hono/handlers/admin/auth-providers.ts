@@ -5,7 +5,6 @@
  * guards with `createJwtAdminRequired(crowi)`, so that must be registered first.
  */
 import { adminAuthProvidersRoutes } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import { Types } from 'mongoose';
 
 import { listExternalGroupRoles, listFederatedAuthProviders, resolveMemberDirectory } from 'src/auth/external-member-directory';
@@ -13,7 +12,7 @@ import type Crowi from 'src/crowi';
 import { runExternalRoleSyncNow } from 'src/service/page-access/external-role-sync-now';
 import { createLogger } from 'src/util/logger';
 
-import type { CrowiHonoBindings } from '../../app';
+import type { CrowiRouteApp } from '../../app';
 import { INTERNAL_ERROR_BODY } from '../_helpers/errors';
 
 const providerNotFoundBody = {
@@ -27,7 +26,7 @@ const logFailure = (operation: string, err: unknown): void => {
   });
 };
 
-export const registerAdminAuthProvidersRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) =>
+export const registerAdminAuthProvidersRoutes = (app: CrowiRouteApp, crowi: Crowi) =>
   app
     .openapi(adminAuthProvidersRoutes.listAuthProvidersRoute, async (c) => {
       try {

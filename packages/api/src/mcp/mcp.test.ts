@@ -7,7 +7,7 @@
  * — see `mcp/auth.ts`), per-tool scope enforcement, and
  * in-process dispatch are all exercised end-to-end. Covers:
  *
- *   (a) `tools/list` returns all 44 tools.
+ *   (a) `tools/list` returns all 47 tools.
  *   (b) `crowi_get_page` returns a real page's body.
  *   (c) a read-only (`pages:read`) PAT calling a write tool gets the
  *       dispatched route's 403 INSUFFICIENT_SCOPE mapped to `isError`.
@@ -202,7 +202,7 @@ describe('MCP server (/api/mcp)', () => {
     expect(res.status).toBe(401);
   });
 
-  it('lists all 44 tools via tools/list', async () => {
+  it('lists all 47 tools via tools/list', async () => {
     const res = await callMcp(fullPatToken, { jsonrpc: '2.0', id: 1, method: 'tools/list' });
     expect(res.status).toBe(200);
     const rpc = parseRpc(res);
@@ -211,6 +211,9 @@ describe('MCP server (/api/mcp)', () => {
     expect(names).toEqual(
       [
         'crowi_autocomplete_pages',
+        'crowi_batch_move',
+        'crowi_batch_move_status',
+        'crowi_batch_move_reverse',
         'crowi_begin_attachment_upload',
         'crowi_create_page',
         'crowi_delete_page',
@@ -256,7 +259,7 @@ describe('MCP server (/api/mcp)', () => {
         'crowi_read_feed',
       ].sort(),
     );
-    expect(names).toHaveLength(44);
+    expect(names).toHaveLength(47);
   });
 
   describe('crowi_begin_attachment_upload', () => {
@@ -1175,7 +1178,7 @@ describe('MCP server (/api/mcp)', () => {
         expect(revertDescription).toContain(step);
       }
       expect(revertDescription).not.toMatch(/retry the (same )?revert/i);
-      expect(tools).toHaveLength(44);
+      expect(tools).toHaveLength(47);
       // Negative checks alone would pass on an emptied-out description too —
       // assert the replacement text actually mentions the discriminator.
       expect(byName('crowi_get_page')).not.toMatch(/^Read a wiki page \(markdown body/);

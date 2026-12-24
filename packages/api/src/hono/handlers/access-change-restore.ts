@@ -5,7 +5,6 @@
  * `respondToAccessChangeOutcome` and the body runs inside `guardAccessChangeRequest`.
  */
 import { createPolicyRestoreRoute, previewPolicyRestoreRoute } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import type { Context } from 'hono';
 import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
@@ -13,12 +12,12 @@ import { type AccessChangePrincipal, AccessChangeRefusal, missingAccessChangeSco
 import { type RestoreSource, readRestoreSource } from 'src/service/page-access/access-change-restore';
 import { createPolicyRestorePlan, previewPolicyRestore, resolvePolicyRestoreReplay } from 'src/service/page-access/access-change-restore-plans';
 import { readRequestAuthority } from 'src/service/page-authorization-evaluator';
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiRouteApp } from '../app';
 import { AUTH_REQUIRED_BODY } from '../middleware/auth';
 import { accessChangeProposalRateLimiter, guardAccessChangeRequest, principalOf, respondToAccessChangeOutcome } from './access-change-plans';
 import { readPageAccessViewOutcome } from './page-access';
 
-export const registerAccessChangeRestoreRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerAccessChangeRestoreRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   const limiter = accessChangeProposalRateLimiter(crowi);
 
   /** Scope and authority; the first refusal, else null. */
