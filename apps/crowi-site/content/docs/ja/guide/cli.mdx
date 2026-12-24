@@ -374,6 +374,56 @@ operation ID は、実行が完了した変更案を `access status <planId>` �
 | `retained-policy-reused` | 以前の policy を再利用して権限を設定した変更で、元に戻せない。「親の権限に従う」変更を元に戻した変更もこれに当たる。権限の置き換えと、新しく権限を設定した変更は、それを元に戻した変更も含めて、もう一度元に戻せる |
 | `receipt-unavailable` / `receipt-unusable` / `snapshot-missing` | 元の変更で切り替わったページが多すぎた場合など、元に戻すのに必要な記録が残っていない |
 
+### まとめて移動する (`batch-move`)
+
+`crowi batch-move` は CSV か JSON の対応表でページを移動します。バッチが受け付ける内容と戻し方は [多くのページをまとめて移動する](./pages#多くのページをまとめて移動する) にあります。同じ例の CSV は次のとおりです。
+
+```csv
+source,to_path,include_descendants,create_redirect
+/old-team/onboarding,/teams/platform/onboarding,false,true
+/old-team/notes,/teams/platform/meeting-notes,false,true
+/old-team/runbooks,/teams/platform/runbooks,true,true
+```
+
+JSON では次のとおりです。
+
+```json
+{
+  "moves": [
+    { "from_path": "/old-team/onboarding", "to_path": "/teams/platform/onboarding", "create_redirect": true },
+    { "from_path": "/old-team/notes", "to_path": "/teams/platform/meeting-notes", "create_redirect": true },
+    { "from_path": "/old-team/runbooks", "to_path": "/teams/platform/runbooks", "include_descendants": true, "create_redirect": true }
+  ]
+}
+```
+
+```bash
+crowi batch-move reorg.csv --preview   # 何も変更しない
+crowi batch-move reorg.csv             # プレビュー、確認、実行
+crowi batch-move reorg.csv --yes       # 確認を省く (スクリプトでは必須)
+```
+
+完了したバッチを戻すときは、ファイルの代わりに operation ID を渡します。説明を表示し、プレビューして、1 回だけ確認し、分かれた表をすべて実行するまで続けます。
+
+```bash
+crowi batch-move --reverse <operationId>
+```
+
+実行の前に表を直したい場合 (リダイレクトを残す、表を分けるなど) は、保存して編集し、普通のファイルとして実行します。
+
+```bash
+crowi batch-move --reverse <operationId> --print-table > back.json
+crowi batch-move back.json
+```
+
+`--print-table` が出力するのは、最大 100 行の 1 回分です。残りがある場合は、この表を実行した後にもう一度取得してください。
+
+10 分以内に終わらなかったバッチや、接続が切れたバッチは、作業ディレクトリに `crowi-batch-move-<key>.json` を残します。そのファイルで続きを実行します。
+
+```bash
+crowi batch-move --resume crowi-batch-move-<key>.json
+```
+
 ## 出力フォーマットとスクリプティング
 
 `search` / `ls` / `recent` は `--format` / `--template` で出力を整形でき、パイプ処理に

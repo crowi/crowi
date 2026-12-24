@@ -387,6 +387,19 @@ When a permanent delete is refused for one of these reasons, nothing was changed
 
 When you switch a stage (activation arm), follow [Upgrading](./upgrade): stop every replica, repair every pending operation, apply the migration, and start the same build. Do not switch with an operation still pending repair. Running old and new builds side by side by skipping these steps leaves problems that only the procedure avoids.
 
+### A batch move that stopped
+
+A batch move (`crowi batch-move`, or `POST /pages/batch-moves`) hides the pages it is moving until it finishes, so a stopped one leaves them hidden. Try these in order.
+
+1. The person who ran it sends the same request again with the same Idempotency-Key (for the CLI, `crowi batch-move --resume <file>`).
+2. Run the recovery sweep (`POST /api/admin/access/recovery/sweep`). It picks the batch up once its 30-second lease has expired.
+3. Stop every api replica and run `resume-operation` with `crowi-admin access-repair` (see [Repairing what the recovery listing reports](./upgrade#repairing-what-the-recovery-listing-reports)).
+4. If it stops for the same reason, run `close-unproven-operation` in the same maintenance stop. Each page becomes visible where it is now, and who can read it does not change.
+
+A page whose permission fields were rewritten outside Crowi stays hidden. Settle it with `adopt-marker`, then close the operation again.
+
+After a batch has been closed, the person who ran it can return the pages that moved with the reverse table (`crowi batch-move --reverse <operationId>`), or write a table that moves the rest. Do not use `repoint-page` on the pages that stayed behind: it gives them the nearest parent's permissions and can make them public.
+
 ## Search
 
 A page to check the status of the search driver.

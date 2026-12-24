@@ -18,7 +18,7 @@ export interface BodySourceOptions {
 }
 
 /** Read all of stdin as a UTF-8 string. */
-async function readStdin(): Promise<string> {
+export async function readStdin(): Promise<string> {
   const chunks: Buffer[] = [];
   for await (const chunk of process.stdin) {
     chunks.push(typeof chunk === 'string' ? Buffer.from(chunk) : chunk);

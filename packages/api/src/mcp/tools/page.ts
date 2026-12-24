@@ -174,7 +174,7 @@ const routeCreateVariant: NonNullable<ToolDescriptor['routeFrom']> = (args) => {
 };
 
 /** E-5: the key (and no other dry-run field) leaves the body as the `Idempotency-Key` header. */
-const requestFromIdempotencyKey: NonNullable<ToolDescriptor['requestFrom']> = (args) => {
+export const requestFromIdempotencyKey: NonNullable<ToolDescriptor['requestFrom']> = (args) => {
   const headers: Record<string, string> = {};
   if (typeof args.idempotencyKey === 'string') headers['Idempotency-Key'] = args.idempotencyKey;
   return { headers, omitFromBody: ['idempotencyKey', 'preview'] };
