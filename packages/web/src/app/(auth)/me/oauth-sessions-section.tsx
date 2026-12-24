@@ -59,14 +59,6 @@ export function OAuthSessionsSection() {
 
   return (
     <div className="space-y-4">
-      <div className="space-y-1 text-xs text-muted-foreground">
-        <p>{m['me.oauth_sessions.web_session_excluded']()}</p>
-        <p>{m['me.oauth_sessions.last_refreshed_help']()}</p>
-        <p>{m['me.oauth_sessions.access_token_ttl_notice']()}</p>
-        <p>{m['me.oauth_sessions.rotation_notice']()}</p>
-        <p>{m['me.oauth_sessions.scope_change_help']()}</p>
-      </div>
-
       {deleteError && (
         <Alert variant="destructive">
           <AlertDescription>{deleteError}</AlertDescription>
@@ -122,7 +114,12 @@ export function OAuthSessionsSection() {
                 <AlertDialogContent>
                   <AlertDialogHeader>
                     <AlertDialogTitle>{m['me.oauth_sessions.revoke_dialog_title']()}</AlertDialogTitle>
-                    <AlertDialogDescription>{m['me.oauth_sessions.revoke_dialog_warn']({ clientName: session.clientName })}</AlertDialogDescription>
+                    <AlertDialogDescription>
+                      {/* An MCP-bound connection is checked against its revocation on every request. */}
+                      {session.resource !== null
+                        ? m['me.oauth_sessions.revoke_dialog_warn_mcp']({ clientName: session.clientName })
+                        : m['me.oauth_sessions.revoke_dialog_warn']({ clientName: session.clientName })}
+                    </AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter>
                     <AlertDialogCancel>{m['me.oauth_sessions.revoke_dialog_cancel']()}</AlertDialogCancel>

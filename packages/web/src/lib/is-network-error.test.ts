@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect } from 'vitest';
 import { isNetworkError, isTimeoutAbort } from './is-network-error';
 import { TIMEOUT_ABORT_REASON } from './fetch-timeout';

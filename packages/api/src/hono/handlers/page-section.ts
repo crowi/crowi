@@ -3,6 +3,7 @@ import Debug from 'debug';
 
 import type Crowi from 'src/crowi';
 import { sliceSection } from 'src/renderer/heading-sections';
+import { isValidObjectId } from 'src/util/object-id';
 import { isPopulatedRevision } from 'src/util/page-response';
 import { actorFromUser } from 'src/util/ts-rest-helpers';
 
@@ -39,10 +40,14 @@ export const registerPageSectionRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
     if (!path && !page_id) {
       return c.json(PAGE_NOT_FOUND_BODY, 404);
     }
+    // Answering with the latest body instead would pass it off as the requested revision.
+    if (revision_id && !isValidObjectId(revision_id)) {
+      return c.json(PAGE_NOT_FOUND_BODY, 404);
+    }
 
     try {
       const page = page_id
-        ? await Page.findPageByIdAndGrantedUser(page_id, user, DIRECT_READ)
+        ? await Page.findPageByIdAndGrantedUser(page_id, user, DIRECT_READ, revision_id || null)
         : await Page.findPage(path as string, user, revision_id || null, false, DIRECT_READ);
 
       if (!page || !isPopulatedRevision(page.revision)) {

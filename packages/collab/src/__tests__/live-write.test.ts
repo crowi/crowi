@@ -1,6 +1,7 @@
 import { Types } from 'mongoose';
 import * as Y from 'yjs';
 import { INVALIDATED_DOC_BASE } from '../invalidation';
+import * as liveChangeRuns from '../live-change-runs';
 import { applyLiveMerge, createLiveWriter, type LiveDocument, type LiveWriteInput } from '../live-write';
 import { prepareTheirs } from '../live-merge';
 import type { CollabSaveErrorCode } from '../models';
@@ -135,15 +136,18 @@ describe('AC-6: overlap leaves the document alone', () => {
     return result;
   };
 
-  test('a change on the line being typed is a conflict', async () => {
+  test('a change on the line being typed is a conflict naming the lines of the revision to avoid', async () => {
     const s = await setup();
     s.type('bravo', 'bravo typing');
-    expect(await untouched(s, () => s.write(BODY.replace('bravo', 'BRAVO')))).toEqual({ kind: 'conflict' });
+    expect(await untouched(s, () => s.write(BODY.replace('bravo', 'BRAVO')))).toEqual({
+      kind: 'conflict',
+      avoid: { revisionId: s.revisionId, lines: [{ start: 2, end: 4 }], truncated: false },
+    });
   });
 
   const rewrite = Array.from({ length: 2500 }, (_, i) => `new line ${i}`).join('\n');
 
-  test('a change too complex to merge is a conflict while there is unsaved typing', async () => {
+  test('a change too complex to merge is a conflict naming no lines while there is unsaved typing', async () => {
     const s = await setup();
     s.type('bravo', 'bravo typing');
     expect(await untouched(s, () => s.write(rewrite))).toEqual({ kind: 'conflict' });
@@ -324,7 +328,7 @@ describe("AC-21: the writer's own next write is merged against what it sent", ()
   test.each([
     ['(c2) a continuation changing the line next to the typing', SENT.replace('bravo', 'BRAVO')],
     ['(c2) a large rewrite without the typing', Array.from({ length: 2500 }, (_, i) => `new line ${i}`).join('\n')],
-  ])('%s is a conflict and the typing stays', async (_name, body) => {
+  ])('%s is a conflict naming no lines, and the typing stays', async (_name, body) => {
     const { s, next, savedBody } = await afterLiveWrite();
     expect(await next(body)).toEqual({ kind: 'conflict' });
     expect(s.text()).toBe(savedBody);
@@ -339,6 +343,77 @@ describe("AC-21: the writer's own next write is merged against what it sent", ()
     const continuation = SENT.replace('bravo', 'BRAVO').replace('charlie', 'CHARLIE');
     expect(await s.write(continuation, { expectedRevisionId: first.revisionId })).toEqual({ kind: 'conflict' });
     expect(s.text()).toBe(savedBody);
+  });
+
+  /** About 60,000 characters, every line different. */
+  const LONG = `first\n${Array.from({ length: 2_000 }, (_, i) => `line ${i} of a long page, some text\n`).join('')}last\n`;
+
+  /** A live write in the middle of a long page while someone typed at both ends. */
+  async function afterLongLiveWrite() {
+    const s = await setup(LONG);
+    s.type('first\n', 'first\nhuman note at the top\n');
+    s.type('last\n', 'last\nhuman note at the end\n');
+    const sent = LONG.replace('line 1000 ', 'LINE 1000 ');
+    const first = await saved(s, await s.write(sent, { expectedRevisionId: s.revisionId }));
+    const typed = (body: string) => body.replace('first\n', 'first\nhuman note at the top\n').replace('last\n', 'last\nhuman note at the end\n');
+    expect(s.text()).toBe(typed(sent));
+    return { s, sent, typed, revisionId: first.revisionId };
+  }
+
+  test('typing at both ends of a long page stays through a change between them and the one after it', async () => {
+    const { s, sent, typed, revisionId } = await afterLongLiveWrite();
+    const next = sent.replace('line 500 ', 'LINE 500 ');
+    await saved(s, await s.write(next, { expectedRevisionId: revisionId }));
+    expect(s.text()).toBe(typed(next));
+  });
+
+  test('on a long page, a continuation rewriting the lines around the typing without having it is a conflict', async () => {
+    const { s, sent, typed, revisionId } = await afterLongLiveWrite();
+    expect(await s.write(sent.replace('first', 'FIRST'), { expectedRevisionId: revisionId })).toEqual({ kind: 'conflict' });
+    expect(s.text()).toBe(typed(sent));
+  });
+
+  test('a continuation of the saved body too far from what was sent merges against the saved body', async () => {
+    const s = await setup();
+    const paste = Array.from({ length: 1_500 }, (_, i) => `human line ${i}\n`).join('');
+    s.type('bravo\n', `bravo\n${paste}`);
+    const first = await saved(s, await s.write(SENT, { expectedRevisionId: s.revisionId }));
+    const addition = Array.from({ length: 1_000 }, (_, i) => `ai line ${i}\n`).join('');
+    const savedBody = first.row.body as string;
+
+    // As far from what was sent, but without the person's lines: refused, and they stay.
+    const without = `${SENT.replace('bravo', 'BRAVO')}${Array.from({ length: 2_500 }, (_, i) => `other ${i}\n`).join('')}`;
+    expect(await s.write(without, { expectedRevisionId: first.revisionId })).toEqual({ kind: 'conflict' });
+    expect(s.text()).toBe(savedBody);
+
+    await saved(s, await s.write(savedBody + addition, { expectedRevisionId: first.revisionId }));
+    expect(s.text()).toBe(savedBody + addition);
+  });
+
+  test('lines someone deleted do not come back with a continuation that is only compared with the saved body', async () => {
+    const lines = Array.from({ length: 100 }, (_, i) => `line ${i}\n`);
+    const s = await setup(lines.join(''));
+    const removed = lines.slice(20, 70).join('');
+    s.type(removed, '');
+    const sent = lines.join('').replace('line 5\n', 'LINE 5\n');
+    const first = await saved(s, await s.write(sent, { expectedRevisionId: s.revisionId }));
+    expect(s.text()).not.toContain('line 40\n');
+
+    // Together with the deletion too far from what was sent, but close enough to the saved body.
+    s.type('line 99\n', `line 99\n${Array.from({ length: 1_980 }, (_, i) => `pasted ${i}\n`).join('')}`);
+    const before = s.text();
+    expect(await s.write(sent.replace('line 90\n', 'LINE 90\n'), { expectedRevisionId: first.revisionId })).toEqual({ kind: 'conflict' });
+    expect(s.text()).toBe(before);
+  });
+
+  test('a continuation overlapping typing since the save names the lines of the saved revision, not of what it sent', async () => {
+    const { s, next, savedBody } = await afterLiveWrite();
+    s.type('charlie', 'charlie typed since');
+    const result = await next(savedBody.replace('charlie', 'CHARLIE'));
+    const revisionId = (await models.Page.collection.findOne({ _id: new Types.ObjectId(s.pageId) }))?.revision?.toString();
+    // In the saved body `charlie` is line 6; in what the writer sent before it was line 5.
+    expect(result).toEqual({ kind: 'conflict', avoid: { revisionId, lines: [{ start: 5, end: 6 }], truncated: false } });
+    expect(revisionId).not.toBe(s.revisionId);
   });
 
   test.each<[string, (s: Setup) => Partial<LiveWriteInput>]>([
@@ -367,5 +442,70 @@ describe("AC-21: the writer's own next write is merged against what it sent", ()
     const coalesce = jest.spyOn(s.h.persistence.port, 'tryCoalesce');
     expect(await s.write(SENT)).toEqual({ kind: 'save-conflict', code: 'CONFLICT' });
     expect(coalesce).not.toHaveBeenCalled();
+  });
+});
+
+describe('the notice of a live write', () => {
+  const actor = { user: { id: 'u1', username: 'writer', name: 'Writer', image: null }, toolName: 'Claude Code', via: 'oauth' as const };
+  const change = BODY.replace('alpha', 'ALPHA').replace('charlie', 'CHARLIE');
+
+  const withNotices = async (send: (payload: string) => void = () => undefined) => {
+    const s = await setup();
+    const broadcast = jest.fn(send);
+    s.document.broadcastStateless = broadcast;
+    return { s, broadcast, write: (body: string, overrides: Partial<LiveWriteInput> = {}) => s.write(body, { actor, ...overrides }) };
+  };
+
+  test('goes out once with the writer and where it changed, never the text', async () => {
+    const { s, broadcast, write } = await withNotices();
+    s.type('bravo\n', `bravo\n${TYPED}`);
+
+    await saved(s, await write(change));
+
+    expect(broadcast).toHaveBeenCalledTimes(1);
+    const payload = broadcast.mock.calls[0][0];
+    expect(JSON.parse(payload)).toMatchObject({ kind: 'crowi:live-edit', actor, total: 2 });
+    expect(JSON.parse(payload).spans).toHaveLength(2);
+    for (const word of ['ALPHA', 'CHARLIE', 'bravo', 'human typed']) expect(payload).not.toContain(word);
+  });
+
+  test('a write that changes nothing and a refused overlap send none', async () => {
+    const { s, broadcast, write } = await withNotices();
+    await saved(s, await write(BODY));
+    s.type('bravo', 'bravo typing');
+    expect((await write(BODY.replace('bravo', 'BRAVO'))).kind).toBe('conflict');
+    expect(broadcast).not.toHaveBeenCalled();
+  });
+
+  test('goes out when the change is in the document but its save failed', async () => {
+    const { s, broadcast, write } = await withNotices();
+    jest.spyOn(s.h.persistence.port, 'prepareRevision').mockResolvedValueOnce({ kind: 'error', code: 'DB_ERROR' });
+    expect(await write(change)).toEqual({ kind: 'applied-unsaved', code: 'DB_ERROR' });
+    expect(broadcast).toHaveBeenCalledTimes(1);
+  });
+
+  test.each<[string, () => void]>([
+    [
+      'computing the change',
+      () => {
+        jest.spyOn(liveChangeRuns, 'describeLiveChange').mockImplementationOnce(() => {
+          throw new Error('describe failed');
+        });
+      },
+    ],
+    ['sending it', () => undefined],
+  ])('a failure %s leaves the write and the snapshot saved as without a notice', async (name, arrange) => {
+    const plain = await setup();
+    const expected = await saved(plain, await plain.write(change));
+
+    const { s, broadcast, write } = await withNotices(() => {
+      if (name === 'sending it') throw new Error('send failed');
+    });
+    arrange();
+    const { row } = await saved(s, await write(change));
+
+    expect(row.body).toBe(expected.row.body);
+    expect(s.text()).toBe(change);
+    expect(broadcast.mock.calls.length).toBe(name === 'sending it' ? 1 : 0);
   });
 });

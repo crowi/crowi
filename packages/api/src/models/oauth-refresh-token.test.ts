@@ -270,8 +270,8 @@ describe('OAuthRefreshToken', () => {
 
     expect(await OAuthRefreshToken.countActiveByClients([clientId, 'client-b', 'client-none'], now)).toEqual(
       new Map([
-        [clientId, { connections: 3, users: 2 }],
-        ['client-b', { connections: 1, users: 1 }],
+        [clientId, { connections: 3, users: 2, lastIssuedAt: ago(10) }],
+        ['client-b', { connections: 1, users: 1, lastIssuedAt: expect.any(Date) }],
       ]),
     );
   });

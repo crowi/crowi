@@ -116,6 +116,7 @@ import { passkeyRoutes } from './contracts/passkeys';
 import { notificationRoutes } from './contracts/notification';
 import { oauthRoutes } from './contracts/oauth';
 import { oauthSessionRoutes } from './contracts/oauth-session';
+import { mcpConnectionRoutes } from './contracts/mcp-connection';
 import { batchMoveRoutes, pageRoutes } from './contracts/page';
 import { accessChangeApprovalRoutes } from './contracts/access-change-approval';
 import { accessChangePlanRoutes } from './contracts/access-change-plans';
@@ -211,6 +212,7 @@ import type {
   TokenResponseSchema,
 } from './schemas/oauth-endpoints';
 import type { ListOAuthSessionsResponseSchema, OAuthSessionSchema } from './schemas/oauth-session';
+import type { McpConnectionResponseSchema } from './schemas/mcp-connection';
 import type {
   GetPageResponseSchema,
   ListPageChildrenResponseSchema,
@@ -242,6 +244,7 @@ type ListAccessTokensResponse = z.infer<typeof ListAccessTokensResponseSchema>;
 type CreateAccessTokenResponse = z.infer<typeof CreateAccessTokenResponseSchema>;
 type OAuthSession = z.infer<typeof OAuthSessionSchema>;
 type ListOAuthSessionsResponse = z.infer<typeof ListOAuthSessionsResponseSchema>;
+type McpConnectionResponse = z.infer<typeof McpConnectionResponseSchema>;
 type AuthorizeContextResponse = z.infer<typeof AuthorizeContextResponseSchema>;
 type AuthorizeResponse = z.infer<typeof AuthorizeResponseSchema>;
 type TokenResponse = z.infer<typeof TokenResponseSchema>;
@@ -1411,8 +1414,6 @@ const adminAiIntegrationsContractApp = new OpenAPIHono()
   .openapi(adminAiIntegrationsRoutes.getAiIntegrationSettingsRoute, (c) => c.json(stubAiIntegrationSettings, 200))
   .openapi(adminAiIntegrationsRoutes.updateAiIntegrationPolicyRoute, (c) => c.json(stubAiIntegrationSettings, 200))
   .openapi(adminAiIntegrationsRoutes.listAiIntegrationClientsRoute, (c) => c.json({ clients: [], truncated: false }, 200))
-  .openapi(adminAiIntegrationsRoutes.addAiIntegrationClientRoute, (c) => c.json({ outcome: 'added' as const, clientId: '' }, 200))
-  .openapi(adminAiIntegrationsRoutes.approveAiIntegrationClientRoute, (c) => c.json({ clientId: '', status: 'active' as const }, 200))
   .openapi(adminAiIntegrationsRoutes.revokeAiIntegrationClientRoute, (c) => c.json({ clientId: '', status: 'revoked' as const }, 200))
   .openapi(adminAiIntegrationsRoutes.listAiIntegrationConnectionsRoute, (c) => c.json({ connections: [], truncated: false }, 200));
 
@@ -1475,6 +1476,7 @@ const oauthContractApp = new OpenAPIHono()
   .openapi(oauthRoutes.deviceInfoRoute, (c) => c.json(stubDeviceInfo, 200))
   .openapi(oauthRoutes.deviceVerifyRoute, (c) => c.json(stubDeviceVerify, 200))
   .openapi(oauthSessionRoutes.listOAuthSessionsRoute, (c) => c.json({ oauthSessions: [] } satisfies ListOAuthSessionsResponse, 200))
+  .openapi(mcpConnectionRoutes.getMcpConnectionRoute, (c) => c.json({ scopeCap: 'read_write', externalHosts: [] } satisfies McpConnectionResponse, 200))
   .openapi(oauthSessionRoutes.deleteOAuthSessionRoute, (c) =>
     c.json(
       {

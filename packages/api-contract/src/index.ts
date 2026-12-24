@@ -39,6 +39,7 @@ export * from './schemas/feed';
 export * from './schemas/installer';
 export * from './schemas/invite-accept';
 export * from './schemas/mail-token';
+export * from './schemas/mcp-connection';
 export * from './schemas/me';
 export * from './schemas/me-two-factor';
 export * from './schemas/notification';

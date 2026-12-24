@@ -20,13 +20,13 @@ import { createJwtAuth } from '../middleware/auth';
 import { applyScope } from '../middleware/require-scope';
 import { createAdminGuard, errorBody, isScopeMismatch, readPageQuery, reply, scopeMismatch } from './_helpers/admin-authorization';
 import { refuseUnlessRolesReader } from './_helpers/access-read-gate';
+import { USER_NOT_FOUND_BODY } from './_helpers/errors';
 
 const logger = () => createLogger('crowi:hono:handlers:access-roles');
 
 const POLICY_MODEL_REQUIRED_BODY = {
   error: { code: 'POLICY_MODEL_REQUIRED' as const, message: 'Page access policies are not in effect on this server yet' as const },
 };
-const USER_NOT_FOUND_BODY = { error: { code: 'USER_NOT_FOUND' as const, message: 'User not found' as const } };
 
 export const registerAccessRoleRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   // `/access-roles/*` also matches the bare `/access-roles`.

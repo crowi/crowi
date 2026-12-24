@@ -17,7 +17,7 @@ import { mapDuplicateKeyError } from 'src/util/map-duplicate-key-error';
 
 import type { CrowiRouteApp } from '../app';
 
-import { INTERNAL_ERROR_BODY } from './_helpers/errors';
+import { INTERNAL_ERROR_BODY, USER_NO_LONGER_EXISTS_BODY } from './_helpers/errors';
 
 const debug = Debug('crowi:hono:handlers:emailChange');
 
@@ -87,7 +87,7 @@ export const registerEmailChangeRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
 
         const user = await User.findById(payload.userId);
         if (!user) {
-          return c.json({ error: { code: 'USER_NOT_FOUND' as const, message: 'User no longer exists' } }, 404);
+          return c.json(USER_NO_LONGER_EXISTS_BODY, 404);
         }
 
         // Single-use binding: the token carries the account's email at

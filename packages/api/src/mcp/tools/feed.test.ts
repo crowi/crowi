@@ -1,6 +1,6 @@
 import { ApiToolError } from '../dispatch';
 import { errorResult, type McpToolResult } from '../result';
-import { SERVER_INSTRUCTIONS } from '../server';
+import { buildServerInstructions } from '../server';
 import { feedTools, mapFeedDeleteResult, mapFeedError, mapFeedItemsResult, mapFeedListResult, mapFeedResult, mapFeedSchemaResult } from './feed';
 
 const NOTICE = 'server notice sentence';
@@ -216,6 +216,7 @@ describe('feed MCP tools', () => {
   });
 
   it('explains the feed workflow and limits in the server instructions', () => {
+    const instructions = buildServerInstructions({ guidelines: null, canUploadFiles: false });
     for (const phrase of [
       'describe → preview → create',
       'viewer: true',
@@ -233,7 +234,7 @@ describe('feed MCP tools', () => {
       'roles you can select',
       'infer role membership',
     ]) {
-      expect(SERVER_INSTRUCTIONS).toContain(phrase);
+      expect(instructions).toContain(phrase);
     }
   });
 });

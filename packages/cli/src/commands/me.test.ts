@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { Command } from 'commander';
 
 import { loadConfig, upsertProfile } from '../lib/config';
-import { CliError, EXIT, setRefreshHook } from '../lib/http';
+import { CliError, setRefreshHook } from '../lib/http';
 import { registerMe } from './me';
 import { registerWhoami } from './whoami';
 

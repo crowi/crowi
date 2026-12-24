@@ -19,7 +19,7 @@ const { backlinks, claimants, revokeMutate } = vi.hoisted(() => ({
   claimants: vi.fn(),
   revokeMutate: vi.fn(),
 }));
-vi.mock('@/lib/use-backlinks', () => ({ useBacklinks: () => backlinks() }));
+vi.mock('@/lib/use-backlinks', () => ({ BACKLINKS_FETCH_LIMIT: 50, useBacklinks: () => backlinks() }));
 vi.mock('@/lib/use-page-link-share', () => ({
   usePageLinkShareKey: () => ({ data: undefined, isError: false }),
   useRegeneratePageLinkShare: () => ({ mutate: vi.fn(), isPending: false, isError: false }),

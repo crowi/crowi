@@ -3,7 +3,8 @@
 # Multi-stage build for @crowi/web using Next.js standalone output.
 #
 # Stages:
-#   1. base     — Node 24 + pnpm 10.34.3 (matches root packageManager).
+#   1. base     — Node 24 + pnpm 10.34.3 (matches root packageManager), for the
+#                 build stage only.
 #   2. builder  — install all workspace deps, run `next build` which emits
 #                 a self-contained `.next/standalone/` tree thanks to
 #                 `output: 'standalone'` + `outputFileTracingRoot` in
@@ -62,7 +63,13 @@ RUN pnpm --filter @crowi/web... build
 # -----------------------------------------------------------------------------
 # Stage 3: runtime
 # -----------------------------------------------------------------------------
-FROM base AS runtime
+FROM node:${NODE_VERSION} AS runtime
+# The `pnpm` command without pnpm itself, which the server does not need:
+# corepack downloads it on first use. The pin keeps root (images built on this
+# one) on the repository's version instead of the latest release.
+RUN corepack enable \
+  && mkdir -p /root/.cache/node/corepack \
+  && echo '{"pnpm":"10.34.3"}' > /root/.cache/node/corepack/lastKnownGood.json
 
 ENV NODE_ENV=production
 ENV PORT=3000

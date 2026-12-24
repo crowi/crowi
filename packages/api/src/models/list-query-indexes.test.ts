@@ -111,4 +111,33 @@ describe('newest-first listings and the unread badge use an index', () => {
       expect(stagesOf(explained)).not.toContain('SORT');
     });
   });
+
+  describe('reads made when a page is saved or deleted', () => {
+    const target = new Types.ObjectId();
+
+    beforeAll(async () => {
+      const Watcher = crowi.model('Watcher');
+      const Notification = crowi.model('Notification');
+      await Watcher.init();
+      await Notification.init();
+      await Watcher.collection.insertMany(
+        Array.from({ length: 40 }, (_, i) => ({
+          user: new Types.ObjectId(),
+          targetModel: 'Page',
+          target: i % 4 === 0 ? target : new Types.ObjectId(),
+          status: i % 2 === 0 ? 'WATCH' : 'IGNORE',
+        })),
+      );
+    });
+
+    it.each([
+      ['the watchers of a page', () => crowi.model('Watcher').find({ target, status: 'WATCH' })],
+      ['the ignorers of a page', () => crowi.model('Watcher').find({ target, status: 'IGNORE' })],
+      ['the watcher rows of a deleted page', () => crowi.model('Watcher').find({ targetModel: 'Page', target })],
+      ['the notifications of a removed activity', () => crowi.model('Notification').find({ target, action: { $in: ['COMMENT'] } })],
+    ])('reads %s from an index', async (_name, query) => {
+      const explained = await query().explain('queryPlanner');
+      expect(stagesOf(explained)).not.toContain('COLLSCAN');
+    });
+  });
 });

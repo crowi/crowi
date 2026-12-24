@@ -6,12 +6,10 @@
 import { createRoute } from '@hono/zod-openapi';
 
 import {
-  AddAiIntegrationClientResponseSchema,
   AiIntegrationClientRefusedErrorSchema,
   AiIntegrationClientRequestSchema,
   AiIntegrationClientStatusResponseSchema,
   AiIntegrationSettingsResponseSchema,
-  ApproveAiIntegrationClientRequestSchema,
   ListAiIntegrationClientsResponseSchema,
   ListAiIntegrationConnectionsQuerySchema,
   ListAiIntegrationConnectionsResponseSchema,
@@ -22,7 +20,6 @@ import {
   AuthenticationRequiredErrorSchema,
   InternalServerErrorSchema,
   NotFoundErrorSchema,
-  ServiceUnavailableErrorSchema,
   ValidationErrorSchema,
 } from '../../schemas/common';
 
@@ -65,32 +62,6 @@ export const listAiIntegrationClientsRoute = createRoute({
   responses: { 200: json('Client inventory', ListAiIntegrationClientsResponseSchema), ...adminErrors },
 });
 
-export const addAiIntegrationClientRoute = createRoute({
-  method: 'post',
-  path: '/admin/ai-integrations/clients',
-  tags: ['admin.ai-integrations'],
-  security: [{ bearerAuth: [] }],
-  summary: 'Add an external client by its metadata document URL and approve it',
-  request: { body: { content: { 'application/json': { schema: AiIntegrationClientRequestSchema } } } },
-  responses: {
-    200: json('Client added or already known', AddAiIntegrationClientResponseSchema),
-    ...invalid,
-    ...refused,
-    503: json('The metadata document cannot be fetched right now', ServiceUnavailableErrorSchema),
-    ...adminErrors,
-  },
-});
-
-export const approveAiIntegrationClientRoute = createRoute({
-  method: 'post',
-  path: '/admin/ai-integrations/clients/approve',
-  tags: ['admin.ai-integrations'],
-  security: [{ bearerAuth: [] }],
-  summary: 'Approve a pending external client',
-  request: { body: { content: { 'application/json': { schema: ApproveAiIntegrationClientRequestSchema } } } },
-  responses: { 200: json('Approved', AiIntegrationClientStatusResponseSchema), ...invalid, ...notFound, ...refused, ...adminErrors },
-});
-
 export const revokeAiIntegrationClientRoute = createRoute({
   method: 'post',
   path: '/admin/ai-integrations/clients/revoke',
@@ -115,8 +86,6 @@ export const adminAiIntegrationsRoutes = {
   getAiIntegrationSettingsRoute,
   updateAiIntegrationPolicyRoute,
   listAiIntegrationClientsRoute,
-  addAiIntegrationClientRoute,
-  approveAiIntegrationClientRoute,
   revokeAiIntegrationClientRoute,
   listAiIntegrationConnectionsRoute,
 };

@@ -14,6 +14,7 @@ import {
   stripImageDisplayTransportProps,
 } from './image-display';
 import { authorFigureClassTokens, classNameTokens, LI_CLASSNAME, mergeListClassName, OL_CLASSNAME, UL_CLASSNAME } from './list-classnames';
+import { EMBEDDED_ARTIFACT_PARAGRAPH } from './embedded-artifact-paragraph';
 import { type RenderMdastResult, renderMdastToReactResult } from './render-mdast';
 import { Button } from '@/components/ui/button';
 import { RendererPresentation, isDiagramPresentationReady, pickRendererPresentationAttrs } from '@/components/page-view/renderer-presentation';
@@ -214,10 +215,16 @@ function makePreviewHeading(Tag: HeadingTag) {
   return Heading;
 }
 
-function PreviewParagraph({ children, className, ...props }: ChildrenProps & { 'data-source-line'?: string | number }) {
-  const embedded = useEmbeddedArtifactParagraph(children);
+type PreviewParagraphProps = ChildrenProps & { 'data-source-line'?: string | number };
+
+function PreviewArtifactParagraph({ attachmentId, children, ...props }: PreviewParagraphProps & { attachmentId: string }) {
+  const embedded = useEmbeddedArtifactParagraph(attachmentId, children);
   // Scroll sync anchors on the source line, so the frame that replaces the paragraph has to keep it.
   if (embedded) return <div data-source-line={props['data-source-line']}>{embedded}</div>;
+  return <PreviewParagraph {...props}>{children}</PreviewParagraph>;
+}
+
+function PreviewParagraph({ children, className, ...props }: PreviewParagraphProps) {
   return (
     <p className={mergeListClassName('my-4 leading-[1.7] text-foreground/90', className)} {...props}>
       {children}
@@ -441,6 +448,7 @@ export const previewComponents = {
   },
   hr: ({ className, ...props }: { className?: unknown }) => <hr className={mergeListClassName('my-10 border-foreground/10', className)} {...props} />,
   p: PreviewParagraph,
+  [EMBEDDED_ARTIFACT_PARAGRAPH]: PreviewArtifactParagraph,
   strong: ({ children, className, ...props }: ChildrenProps) => (
     <strong className={mergeListClassName('font-semibold text-foreground', className)} {...props}>
       {children}

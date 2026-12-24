@@ -23,8 +23,9 @@ export type PageViewHttpResult =
 // the `c.json` serialization, so a failure in either lands on the same answer.
 export const handlePageView = async (input: PageViewHttpInput, getPageView: GetPageView, pickAst: PickRenderedAstShape): Promise<PageViewHttpResult> => {
   const { pageId, path, revisionId, actorId, credential, astVersion } = input;
-  // An id wins over a path (and drops the path's version): a live Page the caller may not read answers 403 either way.
-  const target = pageId ? ({ kind: 'id', pageId } as const) : path ? ({ kind: 'path', path, revisionId: revisionId || null } as const) : null;
+  // An id wins over a path; either way it is shown at the requested version. A live Page the caller may not read answers 403 either way.
+  const version = { revisionId: revisionId || null };
+  const target = pageId ? ({ kind: 'id', pageId, ...version } as const) : path ? ({ kind: 'path', path, ...version } as const) : null;
   if (target === null) return { status: 404, body: PAGE_NOT_FOUND_BODY };
 
   const result = await getPageView({ target, actorId, credential });

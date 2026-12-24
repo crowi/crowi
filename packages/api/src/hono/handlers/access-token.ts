@@ -28,6 +28,7 @@ import type { PersonalAccessTokenDocument } from 'src/models/personal-access-tok
 import { INITIAL_API_CREDENTIAL_VERSION } from 'src/util/jwt';
 
 import type { CrowiRouteApp } from '../app';
+import { INTERNAL_ERROR_BODY } from './_helpers/errors';
 
 const debug = Debug('crowi:hono:handlers:access-token');
 
@@ -67,7 +68,7 @@ export const registerAccessTokenRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
         return c.json({ accessTokens: tokens.map(toAccessTokenResponse) }, 200);
       } catch (err) {
         debug('listAccessTokens failed:', err);
-        return c.json({ error: { code: 'INTERNAL_ERROR' as const, message: 'Internal server error' as const } }, 500);
+        return c.json(INTERNAL_ERROR_BODY, 500);
       }
     })
     .openapi(createAccessTokenRoute, async (c) => {
@@ -107,7 +108,7 @@ export const registerAccessTokenRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
         return c.json(body, 201);
       } catch (err) {
         debug('createAccessToken failed:', err);
-        return c.json({ error: { code: 'INTERNAL_ERROR' as const, message: 'Internal server error' as const } }, 500);
+        return c.json(INTERNAL_ERROR_BODY, 500);
       }
     })
     .openapi(deleteAccessTokenRoute, async (c) => {
@@ -135,7 +136,7 @@ export const registerAccessTokenRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
         return c.json(toAccessTokenResponse(doc), 200);
       } catch (err) {
         debug('deleteAccessToken failed:', err);
-        return c.json({ error: { code: 'INTERNAL_ERROR' as const, message: 'Internal server error' as const } }, 500);
+        return c.json(INTERNAL_ERROR_BODY, 500);
       }
     });
 };

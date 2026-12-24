@@ -305,18 +305,9 @@ describe('Page', () => {
   });
 
   describe('Extended field', () => {
-    describe('Slack Channel.', () => {
-      test('should be empty', async () => {
+    describe('Page model に削除名が無い', () => {
+      test('the extended-field writers and the other dead Page writers are gone', async () => {
         const page = await Page.findOne({ path: '/page/for/extended' });
-        expect(page.extended.hoge).toBe(1);
-        expect(page.getSlackChannel()).toBe('');
-      });
-    });
-
-    describe('updateSlackChannelのcaseを削除しgetSlackChannel等の読取caseは維持、Page model に削除名が無い', () => {
-      test('the extended-field writers and the other dead Page writers are gone while the readers stay', async () => {
-        const page = await Page.findOne({ path: '/page/for/extended' });
-        expect(page.getSlackChannel()).toBe('');
         expect(page.updateSlackChannel).toBeUndefined();
         expect(page.updateExtended).toBeUndefined();
         for (const name of ['deletePage', 'revertDeletedPage', 'renameTree', 'pushToGrantedUsers', 'updateRevision']) {
@@ -4492,5 +4483,32 @@ describe('permanent delete: the Page first, then its rows; the stub closure unde
     expect(outcome.kind).toBe('pending');
     expect(await exists(page._id)).toBe(false);
     expect(invalidate).toHaveBeenCalledWith(page._id, 'page-deleted');
+  });
+});
+
+describe('Page.updatePage event payload', () => {
+  it('does not count bookmarks on a save, and hands no bookmark count to the update listeners', async () => {
+    const Page = crowi.model('Page');
+    const [actor] = await Fixture.generate('User', [{ name: 'Save Count', username: 'saveCountActor', email: 'save-count-actor@example.com' }]);
+    const created = await Page.createPage('/save-bookmark-count/page', 'before', actor, { creation: creationFor(actor) });
+    const count = jest.spyOn(crowi.model('Bookmark'), 'countByPageId');
+    const listener = jest.fn();
+    crowi.event('Page').on('update', listener);
+    try {
+      await updatePageForTest(created, 'after', actor, {});
+
+      expect(count).not.toHaveBeenCalled();
+      expect(listener).toHaveBeenCalledTimes(1);
+      const [page, user, bookmarkCount, revisionCreated] = listener.mock.calls[0];
+      expect(String(page._id)).toBe(String(created._id));
+      expect(String(user._id)).toBe(String(actor._id));
+      expect(bookmarkCount).toBeUndefined();
+      expect(revisionCreated).toBe(true);
+    } finally {
+      crowi.event('Page').off('update', listener);
+      count.mockRestore();
+      await crowi.drainSideEffects();
+      await Page.deleteMany({ path: '/save-bookmark-count/page' });
+    }
   });
 });

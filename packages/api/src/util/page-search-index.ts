@@ -1,13 +1,13 @@
-import Debug from 'debug';
 import type Crowi from 'src/crowi';
 import { requestPageSearchSync, strictPageSearchSync } from 'src/service/page-search-work';
+import { createLogger } from './logger';
 import type { PageLike } from './page-response';
 import type { SearchIndexSyncResult } from './page-search-projection';
 import { toStringId } from './ts-rest-helpers';
 
 export type { SearchIndexFailureReason, SearchIndexSyncResult } from './page-search-projection';
 
-const debug = Debug('crowi:util:page-search-index');
+const NAMESPACE = 'crowi:util:page-search-index';
 
 /**
  * The four per-Page entries into the search index. Each one only requests that the Page's CURRENT state be written
@@ -15,17 +15,26 @@ const debug = Debug('crowi:util:page-search-index');
  * alone, the document is always built from a fresh read, and no entry writes the driver itself.
  */
 
+/** Nobody waits for the result, so the log is the only place a missing search entry shows. */
+async function requestAndWarn(crowi: Crowi, id: string, searcher: NonNullable<ReturnType<Crowi['getSearcher']>>): Promise<void> {
+  try {
+    const outcome = await requestPageSearchSync(crowi, id, searcher);
+    // `held`: an earlier write of this page has not been confirmed, so the search keeps its old content.
+    const reason = outcome.kind === 'held' ? (outcome.code ?? 'SEARCH_INDEX_NOT_CONFIRMED') : 'reason' in outcome ? outcome.reason : undefined;
+    // An alias conflict has already been reported where the index was found not to be ready.
+    if (reason && reason !== 'SEARCH_INDEX_ALIAS_CONFLICT') createLogger(NAMESPACE).warn('a page could not be indexed for search', { pageId: id, reason });
+  } catch (err) {
+    // The name only: a search backend's message may carry its URL and credentials.
+    createLogger(NAMESPACE).warn('a page could not be indexed for search', { pageId: id, errorName: err instanceof Error ? err.name : 'unknown' });
+  }
+}
+
 /** Fire-and-forget request after a save / rename / create. Every failure is swallowed: a search outage never breaks page CRUD. */
 export async function indexPageInSearch(crowi: Crowi, page: PageLike): Promise<void> {
   const searcher = crowi.getSearcher();
   if (!searcher) return;
   const id = toStringId(page._id);
-  try {
-    const outcome = await requestPageSearchSync(crowi, id, searcher);
-    if (outcome.kind === 'failed' || outcome.kind === 'blocked') debug('search index failed for page %s: %s', id, outcome.reason);
-  } catch (err) {
-    debug('search index failed for page %s: %s', id, (err as Error).message);
-  }
+  await requestAndWarn(crowi, id, searcher);
 }
 
 /** The removal after a hard delete: the same request, which removes the entry because the Page is gone. */
@@ -35,18 +44,13 @@ export async function removePageFromSearch(crowi: Crowi, page: PageLike): Promis
 
 /**
  * Reindex-by-id, for callers that only have a page `_id` and want the FRESH DB state indexed. Every failure is
- * swallowed into a `debug` call: every production call site hands the promise to `crowi.trackSideEffect()`, which
+ * swallowed into a warning: every production call site hands the promise to `crowi.trackSideEffect()`, which
  * never handles a rejection itself.
  */
 export async function indexPageInSearchById(crowi: Crowi, id: string): Promise<void> {
   const searcher = crowi.getSearcher();
   if (!searcher) return;
-  try {
-    const outcome = await requestPageSearchSync(crowi, id, searcher);
-    if (outcome.kind === 'failed' || outcome.kind === 'blocked') debug('reindex-by-id failed for page %s: %s', id, outcome.reason);
-  } catch (err) {
-    debug('reindex-by-id failed for page %s: %s', id, (err as Error).message);
-  }
+  await requestAndWarn(crowi, id, searcher);
 }
 
 /**

@@ -3,6 +3,7 @@ import type { AttachedCollab, AttachedLiveWriteResult } from 'src/collab/attach'
 import { createCollabAuthorizationAdapter } from 'src/collab/authorization';
 import { createCollabPersistenceAdapter } from 'src/collab/persistence';
 import type { UserDocument } from 'src/models/user';
+import * as liveActor from 'src/service/live-actor';
 import { collectionOf } from 'src/test/authorization-fixtures';
 import { app, crowi, Fixture } from 'src/test/setup';
 import { createJwtUtil } from 'src/util/jwt';
@@ -69,6 +70,7 @@ const stubAttachment = (result: AttachedLiveWriteResult) => {
     writeLive: jest.fn(async () => result),
     invalidatePages: jest.fn(async () => undefined),
     recheckConnections: jest.fn(async () => undefined),
+    notifyLiveRead: jest.fn(),
     shutdown: async () => undefined,
   };
   crowi.collabAttachment = attachment;
@@ -110,11 +112,13 @@ const liveAttachment = async (pageId: string, text: string): Promise<AttachedCol
   return {
     async writeLive(input) {
       const result = await liveWriter.writeLive(input);
+      if (result.kind === 'conflict') return result.avoid ? { kind: 'conflict', avoid: result.avoid } : { kind: 'conflict' };
       if (result.kind !== 'saved') return { kind: result.kind };
       return { kind: 'saved', revisionId: result.revisionId, page: await persistence.committedPage(result.committed) };
     },
     invalidatePages: async () => undefined,
     recheckConnections: async () => undefined,
+    notifyLiveRead: () => undefined,
     shutdown: async () => undefined,
   };
 };
@@ -129,12 +133,13 @@ const seedLiveWritten = async () => {
   return { pageId, revisionId: res.body.page.revision._id as string, response: res };
 };
 
-const callMcp = async (name: string, args: Record<string, unknown>) => {
+const callMcp = async (name: string, args: Record<string, unknown>, headers: Record<string, string> = {}) => {
   const res = await request(app)
     .post('/api/mcp')
     .set('Content-Type', 'application/json')
     .set('Accept', 'application/json, text/event-stream')
     .set('Authorization', `Bearer ${patToken}`)
+    .set(headers)
     .send({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } });
   expect(res.status).toBe(200);
   const rpc = String(res.headers['content-type']).includes('text/event-stream')
@@ -181,6 +186,7 @@ describe('PUT /pages over a live document', () => {
         body: SENT,
         expectedRevisionId: revisionId,
         editVia: 'web',
+        actor: { user: { id: writer._id.toHexString(), username: 'liveWriter', name: 'liveWriter', image: null }, toolName: null, via: 'web' },
       });
       expect(updatePage).not.toHaveBeenCalled();
       expect(attachment.invalidatePages).not.toHaveBeenCalled();
@@ -201,6 +207,104 @@ describe('PUT /pages over a live document', () => {
       expect(res.body).toEqual({ error: { code, message: expect.any(String) } });
       expect(JSON.stringify(res.body)).not.toContain('must not be echoed');
       expect(JSON.stringify(res.body)).not.toContain(writer._id.toHexString());
+    });
+  });
+
+  describe('who the editors are told wrote', () => {
+    const actorOf = (attachment: ReturnType<typeof stubAttachment>) =>
+      (attachment.writeLive.mock.calls[0] as unknown as [{ actor?: { toolName: string | null; via: string } }])[0].actor;
+
+    it.each([
+      ['claude-code/2.1.0 (cli)', 'Claude Code'],
+      ['codex_cli_rs/0.40.0', 'Codex'],
+      ['some-agent/1.0', null],
+    ])('names an MCP write sent as %s as %s', async (userAgent, toolName) => {
+      const { pageId, revisionId } = await seedPage();
+      const attachment = stubAttachment({ kind: 'saved', revisionId: new Types.ObjectId().toHexString(), page: null });
+      const result = await callMcp('crowi_update_page', { page_id: pageId, revision_id: revisionId, body: SENT }, { 'User-Agent': userAgent });
+      expect(result.isError).toBeFalsy();
+      expect(actorOf(attachment)).toEqual(expect.objectContaining({ toolName, via: 'pat' }));
+    });
+
+    it('never names a REST write by its User-Agent', async () => {
+      const { pageId, revisionId } = await seedPage();
+      const attachment = stubAttachment({ kind: 'saved', revisionId: new Types.ObjectId().toHexString(), page: null });
+      const res = await put(patToken, { page_id: pageId, revision_id: revisionId, body: SENT }, { 'User-Agent': 'claude-code/2.1.0 (cli)' });
+      expect(res.status).toBe(200);
+      expect(actorOf(attachment)).toEqual(expect.objectContaining({ toolName: null, via: 'pat' }));
+    });
+
+    it('writes as before when the name cannot be found', async () => {
+      const { pageId, revisionId } = await seedPage();
+      const attachment = stubAttachment({ kind: 'saved', revisionId: new Types.ObjectId().toHexString(), page: null });
+      const resolve = jest.spyOn(liveActor, 'resolveLiveActor').mockRejectedValueOnce(new Error('lookup failed'));
+      const res = await put(writerToken, { page_id: pageId, revision_id: revisionId, body: SENT });
+      resolve.mockRestore();
+      expect(res.status).toBe(200);
+      expect(actorOf(attachment)).toBeUndefined();
+    });
+  });
+
+  describe('a conflict with unsaved typing', () => {
+    const NO_LINES_MESSAGE =
+      'The change overlaps edits by someone else, so nothing was written. Read the page again and retry. If it fails again, their unsaved edits may be spread over much of the page: wait until they save.';
+    const linesMessage = (lines: string, revision: string) =>
+      `Someone is editing lines ${lines} of revision ${revision} and has not saved, so nothing was written. ` +
+      'Reading the page again does not show their edits. Send the change again without touching those lines or inserting between them, or wait until they save.';
+
+    it('names the lines to avoid and their revision, and nothing typed, sent or about the user', async () => {
+      const { pageId, revisionId } = await seedPage();
+      const typed = SEED.replace('beta', `beta ${TYPED.trim()}`);
+      crowi.collabAttachment = await liveAttachment(pageId, typed);
+      const sent = SEED.replace('beta', 'BETA must not be echoed');
+
+      const res = await put(writerToken, { page_id: pageId, revision_id: revisionId, body: sent });
+
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({
+        error: {
+          code: 'PAGE_LIVE_EDIT_CONFLICT',
+          message: linesMessage('2-4', revisionId),
+          details: { revisionId, avoidLines: [{ start: 2, end: 4 }], truncated: false },
+        },
+      });
+      const wire = JSON.stringify(res.body);
+      for (const secret of [TYPED.trim(), 'must not be echoed', writer._id.toHexString(), writer.username, other.username]) {
+        expect(wire).not.toContain(secret);
+      }
+      expect(String((await pageRow(pageId))?.revision)).toBe(revisionId);
+    });
+
+    it('spells out the first five runs and says there are more', async () => {
+      const revision = new Types.ObjectId().toHexString();
+      const avoidLines = [1, 5, 9, 13, 17, 21].map((n) => ({ start: n, end: n + 1 }));
+      stubAttachment({ kind: 'conflict', avoid: { revisionId: revision, lines: avoidLines, truncated: false } });
+      const { pageId, revisionId } = await seedPage();
+
+      const res = await put(writerToken, { page_id: pageId, revision_id: revisionId, body: SENT });
+
+      expect(res.status).toBe(409);
+      expect(res.body.error.message).toBe(linesMessage('1-2, 5-6, 9-10, 13-14, 17-18 and more', revision));
+      expect(res.body.error.details).toEqual({ revisionId: revision, avoidLines, truncated: false });
+    });
+
+    it('names no lines for a conflict found without them', async () => {
+      const { pageId } = await seedLiveWritten();
+      const res = await put(writerToken, { page_id: pageId, body: 'x\n'.repeat(260_000) });
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({ error: { code: 'PAGE_LIVE_EDIT_CONFLICT', message: NO_LINES_MESSAGE } });
+    });
+
+    it('answers someone who may not edit the page as before, with no lines', async () => {
+      const { pageId, revisionId } = await seedPage();
+      const attachment = stubAttachment({ kind: 'conflict', avoid: { revisionId, lines: [{ start: 1, end: 2 }], truncated: false } });
+      await collectionOf('pages').updateOne({ _id: new Types.ObjectId(pageId) }, { $set: { grant: 4, grantedUsers: [writer._id] } });
+
+      const res = await put(otherToken, { page_id: pageId, revision_id: revisionId, body: SENT });
+
+      expect(res.status).toBe(404);
+      expect(JSON.stringify(res.body)).not.toContain('Someone is editing');
+      expect(attachment.writeLive).not.toHaveBeenCalled();
     });
   });
 
@@ -303,6 +407,40 @@ describe('PUT /pages over a live document', () => {
 
       expect(res.status).toBe(200);
       expect(res.body.page.revision.body).toBe(merged.replace('beta', 'BETA'));
+    });
+
+    describe('on a long page, typed into at both ends', () => {
+      const long = `first\n${Array.from({ length: 2_000 }, (_, i) => `line ${i} of a long page, some text\n`).join('')}last\n`;
+      const typed = (body: string) => body.replace('first\n', 'first\ntyped at the top\n').replace('last\n', 'last\ntyped at the end\n');
+      const sent = long.replace('line 1000 ', 'LINE 1000 ');
+
+      const seedLong = async () => {
+        const { pageId, revisionId } = await seedPage(long);
+        crowi.collabAttachment = await liveAttachment(pageId, typed(long));
+        const res = await put(writerToken, { page_id: pageId, revision_id: revisionId, body: sent });
+        crowi.collabAttachment = null;
+        expect(res.status).toBe(200);
+        expect(res.body.page.revision.body).toBe(typed(sent));
+        return { pageId, revisionId: res.body.page.revision._id as string };
+      };
+
+      it('takes the next change once the document is gone, keeping both', async () => {
+        const { pageId, revisionId } = await seedLong();
+        const next = sent.replace('line 500 ', 'LINE 500 ');
+        const res = await put(writerToken, { page_id: pageId, revision_id: revisionId, body: next });
+        expect(res.status).toBe(200);
+        expect(res.body.page.revision.body).toBe(typed(next));
+      });
+
+      it('takes a large addition to the saved body, and refuses one that lost what was typed', async () => {
+        const { pageId, revisionId } = await seedLong();
+        const addition = Array.from({ length: 1_999 }, (_, i) => `added ${i}\n`).join('');
+        const lost = await put(writerToken, { page_id: pageId, revision_id: revisionId, body: sent.replace('last\n', `LAST\n${addition}`) });
+        expect(lost.status).toBe(409);
+        const res = await put(writerToken, { page_id: pageId, revision_id: revisionId, body: typed(sent) + addition });
+        expect(res.status).toBe(200);
+        expect(res.body.page.revision.body).toBe(typed(sent) + addition);
+      });
     });
 
     it('keeps it when the writer names no revision', async () => {

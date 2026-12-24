@@ -28,9 +28,6 @@ import Revision from './revision';
 import SearchQueryRecord from './search-query-record';
 import Seen from './seen';
 import Share from './share';
-import ShareAccess from './share-access';
-import Tracking from './tracking';
-import UpdatePost from './update-post';
 import User from './user';
 import UserActivation from './user-activation';
 import UserIdentity from './user-identity';
@@ -53,10 +50,7 @@ export default {
   Seen,
   Comment,
   Attachment,
-  UpdatePost,
   Share,
-  Tracking,
-  ShareAccess,
   Activity,
   Notification,
   Watcher,

@@ -47,9 +47,6 @@ export type PageWriteSiteKey =
  */
 export type PluginMetadataSiteKey = 'service/page-access/plugin-page-metadata.ts#pluginPageMetadata';
 
-/** The closed operator contract of the plugin metadata writer: `$set` or `$unset` of exactly one `metadata.<encoded>` field. */
-export const PLUGIN_METADATA_SITE_PROFILE = { $set: ['metadata.<namespace>'], $unset: ['metadata.<namespace>'] } as const;
-
 /**
  * The operators a write may use and, per operator, the fields it may name. `deleteOne` is not an update operator: a
  * profile that declares it may only delete one exact row (`SanctionedPageWriter.deleteOne`) and names no update.

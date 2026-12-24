@@ -226,4 +226,23 @@ describe('crowi rm — preview, confirmations and pending (RFC-0026 E-5)', () =>
     expect(stdoutText()).toContain(`--idempotency-key ${key}`);
     expect(stdoutText()).not.toMatch(/Moved to trash|Permanently deleted/);
   });
+
+  it('says to preview first when no --preview-token was given, and leaves a stale one as the server says', async () => {
+    const run = async (...flags: string[]) => {
+      fetchMock.mockResolvedValueOnce(jsonResponse(200, { page: { _id: 'p1', path: '/old', revision: { _id: 'r1', body: '' } } }));
+      fetchMock.mockResolvedValueOnce(jsonResponse(409, { error: { code: 'PREVIEW_STALE', message: 'Move preview is stale' } }));
+      return build()
+        .parseAsync(['rm', '/old', ...flags], { from: 'user' })
+        .then(
+          () => undefined,
+          (err: unknown) => err as CliError,
+        );
+    };
+    const without = await run();
+    expect(without).toMatchObject({ exitCode: EXIT.CONFLICT, apiCode: 'PREVIEW_STALE', message: expect.stringContaining('with --preview first') });
+    expect(without?.message).toContain('--preview-token');
+    expect(without?.message).not.toContain('stale');
+
+    expect(await run('--preview-token', 'v1.old')).toMatchObject({ exitCode: EXIT.CONFLICT, message: 'Move preview is stale' });
+  });
 });

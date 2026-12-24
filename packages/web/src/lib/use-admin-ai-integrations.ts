@@ -1,12 +1,10 @@
 'use client';
 
 import type {
-  AddAiIntegrationClientResponse,
   AiIntegrationClientRefusedError,
   AiIntegrationClientStatusResponse,
   AiIntegrationRefusalReason,
   AiIntegrationSettingsResponse,
-  ApproveAiIntegrationClientRequest,
   ListAiIntegrationClientsResponse,
   ListAiIntegrationConnectionsResponse,
   UpdateAiIntegrationPolicyRequest,
@@ -81,16 +79,6 @@ function useClientMutation<TInput, TResult>(mutationFn: (input: TInput) => Promi
       return queryClient.invalidateQueries({ queryKey: adminAiIntegrationKeys.clients });
     },
   });
-}
-
-export function useAddAdminAiIntegrationClient() {
-  return useClientMutation(async (clientId: string) => readOk<AddAiIntegrationClientResponse>(await routes().clients.$post({ json: { clientId } })));
-}
-
-export function useApproveAdminAiIntegrationClient() {
-  return useClientMutation(async (request: ApproveAiIntegrationClientRequest) =>
-    readOk<AiIntegrationClientStatusResponse>(await routes().clients.approve.$post({ json: request })),
-  );
 }
 
 export function useRevokeAdminAiIntegrationClient() {

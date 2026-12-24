@@ -19,7 +19,8 @@
  *      strongest hits (the page title is its path) and come first.
  *   2. BODY pass — the remaining pages (path does not match, not an
  *      artifact), whose current revisions are matched against the keyword in
- *      one bulk `Revision.find` per batch.
+ *      one bulk `Revision.find` per batch, returning ids only. The bodies of
+ *      the hits in the requested window are read once, after both passes.
  * Only the counts and the requested window of hits are kept, so memory is
  * bounded by one batch plus the window regardless of the result size. A page
  * appears in at most one pass, so the two counts add up without de-dup.
@@ -302,7 +303,7 @@ export function createMongoSearchDriver(ctx: PluginContext): SearchDriver {
         return { total: 0, hits: [], took: Date.now() - startedAt };
       }
 
-      const window: Array<{ page: PageDoc; score: number; body?: string }> = [];
+      const window: Array<{ page: PageDoc; score: number }> = [];
       const readBatch = (filter: Record<string, unknown>, afterId: PageDoc['_id'] | null): Promise<PageDoc[]> =>
         Page.find(afterId ? { $and: [filter, { _id: { $gt: afterId } }] } : filter)
           .sort({ _id: 1 })
@@ -334,25 +335,37 @@ export function createMongoSearchDriver(ctx: PluginContext): SearchDriver {
       for (let afterId: PageDoc['_id'] | null = null; ; ) {
         const batch = await readBatch(bodyCandidates, afterId);
         const revisionIds = batch.flatMap((page) => (page.revision ? [page.revision.toString()] : []));
-        const matched = new Map<string, string>();
+        const matched = new Set<string>();
         if (revisionIds.length > 0) {
           const revisions = await Revision.find({ _id: { $in: revisionIds }, body: { $regex: keyword } })
-            .select('_id body')
+            .select('_id')
             .lean()
             .exec();
-          for (const rev of revisions) matched.set(rev._id.toString(), rev.body);
+          for (const rev of revisions) matched.add(rev._id.toString());
         }
         for (const page of batch) {
-          const body = page.revision ? matched.get(page.revision.toString()) : undefined;
-          if (body === undefined) continue;
-          if (bodyTotal >= bodySkip && window.length < limit) window.push({ page, score: 1, body });
+          if (!page.revision || !matched.has(page.revision.toString())) continue;
+          if (bodyTotal >= bodySkip && window.length < limit) window.push({ page, score: 1 });
           bodyTotal++;
         }
         if (batch.length < SEARCH_BATCH_SIZE) break;
         afterId = batch[batch.length - 1]._id;
       }
 
-      const hits: SearchHit[] = window.map(({ page, score, body }) => {
+      // Bodies are read only now, for the hits actually returned. One that has gone since the match keeps its hit
+      // and loses only the snippet.
+      const bodies = new Map<string, string>();
+      const bodyHitIds = window.flatMap(({ page, score }) => (score === 1 && page.revision ? [page.revision.toString()] : []));
+      if (bodyHitIds.length > 0) {
+        const revisions = await Revision.find({ _id: { $in: bodyHitIds } })
+          .select('_id body')
+          .lean()
+          .exec();
+        for (const rev of revisions) bodies.set(rev._id.toString(), rev.body);
+      }
+
+      const hits: SearchHit[] = window.map(({ page, score }) => {
+        const body = page.revision ? bodies.get(page.revision.toString()) : undefined;
         // Prefer a path snippet (the match is in the title); fall back to
         // the body for body-only hits.
         const snippet = buildSnippet(page.path, keyword) ?? (body ? buildSnippet(body, keyword) : undefined);

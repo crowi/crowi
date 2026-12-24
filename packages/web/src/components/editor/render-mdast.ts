@@ -15,6 +15,7 @@ import { toJsxRuntime } from 'hast-util-to-jsx-runtime';
 import type { Element as HastElement, Properties as HastProperties, Root as HastRoot } from 'hast';
 import type { ReactNode } from 'react';
 import { CrowiAlert, type CrowiAlertVariant, isCrowiAlertVariant } from './crowi-alert';
+import { createArtifactKeeper, EMBEDDED_ARTIFACT_PARAGRAPH, markEmbeddedArtifactParagraphs } from './embedded-artifact-paragraph';
 
 export { escapeUnknownRawHtml } from '@crowi/api-contract/html-sanitizer';
 
@@ -357,12 +358,16 @@ export function renderMdastToReactResult(renderedAst: unknown, options: RenderMd
   if (!slotNonce) return { status: 'failed', reason: 'invalid-input' };
   const sanitized = sanitizeWebHast(hast as HastRoot, { policy: options.policy ?? 'strict', slotNonce, iframeOrigins: options.iframeOrigins });
   if (sanitized.failure) return { status: 'failed', reason: sanitized.failure };
+  // Only for a caller that renders the name; otherwise it would end up in the DOM.
+  const artifactComponent = (options.components as Record<string, unknown> | undefined)?.[EMBEDDED_ARTIFACT_PARAGRAPH];
+  if (artifactComponent) markEmbeddedArtifactParagraphs(sanitized.tree);
+  const keepArtifacts = createArtifactKeeper(artifactComponent);
 
   try {
     const node = toJsxRuntime(sanitized.tree, {
       Fragment,
-      jsx,
-      jsxs,
+      jsx: keepArtifacts(jsx as Parameters<typeof keepArtifacts>[0]),
+      jsxs: keepArtifacts(jsxs as Parameters<typeof keepArtifacts>[0]),
       // The GitHub Alerts adapter is composed AFTER the caller's map on
       // purpose: the callout DOM is this module's own contract (the page
       // view and the editor preview must not be able to drift apart on

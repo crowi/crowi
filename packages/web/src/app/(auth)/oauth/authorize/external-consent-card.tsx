@@ -15,7 +15,8 @@ const CHOICE_SCOPE: Record<Choice, string> = { read: EXTERNAL_SCOPE_CHOICES.read
 
 export interface ExternalConsentCardProps {
   clientName: string;
-  metadataHost: string;
+  /** null for a local app (`crowi-mcp`): it has no host of its own to show. */
+  metadataHost: string | null;
   redirectTarget: string;
   resource: string | null;
   account: AuthorizeContextResponse['account'];
@@ -30,8 +31,9 @@ export interface ExternalConsentCardProps {
 }
 
 /**
- * Consent for an external (client ID metadata document) client. Everything shown
- * was verified by the server and is rendered as text only.
+ * Consent for a client whose tokens only work for MCP: an external (client ID
+ * metadata document) client, or a local app (`metadataHost` null). Everything
+ * shown was verified by the server and is rendered as text only.
  */
 export function ExternalConsentCard({
   clientName,
@@ -68,12 +70,14 @@ export function ExternalConsentCard({
   return (
     <Card className="w-full max-w-md">
       <CardHeader>
-        <span className="w-fit rounded-full border px-2 py-0.5 text-xs font-medium">{m['oauth.consent.external_badge']()}</span>
+        <span className="w-fit rounded-full border px-2 py-0.5 text-xs font-medium">
+          {metadataHost === null ? m['oauth.consent.local_badge']() : m['oauth.consent.external_badge']()}
+        </span>
         <div className="flex items-center gap-2">
           <ShieldCheck className="size-5 shrink-0 text-[var(--crowi-primary)]" />
           <CardTitle className="break-words [overflow-wrap:anywhere]">{m['oauth.consent.external_title']({ name: clientName })}</CardTitle>
         </div>
-        <CardDescription className="break-all">{metadataHost}</CardDescription>
+        {metadataHost !== null && <CardDescription className="break-all">{metadataHost}</CardDescription>}
       </CardHeader>
       <CardContent className="space-y-4">
         {error && (
@@ -117,7 +121,11 @@ export function ExternalConsentCard({
         )}
 
         <div className="space-y-2 text-sm text-muted-foreground">
-          <p>{m['oauth.consent.external_disclosure_content']({ name: clientName, host: metadataHost })}</p>
+          <p>
+            {metadataHost === null
+              ? m['oauth.consent.local_disclosure_content']()
+              : m['oauth.consent.external_disclosure_content']({ name: clientName, host: metadataHost })}
+          </p>
           <p>{writeDisclosure({ name: clientName })}</p>
         </div>
 

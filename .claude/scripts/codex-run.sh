@@ -62,7 +62,13 @@
 # tier then sets only the reasoning effort and the router picks the model. An
 # explicit --model, review mode, or a missing file keeps the direct route. When
 # the router is unavailable, the call goes on over the direct route. The route
-# taken is written to <out>.stderr.
+# taken is written to <out>.stderr. When the router reports its usage limit,
+# ~/.config/offload-run/nexus-limited is touched and calls skip the router for
+# an hour before one tries it again.
+#
+# Direct guard (opt-in per machine): when ~/.config/offload-run/direct-guard is
+# executable and fails, the direct route counts as unavailable (exit 2; its last
+# line says why). It lets a machine stop codex at a limit of its own.
 #
 # Test hook: CODEX_RUN_FORCE_UNAVAILABLE=1 exits 2 immediately (E2E check of
 # the Claude-fallback path without uninstalling codex).
@@ -127,6 +133,8 @@ if [ "$MODE" = "exec" ] && [ -f "$NEXUS_ALLOW" ] && [ -f "$NEXUS_HOME/config.tom
     case "$here/" in "${prefix%/}/"*) ROUTE="nexus"; break ;; esac
   done < "$NEXUS_ALLOW"
 fi
+NEXUS_LIMITED="${OFFLOAD_NEXUS_LIMITED_FILE:-$HOME/.config/offload-run/nexus-limited}"
+if [ "$ROUTE" = "nexus" ] && [ -n "$(find "$NEXUS_LIMITED" -mmin -60 2>/dev/null)" ]; then ROUTE="direct"; fi
 DIRECT_MODEL="$MODEL"
 if [ "$ROUTE" = "nexus" ]; then MODEL=""; fi
 
@@ -351,6 +359,8 @@ if [ "$ROUTE" = "nexus" ]; then
   (export CODEX_HOME="$NEXUS_HOME"; run_route)
   status=$?
   [ "$status" -ne 2 ] && exit "$status"
+  # Only codex's own error line: the files also hold the prompt and what it read.
+  if grep -qiE '^error: .*usage limit' "$STDERR_FILE" "$LOG_FILE" 2>/dev/null; then touch "$NEXUS_LIMITED"; fi
   # Move the router's diagnostics aside, or its "unavailable" lines would be
   # read as the direct route's own.
   mv "$STDERR_FILE" "$STDERR_FILE.nexus"
@@ -365,6 +375,12 @@ if [ "$ROUTE" = "nexus" ]; then
     LANGFUSE_CODEX_METADATA="${LANGFUSE_CODEX_METADATA/nexus\/auto/$MODEL}"
     export LANGFUSE_CODEX_METADATA="${LANGFUSE_CODEX_METADATA/,\"route\":\"nexus\"/}"
   fi
+fi
+DIRECT_GUARD="${OFFLOAD_DIRECT_GUARD:-$HOME/.config/offload-run/direct-guard}"
+if [ -x "$DIRECT_GUARD" ] && ! reason="$("$DIRECT_GUARD" 2>&1)"; then
+  : > "$OUT" # a previous run's result must not be read as this one's
+  echo "[$LABEL] codex unavailable on the direct route: ${reason##*$'\n'} — fall back to Claude" | tee -a "$STDERR_FILE" >&2
+  exit 2
 fi
 run_route
 exit $?

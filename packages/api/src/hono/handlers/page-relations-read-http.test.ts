@@ -123,7 +123,7 @@ describe('page relation reads over HTTP', () => {
       try {
         const refused = await get(url(hexOf(privatePage)), stranger.accessToken);
         const absent = await get(url(missing), stranger.accessToken);
-        jest.spyOn(Page, 'findPageByIdAndGrantedUser').mockRejectedValueOnce(new Error('authorization store down'));
+        jest.spyOn(Page, 'authorizePageReadById').mockRejectedValueOnce(new Error('authorization store down'));
         const failed = await get(url(hexOf(publicPage)), owner.accessToken);
         for (const res of [refused, absent, failed]) {
           expect(res.status).toBe(404);
@@ -268,8 +268,8 @@ describe('page relation reads over HTTP', () => {
       const Page = crowi.model('Page');
       const capture = captureQueries();
       let boundary = 0;
-      const original = Page.findPageByIdAndGrantedUser.bind(Page);
-      jest.spyOn(Page, 'findPageByIdAndGrantedUser').mockImplementation((async (...args: Parameters<typeof original>) => {
+      const original = Page.authorizePageReadById.bind(Page);
+      jest.spyOn(Page, 'authorizePageReadById').mockImplementation((async (...args: Parameters<typeof original>) => {
         try {
           return await original(...args);
         } finally {

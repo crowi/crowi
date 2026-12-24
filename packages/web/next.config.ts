@@ -122,6 +122,9 @@ function nextConfig(phase: PHASE_TYPE): NextConfig {
     // `agentUpgrade` is a second writer of AGENTS.md, on by default and not gated on an agent being detected.
     experimental: { agentUpgrade: false, optimisticRouting: false, proxyClientMaxBodySize: UPLOAD_PROXY_CLIENT_MAX_BODY_BYTES },
 
+    // The web app reads no OpenAPI metadata, so it loads the api-contract build that carries none.
+    turbopack: { resolveAlias: { '@crowi/api-contract': '@crowi/api-contract/browser' } },
+
     // Proxy `/api/*` to the Crowi API server (`CROWI_API_URL`). In dev the
     // API runs on a different port (4301) than the web app (4302), so relative
     // URLs in markdown / `<img src>` would otherwise fail with cross-origin

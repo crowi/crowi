@@ -63,6 +63,27 @@ describe('ExternalConsentCard', () => {
     expect(screen.getByText(`読み書きを許可すると、${NAME} はあなたのアカウントで${writes}`)).toBeInTheDocument();
   });
 
+  it('shows a local app without a host row or the external badge', () => {
+    render(
+      <ExternalConsentCard {...props({ clientName: 'MCP client (Claude Code, Codex, etc.)', metadataHost: null, redirectTarget: 'http://localhost:51234' })} />,
+    );
+
+    for (const text of [
+      '手元のアプリ',
+      'MCP client (Claude Code, Codex, etc.) に Crowi への接続を許可しますか?',
+      'http://localhost:51234',
+      'https://wiki.example.com/api/mcp',
+      'Taro (@taro)',
+      '許可すると、接続したアプリは Crowi の wiki の内容を読んで、そのアプリが使う AI のサービスへ送ることがあります。',
+      'この接続を自分のアプリから始めたのでなければ、許可しないでください。',
+    ]) {
+      expect(screen.getByText(text)).toBeInTheDocument();
+    }
+    expect(screen.queryByText('外部のアプリ')).not.toBeInTheDocument();
+    expect(screen.queryByText('claude.ai')).not.toBeInTheDocument();
+    expect(screen.getByRole('group', { name: '許可する権限' })).toBeInTheDocument();
+  });
+
   it('starts on the preselected choice', () => {
     render(<ExternalConsentCard {...props({ scopeChoice: { options: ['read', 'read_write'], preselect: 'read' } })} />);
     expect(radio('読むだけ')).toBeChecked();

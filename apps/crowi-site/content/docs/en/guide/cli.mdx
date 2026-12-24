@@ -245,7 +245,7 @@ page changed while you were editing, the write **aborts by default** with exit
 code `5` (conflict) — it never silently clobbers. Re-run with `--force` to
 overwrite the newer revision.
 
-A write to a page someone is editing in the browser is applied without reloading their screen, and their unsaved input stays. If your change overlaps their unsaved edits, though, nothing is written and the command exits with code `5`. `--force` cannot overwrite this conflict: wait a little for their edit to be saved and run the command again, or make a smaller change.
+A write to a page someone is editing in the browser is applied without reloading their screen, and their unsaved input stays. If your change overlaps their unsaved edits, though, nothing is written and the command exits with code `5`. `--force` cannot overwrite this conflict. The error names the lines being edited and the revision they are numbered in. Change the page again without touching those lines or inserting between them and rerun the command, or wait for their edit to be saved and run it again. When the error names no lines, read the page again and redo the change.
 
 ### Downloading attachments
 

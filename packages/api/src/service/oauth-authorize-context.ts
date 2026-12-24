@@ -19,7 +19,7 @@ const READ_SCOPES = CHOICE_SCOPES.read;
 const WRITE_SCOPES = CHOICE_SCOPES.read_write.filter((s) => !READ_SCOPES.includes(s));
 
 const splitScopes = (scope: string): string[] => scope.split(/\s+/).filter((s) => s.length > 0);
-export const isSameSet = (a: readonly string[], b: readonly string[]): boolean => {
+const isSameSet = (a: readonly string[], b: readonly string[]): boolean => {
   const set = new Set(a);
   return set.size === new Set(b).size && b.every((s) => set.has(s));
 };

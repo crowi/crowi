@@ -16,7 +16,6 @@ export interface WatcherDocument extends Document {
   createdAt: Date;
 
   isWatching(): boolean;
-  isIgnoring(): boolean;
 }
 
 export interface WatcherModel extends Model<WatcherDocument> {
@@ -59,12 +58,11 @@ export default (crowi: Crowi) => {
     createdAt: { type: Date, default: Date.now },
   });
 
+  // Watcher / ignorer lookups and the page-delete cleanup all select by target.
+  watcherSchema.index({ target: 1, status: 1 });
+
   watcherSchema.methods.isWatching = function () {
     return this.status === STATUS_WATCH;
-  };
-
-  watcherSchema.methods.isIgnoring = function () {
-    return this.status === STATUS_IGNORE;
   };
 
   watcherSchema.statics.findByUserIdAndTargetId = function (userId, targetId) {

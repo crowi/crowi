@@ -67,9 +67,9 @@ If a test ends with `invalid_state`, start it again. With `session_changed`, the
 
 With a **bot token** set on the Discord plugin, "Sync now" on its settings screen re-reads the Discord roles of everyone who has linked an account and applies them to Role membership in one request. A role taken away, or a person who left the server, is applied without waiting for their next sign-in.
 
-- The result shows counts of people reconciled, changed, unchanged, failed and not reached in time. People who left the server or lost a required role are listed.
+- The result shows counts of people reconciled, changed, unchanged, failed and not reached in time. People who left the server or lost a required role are listed, and those you have already suspended are marked "Suspended". The result of "Continue syncing" is added to the results before it.
 - Sync only removes Role membership. **It does not deactivate anyone or end sessions**, so a person it removes can still read Pages open to everyone until you deactivate them.
-- One request starts new people for up to 25 seconds and takes about 40 seconds at most. If some people were not reached, "Continue sync" does the rest.
+- One request starts new people for up to 25 seconds and takes about 40 seconds at most. If some people were not reached, "Continue syncing" does the rest.
 - Behind a reverse proxy, set the read timeout to the api to **60 seconds or more**. With a shorter one the result screen shows an error even though the sync is running.
 - If it turns out the bot lookup needs the **Server Members Intent**, enable it in Discord's developer portal and save the plugin settings again. The check on save reports it.
 

@@ -89,6 +89,18 @@ describe('OAuthSessionsSection', () => {
     expect(mutateAsync).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['a general-API connection', null, /完全に使えなくなるまで、既定で最長 1 時間かかります。/],
+    ['an MCP-bound connection', 'https://wiki.example.com/api/mcp', /すぐに使えなくなります。/],
+  ] as const)('the revoke confirmation describes when %s stops working', (_label, resource, text) => {
+    useOAuthSessions.mockReturnValue({ data: { oauthSessions: [{ ...SESSION, resource }] }, isLoading: false, error: null });
+    render(<OAuthSessionsSection />);
+    fireEvent.click(screen.getByRole('button', { name: '失効' }));
+    const dialog = within(screen.getByRole('alertdialog'));
+    expect(dialog.getByText(text)).toBeInTheDocument();
+    expect(dialog.queryByText(resource === null ? /すぐに/ : /1 時間/)).not.toBeInTheDocument();
+  });
+
   it('shows a revoke-failed message when the mutation rejects', async () => {
     mutateAsync.mockRejectedValue(new Error('server exploded'));
     render(<OAuthSessionsSection />);
@@ -96,45 +108,6 @@ describe('OAuthSessionsSection', () => {
     fireEvent.click(screen.getByRole('button', { name: '失効する' }));
 
     expect(await screen.findByText('認証済みアプリの失効に失敗しました。もう一度お試しください。')).toBeInTheDocument();
-  });
-
-  // AC-7: "last refreshed" is refresh time (not last API access), and the web login session is not part of this list.
-  it('explains that "last refreshed" is refresh time, not last API access, and that the web session is excluded (AC-7)', () => {
-    render(<OAuthSessionsSection />);
-    expect(screen.getByText('「最終更新」は refresh token が最後にローテーションされた日時であり、API の最終アクセス日時ではありません。')).toBeInTheDocument();
-    expect(screen.getByText('web のログインセッションはこの一覧に表示されません。')).toBeInTheDocument();
-  });
-
-  // AC-11: revoking stops future refreshes of the whole sign-in family, but an
-  // already-issued access token keeps working until its TTL.
-  it('explains that revoke stops future refreshes of the whole sign-in while an issued access token stays usable until its TTL (AC-11)', () => {
-    render(<OAuthSessionsSection />);
-    expect(
-      screen.getByText(
-        '失効すると、同じサインインから派生したすべてのアクセストークンの更新が止まります。発行済みのアクセストークンは有効期限 (既定 1 時間) まで引き続き利用できます。',
-      ),
-    ).toBeInTheDocument();
-  });
-
-  // AC-14: a concurrent-refresh fork leaves multiple rows of the same
-  // sign-in; revoking any one of them ends the whole sign-in.
-  it('explains that a concurrent-refresh fork leaves several rows and revoking any one ends the sign-in (AC-14)', () => {
-    render(<OAuthSessionsSection />);
-    expect(
-      screen.getByText(
-        /同じサインインの行が有効期限まで複数残ることがありますが、そのどれか 1 行を失効させればサインイン全体が切れます。別々のサインインは別の系列として扱われ/,
-      ),
-    ).toBeInTheDocument();
-    expect(screen.queryByText(/個別に失効/)).not.toBeInTheDocument();
-  });
-
-  // AC-15: an ordinary rotation's transient 2-row state converges on
-  // refetch and is distinct from the AC-14 fork.
-  it('explains that an ordinary rotation’s temporary extra row converges on reload and is not a fork (AC-15)', () => {
-    render(<OAuthSessionsSection />);
-    expect(
-      screen.getByText(/通常のトークン更新中は同じアプリの行が一時的に複数表示されることがありますが、再読み込みすると 1 行に収束します。/),
-    ).toBeInTheDocument();
   });
 
   it('marks external and unusable connections and keeps revoke', () => {

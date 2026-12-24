@@ -53,7 +53,6 @@ import {
 import type { RestoreReceipt } from './authorization-operations';
 import { registerRestoreSourceCheck } from './access-change-execution';
 import { resumeAccessChangeExecution } from './access-change-approval';
-import * as operationsModule from './authorization-operations';
 import * as transitionModule from './page-transition';
 import * as logSink from 'src/util/logger-sink';
 import * as restoreModule from './access-change-restore';

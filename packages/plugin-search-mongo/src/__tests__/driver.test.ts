@@ -590,6 +590,67 @@ describe('mongo search driver — query()', () => {
   });
 });
 
+describe('mongo search driver — bodies read', () => {
+  const findsOn = () => {
+    const calls: Array<{ filter: Record<string, any>; projection: string }> = [];
+    const original = Revision.find.bind(Revision);
+    jest.spyOn(Revision, 'find').mockImplementation(((filter: Record<string, any>) => {
+      const query = original(filter);
+      const select = query.select.bind(query);
+      query.select = ((projection: string) => {
+        calls.push({ filter, projection });
+        return select(projection);
+      }) as typeof query.select;
+      return query;
+    }) as typeof Revision.find);
+    return calls;
+  };
+
+  afterEach(() => jest.restoreAllMocks());
+
+  it('reads only the bodies of the hits it returns, on the first page and on a later one', async () => {
+    const ids: Types.ObjectId[] = [];
+    for (let i = 0; i < 6; i++) ids.push(await seedPage({ path: `/bodies-${i}`, body: `the needle number ${i}` }));
+    const revisionOf = async (pageId: Types.ObjectId) => String((await Page.findById(pageId).lean())?.revision);
+    const driver = createMongoSearchDriver(makeCtx());
+
+    for (const page of [1, 2]) {
+      const calls = findsOn();
+      const res = await driver.query({ q: 'needle', page, limit: 2 });
+      jest.restoreAllMocks();
+
+      const returned = ids.slice((page - 1) * 2, page * 2);
+      expect(res.total).toBe(6);
+      expect(res.hits.map((h) => h.id)).toEqual(returned.map(String));
+      expect(res.hits.map((h) => h.snippet)).toEqual(returned.map((_, i) => `the <mark>needle</mark> number ${(page - 1) * 2 + i}`));
+      const bodyReads = calls.filter((call) => call.projection.includes('body'));
+      expect(bodyReads).toHaveLength(1);
+      expect(bodyReads[0].filter._id.$in.map(String)).toEqual(await Promise.all(returned.map(revisionOf)));
+    }
+  });
+
+  it('keeps a hit without its snippet when the body is gone by the time it is read', async () => {
+    await seedPage({ path: '/vanishing', body: 'the needle' });
+    const original = Revision.find.bind(Revision);
+    jest.spyOn(Revision, 'find').mockImplementation(((filter: Record<string, unknown>) => {
+      const query = original(filter);
+      if (!('body' in filter)) {
+        const exec = query.exec.bind(query);
+        query.exec = (async () => {
+          await Revision.deleteMany({});
+          return exec();
+        }) as typeof query.exec;
+      }
+      return query;
+    }) as typeof Revision.find);
+
+    const res = await createMongoSearchDriver(makeCtx()).query({ q: 'needle' });
+
+    expect(res.total).toBe(1);
+    expect(res.hits).toEqual([{ id: expect.any(String), path: '/vanishing', score: 1 }]);
+  });
+});
+
 describe('同一fixtureでlive queryのhits/total、no rebuild', () => {
   it('answers the same fixture live from the collection under each authority, with exact totals and nothing to rebuild', async () => {
     const policy = new Types.ObjectId();

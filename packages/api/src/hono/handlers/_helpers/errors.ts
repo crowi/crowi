@@ -11,10 +11,8 @@ import type { DirectPageReadOptions } from 'src/models/page';
  * object literals lose the `as const` narrowing and trip the schemas'
  * literal checks at the `c.json` typed-response boundary.
  *
- * Resource-specific bodies whose message is fixed (`USER_NOT_FOUND_BODY`,
- * `INVALID_CREDENTIALS_BODY` etc.) stay in their respective handler
- * files — they have no reuse benefit and keep the resource handlers
- * self-contained.
+ * Resource-specific bodies used by a single handler file
+ * (`INVALID_CREDENTIALS_BODY` etc.) stay in that file.
  */
 
 export const INTERNAL_ERROR_BODY = {
@@ -45,6 +43,19 @@ export const feedUnavailableBody = (keywordUnavailableCode?: FeedKeywordUnavaila
 
 export const AUTH_REQUIRED_BODY = {
   error: { code: 'AUTHENTICATION_REQUIRED' as const, message: 'Authentication is required' as const },
+};
+
+export const USER_NOT_FOUND_BODY = {
+  error: { code: 'USER_NOT_FOUND' as const, message: 'User not found' as const },
+};
+
+/** `USER_NOT_FOUND` for a token-driven flow, where the account the token names has since disappeared. */
+export const USER_NO_LONGER_EXISTS_BODY = {
+  error: { code: 'USER_NOT_FOUND' as const, message: 'User no longer exists' },
+};
+
+export const IDEMPOTENCY_KEY_REQUIRED_BODY = {
+  error: { code: 'IDEMPOTENCY_KEY_REQUIRED' as const, message: 'This request requires an Idempotency-Key header.' },
 };
 
 /**

@@ -88,6 +88,7 @@ describe('realtime authorization with a real engine (D-2)', () => {
       'authorization.probe',
       'authorization.readCollabAdmissionFacts',
       'persistence.readPage',
+      'persistence.pruneJournal',
       'cap.tryAcquire',
       'engine.afterLoadDocument',
       'engine.beforeUnloadDocument',
@@ -409,6 +410,8 @@ describe('realtime authorization with a real engine (D-2)', () => {
       editor.text.insert(0, 'stale ');
       const fresh = await connect(pageId);
       await fresh.synced();
+      // Keep the journal row visible: the debounced checkpoint prunes what it folded.
+      await harness.call('fault', { point: 'persistence.pruneJournal', hold: true, reset: true });
       fresh.text.insert(0, 'after rename ');
       await until(async () => (await serverText(pageId))?.startsWith('after rename ') === true, 10000, 'edit on the new epoch');
       expect(await serverText(pageId)).not.toContain('stale');

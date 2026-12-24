@@ -977,6 +977,7 @@ describe('read layer dependency guard — page relations read (packages/api/esli
     const bound = (statement: string) => `const Page = crowi.model('Page');\n${statement}\n`;
     expect(pageReadGuardMessages(await lintAt(bound('void Page.findById(id);'), adapter))).toHaveLength(1);
     expect(pageReadGuardMessages(await lintAt(bound('void Page.findPageByIdAndGrantedUser(id, user);'), adapter))).toHaveLength(0);
+    expect(pageReadGuardMessages(await lintAt(bound('void Page.authorizePageReadById(id, user);'), adapter))).toHaveLength(0);
   });
 });
 
@@ -1207,6 +1208,7 @@ describe('page read chokepoint guard (packages/api/eslint.config.mjs)', () => {
   it.each([
     ['loadGrantedPage', bound('void loadGrantedPage(Page, id, user);')],
     ['findPageByIdAndGrantedUser', bound('void Page.findPageByIdAndGrantedUser(id, user);')],
+    ['authorizePageReadById', bound('void Page.authorizePageReadById(id, user);')],
     ['findPage', bound('void Page.findPage(path, user, null);')],
     ['findPageByIdForReentry', bound('void Page.findPageByIdForReentry(id, user);')],
     ['findPageByIdForSharedLinkAccess', bound('void Page.findPageByIdForSharedLinkAccess(id, user);')],
@@ -1878,6 +1880,7 @@ describe('read layer dependency guard — page like, watch and seen writes (pack
       'void Comment.removeCommentForService(id);\n',
       'void Activity.removeByPageCommentDelete(comment);\n',
       'void Page.findPageByIdAndGrantedUser(id, user);\n',
+      'void Page.authorizePageReadById(id, user);\n',
       "import { authorizePageMutation } from 'src/service/page-authorization-write';\nvoid authorizePageMutation;\n",
     ]) {
       expect((await postMessages(code)).length).toBeGreaterThan(0);

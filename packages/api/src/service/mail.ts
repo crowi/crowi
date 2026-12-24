@@ -5,6 +5,7 @@ import type { EmailMessage, MailSender } from '@crowi/plugin-api';
 import type Crowi from 'src/crowi';
 import { mailBodySource } from 'src/mail/html-body';
 import { type MailCatalog, getMailCatalog } from 'src/mail/i18n';
+import { createLogger } from 'src/util/logger';
 
 const debug = Debug('crowi:service:mail');
 
@@ -101,6 +102,21 @@ export function renderTemplateString(template: string, vars: Record<string, unkn
   });
 }
 
+const ADDRESS = /[^\s<>"(),;:]+@[^\s<>"'(),;:]+/g;
+const LINK = /https?:\/\/\S+/g;
+
+/** What a failed send may put in the log: a server's answer often quotes the recipient, and the message holds the link. */
+function failureLogData(err: unknown, options: SendMailOptions): Record<string, unknown> {
+  const { code, responseCode } = (err ?? {}) as { code?: unknown; responseCode?: unknown };
+  const recipients = [options.to, options.cc, options.bcc].flatMap((value) => toArray(value) ?? []).filter((address) => address !== '');
+  const reason = recipients.reduce((text, address) => text.replaceAll(address, '[address]'), err instanceof Error ? err.message : String(err));
+  return {
+    reason: reason.replace(LINK, '[link]').replace(ADDRESS, '[address]'),
+    ...(typeof code === 'string' ? { code } : {}),
+    ...(typeof responseCode === 'number' ? { responseCode } : {}),
+  };
+}
+
 const toArray = (value: string | string[] | undefined): string[] | undefined => {
   if (value == null) return undefined;
   return Array.isArray(value) ? value : [value];
@@ -195,9 +211,20 @@ export class MailService {
    * Assemble and deliver an email through the active sender. Resolves
    * once the driver accepts the message; throws on a missing
    * sender/from or a transport error (the caller decides whether that
-   * is fatal to the surrounding operation).
+   * is fatal to the surrounding operation). Most callers answer the user
+   * the same way whether or not the mail went out, so the failure is
+   * logged here, where every mail passes.
    */
   async send(options: SendMailOptions): Promise<void> {
+    try {
+      await this.deliver(options);
+    } catch (err) {
+      createLogger('crowi:service:mail').warn('a mail could not be sent', failureLogData(err, options));
+      throw err;
+    }
+  }
+
+  private async deliver(options: SendMailOptions): Promise<void> {
     const from = this.getFrom();
 
     let subject = options.subject;

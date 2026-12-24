@@ -6,6 +6,7 @@ const { usePathname } = vi.hoisted(() => ({ usePathname: vi.fn() }));
 vi.mock('next/navigation', () => ({ usePathname }));
 vi.mock('next/link', () => nextLinkMockModule());
 vi.mock('@/lib/use-auth', () => ({ useAuth: () => ({ user: { username: 'alice', admin: true } }) }));
+vi.mock('@/lib/use-admin-users', () => ({ useAdminPendingUsersCount: () => ({ data: undefined }) }));
 vi.mock('@/lib/use-reload-on-current-route', () => ({ useReloadOnCurrentRoute: () => ({ isCurrent: false, onClick: undefined }) }));
 
 import { m } from '@paraglide/messages.js';

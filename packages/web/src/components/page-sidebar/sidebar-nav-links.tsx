@@ -5,7 +5,9 @@ import { Bell, Home, ListFilter, type LucideIcon, Shield, User, Users } from 'lu
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import type { MouseEventHandler, ReactNode } from 'react';
+import { PendingApprovalBadge } from '@/components/pending-approval-badge';
 import { ReloadHint } from '@/components/reload-hint';
+import { useAdminPendingUsersCount } from '@/lib/use-admin-users';
 import { useAuth } from '@/lib/use-auth';
 import { useReloadOnCurrentRoute } from '@/lib/use-reload-on-current-route';
 import { cn } from '@/lib/utils';
@@ -51,6 +53,8 @@ export function SidebarNavLinks() {
   const pathname = usePathname();
   const { user } = useAuth();
   const username = user?.username;
+  const isAdmin = user?.admin === true;
+  const { data: pendingApprovals } = useAdminPendingUsersCount({ enabled: isAdmin });
   const top = useReloadOnCurrentRoute('/');
 
   return (
@@ -65,10 +69,12 @@ export function SidebarNavLinks() {
       <NavLink href="/user/" icon={Users} label={m['sidebar.nav_users']()} active={pathname === '/user/' || pathname === '/user'} />
       <NavLink href="/_notifications" icon={Bell} label={m['sidebar.nav_notifications']()} active={pathname === '/_notifications'} />
       <NavLink href="/_feeds" icon={ListFilter} label={m['feeds.nav']()} active={pathname?.startsWith('/_feeds') ?? false} />
-      {user?.admin === true && (
+      {isAdmin && (
         <>
           <div className="my-1.5 border-t border-border/60" aria-hidden />
-          <NavLink href="/admin" icon={Shield} label={m['sidebar.nav_admin']()} active={pathname?.startsWith('/admin') ?? false} />
+          <NavLink href="/admin" icon={Shield} label={m['sidebar.nav_admin']()} active={pathname?.startsWith('/admin') ?? false}>
+            <PendingApprovalBadge count={pendingApprovals?.count ?? 0} />
+          </NavLink>
         </>
       )}
     </nav>

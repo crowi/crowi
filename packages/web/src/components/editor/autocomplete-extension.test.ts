@@ -2,9 +2,8 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { EditorState } from '@codemirror/state';
 import { markdown } from '@codemirror/lang-markdown';
-import { ensureSyntaxTree } from '@codemirror/language';
+import { parsedState } from '@/lib/test-utils/parsed-state';
 import { detectTrigger, isSuppressedContext, isMobileWidth } from './autocomplete-extension';
 
 /**
@@ -63,35 +62,31 @@ describe('detectTrigger', () => {
 });
 
 describe('isSuppressedContext', () => {
-  const makeState = (doc: string) => EditorState.create({ doc, extensions: [markdown()] });
+  const makeState = (doc: string) => parsedState({ doc, extensions: [markdown()] });
 
   const posInside = (doc: string, marker: string) => doc.indexOf(marker) + marker.length;
 
   it('suppresses inside an inline code span', () => {
     const doc = 'text `code@here` more';
     const state = makeState(doc);
-    ensureSyntaxTree(state, doc.length);
     expect(isSuppressedContext(state, posInside(doc, '`code@h'))).toBe(true);
   });
 
   it('suppresses inside a fenced code block', () => {
     const doc = '```\n@mention here\n```';
     const state = makeState(doc);
-    ensureSyntaxTree(state, doc.length);
     expect(isSuppressedContext(state, posInside(doc, '@menti'))).toBe(true);
   });
 
   it('does not suppress in plain paragraph text', () => {
     const doc = 'just a normal @paragraph';
     const state = makeState(doc);
-    ensureSyntaxTree(state, doc.length);
     expect(isSuppressedContext(state, doc.length)).toBe(false);
   });
 
   it('suppresses inside a link', () => {
     const doc = '[label @x](http://example.com)';
     const state = makeState(doc);
-    ensureSyntaxTree(state, doc.length);
     expect(isSuppressedContext(state, posInside(doc, '[label @'))).toBe(true);
   });
 });

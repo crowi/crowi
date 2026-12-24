@@ -4,6 +4,7 @@ import Crowi from 'src/crowi';
 import type { CommentDocument } from 'src/models/comment';
 import ActivityDefine from 'src/util/activity-define';
 import { selectReadableRecipients } from 'src/util/notification-recipients';
+import { createLogger } from 'src/util/logger';
 
 export interface ActivityDocument extends Document {
   _id: Types.ObjectId;
@@ -257,11 +258,16 @@ export default (crowi: Crowi) => {
    * @return {Promise}
    */
   activitySchema.statics.removeByPage = async function (page) {
-    const activities = await Activity.find({ target: page });
-    for (const activity of activities) {
-      activityEvent.emit('remove', activity);
+    const activities = await Activity.find({ target: page }).select('_id target action');
+    if (activities.length > 0) {
+      try {
+        await crowi.model('Notification').removeActivities(activities[0].target, activities);
+      } catch (err) {
+        debug(err);
+      }
     }
-    return Activity.deleteMany({ target: page }).exec();
+    // Delete exactly the rows cleaned up above, so a row created in between keeps its notification.
+    return Activity.deleteMany({ _id: { $in: activities.map((activity) => activity._id) } }).exec();
   };
 
   /**
@@ -343,6 +349,10 @@ export default (crowi: Crowi) => {
         })
         .catch((err) => {
           debug(err);
+          createLogger('crowi:models:activity').warn('the notifications of an activity could not be created', {
+            activityId: String(savedActivity._id),
+            errorName: err instanceof Error ? err.name : 'unknown',
+          });
         }),
     );
   };

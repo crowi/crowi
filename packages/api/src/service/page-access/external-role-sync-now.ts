@@ -123,11 +123,14 @@ async function syncIdentity(run: Run, identity: Pick<UserIdentityDocument, 'user
   const { crowi, input, result } = run;
   if (run.outOfTime()) return 'deadline';
 
-  const user = await crowi.model('User').findById(identity.userId).select('_id username name status').read('primary').exec();
+  const User = crowi.model('User');
+  const user = await User.findById(identity.userId).select('_id username name status').read('primary').exec();
   if (!user) {
     result.counts.failed++;
     return null;
   }
+  // Deleting a user keeps the row and its identity link: passed over, and not part of any outcome count.
+  if (user.status === User.STATUS_DELETED) return null;
 
   const lookup = await lookupExternalMember(run.directory, identity.providerUserId);
   // Going on would fail everyone behind this user too, and a run from the start would never get past them.
