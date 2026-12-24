@@ -35,9 +35,19 @@ type PreparedHunk = Hunk & Readonly<{ ops: readonly LiveTextOp[] }>;
 
 export type PreparedTheirs = Readonly<{ kind: 'prepared'; base: string; theirs: string; hunks: readonly PreparedHunk[] }>;
 
+/** Lines of `base`, numbered from 1, both ends included. */
+export type LineRange = Readonly<{ start: number; end: number }>;
+
+/** The lines of `base` holding unsaved edits, first `LIVE_WRITE_MAX_AVOID_RANGES` runs of them. */
+export type AvoidLines = Readonly<{ lines: readonly LineRange[]; truncated: boolean }>;
+
+/** How many runs of lines a conflict reports. */
+export const LIVE_WRITE_MAX_AVOID_RANGES = 20;
+
 export type LiveMergeResult =
   | Readonly<{ kind: 'clean'; merged: string; ops: readonly LiveTextOp[] }>
-  | Readonly<{ kind: 'conflict' }>
+  /** `avoidLines` is absent when the conflict was not found by comparing hunks, or `base` has no lines. */
+  | Readonly<{ kind: 'conflict'; avoidLines?: AvoidLines }>
   | Readonly<{ kind: 'too-complex' }>;
 
 const isLineStart = (text: string, index: number): boolean => index === 0 || text[index - 1] === '\n';
@@ -225,6 +235,41 @@ const sameHunk = (a: Hunk, b: Hunk): boolean => a.start === b.start && a.end ===
 /** Overlapping or merely adjacent, anywhere either edit could sit. */
 const touches = (a: Hunk, b: Hunk): boolean => a.span[0] <= b.span[1] && b.span[0] <= a.span[1];
 
+/**
+ * Every line of `base` a one-line edit could not touch without conflicting: line `[s, e]` (its newline included) is
+ * picked when `touches` would hold for a hunk spanning exactly that, so the neighbours of an edit come with it. `unsaved`
+ * is in ascending order, so one walk down `base` finds them all.
+ */
+function avoidedLines(base: string, unsaved: readonly Hunk[]): AvoidLines | undefined {
+  const lines: Array<{ start: number; end: number }> = [];
+  let truncated = false;
+  let line = 1;
+  let lineStart = 0;
+  for (const { span } of unsaved) {
+    const [from, to] = span;
+    let lineEnd = lineEndAfter(base, lineStart);
+    while (lineEnd < from) {
+      lineStart = lineEnd;
+      lineEnd = lineEndAfter(base, lineStart);
+      line += 1;
+    }
+    if (lineStart >= base.length) break;
+    let last = line;
+    for (let next = lineEnd; next < base.length && next <= to; next = lineEndAfter(base, next)) last += 1;
+
+    const previous = lines.at(-1);
+    if (previous && previous.end + 1 >= line) {
+      previous.end = Math.max(previous.end, last);
+    } else if (lines.length < LIVE_WRITE_MAX_AVOID_RANGES) {
+      lines.push({ start: line, end: last });
+    } else {
+      truncated = true;
+      break;
+    }
+  }
+  return lines.length > 0 ? { lines, truncated } : undefined;
+}
+
 /** `text` with non-overlapping replacements applied; `edits` are in ascending order of their start. */
 function splice(text: string, edits: readonly Replacement[]): string {
   const parts: string[] = [];
@@ -275,6 +320,8 @@ export function mergeWithOurs(prepared: PreparedTheirs, ours: string): LiveMerge
   // A writer that changed the end as well is not second-guessed: which blank lines are whose cannot be told apart.
   if (aligned === ours || theirs.slice(trailingNewlinesStart(theirs)) !== baseEnd) return direct;
   const result = mergeHunks(prepared, aligned);
+  // Lines reported from the aligned text leave out the blank lines at the end, which were not what stood in the way.
+  if (result.kind === 'conflict' && result.avoidLines) return result;
   if (result.kind !== 'clean') return direct;
 
   // A longer `ours` starts with `aligned`, so the ops hold for it as they are.
@@ -296,7 +343,11 @@ function mergeHunks(prepared: PreparedTheirs, ours: string): LiveMergeResult {
   const ops: LiveTextOp[] = [];
   for (const hunk of prepared.hunks) {
     if (unsaved.some((other) => sameHunk(hunk, other))) continue;
-    if (unsaved.some((other) => touches(hunk, other))) return { kind: 'conflict' };
+    if (unsaved.some((other) => touches(hunk, other))) {
+      // All of them, not only the one hit: avoiding just that one would run into the next.
+      const avoidLines = avoidedLines(base, unsaved);
+      return avoidLines ? { kind: 'conflict', avoidLines } : { kind: 'conflict' };
+    }
     let at = hunk.start;
     for (const other of unsaved) {
       if (other.end < hunk.start) at += other.text.length - (other.end - other.start);

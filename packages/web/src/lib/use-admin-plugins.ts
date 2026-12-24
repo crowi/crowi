@@ -12,6 +12,7 @@ import type {
 import { getLocale } from '@paraglide/runtime.js';
 import { apiClient } from './api-client';
 import { adminAuthProviderKeys } from './use-admin-auth-providers';
+import { authProviderKeys } from './use-auth-providers';
 
 export const adminPluginsKeys = {
   all: ['admin', 'plugins'] as const,
@@ -197,6 +198,8 @@ export function useUpdateAdminPluginConfig(name: string) {
       queryClient.invalidateQueries({ queryKey: adminPluginsKeys.readiness() });
       // A saved credential or bot token changes what the sign-in provider card and the role pickers can do.
       queryClient.invalidateQueries({ queryKey: adminAuthProviderKeys.all });
+      // Saving or clearing a provider's credentials adds or removes a login method.
+      queryClient.invalidateQueries({ queryKey: authProviderKeys.list() });
     },
   });
 }

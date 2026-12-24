@@ -518,6 +518,20 @@ describe('MCP server (/api/mcp)', () => {
       expect(instructions).not.toContain('# Page organization guidelines');
     });
 
+    it('how portals work is told whatever policy is saved, when to make one is the default policy', async () => {
+      const mechanics = [
+        'a portal: it is shown together with the list of the pages under it',
+        'While one of `/x` and `/x/` exists, the other cannot be created',
+      ];
+      const advice = 'Give a path with many sub-pages a portal page';
+      const byDefault = await initialize(guidelinesToken);
+      for (const text of [...mechanics, advice]) expect(byDefault).toContain(text);
+      await setGuidelines('# Our policy');
+      const customized = await initialize(guidelinesToken);
+      for (const text of mechanics) expect(customized).toContain(text);
+      expect(customized).not.toContain(advice);
+    });
+
     it('a token without pages:read gets no policy block', async () => {
       const token = await patToken(guidelinesUser, ['attachments:read']);
       const instructions = await initialize(token);

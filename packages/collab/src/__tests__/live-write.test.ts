@@ -135,15 +135,18 @@ describe('AC-6: overlap leaves the document alone', () => {
     return result;
   };
 
-  test('a change on the line being typed is a conflict', async () => {
+  test('a change on the line being typed is a conflict naming the lines of the revision to avoid', async () => {
     const s = await setup();
     s.type('bravo', 'bravo typing');
-    expect(await untouched(s, () => s.write(BODY.replace('bravo', 'BRAVO')))).toEqual({ kind: 'conflict' });
+    expect(await untouched(s, () => s.write(BODY.replace('bravo', 'BRAVO')))).toEqual({
+      kind: 'conflict',
+      avoid: { revisionId: s.revisionId, lines: [{ start: 2, end: 4 }], truncated: false },
+    });
   });
 
   const rewrite = Array.from({ length: 2500 }, (_, i) => `new line ${i}`).join('\n');
 
-  test('a change too complex to merge is a conflict while there is unsaved typing', async () => {
+  test('a change too complex to merge is a conflict naming no lines while there is unsaved typing', async () => {
     const s = await setup();
     s.type('bravo', 'bravo typing');
     expect(await untouched(s, () => s.write(rewrite))).toEqual({ kind: 'conflict' });
@@ -324,7 +327,7 @@ describe("AC-21: the writer's own next write is merged against what it sent", ()
   test.each([
     ['(c2) a continuation changing the line next to the typing', SENT.replace('bravo', 'BRAVO')],
     ['(c2) a large rewrite without the typing', Array.from({ length: 2500 }, (_, i) => `new line ${i}`).join('\n')],
-  ])('%s is a conflict and the typing stays', async (_name, body) => {
+  ])('%s is a conflict naming no lines, and the typing stays', async (_name, body) => {
     const { s, next, savedBody } = await afterLiveWrite();
     expect(await next(body)).toEqual({ kind: 'conflict' });
     expect(s.text()).toBe(savedBody);
@@ -339,6 +342,16 @@ describe("AC-21: the writer's own next write is merged against what it sent", ()
     const continuation = SENT.replace('bravo', 'BRAVO').replace('charlie', 'CHARLIE');
     expect(await s.write(continuation, { expectedRevisionId: first.revisionId })).toEqual({ kind: 'conflict' });
     expect(s.text()).toBe(savedBody);
+  });
+
+  test('a continuation overlapping typing since the save names the lines of the saved revision, not of what it sent', async () => {
+    const { s, next, savedBody } = await afterLiveWrite();
+    s.type('charlie', 'charlie typed since');
+    const result = await next(savedBody.replace('charlie', 'CHARLIE'));
+    const revisionId = (await models.Page.collection.findOne({ _id: new Types.ObjectId(s.pageId) }))?.revision?.toString();
+    // In the saved body `charlie` is line 6; in what the writer sent before it was line 5.
+    expect(result).toEqual({ kind: 'conflict', avoid: { revisionId, lines: [{ start: 5, end: 6 }], truncated: false } });
+    expect(revisionId).not.toBe(s.revisionId);
   });
 
   test.each<[string, (s: Setup) => Partial<LiveWriteInput>]>([

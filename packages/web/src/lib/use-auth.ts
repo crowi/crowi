@@ -27,7 +27,7 @@ interface MeResponse {
 
 /**
  * Query-key factory for the auth resource. The `['auth']` root never collides
- * with admin's `['admin','auth']` (`use-admin-auth-settings.ts`).
+ * with admin's `['admin','auth']`.
  */
 export const authKeys = {
   all: ['auth'] as const,

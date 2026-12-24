@@ -543,7 +543,7 @@ export const updatePageRoute = createRoute({
     },
     409: {
       description:
-        'PAGE_REVISION_ERROR (stale revision_id: someone else updated the page) / PAGE_LIVE_EDIT_CONFLICT (the change overlaps unsaved edits of someone editing the page; nothing was changed)',
+        'PAGE_REVISION_ERROR (stale revision_id: someone else updated the page) / PAGE_LIVE_EDIT_CONFLICT (the change overlaps unsaved edits of someone editing the page; nothing was changed. `details.avoidLines` names the lines of `details.revisionId` to leave alone when resending)',
       content: { 'application/json': { schema: z.union([PageRevisionErrorSchema, PageLiveEditConflictErrorSchema]) } },
     },
     413: {

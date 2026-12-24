@@ -110,6 +110,7 @@ const liveAttachment = async (pageId: string, text: string): Promise<AttachedCol
   return {
     async writeLive(input) {
       const result = await liveWriter.writeLive(input);
+      if (result.kind === 'conflict') return result.avoid ? { kind: 'conflict', avoid: result.avoid } : { kind: 'conflict' };
       if (result.kind !== 'saved') return { kind: result.kind };
       return { kind: 'saved', revisionId: result.revisionId, page: await persistence.committedPage(result.committed) };
     },
@@ -201,6 +202,69 @@ describe('PUT /pages over a live document', () => {
       expect(res.body).toEqual({ error: { code, message: expect.any(String) } });
       expect(JSON.stringify(res.body)).not.toContain('must not be echoed');
       expect(JSON.stringify(res.body)).not.toContain(writer._id.toHexString());
+    });
+  });
+
+  describe('a conflict with unsaved typing', () => {
+    const NO_LINES_MESSAGE =
+      'The change overlaps edits by someone else, so nothing was written. Read the page again and retry. If it fails again, wait until the person editing the page saves.';
+    const linesMessage = (lines: string, revision: string) =>
+      `Someone is editing lines ${lines} of revision ${revision} and has not saved, so nothing was written. ` +
+      'Reading the page again does not show their edits. Send the change again without touching those lines or inserting between them, or wait until they save.';
+
+    it('names the lines to avoid and their revision, and nothing typed, sent or about the user', async () => {
+      const { pageId, revisionId } = await seedPage();
+      const typed = SEED.replace('beta', `beta ${TYPED.trim()}`);
+      crowi.collabAttachment = await liveAttachment(pageId, typed);
+      const sent = SEED.replace('beta', 'BETA must not be echoed');
+
+      const res = await put(writerToken, { page_id: pageId, revision_id: revisionId, body: sent });
+
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({
+        error: {
+          code: 'PAGE_LIVE_EDIT_CONFLICT',
+          message: linesMessage('2-4', revisionId),
+          details: { revisionId, avoidLines: [{ start: 2, end: 4 }], truncated: false },
+        },
+      });
+      const wire = JSON.stringify(res.body);
+      for (const secret of [TYPED.trim(), 'must not be echoed', writer._id.toHexString(), writer.username, other.username]) {
+        expect(wire).not.toContain(secret);
+      }
+      expect(String((await pageRow(pageId))?.revision)).toBe(revisionId);
+    });
+
+    it('spells out the first five runs and says there are more', async () => {
+      const revision = new Types.ObjectId().toHexString();
+      const avoidLines = [1, 5, 9, 13, 17, 21].map((n) => ({ start: n, end: n + 1 }));
+      stubAttachment({ kind: 'conflict', avoid: { revisionId: revision, lines: avoidLines, truncated: false } });
+      const { pageId, revisionId } = await seedPage();
+
+      const res = await put(writerToken, { page_id: pageId, revision_id: revisionId, body: SENT });
+
+      expect(res.status).toBe(409);
+      expect(res.body.error.message).toBe(linesMessage('1-2, 5-6, 9-10, 13-14, 17-18 and more', revision));
+      expect(res.body.error.details).toEqual({ revisionId: revision, avoidLines, truncated: false });
+    });
+
+    it('names no lines for a conflict found without them', async () => {
+      const { pageId } = await seedLiveWritten();
+      const res = await put(writerToken, { page_id: pageId, body: 'x\n'.repeat(260_000) });
+      expect(res.status).toBe(409);
+      expect(res.body).toEqual({ error: { code: 'PAGE_LIVE_EDIT_CONFLICT', message: NO_LINES_MESSAGE } });
+    });
+
+    it('answers someone who may not edit the page as before, with no lines', async () => {
+      const { pageId, revisionId } = await seedPage();
+      const attachment = stubAttachment({ kind: 'conflict', avoid: { revisionId, lines: [{ start: 1, end: 2 }], truncated: false } });
+      await collectionOf('pages').updateOne({ _id: new Types.ObjectId(pageId) }, { $set: { grant: 4, grantedUsers: [writer._id] } });
+
+      const res = await put(otherToken, { page_id: pageId, revision_id: revisionId, body: SENT });
+
+      expect(res.status).toBe(404);
+      expect(JSON.stringify(res.body)).not.toContain('Someone is editing');
+      expect(attachment.writeLive).not.toHaveBeenCalled();
     });
   });
 

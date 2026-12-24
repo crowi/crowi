@@ -6,7 +6,7 @@ import { IDEMPOTENCY_KEY_PATTERN } from '@crowi/api-contract';
 import { Command } from 'commander';
 
 import { upsertProfile } from '../lib/config';
-import { setRefreshHook } from '../lib/http';
+import { type CliError, EXIT, setRefreshHook } from '../lib/http';
 import { registerMv } from './mv';
 
 /**
@@ -191,5 +191,43 @@ describe('crowi mv — preview, confirmations and pending (RFC-0026 E-5)', () =>
       expect(failed).toBeDefined();
     }
     expect(posts()).toHaveLength(0);
+  });
+
+  it('says to preview first when no --preview-token was given, and leaves a stale one as the server says', async () => {
+    const run = async (...flags: string[]) => {
+      fetchMock.mockResolvedValueOnce(jsonResponse(200, { page: { _id: 'p1', path: '/old', revision: { _id: 'r1', body: '' } } }));
+      fetchMock.mockResolvedValueOnce(jsonResponse(409, { error: { code: 'PREVIEW_STALE', message: 'Move preview is stale' } }));
+      return build()
+        .parseAsync(['mv', '/old', '/new', ...flags], { from: 'user' })
+        .then(
+          () => undefined,
+          (err: unknown) => err as CliError,
+        );
+    };
+    const without = await run();
+    expect(without).toMatchObject({ exitCode: EXIT.CONFLICT, apiCode: 'PREVIEW_STALE', message: expect.stringContaining('with --preview first') });
+    expect(without?.message).toContain('--preview-token');
+    expect(without?.message).not.toContain('stale');
+
+    expect(await run('--preview-token', 'v1.old')).toMatchObject({ exitCode: EXIT.CONFLICT, message: 'Move preview is stale' });
+  });
+
+  it('says to preview first for a folder without a page too', async () => {
+    const run = async (...flags: string[]) => {
+      fetchMock.mockResolvedValueOnce(jsonResponse(404, { error: { code: 'PAGE_NOT_FOUND', message: 'not found' } }));
+      fetchMock.mockResolvedValueOnce(jsonResponse(409, { error: { code: 'PREVIEW_STALE', message: 'Move preview is stale' } }));
+      return build()
+        .parseAsync(['mv', '/folder', '/new', ...flags], { from: 'user' })
+        .then(
+          () => undefined,
+          (err: unknown) => err as CliError,
+        );
+    };
+    const without = await run();
+    expect(without).toMatchObject({ exitCode: EXIT.CONFLICT, apiCode: 'PREVIEW_STALE', message: expect.stringContaining('with --preview first') });
+    expect(without?.message).toContain('--preview-token');
+    expect(without?.message).not.toContain('stale');
+
+    expect(await run('--preview-token', 'v1.old')).toMatchObject({ exitCode: EXIT.CONFLICT, message: 'Move preview is stale' });
   });
 });
