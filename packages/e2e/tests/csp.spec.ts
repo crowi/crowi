@@ -1,4 +1,4 @@
-import type { BrowserContext, Page, Response, Route } from '@playwright/test';
+import type { BrowserContext, Page, Response } from '@playwright/test';
 import {
   accessTokenFromContext,
   createPageViaApi,
@@ -13,6 +13,7 @@ import { E2E_API_URL, E2E_WEB_PROD, E2E_WEB_URL, e2eUsers, storageStatePath } fr
 import { watchCspViolations } from '../src/csp';
 import { expect, test } from '../src/fixtures';
 import { EditorPage } from '../src/pages/editor-page';
+import { fulfillJson } from '../src/stub';
 
 /**
  * feature-web-restrictive-csp — the app-wide Content-Security-Policy, in a real
@@ -54,15 +55,6 @@ async function adminApi(context: BrowserContext, path: string, init: RequestInit
   const response = await fetch(`${E2E_API_URL}/api${path}`, { ...init, headers });
   if (!response.ok) throw new Error(`/api${path} failed: HTTP ${response.status} ${await response.text()}`);
   return response.json();
-}
-
-async function fulfillJson(route: Route, body: unknown): Promise<void> {
-  await route.fulfill({
-    status: 200,
-    contentType: 'application/json',
-    headers: { 'access-control-allow-origin': E2E_WEB_URL, 'access-control-allow-credentials': 'true' },
-    body: JSON.stringify(body),
-  });
 }
 
 async function stubProviders(page: Page): Promise<void> {

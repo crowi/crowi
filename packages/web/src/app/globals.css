@@ -1122,3 +1122,21 @@
     }
   }
 }
+
+/* Print from a dialog that marks what belongs on the paper: nothing else of
+ * the document takes up room, and the dialog flows from the top of the page. */
+@media print {
+  body:has([data-slot="dialog-content"] [data-print-area]) :not(:has([data-print-area]), [data-print-area], [data-print-area] *) {
+    display: none;
+  }
+  [data-slot="dialog-content"]:has([data-print-area]) {
+    position: static;
+    display: block;
+    max-width: none;
+    max-height: none;
+    overflow: visible;
+    translate: none;
+    border: 0;
+    box-shadow: none;
+  }
+}
