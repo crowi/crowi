@@ -101,14 +101,7 @@ import {
   scopeChoiceOptions,
   toRedirectTarget,
 } from 'src/service/oauth-authorize-context';
-import {
-  admitOAuthClient,
-  narrowToPermittedScopes,
-  type OAuthClientResolution,
-  resolveAdmittedOAuthClient,
-  resolveOAuthClient,
-  touchExternalOAuthClient,
-} from 'src/service/oauth-client-resolver';
+import { narrowToPermittedScopes, type OAuthClientResolution, resolveAdmittedOAuthClient, touchExternalOAuthClient } from 'src/service/oauth-client-resolver';
 import { createJwtUtil } from 'src/util/jwt';
 import { buildAuthorizationResponseUri, isRedirectUriAllowed } from 'src/util/oauth-redirect-uri';
 import { isWithinReuseGrace } from 'src/util/oauth-refresh-grace';
@@ -177,7 +170,6 @@ const oauthError = (error: OAuthError['error'], description?: string): OAuthErro
 const INVALID_REFRESH_BODY = oauthError('invalid_grant', 'Refresh token is invalid, expired, or revoked');
 const INVALID_GRANT_BODY = oauthError('invalid_grant', 'The authorization was revoked');
 const UNKNOWN_CLIENT_BODY = oauthError('invalid_client', 'Unknown client');
-const PENDING_CLIENT_BODY = oauthError('unauthorized_client', 'Client approval is pending');
 const AUTH_CONTEXT_INVALID_BODY = oauthError('invalid_request', 'The authorization request is no longer valid');
 const UNOFFERED_SCOPE_BODY = oauthError('invalid_scope', 'One or more requested scopes are not permitted for this client');
 const UNAVAILABLE_CLIENT_BODY = oauthError('temporarily_unavailable', 'Client metadata is temporarily unavailable');
@@ -306,17 +298,6 @@ export const registerOAuthRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
     }
   };
 
-  /**
-   * Whether a refused client is only waiting for an administrator's approval:
-   * recorded as pending, and admissible once approved. Read after the fetch, so
-   * a row this request just created counts.
-   */
-  const isAwaitingApproval = async (clientId: string): Promise<boolean> => {
-    const resolved = await resolveOAuthClient(crowi, clientId);
-    if (!resolved.ok || resolved.client.source !== 'cimd' || resolved.client.status !== 'pending') return false;
-    return admitOAuthClient({ ...resolved.client, status: 'active' }, await readExternalOAuthPolicy(crowi), 'authorize');
-  };
-
   /** The context a handle names, if this user, session generation and browser created it and it is still unused. */
   const findOwnContext = async (c: Context, user: UserDocument, handle: string): Promise<OAuthAuthorizationContextDocument | null> => {
     const context = await OAuthAuthorizationContext.findUsable(OAuthAuthorizationContext.hashValue(handle));
@@ -342,13 +323,10 @@ export const registerOAuthRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
       const { client_id, redirect_uri, scope, code_challenge, code_challenge_method, state, resource } = c.req.valid('json');
 
       try {
-        const admission = await resolveAdmittedOAuthClient(crowi, client_id, 'authorize', {
-          kind: 'fetch',
-          actor: { kind: 'user', userId: user._id },
-        });
+        const admission = await resolveAdmittedOAuthClient(crowi, client_id, 'authorize', { kind: 'fetch', userId: user._id });
         if (!admission.ok) {
           if (admission.reason === 'unavailable') return c.json(UNAVAILABLE_CLIENT_BODY, 503);
-          return c.json((await isAwaitingApproval(client_id)) ? PENDING_CLIENT_BODY : UNKNOWN_CLIENT_BODY, 400);
+          return c.json(UNKNOWN_CLIENT_BODY, 400);
         }
         const { client } = admission;
 

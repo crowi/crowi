@@ -203,7 +203,6 @@ describe('OAuth authorize page — trusted client skip-consent', () => {
 
 describe('OAuth authorize page — context outcomes', () => {
   it.each([
-    ['unauthorized_client', 400, { error: 'unauthorized_client' }, '管理者の承認を待っています'],
     ['invalid_client', 400, { error: 'invalid_client' }, 'このクライアントは使えません'],
     ['unavailable', 503, { error: 'temporarily_unavailable' }, '時間をおいてやり直してください'],
     ['another 400', 400, { error: 'invalid_scope' }, INVALID],
