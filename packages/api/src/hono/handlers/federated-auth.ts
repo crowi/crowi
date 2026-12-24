@@ -90,6 +90,9 @@ type FederatedRouteDriver = OAuth2AuthDriver | OidcAuthDriver;
 
 const isFederatedDriver = (driver: AuthDriver): driver is FederatedRouteDriver => driver.kind === 'oauth2' || driver.kind === 'oidc';
 
+/** The browser waits on the callback for this; a provider that does not answer ends in the failed sign-in page. */
+const TOKEN_EXCHANGE_TIMEOUT_MS = 10_000;
+
 const PROVIDER_NOT_FOUND_BODY = { error: { code: 'NOT_FOUND' as const, message: 'Unknown or unconfigured provider' } };
 const HANDOFF_INVALID_BODY = {
   error: { code: 'FEDERATED_HANDOFF_INVALID' as const, message: 'Handoff code is invalid, expired, or the sender proof did not verify' },
@@ -195,6 +198,7 @@ async function exchangeOAuth2Code(
       authorization: `Basic ${basicAuth}`,
     },
     body: body.toString(),
+    signal: AbortSignal.timeout(TOKEN_EXCHANGE_TIMEOUT_MS),
   });
   if (!res.ok) {
     throw new Error(`oauth2 token endpoint responded with status ${res.status}`);

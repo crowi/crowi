@@ -11,6 +11,7 @@ import type { EmailMessage, MailSender } from '@crowi/plugin-api';
 import type { DefaultTreeAdapterTypes } from 'parse5';
 import { loadParse5Runtime } from 'src/artifact/ingest';
 import { getMailCatalog } from 'src/mail/i18n';
+import { captureWarnings } from 'src/test/capture-warnings';
 import { MailFromNotConfiguredError, MailService, type MailTemplateName, renderTemplateString } from './mail';
 
 function fakeSender(): MailSender & { sent: EmailMessage[] } {
@@ -67,6 +68,39 @@ describe('MailService.isConfigured', () => {
     expect(configured({ mail: fakeSender(), ready: false })).toBe(false);
     expect(configured({ mail: fakeSender() })).toBe(false);
     expect(configured({ mail: fakeSender(), ready: true, booting: true })).toBe(false);
+  });
+});
+
+describe('a mail that could not be sent', () => {
+  const failingWith = (err: Error): MailSender => ({
+    async send() {
+      throw err;
+    },
+  });
+
+  it('is still an error to the caller, and leaves its cause in the log without the address or the link', async () => {
+    const warnings = captureWarnings();
+    const err = Object.assign(new Error('Rejected: <U@example.com>, u@example.com, <"john doe"@example.com>, see https://mx.example.net/?u=taro'), {
+      code: 'EENVELOPE',
+      responseCode: 550,
+    });
+    const svc = new MailService(makeCrowi({ from: 'f@example.com', mail: failingWith(err) }));
+
+    await expect(
+      svc.send({ to: ['u@example.com', '"john doe"@example.com'], subject: 'Reset', text: 'https://wiki.example.com/reset?token=abc' }),
+    ).rejects.toBe(err);
+
+    const [record, ...rest] = warnings;
+    expect(rest).toEqual([]);
+    expect(record.data).toMatchObject({ code: 'EENVELOPE', responseCode: 550, reason: 'Rejected: <[address]>, [address], <[address]>, see [link]' });
+    expect(JSON.stringify(record)).not.toMatch(/u@example\.com|john|taro|token=abc/i);
+  });
+
+  it('is logged when no sender or from address is set up', async () => {
+    const warnings = captureWarnings();
+    await expect(new MailService(makeCrowi({ from: 'f@example.com', mail: null })).send({ to: 'u@example.com', text: 'x' })).rejects.toThrow();
+    await expect(new MailService(makeCrowi({ mail: fakeSender() })).send({ to: 'u@example.com', text: 'x' })).rejects.toThrow(MailFromNotConfiguredError);
+    expect(warnings).toHaveLength(2);
   });
 });
 
