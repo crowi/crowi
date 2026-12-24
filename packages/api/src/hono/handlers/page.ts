@@ -1028,7 +1028,8 @@ export const registerPageRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
           const contentPageResponse = enrichedContentPage ? pageToResponse(enrichedContentPage, { access: accessOf(portalAccess, contentPage) }) : null;
 
           const prev = offset > 0 ? Math.max(0, offset - limit) : null;
-          const next = pages.length === limit ? offset + limit : null;
+          // `limit=0` asks for every row, so there is no next page.
+          const next = limit > 0 && offset + limit < total ? offset + limit : null;
 
           return c.json(
             {
