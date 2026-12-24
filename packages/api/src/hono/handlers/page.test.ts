@@ -2929,7 +2929,7 @@ describe('Routes /api/pages/seen + /pages/seen-users (Hono seen)', () => {
 
     it('seen hides an authorization failure as a 404 and stores nothing', async () => {
       const page = await createPageViaApi(accessToken, `${PATH_PREFIX}auth-failure`, '# fail');
-      const spy = jest.spyOn(Page, 'findPageByIdAndGrantedUser').mockRejectedValueOnce(new Error('authorization down'));
+      const spy = jest.spyOn(Page, 'authorizePageReadById').mockRejectedValueOnce(new Error('authorization down'));
       try {
         const res = await request(app).post('/api/pages/seen').set(authHeaders(otherAccessToken)).send({ page_id: page._id });
         expect(res.status).toBe(404);
@@ -2949,7 +2949,7 @@ describe('Routes /api/pages/seen + /pages/seen-users (Hono seen)', () => {
       await Seen.add(pageObjectId, new Types.ObjectId());
       await User.collection.updateOne({ _id: gone.user._id }, { $set: { status: User.STATUS_DELETED } });
 
-      const authorize = jest.spyOn(Page, 'findPageByIdAndGrantedUser');
+      const authorize = jest.spyOn(Page, 'authorizePageReadById');
       const add = jest.spyOn(Seen, 'add');
       const find = jest.spyOn(Seen, 'findByPageId');
       const users = jest.spyOn(User, 'findUsersByIds');

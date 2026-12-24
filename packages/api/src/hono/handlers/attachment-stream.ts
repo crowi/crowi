@@ -60,7 +60,7 @@ import type Crowi from 'src/crowi';
 import type { AttachmentDocument } from 'src/models/attachment';
 import { type AttachmentDeliveryVariant, createAttachmentETag, evaluateAttachmentRequest } from 'src/util/attachment-http';
 import FileUploader, { isMissingFileError } from 'src/util/file-uploader';
-import { isValidObjectId, loadGrantedPage } from 'src/util/ts-rest-helpers';
+import { isValidObjectId, loadReadablePageRow } from 'src/util/ts-rest-helpers';
 
 import type { CrowiHonoBindings, CrowiRouteApp } from '../app';
 import { requireScope } from '../middleware/require-scope';
@@ -384,7 +384,7 @@ export const registerAttachmentStreamRoutes = (app: CrowiRouteApp, crowi: Crowi)
       return { ok: false, response: buildPlaceholderResponse(c) };
     }
 
-    const grant = await loadGrantedPage(Page, attachment.page.toString(), user);
+    const grant = await loadReadablePageRow(Page, attachment.page.toString(), user);
     if ('error' in grant) {
       // Answered exactly as a missing record, so the response does not reveal that an attachment exists on a page
       // the caller cannot read.
