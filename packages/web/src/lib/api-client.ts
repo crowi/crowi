@@ -342,7 +342,9 @@ export const apiFetchWithTimeout =
   (input, init) =>
     authenticatedFetch(input, init, timeoutMs);
 
-const authenticatedFetch = async (input: Parameters<typeof fetch>[0], init: Parameters<typeof fetch>[1], timeoutMs: number): Promise<Response> => {
+type FetchArgs = Parameters<typeof fetch>;
+
+const authenticatedFetch = async (input: FetchArgs[0], init: FetchArgs[1], timeoutMs: number): Promise<Response> => {
   try {
     return await fetchWithSession(input, init, timeoutMs);
   } catch (error) {
@@ -354,7 +356,7 @@ const authenticatedFetch = async (input: Parameters<typeof fetch>[0], init: Para
   }
 };
 
-const fetchWithSession = async (input: Parameters<typeof fetch>[0], init: Parameters<typeof fetch>[1], timeoutMs: number): Promise<Response> => {
+const fetchWithSession = async (input: FetchArgs[0], init: FetchArgs[1], timeoutMs: number): Promise<Response> => {
   // `apiClient` is created with a RELATIVE base (`/api`). Resolve
   // through `resolveApiUrl` here — at call time, after the root layout's
   // inline env script has set `window.__ENV` — so a cross-origin

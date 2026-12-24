@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const envMock = vi.fn<(key: string) => string | undefined>();
 vi.mock('./runtime-env', () => ({ env: (key: string) => envMock(key) }));
 
-import { apiBaseUrl, apiFetch, apiOrigin, resolveApiUrl } from './api-client';
+import { apiBaseUrl, apiFetch, apiFetchWithTimeout, apiOrigin, resolveApiUrl } from './api-client';
 import { setEditorOwner } from './editor-reauth-account';
 import { mkAccessToken } from './test-utils/mocks';
 import { subscribeTokenRefreshed } from './token-refresh-notifier';
@@ -196,6 +196,13 @@ describe('apiFetch — token-missing send-avoidance', () => {
       fetchMock.mockResolvedValueOnce(expired()).mockResolvedValueOnce(new Response('<html>unavailable</html>', { status }));
 
       expect((await apiFetch('/api/auth/me')).status).toBe(reported);
+      expectStillSignedIn();
+    });
+
+    it('reports it the same way to a call with its own timeout', async () => {
+      fetchMock.mockResolvedValueOnce(expired()).mockResolvedValueOnce(new Response('', { status: 503 }));
+
+      expect((await apiFetchWithTimeout(60_000)('/api/auth/me')).status).toBe(503);
       expectStillSignedIn();
     });
 
