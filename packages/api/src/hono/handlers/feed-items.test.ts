@@ -1,8 +1,10 @@
 import { FeedItemsResponseSchema } from '@crowi/api-contract';
 import type { FeedServices } from 'src/service/feed';
 import { setRequestAuthorityForTests } from 'src/service/page-authorization-evaluator';
+import { SEARCH_RECORDING_ENABLED_KEY } from 'src/service/search-miss-recording';
 import { binding, collectionOf, publishPolicy, resetNonRootPolicies } from 'src/test/authorization-fixtures';
 import * as cutover from 'src/test/cutover-fixtures';
+import { withSearchDriver } from 'src/test/feed-services';
 import * as hierarchy from 'src/test/hierarchy-fixtures';
 import * as helpers from 'src/test/page-write-helpers';
 import { app, crowi } from 'src/test/setup';
@@ -108,7 +110,71 @@ describe('feed items and preview', () => {
     ];
     for (const res of responses) {
       expect(res.status).toBe(503);
-      expect(await res.json()).toEqual({ error: { code: 'SERVICE_UNAVAILABLE', feature: 'feed', message: 'Feed evaluation timed out' } });
+      expect(await res.json()).toEqual({
+        error: {
+          code: 'SERVICE_UNAVAILABLE',
+          feature: 'feed',
+          message:
+            'Feed evaluation is unavailable. Try again. If the problem persists, contact an administrator to check the search engine and inspect search work with crowi-admin rebuild search-work.',
+        },
+      });
     }
+  });
+
+  describe('a keyword condition', () => {
+    const text = { ...definition, match: [...definition.match, { field: 'text', query: 'Needle' }] };
+    const recording = (enabled: boolean) => crowi.getConfigService().saveConfigValue('crowi', SEARCH_RECORDING_ENABLED_KEY, enabled);
+    let keywordFeedId: string;
+
+    const writes = async () => {
+      await crowi.drainSideEffects();
+      return Promise.all(['SearchQueryRecord', 'PageHistoryEvent', 'Notification', 'Feed'].map((model) => crowi.model(model as 'Feed').countDocuments({})));
+    };
+    const keywordItems = (query = '', as = token) => request(app).get(`/api/feeds/${keywordFeedId}/items${query}`).set(authHeaders(as));
+
+    beforeAll(async () => {
+      await createPageViaApi(token, '/feed-items/needle-in-path', 'nothing');
+      await createPageViaApi(token, '/feed-items/in-body', 'a needle in the body');
+      const res = await request(app).post('/api/feeds').set(authHeaders(token)).send({ name: 'keyword', definition: text });
+      keywordFeedId = res.body.feed.id;
+      await recording(true);
+    });
+
+    afterAll(async () => {
+      await recording(false);
+    });
+
+    it('pages and polls the matches of the path or body without writing anything', async () => {
+      const before = await writes();
+      const first = await keywordItems('?limit=1');
+      expect(first.status).toBe(200);
+      expect(FeedItemsResponseSchema.safeParse(first.body).success).toBe(true);
+      expect(paths(first)).toEqual(['/feed-items/in-body']);
+      expect(first.body.items[0]).toHaveProperty('access');
+      expect(paths(await keywordItems(`?limit=1&cursor=${first.body.nextCursor}`))).toEqual(['/feed-items/needle-in-path']);
+      expect(paths(await keywordItems(`?since=${first.body.newestCursor}`))).toEqual([]);
+      expect(paths(await preview({ definition: text }))).toEqual(['/feed-items/in-body', '/feed-items/needle-in-path']);
+      expect((await keywordItems('', otherToken)).status).toBe(404);
+      expect(await writes()).toEqual(before);
+    });
+
+    it('marks the clause when the driver cannot serve it, and answers 503 with no rows when the search fails', async () => {
+      const unsupported = await withSearchDriver({ supportsAuthorizationFilter: true }, () => keywordItems());
+      expect([unsupported.status, unsupported.body]).toEqual([200, { items: [], degraded: { clauses: ['match.1'] } }]);
+
+      const failing = {
+        supportsAuthorizationFilter: true,
+        capabilities: async () => ({ timeSort: true }),
+        query: async () => {
+          throw new Error('secret engine detail');
+        },
+      };
+      for (const res of await withSearchDriver(failing, async () => [await keywordItems(), await preview({ definition: text })])) {
+        expect(res.status).toBe(503);
+        expect(res.body.error.keywordUnavailableCode).toBe('unreachable');
+        expect(res.body).not.toHaveProperty('items');
+        expect(res.text).not.toContain('secret');
+      }
+    });
   });
 });

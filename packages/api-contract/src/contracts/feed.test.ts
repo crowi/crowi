@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 
-import { FeedSchemaResponseSchema, FeedTimeConditionSchema } from '../schemas/feed';
+import { FeedSchemaResponseSchema, FeedServiceUnavailableErrorSchema, FeedTimeConditionSchema, FeedValidationErrorSchema } from '../schemas/feed';
 import { adminFeedRoutes } from './admin/feed';
 import { feedRoutes } from './feed';
 
@@ -30,16 +30,29 @@ describe('feed route contract', () => {
       Object.values(feedRoutes).map((route) => shapeOf(route)),
       [
         { method: 'get', path: '/feeds', security: bearer, statuses: [200, 400, 401, 403, 500] },
-        { method: 'post', path: '/feeds', security: bearer, statuses: [201, 400, 401, 403, 500] },
+        { method: 'post', path: '/feeds', security: bearer, statuses: [201, 400, 401, 403, 500, 503] },
         { method: 'get', path: '/feeds/schema', security: bearer, statuses: [200, 401, 403, 500] },
         { method: 'post', path: '/feeds/preview', security: bearer, statuses: [200, 400, 401, 403, 429, 500, 503] },
         { method: 'get', path: '/feeds/{id}', security: bearer, statuses: [200, 401, 403, 404, 500] },
-        { method: 'patch', path: '/feeds/{id}', security: bearer, statuses: [200, 400, 401, 403, 404, 500] },
+        { method: 'patch', path: '/feeds/{id}', security: bearer, statuses: [200, 400, 401, 403, 404, 500, 503] },
         { method: 'delete', path: '/feeds/{id}', security: bearer, statuses: [200, 401, 403, 404, 500] },
         { method: 'get', path: '/feeds/{id}/items', security: bearer, statuses: [200, 400, 401, 403, 404, 500, 503] },
       ],
     );
     for (const route of Object.values(feedRoutes)) assert.ok(!('hook' in route));
+  });
+
+  it('lets a 400 or 503 name why keyword feeds are unavailable, and stay as before without it', () => {
+    const invalid = { code: 'VALIDATION_ERROR', message: 'm' };
+    const unavailable = { code: 'SERVICE_UNAVAILABLE', feature: 'feed', message: 'm' };
+    for (const [schema, error] of [
+      [FeedValidationErrorSchema, invalid],
+      [FeedServiceUnavailableErrorSchema, unavailable],
+    ] as const) {
+      assert.equal(schema.safeParse({ error }).success, true);
+      assert.equal(schema.safeParse({ error: { ...error, keywordUnavailableCode: 'unreachable' } }).success, true);
+      assert.equal(schema.safeParse({ error: { ...error, keywordUnavailableCode: 'other' } }).success, false);
+    }
   });
 
   it('has one admin route', () => {

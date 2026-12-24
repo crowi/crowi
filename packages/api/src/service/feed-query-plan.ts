@@ -1,4 +1,4 @@
-import type { FeedCondition, FeedDefinition } from '@crowi/api-contract';
+import { type FeedCondition, type FeedDefinition, FeedTextConditionSchema } from '@crowi/api-contract';
 
 import { isValidObjectId } from 'src/util/object-id';
 import type { FeedPageType } from 'src/util/page-type';
@@ -17,10 +17,15 @@ export type FeedQueryClause =
   | Readonly<{ kind: 'time'; field: 'createdAt' | 'updatedAt'; after?: Date; before?: Date }>
   | Readonly<{ kind: 'pageType'; types: readonly FeedPageType[] }>;
 
+/** The `text` condition of a definition: what the search driver is asked for, and where it stands in `match`. */
+export type FeedKeywordPlan = Readonly<{ query: string; matchIndex: number }>;
+
 /** What a definition selects, in terms of Pages only: no database operator and no RegExp. */
 export type FeedQueryPlan = Readonly<{
   match: readonly FeedQueryClause[];
   exclude: readonly FeedQueryClause[];
+  /** Answered by the search driver; `match` and `exclude` hold the Page conditions beside it. */
+  keyword?: FeedKeywordPlan;
 }>;
 
 export class FeedPlanValidationError extends Error {
@@ -104,7 +109,7 @@ const compileClause = (condition: StoredFeedCondition, clausePath: string, input
     case 'type':
       return { kind: 'pageType', types: [...new Set(condition.in)] };
     case 'text':
-      throw new FeedPlanValidationError(`${clausePath}.field`, 'text is not available until keyword feeds are enabled');
+      throw new FeedPlanValidationError(`${clausePath}.field`, 'text may appear only in match');
     default: {
       const unknown: never = condition;
       throw new FeedPlanValidationError(clausePath, `unknown condition ${JSON.stringify((unknown as { field?: unknown }).field)}`);
@@ -112,10 +117,44 @@ const compileClause = (condition: StoredFeedCondition, clausePath: string, input
   }
 };
 
+const compileKeyword = (definition: StoredFeedDefinition): FeedKeywordPlan | undefined => {
+  const [found, second] = definition.match.flatMap((condition, matchIndex) => (condition.field === 'text' ? [{ condition, matchIndex }] : []));
+  if (second) throw new FeedPlanValidationError(`match.${second.matchIndex}.field`, 'text may appear at most once');
+  if (!found) return undefined;
+  const parsed = FeedTextConditionSchema.safeParse(found.condition);
+  if (!parsed.success) throw new FeedPlanValidationError(`match.${found.matchIndex}.query`, parsed.error.issues[0].message);
+  return { query: parsed.data.query, matchIndex: found.matchIndex };
+};
+
 export function compileFeedQueryPlan(input: FeedQueryCompileInput): FeedQueryPlan {
   const { definition } = input;
+  const keyword = compileKeyword(definition);
   return {
-    match: definition.match.map((condition, i) => compileClause(condition, `match.${i}`, input)),
+    match: definition.match.flatMap((condition, i) => (condition.field === 'text' ? [] : [compileClause(condition, `match.${i}`, input)])),
     exclude: (definition.exclude ?? []).map((condition, i) => compileClause(condition, `exclude.${i}`, input)),
+    ...(keyword ? { keyword } : {}),
   };
+}
+
+/** The leading literal segments every page a path value selects lies under, one level short of the value itself. */
+const hintSegmentsOf = (value: FeedPathPlanValue): readonly string[] => {
+  const segments = value.op === 'exact' ? segmentsOf(value.path) : value.segments;
+  const wildcard = segments.indexOf('*');
+  return wildcard === -1 ? segments.slice(0, -1) : segments.slice(0, wildcard);
+};
+
+const commonPrefix = (a: readonly string[], b: readonly string[]): readonly string[] => {
+  const differs = a.findIndex((segment, i) => segment !== b[i]);
+  return differs === -1 ? a : a.slice(0, differs);
+};
+
+/**
+ * A path prefix to narrow the keyword search with, or undefined. A search driver's prefix leaves out the page at the
+ * prefix itself, so the hint stays one level above what the `path` conditions of `match` can select.
+ */
+export function keywordPathHint(plan: FeedQueryPlan): string | undefined {
+  const heads = plan.match.flatMap((clause) => (clause.kind === 'path' ? clause.values.map(hintSegmentsOf) : []));
+  if (heads.length === 0) return undefined;
+  const common = heads.reduce(commonPrefix);
+  return common.length === 0 ? undefined : `/${common.join('/')}`;
 }

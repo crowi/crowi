@@ -24019,6 +24019,21 @@
           },
           "unavailableReason": {
             "type": "string"
+          },
+          "unavailableCode": {
+            "type": "string",
+            "enum": [
+              "unsupported",
+              "rebuild-required",
+              "not-configured",
+              "unreachable"
+            ],
+            "description": "Set on an unavailable `text` condition."
+          },
+          "indexLagMs": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Set on an available `text` condition: how long a saved page may take to show up in a keyword feed."
           }
         },
         "required": [
@@ -24186,6 +24201,21 @@
                 },
                 "unavailableReason": {
                   "type": "string"
+                },
+                "unavailableCode": {
+                  "type": "string",
+                  "enum": [
+                    "unsupported",
+                    "rebuild-required",
+                    "not-configured",
+                    "unreachable"
+                  ],
+                  "description": "Set on an unavailable `text` condition."
+                },
+                "indexLagMs": {
+                  "type": "integer",
+                  "minimum": 0,
+                  "description": "Set on an available `text` condition: how long a saved page may take to show up in a keyword feed."
                 }
               },
               "required": [
@@ -141238,7 +141268,7 @@
             }
           },
           "400": {
-            "description": "Validation error",
+            "description": "Validation error. `keywordUnavailableCode` says why a `text` condition cannot be used",
             "content": {
               "application/json": {
                 "schema": {
@@ -141278,6 +141308,15 @@
                           "required": [
                             "fieldErrors",
                             "formErrors"
+                          ]
+                        },
+                        "keywordUnavailableCode": {
+                          "type": "string",
+                          "enum": [
+                            "unsupported",
+                            "rebuild-required",
+                            "not-configured",
+                            "unreachable"
                           ]
                         }
                       },
@@ -141438,6 +141477,52 @@
                       },
                       "required": [
                         "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The search engine could not be asked whether keyword feeds are available",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "SERVICE_UNAVAILABLE"
+                          ]
+                        },
+                        "feature": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "keywordUnavailableCode": {
+                          "type": "string",
+                          "enum": [
+                            "unsupported",
+                            "rebuild-required",
+                            "not-configured",
+                            "unreachable"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "feature",
                         "message"
                       ]
                     }
@@ -141627,6 +141712,21 @@
                           },
                           "unavailableReason": {
                             "type": "string"
+                          },
+                          "unavailableCode": {
+                            "type": "string",
+                            "enum": [
+                              "unsupported",
+                              "rebuild-required",
+                              "not-configured",
+                              "unreachable"
+                            ],
+                            "description": "Set on an unavailable `text` condition."
+                          },
+                          "indexLagMs": {
+                            "type": "integer",
+                            "minimum": 0,
+                            "description": "Set on an available `text` condition: how long a saved page may take to show up in a keyword feed."
                           }
                         },
                         "required": [
@@ -143007,7 +143107,7 @@
             }
           },
           "400": {
-            "description": "Validation error",
+            "description": "Validation error. `keywordUnavailableCode` says why a `text` condition cannot be used",
             "content": {
               "application/json": {
                 "schema": {
@@ -143047,6 +143147,15 @@
                           "required": [
                             "fieldErrors",
                             "formErrors"
+                          ]
+                        },
+                        "keywordUnavailableCode": {
+                          "type": "string",
+                          "enum": [
+                            "unsupported",
+                            "rebuild-required",
+                            "not-configured",
+                            "unreachable"
                           ]
                         }
                       },
@@ -143265,7 +143374,7 @@
             }
           },
           "503": {
-            "description": "Feed evaluation timed out",
+            "description": "Feed evaluation timed out, or the search engine is unavailable",
             "content": {
               "application/json": {
                 "schema": {
@@ -143285,6 +143394,15 @@
                         },
                         "message": {
                           "type": "string"
+                        },
+                        "keywordUnavailableCode": {
+                          "type": "string",
+                          "enum": [
+                            "unsupported",
+                            "rebuild-required",
+                            "not-configured",
+                            "unreachable"
+                          ]
                         }
                       },
                       "required": [
@@ -145610,7 +145728,7 @@
             }
           },
           "400": {
-            "description": "Validation error",
+            "description": "Validation error. `keywordUnavailableCode` says why a `text` condition cannot be used",
             "content": {
               "application/json": {
                 "schema": {
@@ -145650,6 +145768,15 @@
                           "required": [
                             "fieldErrors",
                             "formErrors"
+                          ]
+                        },
+                        "keywordUnavailableCode": {
+                          "type": "string",
+                          "enum": [
+                            "unsupported",
+                            "rebuild-required",
+                            "not-configured",
+                            "unreachable"
                           ]
                         }
                       },
@@ -145869,6 +145996,52 @@
                       },
                       "required": [
                         "code",
+                        "message"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "error"
+                  ]
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "The search engine could not be asked whether keyword feeds are available",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "error": {
+                      "type": "object",
+                      "properties": {
+                        "code": {
+                          "type": "string",
+                          "enum": [
+                            "SERVICE_UNAVAILABLE"
+                          ]
+                        },
+                        "feature": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "keywordUnavailableCode": {
+                          "type": "string",
+                          "enum": [
+                            "unsupported",
+                            "rebuild-required",
+                            "not-configured",
+                            "unreachable"
+                          ]
+                        }
+                      },
+                      "required": [
+                        "code",
+                        "feature",
                         "message"
                       ]
                     }
@@ -146800,7 +146973,7 @@
             }
           },
           "400": {
-            "description": "Validation error",
+            "description": "Validation error. `keywordUnavailableCode` says why a `text` condition cannot be used",
             "content": {
               "application/json": {
                 "schema": {
@@ -146840,6 +147013,15 @@
                           "required": [
                             "fieldErrors",
                             "formErrors"
+                          ]
+                        },
+                        "keywordUnavailableCode": {
+                          "type": "string",
+                          "enum": [
+                            "unsupported",
+                            "rebuild-required",
+                            "not-configured",
+                            "unreachable"
                           ]
                         }
                       },
@@ -147045,7 +147227,7 @@
             }
           },
           "503": {
-            "description": "Feed evaluation timed out",
+            "description": "Feed evaluation timed out, or the search engine is unavailable",
             "content": {
               "application/json": {
                 "schema": {
@@ -147065,6 +147247,15 @@
                         },
                         "message": {
                           "type": "string"
+                        },
+                        "keywordUnavailableCode": {
+                          "type": "string",
+                          "enum": [
+                            "unsupported",
+                            "rebuild-required",
+                            "not-configured",
+                            "unreachable"
+                          ]
                         }
                       },
                       "required": [
@@ -154484,6 +154675,30 @@
                         },
                         "supportsRebuild": {
                           "type": "boolean"
+                        },
+                        "keywordFeeds": {
+                          "type": "object",
+                          "properties": {
+                            "available": {
+                              "type": "boolean"
+                            },
+                            "unavailableCode": {
+                              "type": "string",
+                              "enum": [
+                                "unsupported",
+                                "rebuild-required",
+                                "not-configured",
+                                "unreachable"
+                              ]
+                            },
+                            "indexLagMs": {
+                              "type": "integer",
+                              "minimum": 0
+                            }
+                          },
+                          "required": [
+                            "available"
+                          ]
                         }
                       },
                       "required": [

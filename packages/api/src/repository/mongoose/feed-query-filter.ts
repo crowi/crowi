@@ -83,4 +83,20 @@ export const buildFeedPageFilter = ({ scope, plan, cursor, since }: FeedPageFilt
   return { $and: clauses } as unknown as QueryFilter<PageDocument>;
 };
 
+type FeedCandidateFilterInput = FeedPageFilterInput & Readonly<{ candidates: readonly Readonly<{ updatedAt: Date; id: string }>[]; upperBound: Date }>;
+
+/** The feed selection narrowed to the candidates, each at the exact `updatedAt` the search driver reported. */
+export const buildFeedCandidateFilter = ({ candidates, upperBound, ...selection }: FeedCandidateFilterInput): QueryFilter<PageDocument> =>
+  ({
+    $and: [
+      buildFeedPageFilter(selection),
+      { $or: candidates.map(({ id, updatedAt }) => ({ _id: new Types.ObjectId(id), updatedAt })) },
+      { updatedAt: { $type: 'date', $lte: upperBound } },
+    ],
+  }) as unknown as QueryFilter<PageDocument>;
+
+/** The same read conditions without a definition: whether a position may be handed out as a cursor. */
+export const buildReadableFeedPositionsFilter = (input: Omit<FeedCandidateFilterInput, 'plan'>): QueryFilter<PageDocument> =>
+  buildFeedCandidateFilter({ ...input, plan: { match: [], exclude: [] } });
+
 export const buildFeedPageOptions = (limit: number) => ({ sort: FEED_PAGE_SORT, fetchLimit: limit + 1, maxTimeMS: FEED_QUERY_MAX_TIME_MS });

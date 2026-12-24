@@ -1,7 +1,7 @@
 import { z } from '@hono/zod-openapi';
 
 import { hasControlCharacter, withoutControlCharacters } from '../util/control-chars';
-import { ApiErrorSchema } from './common';
+import { ApiErrorSchema, ServiceUnavailableErrorSchema, ValidationErrorSchema } from './common';
 import { PageListRowWithCallerAccessSchema } from './page';
 import { SearchPageTypeSchema } from './search';
 import { DeletedUserMarkerSchema } from './user-public';
@@ -9,9 +9,8 @@ import { DeletedUserMarkerSchema } from './user-public';
 /**
  * RFC-0027 — customized feeds: definition grammar, caps, cursor and request / response shapes.
  *
- * The grammar carries `text` although it is not evaluated yet; `FeedDefinitionSchema` rejects it with one
- * definition-level gate, so enabling it later only removes a condition. Whether `author.roles` can be used depends on the
- * wiki's authorization mode, which only the server knows.
+ * Whether `text` can be used depends on the active search driver, and whether `author.roles` can be used on the wiki's
+ * authorization mode; only the server knows either.
  */
 
 export const FEED_SCHEMA_VERSION = 1;
@@ -248,9 +247,6 @@ export const FeedDefinitionSchema = z
     for (const { path } of clauses.filter(({ condition, path }) => condition.field === 'text' && path[0] === 'match').slice(1)) {
       issue([...path, 'field'], 'text may appear at most once');
     }
-    for (const { condition, path } of clauses) {
-      if (condition.field === 'text') issue([...path, 'field'], 'text is not available until keyword feeds are enabled');
-    }
     if (clauses.length > FEED_LIMITS.maxConditions) {
       issue([], `at most ${FEED_LIMITS.maxConditions} conditions across match and exclude`);
     }
@@ -403,11 +399,22 @@ export const FeedPreviewRequestSchema = z
   .strict();
 export type FeedPreviewRequest = z.infer<typeof FeedPreviewRequestSchema>;
 
+/** Why a `text` condition cannot be used with the wiki's active search driver. */
+export const FeedKeywordUnavailableCodeSchema = z.enum(['unsupported', 'rebuild-required', 'not-configured', 'unreachable']);
+export type FeedKeywordUnavailableCode = z.infer<typeof FeedKeywordUnavailableCodeSchema>;
+
 export const FeedSchemaConditionDocSchema = z
   .object({
     field: z.enum(['path', 'depth', 'author', 'author.roles', 'lastUpdater', 'createdAt', 'updatedAt', 'type', 'text']),
     available: z.boolean(),
     unavailableReason: z.string().optional(),
+    unavailableCode: FeedKeywordUnavailableCodeSchema.optional().describe('Set on an unavailable `text` condition.'),
+    indexLagMs: z
+      .number()
+      .int()
+      .min(0)
+      .optional()
+      .describe('Set on an available `text` condition: how long a saved page may take to show up in a keyword feed.'),
   })
   .strict()
   .superRefine((doc, ctx) => {
@@ -464,6 +471,16 @@ export const FeedRateLimitedErrorSchema = ApiErrorSchema.extend({
   }),
 });
 export type FeedRateLimitedError = z.infer<typeof FeedRateLimitedErrorSchema>;
+
+export const FeedValidationErrorSchema = ValidationErrorSchema.extend({
+  error: ValidationErrorSchema.shape.error.extend({ keywordUnavailableCode: FeedKeywordUnavailableCodeSchema.optional() }),
+});
+export type FeedValidationError = z.infer<typeof FeedValidationErrorSchema>;
+
+export const FeedServiceUnavailableErrorSchema = ServiceUnavailableErrorSchema.extend({
+  error: ServiceUnavailableErrorSchema.shape.error.extend({ keywordUnavailableCode: FeedKeywordUnavailableCodeSchema.optional() }),
+});
+export type FeedServiceUnavailableError = z.infer<typeof FeedServiceUnavailableErrorSchema>;
 
 /**
  * `details` for a feed `VALIDATION_ERROR`. `fieldErrors` is keyed by the top-level body / query key only, so each message

@@ -1,4 +1,5 @@
 import type { FeedDefinition } from '@crowi/api-contract';
+import type { SearchDriver, SearchDriverCapabilities, SearchHits } from '@crowi/plugin-api';
 
 import type { FeedRecord, FeedRepository } from 'src/repository/feed-repository';
 import { FeedPageQueryTimeoutError, type PageListRowSource } from 'src/repository/page-repository';
@@ -47,6 +48,8 @@ type SetupOptions = {
   hasMore?: boolean;
   catalog?: FeedRoleCatalog;
   members?: Record<string, string[]>;
+  /** What the search driver reports; `null` is no driver at all. */
+  capabilities?: SearchDriverCapabilities | Error | null;
 };
 
 const setup = (options: SetupOptions = {}) => {
@@ -64,7 +67,27 @@ const setup = (options: SetupOptions = {}) => {
     findByUsernames: jest.fn(async (names: readonly string[]) => users.filter((u) => names.includes(u.username as string))),
     findByIds: jest.fn(async (ids: readonly string[]) => users.filter((u) => ids.includes(u.id))),
   };
-  const pages = { findFeedPage: jest.fn(async () => ({ rows: options.rows ?? [], hasMore: options.hasMore ?? false })) };
+  const pages = {
+    findFeedPage: jest.fn(async () => ({ rows: options.rows ?? [], hasMore: options.hasMore ?? false })),
+    findFeedCandidates: jest.fn(async () => options.rows ?? []),
+    findReadableFeedPositions: jest.fn(async () => []),
+  };
+  const capabilities = options.capabilities === undefined ? { timeSort: true } : options.capabilities;
+  const driver = {
+    supportsAuthorizationFilter: true,
+    capabilities: jest.fn(async () => {
+      if (capabilities instanceof Error) throw capabilities;
+      return capabilities as SearchDriverCapabilities;
+    }),
+    query: jest.fn(async (): Promise<SearchHits> => ({ total: 0, hits: [] })),
+  };
+  const search = {
+    getDriver: jest.fn(() => (capabilities === null ? null : (driver as unknown as SearchDriver))),
+    resolveViewer: jest.fn((_scope: PageListReadScope, username: string) => ({
+      viewer: { id: OWNER, username },
+      authorization: { level: 'read' as const, authority: 'legacy' as const, allowedPolicyIds: [], allowedClaims: [], modelState: 'unavailable' as const },
+    })),
+  };
   const authorizer = jest.fn<ReturnType<PageListReadAuthorizer>, Parameters<PageListReadAuthorizer>>(async ({ actorId, lifecycle }) => {
     return { kind: 'legacy', authority: 'legacy', actorId, lifecycle } as PageListReadScope;
   });
@@ -78,11 +101,11 @@ const setup = (options: SetupOptions = {}) => {
     readCatalog: jest.fn(async (_actor: FeedRoleActor) => catalog),
     readMembers: jest.fn(async (ids: readonly string[]) => new Map(ids.map((roleId) => [roleId, options.members?.[roleId] ?? []]))),
   };
-  const deps: FeedServiceDependencies = { feeds, users: userRepository, pages, authorizer, access, relations, roleReader };
+  const deps: FeedServiceDependencies = { feeds, users: userRepository, pages, authorizer, access, relations, roleReader, search };
   const setCatalog = (next: FeedRoleCatalog) => {
     catalog = next;
   };
-  return { services: createFeedServices(deps), feeds, userRepository, pages, access, roleReader, setCatalog };
+  return { services: createFeedServices(deps), feeds, userRepository, pages, access, roleReader, setCatalog, driver, search };
 };
 
 const request = (extra: Record<string, unknown> = {}) => ({ name: 'f', visibility: 'private' as const, definition: DEFINITION, ...extra });
@@ -128,10 +151,10 @@ describe('createFeed', () => {
     const result = await services.createFeed({
       actorId: OWNER,
       hasRolesReadScope: false,
-      request: request({ definition: { ...DEFINITION, match: [{ field: 'text', query: 'x' }] } }),
+      request: request({ definition: { ...DEFINITION, exclude: [{ field: 'text', query: 'x' }] } }),
     });
     expect(result).toMatchObject({ kind: 'validation-error' });
-    expect((result as { details: { fieldErrors: Record<string, string[]> } }).details.fieldErrors.definition[0]).toMatch(/^definition\.match\.0\.field: /);
+    expect((result as { details: { fieldErrors: Record<string, string[]> } }).details.fieldErrors.definition[0]).toMatch(/^definition\.exclude\.0\.field: /);
   });
 
   it('refuses a definition that only outgrows the limit once usernames become ids', async () => {
@@ -462,5 +485,117 @@ describe('role conditions', () => {
     expect(await items(s)).toMatchObject({ kind: 'validation-error' });
     expect(s.roleReader.readMembers).not.toHaveBeenCalled();
     expect(s.pages.findFeedPage).not.toHaveBeenCalled();
+  });
+});
+
+describe('keyword conditions', () => {
+  const [DEV, OPS] = [id(50), id(51)];
+  const TEXT: FeedDefinition = { ...DEFINITION, match: [...DEFINITION.match, { field: 'text', query: 'hello' }] };
+  const actor = { actorId: OWNER, hasRolesReadScope: false };
+  const create = (s: ReturnType<typeof setup>, definition = TEXT) => s.services.createFeed({ ...actor, request: request({ definition }) });
+  const patch = (s: ReturnType<typeof setup>, body: object) => s.services.updateFeed({ ...actor, feedId: FEED, request: body });
+  const preview = (s: ReturnType<typeof setup>, definition = TEXT) =>
+    s.services.previewFeed({ ...actor, credential, request: { definition, limit: 5 }, now: DATE });
+  const items = (s: ReturnType<typeof setup>) => s.services.listFeedItems({ ...actor, credential, feedId: FEED, query: { limit: 5 }, now: DATE });
+
+  const REFUSED = [
+    ['unsupported', { timeSort: false }],
+    ['rebuild-required', { timeSort: false, timeSortUnavailableReason: 'rebuild-required' }],
+    ['not-configured', null],
+  ] as const;
+
+  it('searches nothing for a definition without text', async () => {
+    const s = setup({ rows: [] });
+    await create(s, DEFINITION);
+    await patch(s, { definition: DEFINITION });
+    await preview(s, DEFINITION);
+    await items(s);
+    expect(s.search.getDriver).not.toHaveBeenCalled();
+    expect(s.driver.capabilities).not.toHaveBeenCalled();
+    expect(s.driver.query).not.toHaveBeenCalled();
+  });
+
+  it('saves, previews and reads a keyword definition through one capability check per request', async () => {
+    const s = setup({ found: record({ definition: TEXT }) });
+    expect(await create(s)).toMatchObject({ kind: 'ok', response: { feed: { definition: { match: [{}, { field: 'text', query: 'hello' }] } } } });
+    expect(await patch(s, { definition: TEXT })).toMatchObject({ kind: 'ok' });
+    expect(await preview(s)).toEqual({ kind: 'ok', response: { items: [] } });
+    expect(await items(s)).toEqual({ kind: 'ok', response: { items: [] } });
+    expect(s.driver.capabilities).toHaveBeenCalledTimes(4);
+    expect(s.search.getDriver).toHaveBeenCalledTimes(4);
+    expect(s.driver.query).toHaveBeenCalledTimes(2);
+    expect(s.pages.findFeedPage).not.toHaveBeenCalled();
+  });
+
+  it.each(REFUSED)('refuses a %s text definition on write and preview, and marks the clause of a saved one', async (reason, capabilities) => {
+    const s = setup({ found: record({ definition: TEXT }), capabilities });
+    for (const result of [await create(s), await patch(s, { definition: TEXT }), await preview(s)]) {
+      expect(result).toMatchObject({
+        kind: 'validation-error',
+        keywordUnavailableCode: reason,
+        details: { fieldErrors: { definition: [expect.stringMatching(/^definition\.match\.1\.field: /)] } },
+      });
+    }
+    expect(s.feeds.create).not.toHaveBeenCalled();
+    expect(s.feeds.updateByOwner).not.toHaveBeenCalled();
+    expect(await items(s)).toEqual({ kind: 'ok', response: { items: [], degraded: { clauses: ['match.1'] } } });
+    expect(s.driver.query).not.toHaveBeenCalled();
+  });
+
+  it('answers unavailable when the engine cannot be asked or the search fails', async () => {
+    const down = setup({ found: record({ definition: TEXT }), capabilities: new Error('down') });
+    for (const result of [await create(down), await patch(down, { definition: TEXT }), await preview(down), await items(down)]) {
+      expect(result).toEqual({ kind: 'unavailable', keywordUnavailableCode: 'unreachable' });
+    }
+    expect(down.feeds.create).not.toHaveBeenCalled();
+
+    const failing = setup({ found: record({ definition: TEXT }) });
+    failing.driver.query.mockRejectedValue(new Error('search failed'));
+    expect(await items(failing)).toEqual({ kind: 'unavailable', keywordUnavailableCode: 'unreachable' });
+    expect(await preview(failing)).toEqual({ kind: 'unavailable', keywordUnavailableCode: 'unreachable' });
+  });
+
+  it.each([
+    ...REFUSED,
+    ['unreachable', new Error('down')] as const,
+  ])('writes name, description and visibility of a feed without a search call while keyword is %s', async (_reason, capabilities) => {
+    const s = setup({ found: record({ definition: TEXT, visibility: 'workspace' }), capabilities });
+    for (const body of [{ visibility: 'private' }, { name: 'n', description: 'd' }, {}]) expect(await patch(s, body)).toMatchObject({ kind: 'ok' });
+    expect(await patch(s, { definition: DEFINITION })).toMatchObject({ kind: 'ok' });
+    expect(s.search.getDriver).not.toHaveBeenCalled();
+  });
+
+  it('keeps the unknown, private and non-owner answers ahead of the search side', async () => {
+    const s = setup({ found: record({ visibility: 'workspace', ownerId: OTHER }), capabilities: new Error('down') });
+    expect(await patch(s, { definition: TEXT })).toEqual({ kind: 'forbidden' });
+    expect(s.search.getDriver).not.toHaveBeenCalled();
+  });
+
+  it('refuses a role condition under the legacy authority before asking about keywords', async () => {
+    const definition: FeedDefinition = { ...TEXT, match: [...TEXT.match, { field: 'author', roles: [DEV] }] };
+    for (const capabilities of [{ timeSort: true }, null]) {
+      const s = setup({ found: record({ definition }), capabilities, catalog: { available: false, roles: [] } });
+      for (const result of [await items(s), await preview(s, definition), await create(s, definition)]) {
+        expect(result).toMatchObject({ kind: 'validation-error' });
+        expect(result).not.toHaveProperty('keywordUnavailableCode');
+      }
+      expect(s.search.getDriver).not.toHaveBeenCalled();
+    }
+  });
+
+  it('names a hidden role and an unavailable keyword together', async () => {
+    const definition: FeedDefinition = { ...TEXT, match: [...TEXT.match, { field: 'author', roles: [OPS] }] };
+    const s = setup({ found: record({ definition }), capabilities: null });
+    expect(await items(s)).toEqual({ kind: 'ok', response: { items: [], degraded: { clauses: ['match.2.roles', 'match.1'] } } });
+  });
+
+  it('masks a Page read error of a keyword feed with expanded roles', async () => {
+    const definition: FeedDefinition = { ...TEXT, match: [...TEXT.match, { field: 'author', roles: [DEV] }] };
+    const s = setup({ found: record({ definition }), catalog: { available: true, roles: [{ id: DEV, name: 'dev' }] }, members: { [DEV]: [OTHER] } });
+    s.driver.query.mockResolvedValue({ total: 0, hits: [{ id: id(300), path: '/x', updatedAt: '2026-01-01T00:00:00.000Z' }] });
+    s.pages.findFeedCandidates.mockRejectedValueOnce(new Error(`bad filter ${OTHER}`));
+    await expect(items(s)).rejects.toThrow('feed page query failed');
+    s.pages.findFeedCandidates.mockRejectedValueOnce(new FeedPageQueryTimeoutError());
+    expect(await items(s)).toEqual({ kind: 'unavailable' });
   });
 });

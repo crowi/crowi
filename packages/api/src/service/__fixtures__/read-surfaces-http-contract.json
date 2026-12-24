@@ -35,7 +35,7 @@
   "GET /admin/roles/{id}/external-keys": "7dcd11c5ca803d86cd85b6e43440f20e42550b347cac7dded8edb0563c51d228",
   "GET /admin/roles/{id}/members": "43b623d4f105b3df7744364a3d5c607d19deb7e75acf3606fb4988c013df0127",
   "GET /admin/roles/{id}/usage": "a561a5ed2528825356cc29976b9ae2db57fcfc2a3db0ff5578032211321a9738",
-  "GET /admin/search": "401a563eec67b1f0f8b8e40f7b77d3c8d8140b644eaa2f4f24a01b19e174f535",
+  "GET /admin/search": "90403726c8ae0b3203b6f0dd25ebb6b14d26e98c187658d4bb31f464a7e0cbbc",
   "GET /admin/security": "3a790b232d5596ab35e8e080274a797473f271ad214d39eacd90bbf5cf1a6085",
   "GET /admin/storage": "5fa0d06416398223e6078bfe299ff6c8ac0310fd267446255ae58678e066fcd3",
   "GET /admin/users": "02b17cb17e20b8f51360d90dcd55993198e0d59b5e5a3d8bb9170564bdf6828f",

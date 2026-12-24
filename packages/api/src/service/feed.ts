@@ -7,6 +7,7 @@ import {
   type FeedDegraded,
   type FeedItemsRequest,
   type FeedItemsResponse,
+  type FeedKeywordUnavailableCode,
   type FeedListResponse,
   type FeedPreviewRequest,
   type FeedResponse,
@@ -18,16 +19,27 @@ import {
   type ListFeedsRequest,
   type UpdateFeedRequest,
 } from '@crowi/api-contract';
+import type { SearchDriver } from '@crowi/plugin-api';
 import { z } from 'zod';
 
 import type { FeedRecord, FeedRepository, FeedSummaryRecord, FeedUpdateInput } from 'src/repository/feed-repository';
-import { FeedPageQueryTimeoutError, type PageRepository } from 'src/repository/page-repository';
+import { FeedPageQueryTimeoutError, type PageListRowSource, type PageRepository } from 'src/repository/page-repository';
 import type { UserProfileRow, UserRepository } from 'src/repository/user-repository';
 import { decodeFeedCursor, encodeFeedCursor, FeedCursorDecodeError, type FeedPosition, positionOfPageRow } from 'src/service/feed-cursor';
 import { compileFeedQueryPlan, FeedPlanValidationError, type FeedQueryPlan, type StoredFeedDefinition } from 'src/service/feed-query-plan';
 import type { FeedRoleActor, FeedRoleCatalog, FeedRoleReader } from 'src/service/feed-role-reader';
+import {
+  evaluateKeywordFeed,
+  type FeedKeywordAvailability,
+  FeedKeywordUnavailableError,
+  type FeedSearchViewerResolver,
+  feedKeywordUnavailableMessage,
+  getFeedKeywordAvailability,
+  type KeywordFeedEvaluationResult,
+} from 'src/service/feed-search';
 import type { CallerAccessCredential } from 'src/service/page-caller-access';
 import { issuePageListScope, type PageListAccessAuthorizer, type PageListReadAuthorizer } from 'src/service/page-list-read-authorizer';
+import type { PageListReadScope } from 'src/service/page-list-read-scope';
 import { type PageListRelationDependencies, readPageRelationCounts } from 'src/service/page-list-relations';
 import { isViewableUserStatus } from 'src/service/user-profile-status';
 import { isValidObjectId } from 'src/util/object-id';
@@ -48,25 +60,22 @@ export type ListFeedItemsServiceInput = FeedRoleActor &
     query: FeedItemsRequest;
     now: Date;
   }>;
-export type FeedCreateResult = Readonly<{ kind: 'ok'; response: FeedResponse }> | Readonly<{ kind: 'validation-error'; details: FeedValidationDetails }>;
+/** `keywordUnavailableCode` is set when the refusal is about the definition's `text` condition. */
+export type FeedDefinitionRefusal =
+  | Readonly<{ kind: 'validation-error'; details: FeedValidationDetails; keywordUnavailableCode?: FeedKeywordUnavailableCode }>
+  | Readonly<{ kind: 'unavailable'; keywordUnavailableCode?: FeedKeywordUnavailableCode }>;
+export type FeedCreateResult = Readonly<{ kind: 'ok'; response: FeedResponse }> | FeedDefinitionRefusal;
 export type FeedGetResult = Readonly<{ kind: 'ok'; response: FeedResponse }> | Readonly<{ kind: 'not-found' }>;
 export type FeedListResult = Readonly<{ kind: 'ok'; response: FeedListResponse }> | Readonly<{ kind: 'validation-error'; details: FeedValidationDetails }>;
 export type FeedUpdateResult =
   | Readonly<{ kind: 'ok'; response: FeedResponse }>
-  | Readonly<{ kind: 'validation-error'; details: FeedValidationDetails }>
+  | FeedDefinitionRefusal
   | Readonly<{ kind: 'not-found' }>
   | Readonly<{ kind: 'forbidden' }>;
 export type FeedDeleteResult = Readonly<{ kind: 'ok' }> | Readonly<{ kind: 'not-found' }> | Readonly<{ kind: 'forbidden' }>;
 export type FeedAdminDeleteResult = Readonly<{ kind: 'ok' }> | Readonly<{ kind: 'not-found' }>;
-export type FeedPreviewResult =
-  | Readonly<{ kind: 'ok'; response: FeedItemsResponse }>
-  | Readonly<{ kind: 'validation-error'; details: FeedValidationDetails }>
-  | Readonly<{ kind: 'unavailable' }>;
-export type FeedItemsResult =
-  | Readonly<{ kind: 'ok'; response: FeedItemsResponse }>
-  | Readonly<{ kind: 'not-found' }>
-  | Readonly<{ kind: 'validation-error'; details: FeedValidationDetails }>
-  | Readonly<{ kind: 'unavailable' }>;
+export type FeedPreviewResult = Readonly<{ kind: 'ok'; response: FeedItemsResponse }> | FeedDefinitionRefusal;
+export type FeedItemsResult = Readonly<{ kind: 'ok'; response: FeedItemsResponse }> | Readonly<{ kind: 'not-found' }> | FeedDefinitionRefusal;
 
 export const FEED_WORKSPACE_NOTICE =
   'This feed is shared with the workspace. Its name, description, path values, usernames and keyword are visible to every active user, whatever pages they can read. Role names are visible only to readers who can select those roles. Other role entries are hidden and their conditions may be only partially evaluated. Each reader sees only pages they can read. Readers may infer role membership from the authors of matching pages they can read. Do not share a feed if this disclosure is inappropriate.';
@@ -77,12 +86,14 @@ const ROLE_NOT_AVAILABLE_MESSAGE = 'Role is not available to the caller.';
 export type FeedServiceDependencies = Readonly<{
   feeds: FeedRepository;
   /** The same repository instance `access` was built from: caller access finds each row's evidence in it. */
-  pages: Pick<PageRepository, 'findFeedPage'>;
+  pages: Pick<PageRepository, 'findFeedPage' | 'findFeedCandidates' | 'findReadableFeedPositions'>;
   users: Pick<UserRepository, 'findByUsernames' | 'findByIds'>;
   authorizer: PageListReadAuthorizer;
   access: Pick<PageListAccessAuthorizer, 'projectCallerAccess'>;
   relations: PageListRelationDependencies;
   roleReader: FeedRoleReader;
+  /** The active search driver, read once per request, and the bridge from a list scope to what it filters with. */
+  search: Readonly<{ getDriver: () => SearchDriver | null | undefined; resolveViewer: FeedSearchViewerResolver }>;
 }>;
 export type FeedServices = Readonly<{
   createFeed: (input: CreateFeedServiceInput) => Promise<FeedCreateResult>;
@@ -94,6 +105,7 @@ export type FeedServices = Readonly<{
   previewFeed: (input: PreviewFeedServiceInput) => Promise<FeedPreviewResult>;
   listFeedItems: (input: ListFeedItemsServiceInput) => Promise<FeedItemsResult>;
   readRoleCatalog: (actor: FeedRoleActor) => Promise<FeedRoleCatalog>;
+  getKeywordAvailability: () => Promise<FeedKeywordAvailability>;
 }>;
 
 // The wrapper gives a service-level failure the same `definition.<dot path>` messages the HTTP body validation gives.
@@ -156,6 +168,20 @@ const rolesUnavailable = (definition: StoredFeedDefinition): FeedValidationDetai
       rolesOf(condition).length > 0 ? [`definition.${path}.roles: ${FEED_ROLES_UNAVAILABLE_REASON}`] : [],
     ),
   );
+
+type KeywordSearch = Readonly<{ driver: SearchDriver; availability: Extract<FeedKeywordAvailability, { available: true }> }>;
+
+const textIndexOf = (definition: StoredFeedDefinition): number => definition.match.findIndex((condition) => condition.field === 'text');
+
+/** How a write or a preview answers a `text` condition the search side cannot serve. */
+const refuseKeyword = (matchIndex: number, reason: FeedKeywordUnavailableCode): FeedDefinitionRefusal =>
+  reason === 'unreachable'
+    ? { kind: 'unavailable', keywordUnavailableCode: reason }
+    : {
+        kind: 'validation-error',
+        details: fieldError('definition', [`definition.match.${matchIndex}.field: ${feedKeywordUnavailableMessage(reason)}`]),
+        keywordUnavailableCode: reason,
+      };
 
 const toUserRef = (id: string, row: UserProfileRow | undefined): FeedUserRef =>
   row === undefined || isDeletedUserStatus(row.status)
@@ -268,6 +294,23 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
     return { ok: true, value: stored };
   };
 
+  const readKeywordSearch = async (): Promise<Readonly<{ ok: true; value: KeywordSearch }> | Readonly<{ ok: false; reason: FeedKeywordUnavailableCode }>> => {
+    const driver = deps.search.getDriver();
+    const availability = await getFeedKeywordAvailability(driver);
+    if (!availability.available) return { ok: false, reason: availability.reason };
+    return { ok: true, value: { driver: driver as SearchDriver, availability } };
+  };
+
+  /** Asks the search side only for a definition that has a `text` condition. */
+  const keywordSearchFor = async (
+    definition: StoredFeedDefinition,
+  ): Promise<Readonly<{ ok: true; search?: KeywordSearch }> | Readonly<{ ok: false; refusal: FeedDefinitionRefusal }>> => {
+    const matchIndex = textIndexOf(definition);
+    if (matchIndex === -1) return { ok: true };
+    const found = await readKeywordSearch();
+    return found.ok ? { ok: true, search: found.value } : { ok: false, refusal: refuseKeyword(matchIndex, found.reason) };
+  };
+
   const compile = (
     definition: StoredFeedDefinition,
     readerId: string,
@@ -326,7 +369,7 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
     return Object.keys(fieldErrors).length > 0 ? { ok: false, details: { fieldErrors, formErrors: [] } } : { ok: true, value };
   };
 
-  const evaluate = async (input: {
+  type EvaluationInput = Readonly<{
     actorId: string;
     credential: CallerAccessCredential;
     plan: FeedQueryPlan;
@@ -335,19 +378,55 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
     cursor?: FeedPosition;
     since?: FeedPosition;
     limit: number;
-  }): Promise<Readonly<{ kind: 'ok'; response: FeedItemsResponse }> | Readonly<{ kind: 'unavailable' }>> => {
-    const { actorId, credential, plan, degraded, expandedRoles, cursor, since, limit } = input;
-    const scope = await issuePageListScope(deps.authorizer, { actorId, lifecycle: 'live' });
-    let found: Awaited<ReturnType<PageRepository['findFeedPage']>>;
-    try {
-      found = await deps.pages.findFeedPage({ scope, plan, limit, ...(cursor ? { cursor } : {}), ...(since ? { since } : {}) });
-    } catch (err) {
-      if (err instanceof FeedPageQueryTimeoutError) return { kind: 'unavailable' };
-      // The driver error can quote the filter, which holds the member ids of the expanded roles.
-      if (expandedRoles) throw new Error('feed page query failed');
-      throw err;
-    }
-    const { rows, hasMore } = found;
+    now: Date;
+    /** Present whenever the plan has a keyword. */
+    search?: KeywordSearch;
+  }>;
+
+  const selectByMetadata = async (scope: PageListReadScope, input: EvaluationInput): Promise<KeywordFeedEvaluationResult> => {
+    const { plan, cursor, since, limit } = input;
+    const { rows, hasMore } = await deps.pages.findFeedPage({ scope, plan, limit, ...(cursor ? { cursor } : {}), ...(since ? { since } : {}) });
+    const last = rows.at(-1);
+    return {
+      rows,
+      ...(hasMore && last ? { next: positionOfPageRow(last) } : {}),
+      ...(cursor === undefined && rows.length > 0 ? { newest: positionOfPageRow(rows[0]) } : {}),
+    };
+  };
+
+  const selectByKeyword = async (
+    scope: PageListReadScope,
+    input: EvaluationInput,
+    keyword: NonNullable<FeedQueryPlan['keyword']>,
+    { driver, availability }: KeywordSearch,
+  ): Promise<KeywordFeedEvaluationResult | null> => {
+    const { actorId, plan, now, cursor, since, limit } = input;
+    const [reader] = await deps.users.findByIds([actorId]);
+    if (!reader?.username) return null;
+    const viewer = deps.search.resolveViewer(scope, reader.username);
+    if (viewer === null) return { rows: [] };
+    return evaluateKeywordFeed({
+      driver,
+      availability,
+      actorId,
+      scope,
+      ...viewer,
+      plan,
+      keyword,
+      now,
+      ...(cursor ? { cursor } : {}),
+      ...(since ? { since } : {}),
+      limit,
+      pages: deps.pages,
+    });
+  };
+
+  const toItemsResponse = async (
+    scope: PageListReadScope,
+    rows: readonly PageListRowSource[],
+    { actorId, credential, degraded }: EvaluationInput,
+    positions: Pick<KeywordFeedEvaluationResult, 'next' | 'newest'>,
+  ): Promise<FeedItemsResponse> => {
     const [relationsOf, accessMaps] = await Promise.all([
       readPageRelationCounts(
         deps.relations,
@@ -357,16 +436,35 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
       rows.length === 0 ? Promise.resolve([]) : deps.access.projectCallerAccess([{ scope, rows }], credential),
     ]);
     const access = accessMaps[0];
-    const last = rows.at(-1);
     return {
-      kind: 'ok',
-      response: {
-        items: rows.map((row) => ({ ...toPageListRowResponse({ ...row, ...relationsOf(row.id) }), access: access?.get(row.id) ?? null })),
-        ...(hasMore && last ? { nextCursor: encodeFeedCursor(positionOfPageRow(last)) } : {}),
-        ...(cursor === undefined && rows.length > 0 ? { newestCursor: encodeFeedCursor(positionOfPageRow(rows[0])) } : {}),
-        ...(degraded.length > 0 ? { degraded: { clauses: degraded } } : {}),
-      },
+      items: rows.map((row) => ({ ...toPageListRowResponse({ ...row, ...relationsOf(row.id) }), access: access?.get(row.id) ?? null })),
+      ...(positions.next ? { nextCursor: encodeFeedCursor(positions.next) } : {}),
+      ...(positions.newest ? { newestCursor: encodeFeedCursor(positions.newest) } : {}),
+      ...(degraded.length > 0 ? { degraded: { clauses: degraded } } : {}),
     };
+  };
+
+  const evaluate = async (input: EvaluationInput): Promise<Readonly<{ kind: 'ok'; response: FeedItemsResponse }> | FeedDefinitionRefusal> => {
+    const { actorId, plan, expandedRoles, search } = input;
+    const scope = await issuePageListScope(deps.authorizer, { actorId, lifecycle: 'live' });
+    let found: KeywordFeedEvaluationResult | null;
+    try {
+      if (plan.keyword) {
+        if (!search) throw new Error('a keyword plan needs a search driver');
+        found = await selectByKeyword(scope, input, plan.keyword, search);
+      } else {
+        found = await selectByMetadata(scope, input);
+      }
+    } catch (err) {
+      if (err instanceof FeedPageQueryTimeoutError) return { kind: 'unavailable' };
+      if (err instanceof FeedKeywordUnavailableError) return { kind: 'unavailable', keywordUnavailableCode: 'unreachable' };
+      // The driver error can quote the filter, which holds the member ids of the expanded roles.
+      if (expandedRoles) throw new Error('feed page query failed');
+      throw err;
+    }
+    // A reader without a username cannot be described to the search driver.
+    if (found === null) return { kind: 'unavailable' };
+    return { kind: 'ok', response: await toItemsResponse(scope, found.rows, input, found) };
   };
 
   /** The feed as `actorId` may see it; a feed they may not see reads the same as a feed that does not exist. */
@@ -379,11 +477,14 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
 
   return {
     readRoleCatalog: (actor) => deps.roleReader.readCatalog(actor),
+    getKeywordAvailability: () => getFeedKeywordAvailability(deps.search.getDriver()),
 
     createFeed: async ({ actorId, hasRolesReadScope, request }) => {
       const catalog = catalogOf({ actorId, hasRolesReadScope });
       const definition = await resolveDefinition(request.definition, catalog);
       if (!definition.ok) return { kind: 'validation-error', details: definition.details };
+      const keyword = await keywordSearchFor(definition.value);
+      if (!keyword.ok) return keyword.refusal;
       if ((await deps.feeds.countByOwner(actorId)) >= FEED_LIMITS.maxFeedsPerOwner) {
         return {
           kind: 'validation-error',
@@ -435,6 +536,8 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
       if (request.definition !== undefined) {
         const resolved = await resolveDefinition(request.definition, catalog);
         if (!resolved.ok) return { kind: 'validation-error', details: resolved.details };
+        const keyword = await keywordSearchFor(resolved.value);
+        if (!keyword.ok) return keyword.refusal;
         definition = resolved.value;
       }
       const patch: FeedUpdateInput = {
@@ -467,11 +570,13 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
       const catalog = catalogOf(actor);
       const definition = await resolveDefinition(request.definition, catalog);
       if (!definition.ok) return { kind: 'validation-error', details: definition.details };
+      const keyword = await keywordSearchFor(definition.value);
+      if (!keyword.ok) return keyword.refusal;
       const positions = decodePositions({ cursor: request.cursor });
       if (!positions.ok) return { kind: 'validation-error', details: positions.details };
       const planned = await planFor({ definition: definition.value, actor, catalog, now });
       if (!planned.ok) return { kind: 'validation-error', details: planned.details };
-      return evaluate({ actorId, credential, ...planned.value, limit: request.limit, ...positions.value });
+      return evaluate({ actorId, credential, ...planned.value, limit: request.limit, ...positions.value, now, search: keyword.search });
     },
 
     listFeedItems: async ({ actorId, hasRolesReadScope, credential, feedId, query, now }) => {
@@ -484,7 +589,19 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
       const actor = { actorId, hasRolesReadScope };
       const planned = await planFor({ definition: definition.value, actor, catalog: catalogOf(actor), now });
       if (!planned.ok) return { kind: 'validation-error', details: planned.details };
-      return evaluate({ actorId, credential, ...planned.value, limit: query.limit, ...positions.value });
+      const { plan, degraded } = planned.value;
+      let search: KeywordSearch | undefined;
+      if (plan.keyword) {
+        const found = await readKeywordSearch();
+        if (!found.ok) {
+          if (found.reason === 'unreachable') return { kind: 'unavailable', keywordUnavailableCode: found.reason };
+          // A saved feed stays readable: it says which clause cannot be evaluated instead of failing.
+          const clauses = [...new Set([...degraded, `match.${plan.keyword.matchIndex}`])];
+          return { kind: 'ok', response: { items: [], degraded: { clauses } } };
+        }
+        search = found.value;
+      }
+      return evaluate({ actorId, credential, ...planned.value, limit: query.limit, ...positions.value, now, search });
     },
   };
 };

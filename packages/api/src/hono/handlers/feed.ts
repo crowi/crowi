@@ -7,7 +7,9 @@ import {
   deleteFeedRoute,
   FEED_LIMITS,
   FEED_SCHEMA_VERSION,
+  type FeedKeywordUnavailableCode,
   type FeedSchemaResponse,
+  type FeedValidationError,
   feedValidationDetails,
   getFeedRoute,
   getFeedSchemaRoute,
@@ -24,6 +26,7 @@ import type { Context, TypedResponse } from 'hono';
 import type Crowi from 'src/crowi';
 import { FEED_ROLES_UNAVAILABLE_REASON, FEED_WORKSPACE_NOTICE, type FeedServices } from 'src/service/feed';
 import type { FeedRoleActor, FeedRoleCatalog } from 'src/service/feed-role-reader';
+import { type FeedKeywordAvailability, feedKeywordUnavailableMessage } from 'src/service/feed-search';
 import { createRateLimiter } from 'src/util/rate-limit';
 import { resolveRedisKeyspaceIfEnabled } from 'src/util/redis-keyspace';
 import type { ZodError } from 'zod';
@@ -33,15 +36,18 @@ import { createJwtAuth } from '../middleware/auth';
 import { withRateLimit } from '../middleware/rate-limit';
 import { applyScope } from '../middleware/require-scope';
 import { callerCredentialOf } from './_helpers/caller-credential';
-import { FEED_FORBIDDEN_BODY, FEED_NOT_FOUND_BODY, FEED_UNAVAILABLE_BODY } from './_helpers/errors';
+import { FEED_FORBIDDEN_BODY, FEED_NOT_FOUND_BODY, feedUnavailableBody } from './_helpers/errors';
 
 const debug = Debug('crowi:hono:handlers:feed');
 
 export const FEED_PREVIEW_RATE_LIMIT = 60;
 export const FEED_PREVIEW_RATE_WINDOW_MS = 60_000;
 
-export const toValidationError = (details: ReturnType<typeof feedValidationDetails>): ValidationError => ({
-  error: { code: 'VALIDATION_ERROR', message: 'Request validation failed', details },
+export const toValidationError = (
+  details: ReturnType<typeof feedValidationDetails>,
+  keywordUnavailableCode?: FeedKeywordUnavailableCode,
+): FeedValidationError => ({
+  error: { code: 'VALIDATION_ERROR', message: 'Request validation failed', details, ...(keywordUnavailableCode ? { keywordUnavailableCode } : {}) },
 });
 
 export const feedValidationHook = (
@@ -55,7 +61,12 @@ export const feedValidationHook = (
 const conditionDoc = (field: FeedSchemaResponse['conditions'][number]['field'], unavailableReason?: string) =>
   unavailableReason === undefined ? { field, available: true } : { field, available: false, unavailableReason };
 
-export const buildFeedSchemaResponse = (catalog: FeedRoleCatalog): FeedSchemaResponse => ({
+const textConditionDoc = (availability: FeedKeywordAvailability): FeedSchemaResponse['conditions'][number] =>
+  availability.available
+    ? { field: 'text', available: true, indexLagMs: availability.indexLagMs }
+    : { field: 'text', available: false, unavailableReason: feedKeywordUnavailableMessage(availability.reason), unavailableCode: availability.reason };
+
+export const buildFeedSchemaResponse = (catalog: FeedRoleCatalog, availability: FeedKeywordAvailability): FeedSchemaResponse => ({
   schemaVersion: FEED_SCHEMA_VERSION,
   description:
     'Evaluate a feed definition over the pages the caller may read. Items are ordered by (updatedAt desc, _id desc); ' +
@@ -68,7 +79,13 @@ export const buildFeedSchemaResponse = (catalog: FeedRoleCatalog): FeedSchemaRes
     'author.roles selects the pages created by members of the roles named, by the display names listed in roles. ' +
     'A client that picked an id from that list also sends expectedRoleIds, in the same order as roles. ' +
     'Membership is read on every evaluation: a change applies from the next read, without backfill through since, ' +
-    'and readers may infer role membership from the authors of the pages a condition matches.',
+    'and readers may infer role membership from the authors of the pages a condition matches. ' +
+    'text is one keyword per definition, in match only, and keeps the order above (no relevance ranking). The default mongo ' +
+    'driver matches it literally and case-insensitively against the path or the current body; a search engine driver reads ' +
+    'it as its search syntax, so a query with no positive word or phrase matches nothing. A search engine index trails saves ' +
+    'by the indexLagMs of the text condition (the settle time). A keyword evaluation stops after a bounded search scan, so ' +
+    'a response may hold few or no items and still carry nextCursor: keep following it. When polling, keep the newestCursor ' +
+    'of the first response and store it only once nextCursor is absent; a degraded or failed response does not advance it.',
   sort: { by: 'updatedAt', dir: 'desc' },
   limits: { ...FEED_LIMITS },
   withinUnits: ['h', 'd', 'w'],
@@ -82,7 +99,7 @@ export const buildFeedSchemaResponse = (catalog: FeedRoleCatalog): FeedSchemaRes
     conditionDoc('createdAt'),
     conditionDoc('updatedAt'),
     conditionDoc('type'),
-    conditionDoc('text', 'text is not available until keyword feeds are enabled'),
+    textConditionDoc(availability),
   ],
   roles: catalog.roles.map(({ id, name }) => ({ id, name })),
   createdAtMeaning:
@@ -143,13 +160,16 @@ export const registerFeedRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
         noStore(c);
         const result = await services.createFeed({ ...roleActorOf(c), request: c.req.valid('json') });
         debug('createFeed %s', result.kind);
-        return result.kind === 'ok' ? c.json(result.response, 201) : c.json(toValidationError(result.details), 400);
+        if (result.kind === 'ok') return c.json(result.response, 201);
+        if (result.kind === 'unavailable') return c.json(feedUnavailableBody(result.keywordUnavailableCode), 503);
+        return c.json(toValidationError(result.details, result.keywordUnavailableCode), 400);
       },
       feedValidationHook,
     )
     .openapi(getFeedSchemaRoute, async (c) => {
       noStore(c);
-      return c.json(buildFeedSchemaResponse(await services.readRoleCatalog(roleActorOf(c))), 200);
+      const [catalog, availability] = await Promise.all([services.readRoleCatalog(roleActorOf(c)), services.getKeywordAvailability()]);
+      return c.json(buildFeedSchemaResponse(catalog, availability), 200);
     })
     .openapi(
       previewFeedRoute,
@@ -163,8 +183,8 @@ export const registerFeedRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
         });
         debug('previewFeed %s', result.kind);
         if (result.kind === 'ok') return c.json(result.response, 200);
-        if (result.kind === 'unavailable') return c.json(FEED_UNAVAILABLE_BODY, 503);
-        return c.json(toValidationError(result.details), 400);
+        if (result.kind === 'unavailable') return c.json(feedUnavailableBody(result.keywordUnavailableCode), 503);
+        return c.json(toValidationError(result.details, result.keywordUnavailableCode), 400);
       },
       feedValidationHook,
     )
@@ -185,7 +205,8 @@ export const registerFeedRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
         if (result.kind === 'ok') return c.json(result.response, 200);
         if (result.kind === 'forbidden') return c.json(FEED_FORBIDDEN_BODY, 403);
         if (result.kind === 'not-found') return c.json(FEED_NOT_FOUND_BODY, 404);
-        return c.json(toValidationError(result.details), 400);
+        if (result.kind === 'unavailable') return c.json(feedUnavailableBody(result.keywordUnavailableCode), 503);
+        return c.json(toValidationError(result.details, result.keywordUnavailableCode), 400);
       },
       feedValidationHook,
     )
@@ -211,8 +232,8 @@ export const registerFeedRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app
         debug('listFeedItems %s %s', id, result.kind);
         if (result.kind === 'ok') return c.json(result.response, 200);
         if (result.kind === 'not-found') return c.json(FEED_NOT_FOUND_BODY, 404);
-        if (result.kind === 'unavailable') return c.json(FEED_UNAVAILABLE_BODY, 503);
-        return c.json(toValidationError(result.details), 400);
+        if (result.kind === 'unavailable') return c.json(feedUnavailableBody(result.keywordUnavailableCode), 503);
+        return c.json(toValidationError(result.details, result.keywordUnavailableCode), 400);
       },
       feedValidationHook,
     );

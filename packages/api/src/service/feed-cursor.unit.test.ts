@@ -5,7 +5,7 @@ const b64 = (text: string) => Buffer.from(text, 'utf8').toString('base64url');
 
 describe('feed cursor', () => {
   it('round-trips a dated and an undated position without padding', () => {
-    for (const updatedAt of [new Date('2026-05-01T12:34:56.789Z'), new Date(0), null]) {
+    for (const updatedAt of [new Date('2026-05-01T12:34:56.789Z'), new Date(0), new Date(-1), new Date('1931-04-05T06:07:08.009Z'), null]) {
       const cursor = encodeFeedCursor({ updatedAt, id: ID });
       expect(cursor).not.toContain('=');
       expect(decodeFeedCursor(cursor)).toEqual({ updatedAt, id: ID });
@@ -18,7 +18,8 @@ describe('feed cursor', () => {
     ['upper case hex', b64(`f1|1|${ID.toUpperCase()}`)],
     ['a short id', b64('f1|1|0123')],
     ['a leading zero', b64(`f1|01|${ID}`)],
-    ['a negative time', b64(`f1|-1|${ID}`)],
+    ['a negative zero', b64(`f1|-0|${ID}`)],
+    ['a negative time with a leading zero', b64(`f1|-01|${ID}`)],
     ['a time out of range', b64(`f1|9999999999999999|${ID}`)],
     ['trailing data', b64(`f1|1|${ID}|x`)],
     ['padding', `${b64(`f1|1|${ID}`)}=`],

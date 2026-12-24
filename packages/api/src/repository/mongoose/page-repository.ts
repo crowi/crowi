@@ -24,7 +24,13 @@ import type {
   PortalCandidate,
 } from '../page-repository';
 import { FeedPageQueryTimeoutError } from '../page-repository';
-import { buildFeedPageFilter, buildFeedPageOptions } from './feed-query-filter';
+import {
+  buildFeedCandidateFilter,
+  buildFeedPageFilter,
+  buildFeedPageOptions,
+  buildReadableFeedPositionsFilter,
+  FEED_QUERY_MAX_TIME_MS,
+} from './feed-query-filter';
 
 /** What one view authorization decided, kept for the reads that follow it: the Page row and Revision it allowed, who for, and the access snapshot it was decided under. */
 export type PageViewReadRecord = {
@@ -163,6 +169,18 @@ export const createMongoosePageRepository = (
   const sortDirection = (order: PageListOptions['order']): 1 | -1 => (order === 'asc' ? 1 : -1);
   const excludedObjectIds = (ids: readonly string[]): Types.ObjectId[] => ids.map((id) => new Types.ObjectId(id));
 
+  const rethrowFeedQueryError = (err: unknown): never => {
+    if ((err as { code?: unknown }).code === MAX_TIME_MS_EXPIRED) throw new FeedPageQueryTimeoutError('the feed query timed out');
+    throw err;
+  };
+
+  // Hydrated on purpose: the access projection needs the documents and the evidence they were read with.
+  const toFeedRows = async (crowiInstance: Crowi, scope: PageListReadScope, found: PageDocument[]) => {
+    const populated = (await pages.populate(found, [{ path: 'creator' }, { path: 'lastUpdateUser' }])) as unknown as PageDocument[];
+    const withRevisions = await populateCanonicalRevisions(crowiInstance, populated, { author: true, select: PAGE_LIST_REVISION_SELECT });
+    return toListResult(scope, withRevisions, 0).rows;
+  };
+
   return {
     viewStorage,
     listStorage,
@@ -175,13 +193,36 @@ export const createMongoosePageRepository = (
         // Authorization is inside the filter: nothing is dropped from the rows afterwards.
         found = await pages.find(buildFeedPageFilter(selection)).sort(sort).limit(fetchLimit).select(PAGE_LIST_PAGE_SELECT).maxTimeMS(maxTimeMS).exec();
       } catch (err) {
-        if ((err as { code?: unknown }).code === MAX_TIME_MS_EXPIRED) throw new FeedPageQueryTimeoutError('the feed query timed out');
-        throw err;
+        return rethrowFeedQueryError(err);
       }
-      // Hydrated on purpose: the access projection needs the documents and the evidence they were read with.
-      const populated = (await pages.populate(found.slice(0, limit), [{ path: 'creator' }, { path: 'lastUpdateUser' }])) as unknown as PageDocument[];
-      const withRevisions = await populateCanonicalRevisions(crowi, populated, { author: true, select: PAGE_LIST_REVISION_SELECT });
-      return { rows: toListResult(selection.scope, withRevisions, 0).rows, hasMore: found.length > limit };
+      return { rows: await toFeedRows(crowi, selection.scope, found.slice(0, limit)), hasMore: found.length > limit };
+    },
+    // Primary-pinned, as the search walk is: a secondary could still be behind the positions the search driver reported.
+    findFeedCandidates: async (input) => {
+      if (!crowi) throw new Error('findFeedCandidates needs the repository to be built with crowi');
+      if (input.candidates.length === 0) return [];
+      let found: PageDocument[];
+      try {
+        found = await pages.find(buildFeedCandidateFilter(input)).select(PAGE_LIST_PAGE_SELECT).read('primary').maxTimeMS(FEED_QUERY_MAX_TIME_MS).exec();
+      } catch (err) {
+        return rethrowFeedQueryError(err);
+      }
+      return toFeedRows(crowi, input.scope, found);
+    },
+    findReadableFeedPositions: async (input) => {
+      if (input.candidates.length === 0) return [];
+      try {
+        const found = await pages
+          .find(buildReadableFeedPositionsFilter(input))
+          .select('_id updatedAt')
+          .read('primary')
+          .maxTimeMS(FEED_QUERY_MAX_TIME_MS)
+          .lean<{ _id: Types.ObjectId; updatedAt: Date }[]>()
+          .exec();
+        return found.map((doc) => ({ id: toStringId(doc._id), updatedAt: doc.updatedAt }));
+      } catch (err) {
+        return rethrowFeedQueryError(err);
+      }
     },
     // Primary-pinned: a secondary could still show a Page that was just deleted.
     existsForRelationWrite: async (pageId) =>
