@@ -73,6 +73,7 @@ import {
   inviteAcceptRoutes,
   meRoutes,
   meTwoFactorRoutes,
+  passkeyRoutes,
   accessTokenRoutes,
   oauthSessionRoutes,
   oauthRoutes,
@@ -167,6 +168,13 @@ import {
   TwoFactorSelfServiceErrorSchema,
   TwoFactorSetupResponseSchema,
   TwoFactorStatusResponseSchema,
+  PasskeyCapabilitySchema,
+  PasskeyMutationResponseSchema,
+  PasskeyOptionsResponseSchema,
+  PasskeyRegistrationAuthorizeResponseSchema,
+  PasskeyRegistrationStartResponseSchema,
+  PasskeyStatusSchema,
+  PasskeySummarySchema,
   ListAttachmentsResponseSchema,
   ListDraftsResponseSchema,
   ListPagesRequestSchema,
@@ -293,6 +301,15 @@ const schemas = [
   ['TwoFactorAcknowledgeResponse', TwoFactorAcknowledgeResponseSchema],
   ['TwoFactorDisableResponse', TwoFactorDisableResponseSchema],
   ['TwoFactorSelfServiceError', TwoFactorSelfServiceErrorSchema],
+
+  // passkeys
+  ['PasskeyCapability', PasskeyCapabilitySchema],
+  ['PasskeyStatus', PasskeyStatusSchema],
+  ['PasskeySummary', PasskeySummarySchema],
+  ['PasskeyOptionsResponse', PasskeyOptionsResponseSchema],
+  ['PasskeyRegistrationStartResponse', PasskeyRegistrationStartResponseSchema],
+  ['PasskeyRegistrationAuthorizeResponse', PasskeyRegistrationAuthorizeResponseSchema],
+  ['PasskeyMutationResponse', PasskeyMutationResponseSchema],
 
   // user / shared
   ['UserPublic', UserPublicSchema],
@@ -459,6 +476,8 @@ const routeGroups = [
   oauthSessionRoutes,
   // Self-service two-factor settings, also under `/me/*`.
   meTwoFactorRoutes,
+  // Passkey sign-in and the `/me/passkeys*` settings (RFC-0031).
+  passkeyRoutes,
   // RFC-0010 Phase 3 — OAuth authorization-server endpoints (authorize /
   // token / revoke / discovery). Registered after access-token to mirror
   // the buildHonoApp chain.

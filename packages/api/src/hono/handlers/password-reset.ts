@@ -13,10 +13,12 @@ import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 
 import type Crowi from 'src/crowi';
-import { NEXT_API_CREDENTIAL_VERSION } from 'src/service/api-credential-version';
+import { CREDENTIAL_FENCE_COUNTERS, credentialFenceUpdate } from 'src/service/mfa-reset';
+import { recordPasskeyRecovery } from 'src/service/passkey-notice';
+import { PASSKEY_IDS_SELECT, recoveryPostImage } from 'src/service/recovery-image';
 import { completeInteractiveAuth } from 'src/service/interactive-auth';
 import { mintPasswordResetUrl } from 'src/service/password-reset-link';
-import { isTotpEnabled, versionMatch } from 'src/models/user-authentication-state';
+import { isTotpEnabled, MFA_NO_ATTEMPTS, versionMatch } from 'src/models/user-authentication-state';
 import { createMailTokenUtil } from 'src/util/mail-token';
 
 import type { CrowiHonoBindings } from '../app';
@@ -190,39 +192,35 @@ export const registerPasswordResetRoutes = <E extends OpenAPIHono<CrowiHonoBindi
         // Hashing goes through the model's `setPassword` on the in-memory
         // doc; only the resulting hash is handed to the atomic update, so
         // there is no second write that could land without the guard.
-        const saved = await User.findOneAndUpdate(
+        const before = await User.findOneAndUpdate(
           // Rows written before the field existed carry no
           // `passwordResetGeneration`; `null` matches those as well as an
           // explicit 0, which is the generation their links carry.
           // Two-factor must still be off and no credential change may have landed since the account was read.
           {
             _id: user._id,
+            status: User.STATUS_ACTIVE,
             passwordResetGeneration: versionMatch(tokenGeneration),
             'mfa.totp.enabledAt': null,
             mfaFenceVersion: versionMatch(user.mfaFenceVersion ?? 0),
           },
-          // `authVersion` moves too: a reset is the "I lost control of this
-          // account" door, so it has to evict whoever else is holding a
-          // session exactly like the self-service change does. Leaving it
-          // out would mean changing your password logs an attacker out but
-          // resetting it does not.
-          // `$literal`: a bcrypt hash starts with `$`, which the pipeline would
-          // otherwise read as a field path.
+          // Every fence moves: a reset is the "I lost control of this account" door, so it has to evict whoever
+          // else holds a session or a passkey exactly like the self-service change evicts sessions.
+          // `$literal`: a bcrypt hash starts with `$`, which the pipeline would otherwise read as a field path.
           [
-            {
-              $set: {
-                password: { $literal: user.password },
-                passwordResetGeneration: { $add: [{ $ifNull: ['$passwordResetGeneration', 0] }, 1] },
-                authVersion: { $add: [{ $ifNull: ['$authVersion', 0] }, 1] },
-                apiCredentialVersion: NEXT_API_CREDENTIAL_VERSION,
-              },
-            },
+            { $set: { ...credentialFenceUpdate(), password: { $literal: user.password }, mfaChallenges: [], mfaAttempts: MFA_NO_ATTEMPTS } },
+            { $unset: 'mfa.passkeys' },
           ],
-          { returnDocument: 'after', updatePipeline: true },
-        );
-        if (!saved) {
+          { returnDocument: 'before', updatePipeline: true },
+        ).select(PASSKEY_IDS_SELECT);
+        if (!before) {
           return c.json(INVALID_TOKEN_BODY, 401);
         }
+        const { user: saved, passkeysRemoved } = recoveryPostImage(crowi, before, {
+          raise: CREDENTIAL_FENCE_COUNTERS,
+          set: { password: user.password, mfaChallenges: [], mfaAttempts: MFA_NO_ATTEMPTS },
+        });
+        await recordPasskeyRecovery(crowi, { user: saved, removed: passkeysRemoved, source: 'web', actorId: saved._id });
 
         // Not enrolled when read above. An enrollment that landed in between yields
         // a challenge or rejection instead of tokens, which is a plain failure here.

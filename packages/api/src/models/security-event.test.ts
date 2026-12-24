@@ -33,6 +33,21 @@ describe('models/security-event', () => {
     expect(await listSecurityEvents(crowi, { userId, limit: 10 })).toEqual([]);
   });
 
+  it('takes the passkey kinds with their closed metadata, and nothing that names a key', async () => {
+    const userId = new Types.ObjectId();
+    for (const kind of ['passkey.registered', 'passkey.renamed', 'passkey.removed', 'passkey.recovery', 'passkey.authentication_rejected'] as const) {
+      await appendSecurityEvent(crowi, { ...base(userId), kind, metadata: { factor: 'webauthn', source: 'web' } });
+    }
+    for (const rejection of ['verification', 'counter', 'conflict'] as const) {
+      await appendSecurityEvent(crowi, { ...base(userId), kind: 'passkey.authentication_rejected', metadata: { rejection } });
+    }
+    await expect(appendSecurityEvent(crowi, { ...base(userId), kind: 'passkey.removed', metadata: { credentialId: 'abc' } } as never)).rejects.toThrow(
+      RangeError,
+    );
+    await expect(appendSecurityEvent(crowi, { ...base(userId), metadata: { rejection: 'Passkey' } } as never)).rejects.toThrow(RangeError);
+    expect(await listSecurityEvents(crowi, { userId, limit: 20 })).toHaveLength(8);
+  });
+
   it('exports no way to update or delete a row', () => {
     expect(Object.keys(securityEvent).filter((name) => /update|delete|remove|model/i.test(name))).toEqual([]);
   });

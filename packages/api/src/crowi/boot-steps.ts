@@ -144,6 +144,16 @@ export const ALL_BOOT_STEPS: BootStep[] = [
     },
   },
   {
+    name: 'passkeyCapability',
+    layer: 'config',
+    // After the migrations, so the count of stored keys is read from indexed data.
+    after: ['config', 'models', 'bootMigrations'],
+    debugLabel: 'reportPasskeyCapabilityAtBoot',
+    run: async (crowi) => {
+      await crowi.reportPasskeyCapabilityAtBoot();
+    },
+  },
+  {
     name: 'relationUniqueIndexes',
     layer: 'config',
     // Only reachable once every blocking preflight migration has been
@@ -234,6 +244,8 @@ export const CLI_SKIP_STEPS: ReadonlySet<string> = new Set([
   // artifacts and reserves stdout for command output, not boot notes.
   'artifactPolicy',
   'bootMigrations',
+  // A server diagnostic, like `artifactPolicy`.
+  'passkeyCapability',
   'relationUniqueIndexes',
   'accessPolicyBootstrap',
   'seedOAuthClients',

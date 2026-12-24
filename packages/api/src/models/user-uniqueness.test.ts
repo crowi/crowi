@@ -75,6 +75,33 @@ describe('User uniqueness indexes', () => {
     await User.deleteMany({ _id: { $in: [original._id, reclaim._id] } });
   });
 
+  it('erases every second factor and passkey in the same update as the tombstone', async () => {
+    const user = await new User({ name: 'Keys', username: 'uniqtest-keys', email: 'keys-uniqtest@example.com', status: User.STATUS_ACTIVE }).save();
+    await User.collection.updateOne(
+      { _id: user._id },
+      {
+        $set: {
+          mfa: { totp: { enabledAt: new Date() }, passkeys: [{ id: 'k', credentialId: 'deleted-key' }], passkeyUserHandle: 'deleted-handle' },
+          mfaChallenges: [{ tokenHash: 'h' }],
+          lastUsedTotpStep: 4,
+        },
+      },
+    );
+    await new Promise<void>((resolve, reject) => user.statusDelete((err: Error | null) => (err ? reject(err) : resolve())));
+    const row = (await User.collection.findOne({ _id: user._id }))!;
+    expect(row.mfa).toEqual({});
+    expect(row).toMatchObject({
+      password: '',
+      mfaChallenges: [],
+      lastUsedTotpStep: null,
+      authVersion: 1,
+      passwordResetGeneration: 1,
+      activationGeneration: 1,
+      apiCredentialVersion: 2,
+    });
+    await User.deleteMany({ _id: user._id });
+  });
+
   it('keeps two tombstoned (deleted) users from colliding on the shared sentinel', async () => {
     const a = await new User({ name: 'Del A', username: 'uniqtest-del-a', email: 'del-a-uniqtest@example.com', status: User.STATUS_ACTIVE }).save();
     const b = await new User({ name: 'Del B', username: 'uniqtest-del-b', email: 'del-b-uniqtest@example.com', status: User.STATUS_ACTIVE }).save();

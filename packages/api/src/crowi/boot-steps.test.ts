@@ -81,7 +81,7 @@ describe('resolveBootOrder', () => {
 });
 
 describe('ALL_BOOT_STEPS', () => {
-  it('declares each of the 16 runInitLayers steps exactly once', () => {
+  it('declares each of the 17 runInitLayers steps exactly once', () => {
     const names = ALL_BOOT_STEPS.map((s) => s.name);
     expect(names).toEqual([
       'encryption',
@@ -93,6 +93,7 @@ describe('ALL_BOOT_STEPS', () => {
       'config',
       'artifactPolicy',
       'bootMigrations',
+      'passkeyCapability',
       'relationUniqueIndexes',
       'accessPolicyBootstrap',
       'seedOAuthClients',
@@ -111,6 +112,15 @@ describe('ALL_BOOT_STEPS', () => {
   it("resolveBootOrder(ALL_BOOT_STEPS, { skip: CLI_SKIP_STEPS }) matches initForCli()'s current execution order (AC-4/AC-6)", () => {
     const order = resolveBootOrder(ALL_BOOT_STEPS, { skip: CLI_SKIP_STEPS }).map((s) => s.name);
     expect(order).toEqual(['encryption', 'database', 'models', 'activationState', 'cutoverState', 'config', 'renderer', 'plugins']);
+  });
+
+  it('reports passkey availability after the index migrations, and never from the CLI', async () => {
+    const names = resolveBootOrder(ALL_BOOT_STEPS).map((s) => s.name);
+    expect(names.indexOf('passkeyCapability')).toBeGreaterThan(names.indexOf('bootMigrations'));
+    expect(CLI_SKIP_STEPS.has('passkeyCapability')).toBe(true);
+    const reportPasskeyCapabilityAtBoot = jest.fn(async () => undefined);
+    await ALL_BOOT_STEPS.find((s) => s.name === 'passkeyCapability')!.run({ reportPasskeyCapabilityAtBoot } as never, { mode: 'server' });
+    expect(reportPasskeyCapabilityAtBoot).toHaveBeenCalledTimes(1);
   });
 
   it("CLI_SKIP_STEPS names are all declared in ALL_BOOT_STEPS (no stale/typo'd entries)", () => {
@@ -139,6 +149,7 @@ describe('ALL_BOOT_STEPS', () => {
       config: 'setupConfig',
       artifactPolicy: 'checkArtifactPolicy',
       bootMigrations: 'runBootMigrations',
+      passkeyCapability: 'reportPasskeyCapabilityAtBoot',
       relationUniqueIndexes: 'ensureRelationUniqueIndexes',
       accessPolicyBootstrap: 'ensureAccessPolicyBootstrap',
       seedOAuthClients: 'seedOAuthClients',

@@ -14,9 +14,11 @@ import { checkWsCredential } from 'src/util/ws-credential';
 import {
   classifyTwoFactorRecoveryIdentifier,
   disableTwoFactorByOperator,
+  purgePasskeysWhileStopped,
   resolveTwoFactorRecoveryTarget,
   TWO_FACTOR_RECOVERY_USER_PROJECTION,
 } from './mfa-operator-recovery';
+import * as mfaReset from './mfa-reset';
 
 const User = () => crowi.model('User');
 const seed = async (tag: string, { username, admin = false }: { username?: string; admin?: boolean } = {}) => {
@@ -85,7 +87,9 @@ describe('service/mfa-operator-recovery', () => {
       email: 'recover-resolve@example.com',
       name: 'recover-resolve',
       status: 'active',
+      lang: 'en',
       twoFactorEnabled: false,
+      passkeyCount: 0,
     };
     for (const identifier of [String(user._id), 'Recover-Resolve@Example.COM', 'First.Last']) {
       expect(await resolveTwoFactorRecoveryTarget(crowi, { identifier })).toEqual({ ok: true, target });
@@ -119,7 +123,7 @@ describe('service/mfa-operator-recovery', () => {
     const before = await row(user._id);
     expect(crowi.redis).toBeNull();
 
-    expect(await disable(user._id)).toEqual({ ok: true, changed: true, auditRecorded: true, linkedProviders: [] });
+    expect(await disable(user._id)).toEqual({ ok: true, changed: true, auditRecorded: true, linkedProviders: [], passkeysRemoved: 0 });
 
     expectReset(before, await row(user._id));
     expect(await events(user._id)).toEqual([expect.objectContaining({ kind: 'two_factor.admin_reset', actorId: null, reason: 'lost device' })]);
@@ -201,6 +205,86 @@ describe('service/mfa-operator-recovery', () => {
     select.mockRestore();
   });
 
+  describe('passkeys', () => {
+    const withKeys = async (tag: string, rpIds: string[], options: { totp?: boolean; status?: number } = {}) => {
+      const user = options.totp ? await enrolled(tag) : await seed(tag);
+      const passkeys = rpIds.map((rpId, i) => ({ id: `${i}`, credentialId: `${tag}-${i}`, rpId }));
+      await User().collection.updateOne(
+        { _id: user._id },
+        { $set: { 'mfa.passkeys': passkeys, 'mfa.passkeyUserHandle': `${tag}-handle`, ...(options.status ? { status: options.status } : {}) } },
+      );
+      return user;
+    };
+
+    it.each([
+      ['passkeys only', { totp: false }],
+      ['two-factor and passkeys', { totp: true }],
+    ])('resets an account with %s once, counting the keys without loading them', async (label, { totp }) => {
+      const user = await withKeys(`recover-pk-${label.replaceAll(' ', '-')}`, ['a.example.com', 'b.example.com'], { totp });
+      const before = await row(user._id);
+      expect(await resolveTwoFactorRecoveryTarget(crowi, { identifier: String(user._id) })).toMatchObject({
+        target: { twoFactorEnabled: totp, passkeyCount: 2 },
+      });
+
+      expect(await disable(user._id)).toMatchObject({ ok: true, changed: true, passkeysRemoved: 2 });
+
+      const after = await row(user._id);
+      expectReset(before, after);
+      expect(after.mfa).toEqual({ passkeyUserHandle: expect.any(String) });
+      expect((await events(user._id)).map((e) => e.kind).sort()).toEqual(['passkey.recovery', 'two_factor.admin_reset']);
+      expect(await disable(user._id)).toEqual({ ok: true, changed: false });
+    });
+
+    it('neither mails nor boots plugins itself: the CLI sends the notice after it returns', async () => {
+      const user = await withKeys('recover-pk-quiet', ['a.example.com']);
+      const plugins = jest.spyOn(crowi, 'setupPlugins');
+      const notice = jest.spyOn(crowi.getMailer(), 'sendPasskeyNotice');
+
+      expect(await disable(user._id)).toMatchObject({ changed: true, passkeysRemoved: 1 });
+
+      expect(plugins).not.toHaveBeenCalled();
+      expect(notice).not.toHaveBeenCalled();
+      plugins.mockRestore();
+      notice.mockRestore();
+    });
+
+    it('reports no change when the factors went away between the check and the reset', async () => {
+      const user = await withKeys('recover-pk-raced', ['a.example.com']);
+      const reset = jest.spyOn(mfaReset, 'resetAllCredentials').mockResolvedValueOnce({ ok: false, reason: 'nothing-to-reset' });
+      expect(await disable(user._id)).toEqual({ ok: true, changed: false });
+      reset.mockRestore();
+    });
+
+    it('purges every key of every account and every challenge, and only touches accounts that had keys', async () => {
+      await User().updateMany({}, { $unset: { 'mfa.passkeys': '' } });
+      const active = await withKeys('purge-active', ['a.example.com', 'b.example.com'], { totp: true });
+      const suspended = await withKeys('purge-suspended', ['a.example.com'], { status: User().STATUS_SUSPENDED });
+      const untouched = await seed('purge-none');
+      await crowi.model('WebAuthnChallenge').collection.insertOne({ _id: 'x' as never, kind: 'budget', expiresAt: new Date() });
+      const before = await Promise.all([row(active._id), row(suspended._id), row(untouched._id)]);
+
+      const fail = jest.spyOn(User(), 'updateMany').mockRejectedValueOnce(new Error('down') as never);
+      await expect(purgePasskeysWhileStopped(crowi)).rejects.toThrow('down');
+      fail.mockRestore();
+      expect((await row(active._id)).mfa.passkeys).toHaveLength(2);
+
+      expect(await purgePasskeysWhileStopped(crowi)).toEqual({ affectedAccounts: 2, remainingPasskeys: 0, remainingChallenges: 0 });
+      const after = await Promise.all([row(active._id), row(suspended._id), row(untouched._id)]);
+      for (const index of [0, 1]) {
+        expect(after[index].mfa.passkeys).toBeUndefined();
+        expect(after[index].authVersion).toBe((before[index].authVersion ?? 0) + 1);
+        expect(after[index].mfaFenceVersion).toBe((before[index].mfaFenceVersion ?? 0) + 1);
+        expect(after[index].mfa.passkeyUserHandle).toBe(before[index].mfa.passkeyUserHandle);
+        expect(after[index].password).toBe(before[index].password);
+      }
+      expect(after[0].mfa.totp).toEqual(before[0].mfa.totp);
+      expect(after[2]).toEqual(before[2]);
+      // Run again, and again after an older build reset something and the wiki was upgraded.
+      await User().collection.updateOne({ _id: active._id }, { $inc: { authVersion: 1 } });
+      expect(await purgePasskeysWhileStopped(crowi)).toEqual({ affectedAccounts: 0, remainingPasskeys: 0, remainingChallenges: 0 });
+    });
+  });
+
   describe('boot without Config (separate process)', () => {
     const API_PACKAGE_DIR = path.resolve(__dirname, '..', '..');
     const WORKER_PATH = path.join('src', 'test', 'mfa-recovery-boot-worker.ts');
@@ -253,6 +337,37 @@ describe('service/mfa-operator-recovery', () => {
       expect(report).toMatchObject({ resolved: { ok: true }, result: { ok: true, changed: true } });
       expectReset(before, await row(user._id));
       expect(await events(user._id)).toEqual([expect.objectContaining({ kind: 'two_factor.admin_reset' })]);
+    });
+
+    it('resets a passkey-only account and purges, without a key', async () => {
+      const user = await seed('recover-boot-passkey');
+      await User().collection.updateOne({ _id: user._id }, { $set: { 'mfa.passkeys': [{ id: 'k', credentialId: 'boot-key' }] } });
+      const reset = await runWorker(null, ['without-config', String(user._id)]);
+      expect({ code: reset.code, stderr: reset.code === 0 ? '' : reset.stderr }).toEqual({ code: 0, stderr: '' });
+      expect(JSON.parse(reset.stdout.trim())).toMatchObject({ result: { ok: true, changed: true, passkeysRemoved: 1 } });
+
+      await User().collection.updateOne({ _id: user._id }, { $set: { 'mfa.passkeys': [{ id: 'k', credentialId: 'boot-key' }] } });
+      const purged = await runWorker(null, ['without-config', 'purge']);
+      expect({ code: purged.code, stderr: purged.code === 0 ? '' : purged.stderr }).toEqual({ code: 0, stderr: '' });
+      expect(JSON.parse(purged.stdout.trim())).toMatchObject({ purged: { remainingPasskeys: 0, remainingChallenges: 0 } });
+    });
+
+    it('sends the passkey notice from a directory that is not the api package and has no templates', async () => {
+      const Config = crowi.model('Config').collection;
+      const sealed = (await Config.findOne({ key: CONFIG_KEY }))!;
+      await Config.deleteOne({ key: CONFIG_KEY });
+      await crowi.getConfigService().saveConfigValue('crowi', 'mail:from', 'wiki@example.com');
+      try {
+        const { code, stdout, stderr } = await runWorker(null, ['default', 'notice']);
+
+        expect({ code, stderr: code === 0 ? '' : stderr }).toEqual({ code: 0, stderr: '' });
+        const report = JSON.parse(stdout.trim().split('\n').at(-1)!);
+        expect(report.outcome).toBe('sent');
+        expect(report.html).toContain('<html');
+      } finally {
+        await Config.deleteOne({ ns: 'crowi', key: 'mail:from' });
+        await Config.insertOne(sealed);
+      }
     });
 
     it('control: the default CLI boot fails on the encrypted Config row without a key', async () => {

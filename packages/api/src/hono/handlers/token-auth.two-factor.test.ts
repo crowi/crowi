@@ -126,6 +126,17 @@ describe('two-factor sign-in over HTTP', () => {
     });
   });
 
+  describe('refresh of a passkey session', () => {
+    it('keeps amr webauthn and the sign-in time', async () => {
+      const user = (await User().findById(userId))!;
+      const authTime = Math.floor(Date.now() / 1000) - 100;
+      const { refreshToken } = createJwtUtil(crowi).generateTokens(user, { amr: ['webauthn'], authTime });
+      const res = await request(app).post('/api/auth/refresh').send({ refreshToken });
+      expect(res.status).toBe(200);
+      expect(claimsOf(res.body.accessToken)).toMatchObject({ amr: ['webauthn'], authTime });
+    });
+  });
+
   describe('POST /auth/two-factor/verify', () => {
     it('signs in with a TOTP code once, advancing the replay watermark', async () => {
       const challenge = await pending();
@@ -307,7 +318,7 @@ describe('two-factor sign-in over HTTP', () => {
     });
   });
 
-  it('POST /auth/logout drops the pre-auth cookie and leaves the access token cookie alone', async () => {
+  it('POST /auth/logout drops the pre-auth cookies and leaves the access token cookie alone', async () => {
     const { user } = await createTestUser({ name: 'Out', username: 'two-factor-out', email: 'two-factor-out@example.com' });
     const { accessToken } = createJwtUtil(crowi).generateTokens(user);
 
@@ -315,8 +326,9 @@ describe('two-factor sign-in over HTTP', () => {
 
     expect(res.status).toBe(200);
     const cookies = ([] as string[]).concat(res.headers['set-cookie'] ?? []);
-    expect(cookies).toHaveLength(1);
-    expect(cookies[0]).toMatch(/^crowi\.preauth=;.*Max-Age=0.*Path=\/api/);
+    expect(cookies).toHaveLength(2);
+    expect(cookies[0]).toMatch(/^crowi\.preauth=;.*Max-Age=0.*Path=\/api$/);
+    expect(cookies[1]).toMatch(/^crowi\.passkey-preauth=;.*Max-Age=0.*Path=\/api\/auth\/passkeys$/);
   });
 
   describe('per-IP limit', () => {

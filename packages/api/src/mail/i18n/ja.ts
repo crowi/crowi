@@ -51,6 +51,20 @@ export const ja: MailCatalog = {
     intro: 'あなたのアカウントのパスワードが変更されたことをお知らせします。',
     ignoreNote: 'この変更に心当たりがない場合は、ただちにパスワードを再設定し、管理者に連絡してください。',
   },
+  passkeyAdded: {
+    subject: '{{ appTitle }} のアカウントにパスキーが追加されました',
+    preheader: 'パスキーが追加されました。',
+    heading: 'パスキーが追加されました',
+    intro: 'お使いのアカウントに、サインインに使える新しいパスキーが追加されました。',
+    ignoreNote: '心当たりがない場合は、管理者に連絡してください。',
+  },
+  passkeyRemoved: {
+    subject: '{{ appTitle }} のアカウントからパスキーが削除されました',
+    preheader: 'パスキーが削除されました。',
+    heading: 'パスキーが削除されました',
+    intro: 'お使いのアカウントのパスキーは、サインインに使えなくなりました。',
+    ignoreNote: '心当たりがない場合は、管理者に連絡してください。',
+  },
   adminApprovalPending: {
     subject: '{{ appTitle }} に承認待ちのユーザーがいます',
     preheader: '自己登録したユーザーの承認が必要です。',

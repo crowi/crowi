@@ -21,10 +21,10 @@ export interface TokenPair {
   expiresIn: number;
 }
 
-export interface InteractiveAuthSource {
-  kind: 'password' | 'password_reset' | 'activation' | 'invite';
-  amr: readonly string[];
-}
+export type InteractiveAuthSource =
+  | { kind: 'password' | 'password_reset' | 'activation' | 'invite'; amr: readonly string[] }
+  /** A passkey assertion this server has already verified, with user verification: no second factor is asked. */
+  | { kind: 'webauthn' };
 
 export type InteractiveAuthCompletion =
   | { kind: 'tokens'; tokens: TokenPair; user: UserDocument }
@@ -62,6 +62,10 @@ export async function completeInteractiveAuth(
 ): Promise<InteractiveAuthCompletion> {
   const { user, source, requestOrigin } = input;
   const now = input.now ?? new Date();
+
+  if (source.kind === 'webauthn') {
+    return { kind: 'tokens', tokens: reissueSession(crowi, { user, amr: ['webauthn'], authTime: unixSeconds(now) }), user };
+  }
 
   if (!isTotpEnabled(user)) {
     return { kind: 'tokens', tokens: reissueSession(crowi, { user, amr: [...source.amr], authTime: unixSeconds(now) }), user };

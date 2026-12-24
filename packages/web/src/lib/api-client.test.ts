@@ -312,3 +312,59 @@ describe('apiFetch — two-factor sign-in', () => {
     expect(sentInit().credentials).toBe('omit');
   });
 });
+
+describe('apiFetch — passkeys', () => {
+  let fetchMock: ReturnType<typeof vi.fn>;
+  const respond = (status = 200, body: object = {}) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
+  const callOf = (index: number) => fetchMock.mock.calls[index] as [unknown, RequestInit];
+  const headersOf = (index: number) => new Headers(callOf(index)[1].headers);
+
+  beforeEach(() => {
+    envMock.mockReset();
+    envMock.mockReturnValue(undefined);
+    localStorage.clear();
+    fetchMock = vi.fn(async () => respond());
+    vi.stubGlobal('fetch', fetchMock);
+  });
+
+  afterEach(() => {
+    localStorage.clear();
+  });
+
+  it.each([
+    '/auth/passkeys/capability',
+    '/auth/passkeys/options',
+    '/auth/passkeys/verify',
+  ])('really sends %s with no token at all, with credentials', async (path) => {
+    for (const target of [`/api${path}`, path]) {
+      fetchMock.mockClear();
+      await apiFetch(target, { method: 'POST' });
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+      expect(callOf(0)[1].credentials).toBe('include');
+    }
+  });
+
+  it.each(['/auth/passkeys/options', '/auth/passkeys/verify'])('never authenticates, refreshes or replays %s', async (path) => {
+    localStorage.setItem('accessToken', 'access-1');
+    localStorage.setItem('refreshToken', 'refresh-1');
+    fetchMock.mockImplementation(async () => respond(401));
+
+    expect((await apiFetch(`/api${path}`, { method: 'POST' })).status).toBe(401);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(headersOf(0).has('authorization')).toBe(false);
+  });
+
+  it.each(['start', 'authorize', 'finish', 'cancel'])('refreshes once and resends registration/%s after a 401, with credentials', async (step) => {
+    localStorage.setItem('accessToken', 'access-1');
+    localStorage.setItem('refreshToken', 'refresh-1');
+    fetchMock.mockImplementationOnce(async () => respond(401));
+    fetchMock.mockImplementationOnce(async () => respond(200, { accessToken: 'access-2', refreshToken: 'refresh-2', expiresIn: 3600 }));
+
+    const res = await apiFetch(`/api/me/passkeys/registration/${step}`, { method: 'POST' });
+
+    expect(res.status).toBe(200);
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(headersOf(2).get('authorization')).toBe('Bearer access-2');
+    for (const index of [0, 2]) expect(callOf(index)[1].credentials).toBe('include');
+  });
+});

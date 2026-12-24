@@ -1,6 +1,7 @@
 import type { Types } from 'mongoose';
 
 import type { UserDocument } from 'src/models/user';
+import { hasMfaAssurance } from 'src/models/user-authentication-state';
 import { enrollTotpForTest } from 'src/test/mfa-fixtures';
 import { crowi } from 'src/test/setup';
 import { createTestUser } from 'src/test/test-helpers';
@@ -38,6 +39,28 @@ describe('service/interactive-auth', () => {
     const jwtUtil = createJwtUtil(crowi);
     expect(jwtUtil.verifyToken(result.tokens.refreshToken, 'refresh')).toMatchObject({ amr: ['pwd'], authTime: Math.floor(now.getTime() / 1000) });
     expect(jwtUtil.verifyToken(result.tokens.accessToken, 'access')).toMatchObject({ amr: ['pwd'] });
+  });
+
+  it('signs a verified passkey in with amr webauthn and no challenge, two-factor enrolled or not', async () => {
+    await enrollTotpForTest(crowi, userId);
+    const now = new Date();
+    const result = await completeInteractiveAuth(crowi, {
+      user: await load(),
+      source: { kind: 'webauthn' },
+      challengePurpose: 'login',
+      bindingSecret: '',
+      requestOrigin: { origin: undefined, host: 'wiki.test' },
+      now,
+    });
+    expect(result.kind).toBe('tokens');
+    if (result.kind !== 'tokens') return;
+    expect(createJwtUtil(crowi).verifyToken(result.tokens.accessToken, 'access')).toMatchObject({
+      amr: ['webauthn'],
+      authTime: Math.floor(now.getTime() / 1000),
+    });
+    expect(await challenges()).toEqual([]);
+    expect(hasMfaAssurance(['webauthn'])).toBe(true);
+    await User().collection.updateOne({ _id: userId }, { $unset: { 'mfa.totp': '' } });
   });
 
   it('issues one challenge and no tokens for an enrolled account', async () => {

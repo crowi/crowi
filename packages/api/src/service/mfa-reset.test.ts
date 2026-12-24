@@ -89,6 +89,7 @@ describe('service/mfa-reset', () => {
 
   it('reports a reset whose audit row cannot be written as done but unrecorded', async () => {
     const user = await seed('mfa-reset-no-audit');
+    await enrollTotpForTest(crowi, user._id);
     // The model is compiled on first use.
     await listSecurityEvents(crowi, { userId: user._id, limit: 1 });
     const create = jest.spyOn(mongoose.model('SecurityEvent'), 'create').mockRejectedValue(new Error('append failed'));
@@ -99,6 +100,19 @@ describe('service/mfa-reset', () => {
       create.mockRestore();
     }
     expect((await row(user._id)).authVersion).toBe(1);
+  });
+
+  it('writes nothing for an account with neither two-factor nor a passkey', async () => {
+    const user = await seed('mfa-reset-nothing');
+    const before = await row(user._id);
+    const revokePats = jest.spyOn(crowi.model('PersonalAccessToken'), 'revokeAllByUser');
+
+    expect(await resetAllCredentials(crowi, { userId: user._id, reason: 'x' })).toEqual({ ok: false, reason: 'nothing-to-reset' });
+
+    expect(await row(user._id)).toEqual(before);
+    expect(revokePats).not.toHaveBeenCalled();
+    expect(await listSecurityEvents(crowi, { userId: user._id, limit: 10 })).toEqual([]);
+    revokePats.mockRestore();
   });
 
   it('does nothing for an unknown user, and refuses a blank reason', async () => {
