@@ -205,8 +205,9 @@ placeholders:
 xcodebuild build -scheme Crowi -destination 'generic/platform=iOS Simulator' -skipPackagePluginValidation
 
 # from apps/apple/CrowiKit/ — unit tests for the shared client/auth/render
-# logic. Also exercises the swift-openapi-generator build-tool plugin (a
-# broken packages/api-contract/openapi.json fails this step).
+# logic. Also exercises the swift-openapi-generator build-tool plugin, for
+# the paths openapi-generator-config.yaml lists (a contract change that stops
+# those from generating or compiling fails this step).
 swift test
 ```
 
