@@ -125,6 +125,14 @@ Writing to a page someone is editing in the browser does not reload their screen
 - If the AI's change overlaps their unsaved edits on the same line (or the line next to it), nothing is written and the call fails with 409 `PAGE_LIVE_EDIT_CONFLICT`. Reading the page again does not show unsaved edits. The error names the lines being edited, and the revision they are numbered in (for example `Someone is editing lines 11-14, 30-32 of revision …`). Send the change again without touching those lines or inserting between them, or wait until they save. When the error names no lines, read the page again and retry, and if it fails again, wait until the person editing saves. The error carries only line numbers: never what they typed or who is editing.
 - If the change reached the editor but the revision could not be saved, the call fails with 503 `PAGE_LIVE_WRITE_NOT_SAVED`. Call again with the same arguments; the change is not applied twice.
 
+The person editing sees that an AI wrote:
+
+- The changed text gets a background in the writer's colour and a line at the left of each changed line, which go away after 10 seconds (8 seconds as they are, then a 2-second fade; with reduced motion they go away without fading). A name tag such as "alice's Claude Code" marks where the change ends. The text, the cursor, the selection and the undo history do not change.
+- A notice at the bottom right says "alice's Claude Code changed 3 places". "Show changes" moves to the first change and shows the background again. The screen does not scroll by itself.
+- The AI appears among the people on the page at the top right for 3 minutes, as its user's avatar with a robot mark.
+- The name is Claude Code or Codex for an MCP connection from those tools, the service's display name for a service connected over OAuth, and "alice's external tool" otherwise (a personal access token, for example).
+- When an AI reads a page with `crowi_get_page` or `crowi_get_section`, it appears among the people on the page for 3 minutes **only to the user it reads for**, and only while that user has the page open in the editor. Nobody else sees it.
+
 ### Checking what you can do on a page
 
 The results of the tools that read pages state what **the token the client connects with** may do on each page.
