@@ -6247,6 +6247,50 @@ describe('Routes /api/pages (Hono getPage — past revision / stale detection)',
       expect(res.status).toBe(404);
       expect(res.body.error.code).toBe('PAGE_NOT_FOUND');
     });
+
+    it('serves the requested revision when the page is named by id', async () => {
+      const { pageId, v1RevisionId, v2RevisionId } = await seedWithHistory('by-id');
+      const headers = authHeaders(accessToken);
+
+      const past = await request(app).get('/api/pages').query({ page_id: pageId, revision_id: v1RevisionId }).set(headers);
+      expect(past.status).toBe(200);
+      expect(past.body.page.revision).toMatchObject({ _id: v1RevisionId, body: '# v1 body' });
+      expect(past.body.page.latestRevision).toBe(v2RevisionId);
+
+      const latest = await request(app).get('/api/pages').query({ page_id: pageId }).set(headers);
+      expect(latest.status).toBe(200);
+      expect(latest.body.page.revision).toMatchObject({ _id: v2RevisionId, body: '# v2 body' });
+    });
+
+    it('returns 404 for a revision of another page, an unknown one and a malformed id, by id and by path', async () => {
+      const { path, pageId, v1RevisionId } = await seedWithHistory('foreign');
+      const other = await seedWithHistory('foreign-other');
+
+      for (const revision_id of [other.v1RevisionId, '000000000000000000000000', v1RevisionId.slice(-8)]) {
+        for (const page of [{ page_id: pageId }, { path }]) {
+          const res = await request(app)
+            .get('/api/pages')
+            .query({ ...page, revision_id })
+            .set(authHeaders(accessToken));
+          expect(res.status).toBe(404);
+          expect(res.body.error.code).toBe('PAGE_NOT_FOUND');
+        }
+      }
+    });
+
+    it('answers a caller who may not read the page the same with and without revision_id', async () => {
+      const { pageId, v1RevisionId } = await seedWithHistory('no-access');
+      const grant = await request(app).put('/api/pages/grant').set(authHeaders(accessToken)).send({ page_id: pageId, grant: 4 });
+      expect(grant.status).toBe(200);
+      const outsider = await createTestUser({ name: 'GetRev Outsider', username: 'getRevOutsider', email: 'get-rev-outsider@example.com' });
+
+      const read = (query: Record<string, string>) => request(app).get('/api/pages').query(query).set(authHeaders(outsider.accessToken));
+      const plain = await read({ page_id: pageId });
+      const past = await read({ page_id: pageId, revision_id: v1RevisionId });
+      expect(plain.status).toBe(403);
+      expect(past.status).toBe(403);
+      expect(past.body).toEqual(plain.body);
+    });
   });
 
   // feature-restricted-grant-share-banner Phase 1 — grant-on-first-access

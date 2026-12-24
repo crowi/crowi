@@ -376,7 +376,7 @@ export interface PageModel extends Model<PageDocument> {
   exists(query): any;
   findUpdatedList(offset, limit, cb): any;
   findPageById(id): Promise<PageDocument>;
-  findPageByIdAndGrantedUser(id, userData, readOptions?: DirectPageReadOptions): Promise<PageDocument>;
+  findPageByIdAndGrantedUser(id, userData, readOptions?: DirectPageReadOptions, revisionId?): Promise<PageDocument>;
   /**
    * RFC-0021 §16 — the read a re-entering path-moving command uses instead
    * of `findPageByIdAndGrantedUser`. See the implementation below (right
@@ -1308,9 +1308,36 @@ export default (crowi: Crowi) => {
     throw pageNotFoundError();
   }
 
-  pageSchema.statics.findPageByIdAndGrantedUser = async function (id, userData, readOptions = {}) {
+  /**
+   * R-A: a requested revision is decided together with the Page: the Page is authorized as version evidence,
+   * and the revision is read under exactly that evidence — it must belong to this Page (DC-5: by the immutable
+   * `page` id, never the reusable path) and be reachable in that snapshot. Anything else is not found.
+   */
+  async function readPageAtRevision(
+    pageData: PageDocument,
+    userData: { _id: Types.ObjectId },
+    revisionId: Types.ObjectId | string,
+    readOptions: DirectPageReadOptions,
+  ): Promise<PageDocument> {
+    const { authorizeRevisionPage } = await loadReadAdapter();
+    const authorized = await authorizeRevisionPage(crowi, pageData._id, userData._id, 'read', { lifecycle: 'any', ...readOptions });
+    if (authorized.decision !== 'allow') {
+      throwUnlessAllowed(authorized.decision);
+      throw pageNotFoundError();
+    }
+    const requested = await findReachableRevision(crowi, new Types.ObjectId(String(revisionId)), authorized.evidence);
+    if (!requested) throw pageNotFoundError();
+    return Page.populatePageData(pageData, requested);
+  }
+
+  pageSchema.statics.findPageByIdAndGrantedUser = async function (id, userData, readOptions = {}, revisionId = null) {
     // Without a viewer there is nothing to authorize against, so no Page is ever returned.
     if (!userData) throw pageNotFoundError();
+    if (revisionId && Types.ObjectId.isValid(revisionId)) {
+      const target = await Page.findOne({ _id: id });
+      if (!target) throw pageNotFoundError();
+      return readPageAtRevision(target, userData, revisionId, readOptions);
+    }
     const pageData = await Page.findPageById(id);
 
     throwUnlessAllowed(await authorizeFetchedPage(pageData, userData, readOptions));
@@ -1393,20 +1420,8 @@ export default (crowi: Crowi) => {
 
     // A hidden or pending Page is not found even under `ignoreNotFound`: a create pre-check must never try
     // to create at the path of a Page the caller cannot see.
-    //
-    // R-A: a requested revision is decided together with the Page: the Page is authorized as version evidence,
-    // and the revision is read under exactly that evidence — it must belong to this Page (DC-5: by the immutable
-    // `page` id, never the reusable path) and be reachable in that snapshot. Anything else is not found.
     if (revisionId && Types.ObjectId.isValid(revisionId)) {
-      const { authorizeRevisionPage } = await loadReadAdapter();
-      const authorized = await authorizeRevisionPage(crowi, pageData._id, userData._id, 'read', { lifecycle: 'any', ...readOptions });
-      if (authorized.decision !== 'allow') {
-        throwUnlessAllowed(authorized.decision);
-        throw pageNotFoundError();
-      }
-      const requested = await findReachableRevision(crowi, new Types.ObjectId(String(revisionId)), authorized.evidence);
-      if (!requested) throw pageNotFoundError();
-      return Page.populatePageData(pageData, requested);
+      return readPageAtRevision(pageData, userData, revisionId, readOptions);
     }
 
     throwUnlessAllowed(await authorizeFetchedPage(pageData, userData, readOptions));
@@ -2779,6 +2794,7 @@ export interface PageModelReadView {
     id: Types.ObjectId | string,
     userData: UserDocument | null | undefined,
     readOptions?: DirectPageReadOptions,
+    revisionId?: Types.ObjectId | string | null,
   ): Promise<PageDocumentReadView>;
   findPage(
     path: string,

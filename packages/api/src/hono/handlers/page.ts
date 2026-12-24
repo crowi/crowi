@@ -684,6 +684,10 @@ export const registerPageRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
         if (!path && !page_id) {
           return c.json(PAGE_NOT_FOUND_BODY, 404);
         }
+        // Answering with the latest body instead would pass it off as the requested revision.
+        if (revision_id && !Types.ObjectId.isValid(revision_id)) {
+          return c.json(PAGE_NOT_FOUND_BODY, 404);
+        }
 
         try {
           let page: PageDocument | null = null;
@@ -691,7 +695,7 @@ export const registerPageRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
           // page_id takes precedence over path (legacy controller order). A live Page the caller may not read
           // answers 403: it occupies its path whether or not it is shown, so this read cannot hide it.
           if (page_id) {
-            page = await Page.findPageByIdAndGrantedUser(page_id, user, DIRECT_READ);
+            page = await Page.findPageByIdAndGrantedUser(page_id, user, DIRECT_READ, revision_id || null);
           } else if (path) {
             page = await Page.findPage(path, user, revision_id || null, false, DIRECT_READ);
           }
