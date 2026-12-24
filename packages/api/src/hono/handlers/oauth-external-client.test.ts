@@ -21,7 +21,6 @@ const DEVICE_GRANT = 'urn:ietf:params:oauth:grant-type:device_code';
 const OPEN: ExternalOAuthPolicy = { enabled: true, allowedHosts: ['chatgpt.com'], scopeCap: 'read_write' };
 const INELIGIBLE = { error: 'invalid_grant', error_description: 'The client is not eligible' };
 const UNKNOWN = { error: 'invalid_client', error_description: 'Unknown client' };
-const PENDING = { error: 'unauthorized_client', error_description: 'Client approval is pending' };
 
 const metadata = (extra: Record<string, unknown> = {}) => ({
   kind: 'ok' as const,
@@ -136,13 +135,11 @@ describe('External OAuth clients (/api/oauth)', () => {
     return res.body as { refresh_token: string; scope: string };
   };
 
-  /** The four ways table A-1 refuses an otherwise valid external client. */
+  /** The three ways table A-1 refuses an otherwise valid external client. */
   const AUTHORIZE_REFUSALS: Array<[string, () => Promise<unknown>]> = [
-    ['pending', () => setStatus('pending')],
     ['revoked', () => setStatus('revoked')],
     ['switched off', () => savePolicy({ enabled: false })],
     ['host not listed', () => savePolicy({ allowedHosts: ['example.com'] })],
-    ['no row', () => Client().deleteMany({ clientId: EXTERNAL })],
   ];
   /** Ways an already authorized client stops being eligible. */
   const GRANT_REFUSALS: Array<[string, () => Promise<unknown>]> = [
@@ -162,7 +159,20 @@ describe('External OAuth clients (/api/oauth)', () => {
       await restore();
       await refuse();
       const res = await authorize(authorizeBody(challenge));
-      expect([label, res.status, res.body]).toEqual([label, 400, label === 'pending' || label === 'no row' ? PENDING : UNKNOWN]);
+      expect([label, res.status, res.body]).toEqual([label, 400, UNKNOWN]);
+    }
+    // A pending row an earlier build left, and a client never seen, are admitted on their next authorization.
+    for (const [label, prepare] of [
+      ['pending', () => setStatus('pending')],
+      ['no row', () => Client().deleteMany({ clientId: EXTERNAL })],
+    ] as const) {
+      await cleanup();
+      await createExternalClient();
+      await savePolicy();
+      await prepare();
+      const res = await authorize(authorizeBody(challenge));
+      expect([label, res.status]).toEqual([label, 200]);
+      expect([label, (await Client().findByClientId(EXTERNAL))?.status]).toEqual([label, 'active']);
     }
     await cleanup();
     await createExternalClient();
@@ -187,11 +197,11 @@ describe('External OAuth clients (/api/oauth)', () => {
 
   it('deny admits only an active external client under the policy', async () => {
     const deny = () => denyThroughContext(app, webToken, { client_id: EXTERNAL, redirect_uri: EXTERNAL_REDIRECT, state: 's1' });
-    for (const [label, refuse] of AUTHORIZE_REFUSALS.slice(0, 4)) {
+    for (const [label, refuse] of AUTHORIZE_REFUSALS) {
       await restore();
       await refuse();
       const res = await deny();
-      expect([label, res.status, res.body]).toEqual([label, 400, label === 'pending' ? PENDING : UNKNOWN]);
+      expect([label, res.status, res.body]).toEqual([label, 400, UNKNOWN]);
     }
     await restore();
     const res = await deny();
@@ -215,10 +225,13 @@ describe('External OAuth clients (/api/oauth)', () => {
 
     await restore();
     const body = await authorizeCode();
-    await Client().returnCimdClientToPending(EXTERNAL);
+    // A row still pending keeps its existing connections: exchange and refresh go on.
+    await setStatus('pending');
     expect((await Client().findByClientId(EXTERNAL))?.lastUsedAt).toBeNull();
-    expect((await token(body)).status).toBe(200);
+    const exchanged = await token(body);
+    expect(exchanged.status).toBe(200);
     expect((await Client().findByClientId(EXTERNAL))?.lastUsedAt).toBeInstanceOf(Date);
+    expect((await token(refreshBody(exchanged.body.refresh_token))).status).toBe(200);
 
     // A code that was never bound to the MCP resource yields nothing.
     await restore();
@@ -262,7 +275,6 @@ describe('External OAuth clients (/api/oauth)', () => {
     const revoked = await token(refreshBody(ok.body.refresh_token));
     expect(revoked.body).toEqual(INELIGIBLE);
     expect((await Refresh().findOne({ tokenHash: Refresh().hashToken(ok.body.refresh_token) }))?.revokedAt ?? null).toBeNull();
-    expect((await Client().approveCimdClient(EXTERNAL, admin)).ok).toBe(false);
   });
 
   it('the scope cap narrows external exchange and refresh and never widens', async () => {

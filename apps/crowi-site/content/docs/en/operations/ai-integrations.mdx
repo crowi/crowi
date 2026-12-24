@@ -32,21 +32,21 @@ An external client uses, as its `client_id`, the URL of a document describing it
 
 Buttons above the field add the hosts of ChatGPT, Claude.ai and Muse. They take effect once you save the changes.
 
-The `client_id` of ChatGPT is either a fixed URL (`https://chatgpt.com/oauth/client.json`) or a URL whose path differs per callback. The host is `chatgpt.com` in both forms.
+A service on an allowed host can connect right away, for administrators and ordinary users alike, without waiting for any other step by an administrator. Users see only Crowi's sign-in and consent screens. Allowing the host is the one and only permission given to an external service.
 
-## Approving a client and adding one by URL
+- The `client_id` of ChatGPT is either a fixed URL (`https://chatgpt.com/oauth/client.json`) or a URL whose path differs per callback. The host is `chatgpt.com` in both forms, so allowing the host is enough for both.
+- When a service changes its name or redirect URIs, the new values apply from the first connection after Crowi fetches its document again. Crowi caches the document for as long as the service says, and the previous values stay in use until then.
+- To stop a single client, revoke it in the "OAuth clients" list below. To stop a whole service, remove its host from the list.
 
-Allowing a host is not enough: each client also needs approval. When a user first tries to connect, the client becomes pending and the user sees "Waiting for an administrator's approval". Approve it in the "OAuth clients" list on the AI integrations screen. After the approval, the user starts again from the service where the connection was begun.
+<Callout type="warn">
+  **Do not allow a host where anyone can publish files.** If a third party can put a file on the same host, they can publish their own document there and pose as a service you allowed. The hosts of ChatGPT, Claude.ai and Muse are not places where a third party can put a file at any URL.
+</Callout>
 
-You can also add a `client_id` URL with "Add a client by URL" before any user tries. A client added this way is approved. Adding works only after external connections are allowed and the URL's host is in the allowed hosts.
+## The OAuth client list
 
-| Service | `client_id` URL |
-| --- | --- |
-| Claude.ai | `https://claude.ai/oauth/mcp-oauth-client-metadata` |
-| ChatGPT | `https://chatgpt.com/oauth/client.json` |
-| Muse (Meta) | `https://muse.ai/oauth/client.json` |
+The "OAuth clients" list on the AI integrations screen shows the external services that have connected and Crowi's official apps (registered from the start) in separate sections. Each entry shows the name and host, the number of users and the last use. Opening "Details" shows values such as the `client_id`, the redirect URLs, the access and the user who first connected, together with "View connections" and "Revoke".
 
-If the redirect URIs a client publishes change from what was approved, the client returns to pending. New connections are refused until you approve it again; existing connections continue.
+The last use is when a token was last issued to the client. While the client is in use it is updated roughly every hour; it is not the time of each MCP call.
 
 ## The MCP URL users enter
 
@@ -80,7 +80,7 @@ These three, together with `/api/mcp` and `/api/oauth/token`, must be reachable 
 
 ### Traffic from Crowi to the service
 
-Crowi fetches a client's document directly from port 443 of that host. It does not use outbound proxy settings such as `HTTPS_PROXY`. Where outbound traffic requires a proxy, the document cannot be fetched, so new connections and "Add a client by URL" always fail with a message to try again later. Crowi does not fetch from a host whose name resolves to an address that is not public.
+Crowi fetches a client's document directly from port 443 of that host. It does not use outbound proxy settings such as `HTTPS_PROXY`. Where outbound traffic requires a proxy, the document cannot be fetched, so new connections always fail with a message to try again later. Crowi does not fetch from a host whose name resolves to an address that is not public.
 
 ## Scopes and revocation
 
@@ -103,7 +103,7 @@ Raising the maximum back to read and write does not widen existing connections. 
 | Action | Effect | If undone |
 | --- | --- | --- |
 | A user revokes the connection under authorized apps | It stops from that connection's next MCP request | Does not resume |
-| An administrator revokes the client | The next request of every user stops. The client cannot be approved again | Does not resume |
+| An administrator revokes the client | The next request of every user stops. The same `client_id` cannot be restored | Does not resume |
 | An administrator removes the host from the list, or turns the permission off | The affected connections stop | Resumes when restored |
 
 A user's revocation stops an MCP connection without waiting for the access token already issued to expire. This differs from revoking a token for the general API, such as the CLI's (see [Account and security](../guide/account-security)).
@@ -122,7 +122,7 @@ Turning it off also stops existing connections at their next request. Unlike rev
 
 ### The service's document cannot be fetched
 
-When the service's document cannot be fetched, only new connections and "Add a client by URL" ask you to try again later. Users who are already connected are not affected. If it never clears, check whether outbound traffic in your deployment requires a proxy (see "Traffic from Crowi to the service").
+When the service's document cannot be fetched, only new connections ask you to try again later. Users who are already connected are not affected. If it never clears, check whether outbound traffic in your deployment requires a proxy (see "Traffic from Crowi to the service").
 
 ## Replacing versions
 
@@ -132,13 +132,13 @@ If you like, turn external connections off first and turn them back on after the
 
 ## Connecting from ChatGPT
 
-1. The administrator allows external connections and adds `chatgpt.com` to the allowed hosts, and optionally approves the client in advance with "Add a client by URL".
+1. The administrator allows external connections and adds `chatgpt.com` to the allowed hosts.
 2. On the screen for adding a custom connector in ChatGPT, the user enters the MCP URL shown on the AI integrations screen and chooses OAuth as the authentication method.
 3. Crowi's sign-in and consent screens open. The user checks the account and the host (`chatgpt.com`) and allows the connection.
 
 ## Connecting from Claude.ai
 
-1. The administrator allows external connections and adds `claude.ai` to the allowed hosts, and optionally approves the client in advance with "Add a client by URL".
+1. The administrator allows external connections and adds `claude.ai` to the allowed hosts.
 2. On the screen for adding a custom connector in Claude.ai, the user enters the MCP URL shown on the AI integrations screen.
 3. Crowi's sign-in and consent screens open. The user checks the account and the host (`claude.ai`) and allows the connection.
 
@@ -146,7 +146,7 @@ If connecting fails, first check that external connections are allowed and check
 
 ## Connections of local tools
 
-Tools that run on the user's computer, such as Claude Code and Codex CLI, can connect over OAuth through `crowi-mcp`, a client Crowi provides, independently of this setting. They work even while external connections are off, and need no allowed host or client approval. A connection is made each time a user opens the consent screen in the browser and allows it; there is no way to skip consent. The steps are on [Using Crowi from AI tools (MCP)](../guide/mcp#connecting-a-tool-on-your-computer-over-oauth).
+Tools that run on the user's computer, such as Claude Code and Codex CLI, can connect over OAuth through `crowi-mcp`, a client Crowi provides, independently of this setting. They work even while external connections are off, and need no allowed host. A connection is made each time a user opens the consent screen in the browser and allows it; there is no way to skip consent. The steps are on [Using Crowi from AI tools (MCP)](../guide/mcp#connecting-a-tool-on-your-computer-over-oauth).
 
 - They can only read and write pages, and their tokens only work at the MCP URL. They never get more than a personal access token can already do.
 - On a wiki not served over `https`, the tools themselves refuse to connect (except on `localhost`). Users of such a wiki connect with a personal access token.

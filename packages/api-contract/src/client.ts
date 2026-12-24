@@ -1276,8 +1276,6 @@ const adminAiIntegrationsContractApp = new OpenAPIHono()
   .openapi(adminAiIntegrationsRoutes.getAiIntegrationSettingsRoute, (c) => c.json(stubAiIntegrationSettings, 200))
   .openapi(adminAiIntegrationsRoutes.updateAiIntegrationPolicyRoute, (c) => c.json(stubAiIntegrationSettings, 200))
   .openapi(adminAiIntegrationsRoutes.listAiIntegrationClientsRoute, (c) => c.json({ clients: [], truncated: false }, 200))
-  .openapi(adminAiIntegrationsRoutes.addAiIntegrationClientRoute, (c) => c.json({ outcome: 'added' as const, clientId: '' }, 200))
-  .openapi(adminAiIntegrationsRoutes.approveAiIntegrationClientRoute, (c) => c.json({ clientId: '', status: 'active' as const }, 200))
   .openapi(adminAiIntegrationsRoutes.revokeAiIntegrationClientRoute, (c) => c.json({ clientId: '', status: 'revoked' as const }, 200))
   .openapi(adminAiIntegrationsRoutes.listAiIntegrationConnectionsRoute, (c) => c.json({ connections: [], truncated: false }, 200));
 

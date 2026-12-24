@@ -164,8 +164,6 @@ function ConsentScreen() {
   if (outcome === undefined) return interim;
 
   switch (outcome.kind) {
-    case 'pending':
-      return <NoticeScreen title={m['oauth.consent.pending_title']()} description={m['oauth.consent.pending_description']()} />;
     case 'unusable':
       return <NoticeScreen title={m['oauth.consent.unusable_title']()} description={m['oauth.consent.unusable_description']()} />;
     case 'unavailable':

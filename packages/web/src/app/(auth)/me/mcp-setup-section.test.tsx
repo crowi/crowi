@@ -175,7 +175,7 @@ describe('McpSetupSection', () => {
     const items = screen.getAllByRole('listitem').map((item) => item.textContent);
     expect(items).toEqual(['Claude claude.ai', 'mcp-client.very-long-subdomain.example.com']);
     expect(screen.getByText(/custom connector の追加の画面に上の MCP の URL を貼り/)).toBeInTheDocument();
-    expect(screen.getByText(/初めて使うサービスでは、管理者の承認を待つことがあります。/)).toBeInTheDocument();
+    expect(screen.queryByText(/管理者の承認/)).not.toBeInTheDocument();
     expect(screen.getByLabelText('MCP の URL')).toHaveValue(ENDPOINT);
   });
 

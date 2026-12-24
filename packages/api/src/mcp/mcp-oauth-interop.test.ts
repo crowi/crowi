@@ -1,6 +1,6 @@
 /**
  * External MCP clients, end to end: the official SDK client starts from the MCP URL alone and goes through discovery,
- * client-metadata authorization, approval, consent, code exchange, MCP use and refresh, then every way of stopping it.
+ * client-metadata authorization on an allowed host, consent, code exchange, MCP use and refresh, then every way of stopping it.
  *
  * The cases are one scenario in order and share state: when several fail, only the first failure is meaningful.
  */
@@ -162,8 +162,7 @@ describe('MCP OAuth interoperability (end to end)', () => {
       expect(res.status).toBe(200);
       return (res.body.clients as Array<Record<string, unknown>>).find((client) => client.clientId === clientId);
     },
-    post: (path: '' | '/approve' | '/revoke', body: object) =>
-      request(app).post(`/api/admin/ai-integrations/clients${path}`).set(bearerAuthHeaders(adminToken)).send(body),
+    post: (path: '/revoke', body: object) => request(app).post(`/api/admin/ai-integrations/clients${path}`).set(bearerAuthHeaders(adminToken)).send(body),
   };
 
   const newConnection = (provider: MemoryProvider) => {
@@ -267,7 +266,7 @@ describe('MCP OAuth interoperability (end to end)', () => {
     expect(((await metadata.json()) as { resource: string }).resource).toBe(`${origin}/api/mcp`);
   });
 
-  it('the SDK discovers the server and asks for authorization with the client metadata URL; the first attempt waits for approval', async () => {
+  it('the SDK discovers the server and asks for authorization with the client metadata URL; an allowed host needs no approval', async () => {
     await admin.savePolicy();
     claude = new MemoryProvider(claudeAi);
     firstAuthorization = await startAuthorization(claude);
@@ -286,19 +285,13 @@ describe('MCP OAuth interoperability (end to end)', () => {
     });
 
     const { res } = await requestContext(url);
-    expect(res.status).toBe(400);
-    expect(res.body).toEqual({ error: 'unauthorized_client', error_description: 'Client approval is pending' });
+    expect(res.status).toBe(200);
     expect(fetched).toEqual([claudeAi.client_id]);
-
-    const listed = await admin.findClient(claudeAi.client_id);
-    expect(listed).toMatchObject({ status: 'pending', requestedBy: { id: user._id.toString() } });
-    const approval = await admin.post('/approve', {
-      clientId: claudeAi.client_id,
-      publishedRedirectUris: listed?.publishedRedirectUris,
-      metadataName: listed?.currentMetadataName ?? listed?.displayName,
+    expect(await admin.findClient(claudeAi.client_id)).toMatchObject({
+      status: 'active',
+      displayName: claudeAi.client_name,
+      requestedBy: { id: user._id.toString() },
     });
-    expect(approval.status).toBe(200);
-    expect((await admin.findClient(claudeAi.client_id))?.status).toBe('active');
   });
 
   it('consent through the authorization context yields an audience-bound token for the chosen scope', async () => {
@@ -427,18 +420,16 @@ describe('MCP OAuth interoperability (end to end)', () => {
     expect(fetched.length).toBe(fetchedBefore);
   });
 
-  it('a client added by URL connects read-only without approval and without fetching keys or logos', async () => {
+  it('a second service on an allowed host connects read-only on first sight without fetching keys or logos', async () => {
     documentsReachable = true;
     const fetchedBefore = fetched.length;
-    const added = await admin.post('', { clientId: chatgpt.client_id });
-    expect(added.status).toBe(200);
-    expect(added.body.outcome).toBe('added');
-    expect(fetched.slice(fetchedBefore)).toEqual([chatgpt.client_id]);
 
     const provider = new MemoryProvider(chatgpt);
     const { transport, url } = await startAuthorization(provider);
     const { context, redirect } = await consentAs(url, 'pages:read', { thenUnreachable: true });
     expect(context.client.metadataHost).toBe('chatgpt.com');
+    expect(fetched.slice(fetchedBefore)).toEqual([chatgpt.client_id]);
+    expect((await admin.findClient(chatgpt.client_id))?.status).toBe('active');
 
     const { client } = await finishConnection(provider, transport, redirect);
     expect(provider.storedTokens?.scope).toBe('pages:read');

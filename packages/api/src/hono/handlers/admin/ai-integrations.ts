@@ -1,6 +1,6 @@
 /**
  * `admin.ai-integrations`: the external MCP client policy, the OAuth client
- * inventory and its approve / revoke actions, and the connections of a client
+ * inventory and its revoke action, and the connections of a client
  * (RFC-0022 §9, §10.2).
  *
  * Auth: admin web session only, via `createJwtAdminRequired(crowi)` on
@@ -26,8 +26,6 @@ import {
   readExternalOAuthPolicy,
   saveExternalOAuthPolicy,
 } from 'src/service/external-oauth-policy';
-import { isSameSet } from 'src/service/oauth-authorize-context';
-import { addOAuthClientByUrl } from 'src/service/oauth-cimd/resolve';
 import { toOAuthClientResolution } from 'src/service/oauth-client-record';
 import { readUserNames } from 'src/service/page-access/active-roles';
 import { buildMcpBinding, buildProtectedResourceMetadataUrl } from 'src/util/oauth-resource';
@@ -83,31 +81,33 @@ const toNullableUserRef = (userNames: UserNames, id: Types.ObjectId | null): Adm
 
 const toIso = (date: Date | null | undefined): string | null => date?.toISOString() ?? null;
 
-const actorIds = (doc: OAuthClientDocument): Types.ObjectId[] =>
-  [doc.requestedBy, doc.addedBy, doc.approvedBy, doc.revokedBy].filter((id): id is Types.ObjectId => id != null);
+const actorIds = (doc: OAuthClientDocument): Types.ObjectId[] => [doc.requestedBy, doc.revokedBy].filter((id): id is Types.ObjectId => id != null);
 
-const toClientResponse = (doc: OAuthClientDocument, userNames: UserNames, counts: { connections: number; users: number } | undefined): AiIntegrationClient => {
+type ClientCounts = { connections: number; users: number; lastIssuedAt: Date };
+
+/** The newer of two optional dates. */
+const latest = (a: Date | null | undefined, b: Date | null | undefined): Date | null => {
+  if (!a) return b ?? null;
+  if (!b) return a;
+  return a > b ? a : b;
+};
+
+const toClientResponse = (doc: OAuthClientDocument, userNames: UserNames, counts: ClientCounts | undefined): AiIntegrationClient => {
   const external = doc.source === 'cimd';
-  const published = external ? doc.lastMetadata : null;
   return {
     clientId: doc.clientId,
     source: doc.source,
     status: doc.status,
     displayName: external ? (doc.approvedName ?? null) : doc.name,
     metadataHost: doc.metadataHost ?? null,
-    currentMetadataName: published && published.clientName !== doc.approvedName ? published.clientName : null,
     redirectUris: [...(external ? doc.approvedRedirectUris : doc.redirectUris)],
-    publishedRedirectUris: published ? [...published.redirectUris] : null,
-    metadataFetchedAt: toIso(doc.lastMetadata?.fetchedAt),
     allowedScopes: [...doc.allowedScopes],
     requestedBy: toNullableUserRef(userNames, doc.requestedBy),
-    addedBy: toNullableUserRef(userNames, doc.addedBy),
-    approvedBy: toNullableUserRef(userNames, doc.approvedBy),
     revokedBy: toNullableUserRef(userNames, doc.revokedBy),
-    approvedAt: toIso(doc.approvedAt),
     revokedAt: toIso(doc.revokedAt),
     lastAuthorizedAt: toIso(doc.lastAuthorizedAt),
-    lastUsedAt: toIso(doc.lastUsedAt),
+    // A first-party row records no use of its own, so the tokens it issued stand in.
+    lastUsedAt: toIso(latest(doc.lastUsedAt, counts?.lastIssuedAt)),
     createdAt: doc.createdAt.toISOString(),
     connectionCount: counts?.connections ?? 0,
     connectedUserCount: counts?.users ?? 0,
@@ -176,56 +176,6 @@ export const registerAdminAiIntegrationsRoutes = (app: CrowiRouteApp, crowi: Cro
         return c.json({ clients: docs.map((doc) => toClientResponse(doc, userNames, counts.get(doc.clientId))), truncated }, 200);
       } catch (err) {
         logFailure('listClients', err);
-        return c.json(INTERNAL_ERROR_BODY, 500);
-      }
-    })
-    .openapi(adminAiIntegrationsRoutes.addAiIntegrationClientRoute, async (c) => {
-      const { clientId } = c.req.valid('json');
-      try {
-        const { kind } = await addOAuthClientByUrl(crowi, clientId, c.get('user')._id);
-        debug('addClient host=%s kind=%s', logHost(clientId), kind);
-        switch (kind) {
-          case 'added':
-          case 'approved':
-          case 'updated':
-            return c.json({ outcome: kind, clientId }, 200);
-          case 'invalid-client-id':
-            return c.json(invalidFieldBody('clientId'), 400);
-          case 'unavailable':
-            return c.json(
-              { error: { code: 'SERVICE_UNAVAILABLE' as const, feature: 'client-metadata', message: 'The client metadata document is unavailable' } },
-              503,
-            );
-          default:
-            return c.json(refusedBody(kind), 409);
-        }
-      } catch (err) {
-        logFailure('addClient', err);
-        return c.json(INTERNAL_ERROR_BODY, 500);
-      }
-    })
-    .openapi(adminAiIntegrationsRoutes.approveAiIntegrationClientRoute, async (c) => {
-      const { clientId, publishedRedirectUris, metadataName } = c.req.valid('json');
-      const refuse = (reason: 'wrong-state' | 'metadata-changed') => {
-        debug('approveClient host=%s reason=%s', logHost(clientId), reason);
-        return c.json(refusedBody(reason), 409);
-      };
-      try {
-        const current = await OAuthClient.findByClientId(clientId);
-        if (current?.source !== 'cimd') return c.json(NOT_FOUND_BODY, 404);
-        if (current.status !== 'pending') return refuse('wrong-state');
-        // Approval snapshots the name and redirect set, so both must be what the administrator saw.
-        // `fetchedAt` is not compared: it advances on a revalidation that changes neither.
-        const published = current.lastMetadata;
-        if (!published || !isSameSet(published.redirectUris, publishedRedirectUris) || published.clientName !== metadataName) {
-          return refuse('metadata-changed');
-        }
-        const result = await OAuthClient.approveCimdClient(clientId, c.get('user')._id);
-        if (!result.ok) return result.reason === 'not_found' ? c.json(NOT_FOUND_BODY, 404) : refuse('wrong-state');
-        debug('approveClient host=%s ok', logHost(clientId));
-        return c.json({ clientId, status: 'active' as const }, 200);
-      } catch (err) {
-        logFailure('approveClient', err);
         return c.json(INTERNAL_ERROR_BODY, 500);
       }
     })
