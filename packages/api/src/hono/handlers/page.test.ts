@@ -9639,3 +9639,41 @@ describe('frozenのvisibility/claim-addがoperation・予約・Page mutation前4
       .finally(() => resetArmsForTest());
   });
 });
+
+describe('search reindex of a move under the marker arm', () => {
+  const PATH_PREFIX = '/hono-page-reindex-arm/';
+  let accessToken: string;
+
+  beforeAll(async () => {
+    ({ accessToken } = await createTestUser({ name: 'Reindex Arm', username: 'reindexArmTester', email: 'reindex-arm-tester@example.com' }));
+  });
+
+  afterEach(async () => {
+    jest.restoreAllMocks();
+    await resetArmsForTest();
+    await cleanupPathPrefix(PATH_PREFIX);
+  });
+
+  it.each([
+    ['a rename', { create_redirect: false }],
+    ['a rename leaving a stub', { create_redirect: true }],
+    ['a subtree rename', { create_redirect: false, include_descendants: true }],
+    ['a subtree rename leaving stubs', { create_redirect: true, include_descendants: true }],
+  ])('writes every moved page strictly to the index for %s', async (label, options) => {
+    const from = `${PATH_PREFIX}${label.replaceAll(' ', '-')}`;
+    const root = await createPageViaApi(accessToken, from, '# root');
+    const moved = 'include_descendants' in options ? [root, await createPageViaApi(accessToken, `${from}/child`, '# child')] : [root];
+    await enableArmsForTest('page-marker-producers');
+    const strict = jest.spyOn(pageSearchIndex, 'indexPageInSearchByIdStrict');
+
+    const res = await request(app)
+      .post('/api/pages/rename')
+      .set(authHeaders(accessToken))
+      .set('Idempotency-Key', idempotencyKey())
+      .send({ page_id: root._id, new_path: `${from}-moved`, ...options });
+
+    // 202 while obligations other than the index write are still pending.
+    expect([200, 202]).toContain(res.status);
+    expect(strict.mock.calls.map(([, id]) => id)).toEqual(expect.arrayContaining(moved.map((page) => String(page._id))));
+  });
+});
