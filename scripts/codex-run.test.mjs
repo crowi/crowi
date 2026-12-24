@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -16,7 +16,7 @@ const WRAPPER = join(REPO_ROOT, '.claude/scripts/codex-run.sh');
  * not an exotic one). The Nexus route stays off unless `nexusAllow` gives the
  * allow list, so the machine's own list never changes a result.
  */
-function runWithStub({ stubBody, existingOut, nexusAllow, args = [] }) {
+function runWithStub({ stubBody, existingOut, nexusAllow, limitedAt, guard, args = [] }) {
   const dir = mkdtempSync(join(tmpdir(), 'codex-run-test-'));
   const bin = join(dir, 'bin');
   mkdirSync(bin);
@@ -36,17 +36,24 @@ function runWithStub({ stubBody, existingOut, nexusAllow, args = [] }) {
   mkdirSync(nexusHome);
   writeFileSync(join(nexusHome, 'config.toml'), '');
   if (nexusAllow !== undefined) writeFileSync(allowFile, nexusAllow);
+  const limitedFile = join(dir, 'nexus-limited');
+  if (limitedAt) {
+    writeFileSync(limitedFile, '');
+    utimesSync(limitedFile, limitedAt, limitedAt);
+  }
+  const guardFile = join(dir, 'direct-guard');
+  if (guard !== undefined) writeFileSync(guardFile, `#!/bin/sh\n${guard}\n`, { mode: 0o755 });
 
   // The operator's Codex stop switch would short-circuit the wrapper before it
   // ever reaches the stubbed codex, so these tests must not inherit it.
   const { CODEX_RUN_FORCE_UNAVAILABLE: _stopSwitch, CODEX_HOME: _codexHome, LANGFUSE_CODEX_TAGS: _tags, LANGFUSE_CODEX_METADATA: _metadata, ...inheritedEnv } = process.env;
   const { status, stderr } = spawnSync('bash', [WRAPPER, '--prompt-file', promptFile, '--schema-file', schemaFile, '--out', out, '--label', 'test', ...args], {
     cwd: REPO_ROOT,
-    env: { ...inheritedEnv, OFFLOAD_NEXUS_ALLOW_FILE: allowFile, OFFLOAD_NEXUS_HOME: nexusHome, CALLS: join(dir, 'calls'), PATH: `${bin}:${process.env.PATH}` },
+    env: { ...inheritedEnv, OFFLOAD_NEXUS_ALLOW_FILE: allowFile, OFFLOAD_NEXUS_HOME: nexusHome, OFFLOAD_NEXUS_LIMITED_FILE: limitedFile, OFFLOAD_DIRECT_GUARD: guardFile, CALLS: join(dir, 'calls'), PATH: `${bin}:${process.env.PATH}` },
     encoding: 'utf8',
   });
   const calls = existsSync(join(dir, 'calls')) ? readFileSync(join(dir, 'calls'), 'utf8').trim().split('\n') : [];
-  return { status, stderr, out: readFileSync(out, 'utf8'), calls, nexusHome };
+  return { status, stderr, out: readFileSync(out, 'utf8'), calls, nexusHome, limited: existsSync(limitedFile) };
 }
 
 const EXIT_ZERO_WITHOUT_WRITING = '#!/usr/bin/env bash\nexit 0\n';
@@ -140,6 +147,37 @@ test('invalid output from Nexus is exit 3, without a direct run', () => {
   const { status, calls } = runWithStub({ stubBody: `${recordingStub()}: > "$out"\n`, nexusAllow: REPO_ROOT });
   assert.equal(status, 3);
   assert.ok(calls.every((call) => !call.startsWith('direct')));
+});
+
+test('a usage limit of Nexus is remembered for an hour, and nothing else is', () => {
+  const run = (options) => runWithStub({ stubBody: recordingStub(options), nexusAllow: REPO_ROOT, args: ['--tier', 'terra'], ...options });
+  const minutesAgo = (minutes) => new Date(Date.now() - minutes * 60_000);
+
+  const hit = run({ failNexus: 'ERROR: You have hit your usage limit.' });
+  assert.equal(hit.status, 0);
+  assert.equal(hit.limited, true);
+  assert.equal(run({ failNexus: '401 Unauthorized' }).limited, false);
+  assert.equal(run({ failNexus: '401 Unauthorized, while reading: + if usage limit is hit' }).limited, false, 'text it read is not its own error');
+
+  const skipped = run({ limitedAt: minutesAgo(30) });
+  assert.equal(skipped.calls.length, 1);
+  assert.match(skipped.calls[0], /^direct\|gpt-[^|]+\|$/);
+
+  const retried = run({ limitedAt: minutesAgo(90) });
+  assert.deepEqual(retried.calls, [`${retried.nexusHome}|none|tagged`]);
+});
+
+test('a failing direct guard makes the direct route unavailable, and only that route', () => {
+  const guard = 'echo "over the limit set on this machine" >&2; exit 1';
+  const stopped = runWithStub({ stubBody: recordingStub(), guard, existingOut: '{"verdict":"STALE"}' });
+  assert.equal(stopped.status, 2);
+  assert.deepEqual(stopped.calls, []);
+  assert.equal(stopped.out, '');
+  assert.match(stopped.stderr, /over the limit set on this machine/);
+
+  assert.equal(runWithStub({ stubBody: recordingStub(), guard, nexusAllow: REPO_ROOT }).status, 0);
+  assert.equal(runWithStub({ stubBody: recordingStub({ failNexus: '401 Unauthorized' }), guard, nexusAllow: REPO_ROOT }).status, 2);
+  assert.equal(runWithStub({ stubBody: recordingStub(), guard: 'echo quota ok; exit 0' }).status, 0);
 });
 
 test('an explicit model, an unlisted checkout and a sibling directory with the same prefix stay direct', () => {
