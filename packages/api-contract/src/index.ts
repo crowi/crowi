@@ -35,6 +35,7 @@ export * from './schemas/federated-registration';
 export * from './schemas/installer';
 export * from './schemas/invite-accept';
 export * from './schemas/mail-token';
+export * from './schemas/mcp-connection';
 export * from './schemas/me';
 export * from './schemas/notification';
 export * from './schemas/oauth';
