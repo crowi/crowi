@@ -92,7 +92,7 @@ export function ProfilePicture({ profile }: ProfilePictureProps) {
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-4">
+      <div className="flex flex-col items-start gap-4 sm:flex-row sm:items-center">
         <Avatar className="size-24">
           {profile.image && <AvatarImage src={canonicalizeLegacyAttachmentUrl(profile.image)} alt={profile.name} />}
           <AvatarFallback>
@@ -101,7 +101,7 @@ export function ProfilePicture({ profile }: ProfilePictureProps) {
         </Avatar>
 
         <div className="flex-1 space-y-2">
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             <Button type="button" variant="outline" size="sm" onClick={handleUploadClick} disabled={isLoading}>
               <Upload className="mr-2" />
               {uploadPicture.isPending ? m['me.profile_picture.upload_pending']() : m['me.profile_picture.upload']()}

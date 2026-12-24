@@ -97,10 +97,10 @@ const DEFAULT_LOCK_RETRY_DELAY_MS = 100
 // ── pure input hashing (AC4: any one of these inputs changing must change the hash) ──
 
 /**
- * @param {{ settingsText: string, locales: string[], messagesTexts: Record<string, string>, paraglideVersion: string, compileArgsString: string }} inputs
+ * @param {{ settingsText: string, locales: string[], messagesTexts: Record<string, string>, paraglideVersion: string, compileArgsString: string, moduleTexts?: Record<string, string> }} inputs
  * @returns {string} sha256 hex digest
  */
-export function hashInputs({ settingsText, locales, messagesTexts, paraglideVersion, compileArgsString }) {
+export function hashInputs({ settingsText, locales, messagesTexts, paraglideVersion, compileArgsString, moduleTexts = {} }) {
   const hash = createHash('sha256')
   hash.update(`settings:${settingsText} `)
   for (const locale of locales) {
@@ -108,6 +108,9 @@ export function hashInputs({ settingsText, locales, messagesTexts, paraglideVers
   }
   hash.update(`paraglide-js:${paraglideVersion} `)
   hash.update(`compileArgs:${compileArgsString} `)
+  for (const [modulePath, text] of Object.entries(moduleTexts)) {
+    hash.update(`module:${modulePath}:${text} `)
+  }
   return hash.digest('hex')
 }
 
@@ -116,8 +119,8 @@ export function hashInputs({ settingsText, locales, messagesTexts, paraglideVers
  * every locale's `messages/{locale}.json` (locale list comes from
  * `settings.locales`, not hardcoded, so a future locale addition is covered
  * automatically), the resolved `@inlang/paraglide-js` version (read straight
- * off its own installed `package.json` — no extra subprocess), and the fixed
- * compile-options string. `fs` is injectable so tests can point this at a
+ * off its own installed `package.json` — no extra subprocess), the content of
+ * the locally installed inlang modules, and the fixed compile-options string. `fs` is injectable so tests can point this at a
  * fixture dir without touching the real project.
  * @param {string} webDir
  * @param {{ fs?: typeof fs }} [opts]
@@ -137,8 +140,21 @@ export function readInputs(webDir, { fs: fsImpl = fs } = {}) {
   const paraglidePkgPath = path.join(webDir, 'node_modules', '@inlang', 'paraglide-js', 'package.json')
   const paraglideVersion = String(JSON.parse(fsImpl.readFileSync(paraglidePkgPath, 'utf8')).version)
 
+  // An inlang module that fails to load does not fail the compile: the CLI
+  // logs it and emits zero messages. Reading the local ones here turns a
+  // missing plugin into an error that names it.
+  const moduleTexts = {}
+  for (const modulePath of settings.modules ?? []) {
+    if (!modulePath.startsWith('.')) continue
+    try {
+      moduleTexts[modulePath] = fsImpl.readFileSync(path.join(webDir, modulePath), 'utf8')
+    } catch (err) {
+      throw new Error(`paraglide-compile: cannot read the inlang module ${modulePath} — run \`pnpm install\``, { cause: err })
+    }
+  }
+
   const compileArgsString = COMPILE_STRATEGY_ARGS.join(' ')
-  const hash = hashInputs({ settingsText, locales, messagesTexts, paraglideVersion, compileArgsString })
+  const hash = hashInputs({ settingsText, locales, messagesTexts, paraglideVersion, compileArgsString, moduleTexts })
 
   return { settingsText, locales, baseLocale, messagesTexts, paraglideVersion, compileArgsString, hash }
 }

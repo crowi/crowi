@@ -224,7 +224,7 @@ request にも Crowi のセッション cookie が送られます(文書自体�
 `@crowi/plugin-mail-smtp` の 3 つは **暗黙のデフォルトプラグイン** として
 常に読み込まれ、設定不要で動作します。そのため、新規
 インストールでは **ローカルストレージ + MongoDB 検索 + SMTP メール** が
-そのまま動きます。必須のインフラは MongoDB だけです。
+そのまま動きます。必須のインフラは MongoDB だけです。公式イメージには 3 つとも入っています。自前の runner では、使うドライバにかかわらず 3 つとも `package.json` の依存に入れてください。無いと起動に失敗します。
 
 runner プロジェクトは `package.json` の `"start": "crowi-api"` スクリプト
 (`@crowi/api` が提供する `crowi-api` bin) で起動します。プラグインを

@@ -14,8 +14,8 @@ export const adminMailSettingsKeys = {
  * RFC-0006 Phase 4 Batch 9 — switched from `apiClient.admin.mail.*`
  * (ts-rest) to `apiClient.admin.mail.*.$method` (`createClient`). Wire
  * payload unchanged. The 400 `MailSettingsValidationError` envelope
- * (`{ bodyResult: { issues } }`) is still produced by the contract's
- * per-route hook override.
+ * (`{ bodyResult: { issues } }`) is produced by the api's
+ * `bodyResultHook`.
  */
 export function useMailSettings(options?: { enabled?: boolean; refetchOnMount?: 'always' }) {
   return useQuery({

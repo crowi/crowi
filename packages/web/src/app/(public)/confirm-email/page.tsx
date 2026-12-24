@@ -1,10 +1,12 @@
 import { Suspense } from 'react';
 import { ConfirmEmailForm } from './confirm-form';
+import { m } from '@paraglide/messages.js';
+import { initRequestLocale } from '@/lib/request-locale';
 
-export const metadata = {
-  title: 'メールアドレスの確認 | Crowi',
-  description: '新しいメールアドレスを確認',
-};
+export async function generateMetadata() {
+  await initRequestLocale();
+  return { title: m['meta.confirm_email.title'](), description: m['meta.confirm_email.description']() };
+}
 
 export default function ConfirmEmailPage() {
   return (

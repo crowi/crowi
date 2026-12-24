@@ -1,3 +1,4 @@
+import { MailSettingsValidationErrorSchema } from '@crowi/api-contract';
 import request from 'supertest';
 import type { MailSender } from '@crowi/plugin-api';
 import Debug from 'debug';
@@ -100,6 +101,15 @@ describe('Routes /api/admin/mail (Hono)', () => {
       const get = await request(app).get('/api/admin/mail').set(authHeaders(adminToken));
       expect(get.status).toBe(200);
       expect(get.body.from).toBe('noreply@example.com');
+    });
+
+    it('names the rejected field on a validation failure', async () => {
+      const res = await request(app)
+        .put('/api/admin/mail')
+        .set(authHeaders(adminToken))
+        .send({ from: 'a'.repeat(255) });
+      expect(res.status).toBe(400);
+      expect(MailSettingsValidationErrorSchema.parse(res.body).bodyResult.issues.map((issue) => issue.path)).toEqual([['from']]);
     });
 
     it('accepts an empty body and is a no-op', async () => {

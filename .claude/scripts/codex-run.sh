@@ -56,6 +56,14 @@
 # No built-in timeout (macOS has no GNU timeout): the caller's Bash timeout
 # (600000ms) bounds the run; the glue treats a Bash-level kill as codex_unavailable.
 #
+# Nexus route (opt-in per machine): when ~/.config/offload-run/nexus-allow lists
+# a path prefix covering the current checkout, exec mode runs with
+# CODEX_HOME=~/.codex-nexus, a Codex home that goes through a model router. The
+# tier then sets only the reasoning effort and the router picks the model. An
+# explicit --model, review mode, or a missing file keeps the direct route. When
+# the router is unavailable, the call goes on over the direct route. The route
+# taken is written to <out>.stderr.
+#
 # Test hook: CODEX_RUN_FORCE_UNAVAILABLE=1 exits 2 immediately (E2E check of
 # the Claude-fallback path without uninstalling codex).
 set -u
@@ -107,6 +115,20 @@ if [ -n "$TIER" ]; then
   [ -z "$MODEL" ] && MODEL="$TIER_MODEL"
   [ -z "$EFFORT" ] && EFFORT="$TIER_EFFORT"
 fi
+
+# ---- route: Nexus (the router picks the model) or direct ---------------------
+ROUTE="direct"
+NEXUS_HOME="${OFFLOAD_NEXUS_HOME:-$HOME/.codex-nexus}"
+NEXUS_ALLOW="${OFFLOAD_NEXUS_ALLOW_FILE:-$HOME/.config/offload-run/nexus-allow}"
+if [ "$MODE" = "exec" ] && [ -f "$NEXUS_ALLOW" ] && [ -f "$NEXUS_HOME/config.toml" ] && { [ -z "$MODEL" ] || [ "$MODEL" = "${TIER_MODEL:-}" ]; }; then
+  here="$(pwd -P)"
+  while IFS= read -r prefix || [ -n "$prefix" ]; do
+    case "$prefix" in ''|'#'*) continue ;; esac
+    case "$here/" in "${prefix%/}/"*) ROUTE="nexus"; break ;; esac
+  done < "$NEXUS_ALLOW"
+fi
+DIRECT_MODEL="$MODEL"
+if [ "$ROUTE" = "nexus" ]; then MODEL=""; fi
 
 case "$MODE" in exec|review) ;; *) echo "[$LABEL] invalid --mode: $MODE" >&2; exit 3 ;; esac
 case "$SANDBOX" in read-only|workspace-write) ;; *) echo "[$LABEL] invalid --sandbox: $SANDBOX" >&2; exit 3 ;; esac
@@ -162,6 +184,7 @@ fi
 if [ -z "${LANGFUSE_CODEX_TAGS:-}" ]; then
   CR_TAGS="codex,codex-run,label:${LABEL//,/_}"
   [ -n "$TIER" ] && CR_TAGS="$CR_TAGS,tier:$TIER"
+  [ "$ROUTE" = "nexus" ] && CR_TAGS="$CR_TAGS,route:nexus"
   # A worktree's own directory name says little; the main checkout names the repo.
   CR_COMMON="$(git rev-parse --path-format=absolute --git-common-dir 2>/dev/null)"
   if [ -n "$CR_COMMON" ]; then
@@ -179,9 +202,9 @@ if [ -z "${LANGFUSE_CODEX_TAGS:-}" ]; then
   export LANGFUSE_CODEX_TAGS="$CR_TAGS"
 fi
 if [ -z "${LANGFUSE_CODEX_METADATA:-}" ]; then
-  LANGFUSE_CODEX_METADATA="$(CR_LABEL="$LABEL" CR_TIER="$TIER" CR_MODEL="$MODEL" CR_EFFORT="$EFFORT" CR_MODE="$MODE" node -e '
+  LANGFUSE_CODEX_METADATA="$(CR_LABEL="$LABEL" CR_TIER="$TIER" CR_MODEL="$([ "$ROUTE" = "nexus" ] && echo nexus/auto || echo "$MODEL")" CR_EFFORT="$EFFORT" CR_MODE="$MODE" CR_ROUTE="$ROUTE" node -e '
     const e = process.env
-    const m = { codex_run_label: e.CR_LABEL, tier: e.CR_TIER, model: e.CR_MODEL, effort: e.CR_EFFORT, mode: e.CR_MODE,
+    const m = { codex_run_label: e.CR_LABEL, tier: e.CR_TIER, model: e.CR_MODEL, effort: e.CR_EFFORT, mode: e.CR_MODE, route: e.CR_ROUTE === "nexus" ? "nexus" : undefined,
       caller_cwd: process.cwd(), claude_session_id: e.CLAUDE_CODE_SESSION_ID,
       claude_account: (e.CLAUDE_CONFIG_DIR || "").replace(/\/+$/, "").split("/").pop() || ".claude" }
     for (const k of Object.keys(m)) if (!m[k]) delete m[k]
@@ -193,6 +216,7 @@ STDERR_FILE="$OUT.stderr"
 LOG_FILE="$OUT.log"
 : > "$STDERR_FILE"
 : > "$LOG_FILE"
+rm -f "$STDERR_FILE.nexus" "$LOG_FILE.nexus"
 
 # ---- command assembly ------------------------------------------------------
 # review mode: `codex exec review` is sandboxed by codex itself (no -s flag),
@@ -259,31 +283,88 @@ run_once() {
   fi
 }
 
+# Codex sometimes answers a review at once with an empty list, without opening a
+# file. That reads exactly like a clean review, so an empty top-level `findings`
+# counts only when a command of this attempt succeeded, as codex logs it. A
+# `verdict` with `blocking` judges documents the prompt only names, so it needs a
+# command whatever it says: "could not check" is as unread as "OK".
+# Exit 1 counts as read: `diff` answers a difference with it.
+unread_review() {
+  [ "$MODE" = "exec" ] && [ "$RC" -eq 0 ] && [ -s "$OUT" ] || return 1
+  node -e 'const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))
+    const noFindings = Array.isArray(r?.findings) && r.findings.length === 0
+    const judgedDocument = typeof r?.verdict === "string" && Array.isArray(r?.blocking)
+    process.exit(noFindings || judgedDocument ? 0 : 1)' "$OUT" 2>/dev/null || return 1
+  ! awk '/^--- \[.*\] attempt /{ ran = 0 } /^ (succeeded|exited 1) in [0-9]+m?s/{ ran = 1 } END { exit !ran }' "$STDERR_FILE"
+}
+
 succeeded() {
   [ "$RC" -eq 0 ] && [ -s "$OUT" ] || return 1
-  if [ -n "$SCHEMA_FILE" ]; then json_valid; fi
+  if [ -n "$SCHEMA_FILE" ]; then json_valid || return 1; fi
+  ! unread_review
 }
 
 # ---- run (with a single retry) ---------------------------------------------
-build_cmd
-run_once 1
-RC=$?
-if ! succeeded; then
-  if is_unavailable; then
-    echo "[$LABEL] codex unavailable (quota/auth/rate-limit) — no retry" >&2
-    exit 2
+# The router's own failure is not the result of this call: the direct route
+# follows. Its message must not read like one, because callers act on the text.
+report_unavailable() {
+  if [ "$ROUTE" = "nexus" ]; then
+    echo "[$LABEL] router unavailable; still running over the direct route, wait for the exit code" >&2
+  else
+    echo "[$LABEL] codex unavailable (quota/auth/rate-limit)" >&2
   fi
-  echo "[$LABEL] attempt 1 failed (exit=$RC), retrying once" >&2
-  run_once 2
-  RC=$?
-fi
+}
 
-if succeeded; then
-  exit 0
+run_route() {
+  build_cmd
+  run_once 1
+  RC=$?
+  if ! succeeded; then
+    # An unread review names no outage; its log quotes the prompt, which may.
+    if ! unread_review && is_unavailable; then
+      report_unavailable
+      return 2
+    fi
+    echo "[$LABEL] attempt 1 failed on the $ROUTE route (exit=$RC), retrying once" >&2
+    run_once 2
+    RC=$?
+  fi
+  if succeeded; then return 0; fi
+  if unread_review; then
+    echo "[$LABEL] codex reviewed without reading anything on the $ROUTE route — not a review, see $STDERR_FILE" >&2
+    return 3
+  fi
+  # An outage of the router (refused connection, 5xx) matches no quota or auth
+  # pattern. Codex exiting non-zero there is reason enough to go direct.
+  if is_unavailable || { [ "$ROUTE" = "nexus" ] && [ "$RC" -ne 0 ]; }; then
+    report_unavailable
+    return 2
+  fi
+  echo "[$LABEL] codex ran but output is invalid on the $ROUTE route (exit=$RC, out=$([ -s "$OUT" ] && echo 'non-empty/invalid-json' || echo 'empty')) — see $STDERR_FILE" >&2
+  return 3
+}
+
+if [ "$ROUTE" = "nexus" ]; then
+  echo "--- [$LABEL] route: nexus (CODEX_HOME=$NEXUS_HOME, effort=${EFFORT:-default})" >> "$STDERR_FILE"
+  # A subshell keeps CODEX_HOME away from the direct route below, including a
+  # value the caller had set.
+  (export CODEX_HOME="$NEXUS_HOME"; run_route)
+  status=$?
+  [ "$status" -ne 2 ] && exit "$status"
+  # Move the router's diagnostics aside, or its "unavailable" lines would be
+  # read as the direct route's own.
+  mv "$STDERR_FILE" "$STDERR_FILE.nexus"
+  mv "$LOG_FILE" "$LOG_FILE.nexus"
+  : > "$STDERR_FILE"
+  : > "$LOG_FILE"
+  echo "--- [$LABEL] route: nexus unavailable (see $STDERR_FILE.nexus), going on over the direct route" >> "$STDERR_FILE"
+  ROUTE="direct"
+  MODEL="$DIRECT_MODEL"
+  export LANGFUSE_CODEX_TAGS="${LANGFUSE_CODEX_TAGS/,route:nexus/}"
+  if [ -n "${LANGFUSE_CODEX_METADATA:-}" ]; then
+    LANGFUSE_CODEX_METADATA="${LANGFUSE_CODEX_METADATA/nexus\/auto/$MODEL}"
+    export LANGFUSE_CODEX_METADATA="${LANGFUSE_CODEX_METADATA/,\"route\":\"nexus\"/}"
+  fi
 fi
-if is_unavailable; then
-  echo "[$LABEL] codex unavailable (quota/auth/rate-limit)" >&2
-  exit 2
-fi
-echo "[$LABEL] codex ran but output is invalid (exit=$RC, out=$([ -s "$OUT" ] && echo 'non-empty/invalid-json' || echo 'empty')) — see $STDERR_FILE" >&2
-exit 3
+run_route
+exit $?

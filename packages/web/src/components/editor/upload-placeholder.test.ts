@@ -282,6 +282,47 @@ describe('uploadAttachment — token-missing send-avoidance', () => {
     expect(xhrInstances).toBe(1);
     expect(fetchMock).not.toHaveBeenCalled();
   });
+
+  it('renews an expired token and sends the file again', async () => {
+    localStorage.setItem('accessToken', 'expired-access');
+    localStorage.setItem('refreshToken', 'refresh-1');
+    const sentWith: string[] = [];
+    vi.stubGlobal(
+      'XMLHttpRequest',
+      class extends FakeXHR {
+        send(): void {
+          sentWith.push(this.headers.Authorization);
+          if (this.headers.Authorization === 'Bearer expired-access') {
+            this.status = 401;
+            this.responseText = JSON.stringify({ error: { code: 'AUTHENTICATION_REQUIRED', message: 'Authentication is required' } });
+          }
+          super.send();
+        }
+      },
+    );
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ accessToken: 'fresh-access', refreshToken: 'refresh-2', expiresIn: 3600 }), { status: 200 }));
+
+    const outcome = await uploadAttachment(file, 'a.png', 'page-1', () => {});
+
+    expect(outcome.url).toBe('/api/attachments/x');
+    expect(sentWith).toEqual(['Bearer expired-access', 'Bearer fresh-access']);
+  });
+
+  it('gives up after one renewal', async () => {
+    localStorage.setItem('accessToken', 'expired-access');
+    localStorage.setItem('refreshToken', 'refresh-1');
+    vi.stubGlobal(
+      'XMLHttpRequest',
+      class extends FakeXHR {
+        status = 401;
+        responseText = '{}';
+      },
+    );
+    fetchMock.mockResolvedValueOnce(new Response(JSON.stringify({ accessToken: 'fresh-access', refreshToken: 'refresh-2', expiresIn: 3600 }), { status: 200 }));
+
+    await expect(uploadAttachment(file, 'a.png', 'page-1', () => {})).rejects.toThrow('Upload failed.');
+    expect(xhrInstances).toBe(2);
+  });
 });
 
 /**

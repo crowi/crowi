@@ -37,6 +37,7 @@ vi.mock('./use-auth', () => ({ useAuth: useAuthMock }));
 
 import { notificationKeys } from './use-notifications';
 import { resolveNotificationsUrl, useNotificationsSocket } from './use-notifications-socket';
+import { notifyTokenRefreshed } from './token-refresh-notifier';
 
 /**
  * Minimal fake WebSocket — captures instances so tests can drive
@@ -128,6 +129,21 @@ afterEach(() => {
 });
 
 describe('useNotificationsSocket', () => {
+  it('starts again when the session is renewed after an outage used up the token retries', async () => {
+    getNotificationsToken.mockRejectedValue(new Error('unavailable'));
+    makeHarness().render();
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(120_000);
+    });
+    expect(FakeWebSocket.instances).toHaveLength(0);
+
+    getNotificationsToken.mockResolvedValue(tokenOkResponse(TOKEN_OK));
+    act(() => notifyTokenRefreshed());
+    await flush();
+    await flush();
+    expect(FakeWebSocket.instances).toHaveLength(1);
+  });
+
   it('does not open a WebSocket when disabled', async () => {
     getNotificationsToken.mockResolvedValue(tokenOkResponse(TOKEN_OK));
     const h = makeHarness();

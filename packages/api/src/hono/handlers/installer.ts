@@ -91,7 +91,8 @@ export const registerInstallerRoutes = <E extends OpenAPIHono<CrowiHonoBindings>
         // Legacy parity: user-creation failures surface as HTTP 200 +
         // `status: 'error'` so the installer UI can render `errors[]`
         // without branching on the wire status.
-        return c.json({ status: 'error' as const, errors: [`管理ユーザーの作成に失敗しました。${message}`] }, 200);
+        const summary = userLang === 'ja' ? '管理ユーザーの作成に失敗しました。' : 'Could not create the administrator. ';
+        return c.json({ status: 'error' as const, errors: [`${summary}${message}`] }, 200);
       }
     });
 };

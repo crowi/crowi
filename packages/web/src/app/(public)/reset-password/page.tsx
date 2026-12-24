@@ -1,10 +1,12 @@
 import { Suspense } from 'react';
 import { ResetPasswordForm } from './reset-form';
+import { m } from '@paraglide/messages.js';
+import { initRequestLocale } from '@/lib/request-locale';
 
-export const metadata = {
-  title: 'パスワードの再設定 | Crowi',
-  description: '新しいパスワードを設定',
-};
+export async function generateMetadata() {
+  await initRequestLocale();
+  return { title: m['meta.reset_password.title'](), description: m['meta.reset_password.description']() };
+}
 
 function ResetPasswordFormFallback() {
   return (

@@ -1,10 +1,12 @@
 import { Suspense } from 'react';
 import { AcceptInviteForm } from './accept-form';
+import { m } from '@paraglide/messages.js';
+import { initRequestLocale } from '@/lib/request-locale';
 
-export const metadata = {
-  title: '招待を受ける | Crowi',
-  description: 'Crowi への招待を受けてアカウントを設定',
-};
+export async function generateMetadata() {
+  await initRequestLocale();
+  return { title: m['meta.invite_accept.title'](), description: m['meta.invite_accept.description']() };
+}
 
 function AcceptInviteFormFallback() {
   return (

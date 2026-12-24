@@ -8,7 +8,8 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { EmailMessage, MailSender } from '@crowi/plugin-api';
-import { MailFromNotConfiguredError, MailService, renderTemplateString } from './mail';
+import { getMailCatalog } from 'src/mail/i18n';
+import { MailFromNotConfiguredError, MailService, type MailTemplateName, renderTemplateString } from './mail';
 
 function fakeSender(): MailSender & { sent: EmailMessage[] } {
   const sent: EmailMessage[] = [];
@@ -242,5 +243,25 @@ describe('MailService HTML (MJML) templates', () => {
     expect(msg.text).toContain('https://w/invite/accept?token=a&b="c');
     expect(msg.text).toContain('R&D <Wiki>');
     expect(msg.subject).toBe("You're invited to R&D <Wiki>");
+  });
+
+  it.each(
+    Object.keys(getMailCatalog('ja')).filter((name) => name !== 'common') as MailTemplateName[],
+  )('fills the title and the inbox preview line of the %s template', async (name) => {
+    const sender = fakeSender();
+    const svc = new MailService(makeCrowi({ from: 'f@example.com', appTitle: 'R&D', mail: sender, rootDir: apiRoot }));
+    await svc.send({ to: 'x@example.com', htmlTemplate: name, lang: 'ja', vars: { appTitle: 'R&D', appUrl: 'https://w' } });
+    const { html, subject } = sender.sent[0];
+    expect(subject).toContain('R&D');
+    expect(html).toContain(`<title>${subject.replace('&', '&amp;')}</title>`);
+    expect(html).toContain(getMailCatalog('ja')[name].preheader);
+  });
+
+  it('uses an explicit subject as the title', async () => {
+    const sender = fakeSender();
+    const svc = new MailService(makeCrowi({ from: 'f@example.com', mail: sender, rootDir: apiRoot }));
+    await svc.send({ to: 'x@example.com', htmlTemplate: 'test', subject: 'Custom', vars: { appTitle: 'W' } });
+    expect(sender.sent[0].subject).toBe('Custom');
+    expect(sender.sent[0].html).toContain('<title>Custom</title>');
   });
 });
