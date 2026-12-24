@@ -467,8 +467,6 @@ export interface PageModel extends Model<PageDocument> {
   /** The Page an accepted content write returns: its base row, the exact command set it sent and the Revision it saved. */
   snapshotCommittedWrite(committed: CommittedContentPointerWrite): Promise<PageDocument>;
   createPage(path: string, body: string, user: UserDocument | null, options: CreatePageOptions): Promise<PageDocument>;
-  /** Give a redirect stub its first Revision if a stop between its insert and its seed left it without one. */
-  seedRedirectStub(stub: PageDocument, user: UserDocument): Promise<void>;
   createDraftPage(path: string, initialBody: string, user: UserDocument): Promise<CreateDraftPageResult>;
   updatePage(context: PageContentWriteContext, body: string, user: UserDocument, options?: UpdatePageOptions): Promise<PageDocument>;
   completelyDeletePage(pageData: PageDocument, user: UserDocument | null | undefined, options: PageRemovalInvalidationOption): Promise<PageDocument>;
@@ -1994,6 +1992,25 @@ export default (crowi: Crowi) => {
 
     const pageData = await Page.findOne({ path });
     if (pageData) {
+      // This same stub, inserted by a call that stopped before giving it its first Revision: finish it.
+      const stub = options.redirectStub;
+      if (
+        stub &&
+        creation.kind === 'system' &&
+        creation.source === 'redirect-stub' &&
+        pageData._id.equals(stub.stubId) &&
+        pageData.redirectTo === redirectTo &&
+        !pageData.revision
+      ) {
+        return seedNewPage(writeService, pageData, {
+          authority: creation,
+          user,
+          body,
+          prepare: { format, contentType: options.contentType },
+          identity: { status: pageData.status, grant: pageData.grant, grantedUsers: pageData.grantedUsers as unknown as Types.ObjectId[], redirectTo },
+          event: 'create',
+        });
+      }
       throw new Error('Cannot create new page to existed path');
     }
 
@@ -2073,19 +2090,6 @@ export default (crowi: Crowi) => {
       // Fixed text + ids only: the caught error may carry the author's input.
       debug('Push Revision Error on create page', { pageId: String(newPage._id) });
       throw err;
-    });
-  };
-
-  pageSchema.statics.seedRedirectStub = async function (stub: PageDocument, user: UserDocument) {
-    if (stub.revision || !stub.redirectTo) return;
-    const writeService = await loadWriteService();
-    await seedNewPage(writeService, stub, {
-      authority: writeService.systemPageCreation('redirect-stub'),
-      user,
-      body: `redirect ${stub.redirectTo}`,
-      prepare: { format: 'markdown', contentType: 'markdown' },
-      identity: { status: stub.status, grant: stub.grant, grantedUsers: stub.grantedUsers as unknown as Types.ObjectId[], redirectTo: stub.redirectTo },
-      event: 'create',
     });
   };
 

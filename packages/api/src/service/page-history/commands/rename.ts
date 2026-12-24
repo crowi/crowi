@@ -1,7 +1,7 @@
 import { Types } from 'mongoose';
 
 import Crowi from 'src/crowi';
-import type { PageDocument, PageModel } from 'src/models/page';
+import type { PageDocument } from 'src/models/page';
 import type { PageHistoryEventSource } from 'src/models/page-history-event';
 import type { PageHistoryOperationDocument } from 'src/models/page-history-operation';
 import type { UserDocument } from 'src/models/user';
@@ -146,14 +146,11 @@ export async function createJointRedirectStub(
   },
 ): Promise<boolean> {
   const Page = crowi.model('Page');
-  const seeded = async (stub: PageDocument) => {
-    await (Page as unknown as PageModel).seedRedirectStub(stub, input.user as UserDocument);
-    return true;
-  };
   const occupant = (await Page.findOne({ path: input.fromPath }).read('primary').exec()) as PageDocument | null;
-  if (occupant) return occupant._id.equals(input.stubId) ? seeded(occupant) : false;
-  try {
-    await Page.createPage(input.fromPath, `redirect ${input.toPath}`, input.user as UserDocument | null, {
+  if (occupant && (!occupant._id.equals(input.stubId) || occupant.revision)) return occupant._id.equals(input.stubId);
+  // Also finishes this stub when an earlier call inserted it and stopped before its first Revision.
+  const create = () =>
+    Page.createPage(input.fromPath, `redirect ${input.toPath}`, input.user as UserDocument | null, {
       creation: systemPageCreation('redirect-stub'),
       redirectTo: input.toPath,
       allowNonExistentUserPage: true,
@@ -164,10 +161,14 @@ export async function createJointRedirectStub(
         authorizationPath: input.authority === 'model' ? (input.sourceAuthorizationPath ?? input.fromPath) : input.fromPath,
       },
     });
+  try {
+    await create();
     return true;
   } catch {
     const readBack = (await Page.findById(input.stubId).read('primary').exec()) as PageDocument | null;
-    return readBack !== null && readBack.path === input.fromPath && readBack.redirectTo === input.toPath ? seeded(readBack) : false;
+    if (readBack === null || readBack.path !== input.fromPath || readBack.redirectTo !== input.toPath) return false;
+    if (!readBack.revision) await create();
+    return true;
   }
 }
 
