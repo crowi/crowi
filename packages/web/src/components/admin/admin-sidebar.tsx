@@ -28,6 +28,7 @@ import {
 import type { LucideIcon } from 'lucide-react';
 import type { PluginInfo } from '@crowi/api-contract';
 import { GoogleMark, SlackMark } from '@/components/brand-icons';
+import { PendingApprovalBadge } from '@/components/pending-approval-badge';
 import { cn } from '@/lib/utils';
 import { useAdminPlugins } from '@/lib/use-admin-plugins';
 import { useAdminPendingUsersCount } from '@/lib/use-admin-users';
@@ -53,11 +54,8 @@ interface AdminNavItem {
    * for plugin entries it's the plugin npm name.
    */
   key?: string;
-  /**
-   * Optional count badge (e.g. pending user-approval count). Rendered only
-   * when > 0; injected at render time, not part of the static config.
-   */
-  badge?: number;
+  /** Users awaiting approval, shown as a badge; injected at render time, not part of the static config. */
+  pendingApprovals?: number;
 }
 
 /**
@@ -289,11 +287,7 @@ export function AdminSidebar() {
                     >
                       <Icon className="h-4 w-4" />
                       <span className="truncate">{item.label()}</span>
-                      {item.badge !== undefined && item.badge > 0 && (
-                        <span className="ml-auto inline-flex min-w-5 items-center justify-center rounded-full bg-primary px-1.5 py-0.5 text-xs font-medium text-primary-foreground">
-                          {item.badge}
-                        </span>
-                      )}
+                      {item.pendingApprovals !== undefined && <PendingApprovalBadge count={item.pendingApprovals} />}
                     </Link>
                   </li>
                 );
@@ -355,7 +349,7 @@ function injectApprovalEntry(groups: AdminNavGroup[], pendingCount: number): Adm
           href: '/admin/users/pending',
           label: () => m['admin.nav_users_pending'](),
           icon: UserCheck,
-          badge: pendingCount,
+          pendingApprovals: pendingCount,
         },
       ],
     };
