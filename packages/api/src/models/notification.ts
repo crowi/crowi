@@ -1,7 +1,6 @@
 import Crowi from 'src/crowi';
 import { Types, Document, Model, Schema, Query, model } from 'mongoose';
 import Debug from 'debug';
-import { subDays } from 'date-fns';
 import type { NotificationPayload } from '@crowi/plugin-api';
 import { NotificationsChangedMessageSchema } from '@crowi/api-contract';
 import ActivityDefine from 'src/util/activity-define';
@@ -128,7 +127,9 @@ export default (crowi: Crowi) => {
     const { _id: activityId, targetModel, target, action } = activity;
 
     const now = createdAt || Date.now();
-    const lastWeek = subDays(now, 7);
+    // Calendar days in local time: subtracting 7 * 24h would drift by an hour across a DST switch.
+    const lastWeek = new Date(now);
+    lastWeek.setDate(lastWeek.getDate() - 7);
     const query = { user, target, action, createdAt: { $gt: lastWeek } };
     const parameters = {
       user,
