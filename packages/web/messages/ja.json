@@ -1528,7 +1528,6 @@
   "me.two_factor.factor_backup_label": "予備のコード",
   "me.two_factor.factor_code_help": "認証アプリの 6 桁の数字を入力してください。",
   "me.two_factor.factor_code_label": "確認コード",
-  "me.two_factor.factor_label": "確認コードまたは予備のコード",
   "me.two_factor.factor_use_app": "認証アプリの確認コードを使う",
   "me.two_factor.factor_use_backup": "予備のコードを使う",
   "me.two_factor.federated_body": "このアカウントは Google や Discord などの外部サービスでサインインしているため、2 段階認証は適用されません。パスワードでもサインインする場合は、先にパスワードを設定してください。",

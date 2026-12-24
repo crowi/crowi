@@ -1528,7 +1528,6 @@
   "me.two_factor.factor_backup_label": "Backup code",
   "me.two_factor.factor_code_help": "Enter the 6-digit number from your authenticator app.",
   "me.two_factor.factor_code_label": "Verification code",
-  "me.two_factor.factor_label": "Verification code or backup code",
   "me.two_factor.factor_use_app": "Use a code from the authenticator app",
   "me.two_factor.factor_use_backup": "Use a backup code",
   "me.two_factor.federated_body": "This account signs in with an external service such as Google or Discord, so two-step verification doesn't apply. If you also want to sign in with a password, set a password first.",
