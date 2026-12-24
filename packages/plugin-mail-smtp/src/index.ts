@@ -18,6 +18,8 @@ const SmtpConfigSchema = z
      * 465 regardless of this flag.
      */
     secure: z.boolean().default(false),
+    /** Send even when the server's certificate cannot be verified. Off keeps Node's own checks. */
+    allowInvalidCertificate: z.boolean().default(false),
   })
   .strict();
 
@@ -35,6 +37,22 @@ const plugin: CrowiPlugin = {
     label: 'SMTP',
     icon: 'mail',
     // section omitted: derived from registerMailSender → 'mail'
+  },
+  configI18n: {
+    en: {
+      allowInvalidCertificate: {
+        label: 'Skip certificate verification',
+        description:
+          'Turn on only for a server with a self-signed certificate on a network you trust. While it is on, someone between Crowi and the server can impersonate it and read the mail, including password reset links, and the SMTP password.',
+      },
+    },
+    ja: {
+      allowInvalidCertificate: {
+        label: '証明書を確認しない',
+        description:
+          '信頼できるネットワークにある、自己署名の証明書を使うサーバーのときだけオンにしてください。オンの間は、途中の経路にいる人がサーバーになりすまして、パスワード再設定のリンクを含むメールや SMTP のパスワードを読める可能性があります。',
+      },
+    },
   },
   // `host` defaults to '' (a valid Zod value) but `send()` throws until
   // it's set — see feature-core-config-readiness-and-mail. `user` /
@@ -86,8 +104,36 @@ export function buildTransport(config: SmtpConfig): Transporter | null {
             pass: config.password,
           }
         : undefined,
-    tls: { rejectUnauthorized: false },
+    // The library waits minutes for a connection by default, and an administrator's test mail waits with it. The last
+    // limit also covers a server that scans the message before it accepts it.
+    connectionTimeout: 30_000,
+    greetingTimeout: 30_000,
+    socketTimeout: 120_000,
+    ...(config.allowInvalidCertificate ? { tls: { rejectUnauthorized: false } } : {}),
   });
+}
+
+const CERTIFICATE_ERROR_CODES: readonly string[] = [
+  'DEPTH_ZERO_SELF_SIGNED_CERT',
+  'SELF_SIGNED_CERT_IN_CHAIN',
+  'UNABLE_TO_VERIFY_LEAF_SIGNATURE',
+  'UNABLE_TO_GET_ISSUER_CERT_LOCALLY',
+  'UNABLE_TO_GET_ISSUER_CERT',
+  'CERT_HAS_EXPIRED',
+  'CERT_NOT_YET_VALID',
+  'CERT_SIGNATURE_FAILURE',
+  'CERT_UNTRUSTED',
+  'CERT_REJECTED',
+  'CERT_REVOKED',
+  'INVALID_CA',
+  'INVALID_PURPOSE',
+  'ERR_TLS_CERT_ALTNAME_INVALID',
+];
+
+/** nodemailer puts its own code in `code` and keeps Node's in `originalCode`. */
+function certificateErrorCode(err: unknown): string | undefined {
+  const { code, originalCode } = (err ?? {}) as { code?: unknown; originalCode?: unknown };
+  return CERTIFICATE_ERROR_CODES.find((known) => known === originalCode || known === code);
 }
 
 /**
@@ -104,7 +150,7 @@ export function createSmtpSender(cell: StateCell<SmtpDriverState>): MailSender {
         if (!transport) {
           throw new Error('@crowi/plugin-mail-smtp: SMTP host is not configured.');
         }
-        await transport.sendMail({
+        const sent = transport.sendMail({
           to: message.to,
           from: message.from,
           subject: message.subject,
@@ -113,6 +159,14 @@ export function createSmtpSender(cell: StateCell<SmtpDriverState>): MailSender {
           replyTo: message.replyTo,
           cc: message.cc,
           bcc: message.bcc,
+        });
+        await sent.catch((err: unknown) => {
+          const code = certificateErrorCode(err);
+          if (!code) throw err;
+          const refused = new Error(
+            `The SMTP server's certificate could not be verified (${code}). Install a valid certificate on the server, give Crowi the CA with NODE_EXTRA_CA_CERTS, or turn on "Skip certificate verification" in the SMTP settings.`,
+          );
+          throw Object.assign(refused, { cause: err });
         });
       });
     },
