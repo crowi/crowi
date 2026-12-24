@@ -70,19 +70,6 @@ SUITE=(
   "$HERE/../skills/_shared/tests/e2e-gate.test.sh"
 )
 
-for t in "${SUITE[@]}"; do
-  name="$(basename "$t")"
-  if [ ! -f "$t" ]; then
-    fail "$name is listed here but missing on disk"
-    continue
-  fi
-  if GIT_DIR="$LINKED_GIT_DIR" bash "$t" >"$WORK/$name.log" 2>&1; then
-    ok "$name passes with a hook's GIT_DIR in the environment"
-  else
-    fail "$name exited non-zero under a hook's GIT_DIR (see $WORK/$name.log)"
-  fi
-done
-
 # Node tests that build their own throwaway repository run under the same
 # hook environment through `pnpm test:scripts`.
 NODE_SUITE=(
@@ -94,18 +81,38 @@ NODE_SUITE=(
   "$HERE/../../scripts/release-rehearsal.test.mjs"
 )
 
-for t in "${NODE_SUITE[@]}"; do
-  name="$(basename "$t")"
-  if [ ! -f "$t" ]; then
+# All of them run side by side; the results are read back in list order.
+NAMES=()
+PIDS=()
+start() { # start <test file> <command...>
+  local file="$1" name
+  name="$(basename "$file")"
+  shift
+  if [ ! -f "$file" ]; then
     fail "$name is listed here but missing on disk"
-    continue
+    return
   fi
-  if command -v node >/dev/null 2>&1; then
-    if GIT_DIR="$LINKED_GIT_DIR" node --test "$t" >"$WORK/$name.log" 2>&1; then
-      ok "$name passes with a hook's GIT_DIR in the environment"
-    else
-      fail "$name exited non-zero under a hook's GIT_DIR (see $WORK/$name.log)"
-    fi
+  GIT_DIR="$LINKED_GIT_DIR" "$@" "$file" >"$WORK/$name.log" 2>&1 </dev/null &
+  NAMES+=("$name")
+  PIDS+=("$!")
+}
+
+for t in "${SUITE[@]}"; do
+  start "$t" bash
+done
+if command -v node >/dev/null 2>&1; then
+  for t in "${NODE_SUITE[@]}"; do
+    start "$t" node --test
+  done
+fi
+
+for i in "${!PIDS[@]}"; do
+  name="${NAMES[$i]}"
+  if wait "${PIDS[$i]}"; then
+    ok "$name passes with a hook's GIT_DIR in the environment"
+  else
+    fail "$name exited non-zero under a hook's GIT_DIR; its output:"
+    cat "$WORK/$name.log"
   fi
 done
 
