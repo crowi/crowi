@@ -179,6 +179,16 @@ A feed is a saved definition of conditions, evaluated for each reader over the p
 | `DELETE /api/feeds/{id}` | `feeds:write` | Owner only |
 | `GET /api/feeds/{id}/items` | `feeds:read` and `pages:read` | `limit`, `cursor`, `since` |
 
+### The keyword condition (`text`)
+
+`match` takes one `{"field": "text", "query": "..."}` (`query` is 1 to 200 characters after trimming). In `GET /api/feeds/schema`, the `text` condition carries `indexLagMs` (how long a save takes to show up) when it is available, and `unavailableCode` (`unsupported` / `rebuild-required` / `not-configured` / `unreachable`) with a sentence when it is not.
+
+- Creating, replacing a definition and previewing on a server that cannot use it answer `400` (`VALIDATION_ERROR`). When the search engine cannot be reached they answer `503` (`SERVICE_UNAVAILABLE`), while `schema` still answers `200`. Both errors carry `error.keywordUnavailableCode`.
+- `items` of a saved feed that cannot use it answers `200` with `items: []` and `degraded` naming the condition. When the search engine cannot be reached, or running the search fails, `items` answers `503` (`SERVICE_UNAVAILABLE`) too.
+- One read looks through a limited number of matches, so it may return few or no `items` and still carry `nextCursor`. Keep reading.
+- When polling with `since`, keep the `newestCursor` of the first response and store it once `nextCursor` is absent. A degraded or failed response does not advance it.
+- A `PATCH` without `definition` (name, description, visibility) succeeds even when search cannot be used.
+
 ## MCP tools
 
 The tools a client sees after connecting to `/api/mcp`.

@@ -460,6 +460,13 @@ crowi feed create --name "Team daily reports" --visibility workspace --file dail
 crowi feed read <id>
 ```
 
+`--text <keyword>` adds one keyword condition ([Narrowing by keyword](./search#narrowing-by-keyword)). It cannot be combined with `--file` or `--stdin`, and on `edit` it replaces the whole definition like the other condition flags.
+
+```bash
+crowi feed schema                                       # whether text works, and how long saves take to show up
+crowi feed preview --text "release" --path-prefix /team/
+```
+
 `--author-role` takes a role's display name and matches pages created by a member of that role ([Narrowing authors by role](./search#narrowing-authors-by-role)). With `--author`, a page matches either one.
 
 ```bash

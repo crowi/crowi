@@ -104,7 +104,9 @@ The commands are `crowi feed list`, `crowi feed show <id>`, `crowi feed read <id
 
 The feed scopes are not in the default login scope. A command that lacks one exits `3` and prints the command to run: `crowi login --scope "pages:read pages:write feeds:read feeds:write"`.
 
-The definition for `preview`, `create` and `edit` comes from exactly one of `--file <path>` (JSON; `-` is not stdin), `--stdin`, or the flags `--path-glob`, `--path-prefix`, `--author`, `--author-role`, `--last-updater` (repeatable) and `--within <n><h|d|w>`. The flags always sort by `updatedAt` descending; `exclude` needs a JSON source. A definition, name or description that fails the contract check, locally or on the server, exits `6` with one `path: message` entry per problem.
+The definition for `preview`, `create` and `edit` comes from exactly one of `--file <path>` (JSON; `-` is not stdin), `--stdin`, or the flags `--path-glob`, `--path-prefix`, `--author`, `--author-role`, `--last-updater` (repeatable), `--within <n><h|d|w>` and `--text <keyword>` (once). The flags always sort by `updatedAt` descending; `exclude` needs a JSON source. A definition, name or description that fails the contract check, locally or on the server, exits `6` with one `path: message` entry per problem.
+
+A second `--text` exits `6`. The keyword is 1 to 200 characters after trimming, without control characters. When the server cannot use keyword conditions, `preview`, `create` and an `edit` that replaces the definition print the reason and exit `6`; `read` of a saved feed warns that the condition was not evaluated (`not evaluated`). When the search engine cannot be reached, the command fails with the `503` message. A page of results with no pages but a `Continue:` line has more to read.
 
 `--author-role <name>` takes a role's display name. With `--author` they form one author condition that matches either. Excluding a role, and checking IDs (`expectedRoleIds`, IDs in the same order as `roles`, which rejects a name that has moved to another role), need JSON.
 

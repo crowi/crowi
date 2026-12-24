@@ -179,6 +179,16 @@ feed は、条件の定義を保存したものです。読む人ごとに、そ
 | `DELETE /api/feeds/{id}` | `feeds:write` | 所有者のみ |
 | `GET /api/feeds/{id}/items` | `feeds:read` と `pages:read` | `limit`、`cursor`、`since` |
 
+### キーワードの条件 (`text`)
+
+`match` に `{"field": "text", "query": "..."}` を 1 つだけ指定できます (`query` は前後の空白を除いた 1〜200 文字)。`GET /api/feeds/schema` の `text` の条件は、使える場合は `indexLagMs` (保存が反映されるまでの時間) を、使えない場合は `unavailableCode` (`unsupported` / `rebuild-required` / `not-configured` / `unreachable`) と理由の文を返します。
+
+- 使えないサーバでの作成、定義の置き換え、preview は `400` (`VALIDATION_ERROR`) です。検索エンジンに接続できないときは `503` (`SERVICE_UNAVAILABLE`) で、`schema` は `200` のまま返します。どちらのエラーにも `error.keywordUnavailableCode` が付きます。
+- 保存済みの feed の `items` は、使えない場合は `200` で `items: []` と、該当する条件を示す `degraded` を返します。検索エンジンに接続できない場合や、検索の実行が失敗した場合は、`items` も `503` (`SERVICE_UNAVAILABLE`) になります。
+- 1 回の読み込みが調べる量には上限があるので、`items` が少ない、または空でも `nextCursor` が付くことがあります。続けて読んでください。
+- `since` で定期的に読むときは、最初の応答の `newestCursor` を保持し、`nextCursor` が無くなってから保存します。`degraded` や失敗した応答では、保存した値を進めません。
+- `definition` を含まない `PATCH` (名前、説明、公開範囲) は、検索を使えなくても成功します。
+
 ## MCP ツール
 
 `/api/mcp` に接続したクライアントに現れるツールの一覧です。
