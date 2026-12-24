@@ -83,6 +83,7 @@ import {
 } from 'src/models/page';
 import type { PageHistoryOperationDocument } from 'src/models/page-history-operation';
 import type { UserDocument } from 'src/models/user';
+import { resolveLiveActor } from 'src/service/live-actor';
 import { getActivationSnapshot } from 'src/service/page-access/activation-snapshot';
 import { createAdminAuthorizationDispatcher } from 'src/service/page-access/admin-operations';
 import { isAuthorizationFrozenError } from 'src/service/page-access/cutover-state';
@@ -1013,7 +1014,14 @@ export const registerPageRoutes = (
                 artifactPreWrite = preWrite;
               } else {
                 const userId = user._id.toHexString();
-                const live = await crowi.collabAttachment?.writeLive({ pageId: page_id, userId, body, expectedRevisionId: revision_id ?? null, editVia });
+                const collab = crowi.collabAttachment;
+                // Whether the write came through MCP is the private dispatch context's to say, never a request header's.
+                const actor = collab
+                  ? await resolveLiveActor(crowi, { user, authContext: c.get('authContext'), mcpUserAgent: c.get('dispatchAuth')?.userAgent }).catch(
+                      () => undefined,
+                    )
+                  : undefined;
+                const live = await collab?.writeLive({ pageId: page_id, userId, body, expectedRevisionId: revision_id ?? null, editVia, actor });
                 if (live && live.kind !== 'not-live') return { kind: 'live' as const, result: live };
                 const merged = await mergeOverLiveWrite(crowi, attempt.evidence, { body, userId, editVia });
                 if (merged === null) return { kind: 'merge-conflict' as const };

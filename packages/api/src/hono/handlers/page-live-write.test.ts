@@ -3,6 +3,7 @@ import type { AttachedCollab, AttachedLiveWriteResult } from 'src/collab/attach'
 import { createCollabAuthorizationAdapter } from 'src/collab/authorization';
 import { createCollabPersistenceAdapter } from 'src/collab/persistence';
 import type { UserDocument } from 'src/models/user';
+import * as liveActor from 'src/service/live-actor';
 import { collectionOf } from 'src/test/authorization-fixtures';
 import { app, crowi, Fixture } from 'src/test/setup';
 import { createJwtUtil } from 'src/util/jwt';
@@ -69,6 +70,7 @@ const stubAttachment = (result: AttachedLiveWriteResult) => {
     writeLive: jest.fn(async () => result),
     invalidatePages: jest.fn(async () => undefined),
     recheckConnections: jest.fn(async () => undefined),
+    notifyLiveRead: jest.fn(),
     shutdown: async () => undefined,
   };
   crowi.collabAttachment = attachment;
@@ -116,6 +118,7 @@ const liveAttachment = async (pageId: string, text: string): Promise<AttachedCol
     },
     invalidatePages: async () => undefined,
     recheckConnections: async () => undefined,
+    notifyLiveRead: () => undefined,
     shutdown: async () => undefined,
   };
 };
@@ -130,12 +133,13 @@ const seedLiveWritten = async () => {
   return { pageId, revisionId: res.body.page.revision._id as string, response: res };
 };
 
-const callMcp = async (name: string, args: Record<string, unknown>) => {
+const callMcp = async (name: string, args: Record<string, unknown>, headers: Record<string, string> = {}) => {
   const res = await request(app)
     .post('/api/mcp')
     .set('Content-Type', 'application/json')
     .set('Accept', 'application/json, text/event-stream')
     .set('Authorization', `Bearer ${patToken}`)
+    .set(headers)
     .send({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } });
   expect(res.status).toBe(200);
   const rpc = String(res.headers['content-type']).includes('text/event-stream')
@@ -182,6 +186,7 @@ describe('PUT /pages over a live document', () => {
         body: SENT,
         expectedRevisionId: revisionId,
         editVia: 'web',
+        actor: { user: { id: writer._id.toHexString(), username: 'liveWriter', name: 'liveWriter', image: null }, toolName: null, via: 'web' },
       });
       expect(updatePage).not.toHaveBeenCalled();
       expect(attachment.invalidatePages).not.toHaveBeenCalled();
@@ -202,6 +207,41 @@ describe('PUT /pages over a live document', () => {
       expect(res.body).toEqual({ error: { code, message: expect.any(String) } });
       expect(JSON.stringify(res.body)).not.toContain('must not be echoed');
       expect(JSON.stringify(res.body)).not.toContain(writer._id.toHexString());
+    });
+  });
+
+  describe('who the editors are told wrote', () => {
+    const actorOf = (attachment: ReturnType<typeof stubAttachment>) =>
+      (attachment.writeLive.mock.calls[0] as unknown as [{ actor?: { toolName: string | null; via: string } }])[0].actor;
+
+    it.each([
+      ['claude-code/2.1.0 (cli)', 'Claude Code'],
+      ['codex_cli_rs/0.40.0', 'Codex'],
+      ['some-agent/1.0', null],
+    ])('names an MCP write sent as %s as %s', async (userAgent, toolName) => {
+      const { pageId, revisionId } = await seedPage();
+      const attachment = stubAttachment({ kind: 'saved', revisionId: new Types.ObjectId().toHexString(), page: null });
+      const result = await callMcp('crowi_update_page', { page_id: pageId, revision_id: revisionId, body: SENT }, { 'User-Agent': userAgent });
+      expect(result.isError).toBeFalsy();
+      expect(actorOf(attachment)).toEqual(expect.objectContaining({ toolName, via: 'pat' }));
+    });
+
+    it('never names a REST write by its User-Agent', async () => {
+      const { pageId, revisionId } = await seedPage();
+      const attachment = stubAttachment({ kind: 'saved', revisionId: new Types.ObjectId().toHexString(), page: null });
+      const res = await put(patToken, { page_id: pageId, revision_id: revisionId, body: SENT }, { 'User-Agent': 'claude-code/2.1.0 (cli)' });
+      expect(res.status).toBe(200);
+      expect(actorOf(attachment)).toEqual(expect.objectContaining({ toolName: null, via: 'pat' }));
+    });
+
+    it('writes as before when the name cannot be found', async () => {
+      const { pageId, revisionId } = await seedPage();
+      const attachment = stubAttachment({ kind: 'saved', revisionId: new Types.ObjectId().toHexString(), page: null });
+      const resolve = jest.spyOn(liveActor, 'resolveLiveActor').mockRejectedValueOnce(new Error('lookup failed'));
+      const res = await put(writerToken, { page_id: pageId, revision_id: revisionId, body: SENT });
+      resolve.mockRestore();
+      expect(res.status).toBe(200);
+      expect(actorOf(attachment)).toBeUndefined();
     });
   });
 

@@ -45,7 +45,7 @@ jest.mock('ioredis', () => {
 });
 
 import type Crowi from 'src/crowi';
-import { buildCollabRedisExtension, parseRedisUrlForIoredis } from './extension-redis';
+import { buildCollabRedisExtension, guardStatelessPublish, parseRedisUrlForIoredis } from './extension-redis';
 
 beforeEach(() => {
   lastExtensionConfig = null;
@@ -219,5 +219,18 @@ describe('parseRedisUrlForIoredis', () => {
     expect(() => parseRedisUrlForIoredis('redis://localhost:6379/foo')).toThrow(/database pathname/);
     expect(() => parseRedisUrlForIoredis('redis://localhost:6379/-1')).toThrow(/database pathname/);
     expect(() => parseRedisUrlForIoredis('redis://localhost:6379/1/extra')).toThrow(/database pathname/);
+  });
+});
+
+describe('guardStatelessPublish', () => {
+  it('a rejected publish of a stateless message settles, so the engine that does not await it sees no rejection', async () => {
+    const publish = jest.fn().mockRejectedValue(new Error('redis down'));
+    const extension: { beforeBroadcastStateless?: (data: never) => Promise<unknown> } = { beforeBroadcastStateless: publish };
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+    guardStatelessPublish(extension as never);
+    await expect(extension.beforeBroadcastStateless?.({ documentName: 'p', payload: '{}' } as never)).resolves.toBeUndefined();
+    expect(publish).toHaveBeenCalledTimes(1);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('redis down'));
+    warn.mockRestore();
   });
 });
