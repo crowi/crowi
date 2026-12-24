@@ -707,7 +707,7 @@ export function completeFederatedCallback(deps: FederatedAuthRouteDeps): RouteHa
     }
 
     if (error || !code) {
-      return c.redirect(buildLoginErrorUrl(urls.webUrl, 'idp_error'), 302);
+      return c.redirect(buildLoginErrorUrl(urls.webUrl, 'idp_error', state.continuePath), 302);
     }
 
     const exchangeResult = await exchangeProviderProfile({
@@ -719,13 +719,13 @@ export function completeFederatedCallback(deps: FederatedAuthRouteDeps): RouteHa
       state,
     });
     if (!exchangeResult.ok) {
-      return c.redirect(buildLoginErrorUrl(urls.webUrl, exchangeResult.reason), 302);
+      return c.redirect(buildLoginErrorUrl(urls.webUrl, exchangeResult.reason, state.continuePath), 302);
     }
     const profile = exchangeResult.profile;
 
     const terminalResult = await terminal.resolve({ provider: name, profile, providerLabel: driver.buttonLabel, handoffJkt: state.handoffJkt });
     if (terminalResult.kind === 'redirect_error') {
-      return c.redirect(buildLoginErrorUrl(urls.webUrl, terminalResult.code), 302);
+      return c.redirect(buildLoginErrorUrl(urls.webUrl, terminalResult.code, state.continuePath), 302);
     }
     if (terminalResult.kind === 'registration') {
       // RFC-0014 phase 2 — unknown-but-verified identity: no User was
@@ -737,7 +737,7 @@ export function completeFederatedCallback(deps: FederatedAuthRouteDeps): RouteHa
     const User = crowi.model('User');
     const activeUser = terminalResult.user;
     if (activeUser.status !== User.STATUS_ACTIVE) {
-      return c.redirect(buildLoginErrorUrl(urls.webUrl, 'account_inactive'), 302);
+      return c.redirect(buildLoginErrorUrl(urls.webUrl, 'account_inactive', state.continuePath), 302);
     }
 
     const handoffCode = await handoffStore.issue({
