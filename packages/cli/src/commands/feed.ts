@@ -39,6 +39,7 @@ interface DefinitionOptions {
   authorRole?: string[];
   lastUpdater?: string[];
   within?: string;
+  text?: string[];
 }
 
 interface OutputModeOptions {
@@ -94,6 +95,11 @@ export function buildFeedDefinition(options: DefinitionOptions): unknown {
   }
   if (options.lastUpdater) match.push({ field: 'lastUpdater', users: options.lastUpdater });
   if (options.within !== undefined) match.push({ field: 'updatedAt', after: { within: options.within } });
+  if (options.text) {
+    // Collected rather than overwritten so that a second keyword is refused instead of replacing the first.
+    if (options.text.length > 1) throw invalid('--text can be given only once');
+    match.push({ field: 'text', query: options.text[0] });
+  }
   return match.length === 0 ? undefined : { schemaVersion: 1, match, sort: { by: 'updatedAt', dir: 'desc' } };
 }
 
@@ -122,7 +128,7 @@ async function requireDefinition(options: DefinitionOptions): Promise<unknown> {
   const definition = await readDefinition(options);
   if (definition === undefined) {
     throw invalid(
-      'give a definition with --file, --stdin, or the condition flags (--path-glob, --path-prefix, --author, --author-role, --last-updater, --within)',
+      'give a definition with --file, --stdin, or the condition flags (--path-glob, --path-prefix, --author, --author-role, --last-updater, --within, --text)',
     );
   }
   return definition;
@@ -139,7 +145,8 @@ const withDefinitionOptions = (command: Command): Command =>
     .option('--author <username>', 'match pages created by this user (repeatable)', collect)
     .option('--author-role <name>', 'match pages created by a member of this role; with --author, either one (repeatable)', collect)
     .option('--last-updater <username>', 'match pages last updated by this user (repeatable)', collect)
-    .option('--within <duration>', 'match pages updated within this long: a number followed by h, d or w (e.g. 14d)');
+    .option('--within <duration>', 'match pages updated within this long: a number followed by h, d or w (e.g. 14d)')
+    .option('--text <query>', 'match pages by keyword (once); how it matches depends on the search driver', collect);
 
 const SHARING_HELP = `
 A workspace feed shows its name, description, path values, usernames and keyword to every active user.
