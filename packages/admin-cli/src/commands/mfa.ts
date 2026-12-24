@@ -9,17 +9,23 @@ import dotenv from 'dotenv';
  *
  *   crowi-admin mfa disable --user <username|email|id> --reason <text> [--yes] [--json]
  *
- * Runs while the API is up, and boots without reading Config so that it still works after `CROWI_ENCRYPTION_KEY`
- * was lost or changed. Its authority is shell access plus `MONGO_URI`; it asks for no Crowi account.
+ * It removes the account's two-factor authentication and passkeys. Runs while the API is up, and boots without
+ * reading Config so that it still works after `CROWI_ENCRYPTION_KEY` was lost or changed. Its authority is shell
+ * access plus `MONGO_URI`; it asks for no Crowi account.
  *
  * Output is identifiers, closed codes and fixed lines. An exception is never printed: a driver message can carry
  * the connection string. `--reason` goes into the audit event and is not echoed.
  *
  * | exit | meaning |
  * | --- | --- |
- * | `0` | the account has no two-factor now (removed, or it had none) |
+ * | `0` | the account has no two-factor and no passkey now (removed, or it had none) |
  * | `1` | refused or failed |
  * | `2` | the input is invalid |
+ *
+ *   crowi-admin mfa purge-passkeys [--yes] [--json]
+ *
+ * The step before going back to a build without passkeys, with every api stopped: removes every passkey of every
+ * account and every challenge. Exit 0 means none is left; 1 that it did not finish (run it again); 2 invalid input.
  */
 
 export type MfaDisableOptions = { user?: string; reason?: string; yes?: boolean; json?: boolean };
@@ -37,6 +43,13 @@ export interface MfaDisableApi {
   };
   resolveTwoFactorRecoveryTarget(crowi: unknown, input: { identifier: string }): Promise<unknown>;
   disableTwoFactorByOperator(crowi: unknown, input: { userId: string; reason: string }): Promise<unknown>;
+  /** Best effort, after the reset removed passkeys. */
+  trySendOperatorPasskeyNotice?(crowi: unknown, input: { to: string; lang: string | null; removedCount: number }): Promise<'sent' | 'unavailable'>;
+}
+
+export interface MfaPurgeApi {
+  Crowi: MfaDisableApi['Crowi'];
+  purgePasskeysWhileStopped(crowi: unknown): Promise<{ affectedAccounts: number; remainingPasskeys: number; remainingChallenges: number }>;
 }
 
 export interface MfaDisableDeps {
@@ -51,15 +64,23 @@ export type MfaDisableStatus = 'registered' | 'active' | 'suspended' | 'deleted'
 type MfaDisableAccount = { userId: string; username: string; email: string; name: string; status: MfaDisableStatus };
 
 export type MfaDisableJson =
-  | ({ outcome: 'reset' } & MfaDisableAccount & { changed: true; auditRecorded: boolean; linkedProviders: string[] | null })
+  | ({ outcome: 'reset' } & MfaDisableAccount & {
+        changed: true;
+        auditRecorded: boolean;
+        linkedProviders: string[] | null;
+        passkeysRemoved?: number;
+        passkeyNotice?: 'sent' | 'unavailable';
+      })
   | ({ outcome: 'no-two-factor' } & MfaDisableAccount & { changed: false })
   | { outcome: 'refused'; code: 'USER_NOT_FOUND' | 'CONFIRMATION_DECLINED' }
   | { outcome: 'invalid'; code: 'IDENTIFIER_INVALID' | 'REASON_INVALID' }
   | { outcome: 'failed'; code: 'INIT_FAILED' | 'RUN_FAILED' };
 
-type ResolveResult = { ok: true; target: MfaDisableAccount & { twoFactorEnabled: boolean } } | { ok: false; reason: 'invalid-identifier' | 'user-not-found' };
+type ResolveResult =
+  | { ok: true; target: MfaDisableAccount & { twoFactorEnabled: boolean; passkeyCount?: number; lang?: string | null } }
+  | { ok: false; reason: 'invalid-identifier' | 'user-not-found' };
 type DisableResult =
-  | { ok: true; changed: true; auditRecorded: boolean; linkedProviders: string[] | null }
+  | { ok: true; changed: true; auditRecorded: boolean; linkedProviders: string[] | null; passkeysRemoved?: number }
   | { ok: true; changed: false }
   | { ok: false; reason: 'user-not-found' | 'invalid-reason' };
 
@@ -81,14 +102,20 @@ function linkedProviderLines(providers: string[] | null): string[] {
   return [`linked sign-in accounts still work: ${providers.map(printable).join(', ')}. Unlink any the owner does not recognize (admin > Users).`];
 }
 
-const confirmationText = (target: MfaDisableAccount): string =>
+const confirmationText = (target: MfaDisableAccount, factors: { twoFactorEnabled: boolean; passkeys: number }): string =>
   [
     `account: id=${target.userId} username=${printable(target.username)} email=${printable(target.email)} name=${printable(target.name)} status=${target.status}`,
-    'two-factor: enabled',
-    "Removing it ends all of this account's web sessions, personal access tokens and OAuth tokens.",
+    `two-factor: ${factors.twoFactorEnabled ? 'enabled' : 'not enabled'}`,
+    ...(factors.passkeys > 0 ? [`passkeys: ${factors.passkeys} (all are removed)`] : []),
+    "The removal ends all of this account's web sessions, personal access tokens and OAuth tokens.",
     'Open realtime connections close within 15 seconds. The password stays as it is.',
-    'Remove two-factor authentication from this account? [y/N] ',
+    `Remove ${removalTarget(factors)} from this account? [y/N] `,
   ].join('\n');
+
+const removalTarget = ({ twoFactorEnabled, passkeys }: { twoFactorEnabled: boolean; passkeys: number }): string => {
+  if (passkeys === 0) return 'two-factor authentication';
+  return twoFactorEnabled ? 'two-factor authentication and passkeys' : 'passkeys';
+};
 
 /**
  * Run one `mfa disable` invocation end to end. Pure with respect to the process (no `process.exit`, no console):
@@ -131,12 +158,12 @@ export async function runMfaDisable(options: MfaDisableOptions, deps: MfaDisable
   try {
     const resolved = (await api.resolveTwoFactorRecoveryTarget(crowi, { identifier })) as ResolveResult;
     if (!resolved.ok) return resolved.reason === 'invalid-identifier' ? invalidInput('IDENTIFIER_INVALID') : notFound();
-    const { userId, username, email, name, status, twoFactorEnabled } = resolved.target;
+    const { userId, username, email, name, status, lang = null, twoFactorEnabled, passkeyCount = 0 } = resolved.target;
     const account: MfaDisableAccount = { userId, username, email, name, status };
-    if (!twoFactorEnabled) return noTwoFactor(account);
+    if (!twoFactorEnabled && passkeyCount === 0) return noTwoFactor(account);
 
     if (options.yes !== true) {
-      const answer = await deps.confirm(confirmationText(account));
+      const answer = await deps.confirm(confirmationText(account, { twoFactorEnabled, passkeys: passkeyCount }));
       if (answer !== 'yes') {
         return finish(
           1,
@@ -150,10 +177,24 @@ export async function runMfaDisable(options: MfaDisableOptions, deps: MfaDisable
     const result = (await api.disableTwoFactorByOperator(crowi, { userId, reason })) as DisableResult;
     if (!result.ok) return result.reason === 'invalid-reason' ? invalidInput('REASON_INVALID') : notFound();
     if (!result.changed) return noTwoFactor(account);
+    const removed = result.passkeysRemoved ?? 0;
+    // The reset has already happened; a notice that cannot be sent leaves the exit code as it is.
+    const notice =
+      removed > 0
+        ? ((await api.trySendOperatorPasskeyNotice?.(crowi, { to: email, lang, removedCount: removed }).catch(() => 'unavailable' as const)) ?? 'unavailable')
+        : undefined;
     return finish(
       0,
-      { outcome: 'reset', ...account, changed: true, auditRecorded: result.auditRecorded, linkedProviders: result.linkedProviders },
+      {
+        outcome: 'reset',
+        ...account,
+        changed: true,
+        auditRecorded: result.auditRecorded,
+        linkedProviders: result.linkedProviders,
+        ...(removed > 0 ? { passkeysRemoved: removed, passkeyNotice: notice } : {}),
+      },
       `two-factor removed for ${describe(account)}`,
+      ...(removed > 0 ? [`passkeys removed: ${removed}`, `passkey notice: ${notice}`] : []),
       `audit: ${result.auditRecorded ? 'recorded' : 'not recorded'}`,
       ...linkedProviderLines(result.linkedProviders),
     );
@@ -165,8 +206,74 @@ export async function runMfaDisable(options: MfaDisableOptions, deps: MfaDisable
   }
 }
 
+export type MfaPurgeOptions = { yes?: boolean; json?: boolean };
+export interface MfaPurgeDeps {
+  loadApi(): MfaPurgeApi | null;
+  cwd(): string;
+  env: NodeJS.ProcessEnv;
+  confirm(text: string): Promise<MfaDisableConfirmAnswer>;
+}
+
+export type MfaPurgeJson = { outcome: 'purged' | 'failed'; affectedAccounts: number; remainingPasskeys: number | null; remainingChallenges: number | null };
+
+const PURGE_PREFIX = 'crowi-admin: mfa purge-passkeys';
+const PURGE_CONFIRMATION = [
+  'This removes every passkey of every account and signs those accounts out. Stop every api before running it.',
+  'First check that their owners can still sign in: a password, two-factor codes, mail for a password reset, or an external provider.',
+  'Remove all passkeys? [y/N] ',
+].join('\n');
+
+export async function runMfaPurgePasskeys(options: MfaPurgeOptions, deps: MfaPurgeDeps): Promise<MfaDisableResult> {
+  const finish = (exitCode: MfaDisableResult['exitCode'], json: MfaPurgeJson, ...lines: string[]): MfaDisableResult => ({
+    lines: options.json ? [JSON.stringify(json)] : lines,
+    exitCode,
+  });
+  const failed = (...lines: string[]) => finish(1, { outcome: 'failed', affectedAccounts: 0, remainingPasskeys: null, remainingChallenges: null }, ...lines);
+
+  if (options.yes !== true) {
+    const answer = await deps.confirm(PURGE_CONFIRMATION);
+    if (answer !== 'yes') {
+      return failed('cancelled; nothing was changed.', ...(answer === 'no-tty' ? ['stdin is not a terminal; pass --yes to proceed without the prompt.'] : []));
+    }
+  }
+
+  let api: MfaPurgeApi | null;
+  try {
+    api = deps.loadApi();
+  } catch {
+    return failed(...INIT_FAILED_LINES);
+  }
+  if (!api) return failed('crowi-admin: could not locate @crowi/api. Run from a directory that has @crowi/api installed (e.g. the runner package).');
+
+  let crowi: InstanceType<MfaPurgeApi['Crowi']> | undefined;
+  try {
+    crowi = new api.Crowi(deps.cwd(), deps.env);
+    await crowi.initForCli({ withoutConfig: true });
+  } catch {
+    await crowi?.teardownForCli().catch(() => undefined);
+    return failed(...INIT_FAILED_LINES);
+  }
+
+  try {
+    const result = await api.purgePasskeysWhileStopped(crowi);
+    const done = result.remainingPasskeys === 0 && result.remainingChallenges === 0;
+    return finish(
+      done ? 0 : 1,
+      { outcome: done ? 'purged' : 'failed', ...result },
+      `accounts changed: ${result.affectedAccounts}`,
+      `passkeys remaining: ${result.remainingPasskeys}`,
+      `challenges remaining: ${result.remainingChallenges}`,
+      done ? 'Every passkey was removed.' : `${PURGE_PREFIX} did not finish; make sure every api is stopped and run it again before starting an older build.`,
+    );
+  } catch {
+    return failed(`${PURGE_PREFIX} failed. Run it again before starting an older build.`);
+  } finally {
+    await crowi.teardownForCli().catch(() => undefined);
+  }
+}
+
 /** Load the api's compiled modules without triggering its `app.ts` boot, the way the sibling commands do. */
-function loadApi(): MfaDisableApi | null {
+function loadApi(): (MfaDisableApi & MfaPurgeApi) | null {
   let apiPkgPath: string;
   try {
     apiPkgPath = require.resolve('@crowi/api/package.json', { paths: [process.cwd(), __dirname] });
@@ -176,13 +283,15 @@ function loadApi(): MfaDisableApi | null {
   const distDir = path.join(path.dirname(apiPkgPath), 'dist');
   const crowiModule = require(path.join(distDir, 'crowi')) as { default: MfaDisableApi['Crowi'] };
   const recovery = require(path.join(distDir, 'service', 'mfa-operator-recovery')) as Pick<
-    MfaDisableApi,
-    'resolveTwoFactorRecoveryTarget' | 'disableTwoFactorByOperator'
+    MfaDisableApi & MfaPurgeApi,
+    'resolveTwoFactorRecoveryTarget' | 'disableTwoFactorByOperator' | 'trySendOperatorPasskeyNotice' | 'purgePasskeysWhileStopped'
   >;
   return {
     Crowi: crowiModule.default,
     resolveTwoFactorRecoveryTarget: recovery.resolveTwoFactorRecoveryTarget,
     disableTwoFactorByOperator: recovery.disableTwoFactorByOperator,
+    trySendOperatorPasskeyNotice: recovery.trySendOperatorPasskeyNotice,
+    purgePasskeysWhileStopped: recovery.purgePasskeysWhileStopped,
   };
 }
 
@@ -205,11 +314,11 @@ async function confirmOnTty(text: string): Promise<MfaDisableConfirmAnswer> {
 }
 
 export function registerMfa(program: Command): void {
-  const command = program.command('mfa').description("Operator actions on an account's two-factor authentication.");
+  const command = program.command('mfa').description('Operator actions on two-factor authentication and passkeys.');
 
   command
     .command('disable')
-    .description("Remove one account's two-factor authentication and end its sessions and API credentials. The API can stay up.")
+    .description("Remove one account's two-factor authentication and passkeys and end its sessions and API credentials. The API can stay up.")
     .requiredOption('--user <identifier>', 'The account: user id, email or username.')
     .requiredOption('--reason <text>', 'Why, 1 to 500 characters. Stored in the security event; do not put secrets in it.')
     .option('--yes', 'Skip the confirmation prompt.', false)
@@ -218,6 +327,19 @@ export function registerMfa(program: Command): void {
       // Load .env so MONGO_URI / SECRET_TOKEN reach Crowi the same way `app.ts` does. Silent without one.
       dotenv.config();
       const result = await runMfaDisable(options, { loadApi, cwd: () => process.cwd(), env: process.env, confirm: confirmOnTty });
+      for (const line of result.lines) (options.json || result.exitCode === 0 ? console.log : console.error)(line);
+      process.exit(result.exitCode);
+    });
+
+  command
+    .command('purge-passkeys')
+    .description('Remove every passkey and challenge before going back to a build without passkeys. Stop every API first.')
+    .option('--yes', 'Skip the confirmation prompt.', false)
+    .option('--json', 'Print the result as one line of JSON.', false)
+    .exitOverride((error) => process.exit(error.code === 'commander.helpDisplayed' ? 0 : 2))
+    .action(async (options: MfaPurgeOptions) => {
+      dotenv.config();
+      const result = await runMfaPurgePasskeys(options, { loadApi, cwd: () => process.cwd(), env: process.env, confirm: confirmOnTty });
       for (const line of result.lines) (options.json || result.exitCode === 0 ? console.log : console.error)(line);
       process.exit(result.exitCode);
     });
