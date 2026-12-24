@@ -23,6 +23,7 @@ import { acceptingDispatcher, armOff, armOn, loadUser, randomTag, readyPage } fr
 import { pushRevisionForTest } from 'src/test/page-write-helpers';
 import { crowi } from 'src/test/setup';
 import * as searchIndex from 'src/util/page-search-index';
+import * as anchorResolver from './anchor-resolver';
 import { batchMoveExtension, executeBatchMoveCommand } from './batch-move-operations';
 import * as planner from './batch-move-planner';
 import * as pageTransition from './page-transition';
@@ -222,6 +223,33 @@ describe('batch move execution under concurrent change', () => {
 
     expect(await execute(moves, token, key)).toMatchObject({ kind: 'completed' });
     expect(slowed).toBeGreaterThanOrEqual(4);
+  });
+
+  it('judges MANAGE on the bindings as they are after the other checks of the sealed Pages (AC-19)', async () => {
+    const x = await anchor('/x');
+    const moves = [move('/x', '/y')];
+    const token = await tokenOf(moves);
+    // The binding is lowered while the region around the moving anchor is being read.
+    let lowered = false;
+    const scan = anchorResolver.scanRegion;
+    const recheck = batchMoveExtension.recheck;
+    jest.spyOn(batchMoveExtension, 'recheck').mockImplementation(async (...args) => {
+      if (args[2] === 'after-mark') {
+        jest.spyOn(anchorResolver, 'scanRegion').mockImplementation(async (...scanArgs) => {
+          lowered = true;
+          return scan(...scanArgs);
+        });
+      }
+      return recheck(...args);
+    });
+    const grants = grantModel.readCurrentPolicyGrants;
+    jest.spyOn(grantModel, 'readCurrentPolicyGrants').mockImplementation(async (...args) => {
+      const bindings = await grants(...args);
+      return lowered ? bindings.map((entry) => ({ ...entry, level: 'edit' as const })) : bindings;
+    });
+
+    expect(await execute(moves, token, nextKey())).toMatchObject({ kind: 'failed' });
+    expect(await rowOf(x._id)).toMatchObject({ path: under('/x'), accessPolicyTransition: null });
   });
 
   it('records the revision the Page moved with, not one saved before the records were rebuilt (AC-18)', async () => {

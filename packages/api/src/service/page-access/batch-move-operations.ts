@@ -313,23 +313,16 @@ async function checkSealed(crowi: Crowi, operation: AuthorizationOperationDocume
   );
   if (twin) return stale;
 
-  // One read per policy, each after a renewal: there may be as many policies as Pages, and a re-check that outlives
-  // its lease would start over, and fail the same way, on every resume.
+  // Every policy read follows a renewal: there may be as many policies as Pages, and a re-check that outlives its
+  // lease would start over, and fail the same way, on every resume.
   const heads = new Map<string, PolicySnapshotHead>();
-  const targets: StructuralTarget[] = [];
   for (const [hex, pointer] of pointers) {
     if ((await renew()) === 'lease-lost') return { ok: 'wait' };
     const head = await readCurrentPolicy(crowi, pointer);
     if (!head) return { ok: false, code: 'policy-unusable' };
     heads.set(hex, head);
-    if ((await renew()) === 'lease-lost') return { ok: 'wait' };
-    try {
-      targets.push({ policy: head, bindings: await readCurrentPolicyGrants(crowi, head) });
-    } catch (err) {
-      if (err instanceof SnapshotIntegrityError) return { ok: false, code: 'policy-unusable' };
-      throw err;
-    }
   }
+  // Which Page a policy is anchored to never changes; its bindings do, and are read last.
   const anchors = moving.filter((page) => heads.get(objectIdHex(page.pointer))?.anchorPageId?.equals(page.pageId));
 
   // The destination a Page lands in may have stopped being the actor's to move into since the re-plan.
@@ -345,6 +338,19 @@ async function checkSealed(crowi: Crowi, operation: AuthorizationOperationDocume
   if (arrived === 'lease-lost') return { ok: 'wait' };
   if (arrived) return stale;
 
+  const targets: StructuralTarget[] = [];
+  for (const pointer of pointers.values()) {
+    if ((await renew()) === 'lease-lost') return { ok: 'wait' };
+    const head = await readCurrentPolicy(crowi, pointer);
+    if (!head) return { ok: false, code: 'policy-unusable' };
+    if ((await renew()) === 'lease-lost') return { ok: 'wait' };
+    try {
+      targets.push({ policy: head, bindings: await readCurrentPolicyGrants(crowi, head) });
+    } catch (err) {
+      if (err instanceof SnapshotIntegrityError) return { ok: false, code: 'policy-unusable' };
+      throw err;
+    }
+  }
   let decided: Awaited<ReturnType<typeof authorizeStructuralPolicy>> = { kind: 'allow' };
   for (let i = 0; i < targets.length && decided.kind === 'allow'; i += STRUCTURAL_CHECK_BATCH) {
     if ((await renew()) === 'lease-lost') return { ok: 'wait' };
