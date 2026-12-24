@@ -18,7 +18,6 @@ import {
   checkPageAccessRoute,
   getPageAccessSummaryRoute,
   PAGE_OPERATION_REQUIREMENTS,
-  type PageAccessInheritedFrom,
   type PageAccessCheck,
   type PageAccessInheritedPolicy,
   type PageAccessPolicy,
@@ -60,15 +59,7 @@ import {
   revokePageLinkClaim,
 } from 'src/service/page-access/link-share';
 import { snapshotOfEvidence } from 'src/service/page-authorization';
-import {
-  decisionEvidenceKey,
-  loadRawPageVersionEvidence,
-  operationEligibility,
-  PageEvidenceMalformedError,
-  type PageVersionEvidence,
-  readActiveUserPrimary,
-  readRequestAuthority,
-} from 'src/service/page-authorization-evaluator';
+import { decisionEvidenceKey, operationEligibility, readActiveUserPrimary, readRequestAuthority } from 'src/service/page-authorization-evaluator';
 import { authorizePageAccessView, authorizePageRead, evaluatePageAccessLevel, type PageAccessViewAuthorization } from 'src/service/page-authorization-read';
 import { type CallerAccessCredential, projectCallerAccess } from 'src/service/page-caller-access';
 import { toPageHistoryEventSource } from 'src/service/page-history/page-event-command';

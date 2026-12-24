@@ -1,23 +1,21 @@
-import type { ListRevisionsResponse, RevisionMeta } from '@crowi/api-contract';
+import type { ListRevisionsResponse, PageUser, RevisionMeta } from '@crowi/api-contract';
 import Debug from 'debug';
 
-import type { RevisionListRow, RevisionListUser } from 'src/repository/revision-repository';
+import type { RevisionListRow } from 'src/repository/revision-repository';
 import type { ListRevisions, RevisionListInput } from 'src/service/revision-list';
 import { isValidObjectId } from 'src/util/object-id';
-import { type PageUserResponse, toISOStringOrNull, toPageUserResponse } from 'src/util/response-fields';
+import { toISOStringOrNull, toNormalizedPageUser } from 'src/util/response-fields';
 
 import { invalidRequestBody, PAGE_NOT_FOUND_BODY } from './_helpers/errors';
 
 const debug = Debug('crowi:hono:handlers:revision');
 
-type RevisionUserJson = PageUserResponse<RevisionListUser>;
-
 // Stored values are passed through as they are (the public schema is stricter than legacy rows), so the
 // registration side narrows to the published type only at the 200 `c.json`.
 type RevisionMetaJson = Omit<RevisionMeta, 'author' | 'savedBy' | 'contributors' | 'editVia' | 'contentType'> & {
-  author: RevisionUserJson | null;
-  savedBy?: RevisionUserJson;
-  contributors?: RevisionUserJson[];
+  author: PageUser | null;
+  savedBy?: PageUser;
+  contributors?: PageUser[];
   editVia?: string | null;
   contentType: string;
 };
@@ -32,10 +30,10 @@ export type RevisionListHttpResult =
 const toRevisionMetaResponse = (row: RevisionListRow): RevisionMetaJson => ({
   _id: row.id,
   path: row.path,
-  author: row.author ? toPageUserResponse(row.author) : null,
-  ...(row.savedBy !== undefined ? { savedBy: toPageUserResponse(row.savedBy) } : {}),
+  author: row.author ? toNormalizedPageUser(row.author) : null,
+  ...(row.savedBy !== undefined ? { savedBy: toNormalizedPageUser(row.savedBy) } : {}),
   // Omit `contributors` entirely (not `[]`) for pre-collab rows so their shape stays byte-identical.
-  ...(row.contributors !== undefined ? { contributors: row.contributors.map((user) => toPageUserResponse(user)) } : {}),
+  ...(row.contributors !== undefined ? { contributors: row.contributors.map(toNormalizedPageUser) } : {}),
   ...(row.editVia !== undefined ? { editVia: row.editVia } : {}),
   createdAt: toISOStringOrNull(row.createdAt) ?? new Date(0).toISOString(),
   contentType: row.contentType ?? 'markdown',

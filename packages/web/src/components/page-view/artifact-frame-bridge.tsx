@@ -86,9 +86,10 @@ function followArtifactLink(target: ArtifactNavigationTarget, disposition: Dispo
  * Listens to the artifact inside `frameRef`. `height` is the content height it
  * last reported; `pending` is a link the reader may not have activated inside
  * the artifact (see `isParentInputQuiet`), held until the reader confirms it.
- * Links resolve against `pagePath`, the page showing the frame.
+ * Links resolve against `pagePath`, the page showing the frame. A caller that replaces the iframe passes a new
+ * `documentKey` with it: a link held for the old document is dropped, the height stays until the new one reports.
  */
-export function useArtifactFrameBridge(frameRef: RefObject<HTMLIFrameElement | null>, pagePath: string) {
+export function useArtifactFrameBridge(frameRef: RefObject<HTMLIFrameElement | null>, pagePath: string, documentKey?: number) {
   const router = useRouter();
   const [height, setHeight] = useState<number | null>(null);
   const [pending, setPending] = useState<PendingNavigation | null>(null);
@@ -117,10 +118,10 @@ export function useArtifactFrameBridge(frameRef: RefObject<HTMLIFrameElement | n
     window.addEventListener('message', onMessage);
     return () => {
       window.removeEventListener('message', onMessage);
-      // A held link was resolved against the path this listener read.
+      // A held link belongs to the document and the path this listener read.
       setPending(null);
     };
-  }, [frameRef, pagePath, router]);
+  }, [frameRef, pagePath, router, documentKey]);
 
   const confirmPending = () => {
     if (!pending) return;

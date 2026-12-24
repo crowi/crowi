@@ -1,4 +1,3 @@
-import url from 'node:url';
 import Debug from 'debug';
 import type { Extension } from '@hocuspocus/server';
 import type Crowi from 'src/crowi';

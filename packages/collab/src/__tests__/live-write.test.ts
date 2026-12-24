@@ -345,6 +345,67 @@ describe("AC-21: the writer's own next write is merged against what it sent", ()
     expect(s.text()).toBe(savedBody);
   });
 
+  /** About 60,000 characters, every line different. */
+  const LONG = `first\n${Array.from({ length: 2_000 }, (_, i) => `line ${i} of a long page, some text\n`).join('')}last\n`;
+
+  /** A live write in the middle of a long page while someone typed at both ends. */
+  async function afterLongLiveWrite() {
+    const s = await setup(LONG);
+    s.type('first\n', 'first\nhuman note at the top\n');
+    s.type('last\n', 'last\nhuman note at the end\n');
+    const sent = LONG.replace('line 1000 ', 'LINE 1000 ');
+    const first = await saved(s, await s.write(sent, { expectedRevisionId: s.revisionId }));
+    const typed = (body: string) => body.replace('first\n', 'first\nhuman note at the top\n').replace('last\n', 'last\nhuman note at the end\n');
+    expect(s.text()).toBe(typed(sent));
+    return { s, sent, typed, revisionId: first.revisionId };
+  }
+
+  test('typing at both ends of a long page stays through a change between them and the one after it', async () => {
+    const { s, sent, typed, revisionId } = await afterLongLiveWrite();
+    const next = sent.replace('line 500 ', 'LINE 500 ');
+    await saved(s, await s.write(next, { expectedRevisionId: revisionId }));
+    expect(s.text()).toBe(typed(next));
+  });
+
+  test('on a long page, a continuation rewriting the lines around the typing without having it is a conflict', async () => {
+    const { s, sent, typed, revisionId } = await afterLongLiveWrite();
+    expect(await s.write(sent.replace('first', 'FIRST'), { expectedRevisionId: revisionId })).toEqual({ kind: 'conflict' });
+    expect(s.text()).toBe(typed(sent));
+  });
+
+  test('a continuation of the saved body too far from what was sent merges against the saved body', async () => {
+    const s = await setup();
+    const paste = Array.from({ length: 1_500 }, (_, i) => `human line ${i}\n`).join('');
+    s.type('bravo\n', `bravo\n${paste}`);
+    const first = await saved(s, await s.write(SENT, { expectedRevisionId: s.revisionId }));
+    const addition = Array.from({ length: 1_000 }, (_, i) => `ai line ${i}\n`).join('');
+    const savedBody = first.row.body as string;
+
+    // As far from what was sent, but without the person's lines: refused, and they stay.
+    const without = `${SENT.replace('bravo', 'BRAVO')}${Array.from({ length: 2_500 }, (_, i) => `other ${i}\n`).join('')}`;
+    expect(await s.write(without, { expectedRevisionId: first.revisionId })).toEqual({ kind: 'conflict' });
+    expect(s.text()).toBe(savedBody);
+
+    await saved(s, await s.write(savedBody + addition, { expectedRevisionId: first.revisionId }));
+    expect(s.text()).toBe(savedBody + addition);
+  });
+
+  test('lines someone deleted do not come back with a continuation that is only compared with the saved body', async () => {
+    const lines = Array.from({ length: 100 }, (_, i) => `line ${i}\n`);
+    const s = await setup(lines.join(''));
+    const removed = lines.slice(20, 70).join('');
+    s.type(removed, '');
+    const sent = lines.join('').replace('line 5\n', 'LINE 5\n');
+    const first = await saved(s, await s.write(sent, { expectedRevisionId: s.revisionId }));
+    expect(s.text()).not.toContain('line 40\n');
+
+    // Together with the deletion too far from what was sent, but close enough to the saved body.
+    s.type('line 99\n', `line 99\n${Array.from({ length: 1_980 }, (_, i) => `pasted ${i}\n`).join('')}`);
+    const before = s.text();
+    expect(await s.write(sent.replace('line 90\n', 'LINE 90\n'), { expectedRevisionId: first.revisionId })).toEqual({ kind: 'conflict' });
+    expect(s.text()).toBe(before);
+  });
+
   test('a continuation overlapping typing since the save names the lines of the saved revision, not of what it sent', async () => {
     const { s, next, savedBody } = await afterLiveWrite();
     s.type('charlie', 'charlie typed since');

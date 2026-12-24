@@ -42,11 +42,13 @@
 // ---------------------------------------------------------------------------
 
 const { ANALYSIS_TEST_FILES } = require('./src/test/analysis-test-files');
+const { NO_DB_TEST_FILES } = require('./src/test/no-db-test-files');
+
+const exactFilePattern = (file) => `/${file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`;
 
 // CI runs these in a job of their own, one fresh process each; see
 // `src/test/analysis-test-files.js`.
-const analysisIgnorePatterns =
-  process.env.CROWI_TEST_SKIP_ANALYSIS === '1' ? ANALYSIS_TEST_FILES.map((file) => `/${file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) : [];
+const analysisIgnorePatterns = process.env.CROWI_TEST_SKIP_ANALYSIS === '1' ? ANALYSIS_TEST_FILES.map(exactFilePattern) : [];
 
 module.exports = {
   // All imported modules in your tests should be mocked automatically
@@ -181,8 +183,14 @@ module.exports = {
       // is pure waste for them. `crowi/index.smoke.test.ts` is the one
       // exception (it exercises the real boot path via the singleton), so
       // the lookbehind keeps it here. `*.unit.test.ts` files run in the
-      // `unit` project below instead, which boots none of Crowi/Mongo/Hono.
-      testPathIgnorePatterns: ['(?<!crowi/index)\\.smoke\\.test\\.ts$', '\\.unit\\.test\\.ts$', ...analysisIgnorePatterns],
+      // `unit` project below instead, which boots none of Crowi/Mongo/Hono,
+      // as do the files listed in `src/test/no-db-test-files.js`.
+      testPathIgnorePatterns: [
+        '(?<!crowi/index)\\.smoke\\.test\\.ts$',
+        '\\.unit\\.test\\.ts$',
+        ...NO_DB_TEST_FILES.map(exactFilePattern),
+        ...analysisIgnorePatterns,
+      ],
       moduleNameMapper: {
         '^src/(.*)': '<rootDir>/src/$1',
         '^client/(.*)': '<rootDir>/client/$1',
@@ -259,8 +267,9 @@ module.exports = {
       // Mongo, no Hono.
       testEnvironment: 'node',
       // Selects membership by PATTERN, not by an enumerated file list — a
-      // later phase adding a pure unit file needs no change here.
-      testMatch: ['<rootDir>/src/**/*.unit.test.ts'],
+      // later phase adding a pure unit file needs no change here. The listed
+      // files are pure too but keep their `*.test.ts` names.
+      testMatch: ['<rootDir>/src/**/*.unit.test.ts', ...NO_DB_TEST_FILES.map((file) => `<rootDir>/${file}`)],
       moduleNameMapper: {
         '^src/(.*)': '<rootDir>/src/$1',
         '^client/(.*)': '<rootDir>/client/$1',

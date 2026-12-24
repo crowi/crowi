@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import * as shared from '@crowi/api-contract';

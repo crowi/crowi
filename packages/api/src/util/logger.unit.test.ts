@@ -168,7 +168,7 @@ describe('structured logger', () => {
       const unitProject = config.projects.find((p) => p.displayName === 'unit');
       const serverProject = config.projects.find((p) => p.displayName === 'server');
 
-      expect(unitProject?.testMatch).toEqual(['<rootDir>/src/**/*.unit.test.ts']);
+      expect(unitProject?.testMatch).toEqual(expect.arrayContaining(['<rootDir>/src/**/*.unit.test.ts']));
       expect(unitProject?.restoreMocks).toBe(true);
       expect(unitProject?.testEnvironment).toBe('node');
       expect(unitProject?.setupFilesAfterEnv).toBeUndefined();

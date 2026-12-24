@@ -258,11 +258,16 @@ export default (crowi: Crowi) => {
    * @return {Promise}
    */
   activitySchema.statics.removeByPage = async function (page) {
-    const activities = await Activity.find({ target: page });
-    for (const activity of activities) {
-      activityEvent.emit('remove', activity);
+    const activities = await Activity.find({ target: page }).select('_id target action');
+    if (activities.length > 0) {
+      try {
+        await crowi.model('Notification').removeActivities(activities[0].target, activities);
+      } catch (err) {
+        debug(err);
+      }
     }
-    return Activity.deleteMany({ target: page }).exec();
+    // Delete exactly the rows cleaned up above, so a row created in between keeps its notification.
+    return Activity.deleteMany({ _id: { $in: activities.map((activity) => activity._id) } }).exec();
   };
 
   /**

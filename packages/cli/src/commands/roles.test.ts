@@ -20,8 +20,6 @@ const ORIGINAL_XDG = process.env.XDG_CONFIG_HOME;
 let stdout: jest.SpyInstance;
 let stderr: jest.SpyInstance;
 
-const PAGE = { page: { _id: 'p1', path: '/a', revision: { _id: 'r1' } } };
-
 beforeEach(() => {
   tmpRoot = mkdtempSync(join(tmpdir(), 'crowi-cli-roles-'));
   process.env.XDG_CONFIG_HOME = tmpRoot;

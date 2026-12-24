@@ -125,6 +125,7 @@ describe('EmbeddedArtifactBlock — start', () => {
   it('AC-30: points an unsandboxed outer frame at the relay, and always shows the title and sandbox notice', async () => {
     render(embeds([1]));
     expect(blocks()[0].textContent).toContain('Chart 1');
+    expect(screen.getByTitle('Chart 1').textContent).toBe('Chart 1');
     expect(blocks()[0].textContent).toContain(m['page.artifact.sandbox_notice_generated']());
 
     await scrollTo();
@@ -248,6 +249,13 @@ describe('EmbeddedArtifactBlock — frame messages', () => {
 
     fireEvent.click(button(m['page.artifact.navigate_confirm_open']()));
     expect(routerPush).toHaveBeenCalledExactlyOnceWith('/docs/guide');
+
+    // A link held by the document that a reload replaced goes with it.
+    post(firstWindow, { type: ARTIFACT_NAVIGATE_MESSAGE_TYPE, href: 'guide', disposition: 'same-tab' });
+    expect(screen.getAllByTestId('artifact-navigate-confirm')).toHaveLength(1);
+    fireEvent.click(screen.getAllByRole('button', { name: m['page.artifact.reload']() })[0]);
+    await flush();
+    expect(screen.queryByTestId('artifact-navigate-confirm')).toBeNull();
   });
 });
 
@@ -268,6 +276,32 @@ describe('EmbeddedArtifactBlock — reload', () => {
     await flush();
     expect(frames()).toHaveLength(0);
     expect(screen.getByText(m['page.artifact.embedded_unavailable_title']())).toBeInTheDocument();
+  });
+
+  it('keeps the frame around the artifact, and its height, while a reload is on its way', async () => {
+    render(embeds([1]));
+    await scrollTo();
+    const [before] = frames();
+    post(nestedWindow(before), { type: ARTIFACT_HEIGHT_MESSAGE_TYPE, height: 700 });
+    const around = before.parentElement;
+
+    let resolve!: (value: { url: string; expiresAt: string }) => void;
+    mutateAsync.mockReturnValueOnce(new Promise((r) => (resolve = r)));
+    fireEvent.click(button(m['page.artifact.reload']()));
+    await flush();
+    expect(frames()).toEqual([before]);
+    expect(button(m['page.artifact.reload']())).toBeDisabled();
+
+    resolve({ url: `${ORIGIN}/reloaded`, expiresAt: '' });
+    await flush();
+    const [after] = frames();
+    expect(after).not.toBe(before);
+    expect(after.getAttribute('src')).toContain(encodeURIComponent(`${ORIGIN}/reloaded`));
+    expect(after.parentElement).toBe(around);
+    expect(after.style.height).toBe('700px');
+    expect(button(m['page.artifact.reload']())).toBeEnabled();
+    post(nestedWindow(after), { type: ARTIFACT_HEIGHT_MESSAGE_TYPE, height: 300 });
+    expect(after.style.height).toBe('300px');
   });
 
   it('AC-32: drops the response of a mint that a newer one replaced', async () => {

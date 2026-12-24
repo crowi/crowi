@@ -5,7 +5,8 @@ export class InstallerPage {
   constructor(private readonly page: Page) {}
 
   async expectVisible(): Promise<void> {
-    await expect(this.page).toHaveURL(/\/installer$/);
+    // The URL changes only once `next dev` has compiled the route, which takes over 5s on a slow CI runner.
+    await expect(this.page).toHaveURL(/\/installer$/, { timeout: 30_000 });
     await expect(this.page.locator('#username')).toBeVisible();
     await expect(this.page.locator('#email')).toBeVisible();
   }

@@ -1,5 +1,4 @@
-import type { Code, Root } from 'mdast';
-import type { PipelineMetadata } from '../pipeline';
+import type { Code } from 'mdast';
 import type { UnifiedTransformPlugin } from './headings';
 
 /**

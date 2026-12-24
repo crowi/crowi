@@ -2141,7 +2141,7 @@
   "admin.nav_wiki_guidelines": "ページ整理方針",
   "admin.nav_wiki_guidelines_summary": "AI (MCP / CLI) がページを作るときに従う、ページの置き場所と名前の方針",
   "admin.wiki_guidelines.heading": "ページ整理方針",
-  "admin.wiki_guidelines.lead": "ページをどこにどんな名前で作るかの方針を Markdown で書きます。MCP でつないだ AI は接続時にこの方針を受け取り、いつでも読み直せます。CLI では `crowi guidelines` で表示できます。AI への助言であり、ページ名や配置の検証・拒否はしません。",
+  "admin.wiki_guidelines.lead": "ページをどこにどんな名前で作るかの方針を Markdown で書きます。MCP でつないだ AI は接続時にこの方針を受け取り、いつでも読み直せます。CLI では crowi guidelines で表示できます。AI への助言であり、ページ名や配置の検証・拒否はしません。",
   "admin.wiki_guidelines.visibility_notice": "ページの閲覧権限を持つサインイン済みのすべてのユーザーと、MCP / CLI から読めます。閲覧を制限しているプロジェクトの名前や中身は書かないでください。",
   "admin.wiki_guidelines.field_label": "方針 (Markdown)",
   "admin.wiki_guidelines.char_count": "{count} / {max}",

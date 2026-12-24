@@ -1,3 +1,4 @@
+// @vitest-environment node
 import type { PageWithRevision } from '@crowi/api-contract';
 import { describe, expect, it } from 'vitest';
 import { canEditPageBodyInWeb } from './page-editability';

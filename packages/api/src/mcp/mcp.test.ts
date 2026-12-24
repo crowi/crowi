@@ -269,7 +269,7 @@ describe('MCP server (/api/mcp)', () => {
       expect(Object.keys(tool?.inputSchema.properties ?? {}).sort()).toEqual(['artifact', 'filename', 'mime_type', 'page_id', 'size_bytes']);
       expect([...(tool?.inputSchema.required ?? [])].sort()).toEqual(['filename', 'page_id', 'size_bytes']);
 
-      const instructions = buildServerInstructions(null);
+      const instructions = buildServerInstructions({ guidelines: null, canUploadFiles: true });
       expect(instructions).toContain('crowi_begin_attachment_upload');
       expect(instructions).toContain('`artifact: true`');
       expect(instructions).toContain('its own paragraph');
@@ -511,6 +511,17 @@ describe('MCP server (/api/mcp)', () => {
       expect(instructions).toContain('/user/<username>/memo/YYYY/MM/DD/title');
     });
 
+    it('explains the upload of an embedded HTML component only to a connection that may add files', async () => {
+      const withFiles = await initialize(await patToken(guidelinesUser, ['pages:read', 'pages:write', 'attachments:write']));
+      expect(withFiles).toContain('crowi_begin_attachment_upload');
+
+      // What an OAuth connection can hold at most.
+      const withoutFiles = await initialize(await patToken(guidelinesUser, ['pages:read', 'pages:write']));
+      expect(withoutFiles).not.toContain('crowi_begin_attachment_upload');
+      expect(withoutFiles).toContain('personal access token');
+      expect(withoutFiles).toContain("`content_type: 'artifact'`");
+    });
+
     it('a saved policy replaces the default template in the instructions', async () => {
       await setGuidelines('# Our policy\nWrite page names in Japanese.');
       const instructions = await initialize(guidelinesToken);
@@ -539,8 +550,8 @@ describe('MCP server (/api/mcp)', () => {
       expect(instructions).toContain('/parent/YYYY/MM/DD/title');
     });
 
-    it('SERVER_INSTRUCTIONS no longer carries the policy items but keeps the date rule', () => {
-      const instructions = buildServerInstructions(null);
+    it('without guidelines the instructions carry no policy items but keep the date rule', () => {
+      const instructions = buildServerInstructions({ guidelines: null, canUploadFiles: true });
       expect(instructions).not.toContain('/user/<username>/memo');
       expect(instructions).not.toContain('Choosing where to create a page');
       expect(instructions).not.toContain('inventing a new top-level path');

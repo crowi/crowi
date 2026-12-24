@@ -787,6 +787,53 @@ describe('MarkdownPreview — embedded artifacts', () => {
     expect(screen.getByRole('link', { name: 'Artifact 1' })).toBeInTheDocument();
     expect(frameSources()).toEqual([]);
     expect(mintEmbedded).not.toHaveBeenCalled();
+    expect(screen.getByRole('link', { name: 'Artifact 1' }).parentElement?.outerHTML).toMatch(/^<p class="[^"]+"><a /);
+  });
+
+  it('keeps a running frame, and what was typed into it, when other content around it comes and goes', async () => {
+    const bodies = [
+      [embed(A)],
+      [text('one'), embed(A), text('below')],
+      [text('one'), text('two'), embed(A), text('below'), text('end')],
+      [text('two'), embed(B), text('between'), embed(A), text('below')],
+    ];
+    for (const body of bodies) mutateAsync.mockResolvedValueOnce(root(...body));
+    const { rerender } = render(<MarkdownPreview source="0" embeddedArtifactPage={PAGE} />);
+    await settle();
+    const running = () => Array.from(document.querySelectorAll('iframe')).find((candidate) => candidate.src.includes(A));
+    const frame = running();
+    // Moving an iframe within the document reloads it, which gives it a new window.
+    const loaded = frame?.contentWindow;
+    expect(loaded).toBeTruthy();
+    for (const source of ['1', '2', '3']) {
+      rerender(<MarkdownPreview source={source} embeddedArtifactPage={PAGE} />);
+      await settle();
+      expect(running()).toBe(frame);
+      expect(frame?.contentWindow).toBe(loaded);
+    }
+    expect(screen.getByText('between')).toBeInTheDocument();
+    expect(mintEmbedded).toHaveBeenCalledTimes(2);
+  });
+
+  it('keeps a frame inside a quote in place when an artifact or a paragraph is added around the quote', async () => {
+    const quote = { type: 'blockquote', children: [text('quoted'), embed(A)] };
+    const bodies = [
+      [quote, text('below')],
+      [text('one'), quote, text('below')],
+      [embed(B), text('one'), quote, text('below'), embed(B)],
+    ];
+    for (const body of bodies) mutateAsync.mockResolvedValueOnce(root(...body));
+    const { rerender } = render(<MarkdownPreview source="0" embeddedArtifactPage={PAGE} />);
+    await settle();
+    const frame = document.querySelector<HTMLIFrameElement>('blockquote iframe');
+    const loaded = frame?.contentWindow;
+    expect(loaded).toBeTruthy();
+    for (const source of ['1', '2']) {
+      rerender(<MarkdownPreview source={source} embeddedArtifactPage={PAGE} />);
+      await settle();
+      expect(document.querySelector('blockquote iframe')).toBe(frame);
+      expect(frame?.contentWindow).toBe(loaded);
+    }
   });
 
   it('mints again when a reference is rewritten and never shows the previous attachment in its place', async () => {

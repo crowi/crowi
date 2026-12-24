@@ -247,7 +247,7 @@ describe('PUT /pages over a live document', () => {
 
   describe('a conflict with unsaved typing', () => {
     const NO_LINES_MESSAGE =
-      'The change overlaps edits by someone else, so nothing was written. Read the page again and retry. If it fails again, wait until the person editing the page saves.';
+      'The change overlaps edits by someone else, so nothing was written. Read the page again and retry. If it fails again, their unsaved edits may be spread over much of the page: wait until they save.';
     const linesMessage = (lines: string, revision: string) =>
       `Someone is editing lines ${lines} of revision ${revision} and has not saved, so nothing was written. ` +
       'Reading the page again does not show their edits. Send the change again without touching those lines or inserting between them, or wait until they save.';
@@ -407,6 +407,40 @@ describe('PUT /pages over a live document', () => {
 
       expect(res.status).toBe(200);
       expect(res.body.page.revision.body).toBe(merged.replace('beta', 'BETA'));
+    });
+
+    describe('on a long page, typed into at both ends', () => {
+      const long = `first\n${Array.from({ length: 2_000 }, (_, i) => `line ${i} of a long page, some text\n`).join('')}last\n`;
+      const typed = (body: string) => body.replace('first\n', 'first\ntyped at the top\n').replace('last\n', 'last\ntyped at the end\n');
+      const sent = long.replace('line 1000 ', 'LINE 1000 ');
+
+      const seedLong = async () => {
+        const { pageId, revisionId } = await seedPage(long);
+        crowi.collabAttachment = await liveAttachment(pageId, typed(long));
+        const res = await put(writerToken, { page_id: pageId, revision_id: revisionId, body: sent });
+        crowi.collabAttachment = null;
+        expect(res.status).toBe(200);
+        expect(res.body.page.revision.body).toBe(typed(sent));
+        return { pageId, revisionId: res.body.page.revision._id as string };
+      };
+
+      it('takes the next change once the document is gone, keeping both', async () => {
+        const { pageId, revisionId } = await seedLong();
+        const next = sent.replace('line 500 ', 'LINE 500 ');
+        const res = await put(writerToken, { page_id: pageId, revision_id: revisionId, body: next });
+        expect(res.status).toBe(200);
+        expect(res.body.page.revision.body).toBe(typed(next));
+      });
+
+      it('takes a large addition to the saved body, and refuses one that lost what was typed', async () => {
+        const { pageId, revisionId } = await seedLong();
+        const addition = Array.from({ length: 1_999 }, (_, i) => `added ${i}\n`).join('');
+        const lost = await put(writerToken, { page_id: pageId, revision_id: revisionId, body: sent.replace('last\n', `LAST\n${addition}`) });
+        expect(lost.status).toBe(409);
+        const res = await put(writerToken, { page_id: pageId, revision_id: revisionId, body: typed(sent) + addition });
+        expect(res.status).toBe(200);
+        expect(res.body.page.revision.body).toBe(typed(sent) + addition);
+      });
     });
 
     it('keeps it when the writer names no revision', async () => {

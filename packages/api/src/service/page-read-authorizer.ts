@@ -19,7 +19,9 @@ export type PageReadResult<T extends AuthorizedPageRead = AuthorizedPageRead> =
 export type PageReadAuthorizer<T extends AuthorizedPageRead = AuthorizedPageRead, I = PageReadInput> = (input: I) => Promise<PageReadResult<T>>;
 
 /** What a direct view names: a Page by id, or the live Page at a path and, optionally, one of its Revisions. */
-export type PageViewTarget = Readonly<{ kind: 'id'; pageId: string }> | Readonly<{ kind: 'path'; path: string; revisionId: string | null }>;
+export type PageViewTarget =
+  | Readonly<{ kind: 'id'; pageId: string; revisionId?: string | null }>
+  | Readonly<{ kind: 'path'; path: string; revisionId: string | null }>;
 export type PageViewReadInput = Readonly<{ target: PageViewTarget; actorId: string; deniedRead: 'forbidden' }>;
 export type PageViewReadScope = AuthorizedPageRead;
 /** The caller's access to the Page a view scope was issued for; null when it cannot be told. */
