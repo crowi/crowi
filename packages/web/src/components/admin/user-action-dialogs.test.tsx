@@ -1,6 +1,7 @@
 import type { AdminUserListItem } from '@crowi/api-contract';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { m } from '@paraglide/messages.js';
 import { AdminMailError } from '@/lib/use-admin-users';
 
 // Pure component tests: every mutation hook this file's dialogs use is
@@ -20,7 +21,14 @@ vi.mock('@/lib/use-admin-users', async () => {
   return { ...actual, useEditAdminUser, useInviteAdminUsers, useUpdateAdminUserEmail, useUnlinkAdminUserIdentity };
 });
 
-import { EditUserDialog, InviteUsersDialog, ResetPasswordResultDialog, UnlinkIdentityDialog, type UnlinkIdentityTarget } from './user-action-dialogs';
+import {
+  EditUserDialog,
+  InviteUsersDialog,
+  ResetPasswordConfirmDialog,
+  ResetPasswordResultDialog,
+  UnlinkIdentityDialog,
+  type UnlinkIdentityTarget,
+} from './user-action-dialogs';
 
 function makeUser(overrides: Partial<AdminUserListItem> = {}): AdminUserListItem {
   return {
@@ -215,5 +223,65 @@ describe('InviteUsersDialog', () => {
 
     expect(screen.getByText(/招待メールを送ります/)).toBeInTheDocument();
     expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
+  });
+});
+
+describe('passkey notices for administrators (AC-17)', () => {
+  const user = makeUser();
+  const target: UnlinkIdentityTarget = { user, provider: 'google', providerLabel: 'Google' };
+
+  it('asks before resetting, naming the person, and does nothing on cancel', () => {
+    const onConfirm = vi.fn();
+    const onOpenChange = vi.fn();
+    render(<ResetPasswordConfirmDialog user={user} onConfirm={onConfirm} onOpenChange={onOpenChange} />);
+
+    expect(screen.getByText(m['passkey.s41']({ name: 'Dave' }))).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: m['admin.users.action.confirm_cancel']() }));
+
+    expect(onConfirm).not.toHaveBeenCalled();
+    expect(onOpenChange).toHaveBeenCalledWith(false);
+  });
+
+  it('confirms only on the confirm button', () => {
+    const onConfirm = vi.fn();
+    render(<ResetPasswordConfirmDialog user={user} onConfirm={onConfirm} onOpenChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: m['admin.users.action.confirm_confirm']() }));
+
+    expect(onConfirm).toHaveBeenCalledTimes(1);
+  });
+
+  it('says every key was removed after a reset, and may have been after a mail failure', () => {
+    render(<ResetPasswordResultDialog sentTo="dave@example.com" pending={false} errorMessage={null} onOpenChange={vi.fn()} />);
+    expect(screen.getByText(m['passkey.s42']())).toBeInTheDocument();
+    cleanup();
+
+    render(<ResetPasswordResultDialog sentTo={null} pending={false} errorMessage="failed" onOpenChange={vi.fn()} />);
+    expect(screen.getByText(m['passkey.s43']())).toBeInTheDocument();
+    expect(screen.queryByText(m['passkey.s42']())).toBeNull();
+  });
+
+  it('warns before unlinking that a password setup removes the keys', () => {
+    render(<UnlinkIdentityDialog target={target} onOpenChange={vi.fn()} />);
+    expect(screen.getByText(m['passkey.s47']())).toBeInTheDocument();
+  });
+
+  it.each([
+    ['mailed', true, false],
+    ['mail-failed', true, true],
+    [null, false, false],
+  ] as const)('reports the keys for passwordSetup %s', (passwordSetup, removed, recovery) => {
+    useUnlinkAdminUserIdentity.mockReturnValue({
+      mutate: unlinkMutate,
+      reset: vi.fn(),
+      isPending: false,
+      isSuccess: true,
+      isError: false,
+      error: null,
+      data: { passwordSetup, user },
+    });
+    render(<UnlinkIdentityDialog target={target} onOpenChange={vi.fn()} />);
+
+    expect(screen.queryByText(m['passkey.s42']()) !== null).toBe(removed);
+    expect(screen.queryByText(m['passkey.s43']()) !== null).toBe(recovery);
   });
 });

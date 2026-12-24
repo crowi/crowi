@@ -1,10 +1,11 @@
 'use client';
 
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { getLocale, setLocale, locales, type Locale } from '@paraglide/runtime.js';
 import type { Theme, UpdatePasswordRequest, UpdateProfileRequest } from '@crowi/api-contract';
+import { getLocale, type Locale, locales, setLocale } from '@paraglide/runtime.js';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiClient } from './api-client';
 import { storeTokens } from './auth-token';
+import { passkeyKeys } from './use-passkeys';
 import { twoFactorKeys } from './use-two-factor';
 
 function profileLangToLocale(lang: string | undefined | null): Locale | null {
@@ -165,6 +166,7 @@ export function useUpdatePassword() {
     // Whether the account has a password decides what the two-factor card offers.
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: twoFactorKeys.status() });
+      queryClient.invalidateQueries({ queryKey: passkeyKeys.statuses() });
     },
   });
 }

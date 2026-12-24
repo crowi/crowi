@@ -29,7 +29,6 @@ export function TwoFactorFactorDialog({ open, onOpenChange, onRestoreFocus, ...t
 }
 
 function FactorFlow({ target, open, setLocked, onClose }: { target: Mode; open: boolean; setLocked: (locked: boolean) => void; onClose: () => void }) {
-  const id = useId();
   const [password, setPassword] = useState('');
   const [method, setMethod] = useState<TwoFactorMethod>('totp');
   const [code, setCode] = useState('');
@@ -62,7 +61,6 @@ function FactorFlow({ target, open, setLocked, onClose }: { target: Mode; open: 
   }
 
   const isDisable = mode === 'disable';
-  const isTotp = method === 'totp';
   const action = { disable, regenerate, link }[mode];
   const text =
     target.mode === 'link'
@@ -110,23 +108,56 @@ function FactorFlow({ target, open, setLocked, onClose }: { target: Mode; open: 
       </DialogHeader>
       <FormErrorList errors={action.error ? [action.error.message] : []} />
       <form onSubmit={handleSubmit} className="space-y-4">
-        <div className="space-y-2">
-          <Label htmlFor={`${id}-password`}>{m['me.two_factor.password_label']()}</Label>
-          <p id={`${id}-password-help`} className="text-muted-foreground text-xs">
-            {m['me.two_factor.password_help']()}
-          </p>
-          <Input
-            id={`${id}-password`}
-            type="password"
-            autoComplete="current-password"
-            aria-describedby={`${id}-password-help`}
-            maxLength={256}
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            required
-            autoFocus
-          />
-        </div>
+        <PasswordFactorFields password={password} onPasswordChange={setPassword} factor={{ method, code, onMethodChange: setMethod, onCodeChange: setCode }} />
+        <Button type="submit" variant={isDisable ? 'destructive' : 'default'} className="w-full" disabled={action.pending}>
+          {text.confirm}
+        </Button>
+      </form>
+    </>
+  );
+}
+
+/** The password, plus the second factor when the account has one. */
+export function PasswordFactorFields({
+  password,
+  onPasswordChange,
+  factor,
+  disabled,
+}: {
+  password: string;
+  onPasswordChange: (value: string) => void;
+  factor?: {
+    method: TwoFactorMethod;
+    code: string;
+    onMethodChange: (method: TwoFactorMethod) => void;
+    onCodeChange: (value: string) => void;
+  };
+  disabled?: boolean;
+}) {
+  const id = useId();
+  const isTotp = factor?.method === 'totp';
+
+  return (
+    <>
+      <div className="space-y-2">
+        <Label htmlFor={`${id}-password`}>{m['me.two_factor.password_label']()}</Label>
+        <p id={`${id}-password-help`} className="text-muted-foreground text-xs">
+          {m['me.two_factor.password_help']()}
+        </p>
+        <Input
+          id={`${id}-password`}
+          type="password"
+          autoComplete="current-password"
+          aria-describedby={`${id}-password-help`}
+          maxLength={256}
+          value={password}
+          onChange={(e) => onPasswordChange(e.target.value)}
+          disabled={disabled}
+          required
+          autoFocus
+        />
+      </div>
+      {factor && (
         <div className="space-y-2">
           <Label htmlFor={`${id}-code`}>{isTotp ? m['me.two_factor.factor_code_label']() : m['me.two_factor.factor_backup_label']()}</Label>
           <p id={`${id}-code-help`} className="text-muted-foreground text-xs">
@@ -142,26 +173,25 @@ function FactorFlow({ target, open, setLocked, onClose }: { target: Mode; open: 
             pattern={isTotp ? '\\d{6}' : undefined}
             maxLength={isTotp ? 6 : 64}
             aria-describedby={`${id}-code-help`}
-            value={code}
-            onChange={(e) => setCode(e.target.value)}
+            value={factor.code}
+            onChange={(e) => factor.onCodeChange(e.target.value)}
+            disabled={disabled}
             required
           />
           <Button
             type="button"
             variant="link"
             className="h-auto whitespace-normal p-0"
+            disabled={disabled}
             onClick={() => {
-              setMethod(isTotp ? 'backup_code' : 'totp');
-              setCode('');
+              factor.onMethodChange(isTotp ? 'backup_code' : 'totp');
+              factor.onCodeChange('');
             }}
           >
             {isTotp ? m['me.two_factor.factor_use_backup']() : m['me.two_factor.factor_use_app']()}
           </Button>
         </div>
-        <Button type="submit" variant={isDisable ? 'destructive' : 'default'} className="w-full" disabled={action.pending}>
-          {text.confirm}
-        </Button>
-      </form>
+      )}
     </>
   );
 }
