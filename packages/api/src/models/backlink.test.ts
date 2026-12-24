@@ -634,9 +634,10 @@ describe('Backlink', () => {
           updatedAt: new Date(t - i),
         }));
         await backlinks().insertMany(readable);
-        expect((await Backlink.findByPageId(target, 3, 0, viewer)).map((row) => row.updatedAt.getTime())).toEqual([t, t - 1, t - 2]);
-        expect((await Backlink.findByPageId(target, 3, 10001, viewer)).map((row) => row.updatedAt.getTime())).toEqual([t - 10001, t - 10002]);
-        expect(await Backlink.findByPageId(target, 3, 10003, viewer)).toEqual([]);
+        const [first, pastHidden, pastEnd] = await Promise.all([0, 10001, 10003].map((offset) => Backlink.findByPageId(target, 3, offset, viewer)));
+        expect(first.map((row) => row.updatedAt.getTime())).toEqual([t, t - 1, t - 2]);
+        expect(pastHidden.map((row) => row.updatedAt.getTime())).toEqual([t - 10001, t - 10002]);
+        expect(pastEnd).toEqual([]);
       }, 120000);
     });
 
