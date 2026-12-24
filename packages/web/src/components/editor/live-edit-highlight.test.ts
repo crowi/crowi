@@ -65,10 +65,26 @@ function setup(options: { reduced?: boolean } = {}) {
       for (const tag of line.querySelectorAll('.cm-live-edit-label')) tag.remove();
       return line.textContent;
     });
+  const fading = () => view.contentDOM.querySelectorAll('.cm-live-edit-fading').length;
   const label = () => view.contentDOM.querySelector('.cm-live-edit-label');
   const show = (change: CollabLiveEdit, reveal = false) => highlight.show({ change, label: 'Alice の Claude Code', reveal });
 
-  return { server, client, yText, view, undoManager, deliver, replace, remove, marked, markedLines, label, show, awarenessChanges: () => awarenessChanges };
+  return {
+    server,
+    client,
+    yText,
+    view,
+    undoManager,
+    deliver,
+    replace,
+    remove,
+    marked,
+    markedLines,
+    label,
+    fading,
+    show,
+    awarenessChanges: () => awarenessChanges,
+  };
 }
 
 describe('liveEditHighlight', () => {
@@ -129,25 +145,47 @@ describe('liveEditHighlight', () => {
     s.deliver();
     s.show(s.replace('gamma', 'GAMMA'));
     s.deliver();
-    const mark = s.view.contentDOM.querySelector('.cm-live-edit-mark') as HTMLElement;
-    expect(mark.getAttribute('style')).toContain('animation-delay');
-    expect(mark.classList.contains('cm-live-edit-static')).toBe(false);
+    vi.advanceTimersByTime(LIVE_EDIT_HOLD_MS - 1);
+    expect(s.fading()).toBe(0);
+    vi.advanceTimersByTime(1);
+    // The mark, the line and the name tag.
+    expect(s.fading()).toBe(3);
 
-    vi.advanceTimersByTime(LIVE_EDIT_HOLD_MS + LIVE_EDIT_FADE_MS - 1);
+    vi.advanceTimersByTime(LIVE_EDIT_FADE_MS - 1);
     expect(s.marked()).toEqual(['GAMMA']);
     vi.advanceTimersByTime(1);
     expect(s.marked()).toEqual([]);
     expect(s.label()).toBeNull();
   });
 
+  it('leaves the elements on screen as they are while the user types, so typing never speeds the fade up', () => {
+    const s = setup();
+    s.show(s.replace('gamma', 'GAMMA'));
+    s.deliver();
+    const line = s.view.contentDOM.querySelector('.cm-live-edit-line') as HTMLElement;
+    for (const phase of [LIVE_EDIT_HOLD_MS / 2, LIVE_EDIT_HOLD_MS / 2]) {
+      const before = [line.className, line.getAttribute('style')];
+      vi.advanceTimersByTime(phase - 100);
+      s.view.dispatch({ changes: { from: 0, insert: 'x' } });
+      expect([line.className, line.getAttribute('style')]).toEqual(before);
+    }
+    vi.advanceTimersByTime(200);
+    const fading = [line.className, line.getAttribute('style')];
+    expect(s.fading()).toBe(3);
+    vi.advanceTimersByTime(500);
+    s.view.dispatch({ changes: { from: 0, insert: 'x' } });
+    expect(line.isConnected).toBe(true);
+    expect([line.className, line.getAttribute('style')]).toEqual(fading);
+  });
+
   it('does not fade with reduced motion, and is still gone after 10 seconds', () => {
     const s = setup({ reduced: true });
     s.show(s.replace('alpha', 'ALPHA'));
     s.deliver();
-    const mark = s.view.contentDOM.querySelector('.cm-live-edit-mark') as HTMLElement;
-    expect(mark.classList.contains('cm-live-edit-static')).toBe(true);
-    expect(mark.getAttribute('style')).not.toContain('animation-delay');
-    vi.advanceTimersByTime(LIVE_EDIT_HOLD_MS + LIVE_EDIT_FADE_MS);
+    vi.advanceTimersByTime(LIVE_EDIT_HOLD_MS + LIVE_EDIT_FADE_MS - 1);
+    expect(s.marked()).toEqual(['ALPHA']);
+    expect(s.fading()).toBe(0);
+    vi.advanceTimersByTime(1);
     expect(s.marked()).toEqual([]);
   });
 

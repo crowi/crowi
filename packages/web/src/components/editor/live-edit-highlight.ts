@@ -108,26 +108,11 @@ class LabelWidget extends WidgetType {
 }
 
 const theme = EditorView.baseTheme({
-  '@keyframes crowi-live-edit-mark': {
-    '0%, 80%': { backgroundColor: 'var(--crowi-live-edit-bg)' },
-    '100%': { backgroundColor: 'transparent' },
-  },
-  '@keyframes crowi-live-edit-line': {
-    '0%, 80%': { boxShadow: 'inset 2px 0 0 var(--crowi-live-edit-color)' },
-    '100%': { boxShadow: 'inset 2px 0 0 transparent' },
-  },
-  '@keyframes crowi-live-edit-label': {
-    '0%, 80%': { opacity: '1' },
-    '100%': { opacity: '0' },
-  },
-  '.cm-live-edit-mark': {
-    backgroundColor: 'var(--crowi-live-edit-bg)',
-    animation: `crowi-live-edit-mark ${LIVE_EDIT_TOTAL_MS}ms linear forwards`,
-  },
-  '.cm-live-edit-line': {
-    boxShadow: 'inset 2px 0 0 var(--crowi-live-edit-color)',
-    animation: `crowi-live-edit-line ${LIVE_EDIT_TOTAL_MS}ms linear forwards`,
-  },
+  '@keyframes crowi-live-edit-mark': { to: { backgroundColor: 'transparent' } },
+  '@keyframes crowi-live-edit-line': { to: { boxShadow: 'inset 2px 0 0 transparent' } },
+  '@keyframes crowi-live-edit-label': { to: { opacity: '0' } },
+  '.cm-live-edit-mark': { backgroundColor: 'var(--crowi-live-edit-bg)' },
+  '.cm-live-edit-line': { boxShadow: 'inset 2px 0 0 var(--crowi-live-edit-color)' },
   '.cm-live-edit-label': {
     position: 'relative',
     display: 'inline-block',
@@ -135,9 +120,10 @@ const theme = EditorView.baseTheme({
     height: '1.2em',
     verticalAlign: 'text-top',
     pointerEvents: 'none',
-    animation: `crowi-live-edit-label ${LIVE_EDIT_TOTAL_MS}ms linear forwards`,
   },
-  '.cm-live-edit-static': { animation: 'none' },
+  '.cm-live-edit-mark.cm-live-edit-fading': { animation: `crowi-live-edit-mark ${LIVE_EDIT_FADE_MS}ms linear forwards` },
+  '.cm-live-edit-line.cm-live-edit-fading': { animation: `crowi-live-edit-line ${LIVE_EDIT_FADE_MS}ms linear forwards` },
+  '.cm-live-edit-label.cm-live-edit-fading': { animation: `crowi-live-edit-label ${LIVE_EDIT_FADE_MS}ms linear forwards` },
   '.cm-live-edit-caret': {
     position: 'absolute',
     left: '-1px',
@@ -282,6 +268,7 @@ class LiveEditView {
     }
     if (shown.shownAt === null) {
       shown.shownAt = now;
+      this.schedule(LIVE_EDIT_HOLD_MS);
       this.schedule(LIVE_EDIT_TOTAL_MS);
     }
     this.decorations = this.build(update.state.doc, now - shown.shownAt);
@@ -291,9 +278,10 @@ class LiveEditView {
   private build(doc: ViewUpdate['state']['doc'], elapsed: number): DecorationSet {
     const shown = this.shown;
     if (!shown) return Decoration.none;
-    const reduced = this.options.reducedMotion();
-    const style = `--crowi-live-edit-color: ${shown.color}; --crowi-live-edit-bg: ${shown.background};${reduced ? '' : ` animation-delay: -${Math.round(elapsed)}ms;`}`;
-    const extra = reduced ? ' cm-live-edit-static' : '';
+    const style = `--crowi-live-edit-color: ${shown.color}; --crowi-live-edit-bg: ${shown.background};`;
+    // The editor updates a line's element in place, and changing the timing of an animation that is running there moves
+    // it forward: the fade is a class added once, and nothing else about an element changes with time.
+    const extra = elapsed >= LIVE_EDIT_HOLD_MS && !this.options.reducedMotion() ? ' cm-live-edit-fading' : '';
     const ranges: Range<Decoration>[] = [];
     const lines = new Set<number>();
     const markLine = (lineNumber: number) => {
