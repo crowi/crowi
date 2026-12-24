@@ -58,6 +58,7 @@ import { resolveRedisKeyspaceIfEnabled } from '../util/redis-keyspace';
 import { createHonoApp, createJwtAuth } from './app';
 import { registerAccessTokenRoutes } from './handlers/access-token';
 import { registerActivationRoutes } from './handlers/activation';
+import { registerBatchMoveRoutes } from './handlers/batch-move';
 import { createAdminAuthorizationDispatcher } from '../service/page-access/admin-operations';
 import { registerAdminAccessRoutes } from './handlers/admin/access';
 import { registerAdminAppRoutes } from './handlers/admin/app';
@@ -480,7 +481,8 @@ export const buildHonoApp = (crowi: Crowi) => {
   );
   // A Page's access policy rides on the same `/pages/*` JWT apply.
   const withPageAccess = registerPageAccessRoutes(withPage, crowi);
-  const withPagePreview = registerPagePreviewRoutes(withPageAccess, crowi);
+  const withBatchMove = registerBatchMoveRoutes(withPageAccess, crowi);
+  const withPagePreview = registerPagePreviewRoutes(withBatchMove, crowi);
   // `/pages/section` is one fixed segment, so no `/pages/{id}` route can shadow it.
   const withPageSection = registerPageSectionRoutes(withPagePreview, crowi);
   // pageCollab (RFC-0003 wsToken) + presence (RFC-0005 token + likers)

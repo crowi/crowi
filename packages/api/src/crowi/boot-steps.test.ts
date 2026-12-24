@@ -455,6 +455,8 @@ describe('accessPolicyBootstrap boot step (RFC-0026)', () => {
       'pointeroperationgates',
       'accesschangeplans',
       'pagesearchworks',
+      'batch_move_entries',
+      'batch_move_pages',
       'pages',
     ]);
     // Model compile alone never builds anything: every schema has both automatic behaviors off.

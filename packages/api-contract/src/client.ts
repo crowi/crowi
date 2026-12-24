@@ -114,7 +114,7 @@ import { passkeyRoutes } from './contracts/passkeys';
 import { notificationRoutes } from './contracts/notification';
 import { oauthRoutes } from './contracts/oauth';
 import { oauthSessionRoutes } from './contracts/oauth-session';
-import { pageRoutes } from './contracts/page';
+import { batchMoveRoutes, pageRoutes } from './contracts/page';
 import { accessChangeApprovalRoutes } from './contracts/access-change-approval';
 import { accessChangePlanRoutes } from './contracts/access-change-plans';
 import { accessChangeRestoreRoutes } from './contracts/access-change-restore';
@@ -877,6 +877,37 @@ const pageChain = new OpenAPIHono()
   .openapi(presenceRoutes.getPresenceTokenRoute, (c) => c.json(stubPresenceToken, 200))
   .openapi(presenceRoutes.getLikersRoute, (c) => c.json(stubLikers, 200));
 
+// Batch move (`/pages/batch-moves*`). Its own chain so `pageChain` does not grow toward TS2589.
+const batchMoveChain = new OpenAPIHono()
+  .openapi(batchMoveRoutes.batchMovePreviewRoute, (c) =>
+    c.json(
+      {
+        notice: '',
+        canExecute: false,
+        previewToken: null,
+        accessChange: null,
+        limits: { maxEntries: 0, maxPages: 0, entries: 0, pages: 0 },
+        entries: [],
+        conflicts: [],
+      },
+      200,
+    ),
+  )
+  .openapi(batchMoveRoutes.batchMoveExecuteRoute, (c) => c.json({ outcome: 'pending' as const, operationId: '', retryAt: null }, 202))
+  .openapi(batchMoveRoutes.batchMoveStatusRoute, (c) =>
+    c.json(
+      {
+        operationId: '',
+        state: 'pending' as const,
+        counts: { entries: 0, pages: 0, sealed: 0, moved: 0, released: 0, redirects: 0 },
+        blocked: null,
+        resumable: false,
+        undoable: false,
+      },
+      200,
+    ),
+  );
+
 const lateContractApp = new OpenAPIHono()
   // Batch 6 — draft / autocomplete / attachment (RFC-0004). The
   // literal sub-paths (`/pages/drafts`, `/pages/autocomplete`,
@@ -1452,6 +1483,7 @@ const federatedRegistrationContractApp = new OpenAPIHono()
 export type AppAuthMeUserChain = typeof appAuthMeUserChain;
 export type BookmarkBacklinkCommentRevisionChain = typeof bookmarkBacklinkCommentRevisionChain;
 export type PageChain = typeof pageChain;
+export type BatchMoveContractApp = typeof batchMoveChain;
 export type LateContractApp = typeof lateContractApp;
 export type AdminSettingsContractApp = typeof adminSettingsContractApp;
 export type AdminUsersPluginsContractApp = typeof adminUsersPluginsContractApp;
@@ -1505,6 +1537,7 @@ export interface ClientOptions {
 export type CrowiApiClient = ReturnType<typeof hc<AppAuthMeUserChain>> &
   ReturnType<typeof hc<BookmarkBacklinkCommentRevisionChain>> &
   ReturnType<typeof hc<PageChain>> &
+  ReturnType<typeof hc<BatchMoveContractApp>> &
   ReturnType<typeof hc<LateContractApp>> &
   ReturnType<typeof hc<AdminSettingsContractApp>> &
   ReturnType<typeof hc<AdminUsersPluginsContractApp>> &

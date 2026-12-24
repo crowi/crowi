@@ -82,6 +82,7 @@ import {
   pageCollabRoutes,
   pagePreviewRoutes,
   pageRoutes,
+  batchMoveRoutes,
   presenceRoutes,
   revisionRoutes,
   // RFC-0021 Phase 3 — the merged timeline; a page-scoped read like revisions.
@@ -496,6 +497,7 @@ const routeGroups = [
   // -> pageCollab -> presence -> notification — see
   // `packages/api/src/hono/index.ts:buildHonoApp`).
   pageRoutes,
+  batchMoveRoutes,
   // A Page's access policy, registered between page and page-preview to mirror the buildHonoApp chain.
   pageAccessRoutes,
   // Read-only Role routes for an admin's agent, registered right after the page access routes.

@@ -611,7 +611,7 @@ export interface PageTransitionIntent {
   status?: string | null;
   /** Visibility: the grant and the whole listed-user array the one Page ends at, fixed when the operation was accepted. */
   target?: { grant: number; grantedUsers: readonly Types.ObjectId[] };
-  region: { kind: 'pages'; pageIds: readonly string[] } | { kind: 'path-prefix'; prefix: string };
+  region: { kind: 'pages'; pageIds: readonly string[] } | { kind: 'path-prefix'; prefix: string; prefixes?: readonly string[] };
 }
 
 /** Read the transition part of an operation intent; null when it is missing or malformed. */
@@ -646,7 +646,10 @@ export function readPageTransitionIntent(operation: { intent: unknown }): PageTr
     return { ...common, region: { kind: 'pages', pageIds: pageIds as string[] } };
   }
   if (region.kind === 'path-prefix' && typeof region.prefix === 'string' && region.prefix.startsWith('/')) {
-    return { ...common, region: { kind: 'path-prefix', prefix: region.prefix } };
+    const prefixes = region.prefixes;
+    if (prefixes === undefined) return { ...common, region: { kind: 'path-prefix', prefix: region.prefix } };
+    if (!Array.isArray(prefixes) || prefixes.length === 0 || !prefixes.every((item) => typeof item === 'string' && item.startsWith('/'))) return null;
+    return { ...common, region: { kind: 'path-prefix', prefix: region.prefix, prefixes: prefixes as string[] } };
   }
   return null;
 }
