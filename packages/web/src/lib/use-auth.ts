@@ -4,9 +4,10 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'next/navigation';
 import { useCallback, useSyncExternalStore } from 'react';
 import { apiClient } from './api-client';
-import { clearTokens, getRefreshToken } from './auth-token';
+import { clearTokens, getAccessToken, getRefreshToken } from './auth-token';
 import { useHasAccessToken } from './auth-token-store';
 import { getConnectionErrorHandlers } from './connection-error-ref';
+import { allowEditorToken, getEditorOwner, mayClearEditorTokens, readUserId } from './editor-reauth-account';
 import { isServerErrorStatus } from './is-network-error';
 
 interface User {
@@ -62,6 +63,7 @@ async function fetchMe(): Promise<MeResponse> {
   // global QueryCache.onError already calls setNetworkError for network errors,
   // so doing it here too would double-fire it (and double-step the connection
   // retry counter). Let it propagate to onError.
+  const startedInEditor = getEditorOwner() !== undefined;
   const res = await apiClient.auth.me.$get();
 
   if (res.ok) {
@@ -85,7 +87,9 @@ async function fetchMe(): Promise<MeResponse> {
 
   // 401 / auth failure — drop tokens. The reactive store notify flips
   // `hasToken` to false so `isAuthenticated`/`user` go false/null at once.
-  clearTokens();
+  // Around an editor, the api client owns both the notice and the clearing: the
+  // stored pair may be someone else's by now.
+  if (!startedInEditor && getEditorOwner() === undefined) clearTokens();
   throw new Error(`Authentication failed (${res.status})`);
 }
 
@@ -142,13 +146,25 @@ export function useAuth() {
   });
 
   const logout = useCallback(async () => {
+    const owner = getEditorOwner();
     const refreshToken = getRefreshToken();
+    if (owner !== undefined) {
+      const stored = [refreshToken, getAccessToken()].filter((token) => token !== null);
+      if (!(stored.length > 0 ? stored : [null]).every((token) => allowEditorToken(token))) return;
+    }
     try {
       await apiClient.auth.logout.$post({ json: refreshToken ? { refreshToken } : {} });
     } catch {
       // Non-fatal — local cleanup happens regardless.
     }
-    clearTokens(); // reactive notify → `enabled` false
+    const remaining = [getAccessToken(), getRefreshToken()].filter((token) => token !== null);
+    if (owner !== undefined && remaining.length > 0 && !mayClearEditorTokens(owner)) {
+      // Someone else signed in while the request was out: keep their session and ask for the owner again.
+      const foreign = remaining.find((token) => readUserId(token) !== owner);
+      if (foreign !== undefined) allowEditorToken(foreign);
+      return;
+    }
+    if (owner === undefined || remaining.length > 0) clearTokens(); // reactive notify → `enabled` false
     queryClient.clear(); // wipe ALL cache so the next user can't see the previous user's pages/notifications
     router.push('/login');
   }, [router, queryClient]);
@@ -164,6 +180,9 @@ export function useAuth() {
     // redirect guard doesn't fire before token presence resolves.
     isLoading: !hydrated || query.isLoading,
     isAuthenticated: hasToken,
+    /** `/auth/me` is in flight / has failed: what an editor needs to know before it pins the account. */
+    isVerifying: query.isFetching,
+    isVerificationError: query.isError,
     logout,
     refetch,
   };

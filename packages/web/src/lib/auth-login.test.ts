@@ -8,7 +8,7 @@ vi.mock('./auth-token', () => ({ storeTokens }));
 import { loginWithPassword, verifyTwoFactor } from './auth-login';
 
 const respond = (status: number, body: unknown) => ({ status, json: async () => body });
-const tokens = { accessToken: 'a', refreshToken: 'r', expiresIn: 3600, user: { username: 'alice' } };
+const tokens = { accessToken: 'a', refreshToken: 'r', expiresIn: 3600, user: { id: 'user-a', username: 'alice' } };
 const failure = (code: string) => ({ error: { code, message: 'server text' } });
 
 beforeEach(() => {
@@ -69,6 +69,38 @@ describe('verifyTwoFactor', () => {
     verifyPost.mockResolvedValue(respond(status, failure(code)));
 
     await expect(verifyTwoFactor(input)).resolves.toEqual({ kind: 'error', message });
+    expect(storeTokens).not.toHaveBeenCalled();
+  });
+});
+
+describe('expected account', () => {
+  const input = { challengeToken: 't', method: 'totp' as const, code: '123456' };
+  const signIn = {
+    password: (expected: string | null) => loginWithPassword('a@example.com', 'pw', expected),
+    code: (expected: string | null) => verifyTwoFactor(input, expected),
+  };
+
+  beforeEach(() => {
+    loginPost.mockResolvedValue(respond(200, tokens));
+    verifyPost.mockResolvedValue(respond(200, tokens));
+  });
+
+  it.each(['password', 'code'] as const)('stores the pair when the %s sign-in is the expected user', async (step) => {
+    await expect(signIn[step]('user-a')).resolves.toEqual({ kind: 'authenticated', username: 'alice' });
+    expect(storeTokens).toHaveBeenCalledExactlyOnceWith(tokens, 3600);
+  });
+
+  it.each(['password', 'code'] as const)('stores nothing when the %s sign-in is someone else or cannot be told', async (step) => {
+    for (const expected of ['user-b', '', null]) {
+      await expect(signIn[step](expected)).resolves.toEqual({ kind: 'account_mismatch' });
+    }
+    expect(storeTokens).not.toHaveBeenCalled();
+  });
+
+  it('returns the challenge on 202 without storing', async () => {
+    loginPost.mockResolvedValue(respond(202, { status: 'two_factor_required', expiresIn: 300, methods: ['totp'], challengeToken: 't' }));
+
+    await expect(loginWithPassword('a@example.com', 'pw', 'user-a')).resolves.toMatchObject({ kind: 'two_factor_required' });
     expect(storeTokens).not.toHaveBeenCalled();
   });
 });

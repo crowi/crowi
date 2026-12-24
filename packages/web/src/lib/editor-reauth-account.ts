@@ -1,0 +1,63 @@
+/**
+ * The account that opened the mounted editor, and the checks that keep other
+ * accounts' credentials out of it. No React here: `api-client.ts` and the upload
+ * helpers call these from outside the component tree.
+ */
+
+import { getAccessToken, getRefreshToken } from './auth-token';
+
+export type ReauthReason = 'expired' | 'account-changed' | 'account-unknown';
+
+/** `undefined`: no editor is mounted. `null`: mounted, but who opened it is unknown. */
+let editorOwner: string | null | undefined;
+
+export function getEditorOwner(): string | null | undefined {
+  return editorOwner;
+}
+
+export function setEditorOwner(owner: string | null | undefined): void {
+  editorOwner = owner;
+}
+
+/**
+ * The `userId` claim of a JWT payload (no signature verification: it only tells
+ * whose credential a token is). `null` when absent or unreadable.
+ */
+export function readUserId(token: string | null): string | null {
+  if (!token) return null;
+  const payload = token.split('.')[1];
+  if (!payload) return null;
+  try {
+    const b64 = payload.replace(/-/g, '+').replace(/_/g, '/');
+    const json = atob(b64.padEnd(b64.length + ((4 - (b64.length % 4)) % 4), '='));
+    const claims = JSON.parse(json) as { userId?: unknown };
+    return typeof claims.userId === 'string' && claims.userId !== '' ? claims.userId : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Whether `token` may be sent now. Call it with the very value that goes on the
+ * wire, with no `await` in between. A refusal inside an editor raises
+ * `auth:session-expired` and leaves the stored token alone.
+ */
+export function allowEditorToken(token: string | null): boolean {
+  if (editorOwner === undefined) return true;
+  const userId = readUserId(token);
+  if (editorOwner !== null && userId === editorOwner) return true;
+  let reason: ReauthReason = 'account-changed';
+  if (editorOwner === null) reason = 'account-unknown';
+  else if (token === null) reason = 'expired';
+  else if (userId === null) reason = 'account-unknown';
+  window.dispatchEvent(new CustomEvent('auth:session-expired', { detail: { reason } }));
+  return false;
+}
+
+/** Whether the stored token pair belongs to `owner` alone, so clearing it signs nobody else out. */
+export function mayClearEditorTokens(owner: string | null | undefined = getEditorOwner()): boolean {
+  if (owner === undefined) return true;
+  if (owner === null) return false;
+  const tokens = [getAccessToken(), getRefreshToken()].filter((token) => token !== null);
+  return tokens.length > 0 && tokens.every((token) => readUserId(token) === owner);
+}
