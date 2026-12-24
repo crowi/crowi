@@ -4,6 +4,7 @@ import type { PageListRowSource, PageRepository } from 'src/repository/page-repo
 import type { PageListReadScope } from 'src/service/page-list-read-scope';
 
 import { decodeFeedCursor, encodeFeedCursor, type FeedPosition } from './feed-cursor';
+import type { FeedQueryClause } from './feed-query-plan';
 import { evaluateKeywordFeed, FeedKeywordUnavailableError, getFeedKeywordAvailability, type KeywordFeedEvaluationInput } from './feed-search';
 
 const NOW = new Date('2026-06-01T00:00:00.000Z');
@@ -29,9 +30,12 @@ type SetupOptions = {
   readable?: (n: number) => boolean;
   stale?: number[];
   indexLagMs?: number;
+  /** Conditions beside the path one. */
+  clauses?: FeedQueryClause[];
+  exclude?: FeedQueryClause[];
 };
 
-const setup = ({ responses, matches = () => true, readable = () => true, stale = [], indexLagMs = 0 }: SetupOptions) => {
+const setup = ({ responses, matches = () => true, readable = () => true, stale = [], indexLagMs = 0, clauses = [], exclude = [] }: SetupOptions) => {
   const queries: SearchQuery[] = [];
   const driver = {
     query: jest.fn(async (query: SearchQuery) => {
@@ -64,7 +68,7 @@ const setup = ({ responses, matches = () => true, readable = () => true, stale =
       scope: {} as PageListReadScope,
       viewer: { id: 'a'.repeat(24), username: 'reader' },
       authorization: { level: 'read', authority: 'legacy', allowedPolicyIds: [], allowedClaims: [], modelState: 'unavailable' },
-      plan: { match: [{ kind: 'path', values: [{ op: 'prefix', segments: ['team', 'docs'] }] }], exclude: [] },
+      plan: { match: [{ kind: 'path', values: [{ op: 'prefix', segments: ['team', 'docs'] }] }, ...clauses], exclude },
       keyword: { query: 'hello', matchIndex: 1 },
       now: NOW,
       limit: 100,
@@ -172,6 +176,48 @@ describe('evaluateKeywordFeed', () => {
 
     const limited = setup({ responses: [hits(down(8, 8))] });
     expect((await limited.run({ since: at(3), limit: 2 })).next).toEqual(at(7));
+  });
+
+  describe('with a lower bound on the update time', () => {
+    const updatedSince = (n: number): FeedQueryClause => ({ kind: 'time', field: 'updatedAt', after: at(n).updatedAt });
+
+    it('ends at the newest bound, keeping a page that stands exactly on it', async () => {
+      const { run, queries, pages } = setup({ responses: [hits(down(300, 200), at(101))], clauses: [updatedSince(200), updatedSince(298)] });
+      const result = await run();
+      expect(numbers(result.rows)).toEqual([300, 299, 298]);
+      expect(result.next).toBeUndefined();
+      expect(queries).toHaveLength(1);
+      expect(pages.findFeedCandidates.mock.calls[0][0].candidates.map(nOf)).toEqual([300, 299, 298]);
+    });
+
+    it('offers no next page when the last page within the bound fills the limit', async () => {
+      const { run } = setup({ responses: [hits(down(300, 200), at(101))], clauses: [updatedSince(298)] });
+      expect((await run({ limit: 3 })).next).toBeUndefined();
+      expect((await setup({ responses: [hits(down(300, 200), at(101))], clauses: [updatedSince(298)] }).run({ limit: 2 })).next).toEqual(at(299));
+    });
+
+    it('ends at a continuation older than the bound, but follows one that stands on it', async () => {
+      const older = setup({ responses: [hits([at(50)], at(39))], clauses: [updatedSince(40)] });
+      expect((await older.run()).next).toBeUndefined();
+      expect(older.queries).toHaveLength(1);
+
+      const onBound = setup({ responses: [hits([at(50)], at(40)), hits([])], clauses: [updatedSince(40)] });
+      await onBound.run();
+      expect(onBound.queries).toHaveLength(2);
+    });
+
+    it('takes no bound from the creation time, an upper bound or an exclusion', async () => {
+      const { run, queries } = setup({
+        responses: [hits([at(50)], at(40)), hits([at(39)])],
+        clauses: [
+          { kind: 'time', field: 'createdAt', after: at(45).updatedAt },
+          { kind: 'time', field: 'updatedAt', before: at(60).updatedAt },
+        ],
+        exclude: [updatedSince(45)],
+      });
+      expect(numbers((await run()).rows)).toEqual([50, 39]);
+      expect(queries).toHaveLength(2);
+    });
   });
 
   it('searches nothing for a cursor among the undated pages or a since at or above the bound', async () => {

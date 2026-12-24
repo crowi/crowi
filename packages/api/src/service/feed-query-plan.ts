@@ -158,3 +158,9 @@ export function keywordPathHint(plan: FeedQueryPlan): string | undefined {
   const common = heads.reduce(commonPrefix);
   return common.length === 0 ? undefined : `/${common.join('/')}`;
 }
+
+/** The oldest update time `match` can select, or undefined: every clause of `match` has to hold, so the newest bound decides. */
+export function updatedAtLowerBound(plan: FeedQueryPlan): Date | undefined {
+  const bounds = plan.match.flatMap((clause) => (clause.kind === 'time' && clause.field === 'updatedAt' && clause.after ? [clause.after.getTime()] : []));
+  return bounds.length === 0 ? undefined : new Date(Math.max(...bounds));
+}

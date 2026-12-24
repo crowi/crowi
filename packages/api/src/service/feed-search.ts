@@ -3,7 +3,7 @@ import type { SearchAuthorizationFilter, SearchDriver, SearchHits, SearchQueryVi
 
 import type { DatedFeedPosition, PageListRowSource, PageRepository } from 'src/repository/page-repository';
 import { type FeedPosition, positionOfPageRow } from 'src/service/feed-cursor';
-import { type FeedKeywordPlan, type FeedQueryPlan, keywordPathHint } from 'src/service/feed-query-plan';
+import { type FeedKeywordPlan, type FeedQueryPlan, keywordPathHint, updatedAtLowerBound } from 'src/service/feed-query-plan';
 import type { PageListReadScope } from 'src/service/page-list-read-scope';
 import { isValidObjectId } from 'src/util/object-id';
 
@@ -139,6 +139,9 @@ export async function evaluateKeywordFeed(input: KeywordFeedEvaluationInput): Pr
 
   const bounds = { upperBound, ...(cursor ? { cursor } : {}), ...(since ? { since } : {}) };
   const pathPrefix = keywordPathHint(plan);
+  const notBefore = updatedAtLowerBound(plan);
+  // The walk only gets older, so the first position outside this range ends it.
+  const inRange = (position: DatedFeedPosition): boolean => (!floor || compare(position, floor) > 0) && (!notBefore || position.updatedAt >= notBefore);
   const rows: PageListRowSource[] = [];
   const examined: DatedFeedPosition[] = [];
 
@@ -187,8 +190,8 @@ export async function evaluateKeywordFeed(input: KeywordFeedEvaluationInput): Pr
   for (let call = 0; call < FEED_SEARCH_MAX_CALLS; call++) {
     const { hits, next } = await search(after);
     examined.push(...hits, ...(next ? [next] : []));
-    const candidates = floor ? hits.filter((hit) => compare(hit, floor) > 0) : hits;
-    const reachedFloor = floor !== undefined && (candidates.length < hits.length || (next !== undefined && compare(next, floor) <= 0));
+    const candidates = hits.filter(inRange);
+    const reachedEnd = candidates.length < hits.length || (next !== undefined && !inRange(next));
     const found = candidates.length === 0 ? [] : await pages.findFeedCandidates({ scope, plan, candidates, ...bounds });
     const rowById = new Map(found.map((row) => [row.id, row]));
     for (const [index, candidate] of candidates.entries()) {
@@ -197,11 +200,11 @@ export async function evaluateKeywordFeed(input: KeywordFeedEvaluationInput): Pr
       if (!(row?.updatedAt instanceof Date) || row.updatedAt.getTime() !== candidate.updatedAt.getTime()) continue;
       rows.push(row);
       if (rows.length === limit) {
-        const more = index < candidates.length - 1 || (next !== undefined && !reachedFloor);
+        const more = index < candidates.length - 1 || (next !== undefined && !reachedEnd);
         return finish(more ? candidate : undefined);
       }
     }
-    if (reachedFloor || !next) return finish();
+    if (reachedEnd || !next) return finish();
     after = next;
   }
   return finish(await safeContinuation(after as DatedFeedPosition));
