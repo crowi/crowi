@@ -390,6 +390,9 @@ const mapAutocompleteResult = listMapper({
   formatLine: (r) => `- ${String(r.label)}`,
 });
 
+/** The id of the page a read returned, when it returned one. */
+const idOf = (value: unknown): string | null => (typeof value === 'string' && value !== '' ? value : null);
+
 // --- the table -----------------------------------------------------------
 
 export const pageTools: ToolDescriptor[] = [
@@ -404,6 +407,7 @@ export const pageTools: ToolDescriptor[] = [
     kind: 'query',
     scope: 'pages:read',
     resultMapper: mapPageResult,
+    readsPageBody: (body) => idOf((body as { page?: Json } | null)?.page?._id),
   },
   {
     name: 'crowi_get_toc',
@@ -426,6 +430,7 @@ export const pageTools: ToolDescriptor[] = [
     kind: 'query',
     scope: 'pages:read',
     resultMapper: mapSectionResult,
+    readsPageBody: (body) => idOf((body as { section?: Json } | null)?.section?.pageId),
   },
   {
     name: 'crowi_list_pages',
