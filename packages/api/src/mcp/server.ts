@@ -51,8 +51,14 @@ search/read/create/update wiki pages, use these crowi_* tools — they operate o
 the wiki, not the local filesystem or codebase.
 
 Path conventions:
-- Paths are slash-separated hierarchies. A trailing slash means a portal
-  (directory) page; no trailing slash is the page itself.
+- Paths are slash-separated hierarchies. \`/x\` (no trailing slash) is an
+  ordinary page, shown as its body. \`/x/\` (trailing slash) is the place of
+  a portal: it is shown together with the list of the pages under it. The list
+  is there even when nobody has written a page at \`/x/\`; creating one adds its
+  body above the list.
+- While one of \`/x\` and \`/x/\` exists, the other cannot be created. To make an
+  existing \`/x\` the portal of its sub-pages, rename it to \`/x/\` with
+  crowi_rename_page (\`preview: true\` first, as for any move).
 - Date-based pages nest by slash, NOT hyphens: \`/parent/YYYY/MM/DD/title\`
   (e.g. /crowi/qa/2026/06/08/mcp-server), never \`/parent/2026-06-08-title\`.
 
