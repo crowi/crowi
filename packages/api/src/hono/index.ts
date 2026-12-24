@@ -190,11 +190,9 @@ const mountPluginRoutes = (app: ReturnType<typeof createHonoApp>, crowi: Crowi):
 /**
  * Build the Hono application chain.
  *
- * Phase 4 commits extend this chain by wrapping the previous return
- * value with the next `registerXRoutes(...)`. Keeping the entire chain
- * inside a single expression preserves OpenAPIHono's per-route type
- * accumulation, which keeps the contract's `CrowiApiClient` and the
- * runtime chain in lock-step.
+ * Each `registerXRoutes(...)` adds its routes to the same app and returns it.
+ * The types of the routes are not accumulated here (see `CrowiRouteApp` in
+ * `./app`); the contract's `CrowiApiClient` carries them.
  *
  * Order doesn't affect routing (Hono dispatches by `method + path`) but
  * we keep it aligned with the contract stub chain in
@@ -583,11 +581,8 @@ export const buildHonoApp = (crowi: Crowi) => {
   // `packages/api-contract/scripts/generate-openapi.ts` which emits the
   // commit-tracked artefact), so admins always see the live shape.
   //
-  // We intentionally call `.doc31` / `.get` on the chained app for
-  // their side-effect only — capturing the return type would extend
-  // an already-TS2589-deep chain. The mutation registers the routes
-  // on the same underlying Hono instance, which is what consumers
-  // observe at runtime.
+  // `.doc31` / `.get` register these routes on the same Hono instance, so
+  // their return values are not needed.
   //
   // Scalar (`@scalar/hono-api-reference`) is ESM-only with a `.js`
   // extension, which Jest's CJS runtime cannot statically parse. We

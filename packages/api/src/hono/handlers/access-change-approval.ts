@@ -5,7 +5,6 @@
  * `guardAccessChangeRequest`, like the plan routes it extends.
  */
 import { approveAccessChangePlanRoute, rejectAccessChangePlanRoute, resumeAccessChangePlanRoute, reviewAccessChangePlanRoute } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import type { Context } from 'hono';
 import type { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
@@ -16,7 +15,7 @@ import { createAdminAuthorizationDispatcher } from 'src/service/page-access/admi
 import type { AuthorizationOperationDispatcher } from 'src/service/page-access/authorization-operations';
 import { createRateLimiter, type RateLimiter } from 'src/util/rate-limit';
 import { resolveRedisKeyspaceIfEnabled } from 'src/util/redis-keyspace';
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiHonoBindings, CrowiRouteApp } from '../app';
 import { AUTH_REQUIRED_BODY } from '../middleware/auth';
 import { isWebSession } from './federated-auth';
 import { accessChangeProposalRateLimiter, guardAccessChangeRequest, principalOf, respondToAccessChangeOutcome } from './access-change-plans';
@@ -45,8 +44,8 @@ async function hit(limiter: RateLimiter, userId: Types.ObjectId): Promise<Access
   return new AccessChangeRefusal('RATE_LIMITED', { retryAt: new Date(Date.now() + result.retryAfterSeconds * 1000).toISOString() });
 }
 
-export const registerAccessChangeApprovalRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(
-  app: E,
+export const registerAccessChangeApprovalRoutes = (
+  app: CrowiRouteApp,
   crowi: Crowi,
   dispatcher: AuthorizationOperationDispatcher = createAdminAuthorizationDispatcher(crowi),
 ) => {

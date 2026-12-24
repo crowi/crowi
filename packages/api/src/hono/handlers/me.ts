@@ -47,7 +47,6 @@ import {
   deletePictureRoute,
 } from '@crowi/api-contract';
 import type { ForbiddenError } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 
 import { hasLinkedFederatedIdentity } from 'src/auth/auth-provider-linking';
@@ -65,7 +64,7 @@ import { createMailTokenUtil } from 'src/util/mail-token';
 import { PAGE_LIST_PAGE_SELECT } from 'src/util/page-list-projection';
 import { pageToListRowResponse, populatePageRelationData } from 'src/util/page-response';
 
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiRouteApp } from '../app';
 import { createJwtAuth } from '../middleware/auth';
 import { applyScope } from '../middleware/require-scope';
 import { isWebSession } from './federated-auth';
@@ -160,7 +159,7 @@ const cleanupTmp = (tmpPath: string): void => {
   });
 };
 
-export const registerMeRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerMeRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   const User = crowi.model('User');
   const Page = crowi.model('Page');
   const jwtUtil = createJwtUtil(crowi);

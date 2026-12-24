@@ -44,6 +44,12 @@
     "screenshotAlt": "The top of a shared page, showing icons for three current readers, the page title, author, and last updated time"
   },
   "proof": ["Open source since 2014", "Runs on MongoDB + Node.js", "Store files in S3 · GCS · Local storage", "Full-text search with Elasticsearch · OpenSearch"],
+  "video": {
+    "title": "See Crowi in 40 seconds",
+    "body": "Ask an AI for a weekly summary, read it with your team, fix what is missing, and look back at every change.",
+    "playLabel": "Play the 40-second video about Crowi",
+    "frameTitle": "Crowi: an open-source Markdown wiki for humans and AI"
+  },
   "whyMarkdown": {
     "eyebrow": "WHY MARKDOWN",
     "title": ["We chose Markdown in 2014.", "It makes even more sense today."],

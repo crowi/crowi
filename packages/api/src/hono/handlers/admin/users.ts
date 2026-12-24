@@ -14,7 +14,6 @@
  *     failed) uses the same `$in` follow-up over null-row emails.
  */
 import { adminUsersRoutes, type InvitedUserResult } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 
 import { hasLinkedFederatedIdentity, removeIdentityAndJournal } from 'src/auth/auth-provider-linking';
@@ -28,7 +27,7 @@ import { createPager, MAX_PAGE_LIST } from 'src/util/admin-pager';
 import { isDuplicateKeyError } from 'src/util/map-duplicate-key-error';
 import { isValidObjectId, toAdminUserPublic } from 'src/util/ts-rest-helpers';
 
-import type { CrowiHonoBindings } from '../../app';
+import type { CrowiRouteApp } from '../../app';
 import { createJwtAdminRequired } from '../../middleware/admin';
 import { INTERNAL_ERROR_BODY } from '../_helpers/errors';
 
@@ -138,7 +137,7 @@ const toInvitedUserResults = async (User: UserModel, rows: LegacyInvitedUserRow[
   });
 };
 
-export const registerAdminUsersRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerAdminUsersRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   const User = crowi.model('User');
 
   app.use('/admin/users/*', createJwtAdminRequired(crowi));

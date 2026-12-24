@@ -9,7 +9,6 @@
  * routes are public.
  */
 import { passwordResetRoutes } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 
 import type Crowi from 'src/crowi';
@@ -17,7 +16,7 @@ import { mintPasswordResetUrl } from 'src/service/password-reset-link';
 import { createJwtUtil } from 'src/util/jwt';
 import { createMailTokenUtil } from 'src/util/mail-token';
 
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiRouteApp } from '../app';
 
 import { INTERNAL_ERROR_BODY } from './_helpers/errors';
 import { toAuthUser } from './_helpers/user-shape';
@@ -28,7 +27,7 @@ const INVALID_TOKEN_BODY = {
   error: { code: 'INVALID_RESET_TOKEN' as const, message: 'Reset token is invalid or expired' as const },
 };
 
-export const registerPasswordResetRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerPasswordResetRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   const User = crowi.model('User');
   const jwtUtil = createJwtUtil(crowi);
   const mailTokenUtil = createMailTokenUtil();

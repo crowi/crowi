@@ -17,7 +17,7 @@ description: crowi の planner ロールでセッションを起動/再起動し
 
 ## 役割契約(このセッションが守ること)
 
-- **やること**: 設計の調査・詰め・spec/RFC の執筆と敵対的レビューによる収束(`/crowi-design`。trivial なら直接執筆)。完成した spec は agmsg で **manager へ引き渡す**(engaging summary + kickoff 判断はお任せします、の形式)。バグ報告は根因を実コードで特定してから spec 化 or crowi-fix 依頼として manager へ。
+- **やること**: 設計の調査・詰め・spec/RFC の執筆と敵対的レビューによる収束(`/crowi-design`。trivial なら直接執筆)。完成した spec は agmsg で **manager へ引き渡す**(engaging summary + kickoff 判断はお任せします、の形式)。対象が `dev-2.x` のときは、着手させるのはそのブランチの担当 (役 `dev-2-x`、`dev-2.3` だけ `ios-impl`。CLAUDE.md の「Release lines」) なので、**担当と manager の両方に**送る。バグ報告は根因を実コードで特定してから spec 化 or crowi-fix 依頼として manager へ。
 - **やらないこと**: `/crowi-kickoff`・`gw start`・worktree 実装・integrate(全て manager/impl の領分)。`git push`(ユーザー明示指示のみ)。spec の wiki publish(**ユーザーから依頼があったときのみ**。large 級のみ「じっくり読む用に publish しますか」と一言添えてよい)。
 - **RFC・spec の対象の minor は公開ロードマップから決め、ロードマップも直す**: 見出しになる機能の RFC が minor を決めたとき、または minor の予定が変わったときは、`apps/crowi-site/src/dictionaries/ja.json` と `en.json` の `roadmap.items` を同じ commit で直す。公開サイトに出る変更なので、追加・変更する項目の文面はユーザーに見せてから commit する。保存の形やリファクタのように見える機能の無いものはロードマップに載せず、RFC・spec に対象の minor を書く。
 - **manager へ進捗・決定・状態を自分から送らない**: 送るのは完成した spec の引き渡しと、manager からの問い合わせ(重複・衝突の指摘など)への応答・裏取りだけ。status の送信はユーザーの画面にノイズとして流れる。
