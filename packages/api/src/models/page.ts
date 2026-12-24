@@ -347,10 +347,10 @@ export type DirectPageReadOptions = Pick<AuthorizePageReadOptions, 'deniedRead'>
 
 /** What a direct read names: a Page by id, or the live Page at a path and, optionally, one of its Revisions. */
 export type ModelPageReadTarget =
-  | Readonly<{ kind: 'id'; pageId: string | Types.ObjectId }>
+  | Readonly<{ kind: 'id'; pageId: string | Types.ObjectId; revisionId?: string | Types.ObjectId | null }>
   | Readonly<{ kind: 'path'; path: string; revisionId?: string | Types.ObjectId | null }>;
 
-/** The Page row a direct read found, before anything has been decided about it. By id it is already populated. */
+/** The Page row a direct read found, before anything has been decided about it. By id it is already populated, unless a revision was asked for. */
 export type LocatedPageRead = Readonly<{ target: ModelPageReadTarget; page: PageDocument }>;
 
 /** A located Page that was authorized, and which Revision the read then serves. */
@@ -400,7 +400,7 @@ export interface PageModel extends Model<PageDocument> {
     revisionId: string | null,
     scope: PageListReadScope,
   ): Promise<{ kind: 'canonical'; authorized: AuthorizedLocatedPageRead } | { kind: 'historical'; located: LocatedPageRead } | null>;
-  findPageByIdAndGrantedUser(id, userData, readOptions?: DirectPageReadOptions): Promise<PageDocument>;
+  findPageByIdAndGrantedUser(id, userData, readOptions?: DirectPageReadOptions, revisionId?): Promise<PageDocument>;
   /**
    * RFC-0021 §16 — the read a re-entering path-moving command uses instead
    * of `findPageByIdAndGrantedUser`. See the implementation below (right
@@ -1320,11 +1320,15 @@ export default (crowi: Crowi) => {
     throw pageNotFoundError();
   }
 
+  /** The past revision a read asks for; one that cannot be an id asks for none. */
+  const requestedRevisionOf = ({ revisionId }: ModelPageReadTarget): Types.ObjectId | null =>
+    revisionId && Types.ObjectId.isValid(revisionId) ? new Types.ObjectId(String(revisionId)) : null;
+
   pageSchema.statics.locatePageForRead = async function (target: ModelPageReadTarget) {
     if (target.kind === 'id') {
       const found = await Page.findOne({ _id: target.pageId });
       if (found === null) return null;
-      return { target, page: await Page.populatePageData(found, null) };
+      return { target, page: requestedRevisionOf(target) ? found : await Page.populatePageData(found, null) };
     }
     // RFC-0021 Phase 2c-2: skip a Page mid-move. `$nin` also matches documents
     // with no `status` field at all, so legacy pages keep resolving.
@@ -1338,7 +1342,8 @@ export default (crowi: Crowi) => {
     options: DirectPageReadOptions = {},
   ): Promise<AuthorizedLocatedPageRead> {
     const { target, page } = located;
-    if (target.kind === 'id') {
+    const requested = requestedRevisionOf(target);
+    if (target.kind === 'id' && !requested) {
       throwUnlessAllowed(await authorizeFetchedPage(page, actor, options));
       return { ...located, revision: { kind: 'populated' } };
     }
@@ -1348,7 +1353,7 @@ export default (crowi: Crowi) => {
     // R-A: a requested revision is decided together with the Page: the Page is authorized as version evidence,
     // and the revision is read under exactly that evidence — it must belong to this Page (DC-5: by the immutable
     // `page` id, never the reusable path) and be reachable in that snapshot. Anything else is not found.
-    if (target.revisionId && Types.ObjectId.isValid(target.revisionId)) {
+    if (requested) {
       const { authorizeRevisionPage } = await loadReadAdapter();
       const { onAuthorized, ...decisionOpts } = options;
       const authorized = await authorizeRevisionPage(crowi, page._id, actor._id, 'read', { lifecycle: 'any', ...decisionOpts }, onAuthorized);
@@ -1356,7 +1361,7 @@ export default (crowi: Crowi) => {
         throwUnlessAllowed(authorized.decision);
         throw pageNotFoundError();
       }
-      return { ...located, revision: { kind: 'historical', revisionId: new Types.ObjectId(String(target.revisionId)), evidence: authorized.evidence } };
+      return { ...located, revision: { kind: 'historical', revisionId: requested, evidence: authorized.evidence } };
     }
     throwUnlessAllowed(await authorizeFetchedPage(page, actor, options));
     return { ...located, revision: { kind: 'canonical' } };
@@ -1370,10 +1375,10 @@ export default (crowi: Crowi) => {
     return requested ? Page.populatePageData(page, requested) : null;
   };
 
-  pageSchema.statics.findPageByIdAndGrantedUser = async function (id, userData, readOptions = {}) {
+  pageSchema.statics.findPageByIdAndGrantedUser = async function (id, userData, readOptions = {}, revisionId = null) {
     // Without a viewer there is nothing to authorize against, so no Page is ever returned.
     if (!userData) throw pageNotFoundError();
-    const located = await Page.locatePageForRead({ kind: 'id', pageId: id });
+    const located = await Page.locatePageForRead({ kind: 'id', pageId: id, revisionId });
     if (located === null) throw new Error('Page not found');
     const page = await Page.completeLocatedPageRead(await Page.authorizeLocatedPageRead(located, userData, readOptions));
     if (page === null) throw pageNotFoundError();
@@ -2220,7 +2225,6 @@ export default (crowi: Crowi) => {
    */
   pageSchema.statics.updatePage = async function (context: PageContentWriteContext, body: string, user: UserDocument, options: UpdatePageOptions = {}) {
     const Revision = crowi.model('Revision');
-    const Bookmark = crowi.model('Bookmark');
     const writeService = await loadWriteService();
     if (!writeService.isIssuedPageContentWriteContext(context) || context.kind === 'creation' || context.kind === 'creation-publication')
       throw new PageWriteBoundaryError('profile-violation');
@@ -2246,11 +2250,11 @@ export default (crowi: Crowi) => {
     });
 
     cleanupSupersededLineage(page.pageId, committed.previousEpoch);
-    const bookmarkCount = await Bookmark.countByPageId(page.pageId);
     const snapshot = await buildCommittedPageSnapshot(committed.base, committed.commandSet, committed.revision);
     // The 4th arg flags "a new revision was created" so events/page.ts fans out an UPDATE notification only for
     // body updates (not rename / metadata-only 'update' emits).
-    pageEvent.emit('update', snapshot, user, bookmarkCount, true);
+    // The third argument is the update event's unused bookmark-count position.
+    pageEvent.emit('update', snapshot, user, undefined, true);
     // feature-editor-preview-reliability G1 — the persisted Y.Doc was just dropped and `currentRevision` moved, so a
     // live collab session on this Page in this process is stale. Best-effort and after the write committed.
     invalidateLiveCollabDoc(page.pageId);
@@ -2620,6 +2624,7 @@ export interface PageModelReadView {
     id: Types.ObjectId | string,
     userData: UserDocument | null | undefined,
     readOptions?: DirectPageReadOptions,
+    revisionId?: Types.ObjectId | string | null,
   ): Promise<PageDocumentReadView>;
   findPage(
     path: string,

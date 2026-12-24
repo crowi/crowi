@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { PHASE_PRODUCTION_BUILD } from 'next/constants';
 import { describe, expect, it } from 'vitest';
 

@@ -1,5 +1,4 @@
-import type { Link, PhrasingContent, Root, Text } from 'mdast';
-import type { MentionResponse } from '@crowi/api-contract';
+import type { Link, PhrasingContent, Text } from 'mdast';
 import type { PipelineMetadata } from '../pipeline';
 import type { UnifiedTransformPlugin } from './headings';
 

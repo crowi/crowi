@@ -694,6 +694,11 @@ export const registerPageRoutes = (
 
         debug('getPage called with:', { path, page_id, revision_id, userId: user._id });
 
+        // Answering with the latest body instead would pass it off as the requested revision.
+        if (revision_id && !Types.ObjectId.isValid(revision_id)) {
+          return c.json(PAGE_NOT_FOUND_BODY, 404);
+        }
+
         try {
           // page_id takes precedence over path (legacy controller order). A live Page the caller may not read
           // answers 403: it occupies its path whether or not it is shown, so this read cannot hide it.

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { overwriteGetLocale } from '@paraglide/runtime.js';
 import { describe, expect, it } from 'vitest';
 import { pageWriteErrorMessage } from './page-write-error';

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import type { PageChildSegment } from '@crowi/api-contract';
 import { describe, expect, it } from 'vitest';
 import { dateMonthPath, deepChildRowsOf, pageSidebarLayout, resolveSidebarSelfLinks } from './sidebar-paths';

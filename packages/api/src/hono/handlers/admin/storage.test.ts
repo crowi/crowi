@@ -1,5 +1,5 @@
 import request from 'supertest';
-import { app, crowi } from 'src/test/setup';
+import { app } from 'src/test/setup';
 import { authHeaders, createTestUser } from 'src/test/test-helpers';
 
 describe('Routes /api/admin/storage (Hono)', () => {

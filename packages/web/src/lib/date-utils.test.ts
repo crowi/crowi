@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { m } from '@paraglide/messages.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 

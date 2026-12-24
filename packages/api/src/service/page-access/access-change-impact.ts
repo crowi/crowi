@@ -20,14 +20,7 @@ import {
   readBudgetMaxTimeMs,
   SnapshotIntegrityError,
 } from 'src/models/authorization-model-support';
-import {
-  type CanonicalPageAccessBinding,
-  canonicalizeBindings,
-  objectIdHex as hex,
-  type LowercaseObjectIdHex,
-  type PrincipalKey,
-  principalKeyOf,
-} from 'src/models/page-access-canonical';
+import { type CanonicalPageAccessBinding, canonicalizeBindings, objectIdHex as hex, type PrincipalKey, principalKeyOf } from 'src/models/page-access-canonical';
 import { type PolicySnapshotHead, readCurrentPolicy, readPolicyByScope } from 'src/models/page-access-policy';
 import { compareLevel, type PagePermissionLevel } from 'src/models/page-permission-level';
 import { isDraftStatusHiddenFrom, STATUS_DELETED } from 'src/models/page-visibility';
