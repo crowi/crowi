@@ -4241,6 +4241,20 @@ describe('Routes /api/pages/list (Hono listPages — total, feature-profile-stat
     expect(page3.body.pager).toEqual({ prev: 2, next: null, offset: 4 });
   });
 
+  it('pager.next is null when the last page holds exactly `limit` rows', async () => {
+    await Promise.all(Array.from({ length: 2 }, (_, i) => createPageViaApi(alice.accessToken, `${PATH_PREFIX}full-${i}`, `# full ${i}`)));
+
+    const res = await request(app).get('/api/pages/list').set(aliceHeaders).query({ path: PATH_PREFIX, limit: 2 });
+
+    expect(res.status).toBe(200);
+    expect(res.body.pages).toHaveLength(2);
+    expect(res.body.pager).toEqual({ prev: null, next: null, offset: 0 });
+
+    const all = await request(app).get('/api/pages/list').set(aliceHeaders).query({ path: PATH_PREFIX, limit: 0 });
+    expect(all.body.pages).toHaveLength(2);
+    expect(all.body.pager.next).toBeNull();
+  });
+
   it('user=<creator id> — total matches the visible-by-that-creator count, hiding a non-public page from a different viewer', async () => {
     const p1 = await createPageViaApi(bob.accessToken, `${PATH_PREFIX}by-bob-public-a`, '# a');
     const p2 = await createPageViaApi(bob.accessToken, `${PATH_PREFIX}by-bob-public-b`, '# b');
@@ -7761,7 +7775,7 @@ describe('Routes /api/pages/list — read surfaces (RFC-0026)', () => {
         expect(past.body.pages).toEqual([]);
         expect(past.body.pager).toEqual({ prev: total + 95, next: null, offset: total + 100 });
         const last = await list({ user: String(userId), limit: total, offset: 0 });
-        expect(last.body.pager.next).toBe(total);
+        expect(last.body.pager.next).toBeNull();
       });
     });
 

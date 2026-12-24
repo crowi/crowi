@@ -7,18 +7,13 @@ import { PageDisplayUserBadge } from '@/components/page-display-user-badge';
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@/components/ui/tooltip';
 import { formatAbsoluteDateTime, formatDistanceToNow } from '@/lib/date-utils';
 import { resolveDisplayUser } from '@/lib/page-display-user';
-import { useBacklinks } from '@/lib/use-backlinks';
+import { BACKLINKS_FETCH_LIMIT, useBacklinks } from '@/lib/use-backlinks';
 import { useForceCloseable } from '@/lib/use-force-closeable';
 import { SCROLL_TARGETS, scrollToSection } from '@/lib/scroll-to-section';
 import { m } from '@paraglide/messages.js';
 import { MetaChip } from './meta-chip';
 import { LikersDialog } from './likers-dialog';
 import { SeenUsersDialog } from './seen-user-list';
-
-// Backlink count source: the same fetch the footer `BacklinkList` uses,
-// but with a higher cap so the chip count reflects the real total for
-// typical pages. `hasNext` past this cap is rare enough to accept.
-const BACKLINK_COUNT_LIMIT = 50;
 
 interface MetaChipRowProps {
   page: PageWithRevision;
@@ -63,7 +58,9 @@ export function MetaChipRow({ page, forceClose = false }: MetaChipRowProps) {
   const seenUsersCount = page.seenUsersCount;
   const commentCount = page.commentCount ?? 0;
 
-  const { data: backlinkData } = useBacklinks(page._id, { limit: BACKLINK_COUNT_LIMIT });
+  // Same fetch as the footer `BacklinkList`; the count is capped at the fetch
+  // limit, and `hasNext` past it is rare enough to accept.
+  const { data: backlinkData } = useBacklinks(page._id, { limit: BACKLINKS_FETCH_LIMIT });
   const backlinkCount = backlinkData?.backlinks.length ?? 0;
 
   return (

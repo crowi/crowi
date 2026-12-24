@@ -951,10 +951,8 @@ export type ArtifactWriteRejection = z.infer<typeof ArtifactWriteRejectionSchema
 export const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9_-]{16,128}$/;
 
 /**
- * RFC-0021 Phase 2c-2 error shapes. Defined and exported here, but deliberately
- * NOT yet added to any route's response union — the per-command specs attach
- * them to the routes they introduce. Declaring them now is what puts the four
- * codes into the generated OpenAPI enum without changing a single route.
+ * RFC-0021 error shapes of the history-producing commands; each route adds the
+ * ones it can answer to its response union.
  */
 export const IdempotencyKeyRequiredErrorSchema = z.object({
   error: z.object({

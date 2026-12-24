@@ -21,6 +21,7 @@ import { SecretField } from '@/components/admin/secret-field';
 import { LinkedIdentitiesExistError, PluginConfigValidationError, useUpdateAdminPluginConfig } from '@/lib/use-admin-plugins';
 import { acquireRefreshedToken, apiBaseUrl } from '@/lib/api-client';
 import { getAccessToken } from '@/lib/auth-token';
+import { copyFailureMessage, useCopyFeedback } from '@/lib/use-copy-feedback';
 import { m } from '@paraglide/messages.js';
 
 interface PluginConfigFormProps {
@@ -399,7 +400,7 @@ function PluginActionButton({ pluginName, action, description, disabled = false 
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [result, setResult] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
+  const { copied, failed, copy } = useCopyFeedback();
 
   const run = async () => {
     setPending(true);
@@ -425,18 +426,11 @@ function PluginActionButton({ pluginName, action, description, disabled = false 
       }
       // Pretty-print JSON responses; fall back to the raw text otherwise.
       setResult(prettyJson(text));
-      setCopied(false);
     } catch (err) {
       setError(err instanceof Error ? err.message : m['admin.plugins.action_failed']());
     } finally {
       setPending(false);
     }
-  };
-
-  const copy = async () => {
-    if (result == null) return;
-    await navigator.clipboard.writeText(result);
-    setCopied(true);
   };
 
   return (
@@ -460,9 +454,9 @@ function PluginActionButton({ pluginName, action, description, disabled = false 
           </DialogHeader>
           <Textarea readOnly value={result ?? ''} rows={16} className="font-mono text-xs" />
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={copy}>
+            <Button type="button" variant="outline" onClick={() => result !== null && copy(result)}>
               {copied ? <Check className="h-4 w-4 mr-1" /> : <Copy className="h-4 w-4 mr-1" />}
-              {copied ? m['admin.plugins.action_copied']() : m['admin.plugins.action_copy']()}
+              {copied ? m['admin.plugins.action_copied']() : (copyFailureMessage(failed) ?? m['admin.plugins.action_copy']())}
             </Button>
             <DialogClose asChild>
               <Button type="button">{m['admin.plugins.action_close']()}</Button>

@@ -2,21 +2,11 @@ import { z } from '@hono/zod-openapi';
 import { UserPublicSchema } from './user-public';
 
 /**
- * RFC-0003 shared schemas for the realtime collaborative editing
- * feature. Phase 1 introduces only the types — they are wired into
- * the actual ts-rest contracts and Hocuspocus message handlers in
- * later phases:
+ * RFC-0003 shared schemas for realtime collaborative editing, used by the
+ * route contracts and the Hocuspocus message handlers.
  *
- *   - Phase 2 (`GET /api/pages/:id/yjs-token`) consumes
- *     `WsTokenResponseSchema`.
- *   - Phase 5 (Hocuspocus custom message handler) consumes
- *     `CollabSaveMessageSchema` and `CollabSaveErrorSchema`.
- *   - Phase 7 (Revision list view) and the page-detail flow consume
- *     `ContributorRefSchema`.
- *
- * Keeping the types here (and not in `page.ts`) keeps the
- * collaborative additions discoverable as one bundle and avoids
- * polluting the legacy page contract with v2.0-only fields.
+ * Keeping the types here (and not in `page.ts`) keeps the collaborative
+ * additions discoverable as one bundle.
  */
 
 /**

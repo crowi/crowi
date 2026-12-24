@@ -25,6 +25,7 @@ import { createRateLimiter, type RateLimiter } from 'src/util/rate-limit';
 import { resolveRedisKeyspaceIfEnabled } from 'src/util/redis-keyspace';
 import type { CrowiHonoBindings, CrowiRouteApp } from '../app';
 import { AUTH_REQUIRED_BODY } from '../middleware/auth';
+import { INTERNAL_ERROR_BODY } from './_helpers/errors';
 
 const logger = () => createLogger('crowi:hono:handlers:access-change-plans');
 
@@ -67,8 +68,6 @@ const MESSAGES: Record<AccessChangeRefusalCode, string> = {
   DESTRUCTIVE_CONFIRMATION_REQUIRED: 'Confirm the effect on link sharing',
 };
 
-const INTERNAL_ERROR_ENVELOPE = { error: { code: 'INTERNAL_ERROR' as const, message: 'Internal server error' } };
-
 const secondsUntil = (iso: unknown): number => {
   const at = typeof iso === 'string' ? Date.parse(iso) : Number.NaN;
   return Number.isNaN(at) ? 1 : Math.max(1, Math.ceil((at - Date.now()) / 1000));
@@ -104,7 +103,7 @@ export async function guardAccessChangeRequest(
     return await run();
   } catch (err) {
     logger().warn('access change plan request failed', { errorName: err instanceof Error ? err.name : 'unknown', ...ids });
-    return c.json(INTERNAL_ERROR_ENVELOPE, 500);
+    return c.json(INTERNAL_ERROR_BODY, 500);
   }
 }
 

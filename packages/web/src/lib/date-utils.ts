@@ -1,6 +1,8 @@
 import { m } from '@paraglide/messages.js';
 import { getLocale } from '@paraglide/runtime.js';
 
+const dateLocale = () => (getLocale() === 'ja' ? 'ja-JP' : 'en-US');
+
 export function formatDistanceToNow(dateString: string): string {
   const date = new Date(dateString);
   const now = new Date();
@@ -18,15 +20,15 @@ export function formatDistanceToNow(dateString: string): string {
   if (diffMins < 60) return m['notifications.relative_minutes']({ count: diffMins });
   if (diffHours < 24) return m['notifications.relative_hours']({ count: diffHours });
   if (diffDays < 7) return m['notifications.relative_days']({ count: diffDays });
-  if (diffWeeks < 4) return m['notifications.relative_weeks']({ count: diffWeeks });
-  if (diffMonths < 12) return m['notifications.relative_months']({ count: diffMonths });
+  if (diffDays < 30) return m['notifications.relative_weeks']({ count: diffWeeks });
+  if (diffDays < 365) return m['notifications.relative_months']({ count: diffMonths });
   return m['notifications.relative_years']({ count: diffYears });
 }
 
 export function formatHistoryDate(dateString: string): string {
   const date = new Date(dateString);
   const now = new Date();
-  const locale = getLocale() === 'ja' ? 'ja-JP' : 'en-US';
+  const locale = dateLocale();
   // Calendar-day boundaries keep the representation stable across midnight; elapsed hours would silently reclassify nearby entries.
   const isToday = date.getFullYear() === now.getFullYear() && date.getMonth() === now.getMonth() && date.getDate() === now.getDate();
 
@@ -46,7 +48,7 @@ export function formatHistoryDate(dateString: string): string {
  */
 export function formatDate(dateString: string, options?: Intl.DateTimeFormatOptions): string {
   const date = new Date(dateString);
-  return date.toLocaleDateString('en-US', {
+  return date.toLocaleDateString(dateLocale(), {
     year: 'numeric',
     month: 'short',
     day: 'numeric',
@@ -59,7 +61,7 @@ export function formatDate(dateString: string, options?: Intl.DateTimeFormatOpti
  */
 export function formatDateTime(dateString: string): string {
   const date = new Date(dateString);
-  return date.toLocaleString('en-US', {
+  return date.toLocaleString(dateLocale(), {
     year: 'numeric',
     month: 'short',
     day: 'numeric',

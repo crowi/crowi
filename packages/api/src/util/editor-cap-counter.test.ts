@@ -238,4 +238,17 @@ describe('createEditorCapCounter', () => {
       expect(b.acquired).toBe(true);
     });
   });
+
+  test('no caller waits for a client that is not ready, but a release is left with it to run once Redis is back', async () => {
+    const { client } = makeFakeRedis();
+    const queued = () => new Promise<never>(() => {});
+    const sRem = jest.fn(queued);
+    const offline: MinimalRedisClient = { ...client, isReady: false, sCard: queued, sAdd: queued, sRem, expire: queued };
+    const counter = await createEditorCapCounter({ __clientForTest: offline, maxEditorsPerPage: 5, keyspace: TEST_KEYSPACE });
+
+    await expect(counter.peek('p1')).resolves.toEqual({ count: 0, cap: 5 });
+    await expect(counter.tryAcquire('p1', 'u1', 's1')).resolves.toEqual({ acquired: true, count: 0, cap: 5 });
+    void counter.release('p1', 'u1', 's1');
+    expect(sRem).toHaveBeenCalledTimes(1);
+  }, 2000);
 });

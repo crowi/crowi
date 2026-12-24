@@ -18,7 +18,7 @@ import { createMailTokenUtil } from 'src/util/mail-token';
 
 import type { CrowiRouteApp } from '../app';
 
-import { INTERNAL_ERROR_BODY } from './_helpers/errors';
+import { INTERNAL_ERROR_BODY, USER_NO_LONGER_EXISTS_BODY } from './_helpers/errors';
 import { toAuthUser } from './_helpers/user-shape';
 
 const debug = Debug('crowi:hono:handlers:passwordReset');
@@ -106,7 +106,7 @@ export const registerPasswordResetRoutes = (app: CrowiRouteApp, crowi: Crowi) =>
 
         const user = await User.findById(payload.userId);
         if (!user) {
-          return c.json({ error: { code: 'USER_NOT_FOUND' as const, message: 'User no longer exists' } }, 404);
+          return c.json(USER_NO_LONGER_EXISTS_BODY, 404);
         }
         // Re-check status at consume time: the account may have been
         // suspended after the link was minted. login enforces this gate,

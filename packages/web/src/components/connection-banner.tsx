@@ -1,6 +1,6 @@
 'use client';
 
-import { RefreshCw, Wifi, WifiOff } from 'lucide-react';
+import { RefreshCw, WifiOff } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { useConnection } from '@/lib/connection-context';
 import { m } from '@paraglide/messages.js';
@@ -38,27 +38,6 @@ export function ConnectionBanner() {
             <RefreshCw className="h-4 w-4 mr-2" />
             {m['connection.reconnect_now']()}
           </Button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-// 復旧時のアニメーション付きバナー（オプション）
-export function ConnectionRestoredBanner({ show, onHide }: { show: boolean; onHide: () => void }) {
-  if (!show) {
-    return null;
-  }
-
-  // 3秒後に自動的に非表示
-  setTimeout(onHide, 3000);
-
-  return (
-    <div className="fixed top-0 left-0 right-0 z-50 animate-in slide-in-from-top duration-300" role="status" aria-live="polite">
-      <div className="bg-green-500 text-green-950 px-4 py-3 shadow-lg">
-        <div className="max-w-4xl mx-auto flex items-center gap-3">
-          <Wifi className="h-5 w-5 shrink-0" aria-hidden="true" />
-          <span className="font-medium">{m['connection.restored']()}</span>
         </div>
       </div>
     </div>

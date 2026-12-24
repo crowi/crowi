@@ -31,6 +31,12 @@ import { seedLegacyActivationRow } from './legacy-activation-row';
 import { recordDispatchEnd, recordDispatchStart } from './op-ring-buffer';
 import { TEST_SECRET_TOKEN } from './secret-token-env';
 
+// Plain CJS shared with the jest environment, which loads it outside ts-jest.
+// eslint-disable-next-line @typescript-eslint/no-var-requires, @typescript-eslint/no-require-imports
+const { recordBaselineCatalog } = require('./worker-db') as {
+  recordBaselineCatalog: (args: { uri: string; dbName: string }) => Promise<void>;
+};
+
 // SECRET_TOKEN is a required boot var (`util/env-schema.ts`); every
 // server-project test file boots a real `Crowi` in `beforeAll` below, so it
 // needs a valid, stable value in place before that happens. `??=` never
@@ -144,6 +150,10 @@ export const MODEL_DIR = global.MODEL_DIR as string;
 export const MONGO_URI = global.MONGO_URI as string;
 // @ts-ignore
 export const MONGO_DB_NAME = global.MONGO_DB_NAME as string;
+// @ts-ignore
+const TEST_FILE_ID = global.TEST_FILE_ID as string;
+// @ts-ignore
+const RECORD_DB_BASELINE = global.CROWI_TEST_RECORD_DB_BASELINE === true;
 
 // The `beforeAll` below boots a full Crowi (`crowi.init()` — encryption,
 // DB connect, models, redis, config) and builds the Hono app, once per
@@ -184,9 +194,9 @@ beforeAll(async () => {
       // top. The original order (`{ ...test, ...process.env }`) silently
       // let an externally-set `MONGO_URI` (e.g. the CI's `mongodb://
       // localhost:27017` from the docker `mongo` service) override the
-      // crowi-environment.js per-file db, which collapses every parallel
-      // jest worker onto a single shared database and recycles Config
-      // documents from previous runs across test files.
+      // per-worker db that crowi-environment.js assigns, which collapses
+      // every parallel jest worker onto a single shared database and lets
+      // one worker's rows leak into another worker's files.
       new Crowi(ROOT_DIR, {
         ...process.env,
         PORT: '13001',
@@ -198,18 +208,16 @@ beforeAll(async () => {
         // REDIS_KEY_PREFIX, `util/redis-keyspace.ts` derives the Redis
         // instance slug from CLIENT_URL's hostname alone (`localhost`
         // above) — every parallel jest worker/file would then share the
-        // same `crowi:localhost:*` Redis keyspace even though each
-        // already gets its own scratch Mongo DB (`MONGO_DB_NAME`, set by
-        // `crowi-environment.js`). Reusing that same per-file DB name as
-        // the Redis prefix gives Redis the same per-file isolation
-        // granularity as Mongo already has, with no new naming scheme: it
-        // is already unique per file (worker id + random suffix) and
-        // already satisfies the slug format `resolveRedisKeyspace()`
-        // requires (`redis-keyspace.ts`'s `SLUG_PATTERN` — alphanumerics
-        // plus `._-` only, no `:`). Harmless when `REDIS_URL` is unset
-        // (e.g. a dev machine without Redis running): `getEnv()` just
-        // never resolves a keyspace from it in that case.
-        REDIS_KEY_PREFIX: MONGO_DB_NAME,
+        // same `crowi:localhost:*` Redis keyspace. `TEST_FILE_ID`
+        // (`crowi-environment.js`) is unique per file (worker id + time +
+        // random suffix), unlike the Mongo db name, which a worker reuses
+        // for every file it runs; nothing empties Redis between files.
+        // It satisfies the slug format `resolveRedisKeyspace()` requires
+        // (`redis-keyspace.ts`'s `SLUG_PATTERN` — alphanumerics plus `._-`
+        // only, no `:`). Harmless when `REDIS_URL` is unset (e.g. a dev
+        // machine without Redis running): `getEnv()` just never resolves a
+        // keyspace from it in that case.
+        REDIS_KEY_PREFIX: TEST_FILE_ID,
       }),
     testFilePath,
     // Assign the module-level `crowi` binding on EVERY attempt, before
@@ -226,13 +234,20 @@ beforeAll(async () => {
     (instance) => {
       crowi = instance;
     },
-    // A per-file scratch database is empty, and a server booting on an empty database starts under the model
+    // A freshly reset scratch database is empty, and a server booting on an empty database starts under the model
     // authority. The suites are written against the legacy authority and switch to the model one per test, so the
     // database is made to look like an upgraded wiki first. This is the file's first connection to Mongo, so it runs
     // inside the retry and after `crowi` is bound: a transient reset is retried like the connect, and a failure that
     // is not leaves `afterEach` an instance instead of `undefined`.
     () => seedLegacyActivationRow(MONGO_URI),
   );
+
+  // The boot has built every collection and index by now and no test has run, so this is the shape later files on
+  // every worker are emptied back to (`worker-db.js`).
+  if (RECORD_DB_BASELINE) {
+    await crowi.drainSideEffects();
+    await recordBaselineCatalog({ uri: MONGO_URI, dbName: MONGO_DB_NAME });
+  }
 
   const honoApp = buildHonoApp(crowi);
   // Wrap `honoApp.fetch` so the `/api` prefix in supertest URLs is

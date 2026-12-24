@@ -156,11 +156,11 @@ describe('creator page list service', () => {
 
   it.each([
     ['a full page', { limit: 2, offset: 0 }, 2, { prev: null, next: 2, offset: 0 }],
-    ['a full last page', { limit: 2, offset: 2 }, 2, { prev: 0, next: 4, offset: 2 }],
-    ['a partial page', { limit: 5, offset: 5 }, 1, { prev: 0, next: null, offset: 5 }],
-    ['an offset past the end', { limit: 5, offset: 50 }, 0, { prev: 45, next: null, offset: 50 }],
-    ['a zero limit', { limit: 0, offset: 0 }, 0, { prev: null, next: 0, offset: 0 }],
-  ])('computes the pager of %s by the rows returned', async (_name, window, length, pager) => {
+    ['a full last page', { limit: 2, offset: 98 }, 2, { prev: 96, next: null, offset: 98 }],
+    ['a partial last page', { limit: 5, offset: 99 }, 1, { prev: 94, next: null, offset: 99 }],
+    ['an offset past the end', { limit: 5, offset: 150 }, 0, { prev: 145, next: null, offset: 150 }],
+    ['a zero limit, which asks for every row', { limit: 0, offset: 0 }, 100, { prev: null, next: null, offset: 0 }],
+  ])('computes the pager of %s by the total', async (_name, window, length, pager) => {
     const rows = Array.from({ length }, (_, i) => row(`r${i}`));
     const t = build({ rows, total: 100, target: { id: TARGET, status: 2 } });
     const result = await t.list(input({ window }));

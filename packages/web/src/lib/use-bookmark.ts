@@ -17,7 +17,7 @@ import type { BookmarkListRow, GetBookmark } from '@crowi/api-contract';
  * `response.json()` instead of ts-rest's `result.status` + `result.body`.
  * Errors come back with the same `{ error: { code, message } }` envelope
  * — the hooks fall back to a generic "Failed to ..." for non-401 / non-
- * actionable cases, mirroring the legacy `unwrapResult` calls.
+ * actionable cases.
  */
 export const bookmarkKeys = {
   all: ['bookmark'] as const,

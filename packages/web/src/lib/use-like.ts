@@ -17,18 +17,6 @@ import { likersKeys } from './use-likers';
 import { notify } from './notify';
 import { m } from '@paraglide/messages.js';
 
-/**
- * Query key prefix for like-related caches. Kept as a stable export even
- * though nothing else keys directly off it — `useToggleLike` invalidates
- * per-family keys (see the registry below) instead of a single `['like']`
- * root, since "is liked" is not cached on its own: it lives on every
- * cached Page object as `page.isLiked` (feature-page-relations-collections
- * D-2), never derived from a `liker` id array.
- */
-export const likeKeys = {
-  all: ['like'] as const,
-};
-
 /** Cached shape of a `['page', ...]` query (see `usePage`). */
 interface CachedPageData {
   page: PageWithRevision | null;

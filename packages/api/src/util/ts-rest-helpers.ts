@@ -5,6 +5,7 @@ import type Crowi from 'src/crowi';
 import type { PageDocument } from 'src/models/page';
 import { isDraftStatusHiddenFrom, pageCreatorId } from 'src/models/page-visibility';
 import type { UserDocument } from 'src/models/user';
+import { INVALID_PAGE_ID_BODY, PAGE_NOT_FOUND_BODY } from 'src/hono/handlers/_helpers/errors';
 import type { BookmarkListMetadata } from 'src/repository/bookmark-repository';
 import { isValidObjectId } from './object-id';
 import { DELETED_USER_PROFILE, isDeletedUserStatus, type NormalizedPageUserSource, toISOStringOrNull, toNormalizedPageUser } from './response-fields';
@@ -112,8 +113,7 @@ export { isValidObjectId };
 
 /**
  * Heuristic for "this is a populated user document, not just an ObjectId".
- * The 4 ts-rest routes all need this; the loose form (only _id + username +
- * email) covers all current call sites.
+ * The loose form (only _id + username + email) covers all current call sites.
  */
 export const isPopulatedUser = (value: unknown): value is PopulatedUser => {
   return !!value && typeof value === 'object' && '_id' in value && 'username' in value && 'email' in value;
@@ -132,7 +132,7 @@ export const isPopulatedUserRef = (value: unknown): value is PopulatedUserRef =>
  */
 export const pageNotFoundResponse = {
   status: 404 as const,
-  body: { error: { code: 'PAGE_NOT_FOUND' as const, message: 'Page not found' as const } },
+  body: PAGE_NOT_FOUND_BODY,
 } as const;
 
 /**
@@ -140,17 +140,7 @@ export const pageNotFoundResponse = {
  */
 export const invalidPageIdResponse = {
   status: 400 as const,
-  body: { error: { code: 'INVALID_PAGE_ID' as const, message: 'Invalid page_id' } },
-} as const;
-
-/**
- * Standard 500 for an unexpected handler failure. Used by every admin
- * handler that wraps its body in try/catch and needs to surface a typed
- * `InternalServerError` shape (see `schemas/common.ts:InternalServerErrorSchema`).
- */
-export const internalServerErrorResponse = {
-  status: 500 as const,
-  body: { error: { code: 'INTERNAL_ERROR' as const, message: 'Internal server error' as const } },
+  body: INVALID_PAGE_ID_BODY,
 } as const;
 
 /**

@@ -1308,9 +1308,6 @@ export function assertPluginModelAccessReady(loadedPlugins: readonly LoadedPlugi
   };
 }
 
-/** Keeps the profile table tied to the registry: every site-writer entry has a profile and the reverse. */
-export const SITE_WRITER_KEYS = Object.keys(PAGE_WRITE_SITE_PROFILES) as PageWriteSiteKey[];
-
 /**
  * A like, an unlike, a watch change, a recorded view, a comment post or a comment removal is a relation write, not a Page write: it never touches the Page collection, so it
  * is not in `PAGE_WRITE_SITES` or `PAGE_WRITE_COMMANDS`. Its HTTP boundary is listed here instead: each route reaches the

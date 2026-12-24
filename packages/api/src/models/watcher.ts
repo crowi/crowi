@@ -16,7 +16,6 @@ export interface WatcherDocument extends Document {
   createdAt: Date;
 
   isWatching(): boolean;
-  isIgnoring(): boolean;
 }
 
 export interface WatcherModel extends Model<WatcherDocument> {
@@ -61,10 +60,6 @@ export default (crowi: Crowi) => {
 
   watcherSchema.methods.isWatching = function () {
     return this.status === STATUS_WATCH;
-  };
-
-  watcherSchema.methods.isIgnoring = function () {
-    return this.status === STATUS_IGNORE;
   };
 
   watcherSchema.statics.findByUserIdAndTargetId = function (userId, targetId) {

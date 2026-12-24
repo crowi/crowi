@@ -246,13 +246,11 @@ export interface PageDocument extends Document {
   isPortal(): boolean;
   isCreator(user: any): boolean;
   isGrantedFor(user: any): boolean;
-  isLatestRevision(): boolean;
   isUpdatable(previousRevision): boolean;
   isRedirectOriginPage(): boolean;
   isUnlinkable(user: any): boolean;
   isWIP(): boolean;
   unlink(user: any): any;
-  getSlackChannel(): any;
   getNotificationTargetUsers(): any;
 }
 
@@ -472,7 +470,6 @@ export interface PageModel extends Model<PageDocument> {
   completelyDeletePage(pageData: PageDocument, user: UserDocument | null | undefined, options: PageRemovalInvalidationOption): Promise<PageDocument>;
   removePage(pageData: PageDocument, options: PageRemovalInvalidationOption): any;
   removePageById(pageId, options: PageRemovalInvalidationOption): any;
-  removePageByPath(pagePath, options: PageRemovalInvalidationOption): any;
   removeRedirectOriginPageByPath(pagePath, deletion: Pick<PageDeletionInput, 'actor' | 'mode'>): any;
   rename(pageData, newPagePath, user, options: RenameOptions): any;
   getPathMap(paths, search, replace): any;
@@ -553,8 +550,7 @@ export interface RenameTreeResult {
  * `trackingStartedAt`) the first time content is saved on it — new or
  * pre-existing alike. Only that allocator, or the (not-yet-implemented)
  * migration CAS, may move a Page through `migrating` to `ready`. Every
- * history-producing writer requires `state: 'ready'` — see
- * `service/page-history/tracking-gate.ts`.
+ * history-producing writer requires `state: 'ready'`.
  */
 export type HistoryTrackingState = 'untracked' | 'migrating' | 'ready';
 
@@ -1050,15 +1046,6 @@ export default (crowi: Crowi) => {
     return this.grantedUsers.some((granted) => granted.equals(userData._id));
   };
 
-  pageSchema.methods.isLatestRevision = function () {
-    // populate されていなくて判断できない
-    if (!this.latestRevision || !this.revision) {
-      return true;
-    }
-
-    return this.latestRevision == ((this.revision as any as RevisionDocument)._id.toString() as any);
-  };
-
   pageSchema.methods.isUpdatable = function (previousRevision) {
     const revision = this.latestRevision || this.revision;
     if (revision != previousRevision) {
@@ -1089,15 +1076,6 @@ export default (crowi: Crowi) => {
     } else {
       throw new Error('Page is not unlinkable');
     }
-  };
-
-  pageSchema.methods.getSlackChannel = function () {
-    const extended = this.get('extended');
-    if (!extended) {
-      return '';
-    }
-
-    return extended.slack || '';
   };
 
   /**
@@ -2366,12 +2344,6 @@ export default (crowi: Crowi) => {
 
   pageSchema.statics.removePageById = async function (pageId, options) {
     const pageData = await Page.findPageById(pageId);
-    await Page.removePage(pageData, options);
-    return pageData;
-  };
-
-  pageSchema.statics.removePageByPath = async function (pagePath, options) {
-    const pageData = await Page.findPageByPath(pagePath);
     await Page.removePage(pageData, options);
     return pageData;
   };

@@ -36,7 +36,7 @@ vi.mock('@/lib/use-presence', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/lib/use-presence')>();
   return { ...actual, usePresence };
 });
-vi.mock('@/lib/use-backlinks', () => ({ useBacklinks }));
+vi.mock('@/lib/use-backlinks', () => ({ BACKLINKS_FETCH_LIMIT: 50, useBacklinks }));
 vi.mock('@/lib/use-likers', () => ({ useLikers, likersKeys: { pagePrefix: (id: string) => ['likers', id] } }));
 vi.mock('@/lib/use-seen', () => ({ useSeenUsers }));
 vi.mock('next/navigation', () => ({ useRouter: () => ({ push: vi.fn(), replace: vi.fn(), back: vi.fn() }) }));
