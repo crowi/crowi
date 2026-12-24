@@ -664,9 +664,14 @@ export function buildLoginCompleteUrl(webUrl: string, handoffCode: string, conti
   return url.toString();
 }
 
-export function buildLoginErrorUrl(webUrl: string, errorCode: string): string {
+/**
+ * `continuePath` comes from the verified state cookie, so that signing in again still ends where the visitor was
+ * going. `/` is how `/start` says "no destination", which the login page only recognises by the parameter's absence.
+ */
+export function buildLoginErrorUrl(webUrl: string, errorCode: string, continuePath = '/'): string {
   const url = new URL('/login', webUrl);
   url.searchParams.set('error', errorCode);
+  if (continuePath !== '/') url.searchParams.set('continue', continuePath);
   return url.toString();
 }
 
