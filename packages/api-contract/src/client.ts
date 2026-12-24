@@ -110,6 +110,7 @@ import { installerRoutes } from './contracts/installer';
 import { inviteAcceptRoutes } from './contracts/invite-accept';
 import { meRoutes } from './contracts/me';
 import { meTwoFactorRoutes } from './contracts/me-two-factor';
+import { passkeyRoutes } from './contracts/passkeys';
 import { notificationRoutes } from './contracts/notification';
 import { oauthRoutes } from './contracts/oauth';
 import { oauthSessionRoutes } from './contracts/oauth-session';
@@ -1342,6 +1343,32 @@ const meTwoFactorContractApp = new OpenAPIHono()
   .openapi(meTwoFactorRoutes.regenerateBackupCodesRoute, (c) => c.json({ ...stubTokens, backupCodes: [], backupCodesGeneratedAt: '' }, 200))
   .openapi(meTwoFactorRoutes.disableTwoFactorRoute, (c) => c.json({ disabled: true as const }, 200));
 
+/** `/auth/passkeys/*` and `/me/passkeys*`, on their own chain (same TS2589 mitigation). */
+const stubPasskeyOptions = { challengeToken: '', expiresIn: 0, options: { challenge: '' } };
+const stubPasskeySummary = { id: '', name: '', rpId: '', usableHere: true, createdAt: '', lastUsedAt: null };
+
+const passkeyContractApp = new OpenAPIHono()
+  .openapi(passkeyRoutes.passkeyCapabilityRoute, (c) => c.json({ available: true as const, rpId: '', origin: '' }, 200))
+  .openapi(passkeyRoutes.passkeyOptionsRoute, (c) => c.json(stubPasskeyOptions, 200))
+  .openapi(passkeyRoutes.passkeyVerifyRoute, (c) => c.json(stubTokens, 200))
+  .openapi(passkeyRoutes.passkeyStatusRoute, (c) =>
+    c.json(
+      { capability: { available: true as const, rpId: '', origin: '' }, passkeys: [], hasPassword: true, localSignInAllowed: true, totpEnabled: false },
+      200,
+    ),
+  )
+  .openapi(passkeyRoutes.passkeyRegistrationStartRoute, (c) => c.json({ intentToken: '', expiresIn: 0, proofOptions: null, totpEnabled: false }, 200))
+  .openapi(passkeyRoutes.passkeyRegistrationAuthorizeRoute, (c) =>
+    c.json(
+      { authorization: '', expiresIn: 0, options: { rp: { name: '' }, user: { id: '', name: '', displayName: '' }, challenge: '', pubKeyCredParams: [] } },
+      200,
+    ),
+  )
+  .openapi(passkeyRoutes.passkeyRegistrationFinishRoute, (c) => c.json({ ...stubTokens, passkeys: [] }, 200))
+  .openapi(passkeyRoutes.passkeyRegistrationCancelRoute, (c) => c.body(null, 204))
+  .openapi(passkeyRoutes.passkeyRenameRoute, (c) => c.json(stubPasskeySummary, 200))
+  .openapi(passkeyRoutes.passkeyRemoveRoute, (c) => c.json({ ...stubTokens, passkeys: [] }, 200));
+
 /**
  * OAuth 2.0 authorization-server endpoints (RFC-0010 Phase 3) plus the
  * self-service OAuth session list/revoke endpoints — 12 routes. Kept on
@@ -1441,6 +1468,7 @@ export type AdminAuthorizationContractApp = typeof adminAuthorizationContractApp
 export type OAuthContractApp = typeof oauthContractApp;
 export type TwoFactorContractApp = typeof twoFactorContractApp;
 export type MeTwoFactorContractApp = typeof meTwoFactorContractApp;
+export type PasskeyContractApp = typeof passkeyContractApp;
 export type FederatedAuthContractApp = typeof federatedAuthContractApp;
 export type FederatedRegistrationContractApp = typeof federatedRegistrationContractApp;
 
@@ -1493,6 +1521,7 @@ export type CrowiApiClient = ReturnType<typeof hc<AppAuthMeUserChain>> &
   ReturnType<typeof hc<OAuthContractApp>> &
   ReturnType<typeof hc<TwoFactorContractApp>> &
   ReturnType<typeof hc<MeTwoFactorContractApp>> &
+  ReturnType<typeof hc<PasskeyContractApp>> &
   ReturnType<typeof hc<FederatedAuthContractApp>> &
   ReturnType<typeof hc<FederatedRegistrationContractApp>>;
 
