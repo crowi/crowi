@@ -132,6 +132,8 @@ describe('admission, journal and checkpoints with a real engine (D-3, D-6, D-7)'
       const fresh = await connect(harness, pageId);
       await fresh.synced();
       expect(fresh.text.toString()).toBe('');
+      // Keep the journal row visible: the debounced checkpoint prunes what it folded.
+      await harness.call('fault', { point: 'persistence.pruneJournal', hold: true, reset: true });
       fresh.text.insert(0, 'new generation');
       await until(async () => (await rows(pageId)).length === 1, 5000, 'new generation journalled');
       expect((await rows(pageId))[0].collabLifecycleVersion).toBe(1);
