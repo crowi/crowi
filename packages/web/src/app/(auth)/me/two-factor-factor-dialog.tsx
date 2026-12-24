@@ -9,6 +9,7 @@ import { FormErrorList } from '@/components/ui/form-error-list';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { clearTokens } from '@/lib/auth-token';
+import { halfWidthInput } from '@/lib/half-width-input';
 import { useConfirmProviderLink, useDisableTwoFactor, useRegenerateBackupCodes } from '@/lib/use-two-factor';
 import { BackupCodesStep, TwoFactorDialogShell } from './two-factor-dialog-shell';
 
@@ -143,7 +144,7 @@ function FactorFlow({ target, open, setLocked, onClose }: { target: Mode; open: 
             maxLength={isTotp ? 6 : 64}
             aria-describedby={`${id}-code-help`}
             value={code}
-            onChange={(e) => setCode(e.target.value)}
+            {...halfWidthInput(setCode)}
             required
           />
           <Button

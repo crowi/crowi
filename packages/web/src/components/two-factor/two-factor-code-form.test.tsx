@@ -79,6 +79,34 @@ describe('TwoFactorCodeForm inputs', () => {
   });
 });
 
+describe('TwoFactorCodeForm full-width input', () => {
+  const sentCode = () => verifyTwoFactor.mock.calls[0][0].code;
+  beforeEach(() => verifyTwoFactor.mockResolvedValue({ kind: 'authenticated', username: 'alice' }));
+
+  it('sends full-width digits as half-width ones', async () => {
+    renderForm();
+    await submit('１２３４５６');
+    expect(sentCode()).toBe('123456');
+  });
+
+  it('leaves the text alone while it is being composed, and converts it when that ends', async () => {
+    renderForm();
+    fireEvent.compositionStart(codeInput());
+    fireEvent.input(codeInput(), { target: { value: '１２３４５６' }, isComposing: true });
+    expect(codeInput().value).toBe('１２３４５６');
+
+    fireEvent.compositionEnd(codeInput());
+    expect(codeInput().value).toBe('123456');
+  });
+
+  it('converts a full-width backup code', async () => {
+    renderForm({ methods: ['backup_code'] });
+    const input = screen.getByLabelText(m['two_factor.backup_code_label']());
+    fireEvent.change(input, { target: { value: 'ＡＢＣＤ－２３４５' } });
+    expect(input).toHaveValue('ABCD-2345');
+  });
+});
+
 describe('TwoFactorCodeForm results', () => {
   it('reports the verified username', async () => {
     verifyTwoFactor.mockResolvedValue({ kind: 'authenticated', username: 'alice' });
