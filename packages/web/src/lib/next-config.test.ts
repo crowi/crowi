@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { PHASE_DEVELOPMENT_SERVER, PHASE_PRODUCTION_BUILD, type PHASE_TYPE } from 'next/constants';
 import { describe, expect, it } from 'vitest';
 // `next.config.ts` lives at the package root (Next.js requires this), not

@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, it, expect } from 'vitest';
 import { ERROR_CODES } from '@crowi/api-contract';
 import { overwriteGetLocale } from '@paraglide/runtime.js';

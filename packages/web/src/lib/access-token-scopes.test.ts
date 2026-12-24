@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { ISSUABLE_SCOPES, isExplicitPermissionScope } from '@crowi/api-contract';
 import { describe, expect, it } from 'vitest';
 
