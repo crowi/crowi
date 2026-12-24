@@ -1,5 +1,5 @@
 /**
- * Append-only record of two-factor changes on an account. The Model never leaves
+ * Append-only record of two-factor and passkey changes on an account. The Model never leaves
  * this file, and no factor or credential material is ever stored.
  */
 import Debug from 'debug';
@@ -14,18 +14,25 @@ export const SECURITY_EVENT_KINDS = [
   'two_factor.backup_codes_regenerated',
   'two_factor.backup_code_used',
   'two_factor.admin_reset',
+  'passkey.registered',
+  'passkey.renamed',
+  'passkey.removed',
+  'passkey.recovery',
+  'passkey.authentication_rejected',
 ] as const;
 
 export type SecurityEventKind = (typeof SECURITY_EVENT_KINDS)[number];
 
 const METADATA_VALUES = {
-  factor: ['totp', 'backup'],
+  factor: ['totp', 'backup', 'webauthn'],
   source: ['web', 'admin', 'operator'],
+  rejection: ['verification', 'counter', 'conflict'],
 } as const;
 
 export interface SecurityEventMetadata {
   factor?: (typeof METADATA_VALUES.factor)[number];
   source?: (typeof METADATA_VALUES.source)[number];
+  rejection?: (typeof METADATA_VALUES.rejection)[number];
 }
 
 export const SECURITY_EVENT_REASON_MAX_LENGTH = 500;
@@ -71,7 +78,7 @@ const schema = new Schema<SecurityEventRow>({
   outcome: { type: String, enum: ['succeeded', 'failed'], required: true },
   reason: { type: String, default: null },
   operationId: { type: String, default: null },
-  metadata: { factor: { type: String }, source: { type: String } },
+  metadata: { factor: { type: String }, source: { type: String }, rejection: { type: String } },
   at: { type: Date, required: true },
 });
 schema.index({ userId: 1, at: -1 });

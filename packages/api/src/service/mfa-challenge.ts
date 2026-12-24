@@ -23,7 +23,9 @@ import {
 } from 'src/models/user-authentication-state';
 import { decryptMfaSecret, mfaSecretUnavailableReason, type MfaSecretUnavailableReason } from 'src/util/mfa-secret-crypto';
 
-import { credentialFenceUpdate, revokeCredentialRows } from './mfa-reset';
+import { CREDENTIAL_FENCE_COUNTERS, credentialFenceUpdate, revokeCredentialRows } from './mfa-reset';
+import { recordPasskeyRecovery } from './passkey-notice';
+import { PASSKEY_IDS_SELECT, recoveryPostImage } from './recovery-image';
 
 export const MFA_CHALLENGE_TOKEN_BYTES = 32;
 
@@ -52,7 +54,7 @@ export type ConsumeChallengeResult =
   | { ok: true; user: UserDocument }
   | { ok: false; reason: 'challenge-gone' | 'fence-mismatch' | 'replay' | 'backup-code-mismatch' };
 
-const sha256hex = (value: string): string => crypto.createHash('sha256').update(value).digest('hex');
+export const sha256hex = (value: string): string => crypto.createHash('sha256').update(value).digest('hex');
 
 function assertPasswordHash(hash: string): void {
   if (!BCRYPT_HASH.test(hash)) throw new RangeError('password hash must be a bcrypt hash');
@@ -206,6 +208,21 @@ function commitSet(commit: ConsumeCommit) {
   return { ...credentialFenceUpdate(), password: { $literal: commit.passwordHash }, mfaChallenges: [], mfaAttempts: MFA_NO_ATTEMPTS };
 }
 
+/** A lost password also takes the passkeys with it. */
+const removePasskeys = { $unset: 'mfa.passkeys' as const };
+
+/** The post-image of a committed reset, with its event and notice. */
+async function finishCommit(crowi: Crowi, before: UserDocument, set: Record<string, unknown>, removeBackupHash?: string): Promise<UserDocument> {
+  const { user, passkeysRemoved } = recoveryPostImage(crowi, before, {
+    raise: CREDENTIAL_FENCE_COUNTERS,
+    set: { ...set, mfaChallenges: [], mfaAttempts: MFA_NO_ATTEMPTS },
+    removeBackupHash,
+  });
+  await revokeCredentialRows(crowi, user._id);
+  await recordPasskeyRecovery(crowi, { user, removed: passkeysRemoved, source: 'web', actorId: user._id });
+  return user;
+}
+
 /** Why a consume matched nothing; `null` when the challenge and fences are fine. */
 async function consumeFailure(crowi: Crowi, input: ConsumeInput): Promise<'challenge-gone' | 'fence-mismatch' | null> {
   const User = crowi.model('User');
@@ -221,19 +238,21 @@ export async function consumeTotpChallenge(crowi: Crowi, input: ConsumeInput & {
   const User = crowi.model('User');
   const filter = { ...challengeFilter(User, input), $or: [{ lastUsedTotpStep: null }, { lastUsedTotpStep: { $lt: matchedStep } }] };
 
-  const user = commit
-    ? await User.findOneAndUpdate(filter, [{ $set: { ...commitSet(commit), lastUsedTotpStep: matchedStep } }], {
-        returnDocument: 'after',
-        updatePipeline: true,
-      })
-    : await User.findOneAndUpdate(
-        filter,
-        { $set: { lastUsedTotpStep: matchedStep, mfaAttempts: MFA_NO_ATTEMPTS }, $pull: { mfaChallenges: { tokenHash } } },
-        { returnDocument: 'after' },
-      );
+  let user: UserDocument | null;
+  if (commit) {
+    const before = await User.findOneAndUpdate(filter, [{ $set: { ...commitSet(commit), lastUsedTotpStep: matchedStep } }, removePasskeys], {
+      returnDocument: 'before',
+      updatePipeline: true,
+    }).select(PASSKEY_IDS_SELECT);
+    user = before && (await finishCommit(crowi, before, { password: commit.passwordHash, lastUsedTotpStep: matchedStep }));
+  } else {
+    user = await User.findOneAndUpdate(
+      filter,
+      { $set: { lastUsedTotpStep: matchedStep, mfaAttempts: MFA_NO_ATTEMPTS }, $pull: { mfaChallenges: { tokenHash } } },
+      { returnDocument: 'after' },
+    );
+  }
   if (!user) return { ok: false, reason: (await consumeFailure(crowi, input)) ?? 'replay' };
-
-  if (commit) await revokeCredentialRows(crowi, user._id);
   return { ok: true, user };
 }
 
@@ -243,29 +262,33 @@ export async function consumeBackupChallenge(crowi: Crowi, input: ConsumeInput &
   const User = crowi.model('User');
   const filter = { ...challengeFilter(User, input), 'mfa.totp.backupCodeHashes': backupCodeHash };
 
-  const user = commit
-    ? await User.findOneAndUpdate(
-        filter,
-        [
-          {
-            $set: {
-              ...commitSet(commit),
-              'mfa.totp.backupCodeHashes': {
-                $filter: { input: '$mfa.totp.backupCodeHashes', cond: { $ne: ['$$this', { $literal: backupCodeHash }] } },
-              },
+  let user: UserDocument | null;
+  if (commit) {
+    const before = await User.findOneAndUpdate(
+      filter,
+      [
+        {
+          $set: {
+            ...commitSet(commit),
+            'mfa.totp.backupCodeHashes': {
+              $filter: { input: '$mfa.totp.backupCodeHashes', cond: { $ne: ['$$this', { $literal: backupCodeHash }] } },
             },
           },
-        ],
-        { returnDocument: 'after', updatePipeline: true },
-      )
-    : await User.findOneAndUpdate(
-        filter,
-        { $pull: { mfaChallenges: { tokenHash }, 'mfa.totp.backupCodeHashes': backupCodeHash }, $set: { mfaAttempts: MFA_NO_ATTEMPTS } },
-        { returnDocument: 'after' },
-      );
+        },
+        removePasskeys,
+      ],
+      { returnDocument: 'before', updatePipeline: true },
+    ).select(PASSKEY_IDS_SELECT);
+    user = before && (await finishCommit(crowi, before, { password: commit.passwordHash }, backupCodeHash));
+  } else {
+    user = await User.findOneAndUpdate(
+      filter,
+      { $pull: { mfaChallenges: { tokenHash }, 'mfa.totp.backupCodeHashes': backupCodeHash }, $set: { mfaAttempts: MFA_NO_ATTEMPTS } },
+      { returnDocument: 'after' },
+    );
+  }
   if (!user) return { ok: false, reason: (await consumeFailure(crowi, input)) ?? 'backup-code-mismatch' };
 
-  if (commit) await revokeCredentialRows(crowi, user._id);
   await tryAppendSecurityEvent(crowi, {
     kind: 'two_factor.backup_code_used',
     userId: user._id,

@@ -1,24 +1,26 @@
-/** Ends every credential of an account and removes its second factor. */
+/** Ends every credential of an account and removes its second factor and passkeys. */
 import Debug from 'debug';
 import type { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { assertSecurityEventReason, tryAppendSecurityEvent } from 'src/models/security-event';
 import type { UserDocument } from 'src/models/user';
-import { MFA_NO_ATTEMPTS } from 'src/models/user-authentication-state';
+import { MFA_NO_ATTEMPTS, nextCounter } from 'src/models/user-authentication-state';
 
 import { NEXT_API_CREDENTIAL_VERSION } from './api-credential-version';
+import { recordPasskeyRecovery } from './passkey-notice';
+import { PASSKEY_IDS_SELECT, recoveryPostImage } from './recovery-image';
 
 const debug = Debug('crowi:service:mfa-reset');
 
-/** Pipeline expression: `field` plus one, a row without it counting as 0. */
-const next = (field: string) => ({ $add: [{ $ifNull: [`$${field}`, 0] }, 1] });
+/** The counters `credentialFenceUpdate` moves, for rebuilding its post-image. */
+export const CREDENTIAL_FENCE_COUNTERS = ['authVersion', 'mfaFenceVersion', 'passwordResetGeneration', 'apiCredentialVersion'] as const;
 
 /** `$set` entries that end web sessions, password reset links, second-factor challenges and API credentials at once. */
 export function credentialFenceUpdate() {
   return {
-    authVersion: next('authVersion'),
-    mfaFenceVersion: next('mfaFenceVersion'),
-    passwordResetGeneration: next('passwordResetGeneration'),
+    authVersion: nextCounter('authVersion'),
+    mfaFenceVersion: nextCounter('mfaFenceVersion'),
+    passwordResetGeneration: nextCounter('passwordResetGeneration'),
     apiCredentialVersion: NEXT_API_CREDENTIAL_VERSION,
   };
 }
@@ -42,33 +44,49 @@ export interface ResetAllCredentialsInput {
   operationId?: string;
 }
 
-export type ResetAllCredentialsResult = { ok: true; user: UserDocument; auditRecorded: boolean } | { ok: false; reason: 'user-not-found' };
+export type ResetAllCredentialsResult =
+  | { ok: true; user: UserDocument; auditRecorded: boolean; passkeysRemoved: number }
+  | { ok: false; reason: 'user-not-found' | 'nothing-to-reset' };
+
+const HAS_FACTOR = { $or: [{ 'mfa.totp.enabledAt': { $ne: null } }, { 'mfa.passkeys.0': { $exists: true } }] };
 
 /**
  * For authenticated callers only. One update moves every fence and drops the
- * two-factor state; it neither reads Redis nor decrypts the secret, so it works
- * when either is broken.
+ * second factors; it neither reads Redis nor decrypts the secret, so it works
+ * when either is broken. It writes nothing for an account with neither two-factor
+ * nor a passkey, so a lost race does not end its credentials.
  */
 export async function resetAllCredentials(crowi: Crowi, input: ResetAllCredentialsInput): Promise<ResetAllCredentialsResult> {
   assertSecurityEventReason(input.reason);
-  const user = await crowi.model('User').findOneAndUpdate(
-    { _id: input.userId },
-    [
-      {
-        $set: {
-          ...credentialFenceUpdate(),
-          activationGeneration: next('activationGeneration'),
-          mfaChallenges: [],
-          lastUsedTotpStep: null,
-          mfaAttempts: MFA_NO_ATTEMPTS,
+  const before = await crowi
+    .model('User')
+    .findOneAndUpdate(
+      { _id: input.userId, ...HAS_FACTOR },
+      [
+        {
+          $set: {
+            ...credentialFenceUpdate(),
+            activationGeneration: nextCounter('activationGeneration'),
+            mfaChallenges: [],
+            lastUsedTotpStep: null,
+            mfaAttempts: MFA_NO_ATTEMPTS,
+          },
         },
-      },
-      // Unset, not null: a later `$set` of `mfa.totp.*` cannot traverse null.
-      { $unset: 'mfa.totp' },
-    ],
-    { returnDocument: 'after', updatePipeline: true },
-  );
-  if (!user) return { ok: false, reason: 'user-not-found' };
+        // Unset, not null: a later `$set` of `mfa.totp.*` cannot traverse null. The user handle stays.
+        { $unset: ['mfa.totp', 'mfa.passkeys'] },
+      ],
+      { returnDocument: 'before', updatePipeline: true },
+    )
+    .select(PASSKEY_IDS_SELECT);
+  if (!before) {
+    const exists = await crowi.model('User').exists({ _id: input.userId }).read('primary');
+    return { ok: false, reason: exists ? 'nothing-to-reset' : 'user-not-found' };
+  }
+  const { user, passkeysRemoved } = recoveryPostImage(crowi, before, {
+    raise: [...CREDENTIAL_FENCE_COUNTERS, 'activationGeneration'],
+    set: { mfaChallenges: [], lastUsedTotpStep: null, mfaAttempts: MFA_NO_ATTEMPTS },
+    unsetTotp: true,
+  });
 
   await revokeCredentialRows(crowi, user._id);
   const auditRecorded = await tryAppendSecurityEvent(crowi, {
@@ -79,5 +97,14 @@ export async function resetAllCredentials(crowi: Crowi, input: ResetAllCredentia
     reason: input.reason,
     operationId: input.operationId,
   });
-  return { ok: true, user, auditRecorded };
+  const passkeyAuditRecorded = await recordPasskeyRecovery(crowi, {
+    user,
+    removed: passkeysRemoved,
+    source: 'operator',
+    actorId: input.actorId ?? null,
+    reason: input.reason,
+    operationId: input.operationId,
+    mail: false,
+  });
+  return { ok: true, user, auditRecorded: auditRecorded && passkeyAuditRecorded, passkeysRemoved };
 }

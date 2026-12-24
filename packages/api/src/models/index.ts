@@ -34,6 +34,7 @@ import User from './user';
 import UserActivation from './user-activation';
 import UserIdentity from './user-identity';
 import Watcher from './watcher';
+import WebAuthnChallenge from './webauthn-challenge';
 
 export default {
   Page,
@@ -71,4 +72,5 @@ export default {
   OAuthRefreshToken,
   OAuthTokenFamilyRevocation,
   SearchQueryRecord,
+  WebAuthnChallenge,
 };

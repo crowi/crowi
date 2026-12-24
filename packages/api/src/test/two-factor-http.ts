@@ -17,11 +17,11 @@ export const withOrigin = <T extends request.Test>(test: T, origin: string | nul
   return test;
 };
 
-/** The `crowi.preauth` value and the whole header line of a response. */
-export function preauthCookie(res: request.Response): { value: string; header: string } {
-  const header = ([] as string[]).concat(res.headers['set-cookie'] ?? []).find((line) => line.startsWith('crowi.preauth='));
-  if (!header) throw new Error(`no crowi.preauth cookie: ${res.status} ${JSON.stringify(res.body)}`);
-  return { value: header.split(';')[0].slice('crowi.preauth='.length), header };
+/** The value and the whole header line of a binding cookie a response sets. */
+export function preauthCookie(res: request.Response, name = 'crowi.preauth'): { value: string; header: string } {
+  const header = ([] as string[]).concat(res.headers['set-cookie'] ?? []).find((line) => line.startsWith(`${name}=`));
+  if (!header) throw new Error(`no ${name} cookie: ${res.status} ${JSON.stringify(res.body)}`);
+  return { value: header.split(';')[0].slice(name.length + 1), header };
 }
 
 export function verifySecondFactor(input: { challengeToken: string; cookie: string; code: string; method?: 'totp' | 'backup_code'; origin?: string }) {

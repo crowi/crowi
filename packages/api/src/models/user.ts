@@ -3,14 +3,22 @@ import bcrypt from 'bcryptjs';
 import crypto from 'crypto';
 import Debug from 'debug';
 import type { PaginateModel, PaginateOptions, PaginateResult } from 'mongoose';
-import { Document, model, Schema, Types } from 'mongoose';
+import { Document, model, type PipelineStage, Schema, Types } from 'mongoose';
 import Crowi from 'src/crowi';
 import { githubLoginEnabled, googleLoginEnabled, isDisabledPasswordAuth } from 'src/models/config';
+import { NEXT_API_CREDENTIAL_VERSION } from 'src/service/api-credential-version';
 import { INITIAL_API_CREDENTIAL_VERSION } from 'src/util/jwt';
 import { createMailTokenUtil } from 'src/util/mail-token';
 import { applyPaginatePlugin } from 'src/util/mongoose-paginate';
 import { guarded } from './authorization-model-support';
-import type { MfaAttemptState, MfaChallenge, TwoFactorState } from './user-authentication-state';
+import {
+  MFA_NO_ATTEMPTS,
+  type MfaAttemptState,
+  type MfaChallenge,
+  nextCounter,
+  type PasskeyCredential,
+  type TwoFactorState,
+} from './user-authentication-state';
 
 const STATUS_REGISTERED = 1;
 const STATUS_ACTIVE = 2;
@@ -27,6 +35,26 @@ const STATUS_INVITED = 5;
  * same locale/strength.
  */
 export const USER_UNIQUE_COLLATION = { locale: 'en', strength: 2 } as const;
+
+/** Index specs shared by the schema and the `user-passkey-indexes` migration. */
+export const PASSKEY_CREDENTIAL_INDEX = [
+  { 'mfa.passkeys.credentialId': 1 },
+  {
+    name: 'user_passkey_credential_unique',
+    unique: true,
+    partialFilterExpression: { 'mfa.passkeys.credentialId': { $type: 'string' } },
+    collation: { locale: 'simple' },
+  },
+] as const;
+export const PASSKEY_USER_HANDLE_INDEX = [
+  { 'mfa.passkeyUserHandle': 1 },
+  {
+    name: 'user_passkey_user_handle_unique',
+    unique: true,
+    partialFilterExpression: { 'mfa.passkeyUserHandle': { $type: 'string' } },
+    collation: { locale: 'simple' },
+  },
+] as const;
 
 /**
  * Build the tombstone identity for a user being logically deleted
@@ -145,7 +173,11 @@ export interface UserDocument extends Document {
   mfaAttempts?: MfaAttemptState;
   /** Sign-in challenges awaiting a second factor. Not selected by default. */
   mfaChallenges?: MfaChallenge[];
-  mfa?: { totp?: TwoFactorState | null };
+  /**
+   * Passkeys are independent of TOTP. `passkeyUserHandle` is what a passkey returns at sign-in; it is kept when the
+   * last key is removed. None of the three is selected by default.
+   */
+  mfa?: { totp?: TwoFactorState | null; passkeys?: PasskeyCredential[]; passkeyUserHandle?: string };
 
   isPasswordSet(): boolean;
   isPasswordValid(password: string): boolean;
@@ -304,14 +336,37 @@ const totpStateSchema = new Schema(
   { _id: false },
 );
 
+const passkeySchema = new Schema(
+  {
+    id: { type: String },
+    credentialId: { type: String },
+    publicKey: { type: Buffer },
+    rpId: { type: String },
+    counter: { type: Number },
+    deviceType: { type: String },
+    backedUp: { type: Boolean },
+    transports: { type: [String], default: undefined },
+    name: { type: String },
+    createdAt: { type: Date },
+    lastUsedAt: { type: Date },
+  },
+  { _id: false, id: false },
+);
+
 interface SerializedMfaSecrets {
   mfaChallenges?: unknown;
-  mfa?: { totp?: { secretEncrypted?: unknown; backupCodeHashes?: unknown; pendingEnrollment?: { secretEncrypted?: unknown } | null } | null };
+  mfa?: {
+    totp?: { secretEncrypted?: unknown; backupCodeHashes?: unknown; pendingEnrollment?: { secretEncrypted?: unknown } | null } | null;
+    passkeys?: unknown;
+    passkeyUserHandle?: unknown;
+  };
 }
 
 /** `select: false` does not keep a field out of a document that selected it explicitly, so serialization drops them too. */
 function omitMfaSecrets<T extends SerializedMfaSecrets>(_doc: unknown, ret: T): T {
   delete ret.mfaChallenges;
+  delete ret.mfa?.passkeys;
+  delete ret.mfa?.passkeyUserHandle;
   const totp = ret.mfa?.totp;
   if (totp) {
     delete totp.secretEncrypted;
@@ -400,12 +455,17 @@ export default (crowi: Crowi) => {
     mfaChallenges: { type: [mfaChallengeSchema], select: false, default: undefined },
     mfa: {
       totp: { type: totpStateSchema },
+      passkeys: { type: [passkeySchema], select: false, default: undefined },
+      passkeyUserHandle: { type: String, select: false },
     },
   });
   userSchema.set('toJSON', { transform: omitMfaSecrets });
   userSchema.set('toObject', { transform: omitMfaSecrets });
   // Not unique: the token's 256 bits of entropy give uniqueness, and a unique multikey index would buy nothing.
   userSchema.index({ 'mfaChallenges.tokenHash': 1 });
+  // Unique across accounts; MongoDB does not reject a duplicate within one document, so adding a key also checks that.
+  userSchema.index(...PASSKEY_CREDENTIAL_INDEX);
+  userSchema.index(...PASSKEY_USER_HANDLE_INDEX);
   applyPaginatePlugin(userSchema);
 
   // feature-user-identity-uniqueness — DB-level uniqueness on username / email
@@ -723,39 +783,57 @@ export default (crowi: Crowi) => {
     return activateIf(userId, { status: STATUS_INVITED }, { $set: set });
   };
 
+  // One update each, so a sign-in or a registration that read the account before cannot write after it. A conditional
+  // update skips the `pre('save')` marker hook, so the marker is recorded first.
+  async function endAccount(userId: Types.ObjectId, update: PipelineStage.Set['$set'], unset: string[] = []): Promise<UserDocument> {
+    await crowi.model('UserActivation').ensurePendingMarker(userId);
+    const updated = await User.findOneAndUpdate({ _id: userId }, [{ $set: update }, ...(unset.length > 0 ? [{ $unset: unset }] : [])], {
+      returnDocument: 'after',
+      updatePipeline: true,
+    });
+    if (!updated) throw new Error('user no longer exists');
+    return updated;
+  }
+
   userSchema.methods.statusSuspend = function (callback) {
     debug('Suspend User', this);
-    this.status = STATUS_SUSPENDED;
-    if (this.email === undefined || this.email === null) {
+    const update = {
+      status: STATUS_SUSPENDED,
       // migrate old data
-      this.email = '-';
-    }
-    if (this.name === undefined || this.name === null) {
-      // migrate old data
-      this.name = '-' + Date.now();
-    }
-    if (this.username === undefined || this.username === null) {
-      // migrate old data
-      this.username = '-';
-    }
-    bridgeSave(this.save(), this, callback);
+      email: { $ifNull: ['$email', '-'] },
+      name: { $ifNull: ['$name', { $literal: `-${Date.now()}` }] },
+      username: { $ifNull: ['$username', '-'] },
+      authVersion: nextCounter('authVersion'),
+      mfaFenceVersion: nextCounter('mfaFenceVersion'),
+    };
+    bridgeSave(endAccount(this._id, update), this, callback);
   };
 
   userSchema.methods.statusDelete = function (callback) {
     debug('Delete User', this);
-    this.status = STATUS_DELETED;
-    this.password = '';
     // Tombstone the identity: discard the original username / email and write
     // per-id sentinels so the plain unique indexes free the name for re-use and
     // never collide this departed user against a living one (Phase 5 tombstone
     // approach). The former fixed `deleted@deleted` email collided across every
     // deleted user under a plain unique index.
     const tombstone = tombstoneIdentity(this._id);
-    this.username = tombstone.username;
-    this.email = tombstone.email;
-    this.googleId = null;
-    this.image = null;
-    bridgeSave(this.save(), this, callback);
+    const update = {
+      status: STATUS_DELETED,
+      password: { $literal: '' },
+      username: { $literal: tombstone.username },
+      email: { $literal: tombstone.email },
+      googleId: null,
+      image: null,
+      authVersion: nextCounter('authVersion'),
+      mfaFenceVersion: nextCounter('mfaFenceVersion'),
+      passwordResetGeneration: nextCounter('passwordResetGeneration'),
+      activationGeneration: nextCounter('activationGeneration'),
+      apiCredentialVersion: NEXT_API_CREDENTIAL_VERSION,
+      mfaChallenges: [],
+      mfaAttempts: MFA_NO_ATTEMPTS,
+      lastUsedTotpStep: null,
+    };
+    bridgeSave(endAccount(this._id, update, ['mfa.totp', 'mfa.passkeys', 'mfa.passkeyUserHandle']), this, callback);
   };
 
   userSchema.methods.populateSecrets = async function () {

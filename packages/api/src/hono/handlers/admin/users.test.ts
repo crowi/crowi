@@ -1,9 +1,11 @@
+import { listSecurityEvents } from 'src/models/security-event';
 import type { UserDocument } from 'src/models/user';
 import * as adminActionAudit from 'src/service/admin-action-audit';
 import * as externalRoleSync from 'src/service/page-access/external-role-sync';
 import { collectionOf } from 'src/test/authorization-fixtures';
 import { type ConfigRow, restoreCrowiConfig, snapshotCrowiConfig } from 'src/test/config-snapshot';
 import { enrollTotpForTest, totpCodeForTest } from 'src/test/mfa-fixtures';
+import { authenticator, authorizeWithPassword, finishRegistration, PASSKEY_ORIGIN, PASSKEY_PASSWORD, sessionFor, usePublicWebUrl } from 'src/test/passkey-http';
 import { app, crowi, Fixture } from 'src/test/setup';
 import { preauthCookie, verifySecondFactor, withOrigin } from 'src/test/two-factor-http';
 import { authHeaders } from 'src/test/test-helpers';
@@ -676,6 +678,44 @@ describe('Routes /api/admin/users (Hono)', () => {
     });
 
     describe('PUT /api/admin/users/:id/status/suspended', () => {
+      it('keeps the passkeys through suspension, which ends sessions that reactivation does not bring back', async () => {
+        const User = crowi.model('User');
+        await User.collection.updateOne({ _id: target._id }, { $set: { 'mfa.passkeys': [{ id: 'k', credentialId: `c-${target._id}` }] } });
+        const session = createJwtUtil(crowi).generateTokens(target).accessToken;
+        expect((await request(app).put(`/api/admin/users/${target._id}/status/suspended`).set(authHeaders(adminToken)).send({})).status).toBe(200);
+        expect((await request(app).put(`/api/admin/users/${target._id}/status/active`).set(authHeaders(adminToken)).send({})).status).toBe(200);
+        const row = (await User.collection.findOne({ _id: target._id }))!;
+        expect(row.mfa.passkeys).toHaveLength(1);
+        expect(row).toMatchObject({ authVersion: 1, mfaFenceVersion: (target.mfaFenceVersion ?? 0) + 1 });
+        expect((await request(app).get('/api/me').set(authHeaders(session))).status).toBe(401);
+      });
+
+      it('leaves a registration authorized before the suspension unusable after reactivation', async () => {
+        const previousUrls = crowi.federatedAuthPublicUrls;
+        usePublicWebUrl(PASSKEY_ORIGIN);
+        try {
+          target.setPassword(PASSKEY_PASSWORD);
+          await target.save();
+          const before = await sessionFor(target._id);
+          const ceremony = await authorizeWithPassword(before.accessToken);
+
+          await request(app).put(`/api/admin/users/${target._id}/status/suspended`).set(authHeaders(adminToken)).send({});
+          await request(app).put(`/api/admin/users/${target._id}/status/active`).set(authHeaders(adminToken)).send({});
+
+          // Same sign-in time and method, so only the session generation differs.
+          const after = await sessionFor(target._id, { amr: before.amr, authTime: before.authTime });
+          const res = await finishRegistration(after.accessToken, ceremony.cookie, {
+            intentToken: ceremony.intentToken,
+            authorization: ceremony.authorization,
+            response: authenticator().register(ceremony.options),
+          });
+          expect([res.status, res.body.error?.code]).toEqual([409, 'PASSKEY_INTENT_INVALID']);
+          expect((await crowi.model('User').collection.findOne({ _id: target._id }))!.mfa?.passkeys ?? []).toEqual([]);
+        } finally {
+          usePublicWebUrl(previousUrls?.webUrl ?? null);
+        }
+      });
+
       it('suspends an active user', async () => {
         const User = crowi.model('User');
         const res = await request(app).put(`/api/admin/users/${target._id}/status/suspended`).set(authHeaders(adminToken)).send({});
@@ -723,6 +763,30 @@ describe('Routes /api/admin/users (Hono)', () => {
 
         expect((await credentialsOf(target._id)).password).toBeNull();
         expect((await login(target.email, 'OriginalPassw0rd!')).status).toBe(401);
+      });
+
+      it('removes every passkey even when the mail fails, and can be sent again', async () => {
+        const User = crowi.model('User');
+        await target.setPassword('OriginalPassw0rd!');
+        await target.save();
+        await User.collection.updateOne(
+          { _id: target._id },
+          { $set: { 'mfa.passkeys': ['a', 'b'].map((id) => ({ id, credentialId: `${target._id}-${id}`, rpId: `${id}.example.com` })) } },
+        );
+        const notice = jest.spyOn(crowi.getMailer(), 'sendPasskeyNotice').mockRejectedValue(new Error('smtp down'));
+        try {
+          mail.send.mockRejectedValueOnce(new Error('smtp down'));
+          await resetPassword();
+          expect((await User.collection.findOne({ _id: target._id }))!.mfa.passkeys).toBeUndefined();
+          expect((await credentialsOf(target._id)).password).toBeNull();
+          expect(notice).toHaveBeenCalledTimes(1);
+          expect((await resetPassword()).status).toBe(200);
+          expect(notice).toHaveBeenCalledTimes(1);
+          const recoveries = (await listSecurityEvents(crowi, { userId: target._id, limit: 10 })).filter((event) => event.kind === 'passkey.recovery');
+          expect(recoveries.map((event) => [event.metadata.source, String(event.actorId)])).toEqual([['admin', adminId]]);
+        } finally {
+          notice.mockRestore();
+        }
       });
 
       it('a password login of a user who has no password fails whatever is typed', async () => {
@@ -990,10 +1054,12 @@ describe('Routes /api/admin/users (Hono)', () => {
 
       it('unlink mails a reset link instead of a password and appends a user.identity-unlink row', async () => {
         const UserIdentity = crowi.model('UserIdentity');
+        const notice = jest.spyOn(crowi.getMailer(), 'sendPasskeyNotice').mockResolvedValue(undefined);
         // `createPlainUser` (Fixture.generate) sets no password — exactly the
         // JIT-federated-only account this path exists for.
         expect((await target.populateSecrets()).isPasswordSet()).toBe(false);
         await UserIdentity.create({ userId: target._id, provider: 'google', providerUserId: 'sub-ac5' });
+        await crowi.model('User').collection.updateOne({ _id: target._id }, { $set: { 'mfa.passkeys': [{ id: 'u', credentialId: `u-${target._id}` }] } });
         const session = createJwtUtil(crowi).generateTokens(target).accessToken;
 
         const res = await unlinkGoogle();
@@ -1003,6 +1069,7 @@ describe('Routes /api/admin/users (Hono)', () => {
         expect(res.body.passwordSetup).toBe('mailed');
         expect(await UserIdentity.countDocuments({ userId: target._id, provider: 'google' })).toBe(0);
         expect((await credentialsOf(target._id)).password).toBeNull();
+        expect((await crowi.model('User').collection.findOne({ _id: target._id }))!.mfa?.passkeys).toBeUndefined();
         expect(await sessionStatus(session)).toBe(401);
         expect(mail.send).toHaveBeenCalledTimes(1);
         expect(mail.send.mock.calls[0][0]).toMatchObject({ to: target.email, htmlTemplate: 'adminPasswordReset' });
@@ -1012,6 +1079,8 @@ describe('Routes /api/admin/users (Hono)', () => {
         expect(String(rows[0].actorId)).toBe(adminId);
 
         expect((await consumeResetLink(mailedResetToken(mail.send), 'chosen-by-the-owner')).status).toBe(200);
+        expect(notice).toHaveBeenCalledWith(target.email, expect.anything(), 'removed');
+        notice.mockRestore();
       });
 
       it('reports a failed mail, skips the reset for a suspended user, and removes nothing when the audit write fails', async () => {
@@ -1285,12 +1354,12 @@ describe('Routes /api/admin/users (Hono)', () => {
       invited = u;
     });
 
-    it('physically removes an INVITED user', async () => {
+    it('physically removes an INVITED user, passkeys included', async () => {
+      await crowi.model('User').collection.updateOne({ _id: invited._id }, { $set: { 'mfa.passkeys': [{ id: 'p', credentialId: `p-${invited._id}` }] } });
       const res = await request(app).delete(`/api/admin/users/${invited._id}`).set(authHeaders(adminToken));
       expect(res.status).toBe(200);
       expect(res.body.deletedId).toBe(invited._id.toString());
-      const stillThere = await crowi.model('User').findById(invited._id);
-      expect(stillThere).toBeNull();
+      expect(await crowi.model('User').collection.findOne({ _id: invited._id })).toBeNull();
     });
 
     it('returns 409 when the user is not INVITED', async () => {

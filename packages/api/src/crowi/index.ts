@@ -17,6 +17,7 @@ import { dispatchToHonoApp } from 'src/hono/path-rewrite';
 import models from 'src/models';
 import { type AttachedNotifications, attachNotificationsServer } from 'src/notifications/attach';
 import { PluginManager, type PluginRegistries } from 'src/plugin';
+import { reportPasskeyCapabilityAtBoot } from 'src/service/passkey-capability';
 import { type AttachedPresence, attachPresenceServer } from 'src/presence/attach';
 import { type AuthorizationInvalidationRuntime, createAuthorizationInvalidationRuntime } from 'src/service/page-access/realtime-invalidation';
 import { createRenderer, type Renderer } from 'src/renderer';
@@ -823,6 +824,11 @@ class Crowi {
    */
   reportArtifactPolicyAtBoot(): void {
     reportArtifactPolicyAtBoot(this);
+  }
+
+  /** Whether passkeys are usable and how many stored keys belong to another public URL. Never fails the boot. */
+  reportPasskeyCapabilityAtBoot(): Promise<void> {
+    return reportPasskeyCapabilityAtBoot(this);
   }
 
   setupEvents() {
