@@ -225,6 +225,29 @@ describe('batch move execution under concurrent change', () => {
     expect(slowed).toBeGreaterThanOrEqual(4);
   });
 
+  it('renews its lease as often for three Pages as for one while it lists what to mark', async () => {
+    const renewals: number[] = [];
+    const scan = batchMoveExtension.scan;
+    jest.spyOn(batchMoveExtension, 'scan').mockImplementation((target, operation, after, control) => {
+      if (after) return scan(target, operation, after, control);
+      const index = renewals.push(0) - 1;
+      const renew = () => {
+        renewals[index]++;
+        return control.renew();
+      };
+      return scan(target, operation, after, { ...control, renew });
+    });
+    const renewalsFor = async (folder: string, count: number) => {
+      for (let i = 0; i < count; i++) await page(`${folder}/${i}`);
+      const moves = [move(folder, `${folder}-moved`, { include_descendants: true })];
+      renewals.length = 0;
+      expect(await execute(moves, await tokenOf(moves), nextKey())).toMatchObject({ kind: 'completed' });
+      return Math.max(...renewals);
+    };
+
+    expect(await renewalsFor('/three', 3)).toBe(await renewalsFor('/one', 1));
+  });
+
   it('judges MANAGE on the bindings as they are after the other checks of the sealed Pages (AC-19)', async () => {
     const x = await anchor('/x');
     const moves = [move('/x', '/y')];
