@@ -312,7 +312,7 @@ describe('Routes /api/pages/list path_prefix (literal prefix recent listing)', (
     expect(times).toEqual([...times].sort((a, b) => b - a));
   });
 
-  it('offset pages cover fixed fixtures and may end in an empty next page', async () => {
+  it('offset pages cover fixed fixtures and end without an empty next page', async () => {
     const p = `${BASE}/pg`;
     for (const i of [1, 2, 3, 4]) {
       await createRecentFixture(`${p}/${i}`, viewer, { updatedAt: day(i) });
@@ -322,7 +322,7 @@ describe('Routes /api/pages/list path_prefix (literal prefix recent listing)', (
       const res = await list(viewerToken, { path_prefix: `${p}/`, limit: 2, offset });
       expect(res.body.total).toBe(4);
       seen.push(...res.body.pages.map((x: { path: string }) => x.path));
-      expect(res.body.pager.next).toBe(offset + 2);
+      expect(res.body.pager.next).toBe(offset === 0 ? 2 : null);
     }
     expect(seen).toEqual([`${p}/4`, `${p}/3`, `${p}/2`, `${p}/1`]);
 

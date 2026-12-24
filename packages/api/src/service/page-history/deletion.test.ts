@@ -13,7 +13,7 @@ import type { WatcherModel } from 'src/models/watcher';
 import { creationFor } from 'src/test/page-write-helpers';
 import { crowi, Fixture } from 'src/test/setup';
 import ts from 'typescript';
-import { deletePageWithMode, PageCleanupIncompleteError, type PageDeletionMode } from './deletion';
+import { cleanupDeletedPageRelations, deletePageWithMode, PageCleanupIncompleteError, type PageDeletionMode } from './deletion';
 import { readPageHistory } from './read';
 
 const NON_RECORDING_MODES = ['creation_cancel', 'redirect_stub_cleanup', 'internal_cleanup'] as const satisfies readonly PageDeletionMode[];
@@ -464,6 +464,25 @@ describe('service/page-history/deletion', () => {
       }
 
       expect(await Page.findById(page._id)).toBeNull();
+    });
+  });
+
+  describe('cleanupDeletedPageRelations', () => {
+    test("retires the deleted page's active share row and leaves other pages' rows alone", async () => {
+      const Share = crowi.model('Share');
+      const pageId = new Types.ObjectId();
+      const otherPageId = new Types.ObjectId();
+      await Share.create([
+        { uuid: `share-${pageId}`, page: pageId, creator: user._id },
+        { uuid: `share-${otherPageId}`, page: otherPageId, creator: user._id },
+      ]);
+
+      const result = await cleanupDeletedPageRelations(crowi, { pageId, done: [], record: async () => {} });
+
+      expect(result).toEqual({ complete: true, failed: [] });
+      const statusesOf = async (id: Types.ObjectId) => (await Share.collection.find({ page: id }).toArray()).map((row) => row.status);
+      expect(await statusesOf(pageId)).toEqual(['inactive']);
+      expect(await statusesOf(otherPageId)).toEqual(['active']);
     });
   });
 

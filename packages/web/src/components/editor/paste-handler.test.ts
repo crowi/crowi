@@ -1,9 +1,9 @@
 import { markdown } from '@codemirror/lang-markdown';
-import { ensureSyntaxTree } from '@codemirror/language';
 import { EditorState } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { type NotifyPayload, setNotifyBackend } from '@/lib/notify';
+import { parsedState } from '@/lib/test-utils/parsed-state';
 import { extractSingleUrl, isInsideLinkSyntax, pasteHandler } from './paste-handler';
 
 /**
@@ -44,8 +44,7 @@ describe('extractSingleUrl', () => {
 describe('isInsideLinkSyntax', () => {
   /** Build a markdown EditorState with a fully-realised syntax tree. */
   const stateFor = (doc: string): EditorState => {
-    const state = EditorState.create({ doc, extensions: [markdown()] });
-    ensureSyntaxTree(state, doc.length, 5000);
+    const state = parsedState({ doc, extensions: [markdown()] });
     return state;
   };
 

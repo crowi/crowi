@@ -612,5 +612,36 @@ describe('admission, journal and checkpoints with a real engine (D-3, D-6, D-7)'
         await until(async () => decodeCheckpoint(await page(pageId)) === '>hello', 10000, 'B store-only checkpoint keeps A’s insertion and deletion');
       }, 60000);
     });
+
+    describe('notices of a write and a read from outside the editor', () => {
+      it('a write reaches the editor on the other replica once; a read reaches nobody there', async () => {
+        // Each replica would seed a document from the revision body on its own, so the text is saved through A first
+        // and B loads A's saved state.
+        const pageId = await seedPage('');
+        const onA = await connect(a, pageId);
+        await onA.synced();
+        onA.text.insert(0, 'alpha\n\nbeta\n');
+        onA.provider.sendStateless(JSON.stringify({ kind: 'crowi:save' }));
+        await until(() => onA.stateless.some((payload) => payload.includes('crowi:save-ok')), 10000, 'saved on A');
+        const onB = await connect(b, pageId);
+        await onB.synced();
+        await until(() => onB.text.toString() === 'alpha\n\nbeta\n', 10000, 'B loaded the saved state');
+        const actor = { user: { id: user._id.toHexString(), username: 'reader', name: 'Reader', image: null }, toolName: 'Claude Code', via: 'pat' };
+        const edits = (client: TestClient) => client.stateless.filter((payload) => payload.includes('crowi:live-edit'));
+        const write = (body: string) =>
+          a.call<{ kind: string }>('writeLive', { pageId, userId: user._id.toHexString(), body, expectedRevisionId: null, editVia: 'pat', actor });
+
+        expect((await write('ALPHA\n\nbeta\n')).kind).toBe('saved');
+        await until(() => edits(onB).length === 1 && onB.text.toString() === 'ALPHA\n\nbeta\n', 10000, 'notice relayed to B');
+        await a.call('notifyLiveRead', { pageId, actor });
+        await until(() => onA.stateless.some((payload) => payload.includes('crowi:live-read')), 10000, 'read notice on A');
+        // A second write travels the same channel after the read notice would have.
+        expect((await write('ALPHA\n\nBETA\n')).kind).toBe('saved');
+        await until(() => edits(onB).length === 2, 10000, 'second notice relayed to B');
+
+        expect(edits(onA)).toHaveLength(2);
+        expect(onB.stateless.some((payload) => payload.includes('crowi:live-read'))).toBe(false);
+      }, 60000);
+    });
   });
 });

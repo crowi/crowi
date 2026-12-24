@@ -2,9 +2,10 @@ import type { PageUser, UserPublic } from '@crowi/api-contract';
 import type { RenderActor } from '@crowi/plugin-api';
 import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
-import type { PageDocument } from 'src/models/page';
+import type { PageDocument, ReadAuthorizedPageRow } from 'src/models/page';
 import { isDraftStatusHiddenFrom, pageCreatorId } from 'src/models/page-visibility';
 import type { UserDocument } from 'src/models/user';
+import { INVALID_PAGE_ID_BODY, PAGE_NOT_FOUND_BODY } from 'src/hono/handlers/_helpers/errors';
 import type { BookmarkListMetadata } from 'src/repository/bookmark-repository';
 import { isValidObjectId } from './object-id';
 import { DELETED_USER_PROFILE, isDeletedUserStatus, type NormalizedPageUserSource, toISOStringOrNull, toNormalizedPageUser } from './response-fields';
@@ -112,8 +113,7 @@ export { isValidObjectId };
 
 /**
  * Heuristic for "this is a populated user document, not just an ObjectId".
- * The 4 ts-rest routes all need this; the loose form (only _id + username +
- * email) covers all current call sites.
+ * The loose form (only _id + username + email) covers all current call sites.
  */
 export const isPopulatedUser = (value: unknown): value is PopulatedUser => {
   return !!value && typeof value === 'object' && '_id' in value && 'username' in value && 'email' in value;
@@ -132,7 +132,7 @@ export const isPopulatedUserRef = (value: unknown): value is PopulatedUserRef =>
  */
 export const pageNotFoundResponse = {
   status: 404 as const,
-  body: { error: { code: 'PAGE_NOT_FOUND' as const, message: 'Page not found' as const } },
+  body: PAGE_NOT_FOUND_BODY,
 } as const;
 
 /**
@@ -140,17 +140,7 @@ export const pageNotFoundResponse = {
  */
 export const invalidPageIdResponse = {
   status: 400 as const,
-  body: { error: { code: 'INVALID_PAGE_ID' as const, message: 'Invalid page_id' } },
-} as const;
-
-/**
- * Standard 500 for an unexpected handler failure. Used by every admin
- * handler that wraps its body in try/catch and needs to surface a typed
- * `InternalServerError` shape (see `schemas/common.ts:InternalServerErrorSchema`).
- */
-export const internalServerErrorResponse = {
-  status: 500 as const,
-  body: { error: { code: 'INTERNAL_ERROR' as const, message: 'Internal server error' as const } },
+  body: INVALID_PAGE_ID_BODY,
 } as const;
 
 /**
@@ -163,7 +153,23 @@ interface PageModelLike {
   findPageByIdAndGrantedUser(pageId: string, user: UserDocument): Promise<PageDocument | null>;
 }
 
-export type LoadedGrantedPage = { page: PageDocument } | { error: typeof pageNotFoundResponse | typeof invalidPageIdResponse };
+type PageRefusal = { error: typeof pageNotFoundResponse | typeof invalidPageIdResponse };
+
+export type LoadedGrantedPage = { page: PageDocument } | PageRefusal;
+
+/** The one mapping from a by-id read to the standard 400 / 404, shared so that both loaders refuse alike. */
+const loadPageOrRefusal = async <T>(pageId: string, read: () => Promise<T | null>): Promise<{ page: T } | PageRefusal> => {
+  if (!isValidObjectId(pageId)) {
+    return { error: invalidPageIdResponse };
+  }
+  try {
+    const page = await read();
+    if (!page) return { error: pageNotFoundResponse };
+    return { page };
+  } catch {
+    return { error: pageNotFoundResponse };
+  }
+};
 
 /**
  * Validate `pageId` and resolve a granted Page document, or return the
@@ -172,18 +178,19 @@ export type LoadedGrantedPage = { page: PageDocument } | { error: typeof pageNot
  * pattern that ts-rest page-related routes (page / bookmark / comment /
  * revision / notification) all need.
  */
-export const loadGrantedPage = async (Page: PageModelLike, pageId: string, user: UserDocument): Promise<LoadedGrantedPage> => {
-  if (!isValidObjectId(pageId)) {
-    return { error: invalidPageIdResponse };
-  }
-  try {
-    const page = await Page.findPageByIdAndGrantedUser(pageId, user);
-    if (!page) return { error: pageNotFoundResponse };
-    return { page };
-  } catch {
-    return { error: pageNotFoundResponse };
-  }
-};
+export const loadGrantedPage = (Page: PageModelLike, pageId: string, user: UserDocument): Promise<LoadedGrantedPage> =>
+  loadPageOrRefusal(pageId, () => Page.findPageByIdAndGrantedUser(pageId, user));
+
+interface PageAuthorizeByIdLike {
+  authorizePageReadById(pageId: string, user: UserDocument): Promise<ReadAuthorizedPageRow>;
+}
+
+/**
+ * `loadGrantedPage` for a caller that needs only the decision or the Page row's own fields: the same 400 / 404, without
+ * reading the Page's users or Revision.
+ */
+export const loadReadablePageRow = (Page: PageAuthorizeByIdLike, pageId: string, user: UserDocument): Promise<{ page: ReadAuthorizedPageRow } | PageRefusal> =>
+  loadPageOrRefusal(pageId, () => Page.authorizePageReadById(pageId, user));
 
 /** Structural slice of the Page model `resolveGrantedRevisionOwner` needs. */
 interface PageFindByIdLike {

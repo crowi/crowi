@@ -2929,7 +2929,7 @@ describe('Routes /api/pages/seen + /pages/seen-users (Hono seen)', () => {
 
     it('seen hides an authorization failure as a 404 and stores nothing', async () => {
       const page = await createPageViaApi(accessToken, `${PATH_PREFIX}auth-failure`, '# fail');
-      const spy = jest.spyOn(Page, 'findPageByIdAndGrantedUser').mockRejectedValueOnce(new Error('authorization down'));
+      const spy = jest.spyOn(Page, 'authorizePageReadById').mockRejectedValueOnce(new Error('authorization down'));
       try {
         const res = await request(app).post('/api/pages/seen').set(authHeaders(otherAccessToken)).send({ page_id: page._id });
         expect(res.status).toBe(404);
@@ -2949,7 +2949,7 @@ describe('Routes /api/pages/seen + /pages/seen-users (Hono seen)', () => {
       await Seen.add(pageObjectId, new Types.ObjectId());
       await User.collection.updateOne({ _id: gone.user._id }, { $set: { status: User.STATUS_DELETED } });
 
-      const authorize = jest.spyOn(Page, 'findPageByIdAndGrantedUser');
+      const authorize = jest.spyOn(Page, 'authorizePageReadById');
       const add = jest.spyOn(Seen, 'add');
       const find = jest.spyOn(Seen, 'findByPageId');
       const users = jest.spyOn(User, 'findUsersByIds');
@@ -4239,6 +4239,20 @@ describe('Routes /api/pages/list (Hono listPages — total, feature-profile-stat
     expect(page1.body.pager).toEqual({ prev: null, next: 2, offset: 0 });
     expect(page2.body.pager).toEqual({ prev: 0, next: 4, offset: 2 });
     expect(page3.body.pager).toEqual({ prev: 2, next: null, offset: 4 });
+  });
+
+  it('pager.next is null when the last page holds exactly `limit` rows', async () => {
+    await Promise.all(Array.from({ length: 2 }, (_, i) => createPageViaApi(alice.accessToken, `${PATH_PREFIX}full-${i}`, `# full ${i}`)));
+
+    const res = await request(app).get('/api/pages/list').set(aliceHeaders).query({ path: PATH_PREFIX, limit: 2 });
+
+    expect(res.status).toBe(200);
+    expect(res.body.pages).toHaveLength(2);
+    expect(res.body.pager).toEqual({ prev: null, next: null, offset: 0 });
+
+    const all = await request(app).get('/api/pages/list').set(aliceHeaders).query({ path: PATH_PREFIX, limit: 0 });
+    expect(all.body.pages).toHaveLength(2);
+    expect(all.body.pager.next).toBeNull();
   });
 
   it('user=<creator id> — total matches the visible-by-that-creator count, hiding a non-public page from a different viewer', async () => {
@@ -7761,7 +7775,7 @@ describe('Routes /api/pages/list — read surfaces (RFC-0026)', () => {
         expect(past.body.pages).toEqual([]);
         expect(past.body.pager).toEqual({ prev: total + 95, next: null, offset: total + 100 });
         const last = await list({ user: String(userId), limit: total, offset: 0 });
-        expect(last.body.pager.next).toBe(total);
+        expect(last.body.pager.next).toBeNull();
       });
     });
 

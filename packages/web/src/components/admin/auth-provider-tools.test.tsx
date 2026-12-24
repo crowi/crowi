@@ -87,7 +87,7 @@ describe('AuthProviderToolsSection (AC-22)', () => {
   ])('offers no sync for a provider that %s', async (_name, overrides) => {
     renderSection([makeProvider(overrides)]);
 
-    expect(await screen.findByText('サインイン provider: synth')).toBeInTheDocument();
+    expect(await screen.findByText('サインインのプロバイダ: synth')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: '今すぐ同期' })).not.toBeInTheDocument();
   });
 
@@ -143,6 +143,26 @@ describe('AuthProviderToolsSection (AC-22)', () => {
     expect(screen.getByText(/一覧は途中までです/)).toBeInTheDocument();
   });
 
+  it('marks only the departed users who are already suspended', async () => {
+    syncRunPost.mockResolvedValue(
+      makeApiResponse(
+        200,
+        makeResult({
+          departed: [
+            { userId: 'u1', username: 'alice', name: 'Alice A', status: 3, reason: 'left' },
+            { userId: 'u2', username: 'bob', name: 'Bob B', status: 2, reason: 'left' },
+          ],
+        }),
+      ),
+    );
+    renderSection([makeProvider()]);
+    await confirmSync();
+
+    const row = async (name: string) => (await screen.findByRole('link', { name })).closest('li');
+    expect(await row('alice')).toHaveTextContent('停止中');
+    expect(await row('bob')).not.toHaveTextContent('停止中');
+  });
+
   it.each([
     ['refused', { refused: 1 }],
     ['unsettled', { notSettled: 1 }],
@@ -176,6 +196,41 @@ describe('AuthProviderToolsSection (AC-22)', () => {
 
     expect(await screen.findByText('全員の同期が終わりました')).toBeInTheDocument();
     expect(syncRunPost).toHaveBeenLastCalledWith({ param: { name: 'synth' }, json: body }, { fetch: longFetch });
+  });
+
+  it('adds a continuation to what the runs before it found, and a run from the beginning starts over', async () => {
+    const departed = (userId: string, status = 2) => ({ userId, username: userId, name: userId, status, reason: 'left' as const });
+    const first = makeResult({
+      counts: { reconciled: 5, changed: 2, unchanged: 3, failed: 1, notReached: 7 },
+      deltas: { applied: 4, pending: 1, refused: 1, notSettled: 1, notStarted: 1 },
+      departed: [departed('u1'), departed('u2')],
+      departedTruncated: true,
+      next: '0123456789abcdef01234567',
+      stoppedBy: 'deadline',
+    });
+    const second = makeResult({
+      runId: 'run-2',
+      counts: { reconciled: 6, changed: 1, unchanged: 5, failed: 1, notReached: 0 },
+      deltas: { applied: 2, pending: 0, refused: 0, notSettled: 0, notStarted: 0 },
+      departed: [departed('u2', 3), departed('u3')],
+    });
+    syncRunPost.mockResolvedValueOnce(makeApiResponse(200, first)).mockResolvedValueOnce(makeApiResponse(200, second));
+    renderSection([makeProvider()]);
+    await confirmSync();
+    fireEvent.click(await screen.findByRole('button', { name: '続きから同期' }));
+
+    expect(await screen.findByText('全員の同期が終わりました')).toBeInTheDocument();
+    expect(['同期できた', '所属が変わった', '変わらなかった', '失敗', '回れなかった'].map(countOf)).toEqual(['11', '3', '8', '2', '0']);
+    expect(['適用', '反映待ち', '拒否', '未確定', '未開始'].map(countOf)).toEqual(['6', '1', '1', '1', '1']);
+    expect(screen.getAllByRole('link', { name: /^u\d$/ }).map((link) => link.textContent)).toEqual(['u1', 'u2', 'u3']);
+    expect(screen.getByRole('link', { name: 'u2' }).closest('li')).toHaveTextContent('停止中');
+    expect(screen.getByText(/一覧は途中までです/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: '続きから同期' })).not.toBeInTheDocument();
+
+    syncRunPost.mockResolvedValueOnce(makeApiResponse(200, makeResult()));
+    await confirmSync();
+    await waitFor(() => expect(countOf('同期できた')).toBe('5'));
+    expect(screen.queryByRole('link', { name: 'u1' })).not.toBeInTheDocument();
   });
 
   it('keeps the way to continue when the continuation is refused, and says why', async () => {

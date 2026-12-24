@@ -385,6 +385,17 @@ describe('AccessChangePlanReview review and approval', () => {
     expect(screen.getByText(m['access_plan.blocker_impact_incomplete']({ limit: 'pages' }))).toBeTruthy();
   });
 
+  it('says a provider manages the Role when that is what blocks the plan', async () => {
+    const blockers = [
+      { code: 'ROLE_OWNED' as const, provider: 'discord' },
+      { code: 'ROLE_OWNERSHIP_CONFLICT' as const, providers: ['discord', 'other'] },
+    ];
+    showing(approvable({ details: detailsOf({ approvable: false, impact: impactOf({ blockers }) }) }));
+    mount();
+    expect(await text(m['access_plan.blocker_role_owned']({ provider: 'discord' }))).toBeTruthy();
+    expect(await text(m['access_plan.blocker_role_ownership_conflict']({ providers: 'discord, other' }))).toBeTruthy();
+  });
+
   it('says there is nothing to change when hasChanges is false', async () => {
     showing(approvable({ details: detailsOf({ hasChanges: false, approvable: false }) }));
     mount();

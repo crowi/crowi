@@ -26,6 +26,12 @@
     "packages/*/scripts/*.test.mjs",
     ".claude/scripts/*.test.mjs",
     ".claude/skills/*/tests/*.test.mjs",
-    "script:package.json#test:scripts:sh"
+    ".claude/scripts/git-test-env-isolation.test.sh",
+    ".claude/scripts/orchestrate-watch.test.sh",
+    ".claude/scripts/release-line.test.sh",
+    ".claude/scripts/task-state.test.sh",
+    ".claude/skills/crowi-feature/tests/pipeline-contract-v2-review.test.sh",
+    ".claude/skills/_shared/tests/validate-implementation-spec.test.sh",
+    ".claude/skills/_shared/tests/e2e-gate.test.sh"
   ]
 }

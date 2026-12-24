@@ -11,7 +11,7 @@ export default defineConfig({
   // DB reset/preflight intentionally runs in package.json before `playwright test`.
   // Playwright starts webServer entries before config-level globalSetup, which
   // is too late for Crowi's boot-time config cache and first-run installer state.
-  reporter: process.env.CI ? [['github'], ['html', { open: 'never' }]] : [['list'], ['html', { open: 'never' }]],
+  reporter: process.env.CI ? [['list'], ['github'], ['html', { open: 'never' }]] : [['list'], ['html', { open: 'never' }]],
   outputDir: 'test-results',
   use: {
     baseURL: E2E_WEB_URL,

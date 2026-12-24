@@ -90,6 +90,8 @@ describe('page-visibility', () => {
           }
           const reentry = sliceBetween(pageSource, /pageSchema\.statics\.findPageByIdForReentry = async function/, /pageSchema\.statics\.\w+ = /);
           expect(decides(reentry, 'authorizeFetchedPage(')).toEqual({ adapter: true, legacy: false });
+          const rowRead = sliceBetween(pageSource, /pageSchema\.statics\.authorizePageReadById = async function/, /pageSchema\.statics\.\w+ = /);
+          expect(decides(rowRead, 'authorizeFetchedPage(')).toEqual({ adapter: true, legacy: false });
           // The one shared decision: an id and a current-version path are decided as a fetched Page, a named Revision as version evidence.
           const authorizeLocated = sliceBetween(pageSource, /pageSchema\.statics\.authorizeLocatedPageRead = async function/, /pageSchema\.statics\.\w+ = /);
           expect({ ...decides(authorizeLocated, 'authorizeFetchedPage('), revision: authorizeLocated.includes('authorizeRevisionPage(') }).toEqual({
@@ -104,7 +106,7 @@ describe('page-visibility', () => {
             legacy: false,
           });
           // Without a viewer, every point-read static refuses before it reads anything.
-          for (const name of ['findPageByIdAndGrantedUser', 'findPageByIdForReentry', 'findPageByIdForSharedLinkAccess', 'findPage']) {
+          for (const name of ['findPageByIdAndGrantedUser', 'authorizePageReadById', 'findPageByIdForReentry', 'findPageByIdForSharedLinkAccess', 'findPage']) {
             const body = sliceBetween(pageSource, new RegExp(`pageSchema\\.statics\\.${name} = async function`), /pageSchema\.statics\.\w+ = /);
             expect({ name, refuses: /\{\s*if \(!userData\) throw pageNotFoundError\(\);/.test(body) }).toEqual({ name, refuses: true });
           }
@@ -116,8 +118,9 @@ describe('page-visibility', () => {
           const comment = stripComments(read('hono/handlers/comment.ts'));
           const listBranch = sliceBetween(comment, /listCommentsRoute, async/, /addCommentRoute, async/);
           expect(listBranch).toContain('handlePageComments(');
-          expect(listBranch).not.toContain('loadGrantedPage(');
+          expect(listBranch).not.toMatch(/loadGrantedPage\(|loadReadablePageRow\(/);
           const readAuthorizer = stripComments(read('adapters/mongoose/page-read-authorizer.ts'));
+          expect(readAuthorizer).toContain('Page.authorizePageReadById(');
           expect(readAuthorizer).toContain('Page.findPageByIdAndGrantedUser(');
           expect(readAuthorizer).toContain('Page.authorizeLocatedPageRead(');
 
@@ -131,7 +134,12 @@ describe('page-visibility', () => {
             [/getWatchStatusRoute, async/, /setWatchStatusRoute, async/, 'handleWatchStatus(', 'Watcher.findByUserIdAndTargetId'],
           ] as const) {
             const route = sliceBetween(pageRoutes, from, to);
-            expect({ handler, delegates: route.includes(handler), loads: route.includes('loadGrantedPage('), reads: route.includes(forbidden) }).toEqual({
+            expect({
+              handler,
+              delegates: route.includes(handler),
+              loads: /loadGrantedPage\(|loadReadablePageRow\(/.test(route),
+              reads: route.includes(forbidden),
+            }).toEqual({
               handler,
               delegates: true,
               loads: false,
@@ -171,7 +179,7 @@ describe('page-visibility', () => {
           // The backlink source is authorized by the scope the service issues and the adapter joins under, never per row.
           const backlink = stripComments(read('hono/handlers/backlink.ts'));
           expect(backlink).toContain('listBacklinks(');
-          expect(backlink).not.toMatch(/readViewer\(|loadGrantedPage\(|crowi\.model\(|isGrantedFor\(|isDraftStatusHiddenFrom\(/);
+          expect(backlink).not.toMatch(/readViewer\(|loadGrantedPage\(|loadReadablePageRow\(|crowi\.model\(|isGrantedFor\(|isDraftStatusHiddenFrom\(/);
           const backlinkService = stripComments(read('service/backlink-list.ts'));
           expect(backlinkService).toContain('authorizeRelatedPageRead(');
           expect(backlinkService).toContain("issuePageListScope(deps.listAuthorizer, { actorId, lifecycle: 'any' })");
@@ -442,14 +450,14 @@ describe('the path list route and the shared pager arithmetic (source gates)', (
 
   it('computes every pager through the helpers: no inline offset arithmetic is left in any list', () => {
     const sites: Array<[string, string, RegExp | null]> = [
-      ['service/creator-page-list.ts', 'createCreatorPageListService', /pagerByFullPage\(/],
+      ['service/creator-page-list.ts', 'createCreatorPageListService', /pagerByTotal\(/],
       ['service/creator-page-list.ts', 'createCreatorPageListService', /pagerFromHasNext\(/],
       ['service/bookmark-list.ts', 'createBookmarkListServices', /pagerByTotal\(/],
       ['service/user-page-list.ts', 'createUserPageListServices', /pagerByTotal\(/],
       ['service/member-list.ts', 'createMemberListService', /pagerByTotal\(/],
       ['service/revision-list.ts', 'createRevisionListService', /pagerFromHasNext\(/],
       ['hono/handlers/notification.ts', 'registerNotificationRoutes', /pagerFromHasNext\(/],
-      ['service/page-list.ts', 'createPathListService', /pagerByFullPage\(/],
+      ['service/page-list.ts', 'createPathListService', /pagerByTotal\(/],
     ];
     for (const [file, name, helper] of sites) {
       const source = stripComments(read(file));

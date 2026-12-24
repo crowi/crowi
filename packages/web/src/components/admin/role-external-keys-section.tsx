@@ -195,8 +195,13 @@ function ExternalKeyRow({ item, active, runner, roleId }: { item: RoleExternalKe
 
   const saveLabel = async (event: React.FormEvent) => {
     event.preventDefault();
-    const label = draft?.trim() ?? '';
-    const outcome = await runner.run({ kind: 'external-key.label', roleId, pair, label: label === '' ? null : label });
+    const label = draft?.trim() || null;
+    // The server refuses an unchanged label as a stale write.
+    if (label === item.label) {
+      setDraft(null);
+      return;
+    }
+    const outcome = await runner.run({ kind: 'external-key.label', roleId, pair, label });
     if (outcome.kind === 'succeeded') setDraft(null);
   };
 
@@ -296,21 +301,25 @@ function AddExternalKeyForm({
   const directory = useExternalRoles(provider);
   const [externalId, setExternalId] = useState('');
   const [label, setLabel] = useState('');
-  const [invalid, setInvalid] = useState(false);
+  const [problem, setProblem] = useState<'invalid' | 'already-mapped' | null>(null);
 
   const listed = directory.data?.status === 'ok' ? directory.data.roles : null;
   const taken = new Set(mapped.filter((item) => item.provider === provider).map((item) => item.externalId));
 
   const changeExternalId = (value: string) => {
     setExternalId(value);
-    setInvalid(false);
+    setProblem(null);
   };
 
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
     const id = externalId.trim();
     if (!EXTERNAL_ID_INPUT.test(id)) {
-      setInvalid(true);
+      setProblem('invalid');
+      return;
+    }
+    if (taken.has(id)) {
+      setProblem('already-mapped');
       return;
     }
     const trimmedLabel = label.trim();
@@ -362,8 +371,8 @@ function AddExternalKeyForm({
             autoCapitalize="none"
             spellCheck={false}
             required
-            aria-invalid={invalid}
-            aria-describedby={invalid ? `${errorId} ${helpId}` : helpId}
+            aria-invalid={problem !== null}
+            aria-describedby={problem ? `${errorId} ${helpId}` : helpId}
             value={externalId}
             onChange={(e) => changeExternalId(e.target.value)}
           />
@@ -373,9 +382,13 @@ function AddExternalKeyForm({
           </p>
         </div>
       )}
-      {invalid && (
+      {problem && (
         <p id={errorId} className="text-destructive text-sm" role="alert">
-          {listed ? m['admin.roles.external_keys.role_required']() : m['admin.roles.external_keys.id_invalid']()}
+          {problem === 'already-mapped'
+            ? m['admin.roles.external_keys.already_mapped']()
+            : listed
+              ? m['admin.roles.external_keys.role_required']()
+              : m['admin.roles.external_keys.id_invalid']()}
         </p>
       )}
 

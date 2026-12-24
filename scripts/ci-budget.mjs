@@ -22,7 +22,7 @@ export const APPROVAL_TRAILER = 'CI-Budget-Approved-By';
 export const GUIDANCE = `The CI time budget (${BUDGET_PATH}) is a deliberate limit that keeps a full CI run under 15 minutes. Raising it is not the fix for a slow run.
 
 What to do instead:
-1. Find what got slower: the job summary lists each test step's time and the slowest api test files.
+1. Find what got slower: the job summary lists each test step's time and the slowest api and web test files.
 2. Make the slow tests cheaper: wait for a condition instead of sleeping for a fixed time, build shared fixtures once per file (beforeAll) instead of once per test, and drop cases that repeat what another test already covers.
 3. Split a large test file. Jest gives each shard whole files, so one huge file cannot be balanced across the shards.
 4. If the suite has really outgrown the runners, add a shard to the test-api matrix instead of raising a limit.

@@ -850,6 +850,71 @@ describe('MCP server (/api/mcp)', () => {
       expect(missing.isError).toBe(true);
       expect(missing.content[0].text).toContain('PAGE_SECTION_NOT_FOUND');
     });
+
+    describe("the reader's own editor is told about a read", () => {
+      const notifyLiveRead = jest.fn();
+      let docId: string;
+
+      const read = async (name: string, args: Record<string, unknown>) => {
+        const res = await request(app)
+          .post('/api/mcp')
+          .set('Content-Type', 'application/json')
+          .set('Accept', 'application/json, text/event-stream')
+          .set('Authorization', `Bearer ${tocToken}`)
+          .set('User-Agent', 'claude-code/2.1.0 (cli)')
+          .send({ jsonrpc: '2.0', id: 303, method: 'tools/call', params: { name, arguments: args } });
+        return parseRpc(res).result as { isError?: boolean; structuredContent: Record<string, unknown> };
+      };
+      /** The notice is sent after the answer; the next read's notice arriving proves an earlier read sent none. */
+      const notices = async (count: number) => {
+        for (let i = 0; i < 200 && notifyLiveRead.mock.calls.length < count; i += 1) await new Promise((resolve) => setImmediate(resolve));
+        return notifyLiveRead.mock.calls.map(([input]) => input as { pageId: string; actor: Record<string, unknown> });
+      };
+
+      beforeAll(async () => {
+        docId = String((await crowi.model('Page').findOne({ path: docPath }))?._id);
+      });
+      beforeEach(() => {
+        notifyLiveRead.mockReset();
+        crowi.collabAttachment = { notifyLiveRead, writeLive: jest.fn(), invalidatePages: jest.fn(), recheckConnections: jest.fn(), shutdown: jest.fn() };
+      });
+      afterAll(() => {
+        crowi.collabAttachment = null;
+      });
+
+      it('after crowi_get_page and crowi_get_section, named by path, with the tool and never the header itself', async () => {
+        expect((await read('crowi_get_toc', { path: docPath })).isError).toBeFalsy();
+        expect((await read('crowi_get_page', { path: docPath })).isError).toBeFalsy();
+        expect((await read('crowi_get_section', { path: docPath, anchor: 'beta' })).isError).toBeFalsy();
+
+        const sent = await notices(2);
+        expect(sent).toEqual([
+          {
+            pageId: docId,
+            actor: { user: { id: tocUser._id.toString(), username: 'mcpToc', name: 'MCP Toc', image: null }, toolName: 'Claude Code', via: 'pat' },
+          },
+          expect.objectContaining({ pageId: docId }),
+        ]);
+        expect(JSON.stringify(sent)).not.toContain('claude-code/');
+      });
+
+      it('not after a failed read', async () => {
+        expect((await read('crowi_get_page', { path: `${PATH_PREFIX}no-such-page` })).isError).toBe(true);
+        expect((await read('crowi_get_section', { path: docPath, anchor: 'nope' })).isError).toBe(true);
+        expect((await read('crowi_get_page', { path: docPath })).isError).toBeFalsy();
+        expect(await notices(1)).toEqual([expect.objectContaining({ pageId: docId })]);
+      });
+
+      it('and a notice that throws leaves the read as it was', async () => {
+        notifyLiveRead.mockImplementation(() => {
+          throw new Error('notice failed');
+        });
+        const result = await read('crowi_get_page', { path: docPath });
+        expect(result.isError).toBeFalsy();
+        expect(result.structuredContent.page_id).toBe(docId);
+        expect(await notices(1)).toHaveLength(1);
+      });
+    });
   });
 
   it('maps a read-only token writing a page to an isError result (403 INSUFFICIENT_SCOPE)', async () => {

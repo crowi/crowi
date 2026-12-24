@@ -59,14 +59,6 @@ export function OAuthSessionsSection() {
 
   return (
     <div className="space-y-4">
-      <div className="space-y-1 text-xs text-muted-foreground">
-        <p>{m['me.oauth_sessions.web_session_excluded']()}</p>
-        <p>{m['me.oauth_sessions.last_refreshed_help']()}</p>
-        <p>{m['me.oauth_sessions.access_token_ttl_notice']()}</p>
-        <p>{m['me.oauth_sessions.rotation_notice']()}</p>
-        <p>{m['me.oauth_sessions.scope_change_help']()}</p>
-      </div>
-
       {deleteError && (
         <Alert variant="destructive">
           <AlertDescription>{deleteError}</AlertDescription>

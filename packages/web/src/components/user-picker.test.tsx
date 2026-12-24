@@ -121,6 +121,21 @@ describe('UserPicker as a combobox', () => {
     expect(screen.getByTestId('value')).toHaveTextContent('');
   });
 
+  it.each([{ isComposing: true }, { keyCode: 229 }])('leaves the Enter and arrow keys of an IME composition to the IME (%o)', async (ime) => {
+    const onSubmit = vi.fn();
+    renderPicker({ onSubmit });
+    await typeAndWait('a');
+    expect(activeName()).toMatch(/Ann/);
+
+    fireEvent.keyDown(field(), { key: 'ArrowDown', ...ime });
+    expect(activeName()).toMatch(/Ann/);
+
+    // Still cancelled, so the confirming Enter cannot submit the form around the field.
+    expect(fireEvent.keyDown(field(), { key: 'Enter', ...ime })).toBe(false);
+    expect(screen.getByTestId('value')).toBeEmptyDOMElement();
+    expect(screen.getByRole('listbox')).toBeInTheDocument();
+  });
+
   it('picks with a click, and a taken user cannot be clicked', async () => {
     renderPicker({ taken: new Set([BEN._id]) });
     const list = await typeAndWait('n');

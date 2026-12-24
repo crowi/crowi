@@ -91,7 +91,7 @@ describe('createPageReadAuthorizer', () => {
   });
 
   describe('classification of what the model throws', () => {
-    const spyOnRead = (failure: unknown) => jest.spyOn(crowi.model('Page'), 'findPageByIdAndGrantedUser').mockRejectedValueOnce(failure as never);
+    const spyOnRead = (failure: unknown) => jest.spyOn(crowi.model('Page'), 'authorizePageReadById').mockRejectedValueOnce(failure as never);
 
     it('maps the grant error to forbidden and both not-found shapes to hidden', async () => {
       const id = hexOf(newId());
@@ -111,7 +111,7 @@ describe('createPageReadAuthorizer', () => {
 
     it('calls the authorized read once with the id, the actor and only the option it was given', async () => {
       const page = await insertRawPage({ status: 'published', grant: GRANT_PUBLIC, creator: owner._id });
-      const spy = jest.spyOn(crowi.model('Page'), 'findPageByIdAndGrantedUser');
+      const spy = jest.spyOn(crowi.model('Page'), 'authorizePageReadById');
       await read(page);
       await read(page, 'forbidden');
       expect(spy).toHaveBeenCalledTimes(2);

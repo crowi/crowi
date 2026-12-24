@@ -40,7 +40,7 @@ import { applyScope } from '../middleware/require-scope';
 import { handleUserBookmarks } from './bookmark-list';
 import { INTERNAL_ERROR_BODY } from './_helpers/errors';
 import { handleUserPage } from './user-page';
-import { handleUserPageList, USER_NOT_FOUND_BODY } from './user-page-list';
+import { handleUserPageList } from './user-page-list';
 
 const debug = Debug('crowi:hono:handlers:user');
 

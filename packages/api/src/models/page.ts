@@ -246,13 +246,11 @@ export interface PageDocument extends Document {
   isPortal(): boolean;
   isCreator(user: any): boolean;
   isGrantedFor(user: any): boolean;
-  isLatestRevision(): boolean;
   isUpdatable(previousRevision): boolean;
   isRedirectOriginPage(): boolean;
   isUnlinkable(user: any): boolean;
   isWIP(): boolean;
   unlink(user: any): any;
-  getSlackChannel(): any;
   getNotificationTargetUsers(): any;
 }
 
@@ -352,6 +350,14 @@ export type ModelPageReadTarget =
   | Readonly<{ kind: 'id'; pageId: string | Types.ObjectId }>
   | Readonly<{ kind: 'path'; path: string; revisionId?: string | Types.ObjectId | null }>;
 
+/**
+ * A Page row that passed the read decision with nothing populated: `revision`, `creator` and `lastUpdateUser` are the
+ * stored references. It is not a `PageDocument`, so it cannot be handed to code that expects a populated Page.
+ */
+export type ReadAuthorizedPageRow = Readonly<
+  Pick<PageDocument, '_id' | 'path' | 'redirectTo' | 'status' | 'grant' | 'grantedUsers' | 'revision' | 'creator' | 'lastUpdateUser'>
+>;
+
 /** The Page row a direct read found, before anything has been decided about it. By id it is already populated. */
 export type LocatedPageRead = Readonly<{ target: ModelPageReadTarget; page: PageDocument }>;
 
@@ -403,6 +409,8 @@ export interface PageModel extends Model<PageDocument> {
     scope: PageListReadScope,
   ): Promise<{ kind: 'canonical'; authorized: AuthorizedLocatedPageRead } | { kind: 'historical'; located: LocatedPageRead } | null>;
   findPageByIdAndGrantedUser(id, userData, readOptions?: DirectPageReadOptions): Promise<PageDocument>;
+  /** Whether the caller may read the Page with this id: the decision of `findPageByIdAndGrantedUser`, reading only the Page row. */
+  authorizePageReadById(id, userData, readOptions?: DirectPageReadOptions): Promise<ReadAuthorizedPageRow>;
   /**
    * RFC-0021 §16 — the read a re-entering path-moving command uses instead
    * of `findPageByIdAndGrantedUser`. See the implementation below (right
@@ -472,7 +480,6 @@ export interface PageModel extends Model<PageDocument> {
   completelyDeletePage(pageData: PageDocument, user: UserDocument | null | undefined, options: PageRemovalInvalidationOption): Promise<PageDocument>;
   removePage(pageData: PageDocument, options: PageRemovalInvalidationOption): any;
   removePageById(pageId, options: PageRemovalInvalidationOption): any;
-  removePageByPath(pagePath, options: PageRemovalInvalidationOption): any;
   removeRedirectOriginPageByPath(pagePath, deletion: Pick<PageDeletionInput, 'actor' | 'mode'>): any;
   rename(pageData, newPagePath, user, options: RenameOptions): any;
   getPathMap(paths, search, replace): any;
@@ -553,8 +560,7 @@ export interface RenameTreeResult {
  * `trackingStartedAt`) the first time content is saved on it — new or
  * pre-existing alike. Only that allocator, or the (not-yet-implemented)
  * migration CAS, may move a Page through `migrating` to `ready`. Every
- * history-producing writer requires `state: 'ready'` — see
- * `service/page-history/tracking-gate.ts`.
+ * history-producing writer requires `state: 'ready'`.
  */
 export type HistoryTrackingState = 'untracked' | 'migrating' | 'ready';
 
@@ -1050,15 +1056,6 @@ export default (crowi: Crowi) => {
     return this.grantedUsers.some((granted) => granted.equals(userData._id));
   };
 
-  pageSchema.methods.isLatestRevision = function () {
-    // populate されていなくて判断できない
-    if (!this.latestRevision || !this.revision) {
-      return true;
-    }
-
-    return this.latestRevision == ((this.revision as any as RevisionDocument)._id.toString() as any);
-  };
-
   pageSchema.methods.isUpdatable = function (previousRevision) {
     const revision = this.latestRevision || this.revision;
     if (revision != previousRevision) {
@@ -1089,15 +1086,6 @@ export default (crowi: Crowi) => {
     } else {
       throw new Error('Page is not unlinkable');
     }
-  };
-
-  pageSchema.methods.getSlackChannel = function () {
-    const extended = this.get('extended');
-    if (!extended) {
-      return '';
-    }
-
-    return extended.slack || '';
   };
 
   /**
@@ -1399,6 +1387,14 @@ export default (crowi: Crowi) => {
     if (located === null) throw new Error('Page not found');
     const page = await Page.completeLocatedPageRead(await Page.authorizeLocatedPageRead(located, userData, readOptions));
     if (page === null) throw pageNotFoundError();
+    return page;
+  };
+
+  pageSchema.statics.authorizePageReadById = async function (id, userData, readOptions = {}) {
+    if (!userData) throw pageNotFoundError();
+    const page = await Page.findOne({ _id: id });
+    if (page === null) throw new Error('Page not found');
+    throwUnlessAllowed(await authorizeFetchedPage(page, userData, readOptions));
     return page;
   };
 
@@ -2366,12 +2362,6 @@ export default (crowi: Crowi) => {
 
   pageSchema.statics.removePageById = async function (pageId, options) {
     const pageData = await Page.findPageById(pageId);
-    await Page.removePage(pageData, options);
-    return pageData;
-  };
-
-  pageSchema.statics.removePageByPath = async function (pagePath, options) {
-    const pageData = await Page.findPageByPath(pagePath);
     await Page.removePage(pageData, options);
     return pageData;
   };

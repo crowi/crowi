@@ -9,11 +9,8 @@
  * `` `code` `` are left untouched for Slack's own mrkdwn parser
  * (`mrkdwn_in: ['text']`), since those markers already overlap.
  *
- * It intentionally replaces the legacy `convertMarkdownToMrkdwn`
- * (`util/slack.ts.reference`), which bolded every heading-ish line via a
- * greedy un-anchored regex, only normalised `*` bullets, and broke on
- * nested link brackets. Here the line-anchored rules run first and image
- * syntax is consumed before links, so the common cases stay correct.
+ * The line-anchored rules run first and image syntax is consumed before
+ * links, so the common cases stay correct.
  *
  * Pure function — unit-tested in `mrkdwn.test.ts`.
  */

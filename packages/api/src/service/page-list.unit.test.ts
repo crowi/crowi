@@ -380,12 +380,12 @@ describe('path list service', () => {
     expect(list.computeRenderArtifacts).not.toHaveBeenCalled();
   });
 
-  it('computes the pager from the rows left after the exclusion, and names an applied prefix exactly', async () => {
+  it('computes the pager from the total left after the exclusion, and names an applied prefix exactly', async () => {
     const { run } = build({ portals: { [ALICE_HOME]: { id: P.self } } });
     const full = await run(pathSelection(ALICE_HOME), { limit: 2, offset: 0, sort: 'path', order: 'asc' });
     expect(full.pager).toEqual({ prev: null, next: 2, offset: 0 });
     const last = await run(pathSelection(ALICE_HOME), { limit: 2, offset: 2, sort: 'path', order: 'asc' });
-    expect(last.pager).toEqual({ prev: 0, next: 4, offset: 2 });
+    expect(last.pager).toEqual({ prev: 0, next: null, offset: 2 });
     const past = await run(pathSelection(ALICE_HOME), { limit: 2, offset: 10, sort: 'path', order: 'asc' });
     expect(past.pager).toEqual({ prev: 8, next: null, offset: 10 });
 

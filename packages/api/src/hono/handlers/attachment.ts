@@ -104,6 +104,7 @@ import { resolveRedisKeyspaceIfEnabled } from 'src/util/redis-keyspace';
 import {
   isValidObjectId,
   loadGrantedPage,
+  loadReadablePageRow,
   type PopulatedUserPublic,
   resolveUserPublic,
   toISOStringOrNull,
@@ -944,7 +945,7 @@ export const registerAttachmentRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
           return c.json(ATTACHMENT_NOT_FOUND_BODY, 404);
         }
 
-        const grant = await loadGrantedPage(Page, attachment.page.toString(), user);
+        const grant = await loadReadablePageRow(Page, attachment.page.toString(), user);
         if ('error' in grant) {
           // Collapse INVALID_PAGE_ID + PAGE_NOT_FOUND alike to 404 —
           // the page id comes from the persisted attachment, and a

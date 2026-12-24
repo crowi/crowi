@@ -852,12 +852,7 @@ class Crowi {
     return null;
   }
 
-  /**
-   * Backwards-compat shim for legacy controllers that still reference
-   * `crowi.getSearcher()`. Returns the active search driver from the
-   * plugin registry, or `null` if none is configured / registered.
-   * New code should read `crowi.getPlugins().active.search` directly.
-   */
+  /** The active search driver from the plugin registry, or `null` if none is configured / registered. */
   getSearcher() {
     if (!this.pluginRegistries) return null;
     return this.pluginRegistries.active.search;

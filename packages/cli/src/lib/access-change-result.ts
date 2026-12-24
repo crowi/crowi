@@ -219,6 +219,8 @@ function blockerLabel(b: AccessChangeBlocker): string {
   if ('code' in b) {
     if (b.code === 'NO_ACTIONABLE_MANAGER') return `${b.code} (${b.reason}, policy ${b.policyId})`;
     if (b.code === 'IMPACT_INCOMPLETE') return `${b.code} (${b.limit})`;
+    if (b.code === 'ROLE_OWNED') return `${b.code} (${b.provider})`;
+    if (b.code === 'ROLE_OWNERSHIP_CONFLICT') return `${b.code} (${b.providers.join(', ')})`;
     return b.code;
   }
   return b.count === undefined ? b.reason : `${b.reason} (${b.count})`;

@@ -157,6 +157,8 @@ export interface ToolDescriptor {
    * `ApiToolError`.
    */
   routeFrom?: (args: Record<string, unknown>) => Readonly<{ method: ToolDescriptor['method']; path: string; body?: readonly string[] }> | undefined;
+  /** A tool that reads a page's body names the page it read from the route's answer, so its editor can be told. */
+  readsPageBody?: (body: unknown) => string | null;
 }
 
 /** Names of `{param}` placeholders in a path template. */
@@ -180,11 +182,23 @@ const splicePathParams = (path: string, input: Record<string, unknown>): { path:
   return { path: concrete, rest };
 };
 
+/** The notice of a read is a side matter: nothing in it may change the tool's result. */
+const notifyPageRead = (readsPageBody: (body: unknown) => string | null, onPageRead: (pageId: string) => void, body: unknown): void => {
+  try {
+    const pageId = readsPageBody(body);
+    if (pageId) onPageRead(pageId);
+  } catch {
+    // The read has answered either way.
+  }
+};
+
 /** Context captured per request and closed over by every tool. */
 export interface McpServerContext {
   dispatch: Dispatch;
   /** The wiki's page-organization guidelines to put in `instructions`; `null` when the caller may not read them (no `pages:read`). */
   guidelines: string | null;
+  /** Called after a tool read a page's body; must not throw and is not awaited. */
+  onPageRead?: (pageId: string) => void;
 }
 
 /** `initialize` instructions: Crowi's mechanics, plus the wiki's guidelines when the caller may read them. */
@@ -244,6 +258,7 @@ export const buildMcpServer = (ctx: McpServerContext): McpServer => {
             };
           }
           const body = await ctx.dispatch(route?.method ?? tool.method, path, sent);
+          if (tool.readsPageBody && ctx.onPageRead) notifyPageRead(tool.readsPageBody, ctx.onPageRead, body);
           return tool.resultMapper(body, args);
         },
         errorMapper ? (err) => errorMapper(err, args) : undefined,
