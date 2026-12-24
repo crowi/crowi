@@ -81,14 +81,35 @@ const mapBatchMove = (body: unknown, args: Record<string, unknown>): McpToolResu
   );
 };
 
-/** A failed execute keeps the key it sent, so the same call can be sent again. */
+const REFUSED_CODES: Partial<Record<number, string>> = { 403: 'PAGE_NOT_GRANTED', 404: 'PAGE_NOT_FOUND' };
+
+/**
+ * Whether the route itself refused the batch for good: no operation of this key exists, or it ended as failed. Any
+ * other 403 (a missing scope, say) is answered before the key is looked up, so an operation may still be waiting.
+ */
+const isFinalRefusal = (status: number, code: string): boolean =>
+  status === 409 ? code !== 'AUTHORIZATION_OPERATION_IN_PROGRESS' : REFUSED_CODES[status] === code;
+
+const guidanceAfterError = (status: number, code: string, key: string): string => {
+  // The batch this key belongs to may still be unfinished, and only its own arguments continue it.
+  if (code === 'IDEMPOTENCY_KEY_CONFLICT') {
+    return 'This key belongs to a batch with other arguments. If that batch has not finished, continue it with this key and the moves and previewToken it was first sent with. For another batch, preview with no idempotencyKey.';
+  }
+  if (!isFinalRefusal(status, code)) return resumeGuidance(key);
+  const reason = code === 'PREVIEW_STALE' ? 'The pages changed since the preview. ' : '';
+  return `Sending the same call again gives the same answer. ${reason}Preview the moves again with preview: true and no idempotencyKey, and execute with the previewToken and idempotencyKey it returns.`;
+};
+
+/** A failed execute keeps the key it sent, so the same call can be sent again unless that cannot help. */
 const mapBatchMoveError = (err: ApiToolError, args: Record<string, unknown>): McpToolResult => {
   const result = errorResult(err);
   if (args.preview === true) return result;
   const key = keyOf(args);
+  const { code } = (result.structuredContent as { error: { code: string } }).error;
+  const guidance = guidanceAfterError(err.status, code, key);
   return {
     ...result,
-    content: [{ type: 'text', text: `${result.content[0].text}\nIdempotency-Key sent: "${key}". ${resumeGuidance(key)}` }],
+    content: [{ type: 'text', text: `${result.content[0].text}\nIdempotency-Key sent: "${key}". ${guidance}` }],
     structuredContent: { ...result.structuredContent, idempotencyKey: key },
   };
 };
