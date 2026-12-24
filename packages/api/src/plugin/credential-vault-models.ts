@@ -13,10 +13,9 @@
  * and `plugin-context.ts` (`ctx.model()`, the call-time gate) so the two
  * enforcement points can never drift apart.
  *
- * Names match the real export keys in `src/models/index.ts` exactly —
- * `OAuthAccessToken` does not exist there today and is intentionally
- * omitted (adding a non-existent name here would be harmless but the
- * list is kept in sync with reality rather than aspirational).
+ * Names are export keys of `src/models/index.ts`, except `ShareAccess`:
+ * it has no model, and stays listed because the plugin SDK documents it
+ * as denied and its collection can still hold rows of an upgraded wiki.
  */
 export const CREDENTIAL_VAULT_MODEL_NAMES: ReadonlySet<string> = new Set([
   'Config',
