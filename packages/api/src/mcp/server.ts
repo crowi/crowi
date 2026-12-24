@@ -23,12 +23,13 @@ import type { ZodObject, ZodRawShape } from 'zod';
 
 import { formatWikiGuidelinesBlock } from 'src/util/wiki-guidelines';
 
-import type { ApiToolError, Dispatch, DispatchInit } from './dispatch';
+import { ApiToolError, type Dispatch, type DispatchInit } from './dispatch';
 import { type McpToolResult, okResult, runTool } from './result';
 import { accessTools } from './tools/access';
 import { accessPlanTools, PLAN_TOOL_SENTENCE } from './tools/access-plans';
 import { accessRestoreTools } from './tools/access-restore';
 import { attachmentTools } from './tools/attachment';
+import { batchMoveTools } from './tools/batch-move';
 import { pageTools } from './tools/page';
 import { guidelinesTools } from './tools/guidelines';
 import { searchTools } from './tools/search';
@@ -133,6 +134,11 @@ export interface ToolDescriptor {
    */
   idempotencyKey?: 'optional';
   /**
+   * Answer an unexpected throw (dispatch or result shaping) as a fixed 500 `ApiToolError` handed to `errorMapper`, for
+   * a tool whose failure result must still carry data. The thrown message is not passed on.
+   */
+  mapUnexpectedError?: true;
+  /**
    * RFC-0020 §M-2 — derive dispatch headers from the tool's validated input.
    * Returns `undefined` when the input carries nothing header-worthy (the
    * common case): no header is sent and nothing is removed from the body.
@@ -194,6 +200,7 @@ export const buildMcpServer = (ctx: McpServerContext): McpServer => {
   const server = new McpServer(SERVER_INFO, { instructions: buildServerInstructions(ctx.guidelines) });
   const descriptors: ToolDescriptor[] = [
     ...pageTools,
+    ...batchMoveTools,
     ...searchTools,
     ...attachmentTools,
     ...accessTools,
@@ -213,35 +220,40 @@ export const buildMcpServer = (ctx: McpServerContext): McpServer => {
       const args: Record<string, unknown> = { ...(input ?? {}) };
       if (tool.idempotencyKey === 'optional' && args.idempotencyKey === undefined) args.idempotencyKey = `mcp-${randomUUID()}`;
       const { errorMapper } = tool;
-      return runTool(
-        async () => {
-          const route = tool.routeFrom?.(args);
-          // A copy: the body fields removed below must stay in `args` for `resultMapper`.
-          const { path, rest } = splicePathParams(route?.path ?? tool.path, { ...args });
-          const requestInfo = tool.requestFrom?.(args);
-          if (requestInfo) {
-            for (const key of requestInfo.omitFromBody) {
-              delete rest[key];
-            }
+      const call = async (): Promise<McpToolResult> => {
+        const route = tool.routeFrom?.(args);
+        // A copy: the body fields removed below must stay in `args` for `resultMapper`.
+        const { path, rest } = splicePathParams(route?.path ?? tool.path, { ...args });
+        const requestInfo = tool.requestFrom?.(args);
+        if (requestInfo) {
+          for (const key of requestInfo.omitFromBody) {
+            delete rest[key];
           }
-          const init: DispatchInit = tool.kind === 'query' ? { query: rest as Record<string, string | number | boolean | undefined | null> } : { json: rest };
-          if (requestInfo) {
-            init.headers = requestInfo.headers;
-          }
-          let sent = init;
-          if (route && tool.kind !== 'query') {
-            // A variant's body carries only the fields it names; a variant that names none sends no body.
-            const fields = route.body;
-            sent = {
-              ...init,
-              json: fields ? Object.fromEntries(fields.filter((field) => rest[field] !== undefined).map((field) => [field, rest[field]])) : undefined,
-            };
-          }
-          const body = await ctx.dispatch(route?.method ?? tool.method, path, sent);
-          return tool.resultMapper(body, args);
-        },
-        errorMapper ? (err) => errorMapper(err, args) : undefined,
-      );
+        }
+        const init: DispatchInit = tool.kind === 'query' ? { query: rest as Record<string, string | number | boolean | undefined | null> } : { json: rest };
+        if (requestInfo) {
+          init.headers = requestInfo.headers;
+        }
+        let sent = init;
+        if (route && tool.kind !== 'query') {
+          // A variant's body carries only the fields it names; a variant that names none sends no body.
+          const fields = route.body;
+          sent = {
+            ...init,
+            json: fields ? Object.fromEntries(fields.filter((field) => rest[field] !== undefined).map((field) => [field, rest[field]])) : undefined,
+          };
+        }
+        const body = await ctx.dispatch(route?.method ?? tool.method, path, sent);
+        return tool.resultMapper(body, args);
+      };
+      const guarded = tool.mapUnexpectedError
+        ? () =>
+            call().catch((err: unknown) => {
+              if (err instanceof ApiToolError) throw err;
+              throw new ApiToolError(500, { error: { code: 'INTERNAL_ERROR', message: 'The request could not be completed.' } });
+            })
+        : call;
+      return runTool(guarded, errorMapper ? (err) => errorMapper(err, args) : undefined);
     };
 
     server.registerTool(
