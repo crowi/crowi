@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { EditorSelection, EditorState } from '@codemirror/state';
 import type { EditorView } from '@codemirror/view';
 import { markdown } from '@codemirror/lang-markdown';
-import { ensureSyntaxTree } from '@codemirror/language';
+import { parsedState } from '@/lib/test-utils/parsed-state';
 import { continueListMarkup, dedentListItem, indentListItem, listKeymap } from './list-keymap';
 
 /**
@@ -13,7 +13,7 @@ import { continueListMarkup, dedentListItem, indentListItem, listKeymap } from '
  * stub that owns an `EditorState` and applies dispatched transactions —
  * this avoids mounting a real `EditorView`, which would trigger
  * CodeMirror's layout-measure pass and crash under jsdom (no real
- * `getClientRects`). `ensureSyntaxTree` is called first so the markdown
+ * `getClientRects`). `parsedState` makes sure the markdown
  * lezer tree the commands resolve against is fully parsed.
  */
 class StubView {
@@ -32,22 +32,20 @@ function makeView(state: EditorState): EditorView {
 }
 
 function mountView(doc: string, cursorAt: number): EditorView {
-  const state = EditorState.create({
+  const state = parsedState({
     doc,
     extensions: [markdown()],
     selection: EditorSelection.cursor(cursorAt),
   });
-  ensureSyntaxTree(state, doc.length);
   return makeView(state);
 }
 
 function mountViewRange(doc: string, from: number, to: number): EditorView {
-  const state = EditorState.create({
+  const state = parsedState({
     doc,
     extensions: [markdown()],
     selection: EditorSelection.range(from, to),
   });
-  ensureSyntaxTree(state, doc.length);
   return makeView(state);
 }
 
