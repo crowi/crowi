@@ -10,6 +10,7 @@ import {
   type PendingAnswer,
   renderPreview,
   reportPending,
+  rethrowMissingPreviewHint,
 } from '../lib/hierarchy';
 import { authedFetch, CliError, EXIT } from '../lib/http';
 import { info, render } from '../lib/output';
@@ -110,7 +111,7 @@ export function registerMv(program: Command): void {
       const result = await authedFetch<RenamePageResponse | PendingAnswer>(profile, 'POST', '/pages/rename', {
         json: parsed.data,
         headers: { 'idempotency-key': idempotencyKey },
-      });
+      }).catch((err: unknown) => rethrowMissingPreviewHint(err, options));
       if (isPending(result)) reportPending(result, idempotencyKey, globals);
       render(
         { from: current.path, to: result.page?.path ?? destination, renamedCount: result.renamed_count },
@@ -145,7 +146,9 @@ export function registerMv(program: Command): void {
     const result = await authedFetch<RenameSubtreeResponse | PendingAnswer>(profile, 'POST', '/pages/rename-subtree', {
       json: parsed.data,
       headers: { 'idempotency-key': idempotencyKey },
-    }).catch((err: unknown) => rethrowNewerEndpointHint(err, 'mv (folder/subtree)'));
+    })
+      .catch((err: unknown) => rethrowNewerEndpointHint(err, 'mv (folder/subtree)'))
+      .catch((err: unknown) => rethrowMissingPreviewHint(err, options));
     if (isPending(result)) reportPending(result, idempotencyKey, globals);
     if ((result.renamed_count ?? 0) === 0) {
       throw new CliError(`nothing found at ${normalisePath(oldRef)} to move`, { exitCode: EXIT.NOT_FOUND });

@@ -14,6 +14,11 @@ export const DEFAULT_WIKI_GUIDELINES = `# Page organization guidelines
 ## Project pages
 - Project / team content follows the existing structure of that project. Before creating, explore with crowi_search_pages / crowi_list_child_pages / crowi_autocomplete_pages to see where similar pages already live, then place the new page to match that hierarchy instead of inventing a new top-level path.
 
+## Portal pages
+- Give a path with many sub-pages a portal page: create it at the path with a trailing slash (\`/project/\`; if a page \`/project\` already exists, rename that one instead), and write there what the sub-pages are about and where to start. The list of sub-pages is shown below it, so do not copy the list into the body.
+- A portal is also the place to manage the permissions of its sub-pages together. On a wiki with page-level permissions, permissions set on the portal apply to the sub-pages that have none of their own. Creating the portal does not change any permissions by itself.
+- Write a page that stands on its own, without sub-pages, at a path without a trailing slash (\`/project/overview\`).
+
 ## Stock pages and flow pages
 - Stock pages hold information that is kept current (specs, manuals, how-tos). Give them a stable, descriptive path and update them in place.
 - Flow pages record something at a point in time (meeting notes, daily reports, logs). Separate them by date under the project's flow area: \`/.../YYYY/MM/DD/title\`.

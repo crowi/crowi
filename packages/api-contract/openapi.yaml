@@ -26301,7 +26301,9 @@ paths:
           description: >-
             PAGE_REVISION_ERROR (stale revision_id: someone else updated the
             page) / PAGE_LIVE_EDIT_CONFLICT (the change overlaps unsaved edits
-            of someone editing the page; nothing was changed)
+            of someone editing the page; nothing was changed.
+            `details.avoidLines` names the lines of `details.revisionId` to
+            leave alone when resending)
           content:
             application/json:
               schema:
@@ -26333,6 +26335,29 @@ paths:
                               - PAGE_LIVE_EDIT_CONFLICT
                           message:
                             type: string
+                          details:
+                            type: object
+                            properties:
+                              revisionId:
+                                type: string
+                              avoidLines:
+                                type: array
+                                items:
+                                  type: object
+                                  properties:
+                                    start:
+                                      type: integer
+                                    end:
+                                      type: integer
+                                  required:
+                                    - start
+                                    - end
+                              truncated:
+                                type: boolean
+                            required:
+                              - revisionId
+                              - avoidLines
+                              - truncated
                         required:
                           - code
                           - message

@@ -822,12 +822,22 @@ export const PageRevisionErrorSchema = z.object({
   }),
 });
 
-// The write overlaps edits someone has typed into the page and not saved: nothing was changed. Read the page and
-// retry.
+// The write overlaps edits someone has typed into the page and not saved: nothing was changed. Reading the page does
+// not show those edits. `details`, when present, names the lines of revision `revisionId` that hold them: send the change
+// again without touching those lines or inserting between them, or wait until they are saved. Without `details`, read
+// the page and retry.
 export const PageLiveEditConflictErrorSchema = z.object({
   error: z.object({
     code: z.literal('PAGE_LIVE_EDIT_CONFLICT'),
     message: z.string(),
+    details: z
+      .object({
+        revisionId: z.string(),
+        // Numbered from 1, both ends included; at most 20 runs, `truncated` when there were more.
+        avoidLines: z.array(z.object({ start: z.number().int(), end: z.number().int() })),
+        truncated: z.boolean(),
+      })
+      .optional(),
   }),
 });
 
