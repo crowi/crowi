@@ -570,6 +570,7 @@
   "admin.roles.external_keys.id_field": "外部ロールの ID",
   "admin.roles.external_keys.id_help": "プロバイダのロール ID を入力します。bot token を設定すると、ロール名から選べます。",
   "admin.roles.external_keys.id_invalid": "ID は空白を含まない半角の英数字と記号で、256 文字までです。",
+  "admin.roles.external_keys.already_mapped": "この対応づけは、もう追加されています。",
   "admin.roles.external_keys.add": "追加する",
   "admin.roles.external_keys.no_provider": "ロールを同期するサインインのプロバイダが無いため、対応づけは追加できません。",
   "admin.roles.external_keys.owner_conflict": "このロールはすでに {provider} に対応づけられています。1 つのロールを管理できるプロバイダは 1 つです。",

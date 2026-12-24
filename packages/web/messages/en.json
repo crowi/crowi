@@ -570,6 +570,7 @@
   "admin.roles.external_keys.id_field": "External role ID",
   "admin.roles.external_keys.id_help": "Enter the provider's role ID. With a bot token set, you can pick the role by name.",
   "admin.roles.external_keys.id_invalid": "The ID must be 1 to 256 printable ASCII characters without spaces.",
+  "admin.roles.external_keys.already_mapped": "This mapping has already been added.",
   "admin.roles.external_keys.add": "Add mapping",
   "admin.roles.external_keys.no_provider": "No sign-in provider syncs roles, so a mapping cannot be added.",
   "admin.roles.external_keys.owner_conflict": "This Role is already mapped to {provider}. Only one provider can manage a Role.",
