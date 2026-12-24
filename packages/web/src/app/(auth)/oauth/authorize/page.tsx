@@ -22,7 +22,9 @@ import { ExternalConsentCard } from './external-consent-card';
  *  - **trusted first-party client** (`crowi-ios`, RFC-0016 §4.4): never renders a
  *    consent card, including on failure; it approves automatically, and a
  *    failure offers a retry that creates a new context first.
- *  - **external client**: `ExternalConsentCard`, always a human decision.
+ *  - **client whose tokens only work for MCP** (an external client, or
+ *    `crowi-mcp` for local tools such as Claude Code and Codex): the server
+ *    offers a scope choice, so `ExternalConsentCard`, always a human decision.
  *  - **everything else** (`crowi-cli`): `ConsentCard`.
  *
  * Lives under `(auth)`, so an unauthenticated user is redirected to login
@@ -162,8 +164,6 @@ function ConsentScreen() {
   if (outcome === undefined) return interim;
 
   switch (outcome.kind) {
-    case 'pending':
-      return <NoticeScreen title={m['oauth.consent.pending_title']()} description={m['oauth.consent.pending_description']()} />;
     case 'unusable':
       return <NoticeScreen title={m['oauth.consent.unusable_title']()} description={m['oauth.consent.unusable_description']()} />;
     case 'unavailable':
@@ -184,10 +184,10 @@ function ConsentScreen() {
 
   return (
     <Centered>
-      {client.external && scopeChoice !== null ? (
+      {scopeChoice !== null ? (
         <ExternalConsentCard
           clientName={client.name}
-          metadataHost={client.metadataHost ?? ''}
+          metadataHost={client.metadataHost}
           redirectTarget={outcome.context.redirectTarget}
           resource={outcome.context.resource}
           account={outcome.context.account}

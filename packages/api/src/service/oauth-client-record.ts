@@ -3,18 +3,28 @@
  * boundaries act on (RFC-0022 §5.1). Below both the resolver and the metadata
  * document resolution, so neither imports the other.
  */
+import { CROWI_MCP_CLIENT_ID } from '@crowi/api-contract';
+
 import type Crowi from 'src/crowi';
 import type { OAuthClientDocument, OAuthClientSource, OAuthClientStatus } from 'src/models/oauth-client';
 
 import { EXTERNAL_CLIENT_SCOPES } from './external-oauth-policy';
 
+/**
+ * What `crowi-mcp` is, regardless of its row. The row exists so sessions and
+ * revocation have a client to name; editing it must not skip consent or widen
+ * the redirect targets or scopes, so trust, redirects and scopes come from here.
+ */
+export const CROWI_MCP_REDIRECT_URIS: readonly string[] = ['http://127.0.0.1', 'http://localhost'];
+export const CROWI_MCP_SCOPES = EXTERNAL_CLIENT_SCOPES;
+
 export interface OAuthClientResolution {
   clientId: string;
-  /** seeded: `name`; cimd: `approvedName`, or `clientId` while never approved. */
+  /** seeded: `name`; cimd: `approvedName`, or `clientId` while no document was verified. */
   displayName: string;
   /** cimd: lower-cased hostname of `client_id`; seeded: null. */
   metadataHost: string | null;
-  /** seeded: `redirectUris`; cimd: the approved snapshot. */
+  /** seeded: `redirectUris`; cimd: `approvedRedirectUris`, from the last verified document. */
   redirectUris: readonly string[];
   allowedScopes: readonly string[];
   /** cimd: from the metadata document; seeded: unused and empty. */
@@ -25,6 +35,12 @@ export interface OAuthClientResolution {
   trusted: boolean;
   firstParty: boolean;
   status: OAuthClientStatus;
+  /**
+   * Not stored: true for every external client and for `crowi-mcp`. Such a
+   * client's codes and tokens are always bound to the MCP resource, never
+   * device-flow, and narrowed to what the user chose on the consent screen.
+   */
+  mcpOnly: boolean;
 }
 
 /**
@@ -59,6 +75,18 @@ export function toOAuthClientResolution(doc: OAuthClientDocument): OAuthClientRe
   const common = { clientId, type, source, status, grantTypes: [...(doc.grantTypes ?? [])] };
 
   if (source === 'seeded') {
+    if (clientId === CROWI_MCP_CLIENT_ID) {
+      return {
+        ...common,
+        displayName: doc.name,
+        metadataHost: null,
+        redirectUris: [...CROWI_MCP_REDIRECT_URIS],
+        allowedScopes: [...CROWI_MCP_SCOPES],
+        trusted: false,
+        firstParty: true,
+        mcpOnly: true,
+      };
+    }
     return {
       ...common,
       displayName: doc.name,
@@ -67,6 +95,7 @@ export function toOAuthClientResolution(doc: OAuthClientDocument): OAuthClientRe
       allowedScopes: [...doc.allowedScopes],
       trusted: doc.trusted,
       firstParty: doc.firstParty,
+      mcpOnly: false,
     };
   }
 
@@ -82,6 +111,7 @@ export function toOAuthClientResolution(doc: OAuthClientDocument): OAuthClientRe
     allowedScopes: narrowToPermittedScopes(doc.allowedScopes, EXTERNAL_CLIENT_SCOPES),
     trusted: false,
     firstParty: false,
+    mcpOnly: true,
   };
 }
 

@@ -3,6 +3,7 @@
 import type { AdminUserRef, AiIntegrationClient, AiIntegrationRefusalReason } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import { getLocale } from '@paraglide/runtime.js';
+import { ChevronDown } from 'lucide-react';
 import { useId, useState } from 'react';
 
 import { Alert, AlertDescription } from '@/components/ui/alert';
@@ -19,50 +20,35 @@ import {
 } from '@/components/ui/alert-dialog';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from '@/components/ui/dialog';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
+import { summarizeOAuthScopes } from '@/lib/oauth-scope-summary';
 import {
   AiIntegrationRequestError,
-  useAddAdminAiIntegrationClient,
   useAdminAiIntegrationClients,
   useAdminAiIntegrationConnections,
-  useApproveAdminAiIntegrationClient,
   useRevokeAdminAiIntegrationClient,
 } from '@/lib/use-admin-ai-integrations';
 
 // Names, hosts, redirect URIs and client ids come from remote documents: render them as text nodes only, never as markup or links.
 
 const REFUSAL_MESSAGES: Record<AiIntegrationRefusalReason, () => string> = {
-  seeded: () => m['admin.ai_integrations.refused_seeded'](),
-  revoked: () => m['admin.ai_integrations.refused_revoked'](),
-  disabled: () => m['admin.ai_integrations.refused_disabled'](),
-  'host-not-allowed': () => m['admin.ai_integrations.refused_host_not_allowed'](),
-  'invalid-document': () => m['admin.ai_integrations.refused_invalid_document'](),
-  'unusable-record': () => m['admin.ai_integrations.refused_unusable_record'](),
-  'metadata-changed': () => m['admin.ai_integrations.refused_metadata_changed'](),
   'wrong-state': () => m['admin.ai_integrations.refused_wrong_state'](),
 };
 
-const failureMessage = (error: unknown): string => {
-  if (error instanceof AiIntegrationRequestError) {
-    if (error.reason) return REFUSAL_MESSAGES[error.reason]();
-    if (error.status === 400) return m['admin.ai_integrations.add_invalid_url']();
-    if (error.status === 503) return m['admin.ai_integrations.add_unavailable']();
-  }
-  return m['admin.ai_integrations.action_failed']();
-};
-
-const STATUS_LABELS: Record<AiIntegrationClient['status'], () => string> = {
-  pending: () => m['admin.ai_integrations.status_pending'](),
-  active: () => m['admin.ai_integrations.status_active'](),
-  revoked: () => m['admin.ai_integrations.status_revoked'](),
-};
+const failureMessage = (error: unknown): string =>
+  error instanceof AiIntegrationRequestError && error.reason ? REFUSAL_MESSAGES[error.reason]() : m['admin.ai_integrations.action_failed']();
 
 const formatDate = (value: string | null): string => (value ? new Date(value).toLocaleString(getLocale() === 'ja' ? 'ja-JP' : 'en-US') : '—');
 
 const userLabel = (user: AdminUserRef): string =>
   user.username ? `${user.name ?? user.username} (@${user.username})` : m['admin.ai_integrations.deleted_user']({ id: user.id });
+
+/** At most one mark: a revoked client, or a row left pending that nobody is connected through. A pending row still in use needs none. */
+const statusMark = (client: AiIntegrationClient): string | null => {
+  if (client.status === 'revoked') return m['admin.ai_integrations.status_revoked']();
+  if (client.status === 'pending' && client.connectionCount === 0) return m['admin.ai_integrations.status_not_connected']();
+  return null;
+};
 
 function Badge({ children }: { children: React.ReactNode }) {
   return <span className="bg-muted shrink-0 rounded px-1.5 py-0.5 text-xs font-medium">{children}</span>;
@@ -70,24 +56,10 @@ function Badge({ children }: { children: React.ReactNode }) {
 
 function Item({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="min-w-0 sm:grid sm:grid-cols-[14rem_1fr] sm:gap-2">
+    <div className="min-w-0 sm:grid sm:grid-cols-[12rem_1fr] sm:gap-2">
       <dt className="text-muted-foreground">{label}</dt>
-      <dd className="min-w-0 break-all">{children}</dd>
+      <dd className="min-w-0 wrap-anywhere">{children}</dd>
     </div>
-  );
-}
-
-function UriList({ uris, newUris = [] }: { uris: string[]; newUris?: string[] }) {
-  if (uris.length === 0) return '—';
-  return (
-    <ul>
-      {uris.map((uri) => (
-        <li key={uri} className="flex flex-wrap items-center gap-2">
-          <span className="break-all">{uri}</span>
-          {newUris.includes(uri) && <Badge>{m['admin.ai_integrations.new_badge']()}</Badge>}
-        </li>
-      ))}
-    </ul>
   );
 }
 
@@ -168,196 +140,154 @@ function ConnectionsTable({ clientId }: { clientId: string }) {
   );
 }
 
-function ClientCard({ client }: { client: AiIntegrationClient }) {
-  const headingId = useId();
-  const approve = useApproveAdminAiIntegrationClient();
+function ClientItem({ client }: { client: AiIntegrationClient }) {
   const revoke = useRevokeAdminAiIntegrationClient();
   const [failure, setFailure] = useState<string | null>(null);
 
   const external = client.source === 'cimd';
-  const approvedBefore = external && client.displayName !== null;
-  const reapproval = approvedBefore && client.status === 'pending';
-  const published = client.publishedRedirectUris ?? [];
-  const title = client.displayName ?? client.currentMetadataName ?? client.clientId;
-  const busy = approve.isPending || revoke.isPending;
+  const canRevoke = external && client.status !== 'revoked';
+  const title = client.displayName ?? client.clientId;
+  const mark = statusMark(client);
+  const scopes = summarizeOAuthScopes(client.allowedScopes);
 
-  const run = async (action: () => Promise<unknown>) => {
+  const runRevoke = async () => {
     setFailure(null);
     try {
-      await action();
+      await revoke.mutateAsync(client.clientId);
     } catch (err) {
       setFailure(failureMessage(err));
     }
   };
 
-  const actor = (user: AdminUserRef | null, at?: string | null) => {
-    if (!user) return '—';
-    return at ? `${userLabel(user)} · ${formatDate(at)}` : userLabel(user);
-  };
-
   return (
-    <article aria-labelledby={headingId} className="space-y-3 rounded-md border p-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <h3 id={headingId} className="min-w-0 font-semibold break-all">
-          {title}
-        </h3>
-        {external && client.displayName === null && client.currentMetadataName !== null && <Badge>{m['admin.ai_integrations.unapproved_badge']()}</Badge>}
-        <Badge>{STATUS_LABELS[client.status]()}</Badge>
-      </div>
+    <li>
+      <details className="group rounded-md border">
+        <summary className="hover:bg-muted/50 focus-visible:ring-ring flex cursor-pointer list-none items-start gap-3 rounded-md p-3 focus-visible:ring-2 focus-visible:outline-none [&::-webkit-details-marker]:hidden">
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span className="min-w-0 font-semibold wrap-anywhere">{title}</span>
+              {external && client.metadataHost !== null && <span className="text-muted-foreground min-w-0 text-sm wrap-anywhere">{client.metadataHost}</span>}
+              {mark && <Badge>{mark}</Badge>}
+            </div>
+            <p className="text-muted-foreground text-sm">
+              {client.connectedUserCount > 0
+                ? m['admin.ai_integrations.users_count']({ count: client.connectedUserCount })
+                : m['admin.ai_integrations.users_none']()}
+              {client.lastUsedAt !== null && (
+                <>
+                  {' · '}
+                  {m['admin.ai_integrations.last_used']({ date: formatDate(client.lastUsedAt) })}
+                </>
+              )}
+            </p>
+          </div>
+          <span className="text-muted-foreground flex shrink-0 items-center gap-1 text-sm">
+            {m['admin.ai_integrations.details']()}
+            <ChevronDown aria-hidden="true" className="size-4 group-open:rotate-180" />
+          </span>
+        </summary>
 
-      {client.status === 'pending' && (
-        <p className="text-sm">{reapproval ? m['admin.ai_integrations.redirects_changed']() : m['admin.ai_integrations.pending_help']()}</p>
-      )}
+        <div className="space-y-3 border-t p-3">
+          <dl className="space-y-1 text-sm">
+            <Item label={m['admin.ai_integrations.field_client_id']()}>{client.clientId}</Item>
+            {client.redirectUris.length > 0 && (
+              <Item label={m['admin.ai_integrations.field_redirects']()}>
+                <ul>
+                  {client.redirectUris.map((uri) => (
+                    <li key={uri}>{uri}</li>
+                  ))}
+                </ul>
+              </Item>
+            )}
+            {scopes.length > 0 && (
+              <Item label={m['admin.ai_integrations.field_scopes']()}>{scopes.join(m['admin.ai_integrations.scope_summary_separator']())}</Item>
+            )}
+            {client.requestedBy && <Item label={m['admin.ai_integrations.field_requested_by']()}>{userLabel(client.requestedBy)}</Item>}
+            {client.lastAuthorizedAt && <Item label={m['admin.ai_integrations.field_last_authorized_at']()}>{formatDate(client.lastAuthorizedAt)}</Item>}
+            <Item label={m['admin.ai_integrations.field_created_at']()}>{formatDate(client.createdAt)}</Item>
+            {(client.revokedBy || client.revokedAt) && (
+              <Item label={m['admin.ai_integrations.field_revoked_by']()}>
+                {[client.revokedBy ? userLabel(client.revokedBy) : null, client.revokedAt ? formatDate(client.revokedAt) : null]
+                  .filter((part) => part !== null)
+                  .join(' · ')}
+              </Item>
+            )}
+          </dl>
+          {client.lastUsedAt !== null && <p className="text-muted-foreground text-xs">{m['admin.ai_integrations.last_used_help']()}</p>}
 
-      <dl className="space-y-1 text-sm">
-        {client.metadataHost !== null && <Item label={m['admin.ai_integrations.field_host']()}>{client.metadataHost}</Item>}
-        {client.displayName !== null && client.currentMetadataName !== null && (
-          <Item label={m['admin.ai_integrations.field_current_name']()}>{client.currentMetadataName}</Item>
-        )}
-        <Item label={m['admin.ai_integrations.field_client_id']()}>{client.clientId}</Item>
-        <Item label={m['admin.ai_integrations.field_source']()}>
-          {external ? m['admin.ai_integrations.source_cimd']() : m['admin.ai_integrations.source_seeded']()}
-        </Item>
-        <Item label={m['admin.ai_integrations.field_redirects']()}>
-          <UriList uris={client.redirectUris} />
-        </Item>
-        {external && (
-          <Item label={m['admin.ai_integrations.field_published_redirects']()}>
-            <UriList uris={published} newUris={approvedBefore ? published.filter((uri) => !client.redirectUris.includes(uri)) : []} />
-          </Item>
-        )}
-        <Item label={m['admin.ai_integrations.field_scopes']()}>{client.allowedScopes.join(' ') || '—'}</Item>
-        {external && (
-          <>
-            <Item label={m['admin.ai_integrations.field_requested_by']()}>{actor(client.requestedBy)}</Item>
-            <Item label={m['admin.ai_integrations.field_added_by']()}>{actor(client.addedBy)}</Item>
-            <Item label={m['admin.ai_integrations.field_approved_by']()}>{actor(client.approvedBy, client.approvedAt)}</Item>
-            <Item label={m['admin.ai_integrations.field_revoked_by']()}>{actor(client.revokedBy, client.revokedAt)}</Item>
-            <Item label={m['admin.ai_integrations.field_metadata_fetched_at']()}>{formatDate(client.metadataFetchedAt)}</Item>
-          </>
-        )}
-        <Item label={m['admin.ai_integrations.field_created_at']()}>{formatDate(client.createdAt)}</Item>
-        <Item label={m['admin.ai_integrations.field_last_authorized_at']()}>{formatDate(client.lastAuthorizedAt)}</Item>
-        <Item label={m['admin.ai_integrations.field_last_token_at']()}>{formatDate(client.lastUsedAt)}</Item>
-        <Item label={m['admin.ai_integrations.field_connections']()}>
-          {m['admin.ai_integrations.connection_counts']({ connections: client.connectionCount, users: client.connectedUserCount })}
-        </Item>
-      </dl>
+          {failure && (
+            <Alert variant="destructive">
+              <AlertDescription>{failure}</AlertDescription>
+            </Alert>
+          )}
 
-      {failure && (
-        <Alert variant="destructive">
-          <AlertDescription>{failure}</AlertDescription>
-        </Alert>
-      )}
-
-      <div className="flex flex-wrap gap-2">
-        {external && client.status === 'pending' && (
-          <Button
-            type="button"
-            size="sm"
-            disabled={busy}
-            onClick={() =>
-              run(() =>
-                approve.mutateAsync({
-                  clientId: client.clientId,
-                  publishedRedirectUris: published,
-                  // `currentMetadataName` is null exactly when the published name equals the approved one.
-                  metadataName: client.currentMetadataName ?? client.displayName ?? '',
-                }),
-              )
-            }
-          >
-            {m['admin.ai_integrations.approve']()}
-          </Button>
-        )}
-        {external && client.status !== 'revoked' && (
-          <AlertDialog>
-            <AlertDialogTrigger asChild>
-              <Button type="button" variant="destructive" size="sm" disabled={busy}>
-                {m['admin.ai_integrations.revoke']()}
-              </Button>
-            </AlertDialogTrigger>
-            <AlertDialogContent>
-              <AlertDialogHeader>
-                <AlertDialogTitle>{m['admin.ai_integrations.revoke_dialog_title']()}</AlertDialogTitle>
-                <AlertDialogDescription className="break-all">{m['admin.ai_integrations.revoke_dialog_warn']({ name: title })}</AlertDialogDescription>
-              </AlertDialogHeader>
-              <AlertDialogFooter>
-                <AlertDialogCancel>{m['admin.ai_integrations.revoke_dialog_cancel']()}</AlertDialogCancel>
-                <AlertDialogAction onClick={() => run(() => revoke.mutateAsync(client.clientId))}>
-                  {m['admin.ai_integrations.revoke_dialog_confirm']()}
-                </AlertDialogAction>
-              </AlertDialogFooter>
-            </AlertDialogContent>
-          </AlertDialog>
-        )}
-        {client.connectionCount > 0 && <ClientConnectionsDialog clientId={client.clientId} name={title} />}
-      </div>
-    </article>
+          {(client.connectionCount > 0 || canRevoke) && (
+            <div className="flex flex-wrap gap-2">
+              {client.connectionCount > 0 && <ClientConnectionsDialog clientId={client.clientId} name={title} />}
+              {canRevoke && (
+                <AlertDialog>
+                  <AlertDialogTrigger asChild>
+                    <Button type="button" variant="destructive" size="sm" disabled={revoke.isPending}>
+                      {m['admin.ai_integrations.revoke']()}
+                    </Button>
+                  </AlertDialogTrigger>
+                  <AlertDialogContent>
+                    <AlertDialogHeader>
+                      <AlertDialogTitle>{m['admin.ai_integrations.revoke_dialog_title']()}</AlertDialogTitle>
+                      <AlertDialogDescription className="wrap-anywhere">
+                        {m['admin.ai_integrations.revoke_dialog_warn']({ name: title })}
+                      </AlertDialogDescription>
+                    </AlertDialogHeader>
+                    <AlertDialogFooter>
+                      <AlertDialogCancel>{m['admin.ai_integrations.revoke_dialog_cancel']()}</AlertDialogCancel>
+                      <AlertDialogAction onClick={runRevoke}>{m['admin.ai_integrations.revoke_dialog_confirm']()}</AlertDialogAction>
+                    </AlertDialogFooter>
+                  </AlertDialogContent>
+                </AlertDialog>
+              )}
+            </div>
+          )}
+        </div>
+      </details>
+    </li>
   );
 }
 
-const ADD_OUTCOME_MESSAGES = {
-  added: () => m['admin.ai_integrations.add_added'](),
-  approved: () => m['admin.ai_integrations.add_approved'](),
-  updated: () => m['admin.ai_integrations.add_updated'](),
-};
-
-export function AddClientByUrlForm() {
-  const add = useAddAdminAiIntegrationClient();
-  const [url, setUrl] = useState('');
-  const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null);
-  const inputId = useId();
-  const helpId = useId();
-
-  const handleSubmit = async (event: React.FormEvent) => {
-    event.preventDefault();
-    const clientId = url.trim();
-    if (!clientId || add.isPending) return;
-    setResult(null);
-    try {
-      const { outcome } = await add.mutateAsync(clientId);
-      setResult({ ok: true, message: ADD_OUTCOME_MESSAGES[outcome]() });
-      setUrl('');
-    } catch (err) {
-      setResult({ ok: false, message: failureMessage(err) });
-    }
-  };
-
+function ClientSection({ heading, lead, empty, clients }: { heading: string; lead?: string; empty?: string; clients: AiIntegrationClient[] }) {
+  const headingId = useId();
+  if (clients.length === 0 && !empty) return null;
   return (
-    // The server is the only judge of what a valid client URL is.
-    <form onSubmit={handleSubmit} noValidate className="space-y-2">
-      <Label htmlFor={inputId}>{m['admin.ai_integrations.add_label']()}</Label>
-      <div className="flex flex-col gap-2 sm:flex-row">
-        <Input id={inputId} type="url" value={url} onChange={(event) => setUrl(event.target.value)} aria-describedby={helpId} />
-        <Button type="submit" disabled={add.isPending || url.trim() === ''}>
-          {m['admin.ai_integrations.add_submit']()}
-        </Button>
+    <section aria-labelledby={headingId} className="space-y-2">
+      <div>
+        <h3 id={headingId} className="font-semibold">
+          {heading}
+        </h3>
+        {lead && <p className="text-muted-foreground text-xs">{lead}</p>}
       </div>
-      <p id={helpId} className="text-muted-foreground text-xs">
-        {m['admin.ai_integrations.add_help']()}
-      </p>
-      {result && (
-        <Alert variant={result.ok ? 'success' : 'destructive'} role={result.ok ? 'status' : 'alert'}>
-          <AlertDescription>{result.message}</AlertDescription>
-        </Alert>
+      {clients.length === 0 ? (
+        <p className="text-muted-foreground text-sm">{empty}</p>
+      ) : (
+        <ul className="space-y-2">
+          {clients.map((client) => (
+            <ClientItem key={client.clientId} client={client} />
+          ))}
+        </ul>
       )}
-    </form>
+    </section>
   );
 }
 
 export function AiIntegrationClientInventory() {
   const { data, isLoading, error } = useAdminAiIntegrationClients();
+  const external = data?.clients.filter((client) => client.source === 'cimd') ?? [];
+  const seeded = data?.clients.filter((client) => client.source === 'seeded') ?? [];
 
   return (
     <section className="space-y-4">
       <div>
         <h2 className="text-lg font-semibold">{m['admin.ai_integrations.clients_heading']()}</h2>
         <p className="text-muted-foreground text-sm">{m['admin.ai_integrations.clients_lead']()}</p>
-        <p className="text-muted-foreground text-xs">{m['admin.ai_integrations.connections_help']()}</p>
       </div>
-
-      <AddClientByUrlForm />
 
       {isLoading && <LoadingSpinner />}
       {error && (
@@ -366,9 +296,17 @@ export function AiIntegrationClientInventory() {
         </Alert>
       )}
       {data?.truncated && <p className="text-muted-foreground text-sm">{m['admin.ai_integrations.clients_truncated']()}</p>}
-      {data?.clients.map((client) => (
-        <ClientCard key={client.clientId} client={client} />
-      ))}
+      {data && (
+        <>
+          <ClientSection
+            heading={m['admin.ai_integrations.section_external']()}
+            lead={m['admin.ai_integrations.connections_help']()}
+            empty={m['admin.ai_integrations.external_empty']()}
+            clients={external}
+          />
+          <ClientSection heading={m['admin.ai_integrations.section_seeded']()} clients={seeded} />
+        </>
+      )}
     </section>
   );
 }

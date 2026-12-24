@@ -1,0 +1,33 @@
+import { ISSUABLE_SCOPES, isExplicitPermissionScope } from '@crowi/api-contract';
+import { describe, expect, it } from 'vitest';
+
+import { summarizeOAuthScopes } from './oauth-scope-summary';
+
+describe('summarizeOAuthScopes', () => {
+  it.each([
+    [['write', 'read', 'pages:read', 'pages:write'], ['Wiki 全体の読み書き']],
+    [['read', 'pages:read'], ['Wiki 全体の読み取り']],
+    [['pages:write', 'pages:read'], ['ページの読み書き']],
+    [['pages:read'], ['ページの読み取り']],
+    [['pages:write'], ['ページの書き込み']],
+    [
+      ['pages:read', 'page-access:propose'],
+      ['ページの読み取り', '権限の変更の提案'],
+    ],
+    [['roles:propose'], ['権限の変更の提案']],
+  ])('summarizes %j', (scopes, expected) => {
+    expect(summarizeOAuthScopes(scopes)).toEqual(expected);
+  });
+
+  it('summarizes the first-party apps by their current scopes', () => {
+    // crowi-cli: every issuable scope; crowi-ios: the same without the explicit permission scopes; crowi-mcp: pages only.
+    expect(summarizeOAuthScopes(ISSUABLE_SCOPES)).toEqual(['Wiki 全体の読み書き', '権限の変更の提案']);
+    expect(summarizeOAuthScopes(ISSUABLE_SCOPES.filter((scope) => !isExplicitPermissionScope(scope)))).toEqual(['Wiki 全体の読み書き']);
+    expect(summarizeOAuthScopes(['pages:read', 'pages:write'])).toEqual(['ページの読み書き']);
+  });
+
+  it('shows scope names when no phrase applies', () => {
+    expect(summarizeOAuthScopes(['comments:read', 'custom'])).toEqual(['comments:read', 'custom']);
+    expect(summarizeOAuthScopes([])).toEqual([]);
+  });
+});

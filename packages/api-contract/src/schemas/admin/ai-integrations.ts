@@ -8,7 +8,8 @@ import { z } from '@hono/zod-openapi';
 import { ConflictErrorSchema } from '../common';
 
 const ClientIdSchema = z.string().min(1).max(4096);
-const ScopeCapSchema = z.enum(['read', 'read_write']);
+/** The administrator's cap on what external clients may do; also what `GET /me/mcp-connection` reports. */
+export const ScopeCapSchema = z.enum(['read', 'read_write']);
 
 export const AiIntegrationPolicySchema = z.object({
   enabled: z.boolean(),
@@ -43,20 +44,16 @@ export const AiIntegrationClientSchema = z.object({
   status: z.enum(['pending', 'active', 'revoked']),
   displayName: z.string().nullable(),
   metadataHost: z.string().nullable(),
-  /** The name the metadata document publishes now, only when it differs from the approved one. */
-  currentMetadataName: z.string().nullable(),
   redirectUris: z.array(z.string()),
-  publishedRedirectUris: z.array(z.string()).nullable(),
-  metadataFetchedAt: z.string().datetime().nullable(),
   allowedScopes: z.array(z.string()),
   requestedBy: AdminUserRefSchema.nullable(),
-  addedBy: AdminUserRefSchema.nullable(),
-  approvedBy: AdminUserRefSchema.nullable(),
   revokedBy: AdminUserRefSchema.nullable(),
-  approvedAt: z.string().datetime().nullable(),
   revokedAt: z.string().datetime().nullable(),
   lastAuthorizedAt: z.string().datetime().nullable(),
-  /** Last code exchange or refresh; not advanced by each MCP request. */
+  /**
+   * When a token was last issued (code exchange or refresh, roughly hourly while in use); not advanced by each MCP request.
+   * External clients: the newer of the row's own record and the active tokens; first-party apps: the active tokens only.
+   */
   lastUsedAt: z.string().datetime().nullable(),
   createdAt: z.string().datetime(),
   connectionCount: z.number().int().nonnegative(),
@@ -70,18 +67,6 @@ export const ListAiIntegrationClientsResponseSchema = z.object({
 
 export const AiIntegrationClientRequestSchema = z.object({
   clientId: ClientIdSchema,
-});
-
-/** `publishedRedirectUris` and `metadataName` are what the administrator was looking at; a mismatch refuses the approval. */
-export const ApproveAiIntegrationClientRequestSchema = z.object({
-  clientId: ClientIdSchema,
-  publishedRedirectUris: z.array(z.string()),
-  metadataName: z.string(),
-});
-
-export const AddAiIntegrationClientResponseSchema = z.object({
-  outcome: z.enum(['added', 'approved', 'updated']),
-  clientId: z.string(),
 });
 
 export const AiIntegrationClientStatusResponseSchema = z.object({
@@ -107,16 +92,7 @@ export const ListAiIntegrationConnectionsResponseSchema = z.object({
   truncated: z.boolean(),
 });
 
-export const AiIntegrationRefusalReasonSchema = z.enum([
-  'seeded',
-  'revoked',
-  'disabled',
-  'host-not-allowed',
-  'invalid-document',
-  'unusable-record',
-  'metadata-changed',
-  'wrong-state',
-]);
+export const AiIntegrationRefusalReasonSchema = z.enum(['wrong-state']);
 
 export const AiIntegrationClientRefusedErrorSchema = ConflictErrorSchema.extend({
   error: z.object({
@@ -134,8 +110,6 @@ export type AdminUserRef = z.infer<typeof AdminUserRefSchema>;
 export type AiIntegrationClient = z.infer<typeof AiIntegrationClientSchema>;
 export type ListAiIntegrationClientsResponse = z.infer<typeof ListAiIntegrationClientsResponseSchema>;
 export type AiIntegrationClientRequest = z.infer<typeof AiIntegrationClientRequestSchema>;
-export type ApproveAiIntegrationClientRequest = z.infer<typeof ApproveAiIntegrationClientRequestSchema>;
-export type AddAiIntegrationClientResponse = z.infer<typeof AddAiIntegrationClientResponseSchema>;
 export type AiIntegrationClientStatusResponse = z.infer<typeof AiIntegrationClientStatusResponseSchema>;
 export type AiIntegrationConnection = z.infer<typeof AiIntegrationConnectionSchema>;
 export type ListAiIntegrationConnectionsResponse = z.infer<typeof ListAiIntegrationConnectionsResponseSchema>;

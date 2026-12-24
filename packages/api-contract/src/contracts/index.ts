@@ -13,6 +13,7 @@ export * from './email-change';
 export * from './me';
 export * from './access-token';
 export * from './oauth-session';
+export * from './mcp-connection';
 export * from './oauth';
 export * from './user';
 export * from './bookmark';

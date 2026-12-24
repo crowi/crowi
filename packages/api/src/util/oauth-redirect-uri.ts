@@ -21,7 +21,7 @@ import type { OAuthClientResolution } from 'src/service/oauth-client-resolver';
  *  - **Exact match**: the requested URI equals one of the client's
  *    `redirectUris` (string equality), preventing open-redirect to an attacker
  *    origin. This is the only rule an external (`cimd`) client reaches, and
- *    only for `https:`; its `redirectUris` are the approved snapshot.
+ *    only for `https:`; its `redirectUris` come from the last verified document.
  *
  * Anything that does not parse as a URL is rejected outright (before any
  * of the rules above run).

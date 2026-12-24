@@ -237,12 +237,56 @@ function splice(text: string, edits: readonly Replacement[]): string {
   return parts.join('');
 }
 
+/** Where the newlines `text` ends with start. */
+const trailingNewlinesStart = (text: string): number => {
+  let at = text.length;
+  while (at > 0 && text[at - 1] === '\n') at -= 1;
+  return at;
+};
+
+/** `ops` on `aligned`, moved onto `ours`, which is `aligned` with fewer newlines at its end. */
+function onShorterEnd(ops: readonly LiveTextOp[], aligned: string, ours: string): LiveTextOp[] {
+  const reaching = ops.filter((op) => op.index + op.deleteLength > ours.length);
+  if (reaching.length === 0) return [...ops];
+  const index = Math.min(ours.length, reaching[0].index);
+  const end = splice(
+    aligned.slice(index),
+    reaching.map((op) => ({ start: op.index - index, end: op.index - index + op.deleteLength, text: op.insert })),
+  );
+  const kept = ops.filter((op) => op.index + op.deleteLength <= ours.length);
+  return [...kept, { index, deleteLength: ours.length - index, insert: end }];
+}
+
 /**
  * Move the prepared change onto `ours`. Synchronous: the caller applies the ops to the document it read `ours` from
  * without letting anything else run in between. A hunk `ours` already holds produces no op. `ops` are in ascending
  * order, so they are applied from the last to the first.
+ *
+ * Blank lines added or removed at the very end of `ours` are invisible in the editor, yet count as an unsaved edit of
+ * the last line. When they are what stands in the way, the change is merged as if `ours` ended the way `base` does, and
+ * the end `ours` has is kept.
  */
 export function mergeWithOurs(prepared: PreparedTheirs, ours: string): LiveMergeResult {
+  const { base, theirs } = prepared;
+  const direct = mergeHunks(prepared, ours);
+  if (direct.kind !== 'conflict') return direct;
+  const baseEnd = base.slice(trailingNewlinesStart(base));
+  const aligned = ours.slice(0, trailingNewlinesStart(ours)) + baseEnd;
+  // A writer that changed the end as well is not second-guessed: which blank lines are whose cannot be told apart.
+  if (aligned === ours || theirs.slice(trailingNewlinesStart(theirs)) !== baseEnd) return direct;
+  const result = mergeHunks(prepared, aligned);
+  if (result.kind !== 'clean') return direct;
+
+  // A longer `ours` starts with `aligned`, so the ops hold for it as they are.
+  const ops = aligned.length > ours.length ? onShorterEnd(result.ops, aligned, ours) : result.ops;
+  const merged = splice(
+    ours,
+    ops.map((op) => ({ start: op.index, end: op.index + op.deleteLength, text: op.insert })),
+  );
+  return merged === '' ? direct : { kind: 'clean', merged, ops };
+}
+
+function mergeHunks(prepared: PreparedTheirs, ours: string): LiveMergeResult {
   const { base } = prepared;
   if (ours.length > LIVE_WRITE_MAX_CHARS) return { kind: 'too-complex' };
   const unsaved = lineHunks(base, ours, LIVE_WRITE_MAX_SYNC_DIFF_CHARS);

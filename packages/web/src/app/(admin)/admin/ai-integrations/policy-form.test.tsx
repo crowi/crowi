@@ -97,6 +97,15 @@ describe('AiIntegrationPolicyForm', () => {
     expect(mutateAsync).toHaveBeenCalledWith({ enabled: false, allowedHosts: ['muse.ai'], scopeCap: 'read_write' });
   });
 
+  it('explains that an allowed host is the only admission and which hosts not to allow', () => {
+    render(<AiIntegrationPolicyForm policy={POLICY} />);
+    const help = document.getElementById('ai-integrations-hosts-help');
+    expect(help).toHaveTextContent(
+      'ここにある host のサービスは、利用者が同意すれば接続できます。host 名は完全一致で照合し、下位ドメインは含みません。誰でもファイルを公開できる host は許可しないでください。',
+    );
+    expect(hosts().getAttribute('aria-describedby')?.split(' ')).toContain('ai-integrations-hosts-help');
+  });
+
   it('warns instead of showing URLs when the endpoints cannot be built', () => {
     const { container } = render(<AiIntegrationEndpoints endpoints={null} />);
     expect(screen.getByRole('alert')).toHaveTextContent(m['admin.ai_integrations.endpoints_unavailable']());
