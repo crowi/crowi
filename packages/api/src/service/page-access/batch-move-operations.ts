@@ -23,6 +23,7 @@ import {
 } from 'src/models/batch-move';
 import type { PageDocument } from 'src/models/page';
 import { isLowercaseObjectIdHex, objectIdHex } from 'src/models/page-access-canonical';
+import { readCurrentPolicyGrants, SnapshotIntegrityError } from 'src/models/page-access-grant';
 import { type PolicySnapshotHead, readCurrentPolicy } from 'src/models/page-access-policy';
 import type { PageHistoryEventSource } from 'src/models/page-history-event';
 import type { PageHistoryOperationDocument } from 'src/models/page-history-operation';
@@ -105,6 +106,9 @@ import {
 export const BATCH_MOVE_COMMAND = 'pages.hierarchy.batch-move';
 export const BATCH_MOVE_MODE = 'batch-move';
 export const BATCH_MOVE_REQUEST_BUDGET_MS = 25_000;
+
+/** How many policies one MANAGE decision covers between two lease renewals. */
+const STRUCTURAL_CHECK_BATCH = 20;
 
 const logger = createLogger('crowi:service:page-access:batch-move');
 
@@ -309,11 +313,24 @@ async function checkSealed(crowi: Crowi, operation: AuthorizationOperationDocume
   );
   if (twin) return stale;
 
-  const anchors: typeof moving = [];
-  for (const page of moving) {
-    const head = await readCurrentPolicy(crowi, page.pointer);
-    if (head?.anchorPageId?.equals(page.pageId)) anchors.push(page);
+  // One read per policy, each after a renewal: there may be as many policies as Pages, and a re-check that outlives
+  // its lease would start over, and fail the same way, on every resume.
+  const heads = new Map<string, PolicySnapshotHead>();
+  const targets: StructuralTarget[] = [];
+  for (const [hex, pointer] of pointers) {
+    if ((await renew()) === 'lease-lost') return { ok: 'wait' };
+    const head = await readCurrentPolicy(crowi, pointer);
+    if (!head) return { ok: false, code: 'policy-unusable' };
+    heads.set(hex, head);
+    if ((await renew()) === 'lease-lost') return { ok: 'wait' };
+    try {
+      targets.push({ policy: head, bindings: await readCurrentPolicyGrants(crowi, head) });
+    } catch (err) {
+      if (err instanceof SnapshotIntegrityError) return { ok: false, code: 'policy-unusable' };
+      throw err;
+    }
   }
+  const anchors = moving.filter((page) => heads.get(objectIdHex(page.pointer))?.anchorPageId?.equals(page.pageId));
 
   // The destination a Page lands in may have stopped being the actor's to move into since the re-plan.
   const entries = await readBatchMoveEntries(crowi, operation._id);
@@ -328,13 +345,11 @@ async function checkSealed(crowi: Crowi, operation: AuthorizationOperationDocume
   if (arrived === 'lease-lost') return { ok: 'wait' };
   if (arrived) return stale;
 
-  const targets: StructuralTarget[] = [];
-  for (const pointer of pointers.values()) {
-    const head: PolicySnapshotHead | null = await readCurrentPolicy(crowi, pointer);
-    if (!head) return { ok: false, code: 'policy-unusable' };
-    targets.push({ policy: head });
+  let decided: Awaited<ReturnType<typeof authorizeStructuralPolicy>> = { kind: 'allow' };
+  for (let i = 0; i < targets.length && decided.kind === 'allow'; i += STRUCTURAL_CHECK_BATCH) {
+    if ((await renew()) === 'lease-lost') return { ok: 'wait' };
+    decided = await authorizeStructuralPolicy(crowi, { actorId: batch.actorId, targets: targets.slice(i, i + STRUCTURAL_CHECK_BATCH) });
   }
-  const decided = await authorizeStructuralPolicy(crowi, { actorId: batch.actorId, targets });
   if (decided.kind === 'unavailable') return { ok: false, code: 'policy-unusable' };
   if (decided.kind === 'deny') return { ok: false, code: decided.decision === 'deny-forbidden' ? 'structural-forbidden' : 'page-hidden' };
   return { ok: true };
@@ -782,7 +797,7 @@ export const batchMoveExtension: HierarchyOperationExtension = {
   },
 
   async abandon(crowi, operation, page, renew) {
-    if (page.evidence.redirectTo !== null) return unmarkSealedStub(crowi, operation, page);
+    if (page.evidence.redirectTo !== null) return (await renew?.()) === 'lease-lost' ? 'lease-lost' : unmarkSealedStub(crowi, operation, page);
     const cleared = await clearPageAccessTransition(crowi, {
       pageId: page.pageId,
       marker: page.marker,

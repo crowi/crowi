@@ -1,6 +1,8 @@
 import type { BatchMoveEntry } from '@crowi/api-contract';
 import { Types } from 'mongoose';
 import * as batchModel from 'src/models/batch-move';
+import * as grantModel from 'src/models/page-access-grant';
+import * as policyModel from 'src/models/page-access-policy';
 import { type PolicySnapshotHead, readPolicyByScope } from 'src/models/page-access-policy';
 import type { UserDocument } from 'src/models/user';
 import { runJointRenameEffects } from 'src/service/page-history/commands/rename';
@@ -21,7 +23,7 @@ import { acceptingDispatcher, armOff, armOn, loadUser, randomTag, readyPage } fr
 import { pushRevisionForTest } from 'src/test/page-write-helpers';
 import { crowi } from 'src/test/setup';
 import * as searchIndex from 'src/util/page-search-index';
-import { executeBatchMoveCommand } from './batch-move-operations';
+import { batchMoveExtension, executeBatchMoveCommand } from './batch-move-operations';
 import * as planner from './batch-move-planner';
 import * as pageTransition from './page-transition';
 
@@ -183,6 +185,43 @@ describe('batch move execution under concurrent change', () => {
 
     expect((await rowOf(x._id)).path).toBe(under('/x'));
     expect((await rowOf(child._id)).path).toBe(under('/x/y/child'));
+  });
+
+  it('keeps its lease while the sealed Pages are checked, however slow each policy read is (AC-21)', async () => {
+    const anchors = [];
+    for (const name of ['/p1', '/p2', '/p3', '/p4']) anchors.push(await anchor(name));
+    const moves = anchors.map((_, i) => move(`/p${i + 1}`, `/q${i + 1}`));
+    const token = await tokenOf(moves);
+    const key = nextKey();
+    let checking = false;
+    const recheck = batchMoveExtension.recheck;
+    jest.spyOn(batchMoveExtension, 'recheck').mockImplementation(async (...args) => {
+      checking = args[2] === 'after-mark';
+      try {
+        return await recheck(...args);
+      } finally {
+        checking = false;
+      }
+    });
+    // Each policy read takes 14 of the lease's 30 seconds: two between renewals fit, three do not.
+    let slowed = 0;
+    for (const [module, name] of [
+      [policyModel, 'readCurrentPolicy'],
+      [grantModel, 'readCurrentPolicyGrants'],
+    ] as const) {
+      const target = module as unknown as Record<string, (...args: unknown[]) => Promise<unknown>>;
+      const original = target[name];
+      jest.spyOn(target, name).mockImplementation(async (...args: unknown[]) => {
+        if (checking) {
+          slowed++;
+          await operations().updateOne({ idempotencyKey: key }, [{ $set: { 'lease.until': { $subtract: ['$lease.until', 14_000] } } }]);
+        }
+        return original(...args);
+      });
+    }
+
+    expect(await execute(moves, token, key)).toMatchObject({ kind: 'completed' });
+    expect(slowed).toBeGreaterThanOrEqual(4);
   });
 
   it('records the revision the Page moved with, not one saved before the records were rebuilt (AC-18)', async () => {

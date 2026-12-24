@@ -3,11 +3,11 @@ import { Document, Model, model, Schema, Types } from 'mongoose';
 import { ArtifactInternalError } from 'src/artifact/ingest';
 import Crowi from 'src/crowi';
 import { RENDERER_PIPELINE_VERSION } from 'src/renderer/version';
+import { type ArtifactPreWriteAccepted, getRawRevisionPointer, PageContentTypeConflictError, resolveCurrentPageBodyKind } from 'src/service/page-body-write';
+import { applyRevisionAstBudget } from 'src/util/revision-size-guard';
 import type { RevisionAuthorizationStage } from 'src/service/page-access/protected-page-write';
 import { requireRevisionReaderSnapshot, revisionReachabilityClause } from 'src/service/page-access/revision-reachability';
 import type { PageVersionEvidence } from 'src/service/page-authorization-evaluator';
-import { type ArtifactPreWriteAccepted, getRawRevisionPointer, PageContentTypeConflictError, resolveCurrentPageBodyKind } from 'src/service/page-body-write';
-import { applyRevisionAstBudget } from 'src/util/revision-size-guard';
 import { actorFromUser } from 'src/util/ts-rest-helpers';
 import { PageDocument } from './page';
 // import Debug from 'debug'

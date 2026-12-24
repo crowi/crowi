@@ -4,11 +4,12 @@ import Crowi from 'src/crowi';
 import type { PageDocument } from 'src/models/page';
 import type { PageHistoryEventSource } from 'src/models/page-history-event';
 import type { PageHistoryOperationDocument } from 'src/models/page-history-operation';
-import type { UserDocument } from 'src/models/user';
-import { systemPageCreation } from 'src/service/page-authorization-write';
+
 import { allocateContentSequence, readHistoryTrackingState } from '../content-sequence';
 import { hasOperationCompletionEvidence, type StrandedTransitionAction } from '../operation';
 import { type PageTransitionOutcome, runPageTransition } from '../transition';
+import type { UserDocument } from 'src/models/user';
+import { systemPageCreation } from 'src/service/page-authorization-write';
 
 /**
  * RFC-0021 Phase 2c-2a — rename as a history-producing command.
@@ -148,7 +149,6 @@ export async function createJointRedirectStub(
   const Page = crowi.model('Page');
   const occupant = (await Page.findOne({ path: input.fromPath }).read('primary').exec()) as PageDocument | null;
   if (occupant && (!occupant._id.equals(input.stubId) || occupant.revision)) return occupant._id.equals(input.stubId);
-  // Also finishes this stub when an earlier call inserted it and stopped before its first Revision.
   const create = () =>
     Page.createPage(input.fromPath, `redirect ${input.toPath}`, input.user as UserDocument | null, {
       creation: systemPageCreation('redirect-stub'),
@@ -167,7 +167,9 @@ export async function createJointRedirectStub(
   } catch {
     const readBack = (await Page.findById(input.stubId).read('primary').exec()) as PageDocument | null;
     if (readBack === null || readBack.path !== input.fromPath || readBack.redirectTo !== input.toPath) return false;
-    if (!readBack.revision) await create();
+    // One more try gives a stub a stopped call inserted its first Revision. A stub without one is still this move's
+    // stub: failing here would leave the moved Page sealed with nothing that can resume it.
+    if (!readBack.revision) await create().catch(() => undefined);
     return true;
   }
 }
