@@ -11,9 +11,20 @@
 import { Client } from '@elastic/elasticsearch';
 
 type ClientOptions = NonNullable<ConstructorParameters<typeof Client>[0]>;
-import type { SearchDriver, SearchHits, SearchQuery, SearchableDoc, PluginLogger, StateCell, SearchRebuildOptions } from '@crowi/plugin-api';
+import type {
+  SearchDriver,
+  SearchDriverCapabilities,
+  SearchHit,
+  SearchPosition,
+  SearchHits,
+  SearchQuery,
+  SearchableDoc,
+  PluginLogger,
+  StateCell,
+  SearchRebuildOptions,
+} from '@crowi/plugin-api';
 import { parseQuery } from './parse-query';
-import { accessClaimKey, buildSearchBody, type FunctionScoreParams } from './query-builder';
+import { accessClaimKey, buildSearchBody, buildTimeSortedSearchBody, hasPositiveTerm, type FunctionScoreParams } from './query-builder';
 import defaultMapping from './mappings/default.json';
 import kuromojiOverlay from './mappings/kuromoji.json';
 import sudachiOverlay from './mappings/sudachi.json';
@@ -178,6 +189,32 @@ export function createElasticsearchDriver(cell: StateCell<ESDriverState>, deps: 
     return value;
   };
 
+  async function queryTimeSorted(client: Client, aliasName: string, q: SearchQuery): Promise<SearchHits> {
+    const parsed = parseQuery(q.q);
+    const size = Math.max(1, Math.floor(clampLimit(q.limit)));
+    // Built before the no-term shortcut so an unusable authorization input is rejected whatever the keyword.
+    const body = buildTimeSortedSearchBody({
+      parsed,
+      pathPrefix: q.pathPrefix,
+      viewer: q.viewer,
+      authorization: q.authorization,
+      grants: q.grants,
+      size,
+      after: q.after,
+      updatedAtMax: q.updatedAtMax,
+    });
+    if (!hasPositiveTerm(parsed)) return { total: 0, hits: [] };
+
+    const response = await client.search({
+      index: aliasName,
+      // A shard that could not answer would leave a hole the next position skips over.
+      allow_partial_search_results: false,
+      ...body,
+    } as unknown as Parameters<Client['search']>[0]);
+
+    return { total: 0, ...readTimeSortedHits(response as unknown as TimeSortedResponseBody, size, q.after) };
+  }
+
   const driver: ElasticsearchDriver = {
     // Getters off the cell: `reconfigure` swaps it, so these must
     // always reflect the *current* state, not a boot-time literal.
@@ -241,9 +278,18 @@ export function createElasticsearchDriver(cell: StateCell<ESDriverState>, deps: 
       });
     },
 
+    async capabilities(): Promise<SearchDriverCapabilities> {
+      return cell.withValue(async ({ client, aliasName }) => {
+        if (!client) return { timeSort: false, timeSortUnavailableReason: 'not-configured' };
+        if (!(await checkUsableIndex(client, aliasName, log))) return { timeSort: false, timeSortUnavailableReason: 'rebuild-required' };
+        return timeSortCapabilities(await client.indices.getMapping({ index: aliasName }));
+      });
+    },
+
     async query(q: SearchQuery): Promise<SearchHits> {
       return cell.withValue(async (state) => {
         const { client, aliasName } = snapshot(state);
+        if (q.sort === 'updatedAtDesc') return queryTimeSorted(client, aliasName, q);
         const page = q.page && q.page > 0 ? q.page : 1;
         const limit = clampLimit(q.limit);
         const from = (page - 1) * limit;
@@ -472,6 +518,63 @@ function readExactTotal(response: SearchResponseEnvelope): number {
   if (typeof raw === 'number') return raw;
   if (raw && typeof raw.value === 'number' && (raw.relation === undefined || raw.relation === 'eq')) return raw.value;
   throw new Error(`${MODULE}: search did not return an exact total`);
+}
+
+/** How long a saved page may take to become searchable (refresh interval plus the asynchronous index write). */
+const INDEX_LAG_MS = 10_000;
+
+const PAGE_ID_RE = /^[0-9a-f]{24}$/;
+
+/** Whether `a` comes strictly after `b` in the newest-first order. */
+const isOlderPosition = (a: { time: number; id: string }, b: { time: number; id: string }): boolean => a.time < b.time || (a.time === b.time && a.id < b.id);
+
+/**
+ * The hits of a time-sorted search. Anything but a completed answer whose
+ * sort values are well formed and strictly descending is a failed query: a
+ * position taken from it could skip pages.
+ */
+function readTimeSortedHits(response: TimeSortedResponseBody, size: number, after: SearchPosition | undefined): { hits: SearchHit[]; next?: SearchPosition } {
+  const rawHits = response.hits?.hits;
+  if (response.timed_out !== false || response._shards?.failed !== 0 || !Array.isArray(rawHits) || rawHits.length > size) {
+    throw new Error(`${MODULE}: time-sorted search did not complete`);
+  }
+  let previous = after ? { time: Date.parse(after.updatedAt), id: after.id } : undefined;
+  const hits = rawHits.map((hit) => {
+    const [time, id] = Array.isArray(hit.sort) ? hit.sort : [];
+    const path = (hit._source as { path?: unknown } | undefined)?.path;
+    const date = typeof time === 'number' ? new Date(time) : undefined;
+    if (!date || Number.isNaN(date.getTime()) || typeof id !== 'string' || !PAGE_ID_RE.test(id) || String(hit._id) !== id || typeof path !== 'string') {
+      throw new Error(`${MODULE}: time-sorted search returned an unreadable hit`);
+    }
+    const position = { time: date.getTime(), id };
+    if (previous && !isOlderPosition(position, previous)) throw new Error(`${MODULE}: time-sorted search returned hits out of order`);
+    previous = position;
+    return { id, path, updatedAt: date.toISOString() };
+  });
+  const last = hits.length === size ? hits[hits.length - 1] : undefined;
+  return { hits, ...(last ? { next: { updatedAt: last.updatedAt, id: last.id } } : {}) };
+}
+
+/**
+ * Whether the mapping behind the alias is one the time-sorted search may run
+ * on: a single index built from the current mapping. An index that only
+ * gained these fields through dynamic mapping lacks the marker and would
+ * silently answer from a partial backfill.
+ */
+function timeSortCapabilities(response: unknown): SearchDriverCapabilities {
+  if (!isPlainObject(response)) throw new Error(`${MODULE}: unreadable mapping response`);
+  const rebuildRequired: SearchDriverCapabilities = { timeSort: false, timeSortUnavailableReason: 'rebuild-required' };
+  const entries = Object.values(response);
+  if (entries.length !== 1) return rebuildRequired;
+  const mappings = isPlainObject(entries[0]) ? entries[0].mappings : undefined;
+  if (!isPlainObject(mappings)) throw new Error(`${MODULE}: unreadable mapping response`);
+  const properties = isPlainObject(mappings.properties) ? mappings.properties : {};
+  const pageId = properties.page_id;
+  const eligible = properties.feed_time_eligible;
+  const marker = isPlainObject(mappings._meta) ? mappings._meta.crowi_feed_time_sort : undefined;
+  if (!isPlainObject(pageId) || pageId.type !== 'keyword' || pageId.doc_values === false) return rebuildRequired;
+  if (!isPlainObject(eligible) || eligible.type !== 'boolean' || marker !== 1) return rebuildRequired;
+  return { timeSort: true, indexLagMs: INDEX_LAG_MS };
 }
 
 const DEFAULT_LIMIT = 50;
@@ -782,12 +885,17 @@ export const ES_FIELDS = {
   likeCount: 'like_count',
   createdAt: 'created_at',
   updatedAt: 'updated_at',
+  pageId: 'page_id',
+  feedTimeEligible: 'feed_time_eligible',
   effectivePolicyId: 'effective_policy_id',
   accessGeneration: 'access_generation',
   accessClaimKey: 'access_claim_key',
 } as const;
 
 interface EsPageSource {
+  page_id: string;
+  /** Whether `updated_at` is a real stored date; only such documents take part in the time-sorted search. */
+  feed_time_eligible: boolean;
   path: string;
   body: string;
   username?: string;
@@ -811,7 +919,12 @@ interface EsPageSource {
  */
 export function docToEsSource(doc: SearchableDoc): EsPageSource {
   const meta = (doc.meta ?? {}) as Record<string, unknown>;
+  const rawUpdatedAt = meta.updated_at ?? meta.updatedAt;
+  const hasValidDate = rawUpdatedAt instanceof Date && !Number.isNaN(rawUpdatedAt.getTime());
   const source: EsPageSource = {
+    page_id: doc.id,
+    // The flag, where the caller has one, records the stored type, which a cast `Date` no longer shows.
+    feed_time_eligible: hasValidDate && (meta.feed_time_eligible === undefined || meta.feed_time_eligible === true),
     path: doc.path,
     body: doc.body,
   };
@@ -829,7 +942,7 @@ export function docToEsSource(doc: SearchableDoc): EsPageSource {
   if (likeCount !== undefined) source.like_count = likeCount;
   const createdAt = readDateLike(meta.created_at ?? meta.createdAt);
   if (createdAt !== undefined) source.created_at = createdAt;
-  const updatedAt = readDateLike(meta.updated_at ?? meta.updatedAt);
+  const updatedAt = readDateLike(rawUpdatedAt);
   if (updatedAt !== undefined) source.updated_at = updatedAt;
   const effectivePolicyId = readString(meta.effective_policy_id);
   if (effectivePolicyId !== undefined) source.effective_policy_id = effectivePolicyId;
@@ -878,13 +991,22 @@ function pageStreamDocToEsSource(doc: PageStreamDoc, bookmarkCount: number, like
       like_count: likeCount,
       created_at: doc.createdAt,
       updated_at: doc.updatedAt,
+      // The rebuild stream is lean, so this is the stored type.
+      feed_time_eligible: doc.updatedAt instanceof Date,
       ...accessMetaOf(id, doc.effectiveAccessPolicyId, doc.accessGeneration),
     },
   };
   return docToEsSource(searchable);
 }
 
+interface TimeSortedResponseBody {
+  timed_out?: boolean;
+  _shards?: { failed?: number };
+  hits?: { hits?: EsHit[] };
+}
+
 interface EsHit {
+  sort?: unknown[];
   _id: unknown;
   _score?: number;
   _source?: unknown;
