@@ -1,5 +1,4 @@
 import { Types } from 'mongoose';
-import * as Y from 'yjs';
 import { createDocBaseRevisionStore } from '../doc-base-revision';
 import { createInvalidatedPagesStore, createPageInvalidator, INVALIDATED_DOC_BASE } from '../invalidation';
 import { CONTENT_FIELD } from '../yjs-doc';

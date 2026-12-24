@@ -6,7 +6,7 @@ import type { Command } from 'commander';
 
 import { createProgram } from '../cli';
 import { upsertProfile } from '../lib/config';
-import { CliError, EXIT, setRefreshHook } from '../lib/http';
+import { setRefreshHook } from '../lib/http';
 
 function jsonResponse(status: number, body: unknown): Response {
   return {
@@ -27,7 +27,6 @@ let stdout: jest.SpyInstance;
 let stderr: jest.SpyInstance;
 
 const out = () => stdout.mock.calls.map((c) => String(c[0])).join('');
-const err = () => stderr.mock.calls.map((c) => String(c[0])).join('');
 
 function buildProgram(): Command {
   const program = createProgram();

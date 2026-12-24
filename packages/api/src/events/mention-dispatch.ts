@@ -6,7 +6,6 @@ import type { RevisionDocument, RevisionMention } from 'src/models/revision';
 import { isCanonicalPointerRow, requireRevisionReaderSnapshot, revisionReachabilityClause } from 'src/service/page-access/revision-reachability';
 import { loadRawPageVersionEvidence, PageEvidenceMalformedError, type PageVersionEvidence } from 'src/service/page-authorization-evaluator';
 import type { UserDocument } from 'src/models/user';
-import ActivityDefine from 'src/util/activity-define';
 import { selectReadableRecipients } from 'src/util/notification-recipients';
 
 const debug = Debug('crowi:events:mention-dispatch');

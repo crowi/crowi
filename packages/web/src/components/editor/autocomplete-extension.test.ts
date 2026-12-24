@@ -2,7 +2,6 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, it, expect, afterEach, vi } from 'vitest';
-import { EditorState } from '@codemirror/state';
 import { markdown } from '@codemirror/lang-markdown';
 import { parsedState } from '@/lib/test-utils/parsed-state';
 import { detectTrigger, isSuppressedContext, isMobileWidth } from './autocomplete-extension';
