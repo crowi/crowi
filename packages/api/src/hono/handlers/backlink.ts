@@ -8,7 +8,6 @@
  * a source the caller cannot read never occupies a row, so `hasNext` comes from fetching one past `limit`.
  */
 import { getBacklinksRoute } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 
 import type Crowi from 'src/crowi';
@@ -16,7 +15,7 @@ import type { ListBacklinks } from 'src/service/backlink-list';
 import { toBacklinkResponse } from 'src/util/backlink-list-response';
 import { isValidObjectId } from 'src/util/object-id';
 
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiRouteApp } from '../app';
 import { createJwtAuth } from '../middleware/auth';
 import { applyScope } from '../middleware/require-scope';
 
@@ -24,7 +23,7 @@ import { INVALID_PAGE_ID_BODY, PAGE_NOT_FOUND_BODY } from './_helpers/errors';
 
 const debug = Debug('crowi:hono:handlers:backlink');
 
-export const registerBacklinkRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi, listBacklinks: ListBacklinks) => {
+export const registerBacklinkRoutes = (app: CrowiRouteApp, crowi: Crowi, listBacklinks: ListBacklinks) => {
   app.use('/backlinks/*', createJwtAuth(crowi));
   app.use('/backlinks', createJwtAuth(crowi));
 

@@ -8,7 +8,6 @@
  * self-registration) is the credential, so both routes are public.
  */
 import { activationRoutes } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 
 import type Crowi from 'src/crowi';
@@ -16,7 +15,7 @@ import type { UserDocument } from 'src/models/user';
 import { createJwtUtil } from 'src/util/jwt';
 import { createMailTokenUtil } from 'src/util/mail-token';
 
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiRouteApp } from '../app';
 
 import { INTERNAL_ERROR_BODY } from './_helpers/errors';
 import { toAuthUser } from './_helpers/user-shape';
@@ -27,7 +26,7 @@ const INVALID_TOKEN_BODY = {
   error: { code: 'INVALID_ACTIVATION_TOKEN' as const, message: 'Activation token is invalid or expired' as const },
 };
 
-export const registerActivationRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerActivationRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   const User = crowi.model('User');
   const jwtUtil = createJwtUtil(crowi);
   const mailTokenUtil = createMailTokenUtil();

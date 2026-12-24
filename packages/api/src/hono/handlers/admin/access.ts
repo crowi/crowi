@@ -8,7 +8,6 @@
  * Auth: `createJwtAdminRequired(crowi)` on `/admin/access/*` and the bare `/admin/access` — web-session admins only.
  */
 import { adminAccessRoutes } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import { Types } from 'mongoose';
 import type Crowi from 'src/crowi';
 import {
@@ -30,7 +29,7 @@ import { cancelHierarchyCreation, finishHierarchyCreation } from 'src/service/pa
 import { buildRecoveryReport } from 'src/service/page-access/recovery-inventory';
 import { readRecoveryRepairResult, resumeRecoveryRepair } from 'src/service/page-access/recovery-repair';
 import { createLogger } from 'src/util/logger';
-import type { CrowiHonoBindings } from '../../app';
+import type { CrowiRouteApp } from '../../app';
 import { createJwtAdminRequired } from '../../middleware/admin';
 import {
   adminOperationContext,
@@ -70,8 +69,8 @@ const auditToWire = (entry: AuthorizationAuditEventEntry) => ({
   ...(entry.proposal ? { proposal: entry.proposal } : {}),
 });
 
-export const registerAdminAccessRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(
-  app: E,
+export const registerAdminAccessRoutes = (
+  app: CrowiRouteApp,
   crowi: Crowi,
   dispatcher: AuthorizationOperationDispatcher = createAdminAuthorizationDispatcher(crowi),
 ) => {

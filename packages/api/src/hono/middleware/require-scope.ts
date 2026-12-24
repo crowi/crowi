@@ -47,9 +47,8 @@ type RouteLike = { method: string; getRoutingPath: () => string };
  * scope check on every parameterized route. Reusing the route object keeps
  * the mapping declarative and free of stringly-typed path drift.
  *
- * `app` is typed as the bare `Hono` to avoid extending the already-deep
- * `OpenAPIHono` chain (TS2589); the middleware itself is fully typed
- * against `CrowiHonoBindings`.
+ * `app` is typed as the bare `Hono` because only `on` is needed; the
+ * middleware itself is fully typed against `CrowiHonoBindings`.
  */
 export const applyScope = (app: Hono<CrowiHonoBindings>, route: RouteLike, scope: Scope): void => {
   app.on(route.method, route.getRoutingPath(), requireScope(scope));

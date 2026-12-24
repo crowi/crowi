@@ -22,13 +22,12 @@
  *     only direct API callers hit this guard.
  */
 import { type AuthSettings, adminAuthRoutes } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 
 import type Crowi from 'src/crowi';
 import { coerceBoolean, getCrowiConfigNamespace } from 'src/util/admin-config';
 
-import type { CrowiHonoBindings } from '../../app';
+import type { CrowiRouteApp } from '../../app';
 import { createJwtAdminRequired } from '../../middleware/admin';
 import { INTERNAL_ERROR_BODY } from '../_helpers/errors';
 
@@ -45,7 +44,7 @@ const readAuthSettings = (crowi: Crowi): AuthSettings => {
   };
 };
 
-export const registerAdminAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerAdminAuthRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   app.use('/admin/auth/*', createJwtAdminRequired(crowi));
   app.use('/admin/auth', createJwtAdminRequired(crowi));
 

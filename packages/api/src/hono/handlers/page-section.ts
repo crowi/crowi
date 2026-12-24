@@ -1,5 +1,4 @@
 import { getPageSectionRoute, PAGE_OPERATION_REQUIREMENTS } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import Debug from 'debug';
 
 import type Crowi from 'src/crowi';
@@ -7,7 +6,7 @@ import { sliceSection } from 'src/renderer/heading-sections';
 import { isPopulatedRevision } from 'src/util/page-response';
 import { actorFromUser } from 'src/util/ts-rest-helpers';
 
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiRouteApp } from '../app';
 import { applyScope } from '../middleware/require-scope';
 
 import { DIRECT_READ, INTERNAL_ERROR_BODY, PAGE_NOT_FOUND_BODY } from './_helpers/errors';
@@ -28,7 +27,7 @@ const CONTENT_TYPE_UNSUPPORTED_BODY = {
  * the same arguments, so every page reference answers the same 200 / 403 / 404 as the full read. Rides the
  * `/pages/*` JWT apply the revision handler installs.
  */
-export const registerPageSectionRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerPageSectionRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   const Page = crowi.model('Page');
 
   applyScope(app, getPageSectionRoute, PAGE_OPERATION_REQUIREMENTS.readContent.scope);

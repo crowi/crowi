@@ -5,7 +5,6 @@
  * unexpected failure is logged by name and ids only and answered with a fixed 500.
  */
 import { applyAccessChangePlanRoute, createAccessChangePlanRoute, getAccessChangePlanRoute, previewAccessChangeRoute, type Scope } from '@crowi/api-contract';
-import type { OpenAPIHono } from '@hono/zod-openapi';
 import type { Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import type { Types } from 'mongoose';
@@ -24,7 +23,7 @@ import {
 import { createLogger } from 'src/util/logger';
 import { createRateLimiter, type RateLimiter } from 'src/util/rate-limit';
 import { resolveRedisKeyspaceIfEnabled } from 'src/util/redis-keyspace';
-import type { CrowiHonoBindings } from '../app';
+import type { CrowiHonoBindings, CrowiRouteApp } from '../app';
 import { AUTH_REQUIRED_BODY } from '../middleware/auth';
 
 const logger = () => createLogger('crowi:hono:handlers:access-change-plans');
@@ -152,7 +151,7 @@ export function principalOf(c: Context<CrowiHonoBindings>): AccessChangePrincipa
   };
 }
 
-export const registerAccessChangePlanRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>(app: E, crowi: Crowi) => {
+export const registerAccessChangePlanRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   // Registered ahead of the routes so an oversized body is refused before it is parsed or validated.
   const limit = bodyLimit({
     maxSize: REQUEST_BODY_LIMIT_BYTES,
