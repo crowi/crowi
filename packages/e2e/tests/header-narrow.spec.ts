@@ -24,10 +24,13 @@ test('a long site title is cut instead of pushing the header controls off a phon
       await expect(userAPage.getByRole('link', { name: title }).first()).toBeVisible();
       const controls = userAPage.locator('header').first().locator('button:visible');
       await expect(controls).toHaveCount(5);
-      for (const box of await controls.evaluateAll((all) => all.map((el) => el.getBoundingClientRect().toJSON()))) {
-        expect(box.right).toBeLessThanOrEqual(width);
-        expect(box.width).toBeGreaterThanOrEqual(32);
-      }
+      // The user menu is an empty button, only its padding wide, until the profile has loaded.
+      await expect(async () => {
+        for (const box of await controls.evaluateAll((all) => all.map((el) => el.getBoundingClientRect().toJSON()))) {
+          expect(box.right).toBeLessThanOrEqual(width);
+          expect(box.width).toBeGreaterThanOrEqual(32);
+        }
+      }).toPass({ timeout: 5_000 });
     }
   } finally {
     // The API refuses an empty title, so an unset one goes back to the product name.

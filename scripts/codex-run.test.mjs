@@ -120,6 +120,17 @@ test('a review with no findings counts only when codex ran a command', () => {
   assert.equal(runWithStub({ stubBody: writes('{"findings":[]}', 'the diff handles HTTP 401') }).status, 3, 'words of the prompt are not an outage');
 });
 
+test('a verdict on a document counts only when codex ran a command, whatever it says', () => {
+  for (const answer of ['{"verdict":"OK","blocking":[]}', '{"verdict":"ISSUES","blocking":["could not check the code"]}']) {
+    const unread = runWithStub({ stubBody: writes(answer) });
+    assert.equal(unread.status, 3, answer);
+    assert.match(unread.stderr, /without reading anything/);
+    assert.equal(runWithStub({ stubBody: writes(answer, ' succeeded in 12ms:') }).status, 0, answer);
+    assert.equal(runWithStub({ stubBody: writes(answer, ' exited 1 in 12ms:') }).status, 0, 'diff reports a difference with exit 1');
+    assert.equal(runWithStub({ stubBody: writes(answer, ' exited 127 in 12ms:') }).status, 3, 'a command that did not run reads nothing');
+  }
+});
+
 test('a command run in the first attempt does not vouch for the second', () => {
   const stub = writes('{"findings":[]}').replace(':\n', 'if [ "$(wc -l < "$CALLS")" -eq 1 ]; then echo " succeeded in 12ms:" >&2; exit 1; fi\n');
   assert.equal(runWithStub({ stubBody: stub }).status, 3);

@@ -285,12 +285,17 @@ run_once() {
 
 # Codex sometimes answers a review at once with an empty list, without opening a
 # file. That reads exactly like a clean review, so an empty top-level `findings`
-# counts only when a command of this attempt succeeded, as codex logs it.
+# counts only when a command of this attempt succeeded, as codex logs it. A
+# `verdict` with `blocking` judges documents the prompt only names, so it needs a
+# command whatever it says: "could not check" is as unread as "OK".
+# Exit 1 counts as read: `diff` answers a difference with it.
 unread_review() {
   [ "$MODE" = "exec" ] && [ "$RC" -eq 0 ] && [ -s "$OUT" ] || return 1
-  node -e 'const f = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))?.findings
-    process.exit(Array.isArray(f) && f.length === 0 ? 0 : 1)' "$OUT" 2>/dev/null || return 1
-  ! awk '/^--- \[.*\] attempt /{ ran = 0 } /^ succeeded in [0-9]+m?s/{ ran = 1 } END { exit !ran }' "$STDERR_FILE"
+  node -e 'const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))
+    const noFindings = Array.isArray(r?.findings) && r.findings.length === 0
+    const judgedDocument = typeof r?.verdict === "string" && Array.isArray(r?.blocking)
+    process.exit(noFindings || judgedDocument ? 0 : 1)' "$OUT" 2>/dev/null || return 1
+  ! awk '/^--- \[.*\] attempt /{ ran = 0 } /^ (succeeded|exited 1) in [0-9]+m?s/{ ran = 1 } END { exit !ran }' "$STDERR_FILE"
 }
 
 succeeded() {
@@ -326,7 +331,7 @@ run_route() {
   fi
   if succeeded; then return 0; fi
   if unread_review; then
-    echo "[$LABEL] codex reported no findings without reading anything on the $ROUTE route — not a review, see $STDERR_FILE" >&2
+    echo "[$LABEL] codex reviewed without reading anything on the $ROUTE route — not a review, see $STDERR_FILE" >&2
     return 3
   fi
   # An outage of the router (refused connection, 5xx) matches no quota or auth
