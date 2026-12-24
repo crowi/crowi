@@ -96,8 +96,11 @@ jobs:
         # actions/services blocks the workflow until the container is
         # healthy when health is configured, so jest never sees a
         # "connection refused" on the first test file.
+        # The job's cleanup prints the whole service log, which mongod fills
+        # with hundreds of thousands of lines over a test run.
         options: >-
           --tmpfs /data/db
+          --log-opt max-size=1m
           --health-cmd "mongosh --quiet --eval 'db.runCommand({ ping: 1 }).ok' | grep -q 1"
           --health-interval 5s
           --health-timeout 5s
