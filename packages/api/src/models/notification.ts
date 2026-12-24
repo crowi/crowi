@@ -36,7 +36,8 @@ export interface NotificationModel extends Model<NotificationDocument> {
   findLatestNotificationsByUser(user: Types.ObjectId, skip: number, offset: number): Promise<NotificationDocument[]>;
   upsertByActivity(user: Types.ObjectId, activity: ActivityDocument, createdAt?: Date | null): Promise<NotificationDocument | null>;
   removeActivity(activity: any): any;
-  removeEmpty(): ReturnType<typeof Model.deleteMany>;
+  removeActivities(target: Types.ObjectId | string, activities: readonly { _id: Types.ObjectId; action: string }[]): Promise<void>;
+  removeEmpty(filter: Record<string, unknown>): ReturnType<typeof Model.deleteMany>;
   read(user: UserDocument): ReturnType<typeof Model.updateMany>;
   open(user: UserDocument, id: Types.ObjectId): Promise<NotificationDocument | null>;
   getUnreadCountByUser(user: Types.ObjectId): Promise<number | undefined>;
@@ -165,9 +166,15 @@ export default (crowi: Crowi) => {
   };
 
   notificationSchema.statics.removeActivity = async function (activity) {
-    const { _id, target, action } = activity;
-    const query = { target, action };
-    const parameters = { $pull: { activities: _id } };
+    await Notification.removeActivities(activity.target, [activity]);
+  };
+
+  notificationSchema.statics.removeActivities = async function (
+    target: Types.ObjectId | string,
+    activities: readonly { _id: Types.ObjectId; action: string }[],
+  ) {
+    if (activities.length === 0) return;
+    const query = { target, action: { $in: [...new Set(activities.map((activity) => activity.action))] } };
 
     // Capture the set of recipient users BEFORE the update so we can
     // emit a per-user `update` tick afterwards — once the $pull has
@@ -177,9 +184,10 @@ export default (crowi: Crowi) => {
     // per watcher), so we dedup with a Set and emit once per user.
     const affected = await Notification.find(query, { user: 1 }).lean<{ user: Types.ObjectId }[]>();
 
-    const result = await Notification.updateMany(query, parameters);
+    // Only the listed ids are pulled, so an activity added meanwhile stays.
+    await Notification.updateMany(query, { $pull: { activities: { $in: activities.map((activity) => activity._id) } } });
 
-    await Notification.removeEmpty();
+    await Notification.removeEmpty(query);
 
     const recipientIds = new Set<string>();
     for (const row of affected) {
@@ -188,12 +196,10 @@ export default (crowi: Crowi) => {
     for (const userId of recipientIds) {
       notificationEvent.emit('update', userId);
     }
-
-    return result;
   };
 
-  notificationSchema.statics.removeEmpty = function () {
-    return Notification.deleteMany({ activities: { $size: 0 } });
+  notificationSchema.statics.removeEmpty = function (filter) {
+    return Notification.deleteMany({ ...filter, activities: { $size: 0 } });
   };
 
   notificationSchema.statics.read = async function (user) {
