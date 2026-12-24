@@ -5513,7 +5513,7 @@ describe('feature-html-artifact-write-path (RFC-0020 phase 2a-2 — Page write i
       expect(await Revision.countDocuments({ path })).toBe(before);
     });
 
-    it('a post-write failure (Bookmark.countByPageId) surfaces as an HTTP error but the already-durable Revision/pointer stays advanced', async () => {
+    it('a post-write failure (an update listener) surfaces as an HTTP error but the already-durable Revision/pointer stays advanced', async () => {
       await enableArtifactDelivery();
       const createRes = await request(app)
         .post('/api/pages')
@@ -5523,7 +5523,10 @@ describe('feature-html-artifact-write-path (RFC-0020 phase 2a-2 — Page write i
       const pageId = createRes.body.page._id;
       const beforePointer = createRes.body.page.revision._id;
 
-      const bookmarkSpy = jest.spyOn(Bookmark, 'countByPageId').mockRejectedValueOnce(new Error('boom'));
+      const failAfterWrite = () => {
+        throw new Error('boom');
+      };
+      crowi.event('Page').on('update', failAfterWrite);
       let res;
       try {
         res = await request(app)
@@ -5532,7 +5535,7 @@ describe('feature-html-artifact-write-path (RFC-0020 phase 2a-2 — Page write i
           .set('X-Crowi-Page-Content-Type', 'artifact')
           .send({ page_id: pageId, body: validArtifactHtml({ body: '<p>v2</p>' }) });
       } finally {
-        bookmarkSpy.mockRestore();
+        crowi.event('Page').off('update', failAfterWrite);
       }
       // Falls into the generic catch-all (PAGE_UPDATE_FAILED) — the write
       // itself already succeeded, this is an unrelated post-write failure.

@@ -3,6 +3,7 @@ import { getPageAuthorizationService } from 'src/service/page-authorization';
 import { crowi, Fixture } from 'src/test/setup';
 import { channelForUser } from 'src/notifications/channel';
 import { resolveRedisKeyspace } from 'src/util/redis-keyspace';
+import { recordMongoOps } from 'src/test/mongo-ops';
 
 /**
  * Expected instance-scoped channel for `recipient` (feature-redis-key-prefix
@@ -341,6 +342,121 @@ describe('Notification', function () {
     ])('excludes the row created seven days before and includes one a millisecond later, %s', async (_name, boundary, now) => {
       expect(await groupedRows(boundary, now)).toBe(2);
       expect(await groupedRows(new Date(boundary.getTime() + 1), now)).toBe(1);
+    });
+  });
+
+  describe('cleanup after activities are removed', () => {
+    const target = new ObjectId();
+    const otherTarget = new ObjectId();
+    const recipientA = new ObjectId();
+    const recipientB = new ObjectId();
+    const otherRecipient = new ObjectId();
+    const actor = new ObjectId();
+
+    const row = (user: mongoose.Types.ObjectId, page: mongoose.Types.ObjectId, action: string, activities: mongoose.Types.ObjectId[]) => ({
+      user,
+      targetModel: 'Page',
+      target: page,
+      action,
+      activities,
+      status: 'UNREAD',
+      createdAt: new Date(),
+    });
+
+    afterEach(async () => {
+      jest.restoreAllMocks();
+      await crowi.drainSideEffects();
+      await Promise.all([
+        Notification.deleteMany({ target: { $in: [target, otherTarget] } }),
+        crowi.model('Activity').deleteMany({ target: { $in: [target, otherTarget] } }),
+      ]);
+    });
+
+    const seedActivities = async (count: number) => {
+      const actions = ['COMMENT', 'LIKE', 'UPDATE', 'MENTION'];
+      const docs = Array.from({ length: count }, (_, i) => ({
+        _id: new ObjectId(),
+        user: actor,
+        targetModel: 'Page',
+        target,
+        action: actions[i % actions.length],
+      }));
+      await crowi.model('Activity').collection.insertMany(docs);
+      const byAction = (action: string) => docs.filter((doc) => doc.action === action).map((doc) => doc._id);
+      await Notification.collection.insertMany([
+        ...actions.map((action) => row(recipientA, target, action, byAction(action))),
+        // Names one activity that survives, so the row must stay.
+        row(recipientB, target, 'COMMENT', [...byAction('COMMENT'), new ObjectId()]),
+        row(otherRecipient, otherTarget, 'COMMENT', [new ObjectId()]),
+        // Already empty and belonging to another page: a cleanup of this page leaves it alone.
+        row(otherRecipient, otherTarget, 'LIKE', []),
+      ]);
+    };
+
+    const rows = async () =>
+      (await Notification.find({ target: { $in: [target, otherTarget] } }).lean())
+        .map((n: { user: unknown; target: unknown; action: string; activities: unknown[] }) => ({
+          user: String(n.user),
+          target: String(n.target),
+          action: n.action,
+          activities: n.activities.length,
+        }))
+        .sort((a, b) => `${a.target}${a.user}${a.action}`.localeCompare(`${b.target}${b.user}${b.action}`));
+
+    it('removes the emptied notifications of a deleted page, tells each affected user once, and reads them a fixed number of times', async () => {
+      await seedActivities(50);
+      const listener = jest.fn();
+      crowi.event('Notification').on('update', listener);
+      let notificationOps = 0;
+      try {
+        const ops = await recordMongoOps(async () => {
+          await crowi.model('Activity').removeByPage(target);
+          await crowi.drainSideEffects();
+        });
+        notificationOps = ops.filter((op) => op.collection === 'notifications').length;
+      } finally {
+        crowi.event('Notification').off('update', listener);
+      }
+
+      expect(await rows()).toEqual(
+        [
+          { user: String(recipientB), target: String(target), action: 'COMMENT', activities: 1 },
+          { user: String(otherRecipient), target: String(otherTarget), action: 'COMMENT', activities: 1 },
+          { user: String(otherRecipient), target: String(otherTarget), action: 'LIKE', activities: 0 },
+        ].sort((a, b) => `${a.target}${a.user}${a.action}`.localeCompare(`${b.target}${b.user}${b.action}`)),
+      );
+      expect(await crowi.model('Activity').countDocuments({ target })).toBe(0);
+      expect(notificationOps).toBe(3);
+      expect(listener.mock.calls.map(([user]) => String(user)).sort()).toEqual([String(recipientA), String(recipientB)].sort());
+    });
+
+    it('leaves the same rows and tells the same users when one activity is removed', async () => {
+      await seedActivities(4);
+      const comment = (await crowi.model('Activity').findOne({ target, action: 'COMMENT' }))!;
+      const listener = jest.fn();
+      crowi.event('Notification').on('update', listener);
+      try {
+        await Notification.removeActivity(comment);
+      } finally {
+        crowi.event('Notification').off('update', listener);
+      }
+
+      const remaining = await rows();
+      expect(remaining.filter((r) => r.action === 'COMMENT' && r.target === String(target))).toEqual([
+        { user: String(recipientB), target: String(target), action: 'COMMENT', activities: 1 },
+      ]);
+      expect(remaining).toHaveLength(6);
+      expect(listener.mock.calls.map(([user]) => String(user)).sort()).toEqual([String(recipientA), String(recipientB)].sort());
+    });
+
+    it('still deletes the activities when the notification cleanup fails', async () => {
+      await seedActivities(4);
+      jest.spyOn(Notification, 'updateMany').mockRejectedValueOnce(new Error('notifications down'));
+
+      await crowi.model('Activity').removeByPage(target);
+      await crowi.drainSideEffects();
+
+      expect(await crowi.model('Activity').countDocuments({ target })).toBe(0);
     });
   });
 });

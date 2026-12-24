@@ -996,7 +996,7 @@ export const REVISION_READ_SITE_ENTRIES: readonly RevisionReadSite[] = [
     'search-plugin-capture',
     PHASE6,
     'user',
-    "first-party plugin capture of the Revision model; ids come only from the pointers of Pages the viewer's read filter returned",
+    "first-party plugin capture of the Revision model; ids come only from the pointers of Pages the viewer's read filter returned, for the id-only body match and then the bodies of the returned hits",
     true,
   ),
   site(
