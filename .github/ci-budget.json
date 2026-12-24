@@ -15,8 +15,6 @@
   "testFileSeconds": {
     "warn": 120,
     "allowances": {
-      "packages/api/src/models/page-write-boundary.test.ts": 300,
-      "packages/api/src/service/page-access/page-write-registry.test.ts": 280,
       "packages/api/src/hono/handlers/page.test.ts": 160
     }
   },

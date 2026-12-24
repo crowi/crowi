@@ -93,6 +93,7 @@ your own runner it must be a dependency in `package.json`.
 | `user` | `crowi@example.com` |
 | `password` | (a password issued on the SMTP server side; sensitive) |
 | `secure` | Whether to connect with TLS from the start. Defaults to `false` |
+| `allowInvalidCertificate` | Do not verify the server's certificate. `false` by default |
 
 Behaviour related to the port:
 
@@ -100,6 +101,10 @@ Behaviour related to the port:
   `secure` setting.
 - For other ports (e.g. `587`), `secure` stays `false` and a STARTTLS
   upgrade is attempted.
+- Over TLS, the server's certificate is verified. Mail is not sent to a server with a self-signed, expired or mismatched certificate, and the API log says why.
+- For a certificate issued by your own CA, put the CA certificate in the api container and point the `NODE_EXTRA_CA_CERTS` environment variable at it.
+- If you have to use a self-signed certificate, turn on `allowInvalidCertificate` ("Skip certificate verification" in the admin screen). While it is on, someone between Crowi and the server can impersonate it and read password reset links and the SMTP password. Use it only inside a network you trust.
+- A server that does not answer a connection is given up on after 30 seconds, and one that falls silent afterwards after 2 minutes.
 - While `host` is empty this driver cannot send.
 - SMTP authentication (AUTH) is enabled only when both the SMTP user and
   password are set. If only one of them is set, the connection is made

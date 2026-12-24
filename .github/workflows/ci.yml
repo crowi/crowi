@@ -31,6 +31,14 @@ on:
     branches: [main, dev, dev2-2, 'dev-[0-9]*']
     paths-ignore: *ci-skip
 
+# A new push to a release line or a PR stops the CI of the commit it replaces.
+# On main every commit keeps its own result: each run is a group of its own,
+# because a shared group drops all but the newest waiting run even when
+# nothing in progress is cancelled.
+concurrency:
+  group: ci-${{ github.event_name }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: true
+
 env:
   # Single source of truth for the Redis 8.x patch tag Redis-consuming steps
   # below pin to (keep in sync with docker-compose.yml's `redis` /
@@ -253,7 +261,10 @@ jobs:
         # The whole-program analysis tests run in test-api-analysis instead.
         env:
           CROWI_TEST_SKIP_ANALYSIS: '1'
-        run: pnpm turbo run test --output-logs=full --filter=@crowi/api -- --shard=${{ matrix.shard }}/2
+        # `--only`: the arguments after `--` enter the hash of the dependency
+        # builds too, so without it turbo compiles everything the build step
+        # above has just compiled a second time.
+        run: pnpm turbo run test --only --output-logs=full --filter=@crowi/api -- --shard=${{ matrix.shard }}/2
 
       - name: Check the CI time budget
         # Also lists the slowest test files in the job summary, from jest's
@@ -380,11 +391,14 @@ jobs:
       - *start-test-clock
 
       - name: Run tests
-        run: pnpm turbo run test --output-logs=full --filter=@crowi/web
+        # `--only` for the same reason as in the api job. Naming any reporter
+        # drops vitest's own pair, so both are listed next to `json`.
+        run: pnpm turbo run test --only --output-logs=full --filter=@crowi/web -- --reporter=default --reporter=github-actions --reporter=json --outputFile.json=/tmp/crowi-web-test-result.json
 
       - name: Check the CI time budget
+        # Also lists the slowest test files in the job summary.
         if: always()
-        run: node scripts/ci-budget.mjs check-step "@crowi/web"
+        run: node scripts/ci-budget.mjs check-step "@crowi/web" /tmp/crowi-web-test-result.json
 
   test-rest:
     # Every package with tests except @crowi/api and @crowi/web, chosen by

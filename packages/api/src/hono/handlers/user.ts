@@ -43,13 +43,9 @@ import { createJwtAuth } from '../middleware/auth';
 import { applyScope } from '../middleware/require-scope';
 
 import { bookmarksToListRows, bookmarksToResponseList } from './_helpers/bookmark-response';
-import { INTERNAL_ERROR_BODY } from './_helpers/errors';
+import { INTERNAL_ERROR_BODY, USER_NOT_FOUND_BODY } from './_helpers/errors';
 
 const debug = Debug('crowi:hono:handlers:user');
-
-const USER_NOT_FOUND_BODY = {
-  error: { code: 'USER_NOT_FOUND' as const, message: 'User not found' as const },
-};
 
 export const registerUserRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   const User = crowi.model('User');

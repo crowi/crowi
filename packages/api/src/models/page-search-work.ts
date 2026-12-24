@@ -3,7 +3,7 @@ import type { Model, Types } from 'mongoose';
 import { model, Schema } from 'mongoose';
 import type Crowi from 'src/crowi';
 import { isDuplicateKeyError } from 'src/util/map-duplicate-key-error';
-import { ensureCollectionAndIndexes, guarded, isObjectId } from './authorization-model-support';
+import { ensureCollectionAndIndexes, guarded } from './authorization-model-support';
 
 const MODULE = 'page-search-work';
 
@@ -189,5 +189,3 @@ export async function listHeldPageSearchWork(crowi: Crowi, input: { after: Types
     return Object.freeze(rows.map((row) => toRow(row as Record<string, unknown>)));
   });
 }
-
-export const isPageSearchWorkId = isObjectId;

@@ -1,6 +1,6 @@
 'use client';
 
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, type PlaceholderDataFunction } from '@tanstack/react-query';
 import { apiClient } from './api-client';
 import type { GetBacklinksResponse } from '@crowi/api-contract';
 
@@ -19,6 +19,13 @@ export const backlinksKeys = {
 
 const EMPTY_RESULT: GetBacklinksResponse = { backlinks: [], hasNext: false };
 
+/**
+ * The one limit the page view fetches backlinks at. The header count and the
+ * footer list (and a portal's meta chip) read this same cache entry, so a page
+ * view costs a single `/api/backlinks` request; the list trims what it shows.
+ */
+export const BACKLINKS_FETCH_LIMIT = 50;
+
 // Backlinks change only when other pages link to/unlink from this page (i.e. on
 // page save). Hold the result long enough to survive page-view rerenders /
 // window focus without re-hitting the API.
@@ -28,6 +35,7 @@ interface UseBacklinksOptions {
   limit?: number;
   offset?: number;
   enabled?: boolean;
+  placeholderData?: PlaceholderDataFunction<GetBacklinksResponse>;
 }
 
 /**
@@ -54,5 +62,6 @@ export function useBacklinks(pageId: string | undefined, options: UseBacklinksOp
     enabled: !!pageId && options.enabled !== false,
     staleTime: BACKLINKS_STALE_TIME,
     refetchOnWindowFocus: false,
+    placeholderData: options.placeholderData,
   });
 }

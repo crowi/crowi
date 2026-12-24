@@ -1,5 +1,6 @@
 import type { PropsWithChildren } from 'react';
 import type { PluginConfigResponse } from '@crowi/api-contract';
+import { m } from '@paraglide/messages.js';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -35,6 +36,7 @@ vi.mock('@/lib/api-client', () => ({
   apiBaseUrl: vi.fn(() => 'http://localhost/api'),
 }));
 
+import { acquireRefreshedToken } from '@/lib/api-client';
 import { LinkedIdentitiesExistError } from '@/lib/use-admin-plugins';
 import { PluginConfigForm } from './plugin-config-form';
 
@@ -302,5 +304,27 @@ describe('PluginConfigForm — verification notice (feature-plugin-config-live-v
     await waitFor(() => expect(screen.getByText('@crowi/plugin-synth-auth-test: 接続を確認しました')).toBeInTheDocument());
     // The save button reads `dirty` too — also proves the baseline moved.
     expect(screen.getByRole('button', { name: '変更を保存' })).toBeDisabled();
+  });
+});
+
+describe('PluginConfigForm — copying an action result', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    Reflect.deleteProperty(navigator, 'clipboard');
+  });
+
+  it('says why nothing was copied where the clipboard API is missing (a non-HTTPS origin)', async () => {
+    vi.mocked(acquireRefreshedToken).mockResolvedValue('token');
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('manifest')),
+    );
+    Object.defineProperty(navigator, 'clipboard', { value: undefined, configurable: true });
+
+    render(<PluginConfigForm config={makeMultiFieldConfig()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Run action' }));
+    fireEvent.click(await screen.findByRole('button', { name: m['admin.plugins.action_copy']() }));
+
+    expect(await screen.findByRole('button', { name: m['common.copy_unavailable']() })).toBeInTheDocument();
   });
 });

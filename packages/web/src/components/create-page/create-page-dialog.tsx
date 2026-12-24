@@ -199,6 +199,8 @@ function CreatePageForm({ defaultDir, onClose }: CreatePageFormProps) {
   };
 
   const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    // Safari reports the key that confirms a conversion after `compositionend`, so only `keyCode` 229 marks it there.
+    if (e.nativeEvent.isComposing || e.keyCode === 229) return;
     if (e.key === 'Tab') {
       // Tab is hijacked for completion; Esc / the cancel button are the
       // documented ways out of the field (focus trap handled by Dialog).

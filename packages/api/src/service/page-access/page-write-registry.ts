@@ -1307,6 +1307,3 @@ export function assertPluginModelAccessReady(loadedPlugins: readonly LoadedPlugi
     message: `plugin(s) declare Page or Revision model access without being allowlisted: ${unknown.join(', ')}`,
   };
 }
-
-/** Keeps the profile table tied to the registry: every site-writer entry has a profile and the reverse. */
-export const SITE_WRITER_KEYS = Object.keys(PAGE_WRITE_SITE_PROFILES) as PageWriteSiteKey[];

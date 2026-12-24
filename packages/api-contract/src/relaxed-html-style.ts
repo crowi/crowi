@@ -1,5 +1,10 @@
 import type { CssNode, Declaration } from 'css-tree';
-import { List, generate, ident, parse, walk } from 'css-tree';
+// Subpath imports keep the lexer and its syntax definition data (unused here)
+// out of the browser bundle; the root `css-tree` entry pulls them in.
+import generate from 'css-tree/generator';
+import parse from 'css-tree/parser';
+import { List, ident } from 'css-tree/utils';
+import walk from 'css-tree/walker';
 import styleToJs from 'style-to-js';
 
 /**

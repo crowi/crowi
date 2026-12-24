@@ -3,6 +3,7 @@ import { Document, Model, model, Schema, Types } from 'mongoose';
 import Crowi from 'src/crowi';
 import ActivityDefine from 'src/util/activity-define';
 import { selectReadableRecipients } from 'src/util/notification-recipients';
+import { createLogger } from 'src/util/logger';
 
 export interface ActivityDocument extends Document {
   _id: Types.ObjectId;
@@ -308,6 +309,10 @@ export default (crowi: Crowi) => {
         })
         .catch((err) => {
           debug(err);
+          createLogger('crowi:models:activity').warn('the notifications of an activity could not be created', {
+            activityId: String(savedActivity._id),
+            errorName: err instanceof Error ? err.name : 'unknown',
+          });
         }),
     );
   });

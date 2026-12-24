@@ -53,7 +53,7 @@ test('turbo hands CROWI_TEST_SKIP_ANALYSIS to the api test task and keys its cac
 
 test('CI leaves the analysis tests out of the shards and runs them on their own', () => {
   const workflow = fs.readFileSync(path.join(repoRoot, '.github/workflows/ci.yml'), 'utf8');
-  assert.match(workflow, /CROWI_TEST_SKIP_ANALYSIS: '1'\n\s+run: pnpm turbo run test [^\n]*--filter=@crowi\/api -- --shard=/);
+  assert.match(workflow, /CROWI_TEST_SKIP_ANALYSIS: '1'\n(?:\s+#[^\n]*\n)*\s+run: pnpm turbo run test [^\n]*--filter=@crowi\/api -- --shard=/);
   assert.match(workflow, /run: pnpm --filter @crowi\/api test:analysis\n/);
   const apiPackage = JSON.parse(fs.readFileSync(path.join(apiRoot, 'package.json'), 'utf8'));
   assert.match(apiPackage.scripts['test:analysis'], /scripts\/test-analysis\.mjs/);

@@ -12,8 +12,7 @@ import type { Notification } from '@crowi/api-contract';
  * RFC-0006 Phase 4 Batch 3 — switched from `apiClient.notification.*`
  * (ts-rest) to `apiClient.notifications.*.$method` (`createClient`).
  * Wire payload is unchanged. 401 silently degrades to a zero-state so
- * signed-out pages don't surface noisy auth errors (matches the legacy
- * `unwrapResult` silent option).
+ * signed-out pages don't surface noisy auth errors.
  */
 export const notificationKeys = {
   all: ['notifications'] as const,

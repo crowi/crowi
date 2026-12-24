@@ -1,8 +1,8 @@
 import { describe, it, expect, afterEach } from 'vitest';
 import { Compartment, EditorState } from '@codemirror/state';
 import { markdown } from '@codemirror/lang-markdown';
-import { ensureSyntaxTree } from '@codemirror/language';
 import { EditorView, activateHover, hasHoverTooltips, showTooltip, type Tooltip } from '@codemirror/view';
+import { parsedState } from '@/lib/test-utils/parsed-state';
 import { applyImageAttrsPatch, imageAffordanceExtension, imageHoverTooltipSource, locateImageAttrsTarget } from './image-affordance-extension';
 
 /**
@@ -16,8 +16,7 @@ import { applyImageAttrsPatch, imageAffordanceExtension, imageHoverTooltipSource
  */
 
 function markdownState(doc: string, selection?: number): EditorState {
-  const state = EditorState.create({ doc, selection: selection !== undefined ? { anchor: selection } : undefined, extensions: [markdown()] });
-  ensureSyntaxTree(state, doc.length, 5_000);
+  const state = parsedState({ doc, selection: selection !== undefined ? { anchor: selection } : undefined, extensions: [markdown()] });
   return state;
 }
 
@@ -144,8 +143,7 @@ describe('applyImageAttrsPatch', () => {
   });
 
   it('no-ops when the view is read-only (AC-C6)', () => {
-    view = new EditorView({ state: EditorState.create({ doc: '![alt](x.png)', extensions: [markdown(), EditorState.readOnly.of(true)] }) });
-    ensureSyntaxTree(view.state, view.state.doc.length, 5_000);
+    view = new EditorView({ state: parsedState({ doc: '![alt](x.png)', extensions: [markdown(), EditorState.readOnly.of(true)] }) });
     const ok = applyImageAttrsPatch(view, 2, { width: '60%' });
     expect(ok).toBe(false);
     expect(view.state.doc.toString()).toBe('![alt](x.png)');
@@ -190,8 +188,7 @@ function activeTooltip(state: EditorState): Tooltip | null {
 
 describe('cursor (focus) tooltip trigger — showTooltip facet', () => {
   function focusState(doc: string, pos: number, extraExtensions: import('@codemirror/state').Extension[] = []) {
-    const state = EditorState.create({ doc, selection: { anchor: pos }, extensions: [markdown(), imageAffordanceExtension(), ...extraExtensions] });
-    ensureSyntaxTree(state, doc.length, 5_000);
+    const state = parsedState({ doc, selection: { anchor: pos }, extensions: [markdown(), imageAffordanceExtension(), ...extraExtensions] });
     return state;
   }
 
@@ -328,12 +325,11 @@ describe('cursor (focus) tooltip trigger — showTooltip facet', () => {
 
   it('hides the tooltip after a mid-session read-only flip (AC-C6 — same view.state.readOnly source as drop-handler)', () => {
     const readonlyCompartment = new Compartment();
-    let state = EditorState.create({
+    let state = parsedState({
       doc: '![alt](x.png){width=60%}',
       selection: { anchor: 2 },
       extensions: [markdown(), imageAffordanceExtension(), readonlyCompartment.of([])],
     });
-    ensureSyntaxTree(state, state.doc.length, 5_000);
     expect(activeTooltip(state)).not.toBeNull();
 
     const tr = state.update({ effects: readonlyCompartment.reconfigure(EditorState.readOnly.of(true)) });
@@ -348,8 +344,7 @@ describe('mouse-hover trigger wiring (AC-C1 hover half — smoke test; full UX l
 
   it('activates a tooltip at an image position and none at a non-image position', () => {
     const doc = 'plain text ![alt](x.png){width=60%} more text';
-    view = new EditorView({ state: EditorState.create({ doc, extensions: [markdown(), imageAffordanceExtension()] }) });
-    ensureSyntaxTree(view.state, doc.length, 5_000);
+    view = new EditorView({ state: parsedState({ doc, extensions: [markdown(), imageAffordanceExtension()] }) });
 
     activateHover(view, doc.indexOf('![alt]') + 2, 1);
     expect(hasHoverTooltips(view.state)).toBe(true);
@@ -357,8 +352,7 @@ describe('mouse-hover trigger wiring (AC-C1 hover half — smoke test; full UX l
 
   it('does not activate when the editor is read-only', () => {
     const doc = '![alt](x.png){width=60%}';
-    view = new EditorView({ state: EditorState.create({ doc, extensions: [markdown(), imageAffordanceExtension(), EditorState.readOnly.of(true)] }) });
-    ensureSyntaxTree(view.state, doc.length, 5_000);
+    view = new EditorView({ state: parsedState({ doc, extensions: [markdown(), imageAffordanceExtension(), EditorState.readOnly.of(true)] }) });
 
     activateHover(view, 2, 1);
     expect(hasHoverTooltips(view.state)).toBe(false);
@@ -375,8 +369,7 @@ describe('mouse-hover trigger wiring (AC-C1 hover half — smoke test; full UX l
  */
 describe('duplicate-panel suppression — hover yields to the cursor trigger on the same span', () => {
   function noParentState(doc: string, caret: number): EditorState {
-    const state = EditorState.create({ doc, selection: { anchor: caret }, extensions: [markdown(), imageAffordanceExtension()] });
-    ensureSyntaxTree(state, doc.length, 5_000);
+    const state = parsedState({ doc, selection: { anchor: caret }, extensions: [markdown(), imageAffordanceExtension()] });
     return state;
   }
 
@@ -423,10 +416,9 @@ describe('duplicate-panel suppression — hover yields to the cursor trigger on 
       host = document.createElement('div');
       document.body.appendChild(host);
       view = new EditorView({
-        state: EditorState.create({ doc, selection: { anchor: caret }, extensions: [markdown(), imageAffordanceExtension()] }),
+        state: parsedState({ doc, selection: { anchor: caret }, extensions: [markdown(), imageAffordanceExtension()] }),
         parent: host,
       });
-      ensureSyntaxTree(view.state, doc.length, 5_000);
       return view;
     }
 

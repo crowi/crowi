@@ -124,13 +124,13 @@ describe('service/page-history/commands/trash (RFC-0021 Phase 2c-2a)', () => {
     test('the share link stops working', async () => {
       const page = await createReadyPage('/trash-cmd/ac4-share');
       await Share.create({ uuid: `share-${page._id}`, page: page._id, creator: user._id });
-      expect(await Share.countDocuments({ page: page._id, status: Share.STATUS_ACTIVE })).toBe(1);
+      expect(await Share.countDocuments({ page: page._id, status: 'active' })).toBe(1);
 
       await run(page);
 
       // `deleteByPageId` retires the share rather than removing the row, so
       // the assertion is on it no longer being active.
-      expect(await Share.countDocuments({ page: page._id, status: Share.STATUS_ACTIVE })).toBe(0);
+      expect(await Share.countDocuments({ page: page._id, status: 'active' })).toBe(0);
     });
   });
 
@@ -161,12 +161,12 @@ describe('service/page-history/commands/trash (RFC-0021 Phase 2c-2a)', () => {
       await expect(trashPageCommand(crowi, { page, ...durable })).rejects.toThrow('interrupted');
       shareSpy.mockRestore();
 
-      expect(await Share.countDocuments({ page: page._id, status: Share.STATUS_ACTIVE })).toBe(1);
+      expect(await Share.countDocuments({ page: page._id, status: 'active' })).toBe(1);
 
       const resumed = await trashPageCommand(crowi, { page: await Page.findById(page._id), ...durable });
 
       expect(resumed.status).toBe('committed');
-      expect(await Share.countDocuments({ page: page._id, status: Share.STATUS_ACTIVE })).toBe(0);
+      expect(await Share.countDocuments({ page: page._id, status: 'active' })).toBe(0);
       expect(await PageHistoryEvent.countDocuments({ page: page._id, kind: 'page_trashed' })).toBe(1);
     });
   });

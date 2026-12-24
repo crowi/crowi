@@ -161,6 +161,11 @@ export interface CreateEditorCapCounterOptions {
  */
 export interface MinimalRedisClient {
   isOpen: boolean;
+  /**
+   * `false` while the client is reconnecting. It queues commands then instead of rejecting them, so they must not be
+   * sent: the request would wait until Redis returns.
+   */
+  isReady?: boolean;
   connect(): Promise<unknown>;
   disconnect(): Promise<unknown>;
   sCard(key: string): Promise<number>;
@@ -217,11 +222,15 @@ export async function createEditorCapCounter(opts: CreateEditorCapCounterOptions
 }
 
 function wrapClient(client: MinimalRedisClient, maxEditorsPerPage: number, keyspace: RedisKeyspace): EditorCapCounter {
+  const ready = (): MinimalRedisClient => {
+    if (client.isReady === false) throw new Error('redis is not ready');
+    return client;
+  };
   return {
     maxEditorsPerPage,
     async peek(pageId) {
       try {
-        const count = await client.sCard(keyFor(pageId, keyspace));
+        const count = await ready().sCard(keyFor(pageId, keyspace));
         return { count, cap: maxEditorsPerPage };
       } catch (err) {
         console.warn(`[crowi:editor-cap-counter] peek failed for ${pageId} — treating as 0:`, (err as Error).message);
@@ -233,7 +242,7 @@ function wrapClient(client: MinimalRedisClient, maxEditorsPerPage: number, keysp
       const entry = entryFor(userId, socketId);
       let preCount: number;
       try {
-        preCount = await client.sCard(key);
+        preCount = await ready().sCard(key);
       } catch (err) {
         console.warn(`[crowi:editor-cap-counter] tryAcquire SCARD failed for ${pageId} — fail-open:`, (err as Error).message);
         return { acquired: true, count: 0, cap: maxEditorsPerPage };
@@ -243,7 +252,7 @@ function wrapClient(client: MinimalRedisClient, maxEditorsPerPage: number, keysp
         return { acquired: false, count: preCount, cap: maxEditorsPerPage };
       }
       try {
-        const added = await client.sAdd(key, entry);
+        const added = await ready().sAdd(key, entry);
         await client.expire(key, TTL_SECONDS);
         // `added === 0` means the entry already existed in the set;
         // treat it as a successful acquire so a handler retry is
@@ -259,6 +268,7 @@ function wrapClient(client: MinimalRedisClient, maxEditorsPerPage: number, keysp
     },
     async release(pageId, userId, socketId) {
       try {
+        // Queued while reconnecting, unlike the calls above: nobody waits for it, and the seat is freed once Redis is back.
         await client.sRem(keyFor(pageId, keyspace), entryFor(userId, socketId));
         debug('released page=%s user=%s socket=%s', pageId, userId, socketId);
       } catch (err) {

@@ -7,6 +7,7 @@ import Debug from 'debug';
 
 import { captureQueries, makeUser, newId, readPreferenceMode } from 'src/test/authorization-fixtures';
 import { crowi } from 'src/test/setup';
+import * as loggerModule from 'src/util/logger';
 
 import { findActiveUserIdsPrimary } from './user';
 
@@ -448,6 +449,33 @@ describe('User', () => {
 
       const list = await resultPromise;
       expect(list).toHaveLength(emails.length);
+    });
+
+    test('sends the invitation mails one at a time and warns with the number that failed', async () => {
+      const emails = ['seq1@example.com', 'seq2@example.com', 'seq3@example.com'];
+      let inFlight = 0;
+      let maxInFlight = 0;
+      const send = jest.spyOn(User, 'sendInvitationMail').mockImplementation(async (user) => {
+        inFlight += 1;
+        maxInFlight = Math.max(maxInFlight, inFlight);
+        await new Promise((r) => setImmediate(r));
+        inFlight -= 1;
+        if (user.email === emails[1]) throw new Error('rate limited');
+      });
+      const warn = jest.fn();
+      // Spied on the factory: the test environment's LOG_LEVEL drops warn records before they reach the sink.
+      jest.spyOn(loggerModule, 'createLogger').mockImplementation(() => ({ debug: jest.fn(), info: jest.fn(), warn, error: jest.fn() }));
+
+      await new Promise<void>((resolve, reject) => {
+        User.createUsersByInvitation(emails, (err: Error | null) => (err ? reject(err) : resolve()));
+      });
+      await crowi.drainSideEffects();
+
+      expect(send).toHaveBeenCalledTimes(emails.length);
+      expect(maxInFlight).toBe(1);
+      expect(warn.mock.calls).toEqual([['failed to send invitation emails', { failed: 1, total: 3 }]]);
+
+      await User.deleteMany({ email: { $in: emails } });
     });
   });
 

@@ -147,8 +147,6 @@ export const JOINT_CHILD_COMMANDS = [
 ] as const;
 export type JointChildCommand = (typeof JOINT_CHILD_COMMANDS)[number];
 
-export const isJointChildCommand = (command: string): command is JointChildCommand => (JOINT_CHILD_COMMANDS as readonly string[]).includes(command);
-
 /** A child of a joint path operation: identified by its parent, created idempotently with an id derived from the parent. */
 export interface CreateJointChildOperationInput {
   actor: Types.ObjectId | null;
