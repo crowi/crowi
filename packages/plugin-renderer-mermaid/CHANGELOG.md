@@ -1,5 +1,13 @@
 # @crowi/plugin-renderer-mermaid
 
+## 0.1.1
+
+### Patch Changes
+
+- b6e3bfa: Fix misplaced and clipped text in Mermaid diagrams. Labels on arrows now sit on their background, boxes grow to fit labels with several lines, and long Japanese, Chinese and Korean labels wrap inside their box. Pages that already contain a diagram pick this up the next time they are saved.
+- Updated dependencies [7361018]
+  - @crowi/plugin-api@2.0.2
+
 ## 0.1.0
 
 ### Patch Changes

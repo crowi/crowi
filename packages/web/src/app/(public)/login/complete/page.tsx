@@ -2,11 +2,13 @@ import { Suspense } from 'react';
 import { LocaleSwitcher } from '@/components/locale-switcher';
 import { ThemeToggle } from '@/components/theme-toggle';
 import { LoginCompleteForm } from './login-complete-form';
+import { m } from '@paraglide/messages.js';
+import { initRequestLocale } from '@/lib/request-locale';
 
-export const metadata = {
-  title: 'サインイン | Crowi',
-  description: 'Crowi にサインイン',
-};
+export async function generateMetadata() {
+  await initRequestLocale();
+  return { title: m['meta.login.title'](), description: m['meta.login.description']() };
+}
 
 export default function LoginCompletePage() {
   return (

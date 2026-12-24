@@ -1,5 +1,13 @@
 # @crowi/cli
 
+## 2.0.2
+
+### Patch Changes
+
+- e9e09b6: `crowi mv` now says the page was not found when the page to move does not exist, instead of suggesting that the Crowi instance is too old.
+- Updated dependencies [7361018]
+  - @crowi/api-contract@2.0.2
+
 ## 2.0.1
 
 ### Patch Changes

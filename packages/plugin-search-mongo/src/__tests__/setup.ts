@@ -110,7 +110,7 @@ async function listDatabaseNames(mongoUri: string): Promise<string[]> {
 export async function startTestMongo(): Promise<TestMongo> {
   mongoose.set('strictQuery', true);
 
-  const dbName = `crowi_plugin_search_mongo_test_${process.env.JEST_WORKER_ID ?? '1'}_${randomBytes(4).toString('hex')}`;
+  const dbName = `crowi_plugin_search_mongo_test_${process.env.JEST_WORKER_ID ?? '1'}_t${Date.now().toString(36)}_${randomBytes(4).toString('hex')}`;
 
   const externalUri = resolvedExternalMongoUri();
   if (externalUri) {

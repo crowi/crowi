@@ -9,6 +9,7 @@ import { useHasAccessToken } from './auth-token-store';
 import { getConnectionErrorHandlers } from './connection-error-ref';
 import { allowEditorToken, getEditorOwner, mayClearEditorTokens, readUserId } from './editor-reauth-account';
 import { isServerErrorStatus } from './is-network-error';
+import { m } from '@paraglide/messages.js';
 
 interface User {
   id: string;
@@ -75,13 +76,13 @@ async function fetchMe(): Promise<MeResponse> {
       // 200 with an unparseable body: surface a server error and keep tokens
       // (this is not an auth failure). onError can't classify this status-less
       // throw, so this local call is the only signal.
-      handlers?.setServerError('サーバーからの応答を解析できませんでした');
+      handlers?.setServerError(m['connection.auth_response_unreadable']());
       throw error;
     }
   }
 
   if (isServerErrorStatus(res.status)) {
-    handlers?.setServerError(`サーバーエラーが発生しました (${res.status})`);
+    handlers?.setServerError(m['connection.server_error_status']({ status: res.status }));
     throw new Error(`Server error (${res.status})`);
   }
 

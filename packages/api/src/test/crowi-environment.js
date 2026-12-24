@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('path');
 const { randomBytes } = require('node:crypto');
 const { getSentinelPath } = require('./test-mongo-sentinel');
+const { perFileDbName } = require('./stale-test-dbs');
 const failureTaxonomyChannel = require('./failure-taxonomy-channel');
 
 const ROOT_DIR = path.join(__dirname, '../..');
@@ -570,7 +571,7 @@ class CrowiEnvironment extends NodeEnvironment {
 
     const workerId = process.env.JEST_WORKER_ID || '1';
     const suffix = randomBytes(4).toString('hex');
-    const dbName = `crowi_test_${workerId}_${suffix}`;
+    const dbName = perFileDbName(workerId, suffix);
 
     const externalUri = resolvedExternalMongoUri();
     if (externalUri && externalUri.trim()) {

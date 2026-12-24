@@ -70,6 +70,19 @@ describe('LoginCompleteForm', () => {
     expect(screen.getByRole('link', { name: /サインイン画面に戻る/ })).toHaveAttribute('href', '/login');
   });
 
+  it.each([
+    ['/_oauth/authorize?client_id=app&state=x', '/login?continue=%2F_oauth%2Fauthorize%3Fclient_id%3Dapp%26state%3Dx'],
+    ['https://evil.example/', '/login'],
+    ['/', '/login'],
+  ])('sends a failed sign-in that was going to %s back to %s', async (destination, href) => {
+    searchParams.current = new URLSearchParams({ code: 'stale-code', continue: destination });
+    completeAuthHandoff.mockResolvedValue({ ok: false, message: 'サインインを完了できませんでした。' });
+
+    render(<LoginCompleteForm />);
+
+    expect(await screen.findByRole('link', { name: /サインイン画面に戻る/ })).toHaveAttribute('href', href);
+  });
+
   it('never calls the api when the URL carries no code', async () => {
     render(<LoginCompleteForm />);
 

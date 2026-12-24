@@ -149,7 +149,7 @@ crowi-orchestrate C と同じルール:
   main clean 時 or ユーザー承認後。
 - **大きい / 判断系** → 報告してユーザーの判断を仰ぐ(直す指示が出れば直す、出なければ**捨てる**)。
   **退避はしない**(fix or drop — 退避先は存在しない)。重要なら ping。
-- **push / PR はしない**。commit までで止め、push はユーザー指示待ち。
+- **push / PR はしない**。main への push は CLAUDE.md の「main-direct commit strategy」に従い、許可を求めずにまとめて送る。
 
 > API surface/behavior を変える修正は勝手に入れない (report に留めて確認を仰ぐ)。
 
@@ -173,5 +173,5 @@ crowi-orchestrate C と同じルール:
 - 差分が `apps/apple` を触るときは `.claude/skills/_shared/apple-swift.md` を観点に加える (Codex の prompt にも書く)。
 - 修正は現在の作業ツリーに **順次** 適用 (並列 subagent で同一ツリーを編集しない)。
   ファンアウトが要るレベルなら worktree を切る運用 (整合は integrate-worktree) に回す。
-- main dirty 時は commit しない。push は常にユーザー指示待ち。
+- main dirty 時は commit しない。main への push は CLAUDE.md の「main-direct commit strategy」に従い、許可を求めずにまとめて送る。
 - 出力は `.reviews/crowi-review/` に置く (`/tmp` 不可・commit 不可)。

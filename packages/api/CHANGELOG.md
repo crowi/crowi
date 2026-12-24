@@ -1,5 +1,25 @@
 # @crowi/api
 
+## 2.0.2
+
+### Patch Changes
+
+- 5bd71aa: Return the documented error body when the admin app or mail settings are rejected. `PUT /admin/app`, `PUT /admin/mail` and `POST /admin/mail/test` answered a body that failed validation with the generic error shape instead of the `bodyResult` shape in the OpenAPI spec, so a client could not tell which nested field was wrong.
+- a89614a: Send a valid `Content-Disposition` header for attachments whose file name contains `'`, `(`, `)` or `*`. Such names could be dropped or cut by strict clients when an attachment was opened.
+- 7361018: Update the `hono` dependency to 4.13.28, which contains fixes for reported vulnerabilities in hono. Requests whose `Content-Type` names more than one media type are now rejected with `400` instead of being handled as if the body were empty.
+- 8a2d461: The setup screen, the titles of the pages before sign-in, and the connection error messages were always in Japanese. They now follow the viewer's language.
+  The setup screen also says so when it refuses the entered values, instead of silently doing nothing.
+- 8fa238c: Keep the page you were heading to when signing in with an external account fails partway. Signing in again now takes you there, and lets an app that sent you to sign in continue.
+- c0150b9: Build the HTML of built-in mails without mjml. mjml and the packages it brought in are no longer installed, which also clears the dependency advisory reports about packages that could not be upgraded while mjml needed them. Mails look the same, except that opening one no longer loads a web font from Google Fonts.
+- 9a56da7: Emails sent by Crowi (invitations, password resets, email confirmations and the other built-in messages) now carry their preview line, the short text many mail apps show next to the subject in the inbox. It was always left empty, so mail apps showed the start of the message body or nothing instead. The HTML title is filled with the subject as well.
+- b6e3bfa: Fix misplaced and clipped text in Mermaid diagrams. Labels on arrows now sit on their background, boxes grow to fit labels with several lines, and long Japanese, Chinese and Korean labels wrap inside their box. Pages that already contain a diagram pick this up the next time they are saved.
+- ce3af64: Stop writing password hashes to the debug log. With `DEBUG` set to include `crowi:models:user`, signing in with a password still stored in the Crowi 1.x format logged the stored hash and the hash of the submitted password. If you have run with that setting, treat those logs as sensitive.
+- 52487ba: Fix pages that could stay out of search after catching up the search index. `crowi-admin rebuild search-work --retry` and the permission recovery sweep in the admin screen skipped one page each time a batch reached its 5 second limit, and still reported success. If search is missing recently edited pages, run `crowi-admin rebuild search-work --retry` once after upgrading.
+- 671ff66: Answer `400` with a `VALIDATION_ERROR` body when a request body cannot be read, such as malformed JSON. The API returned `500` and logged a server error for these client mistakes.
+- Updated dependencies [7361018]
+  - @crowi/api-contract@2.0.2
+  - @crowi/plugin-api@2.0.2
+
 ## 2.0.1
 
 ### Patch Changes
