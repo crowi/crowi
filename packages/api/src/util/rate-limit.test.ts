@@ -132,6 +132,18 @@ describe('createRateLimiter', () => {
       for (let i = 0; i < 31; i++) expect((await open.hit('alice')).allowed).toBe(true);
     });
 
+    it.each([
+      'allow',
+      'local',
+    ] as const)('does not call a client that is not ready, whose commands would queue until Redis returns (onRedisError: %s)', async (onRedisError) => {
+      const queued = () => new Promise<number>(() => {});
+      const client = { isReady: false, incr: queued, pExpire: queued };
+      const limiter = createRateLimiter({ name: 'test', limit: 1, windowMs: 60_000, redisClient: client, keyspace: TEST_KEYSPACE, onRedisError });
+
+      expect((await limiter.hit('alice')).allowed).toBe(true);
+      expect((await limiter.hit('alice')).allowed).toBe(onRedisError === 'allow');
+    }, 2000);
+
     it('throws at construction (not at hit() time) when redisClient is supplied without a keyspace — a programmer error, not a fail-open Redis concern', () => {
       const { client } = makeFakeRedis();
       expect(() => createRateLimiter({ name: 'test', limit: 1, windowMs: 60_000, redisClient: client })).toThrow(/keyspace.*required/i);

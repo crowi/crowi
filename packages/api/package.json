@@ -10,7 +10,13 @@
     "dist",
     "views",
     "public",
-    "README.md"
+    "README.md",
+    "!dist/**/__fixtures__",
+    "!dist/**/*-fixture.*",
+    "!dist/**/*-harness*",
+    "!dist/**/*-test-support*",
+    "!dist/**/*-put-worker*",
+    "!dist/plugin/chunk-string.*"
   ],
   "publishConfig": {
     "access": "public"
@@ -102,7 +108,6 @@
     "@faker-js/faker": "^10.6.0",
     "@google-cloud/storage": "7.21.0",
     "@hocuspocus/provider": "^4.0.0",
-    "@types/bcryptjs": "^3.0.0",
     "@types/debug": "^4.1.5",
     "@types/jest": "catalog:",
     "@types/jsonwebtoken": "^9.0.7",
@@ -113,7 +118,6 @@
     "@typescript-eslint/eslint-plugin": "catalog:",
     "@typescript-eslint/parser": "catalog:",
     "eslint": "catalog:",
-    "form-data": "^4.0.6",
     "jest": "catalog:",
     "jest-environment-node": "catalog:",
     "mdast-util-to-hast": "^13.2.1",

@@ -1,9 +1,9 @@
 import { EditorSelection, EditorState } from '@codemirror/state';
-import { ensureSyntaxTree } from '@codemirror/language';
 import { EditorView, runScopeHandlers, showTooltip } from '@codemirror/view';
 import { act, cleanup, render } from '@testing-library/react';
 import { createRef } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { parsedState } from '@/lib/test-utils/parsed-state';
 import { buildExtensions } from './build-extensions';
 import { MarkdownEditor, type MarkdownEditorHandle } from './markdown-editor';
 
@@ -53,8 +53,7 @@ describe('buildExtensions', () => {
 
   it('registers the RFC-0015 image display-attribute affordance as a built-in — no extra prop needed (AC-C3)', () => {
     const doc = '![alt](x.png){width=60%}';
-    const state = EditorState.create({ doc, selection: { anchor: 2 }, extensions: buildExtensions({}) });
-    ensureSyntaxTree(state, doc.length, 5_000);
+    const state = parsedState({ doc, selection: { anchor: 2 }, extensions: buildExtensions({}) });
     const tooltips = state.facet(showTooltip).filter((t) => t !== null);
     expect(tooltips).not.toHaveLength(0);
   });
@@ -78,12 +77,11 @@ describe('buildExtensions', () => {
  * pass that throws an uncaught exception under jsdom if left dangling.
  */
 function mountView(doc: string, cursorAt: number, opts: Parameters<typeof buildExtensions>[0] = {}): EditorView {
-  const state = EditorState.create({
+  const state = parsedState({
     doc,
     selection: EditorSelection.cursor(cursorAt),
     extensions: buildExtensions(opts),
   });
-  ensureSyntaxTree(state, doc.length, 5_000);
   return new EditorView({ state });
 }
 

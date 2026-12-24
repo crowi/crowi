@@ -95,15 +95,6 @@ const PAGE_SCALAR_FIELDS = ['creator', 'lastUpdateUser'] as const;
 const PAGE_ARRAY_FIELDS = ['grantedUsers', 'liker', 'seenUsers'] as const;
 
 /**
- * The full scalar reference set (uniqueness spec §c). `from` is matched by
- * exact equality; reassigned to `to`.
- */
-export const SCALAR_USER_REFS: readonly ScalarRef[] = [...PAGE_SCALAR_FIELDS.map((field) => ({ collection: 'pages', field })), ...OTHER_SCALAR_USER_REFS];
-
-/** The full array reference set (uniqueness spec §c). */
-export const ARRAY_USER_REFS: readonly ArrayRef[] = [...PAGE_ARRAY_FIELDS.map((field) => ({ collection: 'pages', field })), ...OTHER_ARRAY_USER_REFS];
-
-/**
  * Collections with a unique `{ page, user }` index where reassigning a
  * losing user's row onto the survivor could collide with an existing survivor
  * row. Those losing rows are deleted before the generic scalar reassign so the

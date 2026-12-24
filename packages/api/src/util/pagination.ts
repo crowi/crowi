@@ -7,8 +7,6 @@ export const pagerFromHasNext = ({ offset, limit, hasNext }: PaginationWindow & 
   offset,
 });
 
+/** `limit=0` asks for every row, so there is no next page. */
 export const pagerByTotal = ({ offset, limit, total }: PaginationWindow & { total: number }): Pagination =>
-  pagerFromHasNext({ offset, limit, hasNext: offset + limit < total });
-
-export const pagerByFullPage = ({ offset, limit, length }: PaginationWindow & { length: number }): Pagination =>
-  pagerFromHasNext({ offset, limit, hasNext: length === limit });
+  pagerFromHasNext({ offset, limit, hasNext: limit > 0 && offset + limit < total });

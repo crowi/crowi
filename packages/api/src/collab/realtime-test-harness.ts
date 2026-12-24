@@ -23,6 +23,7 @@ import type {
   CollabPersistencePort,
   EditorCapCounter,
   InvalidateReason,
+  LiveReadNotifyInput,
   LiveWriteInput,
   RecheckTarget,
 } from '@crowi/collab';
@@ -292,6 +293,10 @@ async function main(): Promise<void> {
         destroyed: document.isDestroyed,
         text: document.getText('content').toString(),
       }));
+    },
+    notifyLiveRead(args) {
+      engine.notifyLiveRead(args as unknown as LiveReadNotifyInput);
+      return null;
     },
     async writeLive(args) {
       const result = await engine.writeLive(args as unknown as LiveWriteInput);

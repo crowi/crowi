@@ -105,6 +105,9 @@ type FederatedRouteDriver = OAuth2AuthDriver | OidcAuthDriver;
 
 const isFederatedDriver = (driver: AuthDriver): driver is FederatedRouteDriver => driver.kind === 'oauth2' || driver.kind === 'oidc';
 
+/** The browser waits on the callback for this; a provider that does not answer ends in the failed sign-in page. */
+const TOKEN_EXCHANGE_TIMEOUT_MS = 10_000;
+
 /** The OAuth2/OIDC driver registered under `name`, or `null` when there is none or it has no client configuration. */
 export function getEnabledFederatedDriver(crowi: Crowi, name: string): FederatedRouteDriver | null {
   const driver = crowi.getPlugins().auth.get(name);
@@ -218,6 +221,7 @@ async function exchangeOAuth2Code(
       authorization: `Basic ${basicAuth}`,
     },
     body: body.toString(),
+    signal: AbortSignal.timeout(TOKEN_EXCHANGE_TIMEOUT_MS),
   });
   if (!res.ok) {
     throw new Error(`oauth2 token endpoint responded with status ${res.status}`);

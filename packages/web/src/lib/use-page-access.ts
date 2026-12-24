@@ -1,12 +1,6 @@
 'use client';
 
-import type {
-  PageAccessAffectedPages,
-  PageAccessPolicy,
-  PageAccessSummary,
-  RemovePageAccessPolicyRequest,
-  ReplacePageAccessPolicyRequest,
-} from '@crowi/api-contract';
+import type { PageAccessAffectedPages, PageAccessPolicy, PageAccessSummary } from '@crowi/api-contract';
 import { type QueryClient, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { apiClient } from './api-client';
@@ -255,18 +249,4 @@ export function usePageAccessOperationRunner(input: { actorId: string | null; pa
   );
 
   return { held, run, recheck, isHolding: held.length > 0 };
-}
-
-/** Set the Page's own policy (install, reinstall or replace). */
-export function useReplacePageAccessPolicy(input: { actorId: string | null; pageId: string | null; pagePath: string }) {
-  const runner = usePageAccessOperationRunner(input);
-  const { run } = runner;
-  return { ...runner, replace: useCallback((body: ReplacePageAccessPolicyRequest) => run({ method: 'put', body }), [run]) };
-}
-
-/** Remove the Page's own policy onto the inherited source the caller reviewed. */
-export function useRemovePageAccessPolicy(input: { actorId: string | null; pageId: string | null; pagePath: string }) {
-  const runner = usePageAccessOperationRunner(input);
-  const { run } = runner;
-  return { ...runner, remove: useCallback((body: RemovePageAccessPolicyRequest) => run({ method: 'delete', body }), [run]) };
 }

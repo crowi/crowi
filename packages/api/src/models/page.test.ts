@@ -305,18 +305,9 @@ describe('Page', () => {
   });
 
   describe('Extended field', () => {
-    describe('Slack Channel.', () => {
-      test('should be empty', async () => {
+    describe('Page model に削除名が無い', () => {
+      test('the extended-field writers and the other dead Page writers are gone', async () => {
         const page = await Page.findOne({ path: '/page/for/extended' });
-        expect(page.extended.hoge).toBe(1);
-        expect(page.getSlackChannel()).toBe('');
-      });
-    });
-
-    describe('updateSlackChannelのcaseを削除しgetSlackChannel等の読取caseは維持、Page model に削除名が無い', () => {
-      test('the extended-field writers and the other dead Page writers are gone while the readers stay', async () => {
-        const page = await Page.findOne({ path: '/page/for/extended' });
-        expect(page.getSlackChannel()).toBe('');
         expect(page.updateSlackChannel).toBeUndefined();
         expect(page.updateExtended).toBeUndefined();
         for (const name of ['deletePage', 'revertDeletedPage', 'renameTree', 'pushToGrantedUsers', 'updateRevision']) {

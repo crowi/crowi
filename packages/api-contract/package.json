@@ -29,7 +29,9 @@
   },
   "files": [
     "dist",
-    "README.md"
+    "README.md",
+    "!dist/**/*.d.mts",
+    "!dist/**/*.map"
   ],
   "publishConfig": {
     "access": "public"

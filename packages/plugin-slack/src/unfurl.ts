@@ -4,9 +4,8 @@ import { markdownToMrkdwn } from './mrkdwn';
 /**
  * A single Slack `attachment` (legacy unfurl block) keyed by the link URL
  * in the `chat.unfurl` `unfurls` map. We deliberately use the legacy
- * `attachments`-style shape (`title` / `title_link` / `text`) the old
- * Crowi integration used (`util/slack.ts.reference`) — it renders a clean
- * card without needing Block Kit.
+ * `attachments`-style shape (`title` / `title_link` / `text`) — it renders a
+ * clean card without needing Block Kit.
  */
 export interface SlackUnfurlAttachment {
   title: string;

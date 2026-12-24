@@ -32,6 +32,7 @@
     "TMPDIR",
     "WS_TOKEN_SECRET"
   ],
+  "cacheMaxSize": "10GB",
   "tasks": {
     "build": {
       "dependsOn": [
@@ -41,7 +42,47 @@
         "dist/**",
         ".next/**",
         "!.next/cache/**",
+        "!.next/dev/**",
         ".astro/**"
+      ]
+    },
+    "@crowi/api#build": {
+      "dependsOn": [
+        "^build"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "!src/**/*.test.ts",
+        "!src/**/*.test-d.ts",
+        "!src/test/**"
+      ],
+      "outputs": [
+        "dist/**",
+        ".next/**",
+        "!.next/cache/**",
+        "!.next/dev/**",
+        ".astro/**"
+      ]
+    },
+    "@crowi/api-contract#build": {
+      "dependsOn": [
+        "^build"
+      ],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "!src/**/*.test.ts",
+        "!src/**/*.test-d.ts",
+        "!src/test/**"
+      ],
+      "outputs": [
+        "dist/**",
+        ".next/**",
+        "!.next/cache/**",
+        "!.next/dev/**",
+        ".astro/**"
+      ],
+      "env": [
+        "CROWI_TSUP_DTS"
       ]
     },
     "dev": {

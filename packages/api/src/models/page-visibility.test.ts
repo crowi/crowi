@@ -450,14 +450,14 @@ describe('the path list route and the shared pager arithmetic (source gates)', (
 
   it('computes every pager through the helpers: no inline offset arithmetic is left in any list', () => {
     const sites: Array<[string, string, RegExp | null]> = [
-      ['service/creator-page-list.ts', 'createCreatorPageListService', /pagerByFullPage\(/],
+      ['service/creator-page-list.ts', 'createCreatorPageListService', /pagerByTotal\(/],
       ['service/creator-page-list.ts', 'createCreatorPageListService', /pagerFromHasNext\(/],
       ['service/bookmark-list.ts', 'createBookmarkListServices', /pagerByTotal\(/],
       ['service/user-page-list.ts', 'createUserPageListServices', /pagerByTotal\(/],
       ['service/member-list.ts', 'createMemberListService', /pagerByTotal\(/],
       ['service/revision-list.ts', 'createRevisionListService', /pagerFromHasNext\(/],
       ['hono/handlers/notification.ts', 'registerNotificationRoutes', /pagerFromHasNext\(/],
-      ['service/page-list.ts', 'createPathListService', /pagerByFullPage\(/],
+      ['service/page-list.ts', 'createPathListService', /pagerByTotal\(/],
     ];
     for (const [file, name, helper] of sites) {
       const source = stripComments(read(file));

@@ -2,8 +2,8 @@ import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
 import { overwriteGetLocale } from '@paraglide/runtime.js';
 import { EditorState } from '@codemirror/state';
 import { markdown } from '@codemirror/lang-markdown';
-import { ensureSyntaxTree } from '@codemirror/language';
 import { EditorView, activateHover, hasHoverTooltips, showTooltip, type Tooltip } from '@codemirror/view';
+import { parsedState } from '@/lib/test-utils/parsed-state';
 import { applyLinkCardConversion, linkCardAffordanceExtension, linkCardHoverTooltipSource, locateLinkCardTarget } from './link-card-affordance-extension';
 
 // The button label is locale-driven (`messages/{ja,en}.json`); pin to `en`
@@ -22,8 +22,7 @@ beforeEach(() => {
  */
 
 function markdownState(doc: string, selection?: number): EditorState {
-  const state = EditorState.create({ doc, selection: selection !== undefined ? { anchor: selection } : undefined, extensions: [markdown()] });
-  ensureSyntaxTree(state, doc.length, 5_000);
+  const state = parsedState({ doc, selection: selection !== undefined ? { anchor: selection } : undefined, extensions: [markdown()] });
   return state;
 }
 
@@ -153,8 +152,7 @@ describe('applyLinkCardConversion', () => {
 
   it('no-ops when the view is read-only', () => {
     const doc = 'See https://example.com/page here.';
-    view = new EditorView({ state: EditorState.create({ doc, extensions: [markdown(), EditorState.readOnly.of(true)] }) });
-    ensureSyntaxTree(view.state, doc.length, 5_000);
+    view = new EditorView({ state: parsedState({ doc, extensions: [markdown(), EditorState.readOnly.of(true)] }) });
     const pos = doc.indexOf('https://') + 3;
     expect(applyLinkCardConversion(view, pos)).toBe(false);
     expect(view.state.doc.toString()).toBe(doc);
@@ -168,8 +166,7 @@ function activeTooltip(state: EditorState): Tooltip | null {
 
 describe('cursor (focus) tooltip trigger — showTooltip facet', () => {
   function focusState(doc: string, pos: number): EditorState {
-    const state = EditorState.create({ doc, selection: { anchor: pos }, extensions: [markdown(), linkCardAffordanceExtension()] });
-    ensureSyntaxTree(state, doc.length, 5_000);
+    const state = parsedState({ doc, selection: { anchor: pos }, extensions: [markdown(), linkCardAffordanceExtension()] });
     return state;
   }
 
@@ -246,12 +243,11 @@ describe('cursor (focus) tooltip trigger — showTooltip facet', () => {
 
   it('hides the tooltip when the editor is read-only from the start', () => {
     const doc = 'See https://example.com/page here.';
-    const state = EditorState.create({
+    const state = parsedState({
       doc,
       selection: { anchor: doc.indexOf('https://') + 3 },
       extensions: [markdown(), linkCardAffordanceExtension(), EditorState.readOnly.of(true)],
     });
-    ensureSyntaxTree(state, doc.length, 5_000);
     expect(activeTooltip(state)).toBeNull();
   });
 });
@@ -262,8 +258,7 @@ describe('mouse-hover trigger wiring (smoke test; full UX left to crowi-qa)', ()
 
   it('activates a tooltip at a bare-URL position and none at a plain-text position', () => {
     const doc = 'plain text https://example.com/page more text';
-    view = new EditorView({ state: EditorState.create({ doc, extensions: [markdown(), linkCardAffordanceExtension()] }) });
-    ensureSyntaxTree(view.state, doc.length, 5_000);
+    view = new EditorView({ state: parsedState({ doc, extensions: [markdown(), linkCardAffordanceExtension()] }) });
 
     activateHover(view, doc.indexOf('https://') + 3, 1);
     expect(hasHoverTooltips(view.state)).toBe(true);
@@ -271,8 +266,7 @@ describe('mouse-hover trigger wiring (smoke test; full UX left to crowi-qa)', ()
 
   it('does not activate for [label](url)', () => {
     const doc = 'See [my label](https://example.com/page) here.';
-    view = new EditorView({ state: EditorState.create({ doc, extensions: [markdown(), linkCardAffordanceExtension()] }) });
-    ensureSyntaxTree(view.state, doc.length, 5_000);
+    view = new EditorView({ state: parsedState({ doc, extensions: [markdown(), linkCardAffordanceExtension()] }) });
 
     activateHover(view, doc.indexOf('my label') + 2, 1);
     expect(hasHoverTooltips(view.state)).toBe(false);
@@ -280,8 +274,7 @@ describe('mouse-hover trigger wiring (smoke test; full UX left to crowi-qa)', ()
 
   it('does not activate when the editor is read-only', () => {
     const doc = 'https://example.com/page';
-    view = new EditorView({ state: EditorState.create({ doc, extensions: [markdown(), linkCardAffordanceExtension(), EditorState.readOnly.of(true)] }) });
-    ensureSyntaxTree(view.state, doc.length, 5_000);
+    view = new EditorView({ state: parsedState({ doc, extensions: [markdown(), linkCardAffordanceExtension(), EditorState.readOnly.of(true)] }) });
 
     activateHover(view, 3, 1);
     expect(hasHoverTooltips(view.state)).toBe(false);
@@ -296,8 +289,7 @@ describe('mouse-hover trigger wiring (smoke test; full UX left to crowi-qa)', ()
  */
 describe('duplicate-panel suppression — hover yields to the cursor trigger on the same span', () => {
   function noParentState(doc: string, caret: number): EditorState {
-    const state = EditorState.create({ doc, selection: { anchor: caret }, extensions: [markdown(), linkCardAffordanceExtension()] });
-    ensureSyntaxTree(state, doc.length, 5_000);
+    const state = parsedState({ doc, selection: { anchor: caret }, extensions: [markdown(), linkCardAffordanceExtension()] });
     return state;
   }
 
@@ -343,10 +335,9 @@ describe('duplicate-panel suppression — hover yields to the cursor trigger on 
       host = document.createElement('div');
       document.body.appendChild(host);
       view = new EditorView({
-        state: EditorState.create({ doc, selection: { anchor: caret }, extensions: [markdown(), linkCardAffordanceExtension()] }),
+        state: parsedState({ doc, selection: { anchor: caret }, extensions: [markdown(), linkCardAffordanceExtension()] }),
         parent: host,
       });
-      ensureSyntaxTree(view.state, doc.length, 5_000);
       return view;
     }
 

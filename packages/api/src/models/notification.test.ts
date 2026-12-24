@@ -317,4 +317,30 @@ describe('Notification', function () {
       });
     });
   });
+
+  describe('.upsertByActivity seven-day grouping window', () => {
+    const groupedRows = async (first: Date, second: Date): Promise<number> => {
+      const userId = new ObjectId();
+      const target = new ObjectId();
+      const activity = () => ({ _id: new ObjectId(), user: new ObjectId(), targetModel: 'Page', target, action: 'COMMENT' });
+      await Notification.upsertByActivity(userId, activity(), first.getTime());
+      await Notification.upsertByActivity(userId, activity(), second.getTime());
+      return Notification.countDocuments({ target });
+    };
+
+    // Each pair is exactly seven local calendar days apart; the DST cases only discriminate under a zone such as TZ=America/New_York.
+    it.each([
+      ['just before midnight', new Date(2018, 4, 10, 23, 59, 59, 999), new Date(2018, 4, 17, 23, 59, 59, 999)],
+      ['at midnight', new Date(2018, 4, 10, 0, 0), new Date(2018, 4, 17, 0, 0)],
+      ['across a month end', new Date(2018, 3, 28, 12, 0), new Date(2018, 4, 5, 12, 0)],
+      ['across the end of February', new Date(2018, 1, 25, 12, 0), new Date(2018, 2, 4, 12, 0)],
+      ['across a year end', new Date(2018, 11, 28, 12, 0), new Date(2019, 0, 4, 12, 0)],
+      ['across the start of daylight saving time', new Date(2018, 2, 8, 12, 0), new Date(2018, 2, 15, 12, 0)],
+      ['across the end of daylight saving time', new Date(2018, 10, 1, 12, 0), new Date(2018, 10, 8, 12, 0)],
+      ['back into the skipped hour', new Date(2018, 2, 11, 2, 30), new Date(2018, 2, 18, 2, 30)],
+    ])('excludes the row created seven days before and includes one a millisecond later, %s', async (_name, boundary, now) => {
+      expect(await groupedRows(boundary, now)).toBe(2);
+      expect(await groupedRows(new Date(boundary.getTime() + 1), now)).toBe(1);
+    });
+  });
 });

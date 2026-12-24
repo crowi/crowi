@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { UserAvatar } from '@/components/user-avatar';
 import { useAwarenessStates, type AwarenessState } from '@/lib/use-awareness-states';
 import type { CollabAwareness } from '@/lib/use-collab-document';
+import { LiveActorAvatar, type LiveToolPresence } from './live-edit-activity';
 
 /**
  * Threshold for the typing-indicator overlay (RFC-0003 §Phase 8.5).
@@ -33,6 +34,8 @@ interface CollabPresenceAvatarsProps {
   viewers?: PresenceViewer[];
   /** The signed-in user, left out of `viewers`. */
   selfUserId?: string | null;
+  /** Tools that wrote or read the page lately; shown after the people, apart from their users' own avatars. */
+  tools?: LiveToolPresence[];
   className?: string;
 }
 
@@ -46,7 +49,7 @@ interface CollabPresenceAvatarsProps {
  * Renders `null` when nobody else is here — the header should stay clean
  * in the single-user case.
  */
-export function CollabPresenceAvatars({ awareness, localClientId, viewers, selfUserId, className }: CollabPresenceAvatarsProps) {
+export function CollabPresenceAvatars({ awareness, localClientId, viewers, selfUserId, tools, className }: CollabPresenceAvatarsProps) {
   const states = useAwarenessStates(awareness);
 
   // 1 Hz tick so the typing overlay clears within ~1 s of someone
@@ -103,7 +106,7 @@ export function CollabPresenceAvatars({ awareness, localClientId, viewers, selfU
     watchers.push(viewer);
   }
 
-  if (peers.length === 0 && watchers.length === 0) return null;
+  if (peers.length === 0 && watchers.length === 0 && (tools?.length ?? 0) === 0) return null;
 
   return (
     <div className={`flex items-center -space-x-2 ${className ?? ''}`}>
@@ -116,6 +119,9 @@ export function CollabPresenceAvatars({ awareness, localClientId, viewers, selfU
             <UserAvatar user={{ username: viewer.username, name: viewer.displayName, image: viewer.avatarUrl }} size="sm" />
           </span>
         </div>
+      ))}
+      {tools?.map((tool) => (
+        <LiveActorAvatar key={tool.key} tool={tool} />
       ))}
     </div>
   );

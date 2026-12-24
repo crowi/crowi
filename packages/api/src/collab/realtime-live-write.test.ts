@@ -110,4 +110,59 @@ describe('a live write with a real engine', () => {
     await until(() => client.text.toString() === 'ALPHA\n\nbeta typed\n\nGAMMA\n', 10000, 'both changes delivered');
     expect(client.closes).toEqual([]);
   });
+
+  describe('notices to the editor', () => {
+    const actorFor = (who: { _id: Types.ObjectId }) => ({
+      user: { id: who._id.toHexString(), username: 'someone', name: 'Someone', image: null },
+      toolName: 'Claude Code',
+      via: 'pat',
+    });
+    const notices = (client: TestClient, kind: string) => client.stateless.filter((payload) => (JSON.parse(payload) as { kind: string }).kind === kind);
+    const connect = async (pageId: string, who: { _id: Types.ObjectId }, readonly = false) => {
+      const token = await harness.call<string>('mint', { pageId, userId: who._id.toHexString(), readonly });
+      const client = openClient(harness.port, pageId, token);
+      clients.push(client);
+      await client.synced();
+      return client;
+    };
+
+    it('a write reaches the editor and a read-only connection once; no change and a refused overlap reach nobody', async () => {
+      const { pageId, client } = await seedEditedPage();
+      const viewer = await connect(pageId, user, true);
+      const send = (body: string) =>
+        harness.call<{ kind: string }>('writeLive', {
+          pageId,
+          userId: writer._id.toHexString(),
+          body,
+          expectedRevisionId: null,
+          editVia: 'pat',
+          actor: actorFor(writer),
+        });
+
+      expect((await send(SEED.replace('beta', 'BETA'))).kind).toBe('conflict');
+      expect((await send('alpha\n\nbeta typed\n\ngamma\n')).kind).toBe('saved');
+      expect((await send('alpha\n\nbeta typed\n\nGAMMA\n')).kind).toBe('saved');
+      await until(() => notices(viewer, 'crowi:live-edit').length > 0 && notices(client, 'crowi:live-edit').length > 0, 10000, 'notices delivered');
+
+      for (const connection of [client, viewer]) {
+        const [notice, ...rest] = notices(connection, 'crowi:live-edit');
+        expect(rest).toEqual([]);
+        expect(JSON.parse(notice)).toMatchObject({ actor: actorFor(writer), total: 1 });
+        expect(notice).not.toContain('GAMMA');
+      }
+    });
+
+    it("a read reaches only the reader's own connections", async () => {
+      const { pageId, client: readersEditor } = await seedEditedPage();
+      const othersEditor = await connect(pageId, writer);
+
+      await harness.call('notifyLiveRead', { pageId, actor: actorFor(user) });
+      await harness.call('notifyLiveRead', { pageId, actor: actorFor(writer) });
+      // Each connection hears its own user's read; one sent to the wrong user would have arrived first.
+      await until(() => notices(othersEditor, 'crowi:live-read').length > 0 && notices(readersEditor, 'crowi:live-read').length > 0, 10000, 'reads delivered');
+
+      expect(notices(readersEditor, 'crowi:live-read').map((payload) => JSON.parse(payload).actor.user.id)).toEqual([user._id.toHexString()]);
+      expect(notices(othersEditor, 'crowi:live-read').map((payload) => JSON.parse(payload).actor.user.id)).toEqual([writer._id.toHexString()]);
+    });
+  });
 });

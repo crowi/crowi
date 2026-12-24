@@ -25,11 +25,13 @@ describe('dispatch private context', () => {
     user: u,
     authScopes: new Set(scopes),
     authContext: { kind: 'oauth', clientId: 'client-1' },
+    userAgent: null,
   });
   const patAuth = (u: UserDocument, scopes: Scope[]): DispatchAuth => ({
     user: u,
     authScopes: new Set(scopes),
     authContext: { kind: 'pat', tokenId: 'tok-1' },
+    userAgent: null,
   });
 
   beforeAll(async () => {

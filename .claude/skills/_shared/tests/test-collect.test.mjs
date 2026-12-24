@@ -91,8 +91,9 @@ describe('test-collect CLI', () => {
 describe('.claude/dev-cycle.json testCollect matches the runners', () => {
   const expanded = expandScriptEntries(globs, repoRoot);
 
-  it('expands the script entries to exactly the files those scripts run', () => {
-    const sh = rootScripts['test:scripts:sh'].match(/for f in (.*?); do/)[1].split(/\s+/).sort();
+  it('lists exactly the files the runners that name them one by one run', () => {
+    const runner = readFileSync(path.join(repoRoot, '.claude/scripts/run-shell-tests.sh'), 'utf8');
+    const sh = runner.match(/^SUITES=\(\n([\s\S]*?)\n\)$/m)[1].trim().split(/\s+/).sort();
     assert.deepEqual(expanded.filter((g) => g.endsWith('.test.sh')).sort(), sh);
     const pkg = JSON.parse(readFileSync(path.join(repoRoot, 'packages/api-contract/package.json'), 'utf8'));
     const listed = pkg.scripts.test

@@ -156,6 +156,9 @@ export function UserPicker({ source, value, onChange, resolve, takenIds, label, 
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    // Safari reports the Enter that confirms a conversion after `compositionend`, so only `keyCode` 229 marks it there.
+    const composing = event.nativeEvent.isComposing || event.keyCode === 229;
+    if (composing && event.key !== 'Enter') return;
     switch (event.key) {
       case 'ArrowDown':
       case 'ArrowUp':
@@ -166,7 +169,7 @@ export function UserPicker({ source, value, onChange, resolve, takenIds, label, 
       case 'Enter':
         // Enter in the field never submits the form around it, not even while empty or before the search runs.
         event.preventDefault();
-        if (showList && active >= 0 && pickable(active)) pick(users[active]);
+        if (!composing && showList && active >= 0 && pickable(active)) pick(users[active]);
         return;
       case 'Escape':
         if (showList) {

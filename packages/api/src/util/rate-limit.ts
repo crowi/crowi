@@ -34,6 +34,11 @@ const debug = Debug('crowi:util:rate-limit');
  * supply a tiny fake.
  */
 export interface RateLimitRedisClient {
+  /**
+   * `false` while the client is reconnecting. It queues commands then instead of rejecting them, so they must not be
+   * sent: the request would wait until Redis returns.
+   */
+  isReady?: boolean;
   incr(key: string): Promise<number>;
   pExpire(key: string, ms: number): Promise<unknown>;
 }
@@ -168,6 +173,7 @@ export function createRateLimiter(options: RateLimitOptions): RateLimiter {
         // whenever `redisClient` is.
         const key = keyspace!.key('ratelimit', name, userId, String(window));
         try {
+          if (redisClient.isReady === false) throw new Error('redis is not ready');
           const count = await redisClient.incr(key);
           // Set the TTL once, when the window is first opened. A small
           // grace beyond `windowMs` avoids a race where the key expires

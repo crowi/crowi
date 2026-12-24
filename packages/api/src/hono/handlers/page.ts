@@ -83,6 +83,7 @@ import {
 } from 'src/models/page';
 import type { PageHistoryOperationDocument } from 'src/models/page-history-operation';
 import type { UserDocument } from 'src/models/user';
+import { resolveLiveActor } from 'src/service/live-actor';
 import { getActivationSnapshot } from 'src/service/page-access/activation-snapshot';
 import { createAdminAuthorizationDispatcher } from 'src/service/page-access/admin-operations';
 import { isAuthorizationFrozenError } from 'src/service/page-access/cutover-state';
@@ -147,7 +148,14 @@ import { withRateLimit } from '../middleware/rate-limit';
 import { applyScope } from '../middleware/require-scope';
 
 import { callerCredentialOf } from './_helpers/caller-credential';
-import { INTERNAL_ERROR_BODY, INVALID_PAGE_ID_BODY, PAGE_NOT_FOUND_BODY, PAGE_NOT_GRANTED_BODY, PAGE_WRITE_NOT_GRANTED_BODY } from './_helpers/errors';
+import {
+  IDEMPOTENCY_KEY_REQUIRED_BODY,
+  INTERNAL_ERROR_BODY,
+  INVALID_PAGE_ID_BODY,
+  PAGE_NOT_FOUND_BODY,
+  PAGE_NOT_GRANTED_BODY,
+  PAGE_WRITE_NOT_GRANTED_BODY,
+} from './_helpers/errors';
 import { creationCancelledBody, creationConflictBody, creationPendingBody, creationReceiptBody } from './page-creation-responses';
 import { answerOutcome, answerRefusal, hierarchyConflictBody, sendHierarchyAnswer } from './page-hierarchy-responses';
 import { handlePageChildren } from './page-children';
@@ -1006,7 +1014,14 @@ export const registerPageRoutes = (
                 artifactPreWrite = preWrite;
               } else {
                 const userId = user._id.toHexString();
-                const live = await crowi.collabAttachment?.writeLive({ pageId: page_id, userId, body, expectedRevisionId: revision_id ?? null, editVia });
+                const collab = crowi.collabAttachment;
+                // Whether the write came through MCP is the private dispatch context's to say, never a request header's.
+                const actor = collab
+                  ? await resolveLiveActor(crowi, { user, authContext: c.get('authContext'), mcpUserAgent: c.get('dispatchAuth')?.userAgent }).catch(
+                      () => undefined,
+                    )
+                  : undefined;
+                const live = await collab?.writeLive({ pageId: page_id, userId, body, expectedRevisionId: revision_id ?? null, editVia, actor });
                 if (live && live.kind !== 'not-live') return { kind: 'live' as const, result: live };
                 const merged = await mergeOverLiveWrite(crowi, attempt.evidence, { body, userId, editVia });
                 if (merged === null) return { kind: 'merge-conflict' as const };
@@ -1349,7 +1364,7 @@ export const registerPageRoutes = (
           // The hard branch above returns before this and is untouched.
           const trashKey = c.req.header('idempotency-key');
           if (!trashKey) {
-            return c.json({ error: { code: 'IDEMPOTENCY_KEY_REQUIRED' as const, message: 'This request requires an Idempotency-Key header.' } }, 400);
+            return c.json(IDEMPOTENCY_KEY_REQUIRED_BODY, 400);
           }
           if (!IDEMPOTENCY_KEY_PATTERN.test(trashKey)) {
             return c.json(pageBadRequestBody('PAGE_DELETE_FAILED', 'Idempotency-Key must be 16-128 URL-safe characters.'), 400);
@@ -1569,7 +1584,7 @@ export const registerPageRoutes = (
           // RFC-0021 Phase 2c-2a — restore runs as a recorded operation.
           const restoreKey = c.req.header('idempotency-key');
           if (!restoreKey) {
-            return c.json({ error: { code: 'IDEMPOTENCY_KEY_REQUIRED' as const, message: 'This request requires an Idempotency-Key header.' } }, 400);
+            return c.json(IDEMPOTENCY_KEY_REQUIRED_BODY, 400);
           }
           if (!IDEMPOTENCY_KEY_PATTERN.test(restoreKey)) {
             return c.json(pageBadRequestBody('PAGE_REVERT_FAILED', 'Idempotency-Key must be 16-128 URL-safe characters.'), 400);
@@ -1940,7 +1955,7 @@ export const registerPageRoutes = (
 
         const subtreeIdempotencyKey = include_descendants ? c.req.header('idempotency-key') : undefined;
         if (include_descendants && !subtreeIdempotencyKey) {
-          return c.json({ error: { code: 'IDEMPOTENCY_KEY_REQUIRED' as const, message: 'This request requires an Idempotency-Key header.' } }, 400);
+          return c.json(IDEMPOTENCY_KEY_REQUIRED_BODY, 400);
         }
         if (subtreeIdempotencyKey && !IDEMPOTENCY_KEY_PATTERN.test(subtreeIdempotencyKey)) {
           return c.json(pageBadRequestBody('PAGE_RENAME_FAILED', 'Idempotency-Key must be 16-128 URL-safe characters.'), 400);
@@ -1967,7 +1982,7 @@ export const registerPageRoutes = (
         if (armOn) {
           const idempotencyKey = c.req.header('idempotency-key');
           if (!idempotencyKey) {
-            return c.json({ error: { code: 'IDEMPOTENCY_KEY_REQUIRED' as const, message: 'This request requires an Idempotency-Key header.' } }, 400);
+            return c.json(IDEMPOTENCY_KEY_REQUIRED_BODY, 400);
           }
           if (!IDEMPOTENCY_KEY_PATTERN.test(idempotencyKey)) {
             return c.json(pageBadRequestBody('PAGE_RENAME_FAILED', 'Idempotency-Key must be 16-128 URL-safe characters.'), 400);
@@ -2221,7 +2236,7 @@ export const registerPageRoutes = (
           // operation from here on.
           const idempotencyKey = c.req.header('idempotency-key');
           if (!idempotencyKey) {
-            return c.json({ error: { code: 'IDEMPOTENCY_KEY_REQUIRED' as const, message: 'This request requires an Idempotency-Key header.' } }, 400);
+            return c.json(IDEMPOTENCY_KEY_REQUIRED_BODY, 400);
           }
           if (!IDEMPOTENCY_KEY_PATTERN.test(idempotencyKey)) {
             return c.json(pageBadRequestBody('PAGE_RENAME_FAILED', 'Idempotency-Key must be 16-128 URL-safe characters.'), 400);
@@ -2441,7 +2456,7 @@ export const registerPageRoutes = (
 
         const idempotencyKey = c.req.header('idempotency-key');
         if (!idempotencyKey) {
-          return c.json({ error: { code: 'IDEMPOTENCY_KEY_REQUIRED' as const, message: 'This request requires an Idempotency-Key header.' } }, 400);
+          return c.json(IDEMPOTENCY_KEY_REQUIRED_BODY, 400);
         }
         if (!IDEMPOTENCY_KEY_PATTERN.test(idempotencyKey)) {
           return c.json(pageBadRequestBody('PAGE_RENAME_FAILED', 'Idempotency-Key must be 16-128 URL-safe characters.'), 400);

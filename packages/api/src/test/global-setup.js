@@ -4,6 +4,7 @@ const os = require('node:os');
 const { getSentinelPath } = require('./test-mongo-sentinel');
 const { REDIS_SMOKE_TARGETS, writeConnectivitySentinel } = require('./redis-smoke-sentinel');
 const { dropStaleTestDbs } = require('./stale-test-dbs');
+const { newDbStamp } = require('./worker-db');
 
 // `@crowi/api`'s jest `globalSetup` — the ORIGINAL of this probe cascade
 // (feature-test-parallel-db-flake-hardening, Phase 2 / A2 for the
@@ -32,7 +33,7 @@ const { dropStaleTestDbs } = require('./stale-test-dbs');
 // overflow the listen backlog and surface as a transient `connect ETIMEDOUT`.
 // Capping the pool keeps each file's footprint small (tests never need 100
 // concurrent ops) without changing any production connection setting — it
-// rides only on this test URI. `crowi-environment.js` splices the per-file db
+// rides only on this test URI. `crowi-environment.js` splices the per-worker db
 // name onto the path and preserves this query string (and re-applies the
 // same cap uniformly across every resolution path, so this inline value is
 // belt-and-suspenders, not load-bearing).
@@ -392,6 +393,9 @@ async function globalSetup(globalConfig, _projectConfig, deps = {}) {
   // citation) — so every worker sees the same id without this value ever
   // needing to travel through the sentinel file itself.
   process.env.CROWI_TEST_RUN_ID ??= `${process.pid}-${Date.now().toString(36)}`;
+  // Names the one database each worker reuses for the whole run (`worker-db.js`). Always this run's own, never
+  // inherited: a test that starts a nested jest run would otherwise hand it this run's databases to drop.
+  process.env.CROWI_TEST_DB_STAMP = newDbStamp();
 
   // feature-redis-8-upgrade Phase 2 — probe the 3 Redis targets ONCE, here,
   // independent of the Mongo branching below (every early `return` past
@@ -469,15 +473,15 @@ async function globalSetup(globalConfig, _projectConfig, deps = {}) {
   writeSentinel({ strategy, uri: candidateUri });
   if (hasTestMongoUriOverride) {
     // eslint-disable-next-line no-console
-    console.log(`[test] using TEST_MONGO_URI override at ${candidateUri} (per-file dbs).`);
+    console.log(`[test] using TEST_MONGO_URI override at ${candidateUri} (per-worker dbs).`);
   } else if (candidateUri === TEST_MONGODB_URI) {
     // eslint-disable-next-line no-console
-    console.log(`[test] using crowi-test-mongodb at ${candidateUri} (per-file dbs, tmpfs — dev data untouched).`);
+    console.log(`[test] using crowi-test-mongodb at ${candidateUri} (per-worker dbs, tmpfs — dev data untouched).`);
     await sweep(candidateUri);
   } else {
     // eslint-disable-next-line no-console
     console.log(
-      `[test] crowi-test-mongodb (port 27018) unreachable — using dev Mongo at ${candidateUri} (per-file dbs). ` +
+      `[test] crowi-test-mongodb (port 27018) unreachable — using dev Mongo at ${candidateUri} (per-worker dbs). ` +
         'Run `docker compose up -d` to also start crowi-test-mongodb and keep full-suite churn off the dev data disk path.',
     );
   }

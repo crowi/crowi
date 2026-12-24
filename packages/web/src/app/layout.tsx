@@ -17,13 +17,15 @@ const geistSans = Geist({
   subsets: ['latin'],
 });
 
-// `display: 'swap'` avoids FOIT on first paint (each JP weight subset
-// is ~70KB).
+// No `weight` list: Noto Sans JP is a variable font, so next/font emits one
+// `@font-face` per unicode-range slice with `font-weight: 100 900`. Listing
+// weights emits an identical copy of every slice per weight (same font files),
+// which quadruples the render-blocking CSS. `display: 'swap'` avoids FOIT on
+// first paint.
 const notoSansJp = Noto_Sans_JP({
   variable: '--font-noto-sans-jp',
   subsets: ['latin'],
   display: 'swap',
-  weight: ['400', '500', '600', '700'],
 });
 
 const geistMono = Geist_Mono({

@@ -15,6 +15,8 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     globals: false,
+    // Several worktrees run tests on one developer machine at once; CI has its runner to itself.
+    ...(process.env.CI ? {} : { maxWorkers: '40%' }),
     include: ['src/**/*.test.{ts,tsx}'],
     // jest-dom matchers + global cleanup + jsdom matchMedia/navigation stubs.
     setupFiles: ['./vitest.setup.ts'],

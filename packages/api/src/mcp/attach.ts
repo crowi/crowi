@@ -31,6 +31,7 @@ import { HTTPException } from 'hono/http-exception';
 
 import type Crowi from 'src/crowi';
 import { readPermittedExternalScopes } from 'src/service/external-oauth-policy';
+import { resolveLiveActor } from 'src/service/live-actor';
 import { createRateLimiter } from 'src/util/rate-limit';
 import { resolveRedisKeyspaceIfEnabled } from 'src/util/redis-keyspace';
 import { resolveWikiGuidelines } from 'src/util/wiki-guidelines';
@@ -111,9 +112,19 @@ export const attachMcp = (app: CrowiRouteApp, crowi: Crowi): void => {
 
     // Same gate as the `crowi_get_wiki_guidelines` tool's route (`pages:read`), so a narrower token never sees the text.
     const authScopes = c.get('authScopes');
-    const dispatch = makeDispatch(app, { user: c.get('user'), authScopes, authContext }, c.get('requestId'));
+    const user = c.get('user');
+    const userAgent = c.req.header('user-agent') ?? null;
+    const dispatch = makeDispatch(app, { user, authScopes, authContext, userAgent }, c.get('requestId'));
     const guidelines = authScopes && scopeSatisfies('pages:read', authScopes) ? resolveWikiGuidelines(crowi).guidelines : null;
-    const server = buildMcpServer({ dispatch, guidelines });
+    const onPageRead = (pageId: string): void => {
+      const collab = crowi.collabAttachment;
+      if (!collab) return;
+      // Never awaited and never thrown back: the read has already answered.
+      void resolveLiveActor(crowi, { user, authContext, mcpUserAgent: userAgent })
+        .then((actor) => collab.notifyLiveRead({ pageId, actor }))
+        .catch(() => undefined);
+    };
+    const server = buildMcpServer({ dispatch, guidelines, onPageRead });
 
     const transport = new StreamableHTTPTransport({
       // Stateless: no session id, no long-lived session map.
