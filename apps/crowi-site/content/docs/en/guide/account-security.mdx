@@ -52,7 +52,7 @@ Revoking a row stops every credential that came from the same sign-in from being
 
 MCP connections (external ones and those of tools on your computer) behave differently. Revoking one stops it from the next request, without waiting for the access token already issued to expire, and the confirmation says so. A revoked connection cannot be restored; to keep using it, connect again from the service or the tool.
 
-When an administrator revokes the app, every user's connection stops from its next request and the app cannot be approved again. An administrator turning external connections off, or removing the host from the allowed list, also stops them, but they resume when that is undone.
+When an administrator revokes the app, every user's connection stops from its next request. The same app (the same `client_id`) cannot be restored. An administrator turning external connections off, or removing the host from the allowed list, also stops them, but they resume when that is undone.
 
 A connection of a client that gets no refresh token ends when its access token expires (one hour) and does not appear in this list.
 
