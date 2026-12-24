@@ -8,6 +8,8 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { EmailMessage, MailSender } from '@crowi/plugin-api';
+import type { DefaultTreeAdapterTypes } from 'parse5';
+import { loadParse5Runtime } from 'src/artifact/ingest';
 import { getMailCatalog } from 'src/mail/i18n';
 import { MailFromNotConfiguredError, MailService, type MailTemplateName, renderTemplateString } from './mail';
 
@@ -133,8 +135,8 @@ describe('MailService', () => {
   });
 });
 
-describe('MailService HTML (MJML) templates', () => {
-  // Real MJML templates live under packages/api/views/mail; point rootDir there.
+describe('MailService HTML templates', () => {
+  // The real templates live under packages/api/views/mail; point rootDir there.
   const apiRoot = path.join(__dirname, '..', '..');
 
   it('renders the invite html with the CTA link, app title, and English copy', async () => {
@@ -211,7 +213,7 @@ describe('MailService HTML (MJML) templates', () => {
   it('escapes a self-registered name so it cannot inject markup into the admin approval mail', async () => {
     const sender = fakeSender();
     const svc = new MailService(makeCrowi({ from: 'f@example.com', appTitle: 'W', mail: sender, rootDir: apiRoot }));
-    const createdUserName = '<a href="https://evil.example">click</a></mj-text><mj-button href="https://evil.example/btn">Approve</mj-button><mj-text>';
+    const createdUserName = '<a href="https://evil.example">click</a></div></td></tr><tr><td><a href="https://evil.example/btn">Approve</a>';
     await svc.send({
       to: 'admin@example.com',
       htmlTemplate: 'adminApprovalPending',
@@ -263,5 +265,73 @@ describe('MailService HTML (MJML) templates', () => {
     await svc.send({ to: 'x@example.com', htmlTemplate: 'test', subject: 'Custom', vars: { appTitle: 'W' } });
     expect(sender.sent[0].subject).toBe('Custom');
     expect(sender.sent[0].html).toContain('<title>Custom</title>');
+  });
+
+  describe.each(['en', 'ja'])('every template in %s', (lang) => {
+    const hostile = (label: string) => `${label}"><img src=x onerror=alert(1)>&'{{ appUrl }}`;
+    const link = `https://w/path?token=a&next="b"<c>'d'`;
+    const urlKeys: Record<MailTemplateName, string | null> = {
+      invite: 'inviteUrl',
+      activation: 'activationUrl',
+      passwordReset: 'resetUrl',
+      adminPasswordReset: 'resetUrl',
+      emailChange: 'confirmUrl',
+      adminApprovalPending: 'adminUsersUrl',
+      passwordChanged: null,
+      test: null,
+    };
+
+    const collect = (node: DefaultTreeAdapterTypes.Node, out: { text: string; elements: DefaultTreeAdapterTypes.Element[] }) => {
+      if ('value' in node) out.text += node.value;
+      if ('tagName' in node) out.elements.push(node);
+      if ('childNodes' in node) for (const child of node.childNodes) collect(child, out);
+      return out;
+    };
+    const attr = (el: DefaultTreeAdapterTypes.Element, name: string) => el.attrs.find((a) => a.name === name)?.value;
+
+    it.each(
+      Object.entries(urlKeys) as Array<[MailTemplateName, string | null]>,
+    )('%s shows its copy and values as text, and links exactly its URL', async (name, urlKey) => {
+      const sender = fakeSender();
+      const svc = new MailService(makeCrowi({ from: 'f@example.com', mail: sender, rootDir: apiRoot }));
+      const appUrl = 'https://w/?a=1&b="2"';
+      await svc.send({
+        to: 'x@example.com',
+        htmlTemplate: name,
+        lang,
+        vars: {
+          appTitle: hostile('title'),
+          appUrl,
+          logoUrl: 'https://w/logo.png?a=1&b=2',
+          createdUserName: hostile('name'),
+          createdUserEmail: hostile('email'),
+          ...(urlKey ? { [urlKey]: link } : {}),
+        },
+      });
+      const { html = '', text: plain } = sender.sent[0];
+      const { text, elements } = collect(loadParse5Runtime().parse(html), { text: '', elements: [] });
+
+      const { common, [name]: copy } = getMailCatalog(lang);
+      const { heading, intro, cta, expiresNote, ignoreNote } = copy;
+      const shared = [heading, intro, cta, expiresNote, ignoreNote].filter((line) => line !== undefined);
+      for (const line of [...shared, common.footerTagline, ...(urlKey ? [common.linkFallback] : [])]) expect(text).toContain(line);
+      for (const line of [...shared, hostile('title'), appUrl, ...(urlKey ? [link] : [])]) expect(plain).toContain(line);
+      if (name === 'adminApprovalPending') {
+        expect(text).toContain(`${hostile('name')}${hostile('email')}`);
+        expect(plain).toContain(`${hostile('name')} <${hostile('email')}>`);
+      }
+      // A value is never scanned again, so the only braces left are the ones the values carry.
+      expect(html.split('{{')).toHaveLength(html.split('onerror').length);
+      expect(text).toContain(hostile('title'));
+
+      const hrefs = elements.filter((el) => el.tagName === 'a').map((el) => attr(el, 'href'));
+      expect(hrefs).toEqual(urlKey ? [link, link, appUrl] : [appUrl]);
+      if (urlKey) expect(text).toContain(link);
+      const images = elements.filter((el) => el.tagName === 'img');
+      expect(images.map((el) => [attr(el, 'src'), attr(el, 'alt')])).toEqual([['https://w/logo.png?a=1&b=2', hostile('title')]]);
+      // Opening a mail must not make the client fetch anything but the wiki's own logo.
+      expect(elements.filter((el) => el.tagName === 'link')).toEqual([]);
+      expect(html).not.toContain('@import');
+    });
   });
 });
