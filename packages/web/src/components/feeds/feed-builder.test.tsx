@@ -64,6 +64,15 @@ const nameInput = () => screen.getByLabelText(m['feeds.builder.name']());
 const pathInput = () => screen.getByRole('textbox', { name: m['feeds.builder.path_value']() });
 const type = (element: HTMLElement, value: string) => fireEvent.change(element, { target: { value } });
 const saveButton = () => screen.getByRole('button', { name: new RegExp(`^(${m['feeds.builder.save']()}|${m['feeds.builder.save_details']()})$`) });
+/** Enter as a browser handles it in a field: unless the key is taken, the form's submit button is clicked, or without one the form is submitted. */
+const pressEnter = (field: HTMLElement) =>
+  act(async () => {
+    if (!fireEvent.keyDown(field, { key: 'Enter' })) return;
+    const form = field.closest('form') as HTMLFormElement;
+    const submit = form.querySelector<HTMLElement>('button[type="submit"], button:not([type])');
+    if (submit) fireEvent.click(submit);
+    else fireEvent.submit(form);
+  });
 const save = () => act(async () => fireEvent.click(saveButton()));
 const openMenu = async (label: string = m['feeds.builder.add_condition']()) => {
   fireEvent.keyDown(button(label), { key: 'Enter' });
@@ -690,6 +699,22 @@ describe('FeedBuilder keyword condition', () => {
     error: { code: 'VALIDATION_ERROR', message: 'x', keywordUnavailableCode: code, details: { fieldErrors: { definition: ['definition.match.1.field: x'] } } },
   });
   const addKeyword = () => addCondition(m['feeds.builder.add_keyword']());
+
+  it('saves from the button only, never from Enter in a field', async () => {
+    schema.mockResolvedValue(usable());
+    renderBuilder();
+    await ready();
+    fillValid();
+    await addKeyword();
+    type(keywordInput(), 'release');
+
+    for (const field of [nameInput(), pathInput(), keywordInput()]) await pressEnter(field);
+    expect(create).not.toHaveBeenCalled();
+    expect(push).not.toHaveBeenCalled();
+
+    await save();
+    expect(create).toHaveBeenCalledTimes(1);
+  });
 
   it('adds one keyword to the conditions, not to the exclusions, previews it and tells of the lag', async () => {
     schema.mockResolvedValue(usable());

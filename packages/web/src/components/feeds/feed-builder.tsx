@@ -4,7 +4,7 @@ import type { Feed, FeedSchemaResponse, FeedVisibility } from '@crowi/api-contra
 import { m } from '@paraglide/messages.js';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { type FormEvent, type ReactNode, useEffect, useEffectEvent, useId, useMemo, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useEffectEvent, useId, useMemo, useRef, useState } from 'react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { Button } from '@/components/ui/button';
 import { ErrorAlert } from '@/components/ui/error-alert';
@@ -402,11 +402,6 @@ function FeedBuilderForm({
     else if (payload) update.mutate(payload, options);
   };
 
-  const onSubmit = (event: FormEvent) => {
-    event.preventDefault();
-    save();
-  };
-
   if (saveFailure === 'not_found') {
     return <NotFoundCard title={m['feeds.view.not_found_title']()} body={m['feeds.view.not_found_body']()} />;
   }
@@ -469,7 +464,7 @@ function FeedBuilderForm({
     <form
       ref={formRef}
       noValidate
-      onSubmit={onSubmit}
+      onSubmit={(event) => event.preventDefault()}
       className="min-w-0 space-y-6 [&_a]:scroll-mb-28 [&_button]:scroll-mb-28 [&_input]:scroll-mb-28 [&_summary]:scroll-mb-28 [&_textarea]:scroll-mb-28 [&_[tabindex]]:scroll-mb-28"
     >
       {/* Edits made after the payload was sent would be lost when the save moves to the feed. */}
@@ -622,7 +617,8 @@ function FeedBuilderForm({
           <Button asChild variant="outline">
             <Link href={snapshot ? `/_feeds/${snapshot.id}` : '/_feeds'}>{m['feeds.builder.cancel']()}</Link>
           </Button>
-          <Button type="submit" disabled={saving || saved || (snapshot !== null && payload === null)}>
+          {/* Not a submit button: Enter in a field would press it and save half-written conditions, for everyone when the feed is shared. */}
+          <Button type="button" onClick={save} disabled={saving || saved || (snapshot !== null && payload === null)}>
             {saving ? m['feeds.builder.saving']() : detailsOnly ? m['feeds.builder.save_details']() : m['feeds.builder.save']()}
           </Button>
         </div>
