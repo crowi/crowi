@@ -1,5 +1,14 @@
 # @crowi/plugin-slack
 
+## 0.1.2
+
+### Patch Changes
+
+- 7361018: Update the `hono` dependency to 4.13.28, which contains fixes for reported vulnerabilities in hono. Requests whose `Content-Type` names more than one media type are now rejected with `400` instead of being handled as if the body were empty.
+- e069507: Update `@slack/web-api` to 8, which no longer depends on axios. Link previews work as before. A bot token with a line break inside it is refused before anything is sent.
+- Updated dependencies [7361018]
+  - @crowi/plugin-api@2.0.2
+
 ## 0.1.1
 
 ### Patch Changes

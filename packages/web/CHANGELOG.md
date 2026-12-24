@@ -1,5 +1,23 @@
 # @crowi/web
 
+## 2.0.2
+
+### Patch Changes
+
+- 1c4be04: Keep the editor open when reloading the page data in the background fails, for example while the network comes back. The editor used to be replaced by an error screen, which could lose text that was not saved yet.
+- 8a2d461: The setup screen, the titles of the pages before sign-in, and the connection error messages were always in Japanese. They now follow the viewer's language.
+  The setup screen also says so when it refuses the entered values, instead of silently doing nothing.
+- 8fa238c: Keep the page you were heading to when signing in with an external account fails partway. Signing in again now takes you there, and lets an app that sent you to sign in continue.
+- 8159b2c: Keep the controls in the header on screen on phones. A long site title is now cut with an ellipsis instead of pushing the user menu out of view, and the menu is no longer clipped on screens narrower than 360px.
+- db0d634: A dropped connection or an API restart no longer signs people out when their sign-in happens to need renewing at that moment.
+  Uploading an attachment after a long time in the editor renews the sign-in instead of failing.
+  Tall dialogs can be scrolled on short screens, so their buttons stay reachable.
+- 330fd59: Fix the profile picture settings. When choosing a picture, the round crop frame was drawn about 5% smaller than the area that was saved, and the picture could not be moved to its edges; the frame now matches what is saved. On narrow phone screens the delete button no longer runs off the edge of the card.
+- fb37b1e: Fix the rename dialog so a new path pasted over the whole field right after opening it replaces the old path. On a slow machine the new path could land after the parent path, giving an invalid path with a double slash.
+- f8183b1: Fix headings that could appear in another viewer's language. On a wiki where some people use Japanese and others English, moving to the app or mail settings screen could show its heading in the language of whoever loaded a page last.
+- Updated dependencies [7361018]
+  - @crowi/api-contract@2.0.2
+
 ## 2.0.1
 
 ### Patch Changes
