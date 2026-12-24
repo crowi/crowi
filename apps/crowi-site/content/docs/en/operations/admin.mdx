@@ -256,6 +256,8 @@ Clicking "Resend invite" issues a new invite token and resends the invitation em
 
 > **Note**: An admin-initiated password reset **signs that account out of every existing login session and disables its current password** at the moment the link is sent, so when you suspect an account has been taken over the reset is itself what evicts the intruder. The user gets back in by setting a new password from the link in the mail. The reset also kills password-reset links already mailed to the user, and an email-address change they requested but have not confirmed yet (they can request it again after signing in). If the mail cannot be sent, reset again, or have the user use "Forgot your password?" on the sign-in screen. **Personal access tokens and OAuth-connected apps are revoked when the user uses the link to set the new password**. If you need them cut off before that, set the account's status to **SUSPENDED**: a suspended user's requests are refused whatever credential they present.
 
+Changing a user's email address from the admin panel signs that user out of every browser session and invalidates the password-reset links already sent. Personal access tokens and OAuth-connected apps (such as the CLI and the mobile app) keep working; to cut them off, set the account's status to **SUSPENDED**.
+
 Password resets, external-account unlinks and email-address changes are recorded in the change history on the admin "Access" screen, with the administrator who did it, the target and the time. Cancelling a pending page creation is recorded in the same list.
 
 ### User approval
