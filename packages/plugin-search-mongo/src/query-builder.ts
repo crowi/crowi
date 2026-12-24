@@ -189,3 +189,25 @@ export function buildPageFilter(params: BuildPageFilterParams): MongoCondition {
 
   return and.length === 1 ? and[0] : { $and: and };
 }
+
+export interface BuildTimeSortedPageFilterParams extends Omit<BuildPageFilterParams, 'keyword' | 'matchPath'> {
+  /** Inclusive upper bound of `updatedAt`. */
+  updatedAtMax?: Date;
+  /** Only positions strictly older than this `(updatedAt, _id)` pair. */
+  after?: { updatedAt: Date; id: string };
+}
+
+/**
+ * The base page filter of the time-sorted walk: the same visibility and scope
+ * rules as `buildPageFilter`, over pages with a stored date `updatedAt`, in
+ * the `(updatedAt, _id)` keyset below `after`.
+ */
+export function buildTimeSortedPageFilter(params: BuildTimeSortedPageFilterParams): MongoCondition {
+  const { updatedAtMax, after, ...scope } = params;
+  const base = buildPageFilter({ ...scope, keyword: null, matchPath: false });
+  const and: MongoCondition[] = [base, { updatedAt: { $type: 'date', ...(updatedAtMax ? { $lte: updatedAtMax } : {}) } }];
+  if (after) {
+    and.push({ $or: [{ updatedAt: { $lt: after.updatedAt } }, { updatedAt: after.updatedAt, _id: { $lt: after.id } }] });
+  }
+  return { $and: and };
+}
