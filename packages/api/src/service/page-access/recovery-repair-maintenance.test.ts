@@ -636,10 +636,13 @@ describe('closing a stopped batch move where its Pages are (AC-19 / AC-20 / AC-2
     await expectClosedWhereTheyAre(target, s);
   });
 
-  it('keeps a stub sealed when what decides who reads it was rewritten (AC-19)', async () => {
+  it.each([
+    ['with its generation moved on', { $inc: { accessGeneration: 5 }, $set: { grant: 4 } }],
+    ['at the generation it was sealed with', { $set: { grant: 4 } }],
+  ])('keeps a stub sealed when what decides who reads it was rewritten, %s (AC-19)', async (_label, rewrite) => {
     const s = await standard();
     const target = await stopped(s.moves, { module: transitionModule, name: 'enterJointTransition', call: 0, when: 'before' });
-    await pages().updateOne({ _id: s.secondStub }, { $inc: { accessGeneration: 5 }, $set: { grant: 4 } });
+    await pages().updateOne({ _id: s.secondStub }, rewrite);
 
     expect(await closeOf(target)).toMatchObject({ outcome: 'failed' });
 

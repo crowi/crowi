@@ -42,7 +42,7 @@ import {
 import { enterJointTransition, exitJointTransition, type JointTransitionFinal } from 'src/service/page-history/transition';
 import { createLogger } from 'src/util/logger';
 import { indexPageInSearchByIdStrict } from 'src/util/page-search-index';
-import { authorizeStructuralPolicy, type RegionMember, type StructuralTarget, scanRegion, segmentRegex } from './anchor-resolver';
+import { authorizeStructuralPolicy, isWithinSegment, type RegionMember, type StructuralTarget, scanRegion, segmentBase, segmentRegex } from './anchor-resolver';
 import {
   type AuthorizationOperationDispatcher,
   beginAuthorizationOperation,
@@ -302,6 +302,12 @@ async function checkSealed(crowi: Crowi, operation: AuthorizationOperationDocume
     { projection: { _id: 1 }, readPreference: 'primary' },
   );
   if (outsider) return stale;
+  const twins = finalPaths.filter((path) => segmentBase(path) !== '').map((path) => (path.endsWith('/') ? path.slice(0, -1) : `${path}/`));
+  const twin = await Page.collection.findOne(
+    { path: { $in: twins }, redirectTo: null, _id: { $nin: sealedIds } },
+    { projection: { _id: 1 }, readPreference: 'primary' },
+  );
+  if (twin) return stale;
 
   const anchors: typeof moving = [];
   for (const page of moving) {
@@ -341,7 +347,7 @@ async function checkSealed(crowi: Crowi, operation: AuthorizationOperationDocume
 async function pagesArrivedSinceThePlan(
   crowi: Crowi,
   entries: readonly NewBatchMoveEntry[],
-  anchors: readonly { pageId: Types.ObjectId; fromPath: string; toPath: string }[],
+  anchors: readonly { pageId: Types.ObjectId; fromPath: string; toPath: string; pointer: Types.ObjectId }[],
   sealedIds: readonly Types.ObjectId[],
   renew: Renew,
 ): Promise<boolean | 'lease-lost'> {
@@ -363,7 +369,14 @@ async function pagesArrivedSinceThePlan(
       for (;;) {
         if ((await renew()) === 'lease-lost') return 'lease-lost';
         const region = await scanRegion(crowi, { rootPath, rootPageId: anchor.pageId, excludeNestedAnchors: true, after });
-        if (region.members.some((member) => member.kind === 'page' && !moving.has(objectIdHex(member._id)))) return true;
+        // A Page that stays is as it was only if the anchor governs it afterwards exactly when it already follows it.
+        const changed = region.members.some(
+          (member) =>
+            member.kind === 'page' &&
+            !moving.has(objectIdHex(member._id)) &&
+            isWithinSegment(member.path, anchor.toPath) !== !!member.effectiveAccessPolicyId?.equals(anchor.pointer),
+        );
+        if (changed) return true;
         if (!region.next) break;
         after = region.next;
       }
@@ -569,10 +582,10 @@ async function reconcileReleasedRows(crowi: Crowi, operation: AuthorizationOpera
 // ---------------------------------------------------------------------------------------------
 
 /**
- * A stub whose generation alone moved on since it was sealed. It has no content and everything that decides who
- * reads it is as sealed, so a repair gives it back rather than leaving it hidden for good.
+ * Give a stub back only as it was sealed: one rewritten from outside stays hidden. Its generation alone may have moved
+ * on, since it has no content and nothing else about who reads it changed.
  */
-async function unmarkDriftedStub(crowi: Crowi, operation: AuthorizationOperationDocument, page: ExtensionMarkedPage): Promise<'cleared' | 'mismatch'> {
+async function unmarkSealedStub(crowi: Crowi, operation: AuthorizationOperationDocument, page: ExtensionMarkedPage): Promise<'cleared' | 'mismatch'> {
   const child = await readChild(crowi, operation._id, 'stub-cleanup', page.pageId);
   const sealed = child ? readSealedSource(child.sealedSource) : null;
   const generation = sealSourceOf(page.evidence).generation;
@@ -601,8 +614,7 @@ async function releaseInPlace(crowi: Crowi, operation: AuthorizationOperationDoc
     if (!marker || !markerOwnedBy(marker, operation._id)) continue;
     const page: ExtensionMarkedPage = { pageId: _id, evidence, marker };
     if (evidence.redirectTo !== null) {
-      if ((await unmarkRedirectStub(crowi, page)) === 'cleared') continue;
-      if ((await unmarkDriftedStub(crowi, operation, page)) !== 'cleared') left++;
+      if ((await unmarkSealedStub(crowi, operation, page)) !== 'cleared') left++;
       continue;
     }
     // Judged without the authorization path: a moved Page carries its new one and an unmoved Page its old one.
@@ -770,7 +782,7 @@ export const batchMoveExtension: HierarchyOperationExtension = {
   },
 
   async abandon(crowi, operation, page, renew) {
-    if (page.evidence.redirectTo !== null) return unmarkRedirectStub(crowi, page);
+    if (page.evidence.redirectTo !== null) return unmarkSealedStub(crowi, operation, page);
     const cleared = await clearPageAccessTransition(crowi, {
       pageId: page.pageId,
       marker: page.marker,

@@ -168,6 +168,23 @@ describe('batch move execution under concurrent change', () => {
     await expectRefusedUntouched(moves, await tokenOf(moves), [x._id], () => page('/x/late', x.head));
   });
 
+  it('refuses when a Page is published at the other trailing-slash form of a destination after the re-plan (AC-13)', async () => {
+    const a = await page('/a');
+    const moves = [move('/a', '/b')];
+    await expectRefusedUntouched(moves, await tokenOf(moves), [a._id], () => page('/b/'));
+  });
+
+  it('moves an anchor up to its parent path, which still covers the Pages left below it (AC-7)', async () => {
+    const x = await anchor('/x/y');
+    const child = await page('/x/y/child', x.head);
+    const moves = [{ page_id: String(x._id), to_path: under('/x') }];
+
+    expect(await execute(moves, await tokenOf(moves), nextKey())).toMatchObject({ kind: 'completed' });
+
+    expect((await rowOf(x._id)).path).toBe(under('/x'));
+    expect((await rowOf(child._id)).path).toBe(under('/x/y/child'));
+  });
+
   it('records the revision the Page moved with, not one saved before the records were rebuilt (AC-18)', async () => {
     const a = await page('/a');
     await save(a._id, 'at the move');
