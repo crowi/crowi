@@ -767,6 +767,7 @@
   "admin.users.pending.approve": "Approve",
   "admin.users.pending.approve_failed": "Failed to approve the user.",
   "admin.users.pending.approving": "Approving...",
+  "admin.users.pending.badge_label": "{count} awaiting approval",
   "admin.users.pending.empty_body": "New sign-up requests will appear here.",
   "admin.users.pending.empty_title": "No users awaiting approval",
   "admin.users.pending.heading": "User approval",
