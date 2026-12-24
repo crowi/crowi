@@ -3,7 +3,9 @@ import * as adminActionAudit from 'src/service/admin-action-audit';
 import * as externalRoleSync from 'src/service/page-access/external-role-sync';
 import { collectionOf } from 'src/test/authorization-fixtures';
 import { type ConfigRow, restoreCrowiConfig, snapshotCrowiConfig } from 'src/test/config-snapshot';
+import { enrollTotpForTest, totpCodeForTest } from 'src/test/mfa-fixtures';
 import { app, crowi, Fixture } from 'src/test/setup';
+import { preauthCookie, verifySecondFactor, withOrigin } from 'src/test/two-factor-http';
 import { authHeaders } from 'src/test/test-helpers';
 import { createJwtUtil } from 'src/util/jwt';
 import { toPageUser } from 'src/util/ts-rest-helpers';
@@ -589,6 +591,87 @@ describe('Routes /api/admin/users (Hono)', () => {
         expect(onActivated).toHaveBeenCalled();
 
         userEvent.off('activated', onActivated);
+      });
+    });
+
+    describe('two-factor fences and activation generation', () => {
+      const row = async () => (await crowi.model('User').collection.findOne({ _id: target._id }))!;
+      const counters = async () => {
+        const user = await row();
+        return { authVersion: user.authVersion ?? 0, reset: user.passwordResetGeneration ?? 0, fence: user.mfaFenceVersion ?? 0 };
+      };
+      const approve = () => request(app).put(`/api/admin/users/${target._id}/status/active`).set(authHeaders(adminToken)).send({});
+
+      /** An enrolled target with a password, and the challenge of a sign-in it has started. */
+      const startSignIn = async () => {
+        target.setPassword('original-password');
+        await target.save();
+        const { secret } = await enrollTotpForTest(crowi, target._id);
+        const res = await withOrigin(request(app).post('/api/auth/login')).send({ email: target.email, password: 'original-password' });
+        expect(res.status).toBe(202);
+        return { secret, challengeToken: res.body.challengeToken as string, cookie: preauthCookie(res).value };
+      };
+      const verify = async (pending: Awaited<ReturnType<typeof startSignIn>>) =>
+        verifySecondFactor({ ...pending, code: await totpCodeForTest(pending.secret, new Date()) });
+
+      let configSnapshot: ConfigRow[];
+
+      beforeAll(async () => {
+        // `/auth/login` answers 503 until the application is installed.
+        configSnapshot = await snapshotCrowiConfig(crowi);
+        await crowi.model('Config').deleteMany({ ns: 'crowi' });
+        await crowi.model('Config').applicationInstall();
+        await crowi.getConfigService().load();
+      });
+
+      afterAll(async () => {
+        await restoreCrowiConfig(crowi, configSnapshot);
+      });
+
+      it('approval raises the activation generation once, and approving again changes nothing', async () => {
+        await crowi
+          .model('User')
+          .collection.updateOne({ _id: target._id }, { $set: { status: crowi.model('User').STATUS_REGISTERED, activationGeneration: 0 } });
+        const userEvent = crowi.event('User');
+        const onActivated = jest.fn();
+        userEvent.on('activated', onActivated);
+        try {
+          expect((await approve()).status).toBe(200);
+          const again = await approve();
+          expect(again.status).toBe(200);
+          expect(again.body.user.status).toBe(crowi.model('User').STATUS_ACTIVE);
+          expect((await row()).activationGeneration).toBe(1);
+          expect(onActivated).toHaveBeenCalledTimes(1);
+        } finally {
+          userEvent.off('activated', onActivated);
+        }
+      });
+
+      it('an administrator reset voids a pending challenge', async () => {
+        const pending = await startSignIn();
+        const before = await counters();
+
+        expect((await request(app).post(`/api/admin/users/${target._id}/reset-password`).set(authHeaders(adminToken)).send({})).status).toBe(200);
+
+        expect(await counters()).toEqual({ authVersion: before.authVersion + 1, reset: before.reset + 1, fence: before.fence + 1 });
+        expect((await verify(pending)).status).toBe(401);
+      });
+
+      it('an administrator email change signs the user out and voids a pending challenge; resubmitting the address does neither', async () => {
+        const pending = await startSignIn();
+        const accessToken = createJwtUtil(crowi).generateTokens(target).accessToken;
+        const me = () => request(app).get('/api/auth/me').set(authHeaders(accessToken));
+        const change = (email: string) => request(app).put(`/api/admin/users/${target._id}/email`).set(authHeaders(adminToken)).send({ email });
+        const before = await counters();
+
+        expect((await change(target.email)).status).toBe(200);
+        expect(await counters()).toEqual(before);
+        expect((await me()).status).toBe(200);
+
+        expect((await change('fenced-target@example.com')).status).toBe(200);
+        expect(await counters()).toEqual({ authVersion: before.authVersion + 1, reset: before.reset + 1, fence: before.fence + 1 });
+        expect((await me()).status).toBe(401);
+        expect((await verify(pending)).status).toBe(401);
       });
     });
 

@@ -10,6 +10,7 @@ import { INITIAL_API_CREDENTIAL_VERSION } from 'src/util/jwt';
 import { createMailTokenUtil } from 'src/util/mail-token';
 import { applyPaginatePlugin } from 'src/util/mongoose-paginate';
 import { guarded } from './authorization-model-support';
+import type { MfaAttemptState, MfaChallenge, TwoFactorState } from './user-authentication-state';
 
 const STATUS_REGISTERED = 1;
 const STATUS_ACTIVE = 2;
@@ -134,6 +135,17 @@ export interface UserDocument extends Document {
    * Optional for the same reason as `authVersion` above.
    */
   emailChangeGeneration?: number;
+  /** Raised by every two-factor security transition; challenges carry the value they were issued under. Missing reads as 0. */
+  mfaFenceVersion?: number;
+  /** Generation of the account's activation links. Missing reads as 0. */
+  activationGeneration?: number;
+  /** Highest TOTP time step already accepted, so a code is never accepted twice. */
+  lastUsedTotpStep?: number | null;
+  /** Second-factor attempts spent in the current window. */
+  mfaAttempts?: MfaAttemptState;
+  /** Sign-in challenges awaiting a second factor. Not selected by default. */
+  mfaChallenges?: MfaChallenge[];
+  mfa?: { totp?: TwoFactorState | null };
 
   isPasswordSet(): boolean;
   isPasswordValid(password: string): boolean;
@@ -141,7 +153,8 @@ export interface UserDocument extends Document {
   isEmailSet(): boolean;
   updatePassword(password: string, callback: (err: Error | null, userData: UserDocument) => void): void;
   updateImage(image, callback: (err: Error | null, userData: UserDocument) => void): void;
-  updateEmail(email: string): any;
+  /** Signs the web sessions out and voids pending links; `null` when the account is gone. */
+  updateEmail(email: string): Promise<UserDocument | null>;
   updateNameAndEmail(name: string, email: string): any;
   deleteImage(callback: (err: Error | null, userData: UserDocument) => void): void;
   updateGoogleId(googleId): Promise<UserDocument>;
@@ -185,6 +198,13 @@ export interface UserModel extends PaginateModel<UserDocument> {
   findUserByGoogleId(googleId): Promise<UserDocument | null>;
   findUserByGitHubId(githubId): Promise<UserDocument | null>;
   findUserByEmail(email): Promise<UserDocument | null>;
+  /** REGISTERED to ACTIVE for one activation link; `null` when another request already won or the link is stale. */
+  activateRegisteredUser(input: { userId: string; email: string; activationGeneration: number }, now: Date): Promise<UserDocument | null>;
+  /** INVITED to ACTIVE for one invitation; `null` when it was already accepted. */
+  acceptInvitedUser(
+    input: { userId: Types.ObjectId; username: string; name: string; passwordHash: string; lang?: string },
+    now: Date,
+  ): Promise<UserDocument | null>;
   findUserByEmailAndPassword(email: string, password: string): Promise<UserDocument | null>;
   isRegisterableUsername(username, callback: (registerable: boolean) => void): void;
   isRegisterable(email, username, callback: (registerable: boolean, detail: { email?: boolean; username?: boolean }) => void): void;
@@ -254,6 +274,51 @@ export async function findUserNamesByIds(
       .exec();
     return rows.map((row) => ({ id: row._id, name: row.name ?? '', username: row.username ?? '', status: row.status }));
   });
+}
+
+// No defaults (see the `authVersion` note below), including the arrays' implicit `[]`.
+const mfaAttemptSchema = new Schema({ windowStartedAt: { type: Date }, count: { type: Number } }, { _id: false });
+const mfaChallengeSchema = new Schema(
+  {
+    tokenHash: { type: String },
+    bindingHash: { type: String },
+    purpose: { type: String },
+    firstFactorAmr: { type: [String], default: undefined },
+    fenceVersion: { type: Number },
+    stagedPasswordHash: { type: String },
+    expiresAt: { type: Date },
+    createdAt: { type: Date },
+  },
+  { _id: false },
+);
+const pendingEnrollmentSchema = new Schema({ secretEncrypted: { type: String, select: false }, expiresAt: { type: Date } }, { _id: false });
+const totpStateSchema = new Schema(
+  {
+    enabledAt: { type: Date },
+    secretEncrypted: { type: String, select: false },
+    backupCodeHashes: { type: [String], select: false, default: undefined },
+    backupCodesGeneratedAt: { type: Date },
+    backupCodesConfirmedAt: { type: Date },
+    pendingEnrollment: { type: pendingEnrollmentSchema },
+  },
+  { _id: false },
+);
+
+interface SerializedMfaSecrets {
+  mfaChallenges?: unknown;
+  mfa?: { totp?: { secretEncrypted?: unknown; backupCodeHashes?: unknown; pendingEnrollment?: { secretEncrypted?: unknown } | null } | null };
+}
+
+/** `select: false` does not keep a field out of a document that selected it explicitly, so serialization drops them too. */
+function omitMfaSecrets<T extends SerializedMfaSecrets>(_doc: unknown, ret: T): T {
+  delete ret.mfaChallenges;
+  const totp = ret.mfa?.totp;
+  if (totp) {
+    delete totp.secretEncrypted;
+    delete totp.backupCodeHashes;
+    delete totp.pendingEnrollment?.secretEncrypted;
+  }
+  return ret;
 }
 
 export default (crowi: Crowi) => {
@@ -328,7 +393,19 @@ export default (crowi: Crowi) => {
     apiCredentialVersion: { type: Number },
     passwordResetGeneration: { type: Number },
     emailChangeGeneration: { type: Number },
+    mfaFenceVersion: { type: Number },
+    activationGeneration: { type: Number },
+    lastUsedTotpStep: { type: Number },
+    mfaAttempts: { type: mfaAttemptSchema },
+    mfaChallenges: { type: [mfaChallengeSchema], select: false, default: undefined },
+    mfa: {
+      totp: { type: totpStateSchema },
+    },
   });
+  userSchema.set('toJSON', { transform: omitMfaSecrets });
+  userSchema.set('toObject', { transform: omitMfaSecrets });
+  // Not unique: the token's 256 bits of entropy give uniqueness, and a unique multikey index would buy nothing.
+  userSchema.index({ 'mfaChallenges.tokenHash': 1 });
   applyPaginatePlugin(userSchema);
 
   // feature-user-identity-uniqueness — DB-level uniqueness on username / email
@@ -356,6 +433,9 @@ export default (crowi: Crowi) => {
   userSchema.pre('save', async function () {
     // Stamped here, not as a schema default: see the `authVersion` note above.
     if (this.isNew && this.apiCredentialVersion == null) this.apiCredentialVersion = INITIAL_API_CREDENTIAL_VERSION;
+    // Stamped so the `user-mfa-state` boot migration stays a one-time pass over older rows.
+    if (this.isNew && this.mfaFenceVersion == null) this.mfaFenceVersion = 0;
+    if (this.isNew && this.activationGeneration == null) this.activationGeneration = 0;
     if (this.isNew || this.status !== STATUS_ACTIVE || !this.isModified('status')) return;
     await crowi.model('UserActivation').ensurePendingMarker(this._id);
   });
@@ -527,8 +607,11 @@ export default (crowi: Crowi) => {
   };
 
   userSchema.methods.updateEmail = function (email) {
-    this.email = email;
-    return this.save();
+    return User.findOneAndUpdate(
+      { _id: this._id },
+      { $set: { email }, $inc: { authVersion: 1, passwordResetGeneration: 1, mfaFenceVersion: 1 } },
+      { returnDocument: 'after' },
+    ).exec();
   };
 
   userSchema.methods.updateNameAndEmail = function (name, email) {
@@ -604,16 +687,40 @@ export default (crowi: Crowi) => {
     bridgeSave(this.save(), this, callback);
   };
 
+  // A conditional update skips the `pre('save')` marker hook, so each activating path records the marker first.
+  async function activateIf(userId: Types.ObjectId | string, filter: Record<string, unknown>, update: Record<string, unknown>): Promise<UserDocument | null> {
+    await crowi.model('UserActivation').ensurePendingMarker(userId);
+    const activated = await User.findOneAndUpdate({ _id: userId, ...filter }, update, { returnDocument: 'after' });
+    if (activated) userEvent.emit('activated', activated);
+    return activated;
+  }
+
   userSchema.methods.statusActivate = function (callback) {
     debug('Activate User', this);
-    this.status = STATUS_ACTIVE;
-    this.save().then(
-      (userData) => {
-        userEvent.emit('activated', userData);
-        return callback(null, userData);
+    // The generation bump ends any activation link still pending. An account that is already active is left as it is.
+    activateIf(this._id, { status: { $ne: STATUS_ACTIVE } }, { $set: { status: STATUS_ACTIVE }, $inc: { activationGeneration: 1 } })
+      .then(async (activated) => callback(null, (activated ?? (await User.findById(this._id))) as UserDocument))
+      .catch((err) => callback(err as Error, this as unknown as UserDocument));
+  };
+
+  userSchema.statics.activateRegisteredUser = function ({ userId, email, activationGeneration }, now) {
+    return activateIf(
+      userId,
+      {
+        email,
+        status: STATUS_REGISTERED,
+        emailConfirmedAt: null,
+        // Accounts written before the counter existed carry none, which is the generation their links carry.
+        activationGeneration: activationGeneration === 0 ? { $in: [0, null] } : activationGeneration,
       },
-      (err) => callback(err as Error, this as unknown as UserDocument),
+      { $set: { status: STATUS_ACTIVE, emailConfirmedAt: now }, $inc: { activationGeneration: 1 } },
     );
+  };
+
+  userSchema.statics.acceptInvitedUser = function ({ userId, username, name, passwordHash, lang }, now) {
+    // Clicking the invite link proves control of the email address.
+    const set = { status: STATUS_ACTIVE, username, name, password: passwordHash, emailConfirmedAt: now, ...(lang ? { lang } : {}) };
+    return activateIf(userId, { status: STATUS_INVITED }, { $set: set });
   };
 
   userSchema.methods.statusSuspend = function (callback) {

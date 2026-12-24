@@ -1,6 +1,6 @@
 ---
 title: Account and security
-description: Changing your password, personal access tokens, authorized apps and linked accounts
+description: Changing your password, two-step verification, personal access tokens, authorized apps and linked accounts
 ---
 
 import { Callout } from 'fumadocs-ui/components/callout';
@@ -23,6 +23,31 @@ If you forget your password, the login screen can email you a reset link. A rese
 Resetting your password through the emailed link signs out your other login sessions and also **revokes every authorized app and every personal access token**. If you suspect your account was taken over, a reset locks out connected apps as well. Access tokens already issued, to the CLI for example, stop from the next request without waiting to expire, and so do MCP connections that have no refresh token and are therefore not listed under Authorized apps.
 
 When an administrator resets your password from the admin panel, a reset link is mailed to your address. At that point every session is signed out, your current password stops working and earlier reset links stop working. Set a new password from the link you receive. Authorized apps and personal access tokens are revoked when you do.
+
+## Two-step verification
+
+With two-step verification on, signing in with a password also asks for a six-digit code from an authenticator app. You manage it under the **Two-step verification** card on the Security & integrations tab of your settings.
+
+It applies to password sign-in only. An account that signs in through an external service and has no password is not asked for a code, and cannot turn it on until you set a password.
+
+### Turning it on
+
+1. Press **Turn on two-step verification** and enter your current password.
+2. Scan the QR code with your authenticator app, or type the key shown below it.
+3. Enter the six-digit code from the app.
+4. Save the ten backup codes (copy, download or print them), then press **I saved them**.
+
+The backup codes are shown only once, and each works once. If you closed the screen without saving them, two-step verification stays on: make a new set with **Make new backup codes**.
+
+### Backup codes and turning it off
+
+When you don't have your authenticator app, choose **Use a backup code** on the verification screen. **Make new backup codes** replaces the whole set, and the old codes stop working. **Turn off two-step verification** signs you out so that you can sign in again. Both ask for your current password and a verification code (or a backup code). Turning it on, turning it off and making new codes leave personal access tokens and authorized apps working.
+
+### If you lost your device
+
+If you have **at least two** backup codes left, sign in with one, turn two-step verification off with another, and set it up again on the new device. The code you signed in with is used up, so turning it off takes a second one. With only one code left you can still sign in, but you can neither turn two-step verification off nor make new codes. In that case, or with no codes at all, ask your administrator: they can [remove it from your account](/docs/en/reference/admin-cli).
+
+The server needs HTTPS in production and an encryption key. If the screen says two-step verification can't be turned on, pass the message on to your administrator.
 
 ## Personal access tokens
 
@@ -66,7 +91,7 @@ A connection of a client that gets no refresh token ends when its access token e
 
 When your administrator has enabled external sign-in (Google, for example), you can attach an external account to your Crowi account from the same screen.
 
-1. Press **Link** and you are taken to the provider's sign-in screen.
+1. Press **Link** and you are taken to the provider's sign-in screen. With two-step verification on, you are first asked for your current password and a verification code (or a backup code).
 2. After authenticating you come back to Crowi and a confirmation dialog appears.
 3. Press **Link** once more to finish.
 

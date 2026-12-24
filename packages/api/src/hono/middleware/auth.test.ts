@@ -2,6 +2,7 @@ import { Hono } from 'hono';
 import { createMiddleware } from 'hono/factory';
 import jwt from 'jsonwebtoken';
 import type { UserDocument } from 'src/models/user';
+import { enrollTotpForTest } from 'src/test/mfa-fixtures';
 
 import { makePluginRouterScope } from 'src/plugin/registries';
 import { crowi, app as prodApp } from 'src/test/setup';
@@ -502,5 +503,48 @@ describe('API credential version at the REST boundary', () => {
     for (const token of [await seedPat(2), oauth(2)]) expect(await statusFor(token)).toBe(200);
     // Web sessions are governed by `authVersion` alone.
     expect(await statusFor(createJwtUtil(crowi).generateTokens(user).accessToken)).toBe(200);
+  });
+});
+
+describe('two-factor: what each boundary accepts', () => {
+  let user: UserDocument;
+  let pat: string;
+
+  beforeAll(async () => {
+    ({ user } = await createTestUser({ name: 'Two Factor Boundary', username: 'twoFactorBoundary', email: 'two-factor-boundary@example.com' }));
+    await enrollTotpForTest(crowi, user._id);
+    const Pat = crowi.model('PersonalAccessToken');
+    const generated = Pat.generateToken();
+    await Pat.create({ tokenHash: generated.tokenHash, userId: user._id, name: 'cli', scopes: ['pages:read'] });
+    pat = generated.token;
+  });
+
+  const boundary = (auth: ReturnType<typeof createJwtAuth>) => {
+    const app = new Hono();
+    app.onError(honoOnError);
+    app.use('*', auth);
+    app.get('/api/attachments/000000000000000000000000', (c) => c.json({ ok: true }));
+    return app;
+  };
+  const PATH = '/api/attachments/000000000000000000000000';
+
+  it('takes PAT and OAuth Bearer credentials of an enrolled user without asking for a second factor', async () => {
+    const oauth = createJwtUtil(crowi).signOauthAccessToken({ apiCredentialVersion: 1, user, scopes: ['pages:read'], clientId: 'crowi-cli' });
+    for (const token of [pat, oauth]) {
+      const res = await boundary(createJwtAuth(crowi)).request(PATH, { headers: { Authorization: `Bearer ${token}` } });
+      expect(res.status).toBe(200);
+    }
+  });
+
+  it('never reads the pre-auth cookie as a credential', async () => {
+    const accessToken = createJwtUtil(crowi).generateTokens(user).accessToken;
+    // Even a valid session token under that name is not one.
+    const headers = { Cookie: `crowi.preauth=${accessToken}` };
+
+    for (const auth of [createJwtAuth(crowi), createAttachmentAuth(crowi)]) {
+      expect((await boundary(auth).request(PATH, { headers })).status).toBe(401);
+    }
+    expect((await request(prodApp).post('/api/oauth/authorize/context').set(headers).send({ client_id: 'crowi-cli' })).status).toBe(401);
+    expect((await request(prodApp).post('/api/mcp').set(headers).send({ jsonrpc: '2.0', id: 1, method: 'tools/list' })).status).toBe(401);
   });
 });

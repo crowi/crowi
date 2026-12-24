@@ -12,6 +12,7 @@ import { pageStatusDefault } from './page-status-default';
 import { relocateReservedApiPaths } from './relocate-reserved-api-paths';
 import { revisionPageRefBackfill } from './revision-page-ref-backfill';
 import { revisionsSchemaUnify } from './revisions-schema-unify';
+import { userMfaState } from './user-mfa-state';
 import { userUniquePrepare } from './user-unique-prepare';
 import { wikilinkFormat } from './wikilink-format';
 import { wikilinkHtmlRecover } from './wikilink-html-recover';
@@ -49,4 +50,5 @@ export const allMigrations: MigrationDefinition[] = [
   activityUniqueIndexRekey, // feature-activity-index-rekey (boot)
   oauthClientSourceStatus, // feature-mcp-oauth-client-records (boot) — source / status on existing OAuth clients
   apiCredentialVersion, // feature-api-credential-version (preflight, blocking) — stamp version 1 on users and API credential rows
+  userMfaState, // feature-totp-auth-core (boot) — explicit two-factor counters on users that predate them
 ];

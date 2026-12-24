@@ -58,10 +58,14 @@ import {
 import { classifyExternalRoles } from 'src/auth/external-roles';
 import { createUnavailableFederatedProfileTerminal, type FederatedProfileTerminal } from 'src/auth/federated-profile-terminal';
 import type Crowi from 'src/crowi';
+import { isTotpEnabled } from 'src/models/user-authentication-state';
 import { type AuthTestResultStore, createAuthTestResultStoreGetter } from 'src/service/auth-test-sign-in-store';
 import { createFederatedHandoffStore, type FederatedHandoffStore } from 'src/service/federated-handoff';
+import { reissueSession, unixSeconds } from 'src/service/interactive-auth';
 import { createLinkCompletionStore, type LinkCompletionStore, msFromRedisTimeReply } from 'src/service/link-completion';
+import { type SecondFactorProof, type SelfServiceGuard, spendSecondFactor } from 'src/service/mfa-enrollment';
 import { syncExternalRoles, warnInvalidExternalRoleReport } from 'src/service/page-access/external-role-sync';
+import { loadSelfServiceUser } from 'src/service/two-factor-self-service';
 import { isMultiInstanceDeclared } from 'src/util/env-schema';
 import {
   buildHandoffCanonicalMessage,
@@ -89,13 +93,13 @@ import {
   timingSafeEqualStrings,
   verifySenderProof,
 } from 'src/util/federated-auth-state';
-import { createJwtUtil } from 'src/util/jwt';
 import { computePkceCodeChallengeS256 } from 'src/util/pkce';
 import { resolveRedisKeyspaceIfEnabled } from 'src/util/redis-keyspace';
 
 import type { CrowiHonoBindings } from '../app';
 import { createJwtAuth } from '../middleware/auth';
 import { AUTH_REQUIRED_BODY, INTERNAL_ERROR_BODY, invalidRequestBody } from './_helpers/errors';
+import { CODE_INVALID_BODY, checkSelfServiceFactor, selfServiceFailure, selfServiceLimiter, TOO_MANY_ATTEMPTS_MESSAGE } from './_helpers/two-factor-factor';
 import { toAuthUser } from './_helpers/user-shape';
 import { completeTestSignInCallback } from './federated-auth-test-sign-in';
 
@@ -806,10 +810,13 @@ export function completeFederatedCallback(deps: FederatedAuthRouteDeps): RouteHa
       // before minting tokens — an unlink between here and there must not
       // still yield a session for the disconnected provider.
       identityFence: { userId: activeUser._id.toString(), provider: name, providerUserId: profile.providerUserId },
+      authVersion: activeUser.authVersion ?? 0,
     });
     return c.redirect(buildLoginCompleteUrl(urls.webUrl, handoffCode, state.continuePath), 302);
   };
 }
+
+const CONFIRMATION_REQUIRED_BODY = selfServiceFailure('TWO_FACTOR_CONFIRMATION_REQUIRED', 'Confirm with your password and a verification code');
 
 /**
  * `POST /auth/providers/{name}/link-start` — stage 1. Mints the IdP
@@ -828,6 +835,25 @@ export function startProviderLink(deps: FederatedAuthRouteDeps): RouteHandler<ty
     const urls = crowi.getFederatedAuthPublicUrls();
     const driver = urls ? getEnabledDriver(name) : null;
     if (!urls || !driver) return c.json(PROVIDER_NOT_FOUND_BODY, 404);
+
+    // A linked provider signs in on its own, so a session alone must not add one to an account with two-factor on.
+    // Confirming only here is enough: the flow is bound to `authVersion`, which turning two-factor on raises.
+    const account = await loadSelfServiceUser(crowi, user._id);
+    if (!account) return c.json(AUTH_REQUIRED_BODY, 401);
+    // Checked here but spent only once the flow is ready, so a provider or store failure costs no backup code.
+    let guard: (SelfServiceGuard & { proof: SecondFactorProof }) | null = null;
+    if (isTotpEnabled(account)) {
+      const { factor } = c.req.valid('json');
+      if (!factor) return c.json(CONFIRMATION_REQUIRED_BODY, 409);
+      const attempt = await selfServiceLimiter(crowi).hit(user._id.toString());
+      if (!attempt.allowed) {
+        const details = { retryAfterSeconds: attempt.retryAfterSeconds };
+        return c.json({ error: { code: 'TWO_FACTOR_RATE_LIMITED' as const, message: TOO_MANY_ATTEMPTS_MESSAGE, details } }, 429);
+      }
+      const checked = await checkSelfServiceFactor(crowi, account, factor, new Date());
+      if (!checked.ok) return c.json(checked.body, checked.status);
+      guard = { authVersion: user.authVersion ?? 0, mfaFenceVersion: account.mfaFenceVersion ?? 0, proof: checked.proof };
+    }
 
     let runtime: LinkCompletionRuntime;
     try {
@@ -878,6 +904,8 @@ export function startProviderLink(deps: FederatedAuthRouteDeps): RouteHandler<ty
       }
       throw err;
     }
+
+    if (guard && !(await spendSecondFactor(crowi, { userId: user._id, guard }))) return c.json(CODE_INVALID_BODY, 400);
 
     for (const expireName of prunePlan.expireCookieNames) {
       deleteCookie(c, expireName, { path: stateUtil.linkCookieOptions.path });
@@ -973,12 +1001,19 @@ export function completeProviderLink(deps: FederatedAuthRouteDeps): RouteHandler
 
       const record = consumeOutcome.record;
       const User = crowi.model('User');
-      const freshUser = await User.findById(record.userId).select('status authVersion');
-      if (!freshUser || freshUser.status !== User.STATUS_ACTIVE || (freshUser.authVersion ?? 0) !== record.authVersion) {
-        return c.json(FEDERATED_LINK_AUTH_STATE_CHANGED_BODY, 409);
-      }
+      const stillAuthorized = async () => {
+        const fresh = await User.findById(record.userId).select('status authVersion').read('primary');
+        return fresh !== null && fresh.status === User.STATUS_ACTIVE && (fresh.authVersion ?? 0) === record.authVersion;
+      };
+      if (!(await stillAuthorized())) return c.json(FEDERATED_LINK_AUTH_STATE_CHANGED_BODY, 409);
 
       const outcome = await linkingTerminal.link({ userId: record.userId, provider: record.provider, providerUserId: record.providerUserId });
+      // The identity and the User are two documents: a password change, a suspension or turning two-factor on
+      // can land between the fence and the insert. Whichever way they interleave, one of the two reads sees it.
+      if (outcome.kind === 'linked' && !(await stillAuthorized())) {
+        await crowi.model('UserIdentity').deleteOne({ userId: record.userId, provider: record.provider, providerUserId: record.providerUserId });
+        return c.json(FEDERATED_LINK_AUTH_STATE_CHANGED_BODY, 409);
+      }
       if (outcome.kind === 'linked' || outcome.kind === 'already_linked_here') {
         return c.json({ result: 'linked' as const }, 200);
       }
@@ -1009,7 +1044,6 @@ export const registerFederatedAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindi
     });
   const linkingTerminal = options.linkingTerminal ?? createAuthProviderLinkingTerminal(crowi);
   const User = crowi.model('User');
-  const jwtUtil = createJwtUtil(crowi);
 
   const getEnabledDriver = (name: string) => getEnabledFederatedDriver(crowi, name);
 
@@ -1109,6 +1143,10 @@ export const registerFederatedAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindi
         if (!user || user.status !== User.STATUS_ACTIVE) {
           return c.json(HANDOFF_INVALID_BODY, 401);
         }
+        // A password change or reset between the callback and here must not be outrun by an already-issued code.
+        if ((user.authVersion ?? 0) !== outcome.record.authVersion) {
+          return c.json(HANDOFF_INVALID_BODY, 401);
+        }
 
         // RFC-0014 phase 3 (AC-7) — the identity fence, checked as late as
         // possible: `createJwtAuth` validates only the JWT's user and
@@ -1125,7 +1163,8 @@ export const registerFederatedAuthRoutes = <E extends OpenAPIHono<CrowiHonoBindi
           return c.json(HANDOFF_INVALID_BODY, 401);
         }
 
-        const tokens = jwtUtil.generateTokens(user);
+        // The provider's authentication is the second factor, so no Crowi challenge.
+        const tokens = reissueSession(crowi, { user, amr: ['ext'], authTime: unixSeconds(new Date()) });
         return c.json({ ...tokens, user: toAuthUser(user) }, 200);
       } catch (err) {
         debug('handoff failed: %s', (err as Error).message);

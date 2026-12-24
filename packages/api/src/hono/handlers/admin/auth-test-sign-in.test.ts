@@ -52,6 +52,13 @@ describe('Routes /api/admin/auth/providers/{name}/test-sign-in (Hono)', () => {
     return new URL(res.headers.location);
   }
 
+  it('issues no web session tokens', async () => {
+    const res = await start('ready');
+
+    expect(res.status).toBe(200);
+    expect(Object.keys(res.body)).toEqual(['authorizationUrl']);
+  });
+
   it('answers the authorization URL a real sign-in uses, and sets a cookie bound to the administrator', async () => {
     const res = await start('ready');
 

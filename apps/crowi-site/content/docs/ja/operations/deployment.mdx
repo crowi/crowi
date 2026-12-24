@@ -133,10 +133,21 @@ gzip_min_length 1024;
 location ~ "^/api/attachments/([0-9a-fA-F]{24}(/original)?|by-key/.+)$" {
   gzip off;
   proxy_pass http://api:3000;
+  proxy_set_header Host $http_host;
 }
-location /api/         { proxy_pass http://api:3000; }
-location /files/       { proxy_pass http://api:3000; }
-location /.well-known/ { proxy_pass http://api:3000; }  # OAuth discovery と MCP の資料 (/.well-known/oauth-protected-resource と /api/mcp 版) 等
+location /api/ {
+  proxy_pass http://api:3000;
+  proxy_set_header Host $http_host;
+}
+location /files/ {
+  proxy_pass http://api:3000;
+  proxy_set_header Host $http_host;
+}
+# OAuth discovery と MCP の資料 (/.well-known/oauth-protected-resource と /api/mcp 版) 等
+location /.well-known/ {
+  proxy_pass http://api:3000;
+  proxy_set_header Host $http_host;
+}
 
 # realtime WebSocket — Upgrade ヘッダの透過が必須
 # 末尾の (/|$) で素の `/collab`(セグメントなし)も拾う
@@ -154,6 +165,8 @@ location / {
   proxy_set_header Host $http_host;
 }
 ```
+
+二要素認証を使うには、プロキシがブラウザの `Host` をそのまま api へ渡すか (上の例の `proxy_set_header Host $http_host;`。Caddy は既定で渡します)、api の `CLIENT_URL` を web の公開 origin にし、production では HTTPS で配信する必要があります (サインインそのものには要りません)。`NODE_ENV` を設定していない api も production として動くため、HTTP で開く構成 (同梱の docker-compose を localhost で試す場合を含む) では二要素認証を使えません。
 
 添付の raw 配信(`/api/attachments/<id>`・`<id>/original`・`by-key/*`)の応答は
 `Cache-Control: private, no-cache, no-transform` と `ETag` を持ち、`Range` に対応します。
@@ -189,6 +202,7 @@ crowi の上限より少し大きい値に設定する必要があります(同�
 ```nginx
 location /api/ {
   proxy_pass http://api:3000;
+  proxy_set_header Host $http_host;
   client_max_body_size 51m;  # crowi の CROWI_UPLOAD_MAX_BYTES(既定 50MB)+ multipart のフレーミング分の余裕(下記参照)
 }
 ```
@@ -269,6 +283,8 @@ Crowi では (A) を推奨します。
 
 <Callout type="warn">
   **web と api を別の site (登録できるドメインが違う配置。例: `wiki.example.com` と `api.example.net`) に置くと、認可の画面での許可と取り消しが常に失敗します。** ChatGPT や Claude.ai だけでなく、CLI と iOS アプリのサインインも使えません。認可を始めたブラウザに結びつける cookie が、別の site への request には送られないためです。同じ site の中で origin を分けた配置 (例: `wiki.example.com` と `api.example.com`) では使えます。詳しくは [AI 連携](./ai-integrations) を参照してください。
+
+  別の site に置くと、二要素認証も有効にできません。production を HTTP で配信する場合 (`Secure` の cookie が保存されません) も同じです。すでに有効にした利用者がいる wiki をこうした構成へ移すと、その利用者はサインインできなくなります。移す前に、同じ site に寄せて HTTPS で配信してください。
 </Callout>
 
 動くのはブラウザの HTTP API 呼び出しです。web コンテナにブラウザ向けの api URL を起動時に

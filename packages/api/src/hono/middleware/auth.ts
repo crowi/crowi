@@ -78,7 +78,7 @@ export const AUTH_REQUIRED_BODY: AuthenticationRequiredError = {
  *    (e.g. PAT management) branch on `kind !== 'web'`.
  */
 export type AuthContext =
-  | { kind: 'web'; via: 'header' | 'cookie' }
+  | { kind: 'web'; via: 'header' | 'cookie'; amr?: string[]; authTime?: number }
   | { kind: 'oauth'; clientId: string; expiresAt: number; apiCredentialVersion: number }
   | { kind: 'pat'; tokenId: string };
 
@@ -329,7 +329,7 @@ export async function resolveCredential(c: Context<{ Variables: HonoAuthVariable
           });
         } else {
           c.set('authScopes', ALL_SCOPES);
-          c.set('authContext', { kind: 'web', via: fromCookie ? 'cookie' : 'header' });
+          c.set('authContext', { kind: 'web', via: fromCookie ? 'cookie' : 'header', amr: payload.amr, authTime: payload.authTime });
         }
       },
     };

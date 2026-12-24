@@ -341,7 +341,7 @@ describe('Routes /api/auth (Hono)', () => {
 
     beforeAll(async () => {
       const { user } = await seedActiveUser({ name: 'Refresh', username: 'refresh-tester', email: REFRESH_EMAIL, password: 'Password!1' });
-      refreshToken = createJwtUtil(crowi).generateTokens(user).refreshToken;
+      refreshToken = createJwtUtil(crowi).generateTokens(user, { amr: ['pwd'], authTime: Math.floor(Date.now() / 1000) }).refreshToken;
     });
 
     afterAll(async () => {

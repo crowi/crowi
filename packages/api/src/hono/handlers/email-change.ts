@@ -159,7 +159,8 @@ export const registerEmailChangeRoutes = <E extends OpenAPIHono<CrowiHonoBinding
             emailChangeGeneration: claimedGeneration === 0 ? { $in: [0, null] } : claimedGeneration,
             status: User.STATUS_ACTIVE,
           },
-          { $set: { email: payload.email } },
+          // A reset link mailed to the old address, or a challenge made from it, must not outlive the move.
+          { $set: { email: payload.email }, $inc: { passwordResetGeneration: 1, mfaFenceVersion: 1 } },
           { returnDocument: 'after' },
         );
         if (!applied) {

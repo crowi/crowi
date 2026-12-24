@@ -28,6 +28,7 @@ import { SEARCH_RECORDING_ENABLED_KEY } from 'src/service/search-miss-recording'
 import { VALID_ARTIFACT_HTML, validArtifactHtml } from 'src/test/artifact-fixtures';
 import { type ConfigRow, restoreCrowiConfig, snapshotCrowiConfig } from 'src/test/config-snapshot';
 import { creationFor } from 'src/test/page-write-helpers';
+import { enrollTotpForTest } from 'src/test/mfa-fixtures';
 import { app, crowi, Fixture } from 'src/test/setup';
 import { createJwtUtil } from 'src/util/jwt';
 import { DEFAULT_WIKI_GUIDELINES, WIKI_GUIDELINES_CONFIG_KEY } from 'src/util/wiki-guidelines';
@@ -182,6 +183,17 @@ describe('MCP server (/api/mcp)', () => {
     } finally {
       lookup.mockRestore();
       await crowi.model('User').deleteMany({ email: 'mcp-history@example.com' });
+    }
+  });
+
+  it('serves the PAT of a two-factor account without asking for a second factor', async () => {
+    await enrollTotpForTest(crowi, user._id);
+    try {
+      const res = await callMcp(fullPatToken, { jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} });
+      expect(res.status).toBe(200);
+      expect(parseRpc(res).result?.tools).toEqual(expect.any(Array));
+    } finally {
+      await crowi.model('User').collection.updateOne({ _id: user._id }, { $unset: { mfa: '' } });
     }
   });
 

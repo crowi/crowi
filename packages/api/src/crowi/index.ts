@@ -7,7 +7,7 @@ import path, { sep } from 'path';
 import { createClient } from 'redis';
 import { reportArtifactPolicyAtBoot } from 'src/artifact/policy';
 import { type AttachedCollab, attachCollabServer } from 'src/collab/attach';
-import { ALL_BOOT_STEPS, CLI_SKIP_STEPS, resolveBootOrder } from 'src/crowi/boot-steps';
+import { ALL_BOOT_STEPS, CLI_NO_CONFIG_SKIP_STEPS, CLI_SKIP_STEPS, resolveBootOrder } from 'src/crowi/boot-steps';
 import events from 'src/events';
 import { registerMentionDispatch } from 'src/events/mention-dispatch';
 import { registerPresencePageBroadcast } from 'src/events/presence-broadcast';
@@ -361,8 +361,11 @@ class Crowi {
    *
    * The CLI follows up with `teardownForCli()` to disconnect Mongo so
    * the Node process exits cleanly.
+   *
+   * `withoutConfig` also skips `CLI_NO_CONFIG_SKIP_STEPS`, for a command that must
+   * run when encrypted Config rows cannot be decrypted.
    */
-  async initForCli() {
+  async initForCli(options: { withoutConfig?: boolean } = {}) {
     this.cliContext = true;
     this.emitEnvValidationWarnings();
     // `CLI_SKIP_STEPS` (boot-steps.ts) is the single, named place that
@@ -374,7 +377,7 @@ class Crowi {
     // page-save side-effect listeners (mention dispatch / render-cache
     // invalidation) — a migration's `updatePage` writes must not @-ping
     // users or race the teardown connection close.
-    const ordered = resolveBootOrder(ALL_BOOT_STEPS, { skip: CLI_SKIP_STEPS });
+    const ordered = resolveBootOrder(ALL_BOOT_STEPS, { skip: options.withoutConfig ? CLI_NO_CONFIG_SKIP_STEPS : CLI_SKIP_STEPS });
     for (const bootStep of ordered) {
       await bootStep.run(this, { mode: 'cli' });
     }

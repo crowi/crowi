@@ -11,6 +11,7 @@ import { createRoute } from '@hono/zod-openapi';
 import { ActivateRequestSchema, ActivateValidationResponseSchema } from '../schemas/activation';
 import { TokenAuthResponseSchema } from '../schemas/auth';
 import { ApiErrorSchema, InternalServerErrorSchema } from '../schemas/common';
+import { AuthRequestRejectedErrorSchema, TwoFactorChallengeResponseSchema } from '../schemas/two-factor';
 
 export const validateActivationTokenRoute = createRoute({
   method: 'get',
@@ -51,12 +52,24 @@ export const activateAccountRoute = createRoute({
       description: 'Email confirmed; account activated and signed in',
       content: { 'application/json': { schema: TokenAuthResponseSchema } },
     },
+    202: {
+      description: 'Second factor required; a pending challenge was issued',
+      content: { 'application/json': { schema: TwoFactorChallengeResponseSchema } },
+    },
     401: {
       description: 'Token is invalid or expired',
       content: { 'application/json': { schema: ApiErrorSchema } },
     },
+    403: {
+      description: 'The request was rejected (the Origin is not allowed for an account with two-factor authentication)',
+      content: { 'application/json': { schema: AuthRequestRejectedErrorSchema } },
+    },
     404: {
       description: 'Associated user no longer exists',
+      content: { 'application/json': { schema: ApiErrorSchema } },
+    },
+    409: {
+      description: 'The activation link was already used',
       content: { 'application/json': { schema: ApiErrorSchema } },
     },
     500: {

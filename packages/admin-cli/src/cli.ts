@@ -2,6 +2,7 @@ import { Command } from 'commander';
 import { version as ADMIN_CLI_VERSION } from '../package.json';
 import { registerAccess } from './commands/access';
 import { registerAccessRepair } from './commands/access-repair';
+import { registerMfa } from './commands/mfa';
 import { registerMigrate } from './commands/migrate';
 import { registerPageHistoryRepair } from './commands/page-history-repair';
 import { registerRebuild } from './commands/rebuild';
@@ -57,6 +58,8 @@ export function createProgram(): Command {
   registerAccessRepair(program);
   // RFC-0026 §14: the stopped-maintenance entries of the authority cutover.
   registerAccess(program);
+  // RFC-0019 §11.3: the operator's way back into an account locked out of two-factor.
+  registerMfa(program);
 
   return program;
 }

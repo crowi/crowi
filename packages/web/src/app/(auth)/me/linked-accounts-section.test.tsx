@@ -16,6 +16,8 @@ const {
   unlinkMutate,
   completeMutate,
   refetchConfirmation,
+  useConfirmProviderLink,
+  confirmRun,
 } = vi.hoisted(() => ({
   useAuthProviders: vi.fn(),
   useLinkedAuthProviders: vi.fn(),
@@ -27,6 +29,8 @@ const {
   unlinkMutate: vi.fn(),
   completeMutate: vi.fn(),
   refetchConfirmation: vi.fn(),
+  useConfirmProviderLink: vi.fn(),
+  confirmRun: vi.fn(),
 }));
 
 vi.mock('@/lib/use-auth-providers', () => ({
@@ -36,6 +40,13 @@ vi.mock('@/lib/use-auth-providers', () => ({
   useStartProviderLink,
   usePendingLinkCompletion,
   useCompleteProviderLink,
+}));
+
+vi.mock('@/lib/use-two-factor', () => ({
+  useConfirmProviderLink,
+  useRegenerateBackupCodes: () => ({ pending: false, error: null, cancel: vi.fn(), run: vi.fn() }),
+  useDisableTwoFactor: () => ({ pending: false, error: null, cancel: vi.fn(), run: vi.fn() }),
+  useAcknowledgeBackupCodes: vi.fn(),
 }));
 
 import { LinkedAccountsSection, PendingLinkCompletionContainer } from './linked-accounts-section';
@@ -55,6 +66,7 @@ beforeEach(() => {
   useStartProviderLink.mockReturnValue({ mutate: startMutate, isPending: false, isError: false });
   usePendingLinkCompletion.mockReturnValue({ isLoading: false, isError: false, error: null, data: undefined, refetch: refetchConfirmation });
   useCompleteProviderLink.mockReturnValue({ mutate: completeMutate, isPending: false });
+  useConfirmProviderLink.mockReturnValue({ pending: false, error: null, cancel: vi.fn(), run: confirmRun });
 });
 
 afterEach(cleanup);
@@ -102,6 +114,51 @@ describe('LinkedAccountsSection', () => {
 
     await waitFor(() => expect(assign).toHaveBeenCalledWith('https://api.example.com/api/auth/providers/google/callback?state=xyz'));
     expect(startMutate).toHaveBeenCalledWith('google', expect.anything());
+  });
+
+  describe('two-factor confirmation', () => {
+    const needsConfirmation = () => {
+      const error = makeLinkError(409, 'TWO_FACTOR_CONFIRMATION_REQUIRED', 'confirm');
+      startMutate.mockImplementation((_provider: string, opts?: { onError?: (e: unknown) => void }) => opts?.onError?.(error));
+      useStartProviderLink.mockReturnValue({ mutate: startMutate, isPending: false, isError: true, error });
+    };
+    const open = () => {
+      render(<LinkedAccountsSection />);
+      fireEvent.click(screen.getByRole('button', { name: /連携する/ }));
+    };
+
+    it('opens a dialog, and navigates once the confirmation passes', async () => {
+      const assign = vi.fn();
+      vi.spyOn(window, 'location', 'get').mockReturnValue({ ...window.location, assign } as unknown as Location);
+      needsConfirmation();
+      confirmRun.mockResolvedValue({ authorizationUrl: 'https://idp.example.com/authorize' });
+      open();
+
+      expect(screen.getByRole('heading', { name: 'Google を連携する' })).toBeInTheDocument();
+      expect(screen.queryByText('連携を開始できませんでした。')).not.toBeInTheDocument();
+      fireEvent.change(screen.getByLabelText('現在のパスワード'), { target: { value: 'secret-password' } });
+      fireEvent.change(screen.getByLabelText('確認コード'), { target: { value: '123456' } });
+      fireEvent.click(screen.getByRole('button', { name: '確認して続ける' }));
+
+      await waitFor(() => expect(assign).toHaveBeenCalledWith('https://idp.example.com/authorize'));
+      expect(confirmRun).toHaveBeenCalledWith({ password: 'secret-password', method: 'totp', code: '123456' });
+      expect(useConfirmProviderLink).toHaveBeenCalledWith('google');
+      // The page may be restored from the back/forward cache: neither the password nor the spent code stays.
+      expect(screen.getByLabelText('現在のパスワード')).toHaveValue('');
+      expect(screen.getByLabelText('確認コード')).toHaveValue('');
+    });
+
+    it('does nothing when closed', () => {
+      const assign = vi.fn();
+      vi.spyOn(window, 'location', 'get').mockReturnValue({ ...window.location, assign } as unknown as Location);
+      needsConfirmation();
+      open();
+
+      fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+      expect(confirmRun).not.toHaveBeenCalled();
+      expect(assign).not.toHaveBeenCalled();
+    });
   });
 
   it('reports a failure to start linking without navigating', () => {
