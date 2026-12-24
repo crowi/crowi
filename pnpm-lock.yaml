@@ -335,19 +335,19 @@ importers:
         version: 4.0.0(y-protocols@1.0.7(yjs@13.6.30))(yjs@13.6.30)
       '@hono/mcp':
         specifier: 'catalog:'
-        version: 0.4.1(@modelcontextprotocol/sdk@1.32.3(zod@4.6.7))(hono-rate-limiter@0.5.5(hono@4.13.18))(hono@4.13.18)(zod@4.6.7)
+        version: 0.4.1(@modelcontextprotocol/sdk@1.32.3(zod@4.6.7))(hono-rate-limiter@0.5.5(hono@4.13.28))(hono@4.13.28)(zod@4.6.7)
       '@hono/node-server':
         specifier: ^2.1.8
-        version: 2.1.8(hono@4.13.18)
+        version: 2.1.8(hono@4.13.28)
       '@hono/zod-openapi':
         specifier: ^1.4.0
-        version: 1.4.0(hono@4.13.18)(zod@4.6.7)
+        version: 1.4.0(hono@4.13.28)(zod@4.6.7)
       '@modelcontextprotocol/sdk':
         specifier: 'catalog:'
         version: 1.32.3(zod@4.6.7)
       '@scalar/hono-api-reference':
         specifier: ^0.12.34
-        version: 0.12.34(hono@4.13.18)
+        version: 0.12.34(hono@4.13.28)
       bcryptjs:
         specifier: ^3.0.3
         version: 3.0.3
@@ -364,11 +364,11 @@ importers:
         specifier: ^2.0.0
         version: 2.0.0
       hono:
-        specifier: ^4.13.18
-        version: 4.13.18
+        specifier: ^4.13.28
+        version: 4.13.28
       hono-rate-limiter:
         specifier: 'catalog:'
-        version: 0.5.5(hono@4.13.18)
+        version: 0.5.5(hono@4.13.28)
       ioredis:
         specifier: ^5.6.1
         version: 5.6.1
@@ -546,7 +546,7 @@ importers:
     dependencies:
       '@hono/zod-openapi':
         specifier: ^1.4.0
-        version: 1.4.0(hono@4.13.18)(zod@4.6.7)
+        version: 1.4.0(hono@4.13.28)(zod@4.6.7)
       css-tree:
         specifier: ^3.2.1
         version: 3.2.1
@@ -557,8 +557,8 @@ importers:
         specifier: ^5.0.2
         version: 5.0.2
       hono:
-        specifier: ^4.13.18
-        version: 4.13.18
+        specifier: ^4.13.28
+        version: 4.13.28
       style-to-js:
         specifier: 1.1.21
         version: 1.1.21
@@ -768,8 +768,8 @@ importers:
         specifier: 'catalog:'
         version: 24.12.4
       hono:
-        specifier: ^4.13.18
-        version: 4.13.18
+        specifier: ^4.13.28
+        version: 4.13.28
       jest:
         specifier: 'catalog:'
         version: 30.5.0(@types/node@24.12.4)(babel-plugin-macros@3.1.0)(ts-node@10.9.2(@types/node@24.12.4)(typescript@6.0.3))
@@ -1010,8 +1010,8 @@ importers:
         specifier: 'catalog:'
         version: 24.12.4
       hono:
-        specifier: ^4.13.18
-        version: 4.13.18
+        specifier: ^4.13.28
+        version: 4.13.28
       jest:
         specifier: 'catalog:'
         version: 30.5.0(@types/node@24.12.4)(babel-plugin-macros@3.1.0)(ts-node@10.9.2(@types/node@24.12.4)(typescript@6.0.3))
@@ -1253,8 +1253,8 @@ importers:
         specifier: 'catalog:'
         version: 24.12.4
       hono:
-        specifier: ^4.13.18
-        version: 4.13.18
+        specifier: ^4.13.28
+        version: 4.13.28
       jest:
         specifier: 'catalog:'
         version: 30.5.0(@types/node@24.12.4)(babel-plugin-macros@3.1.0)(ts-node@10.9.2(@types/node@24.12.4)(typescript@6.0.3))
@@ -1524,6 +1524,9 @@ importers:
       '@eslint-react/eslint-plugin':
         specifier: 'catalog:'
         version: 5.26.0(eslint@10.12.0(jiti@2.7.0))(typescript@6.0.3)
+      '@inlang/plugin-message-format':
+        specifier: 4.4.0
+        version: 4.4.0
       '@next/eslint-plugin-next':
         specifier: 'catalog:'
         version: 16.5.2(eslint@10.12.0(jiti@2.7.0))
@@ -3201,6 +3204,9 @@ packages:
     peerDependenciesMeta:
       typescript:
         optional: true
+
+  '@inlang/plugin-message-format@4.4.0':
+    resolution: {integrity: sha512-n4aXt6XVg5kxhKoLAhi9nMgZtCA9iS0QOaXte56VqxWHcfj9O4c4gOkyVQZH7H9D8h7OZufCrO1sZGYOypPwEA==}
 
   '@inlang/recommend-sherlock@0.2.1':
     resolution: {integrity: sha512-ckv8HvHy/iTqaVAEKrr+gnl+p3XFNwe5D2+6w6wJk2ORV2XkcRkKOJ/XsTUJbPSiyi4PI+p+T3bqbmNx/rDUlg==}
@@ -7009,8 +7015,8 @@ packages:
     resolution: {integrity: sha512-j6vWzfrGVfyXxge+O0x5sh6cvxAog0a/4Rdd2K36zCMV5eJ+/+tOAngRO8cODMNWbVRdVlmGZQL2YS3yR8bIUA==}
     engines: {node: '>= 0.4'}
 
-  es-toolkit@1.49.0:
-    resolution: {integrity: sha512-G5iZ6Pc/FNRY/soKZHC+TxGDD83rHUDXxzaWhGCX44vAv/tMs56WMusnm/KMNK+luUPsgA9U28cGr4RDlSzL2g==}
+  es-toolkit@1.54.0:
+    resolution: {integrity: sha512-FJGi3boRWj37yPXkjLxSJnz0NZoDrBZbmWFz1EBu4bi57oeiOubUrucPwm4TEF4z5G4RIfD28utqMrXa/evTNQ==}
 
   esast-util-from-estree@2.0.0:
     resolution: {integrity: sha512-4CyanoAudUSBAn5K13H4JhsMH6L9ZP7XbLVe/dKybkxMO7eDyLsT8UHl9TRNrU2Gr9nz+FovfSIjuXWJ81uVwQ==}
@@ -7339,6 +7345,11 @@ packages:
 
   flat-cache@6.1.23:
     resolution: {integrity: sha512-f++BY9pTk+983xK1FLzlLpmM0i0z+jHmx3QESGkURMXujQZz1k5wzwX6hjnQ8goaD0B+sYnDK1yZ6MTyZfUaqA==}
+
+  flat@6.0.1:
+    resolution: {integrity: sha512-/3FfIa8mbrg3xE7+wAhWeV+bd7L2Mof+xtZb5dRDKZ+wDvYJK4WDYeIOuOhre5Yv5aQObZrlbRmk3RTSiuQBtw==}
+    engines: {node: '>=18'}
+    hasBin: true
 
   flatted@3.4.2:
     resolution: {integrity: sha512-PjDse7RzhcPkIJwy5t7KPWQSZ9cAbzQXcafsetQoD7sOJRQlGikNbx7yZp2OotDnJyrDcbyRq3Ttb18iYOqkxA==}
@@ -7677,8 +7688,8 @@ packages:
       unstorage:
         optional: true
 
-  hono@4.13.18:
-    resolution: {integrity: sha512-H9q/E1XizaWstJxUW881dmLxEj+t/TrGGnyxINkm4+sK0qUwsMtFdo2BWI9Vs3cIS19MU6b6iCijoUoEf4f3DA==}
+  hono@4.13.28:
+    resolution: {integrity: sha512-LasKPaq2ZPkVTAOZj374th7lD1UXJx3Pl6dBmGzMi1KAoLd9JIiRABP8mlA3oKKF5JQmVD3EtBMUjVY6CtCwtw==}
     engines: {node: '>=16.9.0'}
 
   hookified@1.15.1:
@@ -9518,8 +9529,8 @@ packages:
     peerDependencies:
       postcss: ^8.5.13
 
-  postcss-selector-parser@7.1.6:
-    resolution: {integrity: sha512-7qASPzhKF2l2KLboRZux8CCTRMdGiV08vWmyKzPz22qZ7ZjQBOeY7rNzNoCLSUiftJ7HUq0GERHmxw/t0dCdMw==}
+  postcss-selector-parser@7.2.1:
+    resolution: {integrity: sha512-GwxlMgTTXwIom+ebC7an3k6RaJDwklRQQnfiXsLPGicu8FYV/k/+1/9YY2OU2+r938H2t4X0TDxoif+HP2rjzQ==}
     engines: {node: '>=4'}
 
   postcss-svgo@7.1.3:
@@ -12491,29 +12502,29 @@ snapshots:
     transitivePeerDependencies:
       - srvx
 
-  '@hono/mcp@0.4.1(@modelcontextprotocol/sdk@1.32.3(zod@4.6.7))(hono-rate-limiter@0.5.5(hono@4.13.18))(hono@4.13.18)(zod@4.6.7)':
+  '@hono/mcp@0.4.1(@modelcontextprotocol/sdk@1.32.3(zod@4.6.7))(hono-rate-limiter@0.5.5(hono@4.13.28))(hono@4.13.28)(zod@4.6.7)':
     dependencies:
       '@modelcontextprotocol/sdk': 1.32.3(zod@4.6.7)
-      hono: 4.13.18
-      hono-rate-limiter: 0.5.5(hono@4.13.18)
+      hono: 4.13.28
+      hono-rate-limiter: 0.5.5(hono@4.13.28)
       pkce-challenge: 5.0.1
       zod: 4.6.7
 
-  '@hono/node-server@2.1.8(hono@4.13.18)':
+  '@hono/node-server@2.1.8(hono@4.13.28)':
     dependencies:
-      hono: 4.13.18
+      hono: 4.13.28
 
-  '@hono/zod-openapi@1.4.0(hono@4.13.18)(zod@4.6.7)':
+  '@hono/zod-openapi@1.4.0(hono@4.13.28)(zod@4.6.7)':
     dependencies:
       '@asteasolutions/zod-to-openapi': 8.5.0(zod@4.6.7)
-      '@hono/zod-validator': 0.8.0(hono@4.13.18)(zod@4.6.7)
-      hono: 4.13.18
+      '@hono/zod-validator': 0.8.0(hono@4.13.28)(zod@4.6.7)
+      hono: 4.13.28
       openapi3-ts: 4.5.0
       zod: 4.6.7
 
-  '@hono/zod-validator@0.8.0(hono@4.13.18)(zod@4.6.7)':
+  '@hono/zod-validator@0.8.0(hono@4.13.28)(zod@4.6.7)':
     dependencies:
-      hono: 4.13.18
+      hono: 4.13.28
       zod: 4.6.7
 
   '@humanfs/core@0.19.2':
@@ -12763,6 +12774,10 @@ snapshots:
       typescript: 6.0.3
     transitivePeerDependencies:
       - babel-plugin-macros
+
+  '@inlang/plugin-message-format@4.4.0':
+    dependencies:
+      flat: 6.0.1
 
   '@inlang/recommend-sherlock@0.2.1':
     dependencies:
@@ -13106,7 +13121,7 @@ snapshots:
 
   '@modelcontextprotocol/sdk@1.32.3(zod@4.6.7)':
     dependencies:
-      '@hono/node-server': 2.1.8(hono@4.13.18)
+      '@hono/node-server': 2.1.8(hono@4.13.28)
       ajv: 8.20.0
       ajv-formats: 3.0.1(ajv@8.20.0)
       content-type: 1.0.5
@@ -13116,7 +13131,7 @@ snapshots:
       eventsource-parser: 3.1.0
       express: 5.2.1
       express-rate-limit: 8.5.2(express@5.2.1)
-      hono: 4.13.18
+      hono: 4.13.28
       jose: 6.2.3
       json-schema-typed: 8.0.2
       pkce-challenge: 5.0.1
@@ -14608,10 +14623,10 @@ snapshots:
 
   '@scalar/helpers@0.21.5': {}
 
-  '@scalar/hono-api-reference@0.12.34(hono@4.13.18)':
+  '@scalar/hono-api-reference@0.12.34(hono@4.13.28)':
     dependencies:
       '@scalar/client-side-rendering': 0.4.33
-      hono: 4.13.18
+      hono: 4.13.28
 
   '@scalar/schemas@0.25.0':
     dependencies:
@@ -16651,7 +16666,7 @@ snapshots:
       has-tostringtag: 1.0.2
       hasown: 2.0.4
 
-  es-toolkit@1.49.0: {}
+  es-toolkit@1.54.0: {}
 
   esast-util-from-estree@2.0.0:
     dependencies:
@@ -17160,6 +17175,8 @@ snapshots:
       flatted: 3.4.2
       hookified: 1.15.1
 
+  flat@6.0.1: {}
+
   flatted@3.4.2: {}
 
   flatted@3.6.1: {}
@@ -17574,11 +17591,11 @@ snapshots:
     dependencies:
       react-is: 16.13.1
 
-  hono-rate-limiter@0.5.5(hono@4.13.18):
+  hono-rate-limiter@0.5.5(hono@4.13.28):
     dependencies:
-      hono: 4.13.18
+      hono: 4.13.28
 
-  hono@4.13.18: {}
+  hono@4.13.28: {}
 
   hookified@1.15.1: {}
 
@@ -18732,7 +18749,7 @@ snapshots:
       dayjs: 1.11.21
       dompurify: 3.5.1
       elkjs: 0.12.1
-      es-toolkit: 1.49.0
+      es-toolkit: 1.54.0
       katex: 0.18.11
       khroma: 2.1.0
       marked: 16.4.2
@@ -19998,7 +20015,7 @@ snapshots:
   postcss-calc@10.1.1(postcss@8.5.23):
     dependencies:
       postcss: 8.5.23
-      postcss-selector-parser: 7.1.6
+      postcss-selector-parser: 7.2.1
       postcss-value-parser: 4.2.0
 
   postcss-colormin@7.0.10(postcss@8.5.23):
@@ -20018,7 +20035,7 @@ snapshots:
   postcss-discard-comments@7.0.8(postcss@8.5.23):
     dependencies:
       postcss: 8.5.23
-      postcss-selector-parser: 7.1.6
+      postcss-selector-parser: 7.2.1
 
   postcss-discard-duplicates@7.0.4(postcss@8.5.23):
     dependencies:
@@ -20053,7 +20070,7 @@ snapshots:
       caniuse-api: 3.0.0
       cssnano-utils: 5.0.3(postcss@8.5.23)
       postcss: 8.5.23
-      postcss-selector-parser: 7.1.6
+      postcss-selector-parser: 7.2.1
 
   postcss-minify-font-values@7.0.3(postcss@8.5.23):
     dependencies:
@@ -20080,7 +20097,7 @@ snapshots:
       caniuse-api: 3.0.0
       cssesc: 3.0.0
       postcss: 8.5.23
-      postcss-selector-parser: 7.1.6
+      postcss-selector-parser: 7.2.1
 
   postcss-normalize-charset@7.0.3(postcss@8.5.23):
     dependencies:
@@ -20144,9 +20161,8 @@ snapshots:
       postcss: 8.5.23
       postcss-value-parser: 4.2.0
 
-  postcss-selector-parser@7.1.6:
+  postcss-selector-parser@7.2.1:
     dependencies:
-      cssesc: 3.0.0
       util-deprecate: 1.0.2
 
   postcss-svgo@7.1.3(postcss@8.5.23):
@@ -20158,7 +20174,7 @@ snapshots:
   postcss-unique-selectors@7.0.7(postcss@8.5.23):
     dependencies:
       postcss: 8.5.23
-      postcss-selector-parser: 7.1.6
+      postcss-selector-parser: 7.2.1
 
   postcss-value-parser@4.2.0: {}
 
@@ -20980,7 +20996,7 @@ snapshots:
     dependencies:
       browserslist: 4.28.7
       postcss: 8.5.23
-      postcss-selector-parser: 7.1.6
+      postcss-selector-parser: 7.2.1
 
   stylis@4.2.0: {}
 

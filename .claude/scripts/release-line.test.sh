@@ -58,7 +58,7 @@ expect "main's checkout is the main worktree" "$ROOT" "$(rl checkout main)"
 expect "main's lock is main-write.lock" "$ROOT/.feature-state/main-write.lock" "$(rl lock main)"
 expect "dev-2.1's lock lives in the main worktree's .feature-state" "$ROOT/.feature-state/dev-2.1-write.lock" "$(rl lock dev-2.1)"
 expect "dev-2.1 is expected next to the main worktree" "$WORK/crowi-dev-2.1" "$(rl expected-checkout dev-2.1)"
-expect "the known lines are main, dev-2.1, dev-2.2 and dev-2.3" "main dev-2.1 dev-2.2 dev-2.3" "$(rl lines | tr '\n' ' ' | sed 's/ $//')"
+expect "the known lines are main and dev-2.1 to dev-2.5" "main dev-2.1 dev-2.2 dev-2.3 dev-2.4 dev-2.5" "$(rl lines | tr '\n' ' ' | sed 's/ $//')"
 expect "dev-2.3's lock lives in the main worktree's .feature-state" "$ROOT/.feature-state/dev-2.3-write.lock" "$(rl lock dev-2.3)"
 out="$(rl checkout dev-2.1 2>/dev/null)"; st=$?
 expect "a missing dev-2.1 checkout exits 3" "3" "$st"
@@ -138,6 +138,7 @@ case " $(rl lines | tr '\n' ' ')" in
 esac
 expect "base dev-2.1 is 2.1.0" "2.1.0" "$(rl base dev-2.1)"
 expect "base dev-2.3 is 2.3.0" "2.3.0" "$(rl base dev-2.3)"
+expect "base dev-2.5 is 2.5.0" "2.5.0" "$(rl base dev-2.5)"
 rl base main >/dev/null 2>&1; expect "base main exits 2" "2" "$?"
 rl base dev-9.9 >/dev/null 2>&1; expect "base of an unknown line exits 2" "2" "$?"
 rl base >/dev/null 2>&1; expect "base without a line exits 2" "2" "$?"

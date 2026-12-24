@@ -102,16 +102,14 @@ export function createMermaidRenderer(): CodeBlockRenderer {
     // cache hits (no `structured`) would keep serving sidecar-less
     // results to the backfill / save paths until natural TTL expiry.
     //
-    // Bumped 4 to 5: the sidecar's image is now a server-rasterized PNG
-    // instead of the SVG bytes (`rasterize-png.ts` — native clients
-    // cannot render Mermaid's SVG). The html output is again unchanged.
-    // The producer-side bump is what invalidates already-cached entries
-    // with no operator action (`plugin-api/src/renderer.ts`'s
-    // `cacheVersion` contract): without it, every page whose Mermaid
-    // fence is already cached would keep serving the SVG sidecar — the
-    // exact payload the native client cannot draw — until its 1h TTL
-    // expired.
-    cacheVersion: 5,
+    // Bumped 4 to 6, for two changes to the cached result. Label geometry
+    // changed (text-anchor, rows, full-width characters), so cached SVGs
+    // have misplaced labels. And the sidecar's image is now a
+    // server-rasterized PNG instead of the SVG bytes (`rasterize-png.ts` —
+    // native clients cannot render Mermaid's SVG), so cached sidecars hold
+    // a payload the native client cannot draw. 5 is skipped because builds
+    // with only one of the two changes cached their results under it.
+    cacheVersion: 6,
     reservation: { variant: 'aspect', aspectRatio: 16 / 9 },
     // spec §6 — sized to the fixed 4-worker child-process pool
     // (`render-engine.ts`); §7's preview dispatch is the only other

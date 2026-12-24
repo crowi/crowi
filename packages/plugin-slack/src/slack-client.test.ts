@@ -45,4 +45,23 @@ describe('postUnfurls', () => {
     expect((error as Error).message).toContain('cannot_unfurl_url');
     expect((error as Error).message).not.toContain(TOKEN);
   });
+
+  it.each(['xoxb-test\n-token', 'xoxb-test\u3042'])('never sends a token no header can carry, nor quotes it', async (token) => {
+    configureSlackClient(token);
+
+    const error = await postUnfurls({ channel: 'C1', ts: '123.456', unfurls }).catch((err: unknown) => err);
+
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect((error as Error).message).toContain('bot token is not configured');
+    expect((error as Error).message).not.toContain('xoxb');
+  });
+
+  it('accepts a token pasted with a trailing line break', async () => {
+    fetchMock.mockResolvedValue(reply({ ok: true }));
+    configureSlackClient(`${TOKEN}\n`);
+
+    await postUnfurls({ channel: 'C1', ts: '123.456', unfurls });
+
+    expect(new Headers(fetchMock.mock.calls[0][1]?.headers).get('authorization')).toBe(`Bearer ${TOKEN}`);
+  });
 });

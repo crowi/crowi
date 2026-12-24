@@ -225,8 +225,8 @@ describe('@crowi/plugin-renderer-mermaid — success path (8 diagram types)', ()
     expect(a).toMatch(/^[0-9a-f]{64}$/);
   });
 
-  it('declares admissionControl / previewPolicy / cacheVersion / reservation per spec §6/§7 (cacheVersion 5 — PNG sidecar bump)', () => {
-    expect(renderer.cacheVersion).toBe(5);
+  it('declares admissionControl / previewPolicy / cacheVersion / reservation per spec §6/§7 (cacheVersion 6 — label geometry and PNG sidecar)', () => {
+    expect(renderer.cacheVersion).toBe(6);
     expect(renderer.admissionControl).toEqual({ maxConcurrentGlobal: 4, maxConcurrentPerUser: 2, queueDepth: 200 });
     expect(renderer.previewPolicy).toBe('server-render');
     expect(renderer.reservation).toEqual({ variant: 'aspect', aspectRatio: 16 / 9 });

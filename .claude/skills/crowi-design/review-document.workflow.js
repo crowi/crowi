@@ -134,6 +134,9 @@ function gluePrompt({ runDir, label, prompt, schema, sandbox, docPathCheck, tier
     `2) Run with Bash (set timeout to 600000ms):\n` +
     `   bash .claude/scripts/codex-run.sh --prompt-file ${runDir}/prompt.md --schema-file ${runDir}/schema.json ` +
     `--out ${runDir}/out.json --sandbox ${sandbox} --tier ${tier} --label ${label}\n` +
+    `   If the harness moves that command to the background, wait for its completion notification and take the exit ` +
+    `code from there. Never wait with a pgrep/ps loop: the pattern also matches the waiting shell itself, so the loop ` +
+    `never ends.\n` +
     `3) Return via structured output, branching ONLY on the script's exit code:\n` +
     `   - exit 0 -> Read ${runDir}/out.json and return {status:"ok", data:<its parsed JSON>}.` +
     (docPathCheck
@@ -141,7 +144,7 @@ function gluePrompt({ runDir, label, prompt, schema, sandbox, docPathCheck, tier
         `if that fails, return {status:"invalid_output", note:"docPath missing/empty: <data.docPath>"} instead.`
       : '') +
     `\n` +
-    `   - exit 2, or the Bash call itself errors / times out -> {status:"codex_unavailable", ` +
+    `   - exit 2, or the Bash call errors or is stopped by its timeout (being moved to the background is neither: see 2) -> {status:"codex_unavailable", ` +
     `note:<the last line of ${runDir}/out.json.stderr if readable>}\n` +
     `   - exit 3 -> {status:"invalid_output", note:<same>}\n\n` +
     `PROMPT:\n<<<\n${prompt}\n>>>\n` +
@@ -150,19 +153,37 @@ function gluePrompt({ runDir, label, prompt, schema, sandbox, docPathCheck, tier
 }
 
 async function codexStage({ label, phase: ph, prompt, schema, sandbox, docPathCheck, fallback, tier = 'terra' }) {
-  const runDir = `.reviews/codex-runs/${RUN_SCOPE}/${sanitize(label)}`
-  const glue = await agent(gluePrompt({ runDir, label: sanitize(label), prompt, schema, sandbox, docPathCheck, tier }), {
-    model: 'haiku',
-    effort: 'low',
-    schema: envelope(schema),
-    label: `codex:${label}`,
-    phase: ph,
-  })
+  const run = (name) =>
+    agent(
+      gluePrompt({
+        runDir: `.reviews/codex-runs/${RUN_SCOPE}/${sanitize(name)}`,
+        label: sanitize(name),
+        prompt,
+        schema,
+        sandbox,
+        docPathCheck,
+        tier,
+      }),
+      { model: 'haiku', effort: 'low', schema: envelope(schema), label: `codex:${name}`, phase: ph },
+    )
+  let glue = await run(label)
+  const wroteNothing = (g) => Boolean(g && g.status === 'ok' && g.data && g.data.wrote === false)
+  // A writer sometimes answers wrote=false within seconds, without having opened a file. A real refusal
+  // (missing brief, target conflict) answers the same way again, also from the Claude fallback, so one more
+  // run and then the fallback are safe for both.
+  let refusal = null
+  if (wroteNothing(glue)) {
+    log(`[codex:${label}] wrote nothing (${glue.data.blockedReason || 'no reason given'}) — running it once more`)
+    glue = await run(`${label}_retry`)
+    if (wroteNothing(glue)) refusal = glue.data
+    if (refusal) glue = { status: 'invalid_output', note: `wrote nothing twice: ${refusal.blockedReason || 'no reason given'}` }
+  }
   if (glue && glue.status === 'ok' && glue.data) return glue.data
   const why = glue ? `${glue.status}${glue.note ? ` (${glue.note})` : ''}` : 'glue agent failed'
   log(`[codex:${label}] ${why} — falling back to Claude`)
   FALLBACKS.push({ stage: label, reason: why })
-  const fb = await fallback()
+  // Without a fallback answer the caller still learns why nothing was written.
+  const fb = (await fallback()) ?? refusal
   // fallback 経由で得た結果に印を付ける — round の縮退判定 (何本の lens が独立した
   // codex 判定を経たか) はこの印を数える。schema 検証は済んでいるので追加してよい。
   return fb && typeof fb === 'object' ? { ...fb, viaFallback: true } : fb

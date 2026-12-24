@@ -82,4 +82,4 @@ bash .claude/scripts/codex-run.sh --sandbox read-only --tier terra \
 - 再現なしに直さない / 根本原因なしに直さない
 - レビュー指摘は **fix or drop**(退避先は存在しない)
 - 設計判断が要ると気づいたら勝手に進めず crowi-design / ユーザーへ
-- push はユーザー指示待ち
+- main への push は CLAUDE.md の「main-direct commit strategy」に従い、許可を求めずにまとめて送る

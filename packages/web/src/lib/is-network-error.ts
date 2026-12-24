@@ -6,7 +6,8 @@ import { TIMEOUT_ABORT_REASON } from './fetch-timeout';
  *
  * Two shapes count as a network error:
  *
- * 1. A `TypeError` from `fetch` ("Failed to fetch" / DNS / connection refused).
+ * 1. A `TypeError` from `fetch` ("Failed to fetch", Safari's "Load failed", DNS,
+ *    connection refused).
  * 2. An `AbortError` whose abort reason is our timeout sentinel
  *    (`TIMEOUT_ABORT_REASON`). A request that opened but never responded is a
  *    connection problem from the user's point of view.
@@ -18,7 +19,7 @@ import { TIMEOUT_ABORT_REASON } from './fetch-timeout';
 export function isNetworkError(error: unknown): boolean {
   if (error instanceof TypeError) {
     const message = error.message.toLowerCase();
-    return message.includes('failed to fetch') || message.includes('network') || message.includes('connection');
+    return message.includes('failed to fetch') || message.includes('load failed') || message.includes('network') || message.includes('connection');
   }
 
   if (isTimeoutAbort(error)) {

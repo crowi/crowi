@@ -16,9 +16,7 @@
  *     8 Batch 9 admin sub-contracts.
  *
  * Wire-format parity:
- *   - The 503-shaped validation envelope follows the legacy `bodyResult`
- *     shape via the contract's `hook` override (see
- *     `contracts/admin/app.ts:appSettingsValidationHook`).
+ *   - A rejected body answers the legacy `bodyResult` shape via `bodyResultHook`.
  */
 import { adminAppRoutes } from '@crowi/api-contract';
 import type { OpenAPIHono } from '@hono/zod-openapi';
@@ -29,6 +27,7 @@ import { coerceBoolean, coerceString, getCrowiConfigNamespace, readRegistrationM
 
 import type { CrowiHonoBindings } from '../../app';
 import { createJwtAdminRequired } from '../../middleware/admin';
+import { bodyResultHook } from '../../middleware/default-hook';
 import { INTERNAL_ERROR_BODY } from '../_helpers/errors';
 
 const debug = Debug('crowi:hono:handlers:admin:app');
@@ -59,29 +58,33 @@ export const registerAdminAppRoutes = <E extends OpenAPIHono<CrowiHonoBindings>>
         200,
       );
     })
-    .openapi(adminAppRoutes.updateAppSettingsRoute, async (c) => {
-      const body = c.req.valid('json');
-      const updates: Record<string, unknown> = {};
+    .openapi(
+      adminAppRoutes.updateAppSettingsRoute,
+      async (c) => {
+        const body = c.req.valid('json');
+        const updates: Record<string, unknown> = {};
 
-      if (body.app) {
-        if (body.app.title !== undefined) updates['app:title'] = body.app.title;
-        if (body.app.confidential !== undefined) updates['app:confidential'] = body.app.confidential;
-      }
-
-      if (body.setupChecklistDismissed !== undefined) {
-        updates['app:setupChecklistDismissed'] = body.setupChecklistDismissed;
-      }
-
-      if (Object.keys(updates).length > 0) {
-        debug('updateAppSettings keys=%o', Object.keys(updates));
-        try {
-          await crowi.getConfigService().saveConfig('crowi', updates);
-        } catch (err) {
-          debug('Error saving app settings:', (err as Error).message);
-          return c.json(INTERNAL_ERROR_BODY, 500);
+        if (body.app) {
+          if (body.app.title !== undefined) updates['app:title'] = body.app.title;
+          if (body.app.confidential !== undefined) updates['app:confidential'] = body.app.confidential;
         }
-      }
 
-      return c.json({ ok: true as const }, 200);
-    });
+        if (body.setupChecklistDismissed !== undefined) {
+          updates['app:setupChecklistDismissed'] = body.setupChecklistDismissed;
+        }
+
+        if (Object.keys(updates).length > 0) {
+          debug('updateAppSettings keys=%o', Object.keys(updates));
+          try {
+            await crowi.getConfigService().saveConfig('crowi', updates);
+          } catch (err) {
+            debug('Error saving app settings:', (err as Error).message);
+            return c.json(INTERNAL_ERROR_BODY, 500);
+          }
+        }
+
+        return c.json({ ok: true as const }, 200);
+      },
+      bodyResultHook,
+    );
 };
