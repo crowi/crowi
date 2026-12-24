@@ -245,7 +245,7 @@ export function makeProgressUpdater(view: EditorView, uploadId: string, filename
 export function uploadAttachment(file: File, filename: string, pageId: string, onProgress: (percent: number) => void): Promise<UploadOutcome> {
   const existingToken = getAccessToken();
   if (existingToken) {
-    return sendUpload(existingToken, file, filename, pageId, onProgress);
+    return sendUpload(existingToken, file, filename, pageId, onProgress, { renewOnUnauthorized: true });
   }
   return acquireRefreshedToken().then((accessToken) => {
     if (!accessToken) {
@@ -282,7 +282,18 @@ function isUploadTooLargeEnvelope(body: unknown): body is { error: 'too_large'; 
 const FRONT_REVERSE_PROXY_REJECTION_MESSAGE =
   'A reverse proxy in front of the server rejected this upload, not crowi itself — likely its own (smaller) body-size limit. Check the proxy configuration.';
 
-function sendUpload(accessToken: string, file: File, filename: string, pageId: string, onProgress: (percent: number) => void): Promise<UploadOutcome> {
+/**
+ * `renewOnUnauthorized`: on a 401, renew the token and send once more. The token can expire unnoticed while only the
+ * collab socket is in use.
+ */
+function sendUpload(
+  accessToken: string,
+  file: File,
+  filename: string,
+  pageId: string,
+  onProgress: (percent: number) => void,
+  { renewOnUnauthorized = false } = {},
+): Promise<UploadOutcome> {
   return new Promise<UploadOutcome>((resolve, reject) => {
     const url = `${apiBaseUrl()}/attachments/upload`;
 
@@ -322,6 +333,13 @@ function sendUpload(accessToken: string, file: File, filename: string, pageId: s
         body && typeof body === 'object' && 'message' in body && typeof (body as { message: unknown }).message === 'string'
           ? (body as { message: string }).message
           : 'Upload failed.';
+      if (xhr.status === 401 && renewOnUnauthorized) {
+        acquireRefreshedToken().then((renewedToken) => {
+          if (renewedToken) resolve(sendUpload(renewedToken, file, filename, pageId, onProgress));
+          else reject(new Error(message));
+        }, reject);
+        return;
+      }
       reject(new Error(message));
     };
     xhr.onerror = () => reject(new Error('Upload failed: network error.'));

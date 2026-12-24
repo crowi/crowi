@@ -56,7 +56,10 @@ PlantUML/KaTeX renderers.
     "start": "crowi-api"
   },
   "dependencies": {
-    "@crowi/api": "2.0.0",
+    "@crowi/api": "2.0.1",
+    "@crowi/plugin-storage-local": "0.1.0",
+    "@crowi/plugin-search-mongo": "0.1.0",
+    "@crowi/plugin-mail-smtp": "0.1.0",
     "@crowi/plugin-storage-aws-s3": "0.1.0",
     "@crowi/plugin-search-elasticsearch": "0.1.0",
     "@crowi/plugin-renderer-plantuml": "0.1.0",
@@ -66,13 +69,10 @@ PlantUML/KaTeX renderers.
 ```
 
 <Callout type="warn">
-  `@crowi/api` and each plugin have independent version numbers. The example above is the set bundled in the official `2.0.0` image. To find newer versions, run `npm view <package-name> version`. To see which versions an official image bundles, read its `org.crowi.bundle` label with `docker buildx imagetools inspect`.
+  `@crowi/api` and each plugin have independent version numbers. The example above is the set bundled in the official `2.0.1` image. To find newer versions, run `npm view <package-name> version`. To see which versions an official image bundles, read its `org.crowi.bundle` label with `docker buildx imagetools inspect`.
 </Callout>
 
-The implicit default plugins (`@crowi/plugin-storage-local` /
-`@crowi/plugin-search-mongo` / `@crowi/plugin-mail-smtp`) load without being
-declared. If local storage + MongoDB search + SMTP is fine, depending on just
-`@crowi/api` works (i.e. you assemble a slim-equivalent yourself).
+`@crowi/plugin-storage-local`, `@crowi/plugin-search-mongo` and `@crowi/plugin-mail-smtp` are loaded on every boot, even when you use other drivers. **Crowi fails to start if they are missing from `package.json`.** If local storage + MongoDB search + SMTP is fine, depending on `@crowi/api` and these three is enough (i.e. you assemble a slim-equivalent yourself).
 
 </Step>
 

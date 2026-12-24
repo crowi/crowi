@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { chmodSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { chmodSync, existsSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -13,9 +13,10 @@ const WRAPPER = join(REPO_ROOT, '.claude/scripts/codex-run.sh');
  * Run the wrapper with `codex` stubbed by `stubBody`, against a run directory
  * that already holds `existingOut` (the artifact a PREVIOUS invocation left
  * behind — callers key `--out` on a stable path, so this is the normal state,
- * not an exotic one).
+ * not an exotic one). The Nexus route stays off unless `nexusAllow` gives the
+ * allow list, so the machine's own list never changes a result.
  */
-function runWithStub({ stubBody, existingOut }) {
+function runWithStub({ stubBody, existingOut, nexusAllow, args = [] }) {
   const dir = mkdtempSync(join(tmpdir(), 'codex-run-test-'));
   const bin = join(dir, 'bin');
   mkdirSync(bin);
@@ -30,19 +31,22 @@ function runWithStub({ stubBody, existingOut }) {
   writeFileSync(schemaFile, '{"type":"object"}\n');
   if (existingOut !== undefined) writeFileSync(out, existingOut);
 
+  const allowFile = join(dir, 'nexus-allow');
+  const nexusHome = join(dir, 'nexus-home');
+  mkdirSync(nexusHome);
+  writeFileSync(join(nexusHome, 'config.toml'), '');
+  if (nexusAllow !== undefined) writeFileSync(allowFile, nexusAllow);
+
   // The operator's Codex stop switch would short-circuit the wrapper before it
   // ever reaches the stubbed codex, so these tests must not inherit it.
-  const { CODEX_RUN_FORCE_UNAVAILABLE: _stopSwitch, ...inheritedEnv } = process.env;
-  let status = 0;
-  try {
-    execFileSync('bash', [WRAPPER, '--prompt-file', promptFile, '--schema-file', schemaFile, '--out', out, '--label', 'test'], {
-      env: { ...inheritedEnv, PATH: `${bin}:${process.env.PATH}` },
-      stdio: 'pipe',
-    });
-  } catch (err) {
-    status = err.status ?? 1;
-  }
-  return { status, out: readFileSync(out, 'utf8') };
+  const { CODEX_RUN_FORCE_UNAVAILABLE: _stopSwitch, CODEX_HOME: _codexHome, LANGFUSE_CODEX_TAGS: _tags, LANGFUSE_CODEX_METADATA: _metadata, ...inheritedEnv } = process.env;
+  const { status, stderr } = spawnSync('bash', [WRAPPER, '--prompt-file', promptFile, '--schema-file', schemaFile, '--out', out, '--label', 'test', ...args], {
+    cwd: REPO_ROOT,
+    env: { ...inheritedEnv, OFFLOAD_NEXUS_ALLOW_FILE: allowFile, OFFLOAD_NEXUS_HOME: nexusHome, CALLS: join(dir, 'calls'), PATH: `${bin}:${process.env.PATH}` },
+    encoding: 'utf8',
+  });
+  const calls = existsSync(join(dir, 'calls')) ? readFileSync(join(dir, 'calls'), 'utf8').trim().split('\n') : [];
+  return { status, stderr, out: readFileSync(out, 'utf8'), calls, nexusHome };
 }
 
 const EXIT_ZERO_WITHOUT_WRITING = '#!/usr/bin/env bash\nexit 0\n';
@@ -68,4 +72,79 @@ test('a run that writes valid output still succeeds', () => {
 
   assert.equal(status, 0);
   assert.equal(JSON.parse(out).verdict, 'FRESH');
+});
+
+// Logs `<CODEX_HOME>|<model>|<tags>` per call. With `failNexus`, calls that carry a
+// CODEX_HOME print it and fail.
+const recordingStub = ({ failNexus = '' } = {}) => `#!/usr/bin/env bash
+model=none; out=
+while [ $# -gt 0 ]; do
+  case "$1" in -m) model="$2"; shift ;; -o) out="$2"; shift ;; esac
+  shift
+done
+echo "\${CODEX_HOME:-direct}|$model|$(case "$LANGFUSE_CODEX_TAGS" in *route:nexus*) echo tagged ;; esac)" >> "$CALLS"
+${failNexus && `if [ -n "\${CODEX_HOME:-}" ]; then echo "${failNexus}" >&2; exit 1; fi`}
+printf '{"ok":true}' > "$out"
+`;
+
+test('a listed checkout goes through Nexus, which picks the model', () => {
+  const { status, calls, nexusHome } = runWithStub({ stubBody: recordingStub(), nexusAllow: `# comment\n${REPO_ROOT}\n`, args: ['--tier', 'terra'] });
+  assert.equal(status, 0);
+  assert.deepEqual(calls, [`${nexusHome}|none|tagged`]);
+});
+
+test('an expired key or an outage of Nexus falls back to the direct route with the tier model', () => {
+  for (const failNexus of ['401 Unauthorized', 'stream error: connection refused']) {
+    const { status, stderr, calls, nexusHome } = runWithStub({ stubBody: recordingStub({ failNexus }), nexusAllow: REPO_ROOT, args: ['--tier', 'terra'] });
+    assert.equal(status, 0, failNexus);
+    assert.equal(calls[0], `${nexusHome}|none|tagged`);
+    assert.match(calls.at(-1), /^direct\|gpt-[^|]+\|$/);
+    // Callers read this text while the direct route is still running.
+    assert.match(stderr, /still running over the direct route/, failNexus);
+    assert.doesNotMatch(stderr, /codex unavailable|no retry/, failNexus);
+  }
+});
+
+const writes = (json, stderr) =>
+  ['#!/usr/bin/env bash', 'echo run >> "$CALLS"', stderr ? `echo '${stderr}' >&2` : ':', 'while [ $# -gt 0 ]; do', `  if [ "$1" = "-o" ]; then printf '%s' '${json}' > "$2"; fi`, '  shift', 'done', ''].join('\n');
+
+test('a review with no findings counts only when codex ran a command', () => {
+  const unread = runWithStub({ stubBody: writes('{"findings":[]}') });
+  assert.equal(unread.status, 3);
+  assert.equal(unread.calls.length, 2, 'it is retried once');
+  assert.match(unread.stderr, /without reading anything/);
+
+  assert.equal(runWithStub({ stubBody: writes('{"findings":[]}', ' succeeded in 12ms:') }).status, 0);
+  assert.equal(runWithStub({ stubBody: writes('{"findings":[{"id":"F1"}]}') }).status, 0);
+  assert.equal(runWithStub({ stubBody: writes('{"verdict":"ok","detail":{"findings":[]}}') }).status, 0);
+  assert.equal(runWithStub({ stubBody: writes('{"findings":[]}', 'the diff handles HTTP 401') }).status, 3, 'words of the prompt are not an outage');
+});
+
+test('a verdict on a document counts only when codex ran a command, whatever it says', () => {
+  for (const answer of ['{"verdict":"OK","blocking":[]}', '{"verdict":"ISSUES","blocking":["could not check the code"]}']) {
+    const unread = runWithStub({ stubBody: writes(answer) });
+    assert.equal(unread.status, 3, answer);
+    assert.match(unread.stderr, /without reading anything/);
+    assert.equal(runWithStub({ stubBody: writes(answer, ' succeeded in 12ms:') }).status, 0, answer);
+    assert.equal(runWithStub({ stubBody: writes(answer, ' exited 1 in 12ms:') }).status, 0, 'diff reports a difference with exit 1');
+    assert.equal(runWithStub({ stubBody: writes(answer, ' exited 127 in 12ms:') }).status, 3, 'a command that did not run reads nothing');
+  }
+});
+
+test('a command run in the first attempt does not vouch for the second', () => {
+  const stub = writes('{"findings":[]}').replace(':\n', 'if [ "$(wc -l < "$CALLS")" -eq 1 ]; then echo " succeeded in 12ms:" >&2; exit 1; fi\n');
+  assert.equal(runWithStub({ stubBody: stub }).status, 3);
+});
+
+test('invalid output from Nexus is exit 3, without a direct run', () => {
+  const { status, calls } = runWithStub({ stubBody: `${recordingStub()}: > "$out"\n`, nexusAllow: REPO_ROOT });
+  assert.equal(status, 3);
+  assert.ok(calls.every((call) => !call.startsWith('direct')));
+});
+
+test('an explicit model, an unlisted checkout and a sibling directory with the same prefix stay direct', () => {
+  const direct = (options) => runWithStub({ stubBody: recordingStub(), ...options }).calls;
+  assert.deepEqual(direct({ nexusAllow: REPO_ROOT, args: ['--model', 'some-model'] }), ['direct|some-model|']);
+  assert.match(direct({ args: ['--tier', 'terra'] })[0], /^direct\|gpt-[^|]+\|$/);
+  assert.match(direct({ nexusAllow: REPO_ROOT.replace(/\/$/, '').slice(0, -1), args: ['--tier', 'terra'] })[0], /^direct\|gpt-[^|]+\|$/);
 });

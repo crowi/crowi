@@ -68,6 +68,9 @@ const { resolveDockerCandidateUri, TEST_MONGODB_URI, DEV_MONGO_URI } = globalSet
 };
 
 /** Fake `probeTcp`: resolves `true` iff `uri` is in `reachable`; records every call. */
+const sweep = jest.fn(async () => []);
+afterEach(() => sweep.mockClear());
+
 function fakeProbe(reachable: Set<string>): { probe: ProbeFn; calls: string[] } {
   const calls: string[] = [];
   const probe: ProbeFn = async (uri) => {
@@ -220,7 +223,7 @@ describe('globalSetup', () => {
     delete process.env.CI;
     const { probe, calls } = fakeProbe(new Set([...REDIS_URLS, TEST_MONGODB_URI, DEV_MONGO_URI]));
 
-    await globalSetup(undefined, undefined, { probeTcp: probe });
+    await globalSetup(undefined, undefined, { probeTcp: probe, dropStaleTestDbs: sweep });
 
     expect(sentinelRecord()).toEqual({ strategy: 'env-override', uri: 'mongodb://example.invalid:27017/whatever' });
     // Only the 3 Redis smoke targets — Mongo's own MONGO_URI override branch
@@ -234,7 +237,7 @@ describe('globalSetup', () => {
     process.env.CI = 'true';
     const { probe, calls } = fakeProbe(new Set([...REDIS_URLS, TEST_MONGODB_URI, DEV_MONGO_URI]));
 
-    await globalSetup(undefined, undefined, { probeTcp: probe });
+    await globalSetup(undefined, undefined, { probeTcp: probe, dropStaleTestDbs: sweep });
 
     expect(sentinelRecord()).toEqual({ strategy: 'memory-server', uri: null });
     expect(calls).toEqual(REDIS_URLS);
@@ -247,7 +250,7 @@ describe('globalSetup', () => {
     process.env.TEST_MONGO_URI = override;
     const { probe, calls } = fakeProbe(new Set([...REDIS_URLS, override, TEST_MONGODB_URI, DEV_MONGO_URI]));
 
-    await globalSetup(undefined, undefined, { probeTcp: probe });
+    await globalSetup(undefined, undefined, { probeTcp: probe, dropStaleTestDbs: sweep });
 
     expect(sentinelRecord()).toEqual({ strategy: 'env-override', uri: override });
     // The 3 Redis smoke targets (unconditional), then exactly one Mongo
@@ -262,7 +265,7 @@ describe('globalSetup', () => {
     process.env.TEST_MONGO_URI = override;
     const { probe, calls } = fakeProbe(new Set([...REDIS_URLS, TEST_MONGODB_URI, DEV_MONGO_URI]));
 
-    await expect(globalSetup(undefined, undefined, { probeTcp: probe })).rejects.toThrow(override);
+    await expect(globalSetup(undefined, undefined, { probeTcp: probe, dropStaleTestDbs: sweep })).rejects.toThrow(override);
 
     // The 3 Redis smoke targets (unconditional), then both retry attempts
     // against the override only — 27018/27017 (both reachable per the `Set`
@@ -277,7 +280,7 @@ describe('globalSetup', () => {
     process.env.TEST_MONGO_URI = override;
     const { probe, calls } = fakeProbe(new Set([...REDIS_URLS, override, TEST_MONGODB_URI, DEV_MONGO_URI]));
 
-    await globalSetup(undefined, undefined, { probeTcp: probe });
+    await globalSetup(undefined, undefined, { probeTcp: probe, dropStaleTestDbs: sweep });
 
     expect(sentinelRecord()).toEqual({ strategy: 'env-override', uri: override });
     // The 3 Redis smoke targets (unconditional), then exactly one Mongo
@@ -291,9 +294,10 @@ describe('globalSetup', () => {
     delete process.env.CI;
     const { probe, calls } = fakeProbe(new Set([...REDIS_URLS, TEST_MONGODB_URI, DEV_MONGO_URI]));
 
-    await globalSetup(undefined, undefined, { probeTcp: probe });
+    await globalSetup(undefined, undefined, { probeTcp: probe, dropStaleTestDbs: sweep });
 
     expect(sentinelRecord()).toEqual({ strategy: 'docker-test', uri: TEST_MONGODB_URI });
+    expect(sweep.mock.calls).toEqual([[TEST_MONGODB_URI]]);
     // The 3 Redis smoke targets (unconditional), then exactly one Mongo
     // probe call, against 27018 only — pinning the full call list (not just
     // asserting DEV_MONGO_URI's absence) rules out a vacuous pass if the
@@ -307,9 +311,11 @@ describe('globalSetup', () => {
     delete process.env.CI;
     const { probe, calls } = fakeProbe(new Set([...REDIS_URLS, DEV_MONGO_URI]));
 
-    await globalSetup(undefined, undefined, { probeTcp: probe });
+    await globalSetup(undefined, undefined, { probeTcp: probe, dropStaleTestDbs: sweep });
 
     expect(sentinelRecord()).toEqual({ strategy: 'docker-dev', uri: DEV_MONGO_URI });
+    // Only the dedicated test server is swept, never the one holding dev data.
+    expect(sweep).not.toHaveBeenCalled();
     // The 3 Redis smoke targets (unconditional), then 27018 probed TWICE
     // (the transient-stall retry fires because it's unreachable both times)
     // BEFORE falling through to 27017 — pin the exact ordered call list so
@@ -324,7 +330,7 @@ describe('globalSetup', () => {
     delete process.env.CI;
     const { probe, calls } = fakeProbe(new Set());
 
-    const err = await globalSetup(undefined, undefined, { probeTcp: probe }).then(
+    const err = await globalSetup(undefined, undefined, { probeTcp: probe, dropStaleTestDbs: sweep }).then(
       () => null,
       (e: Error) => e,
     );
@@ -347,7 +353,7 @@ describe('globalSetup', () => {
     process.env.TEST_MONGO_URI = override;
     const { probe, calls } = fakeProbe(new Set(REDIS_URLS));
 
-    await expect(globalSetup(undefined, undefined, { probeTcp: probe })).rejects.toThrow(override);
+    await expect(globalSetup(undefined, undefined, { probeTcp: probe, dropStaleTestDbs: sweep })).rejects.toThrow(override);
     expect(calls).toEqual([...REDIS_URLS, override, override]);
   });
 
@@ -359,7 +365,7 @@ describe('globalSetup', () => {
     const { probe, calls } = fakeProbe(new Set());
     const log = jest.spyOn(console, 'log').mockImplementation(() => undefined);
 
-    await globalSetup(undefined, undefined, { probeTcp: probe });
+    await globalSetup(undefined, undefined, { probeTcp: probe, dropStaleTestDbs: sweep });
     log.mockRestore();
 
     expect(sentinelRecord()).toEqual({ strategy: 'memory-server', uri: null });
@@ -377,7 +383,7 @@ describe('globalSetup', () => {
     process.env.CROWI_TEST_ALLOW_MEMORY_MONGO = 'true';
     const { probe } = fakeProbe(new Set());
 
-    await expect(globalSetup(undefined, undefined, { probeTcp: probe })).rejects.toThrow('CROWI_TEST_ALLOW_MEMORY_MONGO=1');
+    await expect(globalSetup(undefined, undefined, { probeTcp: probe, dropStaleTestDbs: sweep })).rejects.toThrow('CROWI_TEST_ALLOW_MEMORY_MONGO=1');
   });
 
   it('does NOT throw locally (non-CI) when a Redis smoke target is unreachable — only records it in the connectivity sentinel', async () => {
@@ -386,7 +392,7 @@ describe('globalSetup', () => {
     delete process.env.CI;
     const { probe } = fakeProbe(new Set([TEST_MONGODB_URI, DEV_MONGO_URI])); // no Redis URL reachable
 
-    await expect(globalSetup(undefined, undefined, { probeTcp: probe })).resolves.toBeUndefined();
+    await expect(globalSetup(undefined, undefined, { probeTcp: probe, dropStaleTestDbs: sweep })).resolves.toBeUndefined();
 
     const redisResult = readConnectivitySentinel();
     expect(redisResult).toEqual({
@@ -402,7 +408,7 @@ describe('globalSetup', () => {
     delete process.env.TEST_MONGO_URI;
     const { probe } = fakeProbe(new Set([...REDIS_URLS, TEST_MONGODB_URI, DEV_MONGO_URI]));
 
-    await expect(globalSetup(undefined, undefined, { probeTcp: probe })).resolves.toBeUndefined();
+    await expect(globalSetup(undefined, undefined, { probeTcp: probe, dropStaleTestDbs: sweep })).resolves.toBeUndefined();
 
     const redisResult = readConnectivitySentinel();
     expect(redisResult).toEqual({
@@ -419,7 +425,7 @@ describe('globalSetup', () => {
     // `config` (crowi-test-redis) missing from the reachable set.
     const { probe } = fakeProbe(new Set([REDIS_SMOKE_TARGETS.shared, REDIS_SMOKE_TARGETS.tls, TEST_MONGODB_URI, DEV_MONGO_URI]));
 
-    await expect(globalSetup(undefined, undefined, { probeTcp: probe })).rejects.toThrow(/config/);
+    await expect(globalSetup(undefined, undefined, { probeTcp: probe, dropStaleTestDbs: sweep })).rejects.toThrow(/config/);
   });
 });
 

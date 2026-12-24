@@ -33,6 +33,11 @@ describe('rethrowNewerEndpointHint (degrade-on-404)', () => {
     const err = new Error('boom');
     expect(() => rethrowNewerEndpointHint(err, 'mv')).toThrow(err);
   });
+
+  it('keeps the server message when the route exists and names a missing page', () => {
+    const err = new CliError('Page not found', { exitCode: EXIT.NOT_FOUND, apiCode: 'PAGE_NOT_FOUND', status: 404 });
+    expect(() => rethrowNewerEndpointHint(err, 'mv --preview')).toThrow(err);
+  });
 });
 
 describe('rethrowScopeHint (regression guard)', () => {

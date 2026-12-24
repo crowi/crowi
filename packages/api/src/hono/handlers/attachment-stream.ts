@@ -422,7 +422,7 @@ export const registerAttachmentStreamRoutes = (app: OpenAPIHono<CrowiHonoBinding
 
   /** {@link resolveDelivery} for a stored attachment — identical for the display AND original branches (§9). */
   const buildDeliveryHeaders = (attachment: AttachmentDocument, rawMime: string): Delivery =>
-    resolveDelivery(rawMime, `filename*=UTF-8''${encodeURIComponent(attachment.originalName || attachment.fileName)}`);
+    resolveDelivery(rawMime, `filename*=UTF-8''${encodeRfc8187(attachment.originalName || attachment.fileName)}`);
 
   /**
    * Deliver one stored object for an already-authorized request. When the

@@ -241,12 +241,14 @@ export class MailService {
     if (options.htmlTemplate) {
       const catalog = getMailCatalog(options.lang);
       const vars = { ...(options.vars ?? {}), t: catalog };
-      const rendered = await this.renderMjml(options.htmlTemplate, vars);
+      // The catalog's subject and preheader may themselves reference
+      // {{ appTitle }}, and variable expansion is a single pass, so resolve
+      // both before the layout embeds them.
+      subject = subject ?? renderTemplateString(catalog[options.htmlTemplate].subject, vars, 'text');
+      const preheader = renderTemplateString(catalog[options.htmlTemplate].preheader, vars, 'text');
+      const rendered = await this.renderMjml(options.htmlTemplate, { ...vars, subject, preheader });
       html = rendered.html;
       text = rendered.text;
-      // Subject lives in the catalog and may itself reference {{ appTitle }},
-      // so render it standalone against the same vars.
-      subject = subject ?? renderTemplateString(catalog[options.htmlTemplate].subject, vars, 'text');
     } else {
       text = options.template ? await this.renderTemplate(options.template, options.vars) : (options.text ?? '');
     }

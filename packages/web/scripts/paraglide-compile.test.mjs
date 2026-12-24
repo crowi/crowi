@@ -8,9 +8,8 @@
 // node_modules/@inlang/paraglide-js/package.json (just enough for
 // `readInputs` to work) — never the real packages/web project. The compile
 // step itself is a small in-repo fake (`fakeCompile` below) injected via
-// `runWrapper`'s `compileFn` param, so this suite never shells out to the
-// real (network-fetching) paraglide-js CLI — same "OS calls stubbed/
-// injected, zero added devDependency" philosophy as dev-ports.test.mjs.
+// `runWrapper`'s `compileFn` param, except in the one `compileToStaging` test
+// that runs the real paraglide-js CLI offline.
 //
 // AC1(a)'s "2 プロセス同時起動" concurrency check is covered at two levels:
 // an in-process variant (two concurrent `runWrapper()` calls raced with
@@ -28,11 +27,10 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { after, before, describe, it } from 'node:test'
-import { fileURLToPath } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import {
   acquireLock,
-  compileToStaging,
   computeExpectedLeaves,
   hashInputs,
   isPidAlive,
@@ -647,11 +645,50 @@ describe('runWrapper', () => {
   )
 })
 
-// ── compileToStaging: sanity-check the real CLI invocation shape (does not run it) ──
+// ── compileToStaging: the real CLI with this repo's settings ──
 
 describe('compileToStaging', () => {
-  it('is exported as a function (the real, non-injected default used by main())', () => {
-    assert.equal(typeof compileToStaging, 'function')
+  it('compiles with the real project settings while the network is unreachable', async () => {
+    const realWebDir = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+    const webDir = fs.mkdtempSync(path.join(tmpRoot, 'offline-'))
+    fs.mkdirSync(path.join(webDir, 'project.inlang'))
+    fs.mkdirSync(path.join(webDir, 'messages'))
+    fs.copyFileSync(path.join(realWebDir, 'project.inlang', 'settings.json'), path.join(webDir, 'project.inlang', 'settings.json'))
+    fs.symlinkSync(path.join(realWebDir, 'node_modules'), path.join(webDir, 'node_modules'))
+    fs.writeFileSync(path.join(webDir, 'messages', 'ja.json'), JSON.stringify({ 'greeting.hello': 'こんにちは', 'greeting.named': '{name} さん' }))
+    fs.writeFileSync(path.join(webDir, 'messages', 'en.json'), JSON.stringify({ 'greeting.hello': 'Hello', 'greeting.named': 'Hi {name}' }))
+    const offline = path.join(webDir, 'offline.mjs')
+    fs.writeFileSync(
+      offline,
+      `const real = globalThis.fetch
+globalThis.fetch = (input, init) => (/^https?:/.test(String(input?.url ?? input)) ? Promise.reject(new TypeError('offline')) : real(input, init))
+`,
+    )
+    const nodeOptions = process.env.NODE_OPTIONS
+    process.env.NODE_OPTIONS = `${nodeOptions ?? ''} --import=${pathToFileURL(offline)}`.trim()
+    try {
+      await runWrapper({ webDir, log: () => {} })
+    } finally {
+      if (nodeOptions === undefined) delete process.env.NODE_OPTIONS
+      else process.env.NODE_OPTIONS = nodeOptions
+    }
+    const named = fs.readFileSync(path.join(webDir, 'paraglide', 'messages', 'greeting_named.js'), 'utf8')
+    assert.match(named, /さん/)
+    assert.match(named, /Hi /)
+  })
+})
+
+describe('local inlang modules', () => {
+  it('a changed module changes the hash, and a missing one is an error that names it', () => {
+    const webDir = makeFixtureWebDir({ messagesByLocale: { ja: { a: 'a' }, en: { a: 'a' } } })
+    const settingsPath = path.join(webDir, 'project.inlang', 'settings.json')
+    const settings = JSON.parse(fs.readFileSync(settingsPath, 'utf8'))
+    fs.writeFileSync(settingsPath, JSON.stringify({ ...settings, modules: ['./plugin.js'] }))
+    assert.throws(() => readInputs(webDir), /cannot read the inlang module \.\/plugin\.js/)
+    fs.writeFileSync(path.join(webDir, 'plugin.js'), 'a')
+    const before = readInputs(webDir).hash
+    fs.writeFileSync(path.join(webDir, 'plugin.js'), 'b')
+    assert.notEqual(readInputs(webDir).hash, before)
   })
 })
 

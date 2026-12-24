@@ -11,6 +11,10 @@ function abortError(reason?: unknown): Error & { reason?: unknown } {
 }
 
 describe('isNetworkError', () => {
+  it("recognises Safari's wording", () => {
+    expect(isNetworkError(new TypeError('Load failed'))).toBe(true);
+  });
+
   it('classifies a fetch "Failed to fetch" TypeError as a network error', () => {
     expect(isNetworkError(new TypeError('Failed to fetch'))).toBe(true);
   });

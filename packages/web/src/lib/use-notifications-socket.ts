@@ -8,6 +8,7 @@ import { backoffDelayMs, type CloseCodePolicy, createReconnectingSocket } from '
 import { resolveWsUrl } from './resolve-ws-url';
 import { useAuth } from './use-auth';
 import { notificationKeys } from './use-notifications';
+import { subscribeTokenRefreshed } from './token-refresh-notifier';
 
 /**
  * Realtime invalidation WebSocket client for `/notifications/<userId>`.
@@ -161,7 +162,7 @@ export function resolveNotificationsUrl(): string {
  * the null-key branch never runs `queryFn`.
  */
 function useNotificationsToken(enabled: boolean, authedUserId: string | null) {
-  return useQuery({
+  const query = useQuery({
     queryKey: ['notificationsToken', authedUserId],
     queryFn: async (): Promise<NotificationsTokenResponse> => {
       const response = await apiClient.notifications.token.$get();
@@ -194,6 +195,15 @@ function useNotificationsToken(enabled: boolean, authedUserId: string | null) {
     // `baseMs` parameter.
     retryDelay: (attemptIndex) => backoffDelayMs(attemptIndex),
   });
+
+  // Its retries run out during a longer API outage; a renewed session is the sign that it is over.
+  const { isError, refetch } = query;
+  useEffect(() => {
+    if (!isError) return;
+    return subscribeTokenRefreshed(() => void refetch());
+  }, [isError, refetch]);
+
+  return query;
 }
 
 export interface UseNotificationsSocketOptions {
