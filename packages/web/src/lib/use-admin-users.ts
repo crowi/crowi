@@ -14,6 +14,8 @@ import type {
 } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { usePathname } from 'next/navigation';
+import { useEffect } from 'react';
 import { apiClient } from './api-client';
 
 export interface UseAdminUsersParams {
@@ -26,7 +28,8 @@ export interface UseAdminUsersParams {
 
 export const adminUsersKeys = {
   all: ['admin', 'users'] as const,
-  list: (params: UseAdminUsersParams) => [...adminUsersKeys.all, 'list', params.q ?? '', params.status ?? '', params.page ?? 1, params.limit ?? 50] as const,
+  list: (params: UseAdminUsersParams) => [...adminUsersKeys.lists(), params.q ?? '', params.status ?? '', params.page ?? 1, params.limit ?? 50] as const,
+  lists: () => [...adminUsersKeys.all, 'list'] as const,
   pendingCount: () => [...adminUsersKeys.all, 'pending-count'] as const,
 };
 
@@ -289,22 +292,51 @@ export function useDeleteAdminUser() {
 }
 
 /**
- * Number of users awaiting admin approval (status REGISTERED). Refetched on a
- * 60s interval (and on window focus) so the sidebar approval badge stays
- * roughly fresh while an admin works elsewhere in the panel.
+ * Number of users awaiting admin approval (status REGISTERED), for the sidebar
+ * badges. A sign-up happens in someone else's browser, so nothing in this tab
+ * invalidates the count: it is refetched on navigation and on window focus,
+ * with a 60s poll for a tab left open.
+ *
+ * React Query's own `refetchOnWindowFocus` follows `visibilitychange`, which
+ * does not fire when returning from another window beside this one, and the
+ * sidebars stay mounted across navigations, so neither case is covered by the
+ * query options.
  */
-export function useAdminPendingUsersCount() {
-  return useQuery({
+export function useAdminPendingUsersCount({ enabled = true }: { enabled?: boolean } = {}) {
+  const queryClient = useQueryClient();
+  const pathname = usePathname();
+
+  const query = useQuery({
     queryKey: adminUsersKeys.pendingCount(),
     queryFn: async (): Promise<PendingUsersCountResponse> => {
       const response = await apiClient.admin.users['pending-count'].$get();
-      if (response.status === 200) return (await response.json()) as PendingUsersCountResponse;
-      return throwAdminUserError(response, 'Failed to fetch pending user count');
+      if (response.status !== 200) return throwAdminUserError(response, 'Failed to fetch pending user count');
+      const next = (await response.json()) as PendingUsersCountResponse;
+      // A cached user list would otherwise contradict the badge that leads to it.
+      const previous = queryClient.getQueryData<PendingUsersCountResponse>(adminUsersKeys.pendingCount());
+      if (previous && previous.count !== next.count) {
+        queryClient.invalidateQueries({ queryKey: adminUsersKeys.lists() });
+      }
+      return next;
     },
+    enabled,
     staleTime: 30 * 1000,
     refetchInterval: 60 * 1000,
     refetchOnWindowFocus: true,
   });
+
+  // Declared after useQuery: on mount, only a query that already has its observer counts as active.
+  useEffect(() => {
+    if (!enabled) return;
+    const refresh = () => {
+      queryClient.refetchQueries({ queryKey: adminUsersKeys.pendingCount(), type: 'active' }, { cancelRefetch: false });
+    };
+    refresh();
+    window.addEventListener('focus', refresh);
+    return () => window.removeEventListener('focus', refresh);
+  }, [enabled, pathname, queryClient]);
+
+  return query;
 }
 
 /** A home Page retry that did not finish: still pending, or blocked by something an administrator must fix first. */
