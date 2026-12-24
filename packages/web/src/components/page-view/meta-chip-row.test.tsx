@@ -6,7 +6,7 @@ import type { PageWithRevision } from '@crowi/api-contract';
 const { useBacklinks } = vi.hoisted(() => ({ useBacklinks: vi.fn() }));
 const { useLikers } = vi.hoisted(() => ({ useLikers: vi.fn() }));
 const { useSeenUsers } = vi.hoisted(() => ({ useSeenUsers: vi.fn() }));
-vi.mock('@/lib/use-backlinks', () => ({ useBacklinks }));
+vi.mock('@/lib/use-backlinks', () => ({ BACKLINKS_FETCH_LIMIT: 50, useBacklinks }));
 vi.mock('@/lib/use-likers', () => ({ useLikers, likersKeys: { pagePrefix: (id: string) => ['likers', id] } }));
 vi.mock('@/lib/use-seen', () => ({ useSeenUsers }));
 

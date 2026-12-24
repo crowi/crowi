@@ -10,12 +10,12 @@ import { PageComments } from '@/components/page-comments';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
 import { useAttachmentList } from '@/lib/use-attachments';
-import { useBacklinks } from '@/lib/use-backlinks';
+import { BACKLINKS_FETCH_LIMIT, useBacklinks } from '@/lib/use-backlinks';
 import { usePageCommentsList } from '@/lib/use-page-comments';
 
-// Peek the backlinks at the same limit `BacklinkList` opens with, so the
-// count chip shares its react-query cache entry (no extra request). The
-// count is capped at this limit; `hasMore` turns it into "N+".
+// The backlinks count is read from the same fetch `BacklinkList` opens with
+// (`BACKLINKS_FETCH_LIMIT`), so opening the panel needs no extra request. The
+// chip still shows at most this many; `hasMore` turns it into "N+".
 const BACKLINK_PEEK_LIMIT = 5;
 
 type PortalMetaKey = 'comments' | 'backlinks' | 'attachments';
@@ -82,12 +82,13 @@ export function PortalMetaBar({ page }: { page: PageWithRevision }) {
   const pageId = page._id;
   const { comments } = usePageCommentsList(pageId);
   const { data: attachmentData } = useAttachmentList(pageId);
-  const { data: backlinkData } = useBacklinks(pageId, { limit: BACKLINK_PEEK_LIMIT });
+  const { data: backlinkData } = useBacklinks(pageId, { limit: BACKLINKS_FETCH_LIMIT });
+  const backlinkFetched = backlinkData?.backlinks.length ?? 0;
 
   const chips = buildPortalMetaChips({
     commentCount: comments.length,
-    backlinkCount: backlinkData?.backlinks.length ?? 0,
-    backlinkHasMore: backlinkData?.hasNext ?? false,
+    backlinkCount: Math.min(backlinkFetched, BACKLINK_PEEK_LIMIT),
+    backlinkHasMore: backlinkFetched > BACKLINK_PEEK_LIMIT || (backlinkData?.hasNext ?? false),
     attachmentCount: attachmentData?.attachments.length ?? 0,
   });
 
