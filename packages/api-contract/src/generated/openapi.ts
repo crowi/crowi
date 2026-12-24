@@ -3534,7 +3534,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Invalid request / scope / client, or a client awaiting approval (RFC 6749 §4.1.2.1) */
+                /** @description Invalid request / scope / client (RFC 6749 §4.1.2.1) */
                 400: {
                     headers: {
                         [name: string]: unknown;

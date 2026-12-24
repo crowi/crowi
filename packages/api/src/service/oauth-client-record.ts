@@ -20,11 +20,11 @@ export const CROWI_MCP_SCOPES = EXTERNAL_CLIENT_SCOPES;
 
 export interface OAuthClientResolution {
   clientId: string;
-  /** seeded: `name`; cimd: `approvedName`, or `clientId` while never approved. */
+  /** seeded: `name`; cimd: `approvedName`, or `clientId` while no document was verified. */
   displayName: string;
   /** cimd: lower-cased hostname of `client_id`; seeded: null. */
   metadataHost: string | null;
-  /** seeded: `redirectUris`; cimd: the approved snapshot. */
+  /** seeded: `redirectUris`; cimd: `approvedRedirectUris`, from the last verified document. */
   redirectUris: readonly string[];
   allowedScopes: readonly string[];
   /** cimd: from the metadata document; seeded: unused and empty. */

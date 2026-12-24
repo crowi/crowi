@@ -49,10 +49,10 @@
  * Clients are read through `service/oauth-client-resolver.ts`, which applies the
  * external-client admission rules per path. A refusal looks exactly like an
  * unknown client (authorize / deny / device) or one fixed `invalid_grant`
- * (token), so a response never says why; the one exception is a client awaiting
- * approval, which the context route tells a signed-in user. MCP-only clients (external ones
- * and `crowi-mcp`) only ever obtain MCP-bound codes and tokens, narrowed to their permitted
- * scopes, and never use the device flow.
+ * (token), so a response never says why; only a metadata document that cannot be
+ * fetched right now is told apart (503). MCP-only clients (external ones and
+ * `crowi-mcp`) only ever obtain MCP-bound codes and tokens, narrowed to their
+ * permitted scopes, and never use the device flow.
  *
  * `/oauth/authorize/context` is the only route that fetches an external client's
  * metadata document (RFC-0022 §5); the others decide from the stored record.

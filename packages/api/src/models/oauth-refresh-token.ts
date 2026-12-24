@@ -81,8 +81,10 @@ export interface OAuthRefreshTokenModel extends Model<OAuthRefreshTokenDocument>
   listActiveByUser(userId: Types.ObjectId, now: Date): Promise<OAuthRefreshTokenDocument[]>;
   /** A client's active tips that belong to a sign-in family, newest first, at most `limit`. */
   listActiveByClient(clientId: string, now: Date, limit: number): Promise<OAuthRefreshTokenDocument[]>;
-  /** Per client: distinct (family, user) pairs and distinct users among the same tips. A client without tips is absent. */
-  /** `lastIssuedAt`: the newest `createdAt` among the active tokens, i.e. the last refresh of any connection. */
+  /**
+   * Per client: distinct (family, user) pairs and distinct users among the same tips. A client without tips is absent.
+   * `lastIssuedAt` is the newest `createdAt` among them, i.e. the last time any connection was issued a token.
+   */
   countActiveByClients(clientIds: readonly string[], now: Date): Promise<Map<string, { connections: number; users: number; lastIssuedAt: Date }>>;
 
   TOKEN_PREFIX: string;
