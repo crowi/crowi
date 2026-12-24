@@ -2399,6 +2399,34 @@ describe('federated auth (RFC-0014 phase 1)', () => {
     });
 
     describe('AC-7: the handoff identity fence', () => {
+      it('gives up on a token endpoint that never answers and returns to the login page', async () => {
+        const localApp = buildLocalApp({ resolve: async () => ({ kind: 'resolved', user: {} as never }) });
+        const startRes = await localApp.request(
+          `/auth/providers/fed-oauth2/start?${await buildStartQuery('fed-oauth2', '/dashboard', await createSenderKeyPair())}`,
+        );
+        const cookie = extractStateCookie({ headers: Object.fromEntries(startRes.headers.entries()) });
+        const state = new URL(startRes.headers.get('location') as string).searchParams.get('state') as string;
+
+        const limit = jest.spyOn(AbortSignal, 'timeout').mockImplementation(() => AbortSignal.abort(new DOMException('timed out', 'TimeoutError')));
+        const restoreFetch = mockFetch(
+          ((_url: string, init?: RequestInit) =>
+            new Promise((_resolve, reject) => {
+              if (init?.signal?.aborted) reject(init.signal.reason);
+            })) as unknown as typeof fetch,
+        );
+        try {
+          const res = await localApp.request(`/auth/providers/fed-oauth2/callback?code=abc&state=${state}`, { headers: { cookie } });
+          expect(limit).toHaveBeenCalledWith(10_000);
+          expect(res.status).toBe(302);
+          const location = new URL(res.headers.get('location') as string);
+          expect(location.pathname).toBe('/login');
+          expect(location.searchParams.get('code')).toBeNull();
+        } finally {
+          restoreFetch();
+          limit.mockRestore();
+        }
+      });
+
       it('refuses to mint tokens when the identity was unlinked between the callback and the exchange — same generic error, no token', async () => {
         const user = await seedActiveUser('fed-fence@example.com', 'fed-fence');
         await seedResolvedIdentity(user, 'fed-oauth2', 'oauth2-user-1');

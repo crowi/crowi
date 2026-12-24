@@ -26,7 +26,6 @@ const BOTH = ['pages:read', 'pages:write'];
 const OPEN: ExternalOAuthPolicy = { enabled: true, allowedHosts: ['claude.ai'], scopeCap: 'read_write' };
 const STALE = { error: 'invalid_request', error_description: 'The authorization request is no longer valid' };
 const UNKNOWN = { error: 'invalid_client', error_description: 'Unknown client' };
-const PENDING = { error: 'unauthorized_client', error_description: 'Client approval is pending' };
 const CONTEXT = '/api/oauth/authorize/context';
 const APPROVE = '/api/oauth/authorize';
 const DENY = '/api/oauth/authorize/deny';
@@ -128,10 +127,9 @@ describe('OAuth authorization context (/api/oauth/authorize)', () => {
       .post('/api/oauth/token')
       .send({ grant_type: 'authorization_code', code: codeOf(res), code_verifier: verifier, redirect_uri: redirectUri, client_id: clientId });
 
-  /** First sight records the client as pending; the administrator then approves it. */
-  const approveClaude = async () => {
-    await createAuthorizeContext(app, webToken, claudeRequest());
-    expect((await Client().approveCimdClient(CLAUDE, admin)).ok).toBe(true);
+  /** First sight records the client; the host allow-list is the only admission. */
+  const connectClaude = async () => {
+    expect((await createAuthorizeContext(app, webToken, claudeRequest())).res.status).toBe(200);
   };
 
   it('a raw authorize request no longer mints a code and client-info is gone', async () => {
@@ -256,8 +254,8 @@ describe('OAuth authorization context (/api/oauth/authorize)', () => {
     expect(bindingCookieOf(malformed.res)).toBeDefined();
   });
 
-  it('an approved external client shows its identity and grants exactly the chosen scope', async () => {
-    await approveClaude();
+  it('a connected external client shows its identity and grants exactly the chosen scope', async () => {
+    await connectClaude();
 
     const { verifier, challenge } = pkce();
     const readOnly = await open(claudeRequest({ code_challenge: challenge }));
@@ -298,12 +296,20 @@ describe('OAuth authorization context (/api/oauth/authorize)', () => {
       ['revoked', () => Client().revokeCimdClient(CLAUDE, admin)],
       ['switched off', () => savePolicy({ enabled: false })],
       ['host removed', () => savePolicy({ allowedHosts: [] })],
-      ['pending again', () => Client().returnCimdClientToPending(CLAUDE)],
+      [
+        'redirect removed',
+        async () => {
+          // The service drops the redirect the context was created for; the next fetch records that.
+          serve({ ...claudeAi, redirect_uris: ['https://claude.ai/elsewhere'] });
+          await createAuthorizeContext(app, webToken, claudeRequest());
+          serve();
+        },
+      ],
     ];
     for (const [label, change] of changes) {
       await Client().deleteMany({ source: 'cimd' });
       await savePolicy();
-      await approveClaude();
+      await connectClaude();
       const approval = await open(claudeRequest());
       const denial = await open(claudeRequest());
       await change();
@@ -320,23 +326,29 @@ describe('OAuth authorization context (/api/oauth/authorize)', () => {
 
     await Client().deleteMany({ source: 'cimd' });
     await savePolicy();
-    await approveClaude();
+    await connectClaude();
     const lowered = await open(claudeRequest());
     await savePolicy({ scopeCap: 'read' });
     const res = await approve(lowered.handle, lowered.cookie, 'pages:read pages:write');
     expect([...((await codeRow(res))?.scopes ?? [])]).toEqual(['pages:read']);
   });
 
-  it('context creation answers pending, unusable and unavailable clients', async () => {
+  it('context creation admits a first-seen or pending client and answers unusable and unavailable ones', async () => {
     const answer = async (label: string, status: number, body: unknown, extra: Record<string, unknown> = {}) => {
       const { res } = await createAuthorizeContext(app, webToken, claudeRequest(extra));
       expect([label, res.status, res.body]).toEqual([label, status, body]);
       expect(bindingCookieOf(res)).toBeUndefined();
     };
 
-    await answer('first sight', 400, PENDING);
-    expect((await Client().findByClientId(CLAUDE))?.status).toBe('pending');
-    await answer('pending', 400, PENDING);
+    const first = await createAuthorizeContext(app, webToken, claudeRequest());
+    expect([first.res.status, first.res.body.error]).toEqual([200, undefined]);
+    expect((await Client().findByClientId(CLAUDE))?.status).toBe('active');
+    // A row an earlier build left pending is activated by the next request.
+    await Client().updateOne({ clientId: CLAUDE }, { $set: { status: 'pending' } });
+    const pending = await createAuthorizeContext(app, webToken, claudeRequest());
+    expect([pending.res.status, pending.res.body.error]).toEqual([200, undefined]);
+    expect((await Client().findByClientId(CLAUDE))?.status).toBe('active');
+    await Context().deleteMany({});
 
     await savePolicy({ enabled: false });
     await answer('disabled', 400, UNKNOWN);
@@ -407,7 +419,7 @@ describe('OAuth authorization context (/api/oauth/authorize)', () => {
   });
 
   it('a read-only consent turns write tools into plain isError results', async () => {
-    await approveClaude();
+    await connectClaude();
     const { verifier, challenge } = pkce();
     const consent = await open(claudeRequest({ code_challenge: challenge }));
     const tokens = await exchange(await approve(consent.handle, consent.cookie, 'pages:read'), verifier, CLAUDE, CLAUDE_REDIRECT);

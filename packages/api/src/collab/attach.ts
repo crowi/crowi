@@ -10,6 +10,8 @@ import type {
   CollabWsTokenUtil,
   EditorCapCounter,
   InvalidateReason,
+  LiveReadNotifyInput,
+  LiveWriteAvoid,
   LiveWriteInput,
   RecheckTarget,
 } from '@crowi/collab';
@@ -58,7 +60,8 @@ export type AttachedLiveWriteResult =
   | Readonly<{ kind: 'saved'; revisionId: string; page: PageDocument | null }>
   | Readonly<{ kind: 'not-live' }>
   | Readonly<{ kind: 'stale' }>
-  | Readonly<{ kind: 'conflict' }>
+  /** `avoid` is relayed as the engine found it: line numbers and a revision id, never anyone's typing. */
+  | Readonly<{ kind: 'conflict'; avoid?: LiveWriteAvoid }>
   | Readonly<{ kind: 'save-conflict' }>
   | Readonly<{ kind: 'applied-unsaved' }>;
 
@@ -101,6 +104,11 @@ export interface AttachedCollab {
    * reload. `not-live` means nothing was touched and the write belongs on the ordinary path.
    */
   writeLive(input: LiveWriteInput): Promise<AttachedLiveWriteResult>;
+  /**
+   * Tell the reader's own connections to the page's document in this process that their tool read it; nobody else
+   * and no other replica is told. Does nothing when the page is not being edited here. Never throws.
+   */
+  notifyLiveRead(input: LiveReadNotifyInput): void;
 }
 
 /**
@@ -347,7 +355,11 @@ export async function attachCollabServer(httpServer: HttpServer, crowi: Crowi): 
         return { kind: 'saved', revisionId: result.revisionId, page: await persistence.committedPage(result.committed) };
       }
       if (result.kind === 'not-live') debug('writeLive: page %s is not written live: %s', input.pageId, result.reason);
+      if (result.kind === 'conflict') return result;
       return { kind: result.kind };
+    },
+    notifyLiveRead(input) {
+      engine.notifyLiveRead(input);
     },
     async shutdown() {
       // Re-entry from a second SIGINT (operator impatient with Ctrl-C)

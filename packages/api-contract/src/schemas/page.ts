@@ -1051,12 +1051,22 @@ export const PageRevisionErrorSchema = z.object({
   }),
 });
 
-// The write overlaps edits someone has typed into the page and not saved: nothing was changed. Read the page and
-// retry.
+// The write overlaps edits someone has typed into the page and not saved: nothing was changed. Reading the page does
+// not show those edits. `details`, when present, names the lines of revision `revisionId` that hold them: send the change
+// again without touching those lines or inserting between them, or wait until they are saved. Without `details`, read
+// the page and retry.
 export const PageLiveEditConflictErrorSchema = z.object({
   error: z.object({
     code: z.literal('PAGE_LIVE_EDIT_CONFLICT'),
     message: z.string(),
+    details: z
+      .object({
+        revisionId: z.string(),
+        // Numbered from 1, both ends included; at most 20 runs, `truncated` when there were more.
+        avoidLines: z.array(z.object({ start: z.number().int(), end: z.number().int() })),
+        truncated: z.boolean(),
+      })
+      .optional(),
   }),
 });
 
@@ -1170,10 +1180,8 @@ export type ArtifactWriteRejection = z.infer<typeof ArtifactWriteRejectionSchema
 export const IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9_-]{16,128}$/;
 
 /**
- * RFC-0021 Phase 2c-2 error shapes. Defined and exported here, but deliberately
- * NOT yet added to any route's response union — the per-command specs attach
- * them to the routes they introduce. Declaring them now is what puts the four
- * codes into the generated OpenAPI enum without changing a single route.
+ * RFC-0021 error shapes of the history-producing commands; each route adds the
+ * ones it can answer to its response union.
  */
 export const IdempotencyKeyRequiredErrorSchema = z.object({
   error: z.object({

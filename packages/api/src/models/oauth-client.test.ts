@@ -93,80 +93,43 @@ describe('OAuthClient', () => {
     await expect(row?.save()).rejects.toThrow(/external OAuth client/);
   });
 
-  it('lifecycle operations apply only from their prior state', async () => {
+  it('revocation applies only from pending or active, and nothing leaves revoked', async () => {
     const admin = new Types.ObjectId();
 
-    await reset();
-    expect((await OAuthClient.approveCimdClient(CIMD, admin)).ok).toBe(true);
-    expect(await stored()).toMatchObject({ status: 'active', approvedName: 'ChatGPT', approvedRedirectUris: ['https://chatgpt.com/cb'], approvedBy: admin });
-    expect((await stored())?.approvedAt).toBeInstanceOf(Date);
-    expect(await OAuthClient.approveCimdClient(CIMD, admin)).toEqual({ ok: false, reason: 'wrong_state' });
-    expect((await OAuthClient.returnCimdClientToPending(CIMD)).ok).toBe(true);
-    expect(await OAuthClient.returnCimdClientToPending(CIMD)).toEqual({ ok: false, reason: 'wrong_state' });
-    expect((await OAuthClient.revokeCimdClient(CIMD, admin)).ok).toBe(true);
-    expect(await stored()).toMatchObject({ status: 'revoked', revokedBy: admin });
-    expect((await stored())?.revokedAt).toBeInstanceOf(Date);
-    for (const op of [
-      () => OAuthClient.approveCimdClient(CIMD, admin),
-      () => OAuthClient.revokeCimdClient(CIMD, admin),
-      () => OAuthClient.returnCimdClientToPending(CIMD),
-    ]) {
-      expect(await op()).toEqual({ ok: false, reason: 'wrong_state' });
+    for (const status of ['pending', 'active'] as const) {
+      await reset({ status });
+      expect((await OAuthClient.revokeCimdClient(CIMD, admin)).ok).toBe(true);
+      expect(await stored()).toMatchObject({ status: 'revoked', revokedBy: admin });
+      expect((await stored())?.revokedAt).toBeInstanceOf(Date);
+      expect(await OAuthClient.revokeCimdClient(CIMD, admin)).toEqual({ ok: false, reason: 'wrong_state' });
+      await OAuthClient.activatePendingCimdClient(CIMD);
+      expect((await stored())?.status).toBe('revoked');
     }
-    expect((await stored())?.status).toBe('revoked');
-
-    await reset({ lastMetadata: null });
-    expect(await OAuthClient.approveCimdClient(CIMD, admin)).toEqual({ ok: false, reason: 'wrong_state' });
-    await reset({ status: 'active' });
-    expect((await OAuthClient.revokeCimdClient(CIMD, admin)).ok).toBe(true);
 
     await OAuthClient.create({ clientId: 'crowi-cli', name: 'CLI', type: 'public', source: 'seeded', status: 'active' });
     for (const clientId of ['crowi-cli', 'https://nowhere.example/client.json']) {
-      expect(await OAuthClient.approveCimdClient(clientId, admin)).toEqual({ ok: false, reason: 'not_found' });
       expect(await OAuthClient.revokeCimdClient(clientId, admin)).toEqual({ ok: false, reason: 'not_found' });
-      expect(await OAuthClient.returnCimdClientToPending(clientId)).toEqual({ ok: false, reason: 'not_found' });
     }
     expect((await OAuthClient.findByClientId('crowi-cli'))?.status).toBe('active');
 
-    // Concurrent transitions from the same prior state: exactly one lands.
+    // Concurrent revocations: exactly one lands.
     await reset();
-    const approvals = await Promise.all([OAuthClient.approveCimdClient(CIMD, admin), OAuthClient.approveCimdClient(CIMD, admin)]);
-    expect(approvals.map((r) => r.ok).sort()).toEqual([false, true]);
-    const returns = await Promise.all([OAuthClient.returnCimdClientToPending(CIMD), OAuthClient.returnCimdClientToPending(CIMD)]);
-    expect(returns.map((r) => r.ok).sort()).toEqual([false, true]);
-
-    // Approve and revoke in either order end revoked.
-    for (const order of ['approve-first', 'revoke-first']) {
-      await reset();
-      const approve = () => OAuthClient.approveCimdClient(CIMD, admin);
-      const revoke = () => OAuthClient.revokeCimdClient(CIMD, admin);
-      const [first, second] = order === 'approve-first' ? [approve, revoke] : [revoke, approve];
-      await first();
-      await second();
-      expect((await stored())?.status).toBe('revoked');
-      await reset();
-      await Promise.all([first(), second()]);
-      expect((await stored())?.status).toBe('revoked');
-    }
+    const revocations = await Promise.all([OAuthClient.revokeCimdClient(CIMD, admin), OAuthClient.revokeCimdClient(CIMD, admin)]);
+    expect(revocations.map((r) => r.ok).sort()).toEqual([false, true]);
   });
 
-  it('returning to pending keeps the snapshot and re-approval replaces it', async () => {
-    const admin = new Types.ObjectId();
-    await reset();
-    await OAuthClient.approveCimdClient(CIMD, admin);
-    const approvedAt = (await stored())?.approvedAt;
-    await OAuthClient.returnCimdClientToPending(CIMD);
-    expect(await stored()).toMatchObject({
-      status: 'pending',
-      approvedName: 'ChatGPT',
-      approvedRedirectUris: ['https://chatgpt.com/cb'],
-      approvedBy: admin,
-      approvedAt,
-    });
+  it('activating a pending row takes the name and redirect set from its stored metadata', async () => {
+    await reset({ approvedName: 'Old', approvedRedirectUris: ['https://chatgpt.com/old'] });
+    await OAuthClient.activatePendingCimdClient(CIMD);
+    expect(await stored()).toMatchObject({ status: 'active', approvedName: 'ChatGPT', approvedRedirectUris: ['https://chatgpt.com/cb'] });
 
+    // Only a pending row with metadata moves.
     await OAuthClient.updateOne({ clientId: CIMD }, { $set: { lastMetadata: snapshot('ChatGPT 2', ['https://chatgpt.com/cb2']) } });
-    expect((await OAuthClient.approveCimdClient(CIMD, admin)).ok).toBe(true);
-    expect(await stored()).toMatchObject({ approvedName: 'ChatGPT 2', approvedRedirectUris: ['https://chatgpt.com/cb2'] });
+    await OAuthClient.activatePendingCimdClient(CIMD);
+    expect(await stored()).toMatchObject({ approvedName: 'ChatGPT', approvedRedirectUris: ['https://chatgpt.com/cb'] });
+    await reset({ lastMetadata: null });
+    await OAuthClient.activatePendingCimdClient(CIMD);
+    expect((await stored())?.status).toBe('pending');
   });
 
   it('lists well-formed client rows for the inventory', async () => {

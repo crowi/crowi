@@ -91,6 +91,8 @@ export interface DispatchAuth {
   user: UserDocument;
   authScopes: ReadonlySet<Scope>;
   authContext: Exclude<AuthContext, { kind: 'web' }>;
+  /** The outer `/mcp` request's `User-Agent`, `null` when it sent none. Only `service/live-actor.ts` reads it. */
+  userAgent: string | null;
 }
 
 export interface HonoAuthVariables {

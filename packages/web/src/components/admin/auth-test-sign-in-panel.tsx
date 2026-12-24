@@ -11,21 +11,15 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/com
 import { ErrorAlert } from '@/components/ui/error-alert';
 import { LoadingSpinner } from '@/components/ui/loading-spinner';
 import { apiClient } from '@/lib/api-client';
-import { errorMessage } from '@/lib/error-message';
 import { ADMIN_ROLE_LIST_LIMIT, useAdminRoles } from '@/lib/use-admin-access';
-import { adminAuthProviderKeys, useExternalRoles } from '@/lib/use-admin-auth-providers';
-
-async function responseError(response: { json: () => Promise<unknown> }): Promise<Error> {
-  const body = (await response.json().catch(() => null)) as { error?: { code?: string; message?: string } } | null;
-  return new Error(errorMessage(body?.error?.code, body?.error?.message));
-}
+import { adminAuthProviderKeys, requestError, useExternalRoles } from '@/lib/use-admin-auth-providers';
 
 function useStartAuthTestSignIn(name: string) {
   return useMutation<void, Error>({
     mutationFn: async () => {
       // `credentials: 'include'` so the state cookie is stored when the web app and the api are on different origins.
       const response = await apiClient.admin.auth.providers[':name']['test-sign-in'].$post({ param: { name } }, { init: { credentials: 'include' } });
-      if (response.status !== 200) throw await responseError(response);
+      if (response.status !== 200) throw await requestError(response);
       const { authorizationUrl } = (await response.json()) as { authorizationUrl: string };
       window.location.assign(authorizationUrl);
     },
@@ -43,7 +37,7 @@ function useAuthTestSignInResult(name: string, code: string | null) {
       const response = await apiClient.admin.auth.providers[':name']['test-sign-in'][':code'].$get({ param: { name, code: code as string } });
       if (response.status === 200) return (await response.json()) as AuthTestSignInResult;
       if (response.status === 404) throw new Error(m['admin.auth_test.result_gone']());
-      throw await responseError(response);
+      throw await requestError(response);
     },
   });
 }

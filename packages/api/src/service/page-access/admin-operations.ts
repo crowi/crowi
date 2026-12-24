@@ -91,7 +91,7 @@ import {
   type UnvalidatedBinding,
   validatePageAccessBindings,
 } from './policy-bindings';
-import { isRoleSyncingProvider, type RoleOwnership, readRoleOwnership } from './role-ownership';
+import { isRoleSyncingProvider, ownershipRefusal, readRoleOwnership } from './role-ownership';
 
 /**
  * The four administrative operation kinds: Role writes (create, update, external-key set / unset / label), Role
@@ -1162,22 +1162,6 @@ async function finishSuperseded(exec: Exec, membership: MembershipIntent): Promi
     applied: snapshotResult(exec, membership, 'applied'),
     appliedSuperseded: snapshotResult(exec, membership, 'applied-then-superseded'),
   });
-}
-
-/**
- * A Role owned by a role-syncing provider is changed only by that provider's sync. A sync whose provider no
- * longer owns the Role is refused too: what it computed from no longer holds.
- */
-function ownershipRefusal(ownership: RoleOwnership, externalSyncProvider: string | null): Refusal | null {
-  switch (ownership.kind) {
-    case 'unowned':
-      return externalSyncProvider === null ? null : { code: 'role-ownership-changed' };
-    case 'owned':
-      if (externalSyncProvider === null) return { code: 'role-owned', details: { provider: ownership.provider } };
-      return externalSyncProvider === ownership.provider ? null : { code: 'role-ownership-changed' };
-    case 'conflicted':
-      return { code: 'role-ownership-conflict', details: { providers: [...ownership.providers] } };
-  }
 }
 
 async function membershipPreflight(exec: Exec, membership: MembershipIntent): Promise<ExecOutcome | null> {

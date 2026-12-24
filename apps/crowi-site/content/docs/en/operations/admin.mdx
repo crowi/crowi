@@ -80,25 +80,8 @@ At `/admin/search-misses`, record searches and see what people looked for and di
 
 ## Security
 
-New-user registration settings.
+How external content and HTML in pages are displayed.
 
-- **Registration mode (registrationMode)**: Controls how new users register.
-  - `Open` — anyone can register; usable right after email confirmation.
-  - `Restricted` — anyone can apply, but an **administrator must approve** the
-    account before it can be used (applicants are created in a pending state
-    and appear in the "User approval" queue under [Users](#users)).
-  - `Closed` — public sign-up is disabled; accounts are created **only by
-    admin invitation**. In this mode the `/register` page shows an
-    invite-only notice instead of the form, and the "Sign up" link on the
-    login page is hidden as well (the entry points are closed before
-    submission).
-- **Registration whitelist (registrationWhiteList)**: The list of email
-  addresses / domains allowed to register. It is **evaluated in every mode
-  except `Closed`**; an empty list means no restriction. One entry per line,
-  matched case-insensitively as:
-  - `admin@example.com` — that exact full address only
-  - `@example.com` — any local-part at that domain
-  - `example.com` — that domain or any subdomain of it
 - **HTML sanitization for Markdown (htmlSanitizationEnabled)**: Switches how strictly raw HTML in page bodies is displayed. **On by default.** Stored bodies are never rewritten; only the display changes, so toggling off and on leaves bodies and history untouched.
   - On — HTML is displayed under strict limits.
   - Off — allows decorative `style` / `class`, passive layout elements and external HTTPS `iframe`s. `script`, `form`, `object` / `embed` and similar elements are never displayed, even when off.
@@ -159,35 +142,38 @@ propagation alone.
 
 ## Authentication
 
-Settings related to the authentication method.
+How people sign in, and who can create an account.
 
-**This screen is an explanatory, read-only notice.**
-Third-party (Google / GitHub) sign-in was removed from core, and the two
-settings that depend on it cannot be edited.
+- **Login methods**: The methods the login screen offers now. Email and password is always available. An external account such as Google joins this list and the login screen once its client ID and secret are saved in the plugin settings (`/admin/plugins`). See [Signing in with an external account](./federated-auth) for the setup and the environment variables it needs.
+- **Registration mode (registrationMode)**: Controls how new users register.
+  - `Open` — anyone can register; usable right after email confirmation.
+  - `Restricted` — anyone can apply, but an **administrator must approve** the
+    account before it can be used (applicants are created in a pending state
+    and appear in the "User approval" queue under [Users](#users)).
+  - `Closed` — public sign-up is disabled; accounts are created **only by
+    admin invitation**. In this mode the `/register` page shows an
+    invite-only notice instead of the form, and the "Sign up" link on the
+    login page is hidden as well (the entry points are closed before
+    submission).
+- **Registration whitelist (registrationWhiteList)**: The list of email
+  addresses / domains allowed to register. It is **evaluated in every mode
+  except `Closed`**; an empty list means no restriction. One entry per line,
+  matched case-insensitively as:
+  - `admin@example.com` — that exact full address only
+  - `@example.com` — any local-part at that domain
+  - `example.com` — that domain or any subdomain of it
 
-- **Requiring third-party authentication** and **disabling password login**
-  would leave every account with no way to sign in, so **the toggles are not
-  rendered** and the API rejects any request that tries to enable them with
-  `400 THIRD_PARTY_AUTH_UNAVAILABLE`.
-- Both settings are kept, inert, for a future auth-provider plugin. If one of
-  them was enabled in the past and the value is still stored, the screen shows
-  a warning.
-
-> **Note**: Settings for external sign-in such as Google live under plugin
-> settings (`/admin/plugins`) rather than on this screen. See
-> [Signing in with an external account](./federated-auth) for the setup. The
-> two login-method settings on this screen stay uneditable: they have not yet
-> been reworked around plugin-provided auth.
+The registration mode and the whitelist apply both to sign-up with an email address and password and to a first sign-in with an external account. The confirmation email is sent only for the former.
 
 ## AI integrations
 
 The screen for connecting external MCP clients such as ChatGPT and Claude.ai over OAuth (**AI integrations** in the admin panel).
 
 - **Allow external MCP OAuth clients**: turns external connections on or off as a whole. It is off by default.
-- **Allowed metadata hosts**: the host names of the services allowed to connect, one per line.
+- **Allowed metadata hosts**: the host names of the services allowed to connect, one per line. A service on one of these hosts can connect as soon as a user consents. Do not allow a host where anyone can publish files.
 - **Maximum access for external connections**: read only, or read and write.
 
-Approving and revoking clients and listing connections are done on this screen too. See [AI integrations](./ai-integrations) for the details.
+Reviewing and revoking connected clients and listing connections are done on this screen too. See [AI integrations](./ai-integrations) for the details.
 
 ## Mail
 

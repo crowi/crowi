@@ -199,6 +199,22 @@ describe('adding a mapping', () => {
     await waitFor(async () => expect(await findIdInput()).toHaveValue(''));
   });
 
+  it('says a typed id is already mapped to this Role instead of sending it again', async () => {
+    api.externalRolesGet.mockImplementation(() => respond(200, { status: 'unavailable', reason: 'not-configured' }));
+    renderSection();
+    await rowOf('111');
+    const input = await findIdInput();
+
+    fireEvent.change(input, { target: { value: ' 111 ' } });
+    submitAdd();
+    expect(screen.getByRole('alert')).toHaveTextContent(m['admin.roles.external_keys.already_mapped']());
+    expect(input).toHaveAttribute('aria-invalid', 'true');
+    expect(api.keyPut).not.toHaveBeenCalled();
+
+    fireEvent.change(input, { target: { value: '1112' } });
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
   it('says why nothing can be added when no provider syncs roles', async () => {
     api.providersGet.mockImplementation(() => respond(200, { items: [provider('plain', false)] }));
     renderSection();
@@ -283,6 +299,20 @@ describe('changing a mapping', () => {
     await waitFor(() => expect(api.keysGet.mock.calls.length).toBeGreaterThan(reads));
     expect(callArg(api.keyPatch, 0).json).toEqual({ provider: 'discord', externalId: '111', label: sent });
     await waitFor(() => expect(screen.queryByRole('button', { name: m['admin.roles.external_keys.label_save']() })).not.toBeInTheDocument());
+  });
+
+  it.each([
+    ['a label', 'mods', ' mods '],
+    ['no label', null, ''],
+  ])('closes the field without sending when %s is saved unchanged', async (_name, label, typed) => {
+    api.keysGet.mockImplementation(() => respond(200, { items: [mapping(1, 'discord', '111', label)], next: null }));
+    renderSection();
+    fireEvent.click(await screen.findByRole('button', { name: m['admin.roles.external_keys.label_edit_named']({ target }) }));
+    fireEvent.change(screen.getByLabelText(m['admin.roles.external_keys.label_field']()), { target: { value: typed } });
+    fireEvent.click(screen.getByRole('button', { name: m['admin.roles.external_keys.label_save']() }));
+
+    await waitFor(() => expect(screen.queryByRole('button', { name: m['admin.roles.external_keys.label_save']() })).not.toBeInTheDocument());
+    expect(api.keyPatch).not.toHaveBeenCalled();
   });
 
   it('removes a mapping only after the confirmation and reads the list again', async () => {

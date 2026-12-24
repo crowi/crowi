@@ -16,7 +16,7 @@ import { createMailTokenUtil } from 'src/util/mail-token';
 
 import type { CrowiRouteApp } from '../app';
 
-import { INTERNAL_ERROR_BODY } from './_helpers/errors';
+import { INTERNAL_ERROR_BODY, USER_NO_LONGER_EXISTS_BODY } from './_helpers/errors';
 import { pendingChallengeBody, readPreauthBinding, requestOriginOf } from './_helpers/two-factor-challenge';
 import { AUTH_REQUEST_REJECTED_BODY } from './_helpers/two-factor-errors';
 import { toAuthUser } from './_helpers/user-shape';
@@ -66,7 +66,7 @@ export const registerActivationRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
 
         const user = await User.findById(payload.userId);
         if (!user) {
-          return c.json({ error: { code: 'USER_NOT_FOUND' as const, message: 'User no longer exists' } }, 404);
+          return c.json(USER_NO_LONGER_EXISTS_BODY, 404);
         }
 
         // Before the transition below, so a refused request leaves the account and the link untouched.

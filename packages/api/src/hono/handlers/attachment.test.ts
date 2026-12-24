@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { UPLOAD_ALLOWED_MIME } from '@crowi/api-contract';
 import { Types } from 'mongoose';
+import { captureQueries } from 'src/test/authorization-fixtures';
 import { app, crowi } from 'src/test/setup';
 import {
   bearerAuthHeaders as authHeaders,
@@ -428,6 +429,45 @@ describe('Routes /api attachments (Hono)', () => {
       // with page B's own history.
       expect(entry?.referencingRevisions).toEqual([]);
       expect(entry?.referencingRevisions.some((r) => r.revisionId === strayRevId)).toBe(false);
+    });
+
+    it('answers the usage of current, past and deleted-author revisions in full', async () => {
+      const page = await createPageViaApi(accessToken, `${PATH_PREFIX}usage-authors`, '# placeholder');
+      const idLatest = await uploadTo(page._id);
+      const idPast = await uploadTo(page._id);
+      const User = crowi.model('User');
+      const Revision = crowi.model('Revision');
+      const gone = await createTestUser({ name: 'Usage Gone', username: 'honoUsageGone', email: 'hono-usage-gone@example.com' });
+      await setLatestBody(page._id, `![a](/files/${idLatest})\n`);
+      const own = new Date(Date.now() - 180_000);
+      const goneAt = new Date(Date.now() - 120_000);
+      const unknownAt = new Date(Date.now() - 60_000);
+      const ownId = await addPastRevision(page._id, `${PATH_PREFIX}usage-authors`, `![p](/files/${idPast})`, own);
+      const goneRevisionId = await addPastRevision(page._id, `${PATH_PREFIX}usage-authors`, `![p](/files/${idPast})`, goneAt);
+      const unknownRevisionId = await addPastRevision(page._id, `${PATH_PREFIX}usage-authors`, `![p](/files/${idPast})`, unknownAt);
+      await Revision.collection.updateOne({ _id: new Types.ObjectId(goneRevisionId) }, { $set: { author: gone.user._id } });
+      await Revision.collection.updateOne({ _id: new Types.ObjectId(unknownRevisionId) }, { $set: { author: new Types.ObjectId() } });
+      await User.collection.updateOne({ _id: gone.user._id }, { $set: { status: User.STATUS_DELETED } });
+      try {
+        const usage = (await usageOf(page._id)) as unknown as {
+          latest: Array<{ _id: string; inUse: boolean }>;
+          past: Array<{ attachment: { _id: string }; referencingRevisions: Array<{ revisionId: string; createdAt: string; author: Record<string, unknown> }> }>;
+        };
+
+        expect(usage.latest.map((a) => [a._id, a.inUse])).toEqual([[idLatest, true]]);
+        const refs = usage.past.find((p) => p.attachment._id === idPast)!.referencingRevisions;
+        expect(refs.map((r) => [r.revisionId, r.createdAt])).toEqual([
+          [unknownRevisionId, unknownAt.toISOString()],
+          [goneRevisionId, goneAt.toISOString()],
+          [ownId, own.toISOString()],
+        ]);
+        expect(refs[0].author).toMatchObject({ _id: '', username: '' });
+        expect(refs[1].author).toMatchObject({ _id: String(gone.user._id), username: '', name: '', email: '', deleted: true });
+        const stored = (await User.findById(userId))!;
+        expect(refs[2].author).toMatchObject({ _id: userId, username: stored.username, name: stored.name, email: stored.email });
+      } finally {
+        await User.collection.deleteOne({ _id: gone.user._id });
+      }
     });
 
     it('AC-SC-14 (RFC-0020 §1): an artifact latest revision contributes no latest reference, and an artifact past revision contributes no referencingRevisions entry', async () => {
@@ -899,6 +939,26 @@ describe('Routes /api attachments (Hono)', () => {
         // `'signedUrl' in driver` / `Object.hasOwn` results for later tests.
         if (hadOwnSignedUrl) driver.signedUrl = originalSignedUrl;
         else delete driver.signedUrl;
+      }
+    });
+
+    it('reads no Revision and only the requesting User to serve a file', async () => {
+      const page = await createPageViaApi(accessToken, `${PATH_PREFIX}delivery-reads`, '# reads');
+      const upload = await request(app)
+        .post(`/api/pages/${page._id}/attachments`)
+        .set(authHeaders(accessToken))
+        .attach('file', pngBuffer, { filename: 'pixel.png', contentType: 'image/png' });
+      expect(upload.status).toBe(200);
+      await crowi.drainSideEffects();
+
+      const queries = captureQueries();
+      try {
+        const res = await request(app).get(`/api/attachments/${upload.body.attachment._id}`).set(authHeaders(accessToken)).buffer(true).parse(bufferParser);
+        expect((res.body as Buffer).equals(pngBuffer)).toBe(true);
+        const reads = (model: string) => queries.records.filter((record) => record.model === model).length;
+        expect({ Revision: reads('Revision'), User: reads('User'), Page: reads('Page') }).toEqual({ Revision: 0, User: 1, Page: 1 });
+      } finally {
+        queries.restore();
       }
     });
 

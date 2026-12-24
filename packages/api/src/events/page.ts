@@ -1,13 +1,18 @@
 import { EventEmitter } from 'node:events';
-import Debug from 'debug';
 import type { Types } from 'mongoose';
 import Crowi from 'src/crowi';
 import { STATUS_DELETED } from 'src/models/page';
 import { autoWatchPage } from 'src/util/auto-watch';
+import { createLogger } from 'src/util/logger';
 import type { PageLike } from 'src/util/page-response';
 import { indexPageInSearch, removePageFromSearch } from 'src/util/page-search-index';
 
-const debug = Debug('crowi:events:page');
+/** The save itself has succeeded by now, so nothing but the log says that this part of it did not happen. */
+const warnAfterSave = (what: string, page: { _id: unknown }, err: unknown) =>
+  createLogger('crowi:events:page').warn(`${what} failed after a page was saved`, {
+    pageId: String(page._id),
+    errorName: err instanceof Error ? err.name : 'unknown',
+  });
 
 const isPageLike = (value: unknown): value is PageLike => typeof value === 'object' && value !== null && '_id' in value;
 
@@ -32,10 +37,11 @@ export default class PageEvent extends EventEmitter {
     this.autoWatch(savedPage, user);
   }
 
-  // Page.updatePage's third arg is `bookmarkCount`; the fourth is the
-  // `revisionCreated` flag (true only when the 'update' emit followed a
-  // new body revision — see Page.updatePage / collab attach.ts). rename /
-  // metadata-only 'update' emits omit it (falsy), so they don't notify.
+  // The third arg of the 'update' emit is unused (Page.updatePage passes
+  // `undefined`); the fourth is the `revisionCreated` flag (true only when
+  // the 'update' emit followed a new body revision — see Page.updatePage /
+  // collab attach.ts). rename / metadata-only 'update' emits omit it
+  // (falsy), so they don't notify.
   onUpdate(savedPage: unknown, user: unknown, _bookmarkCount?: unknown, revisionCreated?: unknown) {
     this.registerBacklinks(savedPage);
     if (isPageLike(savedPage)) this.crowi.trackSideEffect(indexPageInSearch(this.crowi, savedPage));
@@ -95,7 +101,7 @@ export default class PageEvent extends EventEmitter {
           return autoWatchPage(Watcher, user._id, savedPage._id);
         })
         .catch((err) => {
-          debug('auto-watch: failed to upsert watcher', err);
+          warnAfterSave('watching the page', savedPage, err);
         }),
     );
   }
@@ -128,12 +134,15 @@ export default class PageEvent extends EventEmitter {
           return Activity.createByPageUpdate(savedPage, user);
         })
         .catch((err) => {
-          debug('page-update-notification: failed to create UPDATE activity', err);
+          warnAfterSave('notifying the watchers', savedPage, err);
         }),
     );
   }
 
   private registerBacklinks(savedPage: unknown) {
+    // A move emits the page without its body, which did not change; there is nothing to read links from.
+    if (!hasId(savedPage) || !(savedPage as { revision?: { body?: unknown } }).revision?.body) return;
+
     const Backlink = this.crowi.model('Backlink');
     this.crowi.trackSideEffect(
       Promise.resolve()
@@ -142,7 +151,7 @@ export default class PageEvent extends EventEmitter {
           return Backlink.createBySavedPage(savedPage);
         })
         .catch((err) => {
-          debug('backlink: failed to register backlink', err);
+          warnAfterSave('registering backlinks', savedPage, err);
         }),
     );
   }

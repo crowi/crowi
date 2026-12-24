@@ -80,16 +80,3 @@ export function createDocEpochStore(): DocEpochStore {
     },
   };
 }
-
-/**
- * Normalise a `Page.collabLifecycleVersion` field read off a `.lean()`
- * document to a defined epoch. A non-`number` value only occurs on a
- * pre-migration legacy row that bypassed the schema `default: 0` (raw
- * insert, or a projection that dropped the field) — treated as epoch `0`,
- * matching the schema default every other read path sees. Shared by
- * `onAuthenticate` and `onLoadDocument`, the two hooks that read the field
- * directly off Mongo rather than off an in-memory store.
- */
-export function resolvePageEpoch(raw: number | undefined): number {
-  return typeof raw === 'number' ? raw : 0;
-}

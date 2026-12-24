@@ -44,7 +44,7 @@ export class AuthProviderRequestError extends Error {
   }
 }
 
-async function requestError(response: { json: () => Promise<unknown> }): Promise<AuthProviderRequestError> {
+export async function requestError(response: { json: () => Promise<unknown> }): Promise<AuthProviderRequestError> {
   const body = (await response.json().catch(() => null)) as WireError | null;
   return new AuthProviderRequestError(errorMessage(body?.error?.code, body?.error?.message), body?.error?.details?.reason);
 }

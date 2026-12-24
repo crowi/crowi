@@ -24,6 +24,7 @@ vi.mock('./api-client', () => ({
 }));
 
 import { adminPluginsKeys, useUpdateAdminPluginConfig } from './use-admin-plugins';
+import { authProviderKeys } from './use-auth-providers';
 
 function makeClient(): QueryClient {
   return new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: 60_000 } } });
@@ -67,6 +68,19 @@ describe('useUpdateAdminPluginConfig — readiness invalidation', () => {
     });
 
     await waitFor(() => expect(client.getQueryState(adminPluginsKeys.readiness())?.isInvalidated).toBe(true));
+  });
+
+  it('invalidates the login methods, which a provider plugin adds to or leaves with its credentials', async () => {
+    updateConfigPut.mockResolvedValue(makeApiResponse(200, { ok: true, hotReloaded: true, reconfigureFailed: false }));
+    const client = makeClient();
+    client.setQueryData(authProviderKeys.list(), []);
+    const { result } = renderHook(() => useUpdateAdminPluginConfig('@crowi/plugin-google'), { wrapper: wrapperFor(client) });
+
+    await act(async () => {
+      await result.current.mutateAsync({ values: { clientId: 'id', clientSecret: 'secret' } });
+    });
+
+    await waitFor(() => expect(client.getQueryState(authProviderKeys.list())?.isInvalidated).toBe(true));
   });
 
   it('also invalidates the existing plugin-config and plugin-list keys (regression guard)', async () => {

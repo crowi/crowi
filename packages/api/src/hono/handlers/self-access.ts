@@ -15,6 +15,7 @@ import type { CrowiRouteApp } from '../app';
 import { createJwtAuth } from '../middleware/auth';
 import { applyScope } from '../middleware/require-scope';
 import { callerCredentialOf } from './_helpers/caller-credential';
+import { AUTH_REQUIRED_BODY, INTERNAL_ERROR_BODY } from './_helpers/errors';
 
 const logger = () => createLogger('crowi:hono:handlers:self-access');
 
@@ -25,8 +26,6 @@ const STALE_BODY = { error: { code: 'POLICY_REVISION_STALE' as const, message: '
 const UNAVAILABLE_BODY = {
   error: { code: 'AUTHORIZATION_UNAVAILABLE' as const, message: 'Access information is temporarily unavailable' as const },
 };
-const AUTH_REQUIRED_BODY = { error: { code: 'AUTHENTICATION_REQUIRED' as const, message: 'Authentication is required' as const } };
-const INTERNAL_BODY = { error: { code: 'INTERNAL_ERROR' as const, message: 'Internal server error' as const } };
 
 export const registerSelfAccessRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
   app.use('/access/me', createJwtAuth(crowi));
@@ -55,7 +54,7 @@ export const registerSelfAccessRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
         code: err instanceof AuthorizationModelError ? err.code : 'unexpected',
         module: 'self-access',
       });
-      return c.json(INTERNAL_BODY, 500);
+      return c.json(INTERNAL_ERROR_BODY, 500);
     }
   });
 };

@@ -8,7 +8,7 @@ import type { PageListLifecycle, PageListReadScope } from 'src/service/page-list
 import { type PageListRelationCounts, type PageListRelationDependencies, readPageRelationCounts } from 'src/service/page-list-relations';
 import { computePageViewArtifacts, type PageViewResult } from 'src/service/page-view';
 import type { ComputeRevisionRenderArtifacts } from 'src/service/revision-render-artifacts';
-import { type Pagination, pagerByFullPage } from 'src/util/pagination';
+import { type Pagination, pagerByTotal } from 'src/util/pagination';
 
 export type PageListSelection = Readonly<{
   lifecycle: PageListLifecycle;
@@ -171,7 +171,7 @@ export const createPathListService =
         ...(backlinkCounts ? { backlinkCount: backlinkCounts.get(row.id) ?? 0 } : {}),
       })),
       total: listed.total,
-      pager: pagerByFullPage({ offset: window.offset, limit: window.limit, length: rows.length }),
+      pager: pagerByTotal({ offset: window.offset, limit: window.limit, total: listed.total }),
       portalPage: detailOf(portalRow, portalArtifacts),
       contentPage: detailOf(contentRow, null),
       portalPathOccupied,

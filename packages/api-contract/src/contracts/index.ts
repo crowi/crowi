@@ -16,6 +16,7 @@ export * from './me';
 export * from './me-two-factor';
 export * from './access-token';
 export * from './oauth-session';
+export * from './mcp-connection';
 export * from './oauth';
 export * from './user';
 export * from './bookmark';

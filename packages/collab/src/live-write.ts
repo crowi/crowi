@@ -1,9 +1,10 @@
+import type { CollabLiveActor, CollabLiveEdit } from '@crowi/api-contract';
 import Debug from 'debug';
 import * as Y from 'yjs';
 import type { DocBaseRevisionStore } from './doc-base-revision';
 import type { DocEpochStore } from './doc-epoch';
 import type { InvalidatedPagesStore } from './invalidation';
-import { dropsAbsorbedInput, mergeWithOurs, type PreparedTheirs, prepareTheirs } from './live-merge';
+import { type AvoidLines, dropsAbsorbedInput, type LiveTextOp, mergeWithOurs, type PreparedTheirs, prepareTheirs } from './live-merge';
 import {
   type CollabAuthorizationPort,
   type CollabCommittedSnapshot,
@@ -14,6 +15,7 @@ import {
   type CollabSaveSnapshot,
   isSnapshotConflict,
 } from './models';
+import { describeLiveChange } from './live-change-runs';
 import { DELETED_STATUS } from './page-status';
 import { CollabSaveError, type SaveFlow } from './save-flow';
 import { CONTENT_FIELD, normalizeBodyNewlines } from './yjs-doc';
@@ -30,8 +32,8 @@ const debug = Debug('crowi:collab:live-write');
  * authenticated connection.
  */
 
-/** The slice of a Hocuspocus `Document` a live write touches. */
-export type LiveDocument = Y.Doc & { isLoading?: boolean; isDestroyed?: boolean };
+/** The slice of a Hocuspocus `Document` a live write touches. `broadcastStateless` is absent on a bare `Y.Doc`. */
+export type LiveDocument = Y.Doc & { isLoading?: boolean; isDestroyed?: boolean; broadcastStateless?: (payload: string) => void };
 
 export type LiveWriteInput = Readonly<{
   pageId: string;
@@ -40,6 +42,8 @@ export type LiveWriteInput = Readonly<{
   /** The revision the writer read; `null` when it named none. */
   expectedRevisionId: string | null;
   editVia?: CollabEditVia;
+  /** Who wrote, for the notice shown in the editor; without it no notice is sent. */
+  actor?: CollabLiveActor;
 }>;
 
 /** Why a write left the document alone and belongs on the ordinary write path. */
@@ -58,12 +62,17 @@ export type LiveWriteResult =
   | Readonly<{ kind: 'saved'; revisionId: string; committed: CollabCommittedSnapshot }>
   | Readonly<{ kind: 'not-live'; reason: LiveWriteNotLiveReason }>
   | Readonly<{ kind: 'stale' }>
-  /** The change overlaps unsaved typing; the document was not touched. */
-  | Readonly<{ kind: 'conflict' }>
+  /**
+   * The change overlaps unsaved typing; the document was not touched. `avoid` names the lines of the saved revision
+   * `revisionId` that hold unsaved edits, when the overlap was found against that revision's body.
+   */
+  | Readonly<{ kind: 'conflict'; avoid?: LiveWriteAvoid }>
   /** Applied to the document, but the save lost to another write or the writer may no longer save. */
   | Readonly<{ kind: 'save-conflict'; code: CollabSaveErrorCode }>
   /** Applied to the document, but no Revision was made; sending the same write again saves it without applying twice. */
   | Readonly<{ kind: 'applied-unsaved'; code: CollabSaveErrorCode }>;
+
+export type LiveWriteAvoid = Readonly<{ revisionId: string }> & AvoidLines;
 
 export interface LiveWriter {
   writeLive(input: LiveWriteInput): Promise<LiveWriteResult>;
@@ -81,7 +90,7 @@ export interface CreateLiveWriterOptions {
 
 type ApplyLiveMergeResult =
   | Readonly<{ kind: 'applied'; snapshot: CollabSaveSnapshot }>
-  | Readonly<{ kind: 'conflict' }>
+  | Readonly<{ kind: 'conflict'; avoidLines?: AvoidLines }>
   | Readonly<{ kind: 'too-complex'; oursEqualsBase: boolean }>;
 
 /**
@@ -95,9 +104,11 @@ export function applyLiveMerge(
     docBase: string | null;
     epoch: number;
     actor: Readonly<{ userId: string; pageId: string }>;
+    /** Who wrote, shown to the editors once the change is in. */
+    notice?: CollabLiveActor;
   }>,
 ): ApplyLiveMergeResult {
-  const { document, prepared, docBase, epoch, actor } = input;
+  const { document, prepared, docBase, epoch, actor, notice } = input;
   const text = document.getText(CONTENT_FIELD);
   const ours = text.toString();
   const merge = mergeWithOurs(prepared, ours);
@@ -117,10 +128,24 @@ export function applyLiveMerge(
       { source: 'local', context: actor },
     );
   }
-  return {
-    kind: 'applied',
-    snapshot: Object.freeze({ body: text.toString(), bytes: Y.encodeStateAsUpdate(document), docBase, epoch }),
-  };
+  const snapshot = Object.freeze({ body: text.toString(), bytes: Y.encodeStateAsUpdate(document), docBase, epoch });
+  if (notice && merge.ops.length > 0) announceLiveEdit(document, text, merge.ops, notice);
+  return { kind: 'applied', snapshot };
+}
+
+/**
+ * Tell the document's connections who changed what. Runs right after the transaction, before anything else can move
+ * the text, so the positions describe exactly this change. A failure here never touches the write or its save.
+ */
+function announceLiveEdit(document: LiveDocument, text: Y.Text, ops: readonly LiveTextOp[], actor: CollabLiveActor): void {
+  try {
+    if (typeof document.broadcastStateless !== 'function') return;
+    const { spans, last, total } = describeLiveChange(text, ops);
+    const message: CollabLiveEdit = { kind: 'crowi:live-edit', actor, spans: [...spans], last, total };
+    document.broadcastStateless(JSON.stringify(message));
+  } catch (err) {
+    debug('live edit notice failed: %s', err instanceof Error ? err.message : String(err));
+  }
 }
 
 /** Save failures that sending the same write again does not fix: the writer has to read the page first. */
@@ -129,7 +154,7 @@ const SAVE_CONFLICT_CODES: ReadonlySet<CollabSaveErrorCode> = new Set(['CONFLICT
 type Rejected = Extract<LiveWriteResult, { kind: 'not-live' | 'stale' | 'conflict' }>;
 type Merged =
   | Extract<ApplyLiveMergeResult, { kind: 'applied' }>
-  /** The merge against `liveWriteBase` overlapped: try once more against the revision body. */
+  /** The merge against `liveWriteBase` overlapped or was too complex: try once more against the revision body. */
   | Readonly<{ kind: 'retry-on-body' }>
   | Rejected;
 
@@ -186,12 +211,20 @@ export function createLiveWriter(opts: CreateLiveWriterOptions): LiveWriter {
     if (docEpochRevisions.documentEpoch(document) !== page.epoch) return notLive('epoch-mismatch');
 
     // A merge too complex to do may still go the ordinary way, but only when that way discards no unsaved typing. Against
-    // `liveWriteBase` it never does: the saved body already holds others' input the writer did not send.
-    const tooComplex = (oursEqualsBase: boolean): Rejected => (!onSent && oursEqualsBase ? notLive('too-complex') : conflict);
+    // `liveWriteBase` it is retried on the saved body, where `dropsAbsorbedInput` refuses to lose others' input.
+    const tooComplex = (oursEqualsBase: boolean): Merged => {
+      if (onSent) return { kind: 'retry-on-body' };
+      return oursEqualsBase ? notLive('too-complex') : conflict;
+    };
     if (prepared.kind === 'too-complex') return tooComplex(document.getText(CONTENT_FIELD).toString() === base);
-    const applied = applyLiveMerge({ document, prepared, docBase, epoch: page.epoch, actor: { userId, pageId } });
+    const applied = applyLiveMerge({ document, prepared, docBase, epoch: page.epoch, actor: { userId, pageId }, notice: input.actor });
     if (applied.kind === 'too-complex') return tooComplex(applied.oursEqualsBase);
-    if (applied.kind === 'conflict') return onSent ? { kind: 'retry-on-body' } : conflict;
+    if (applied.kind === 'conflict') {
+      // Lines counted in what the writer sent before would not match any revision it can read.
+      if (onSent) return { kind: 'retry-on-body' };
+      const { avoidLines } = applied;
+      return avoidLines ? { kind: 'conflict', avoid: { revisionId: page.canonicalRevisionId, ...avoidLines } } : conflict;
+    }
     return applied;
   }
 

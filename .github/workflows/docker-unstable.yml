@@ -149,8 +149,9 @@ jobs:
         with:
           driver: docker-container
 
-      # Its own cache scope: sharing docker.yml's would let these amd64-only
-      # builds evict the release builds' arm64 layers.
+      # Layers are not kept in the Actions cache: the Dockerfiles copy `packages/`
+      # before installing, so a push that changes it reuses little, and storing
+      # them took up most of the repository's cache quota.
       - name: Build and push (${{ matrix.variant }}, amd64)
         uses: docker/build-push-action@v7
         with:
@@ -161,5 +162,3 @@ jobs:
           build-args: ${{ matrix.build-args }}
           tags: ${{ steps.tags.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=docker-unstable-${{ matrix.variant }}
-          cache-to: type=gha,mode=max,scope=docker-unstable-${{ matrix.variant }}

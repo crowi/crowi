@@ -155,6 +155,26 @@ describe('what a run does to each linked user', () => {
     expect(result.counts).toEqual(counts({ reconciled: 3, changed: 3 }));
   });
 
+  it('passes over a deleted user, whose link stays, and still syncs and lists a suspended one', async () => {
+    const User = crowi.model('User');
+    const role = await mappedRole('x');
+    const deletedMember = await link(member(['x']));
+    const deletedLeft = await link({ kind: 'not-a-member' });
+    const suspended = await link({ kind: 'not-a-member' });
+    await joinRole(crowi, role, suspended.userId);
+    await User.updateMany({ _id: { $in: [deletedMember.userId, deletedLeft.userId] } }, { status: User.STATUS_DELETED });
+    await User.updateOne({ _id: suspended.userId }, { status: User.STATUS_SUSPENDED });
+
+    const result = await run();
+
+    expect(lookupMember.mock.calls).toEqual([[suspended.providerUserId]]);
+    expect(await heldRoles(deletedMember.userId)).toEqual([]);
+    expect(await heldRoles(suspended.userId)).toEqual([]);
+    expect(result.departed.map(({ userId, status }) => [userId, status])).toEqual([[hexOf(suspended.userId), User.STATUS_SUSPENDED]]);
+    expect(result.counts).toEqual(counts({ reconciled: 1, changed: 1 }));
+    expect(result.next).toBeNull();
+  });
+
   it('syncs nothing for a failed lookup or an identity without a user, and goes on', async () => {
     const role = await mappedRole('x');
     const unreadable = await link(failed('unreachable'));

@@ -8,6 +8,7 @@ import Crowi from 'src/crowi';
 import { githubLoginEnabled, googleLoginEnabled, isDisabledPasswordAuth } from 'src/models/config';
 import { NEXT_API_CREDENTIAL_VERSION } from 'src/service/api-credential-version';
 import { INITIAL_API_CREDENTIAL_VERSION } from 'src/util/jwt';
+import { createLogger } from 'src/util/logger';
 import { createMailTokenUtil } from 'src/util/mail-token';
 import { applyPaginatePlugin } from 'src/util/mongoose-paginate';
 import { guarded } from './authorization-model-support';
@@ -1194,22 +1195,29 @@ export default (crowi: Crowi) => {
       // `drainSideEffects()` still settle it before teardown instead of
       // leaking into the next test.
       crowi.trackSideEffect(
-        Promise.all(
-          createdUserList.map((item) => {
+        (async () => {
+          let failed = 0;
+          let total = 0;
+          // One at a time: mail providers reject bursts of connections or requests, and those invitations never arrive.
+          for (const item of createdUserList) {
             // Skip rows that already existed or failed to save.
-            if (!item.user) {
-              return undefined;
-            }
-
+            if (!item.user) continue;
+            total += 1;
             // Token issuance + invite-link assembly + send is shared with
             // the admin "resend invite" action via `sendInvitationMail`.
             // A send failure must not abort the batch — log and continue
             // so the remaining invitations still go out.
-            return User.sendInvitationMail(item.user)
-              .then(() => debug('completed to send invitation to', item.email))
-              .catch((err) => debug('failed to send invitation email: ', err));
-          }),
-        ).then(() => debug('Sending invitation email completed.')),
+            try {
+              await User.sendInvitationMail(item.user);
+              debug('completed to send invitation to', item.email);
+            } catch (err) {
+              failed += 1;
+              debug('failed to send invitation email: ', err);
+            }
+          }
+          if (failed > 0) createLogger('crowi:models:user').warn('failed to send invitation emails', { failed, total });
+          debug('Sending invitation email completed.');
+        })(),
       );
 
       // Log only email/outcome, never the plaintext `password` field the

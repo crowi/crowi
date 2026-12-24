@@ -397,6 +397,9 @@ const mapAutocompleteResult = listMapper({
   formatLine: (r) => `- ${String(r.label)}`,
 });
 
+/** The id of the page a read returned, when it returned one. */
+const idOf = (value: unknown): string | null => (typeof value === 'string' && value !== '' ? value : null);
+
 // --- the table -----------------------------------------------------------
 
 export const pageTools: ToolDescriptor[] = [
@@ -411,6 +414,7 @@ export const pageTools: ToolDescriptor[] = [
     kind: 'query',
     scope: 'pages:read',
     resultMapper: mapPageResult,
+    readsPageBody: (body) => idOf((body as { page?: Json } | null)?.page?._id),
   },
   {
     name: 'crowi_get_toc',
@@ -433,6 +437,7 @@ export const pageTools: ToolDescriptor[] = [
     kind: 'query',
     scope: 'pages:read',
     resultMapper: mapSectionResult,
+    readsPageBody: (body) => idOf((body as { section?: Json } | null)?.section?.pageId),
   },
   {
     name: 'crowi_list_pages',
@@ -520,7 +525,7 @@ export const pageTools: ToolDescriptor[] = [
   },
   {
     name: 'crowi_update_page',
-    description: `Update a page (\`page_id\`) with a new \`body\`. ALWAYS pass \`revision_id\` (the page's current revision, from \`crowi_get_page\`) for optimistic locking — a stale \`revision_id\` returns a 409 conflict and you must re-fetch the page and retry. The returned \`revision_id\` is the new one for chaining edits. If people are editing the page, your change appears in their editor without a reload and their unsaved typing is kept. The returned body is what was saved and may include that typing; base your next edit on it or on the body you sent — neither removes their input. A 409 \`PAGE_LIVE_EDIT_CONFLICT\` means your change overlaps unsaved typing: read the page again with \`crowi_get_page\` and retry. A 503 \`PAGE_LIVE_WRITE_NOT_SAVED\` means the change reached the editor but was not saved: call again with the same arguments. Omitting \`content_type\` keeps the page's current kind. This changes the body only: \`grant\` and any other unknown argument are rejected. ${PLAN_TOOL_SENTENCE} ${ARTIFACT_DESCRIPTION_NOTE}`,
+    description: `Update a page (\`page_id\`) with a new \`body\`. ALWAYS pass \`revision_id\` (the page's current revision, from \`crowi_get_page\`) for optimistic locking — a stale \`revision_id\` returns a 409 conflict and you must re-fetch the page and retry. The returned \`revision_id\` is the new one for chaining edits. If people are editing the page, your change appears in their editor without a reload and their unsaved typing is kept. The returned body is what was saved and may include that typing; base your next edit on it or on the body you sent — neither removes their input. A 409 \`PAGE_LIVE_EDIT_CONFLICT\` means your change overlaps unsaved typing and nothing was written. Reading the page again does not show that typing. When the error names lines of a revision, send the change again without touching those lines or inserting between them, or wait until the person editing saves; when it names none, read the page again with \`crowi_get_page\` and retry. A 503 \`PAGE_LIVE_WRITE_NOT_SAVED\` means the change reached the editor but was not saved: call again with the same arguments. Omitting \`content_type\` keeps the page's current kind. This changes the body only: \`grant\` and any other unknown argument are rejected. ${PLAN_TOOL_SENTENCE} ${ARTIFACT_DESCRIPTION_NOTE}`,
     method: 'PUT',
     path: '/pages',
     // The whole strict object: `grant`, like any other unknown key, is refused before anything is dispatched.

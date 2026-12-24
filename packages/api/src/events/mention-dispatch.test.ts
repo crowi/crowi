@@ -2,6 +2,7 @@ import mongoose from 'mongoose';
 import { faker } from '@faker-js/faker';
 import type { NotifierDriver, NotificationPayload } from '@crowi/plugin-api';
 import { getPageAuthorizationService } from 'src/service/page-authorization';
+import { projectionOf, recordMongoOps } from 'src/test/mongo-ops';
 import { withRecordingNotifierDriver, sentTo } from 'src/test/recording-notifier-driver';
 import { crowi, Fixture } from 'src/test/setup';
 import { dispatchMentions } from './mention-dispatch';
@@ -445,5 +446,38 @@ describe('events/mention-dispatch (RFC-0002 Phase 8)', () => {
         });
       });
     });
+  });
+
+  it('notifies the new mentions in body order, reading neither body nor renderedAst and the mentioned users once', async () => {
+    const authorId = new ObjectId();
+    const aliceId = new ObjectId();
+    const bobId = new ObjectId();
+    const carolId = new ObjectId();
+    await Fixture.generate('User', [
+      { _id: authorId, username: 'author', email: faker.internet.email(), status: User.STATUS_ACTIVE },
+      { _id: aliceId, username: 'alice', email: faker.internet.email(), status: User.STATUS_ACTIVE },
+      { _id: bobId, username: 'bob', email: faker.internet.email(), status: User.STATUS_ACTIVE },
+      { _id: carolId, username: 'carol', email: faker.internet.email(), status: User.STATUS_ACTIVE },
+    ]);
+    // Insertion order differs from body order, so a bulk read cannot lend its own order.
+    const { page, revisionId } = await seedPage({ authorId, mentions: ['carol', 'nobody', 'alice', 'bob'] });
+    const create = jest.spyOn(Activity, 'createByPageMention');
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+
+    const ops = await recordMongoOps(() => dispatchMentions(crowi, page, { _id: authorId }));
+
+    expect(create.mock.calls.map(([, mentioned]) => String((mentioned as { _id: unknown })._id))).toEqual([carolId, aliceId, bobId].map(String));
+    expect(warn.mock.calls.filter(([message]) => String(message).includes("'@nobody'"))).toHaveLength(1);
+    expect(await Notification.countDocuments({ target: page._id, action: 'MENTION' })).toBe(3);
+
+    const currentReads = ops.filter((op) => op.collection === 'revisions' && JSON.stringify(op.args[0]) === JSON.stringify({ _id: revisionId }));
+    expect(currentReads).toHaveLength(1);
+    expect(
+      projectionOf(currentReads[0])
+        .filter((key) => key !== '_id')
+        .sort(),
+    ).toEqual(['authorizationStage', 'meta', 'page']);
+    const userReads = ops.filter((op) => op.collection === 'users' && JSON.stringify(op.args[0]).includes('username'));
+    expect(userReads).toHaveLength(1);
   });
 });

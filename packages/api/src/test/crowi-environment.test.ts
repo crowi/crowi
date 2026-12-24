@@ -311,6 +311,51 @@ describe('dropPerFileDatabase', () => {
 });
 
 // ---------------------------------------------------------------------------
+// setup(): the database a worker reuses, and the per-file Redis prefix
+// ---------------------------------------------------------------------------
+
+describe('setup() on the same worker, one file after another', () => {
+  // A stamp of this test's own, so the environments below reset a database of their own instead of the one this
+  // file is running on.
+  // eslint-disable-next-line @typescript-eslint/no-var-requires, @typescript-eslint/no-require-imports
+  const { newDbStamp, dropRunDbs } = require('./worker-db') as {
+    newDbStamp: () => string;
+    dropRunDbs: (args: { uri: string; stamp: string }) => Promise<string[]>;
+  };
+  const stamp = newDbStamp();
+  const originalStamp = process.env.CROWI_TEST_DB_STAMP;
+  const environmentConfig = {
+    projectConfig: { testEnvironmentOptions: {}, globals: {}, fakeTimers: {} },
+    globalConfig: {},
+  };
+
+  afterAll(async () => {
+    if (originalStamp === undefined) delete process.env.CROWI_TEST_DB_STAMP;
+    else process.env.CROWI_TEST_DB_STAMP = originalStamp;
+    await dropRunDbs({ uri: MONGO_URI, stamp });
+  });
+
+  it('AC-6: gives each file its own TEST_FILE_ID (the Redis key prefix) while the worker keeps its database', async () => {
+    process.env.CROWI_TEST_DB_STAMP = stamp;
+    const seen: Array<{ fileId: string; dbName: string }> = [];
+    for (let i = 0; i < 2; i += 1) {
+      const env = new CrowiEnvironment(environmentConfig, { testPath: __filename });
+      await env.setup();
+      try {
+        seen.push({ fileId: env.global.TEST_FILE_ID, dbName: env.global.MONGO_DB_NAME });
+      } finally {
+        await env.teardown();
+      }
+    }
+
+    expect(seen[0].fileId).not.toBe(seen[1].fileId);
+    expect(seen[0].fileId).toMatch(/^[A-Za-z0-9._-]+$/);
+    expect(seen[0].dbName).toBe(seen[1].dbName);
+    expect(seen[0].dbName).toMatch(new RegExp(`_t${stamp}$`));
+  });
+});
+
+// ---------------------------------------------------------------------------
 // classifyPortClass (feature-flake-failure-taxonomy AC-3)
 // ---------------------------------------------------------------------------
 

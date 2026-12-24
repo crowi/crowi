@@ -40,6 +40,16 @@ const SERVER_INFO = {
   version: '1.0.0',
 } as const;
 
+const EMBED_BY_UPLOAD = `- To place a small HTML component inside a page's prose, upload the HTML with
+  crowi_begin_attachment_upload and \`artifact: true\`, PUT it, and write the
+  returned \`markdown\` into the page body as its own paragraph. The tool
+  description gives the HTML rules and the size limit; a rejected PUT answers
+  422 with the rule that failed.`;
+
+const EMBED_NOT_AVAILABLE = `- This connection cannot add files, so it cannot add a new HTML component to a
+  page's prose. If the user asks for one, tell them it needs a connection that
+  uses a personal access token with \`attachments:write\`.`;
+
 /**
  * Server-level usage guidance returned in the `initialize` response. MCP
  * clients surface this to the model as a system-prompt-style hint (MCP
@@ -47,13 +57,19 @@ const SERVER_INFO = {
  * conventions that no single tool owns — path shape, date-page nesting,
  * the get-before-update lock dance, and grant values.
  */
-export const SERVER_INSTRUCTIONS = `This server exposes a Crowi wiki (team knowledge base). When the user asks to
+const serverInstructions = (canUploadFiles: boolean): string => `This server exposes a Crowi wiki (team knowledge base). When the user asks to
 search/read/create/update wiki pages, use these crowi_* tools — they operate on
 the wiki, not the local filesystem or codebase.
 
 Path conventions:
-- Paths are slash-separated hierarchies. A trailing slash means a portal
-  (directory) page; no trailing slash is the page itself.
+- Paths are slash-separated hierarchies. \`/x\` (no trailing slash) is an
+  ordinary page, shown as its body. \`/x/\` (trailing slash) is the place of
+  a portal: it is shown together with the list of the pages under it. The list
+  is there even when nobody has written a page at \`/x/\`; creating one adds its
+  body above the list.
+- While one of \`/x\` and \`/x/\` exists, the other cannot be created. To make an
+  existing \`/x\` the portal of its sub-pages, rename it to \`/x/\` with
+  crowi_rename_page (\`preview: true\` first, as for any move).
 - Date-based pages nest by slash, NOT hyphens: \`/parent/YYYY/MM/DD/title\`
   (e.g. /crowi/qa/2026/06/08/mcp-server), never \`/parent/2026-06-08-title\`.
 
@@ -78,11 +94,7 @@ Editing:
   argument it does not know is rejected rather than ignored.
 
 Embedded HTML:
-- To place a small HTML component inside a page's prose, upload the HTML with
-  crowi_begin_attachment_upload and \`artifact: true\`, PUT it, and write the
-  returned \`markdown\` into the page body as its own paragraph. The tool
-  description gives the HTML rules and the size limit; a rejected PUT answers
-  422 with the rule that failed.
+${canUploadFiles ? EMBED_BY_UPLOAD : EMBED_NOT_AVAILABLE}
 - When the whole page is HTML, create it with \`content_type: 'artifact'\` instead.
 
 Visibility (\`grant\` on create): 1 = public, 2 = restricted, 3 = specified users,
@@ -157,6 +169,8 @@ export interface ToolDescriptor {
    * `ApiToolError`.
    */
   routeFrom?: (args: Record<string, unknown>) => Readonly<{ method: ToolDescriptor['method']; path: string; body?: readonly string[] }> | undefined;
+  /** A tool that reads a page's body names the page it read from the route's answer, so its editor can be told. */
+  readsPageBody?: (body: unknown) => string | null;
 }
 
 /** Names of `{param}` placeholders in a path template. */
@@ -180,16 +194,30 @@ const splicePathParams = (path: string, input: Record<string, unknown>): { path:
   return { path: concrete, rest };
 };
 
+/** The notice of a read is a side matter: nothing in it may change the tool's result. */
+const notifyPageRead = (readsPageBody: (body: unknown) => string | null, onPageRead: (pageId: string) => void, body: unknown): void => {
+  try {
+    const pageId = readsPageBody(body);
+    if (pageId) onPageRead(pageId);
+  } catch {
+    // The read has answered either way.
+  }
+};
+
 /** Context captured per request and closed over by every tool. */
 export interface McpServerContext {
   dispatch: Dispatch;
   /** The wiki's page-organization guidelines to put in `instructions`; `null` when the caller may not read them (no `pages:read`). */
   guidelines: string | null;
+  /** Whether the caller may add attachments (`attachments:write`), which an OAuth connection never may. */
+  canUploadFiles: boolean;
+  /** Called after a tool read a page's body; must not throw and is not awaited. */
+  onPageRead?: (pageId: string) => void;
 }
 
 /** `initialize` instructions: Crowi's mechanics, plus the wiki's guidelines when the caller may read them. */
-export const buildServerInstructions = (guidelines: string | null): string =>
-  guidelines === null ? SERVER_INSTRUCTIONS : `${SERVER_INSTRUCTIONS}\n\n${formatWikiGuidelinesBlock(guidelines)}`;
+export const buildServerInstructions = ({ guidelines, canUploadFiles }: Pick<McpServerContext, 'guidelines' | 'canUploadFiles'>): string =>
+  guidelines === null ? serverInstructions(canUploadFiles) : `${serverInstructions(canUploadFiles)}\n\n${formatWikiGuidelinesBlock(guidelines)}`;
 
 /**
  * Build a per-request `McpServer` with the full tool catalog registered.
@@ -197,7 +225,7 @@ export const buildServerInstructions = (guidelines: string | null): string =>
  * by `attachMcp`.
  */
 export const buildMcpServer = (ctx: McpServerContext): McpServer => {
-  const server = new McpServer(SERVER_INFO, { instructions: buildServerInstructions(ctx.guidelines) });
+  const server = new McpServer(SERVER_INFO, { instructions: buildServerInstructions(ctx) });
   const descriptors: ToolDescriptor[] = [
     ...pageTools,
     ...batchMoveTools,
@@ -244,6 +272,7 @@ export const buildMcpServer = (ctx: McpServerContext): McpServer => {
           };
         }
         const body = await ctx.dispatch(route?.method ?? tool.method, path, sent);
+        if (tool.readsPageBody && ctx.onPageRead) notifyPageRead(tool.readsPageBody, ctx.onPageRead, body);
         return tool.resultMapper(body, args);
       };
       const guarded = tool.mapUnexpectedError

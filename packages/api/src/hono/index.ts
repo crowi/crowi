@@ -109,6 +109,7 @@ import { registerMemberListRoutes } from './handlers/member-list-route';
 import { registerNotificationRoutes } from './handlers/notification';
 import { registerOAuthRoutes } from './handlers/oauth';
 import { registerOAuthSessionRoutes } from './handlers/oauth-session';
+import { registerMcpConnectionRoutes } from './handlers/mcp-connection';
 import { registerPageRoutes } from './handlers/page';
 import { registerPageAccessRoutes } from './handlers/page-access';
 import { registerPageCollabRoutes } from './handlers/page-collab';
@@ -307,13 +308,15 @@ export const buildHonoApp = (crowi: Crowi) => {
   const withOAuthSession = registerOAuthSessionRoutes(withAccessToken, crowi);
   // Self-service two-factor settings (`/me/two-factor*`), also on the `/me/*` jwtAuth apply.
   const withMeTwoFactor = registerMeTwoFactorRoutes(withOAuthSession, crowi);
+  // `/me/mcp-connection`, on the same `/me/*` jwtAuth apply.
+  const withMcpConnection = registerMcpConnectionRoutes(withMeTwoFactor, crowi);
   // RFC-0010 Phase 3/4 — OAuth authorization-server endpoints. `/oauth/token`,
   // `/oauth/revoke`, `/.well-known/oauth-authorization-server`,
   // `/oauth/device/authorize` and `GET /oauth/device` are public;
   // `/oauth/authorize/context`, `/oauth/authorize`, `/oauth/authorize/deny` and `/oauth/device/verify` install their own per-path
   // `createJwtAuth` (no prefix overlap with any other handler's broad apply,
   // so they are self-contained).
-  const withMePasskeys = registerMePasskeyRoutes(withMeTwoFactor, crowi);
+  const withMePasskeys = registerMePasskeyRoutes(withMcpConnection, crowi);
   const withOAuth = registerOAuthRoutes(withMePasskeys, crowi);
   // The repositories below are built once, before the first register call that takes them, and shared by the user page
   // lists and the page relation reads.

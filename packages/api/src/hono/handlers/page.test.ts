@@ -2934,7 +2934,7 @@ describe('Routes /api/pages/seen + /pages/seen-users (Hono seen)', () => {
 
     it('seen hides an authorization failure as a 404 and stores nothing', async () => {
       const page = await createPageViaApi(accessToken, `${PATH_PREFIX}auth-failure`, '# fail');
-      const spy = jest.spyOn(Page, 'findPageByIdAndGrantedUser').mockRejectedValueOnce(new Error('authorization down'));
+      const spy = jest.spyOn(Page, 'authorizePageReadById').mockRejectedValueOnce(new Error('authorization down'));
       try {
         const res = await request(app).post('/api/pages/seen').set(authHeaders(otherAccessToken)).send({ page_id: page._id });
         expect(res.status).toBe(404);
@@ -2954,7 +2954,7 @@ describe('Routes /api/pages/seen + /pages/seen-users (Hono seen)', () => {
       await Seen.add(pageObjectId, new Types.ObjectId());
       await User.collection.updateOne({ _id: gone.user._id }, { $set: { status: User.STATUS_DELETED } });
 
-      const authorize = jest.spyOn(Page, 'findPageByIdAndGrantedUser');
+      const authorize = jest.spyOn(Page, 'authorizePageReadById');
       const add = jest.spyOn(Seen, 'add');
       const find = jest.spyOn(Seen, 'findByPageId');
       const users = jest.spyOn(User, 'findUsersByIds');
@@ -4244,6 +4244,20 @@ describe('Routes /api/pages/list (Hono listPages — total, feature-profile-stat
     expect(page1.body.pager).toEqual({ prev: null, next: 2, offset: 0 });
     expect(page2.body.pager).toEqual({ prev: 0, next: 4, offset: 2 });
     expect(page3.body.pager).toEqual({ prev: 2, next: null, offset: 4 });
+  });
+
+  it('pager.next is null when the last page holds exactly `limit` rows', async () => {
+    await Promise.all(Array.from({ length: 2 }, (_, i) => createPageViaApi(alice.accessToken, `${PATH_PREFIX}full-${i}`, `# full ${i}`)));
+
+    const res = await request(app).get('/api/pages/list').set(aliceHeaders).query({ path: PATH_PREFIX, limit: 2 });
+
+    expect(res.status).toBe(200);
+    expect(res.body.pages).toHaveLength(2);
+    expect(res.body.pager).toEqual({ prev: null, next: null, offset: 0 });
+
+    const all = await request(app).get('/api/pages/list').set(aliceHeaders).query({ path: PATH_PREFIX, limit: 0 });
+    expect(all.body.pages).toHaveLength(2);
+    expect(all.body.pager.next).toBeNull();
   });
 
   it('user=<creator id> — total matches the visible-by-that-creator count, hiding a non-public page from a different viewer', async () => {
@@ -5613,7 +5627,7 @@ describe('feature-html-artifact-write-path (RFC-0020 phase 2a-2 — Page write i
       expect(await Revision.countDocuments({ path })).toBe(before);
     });
 
-    it('a post-write failure (Bookmark.countByPageId) surfaces as an HTTP error but the already-durable Revision/pointer stays advanced', async () => {
+    it('a post-write failure (an update listener) surfaces as an HTTP error but the already-durable Revision/pointer stays advanced', async () => {
       await enableArtifactDelivery();
       const createRes = await request(app)
         .post('/api/pages')
@@ -5623,7 +5637,10 @@ describe('feature-html-artifact-write-path (RFC-0020 phase 2a-2 — Page write i
       const pageId = createRes.body.page._id;
       const beforePointer = createRes.body.page.revision._id;
 
-      const bookmarkSpy = jest.spyOn(Bookmark, 'countByPageId').mockRejectedValueOnce(new Error('boom'));
+      const failAfterWrite = () => {
+        throw new Error('boom');
+      };
+      crowi.event('Page').on('update', failAfterWrite);
       let res;
       try {
         res = await request(app)
@@ -5632,7 +5649,7 @@ describe('feature-html-artifact-write-path (RFC-0020 phase 2a-2 — Page write i
           .set('X-Crowi-Page-Content-Type', 'artifact')
           .send({ page_id: pageId, body: validArtifactHtml({ body: '<p>v2</p>' }) });
       } finally {
-        bookmarkSpy.mockRestore();
+        crowi.event('Page').off('update', failAfterWrite);
       }
       // Falls into the generic catch-all (PAGE_UPDATE_FAILED) — the write
       // itself already succeeded, this is an unrelated post-write failure.
@@ -6395,22 +6412,62 @@ describe('Routes /api/pages (Hono getPage — past revision / stale detection)',
       expect(res.status).toBe(404);
       expect(res.body.error.code).toBe('PAGE_NOT_FOUND');
     });
+
+    it('serves the requested revision when the page is named by id', async () => {
+      const { pageId, v1RevisionId, v2RevisionId } = await seedWithHistory('by-id');
+      const headers = authHeaders(accessToken);
+
+      const past = await request(app).get('/api/pages').query({ page_id: pageId, revision_id: v1RevisionId }).set(headers);
+      expect(past.status).toBe(200);
+      expect(past.body.page.revision).toMatchObject({ _id: v1RevisionId, body: '# v1 body' });
+      expect(past.body.page.latestRevision).toBe(v2RevisionId);
+
+      const latest = await request(app).get('/api/pages').query({ page_id: pageId }).set(headers);
+      expect(latest.status).toBe(200);
+      expect(latest.body.page.revision).toMatchObject({ _id: v2RevisionId, body: '# v2 body' });
+    });
+
+    it('returns 404 for a revision of another page, an unknown one and a malformed id, by id and by path', async () => {
+      const { path, pageId, v1RevisionId } = await seedWithHistory('foreign');
+      const other = await seedWithHistory('foreign-other');
+
+      for (const revision_id of [other.v1RevisionId, '000000000000000000000000', v1RevisionId.slice(-8)]) {
+        for (const page of [{ page_id: pageId }, { path }]) {
+          const res = await request(app)
+            .get('/api/pages')
+            .query({ ...page, revision_id })
+            .set(authHeaders(accessToken));
+          expect(res.status).toBe(404);
+          expect(res.body.error.code).toBe('PAGE_NOT_FOUND');
+        }
+      }
+    });
+
+    it('answers a caller who may not read the page the same with and without revision_id', async () => {
+      const { pageId, v1RevisionId } = await seedWithHistory('no-access');
+      const grant = await request(app).put('/api/pages/grant').set(authHeaders(accessToken)).send({ page_id: pageId, grant: 4 });
+      expect(grant.status).toBe(200);
+      const outsider = await createTestUser({ name: 'GetRev Outsider', username: 'getRevOutsider', email: 'get-rev-outsider@example.com' });
+
+      const read = (query: Record<string, string>) => request(app).get('/api/pages').query(query).set(authHeaders(outsider.accessToken));
+      const plain = await read({ page_id: pageId });
+      const past = await read({ page_id: pageId, revision_id: v1RevisionId });
+      expect(plain.status).toBe(403);
+      expect(past.status).toBe(403);
+      expect(past.body).toEqual(plain.body);
+    });
   });
 
   describe('GET /api/pages: input selection and the recently-viewed record', () => {
-    it('prefers page_id over path, reads the current version for a revision_id that is not an id, and answers 404 for neither', async () => {
+    it('prefers page_id over path, and answers 404 for neither', async () => {
       const first = await seedWithHistory('select-a');
       const second = await seedWithHistory('select-b');
       const headers = authHeaders(accessToken);
 
-      const both = await request(app).get('/api/pages').query({ page_id: first.pageId, path: second.path, revision_id: second.v1RevisionId }).set(headers);
+      const both = await request(app).get('/api/pages').query({ page_id: first.pageId, path: second.path, revision_id: first.v1RevisionId }).set(headers);
       expect(both.status).toBe(200);
       expect(both.body.page._id).toBe(first.pageId);
-      expect(both.body.page.revision._id).toBe(first.v2RevisionId);
-
-      const garbage = await request(app).get('/api/pages').query({ path: first.path, revision_id: 'not-an-id' }).set(headers);
-      expect(garbage.status).toBe(200);
-      expect(garbage.body.page.revision._id).toBe(first.v2RevisionId);
+      expect(both.body.page.revision._id).toBe(first.v1RevisionId);
 
       const neither = await request(app).get('/api/pages').set(headers);
       expect(neither.status).toBe(404);
@@ -7789,7 +7846,7 @@ describe('Routes /api/pages/list — read surfaces (RFC-0026)', () => {
         expect(past.body.pages).toEqual([]);
         expect(past.body.pager).toEqual({ prev: total + 95, next: null, offset: total + 100 });
         const last = await list({ user: String(userId), limit: total, offset: 0 });
-        expect(last.body.pager.next).toBe(total);
+        expect(last.body.pager.next).toBeNull();
       });
     });
 

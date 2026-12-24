@@ -319,7 +319,7 @@ const isPublicPath = (pathname: string): boolean => PUBLIC_PATH_SET.has(pathname
  * `apiFetch`'s "token missing and unrecoverable" short-circuit below — same
  * `AUTHENTICATION_REQUIRED` shape a real 401 from the api would carry, so
  * every existing `errors: {401: ...}` / `silent: {statuses: [401], ...}`
- * caller (`unwrapResult`, `use-*` hooks) handles it exactly like a wire 401.
+ * caller (`use-*` hooks) handles it exactly like a wire 401.
  */
 function authRequiredResponse(): Response {
   return new Response(JSON.stringify({ error: { code: 'AUTHENTICATION_REQUIRED', message: 'Authentication is required' } }), {

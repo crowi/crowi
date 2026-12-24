@@ -376,7 +376,7 @@ describe('main() cancellation mid solo-rerun (real subprocess + real SIGTERM —
     const fakeBinDir = path.join(scratchDir, 'bin')
     mkdirSync(fakeBinDir)
     const fakePnpmPath = path.join(fakeBinDir, 'pnpm')
-    writeFileSync(fakePnpmPath, '#!/bin/sh\nsleep 30\n')
+    writeFileSync(fakePnpmPath, '#!/bin/sh\nexec sleep 30\n')
     chmodSync(fakePnpmPath, 0o755)
 
     const artifactDir = path.join(scratchDir, 'artifact')

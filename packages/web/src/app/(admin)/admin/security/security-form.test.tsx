@@ -11,10 +11,7 @@ import type { SecuritySettings, UpdateSecuritySettingsRequest } from '@crowi/api
  * feature-renderer-plugin-boundary Phase 3 — no test file existed for this
  * component before this phase. Focus here is the new `linkCardEnabled`
  * Switch: checked/onCheckedChange wiring, isDirty / PUT-payload inclusion,
- * label/help text. The pre-existing registrationMode/registrationWhiteList
- * fields are exercised only incidentally (never interacted with directly —
- * the `registrationMode` field is a Radix `Select`, which needs jsdom
- * pointer-capture polyfills this file doesn't set up).
+ * label/help text.
  */
 const { mutateAsync, isPendingRef } = vi.hoisted(() => ({
   mutateAsync: vi.fn(),
@@ -44,7 +41,6 @@ afterEach(() => {
 const linkCardSwitch = () => screen.getByRole('switch', { name: m['admin.security.field_link_card_label']() });
 const htmlSwitch = () => screen.getByRole('switch', { name: m['admin.security.field_html_sanitization_label']() });
 const submitButton = () => screen.getByRole('button', { name: m['admin.common.submit']() });
-const whitelistInput = () => screen.getByRole('textbox', { name: m['admin.security.field_whitelist_label']() });
 const proxyInput = () => screen.getByRole('textbox', { name: m['admin.security.field_trusted_proxy_cidrs_label']() });
 const sentPayload = (call = 0) => mutateAsync.mock.calls[call][0] as UpdateSecuritySettingsRequest;
 
@@ -123,30 +119,10 @@ describe('SecurityForm — htmlSanitizationEnabled Switch', () => {
     expect(Object.keys(sentPayload())).toEqual(['htmlSanitizationEnabled']);
   });
 
-  it('a whitelist-only change sends only registrationWhiteList; a whitespace-only edit sends nothing', async () => {
-    mutateAsync.mockResolvedValueOnce({ ...BASE_SETTINGS, registrationWhiteList: ['example.com'] });
-    render(<SecurityForm settings={BASE_SETTINGS} />);
-    const textarea = whitelistInput();
-
-    fireEvent.change(textarea, { target: { name: 'registrationWhiteListRaw', value: '  \n\n ' } });
-    expect(submitButton()).toBeDisabled();
-
-    fireEvent.change(textarea, { target: { name: 'registrationWhiteListRaw', value: ' example.com \r\n' } });
-    fireEvent.click(submitButton());
-
-    await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(1));
-    expect(sentPayload()).toEqual({ registrationWhiteList: ['example.com'] });
-  });
-
-  it('clearing the whitelist is sent explicitly as an empty array', async () => {
-    mutateAsync.mockResolvedValueOnce({ ...BASE_SETTINGS, registrationWhiteList: [] });
+  it('leaves the registration settings to the authentication page', () => {
     render(<SecurityForm settings={{ ...BASE_SETTINGS, registrationWhiteList: ['example.com'] }} />);
-
-    fireEvent.change(whitelistInput(), { target: { name: 'registrationWhiteListRaw', value: '' } });
-    fireEvent.click(submitButton());
-
-    await waitFor(() => expect(mutateAsync).toHaveBeenCalledTimes(1));
-    expect(sentPayload()).toEqual({ registrationWhiteList: [] });
+    expect(screen.getAllByRole('textbox')).toEqual([proxyInput()]);
+    expect(screen.queryByRole('combobox')).toBeNull();
   });
 
   it('a success response becomes the next comparison source', async () => {
@@ -179,8 +155,7 @@ describe('SecurityForm — htmlSanitizationEnabled Switch', () => {
 
     expect(htmlSwitch()).toBeDisabled();
     expect(linkCardSwitch()).toBeDisabled();
-    expect(whitelistInput()).toBeDisabled();
-    expect(screen.getByRole('combobox')).toBeDisabled();
+    expect(proxyInput()).toBeDisabled();
     expect(screen.getByRole('button', { name: m['admin.common.submit_pending']() })).toBeDisabled();
     fireEvent.submit(screen.getByRole('button', { name: m['admin.common.submit_pending']() }).closest('form') as HTMLFormElement);
     expect(mutateAsync).toHaveBeenCalledTimes(1);
@@ -191,7 +166,7 @@ describe('SecurityForm — htmlSanitizationEnabled Switch', () => {
     isPendingRef.value = false;
     rerender(<SecurityForm settings={BASE_SETTINGS} />);
     expect(htmlSwitch()).not.toBeDisabled();
-    expect(whitelistInput()).not.toBeDisabled();
+    expect(proxyInput()).not.toBeDisabled();
   });
 
   it('keeps the input and baseline after a failure, shows the error only, and re-sends the same changes', async () => {

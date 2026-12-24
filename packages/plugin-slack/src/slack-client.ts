@@ -35,11 +35,6 @@ function networkErrorCode(error: unknown): string | undefined {
   return undefined;
 }
 
-/** The current WebClient, or null when no bot token is configured. */
-export function getSlackClient(): WebClient | null {
-  return state.client;
-}
-
 /**
  * Call `chat.unfurl` for one channel + message. Thin pass-through to the
  * SDK; the caller has already built the `unfurls` payload via the pure

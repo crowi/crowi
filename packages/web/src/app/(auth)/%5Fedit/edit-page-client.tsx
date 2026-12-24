@@ -13,6 +13,7 @@ import { CollabForceReloadDialog } from '@/components/editor/collab-force-reload
 import { CollabPresenceAvatars } from '@/components/editor/collab-presence-avatars';
 import { CollabSameBlockWarning } from '@/components/editor/collab-same-block-warning';
 import { CollaborativeMarkdownEditor, type CollabSession, useCollabSession } from '@/components/editor/collaborative-markdown-editor';
+import { type LiveEditPane, type LiveEditRequest, useLiveEditActivity } from '@/components/editor/live-edit-activity';
 import { MarkdownEditor, type MarkdownEditorHandle } from '@/components/editor/markdown-editor';
 import { MarkdownPreview } from '@/components/editor/markdown-preview';
 import { usePageAccessEntry } from '@/components/editor/page-access-entry';
@@ -879,6 +880,14 @@ function EditorShell({
   // live `getScrollDOM()` each event — no per-remount rebind signal needed.
   useScrollSync({ editorRef: wideEditorRef, previewRef: widePreviewScrollRef, enabled: isWide });
 
+  // Writes and reads from outside the editor, received once for both panes.
+  const visiblePane: LiveEditPane | null = isWide ? 'wide' : narrowTab === 'editor' ? 'narrow' : null;
+  const liveActivity = useLiveEditActivity({
+    yText: realtimePageId ? session.yText : null,
+    subscribeStateless: session.subscribeStateless,
+    visiblePane,
+  });
+
   // Editor-QoL: auto-focus + caret-to-end for the brand-new draft flow.
   // `yText` goes non-null the instant the Hocuspocus provider is built
   // (before the seeded `# title\n\n` syncs from the server), so focusing
@@ -957,6 +966,7 @@ function EditorShell({
                 localClientId={session.awareness?.clientID ?? null}
                 viewers={presenceViewers}
                 selfUserId={selfUserId}
+                tools={liveActivity.tools}
               />
             )}
             {/* Close (was the footer Cancel button): X in the top-right
@@ -1013,6 +1023,8 @@ function EditorShell({
             // same `session`'s stateless fan-out, so attaching twice
             // would fire the handler twice for one broadcast.
             onForceReload={handleForceReload}
+            liveEdit={liveActivity.request}
+            liveEditPane="wide"
           />
           <PreviewPane source={body} scrollRef={widePreviewScrollRef} active={isWide} embeddedArtifactPage={embeddedArtifactPage} />
         </div>
@@ -1035,6 +1047,8 @@ function EditorShell({
               realtimePageId={realtimePageId ?? null}
               session={realtimePageId ? session : null}
               onReadonlyChange={onReadonlyChange}
+              liveEdit={liveActivity.request}
+              liveEditPane="narrow"
             />
           </TabsContent>
           <TabsContent value="preview" forceMount className="mt-2 min-h-0 flex-1 data-[state=inactive]:hidden">
@@ -1174,6 +1188,9 @@ interface EditorPaneProps {
    * handler twice for one server-side broadcast.
    */
   onForceReload?: (reason?: string) => void;
+  /** A write from outside the editor to show in this pane. */
+  liveEdit?: LiveEditRequest | null;
+  liveEditPane?: LiveEditPane;
 }
 
 const EditorPane = function EditorPane({
@@ -1185,6 +1202,8 @@ const EditorPane = function EditorPane({
   session,
   onReadonlyChange,
   onForceReload,
+  liveEdit,
+  liveEditPane,
   ref,
 }: EditorPaneProps & { ref: React.Ref<MarkdownEditorHandle> }) {
   // Same className for both branches so layout + scroll behaviour
@@ -1213,6 +1232,8 @@ const EditorPane = function EditorPane({
         onYTextChange={onChange}
         onReadonlyChange={onReadonlyChange}
         onForceReload={onForceReload}
+        liveEdit={liveEdit}
+        liveEditPane={liveEditPane}
       />
     );
   }

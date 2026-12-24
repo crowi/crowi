@@ -52,6 +52,7 @@ import {
   unlikePageRoute,
   updatePageRoute,
 } from '@crowi/api-contract';
+import type { LiveWriteAvoid } from '@crowi/collab';
 import Debug from 'debug';
 import type { Context } from 'hono';
 import { createMiddleware } from 'hono/factory';
@@ -82,6 +83,7 @@ import {
 } from 'src/models/page';
 import type { PageHistoryOperationDocument } from 'src/models/page-history-operation';
 import type { UserDocument } from 'src/models/user';
+import { resolveLiveActor } from 'src/service/live-actor';
 import { getActivationSnapshot } from 'src/service/page-access/activation-snapshot';
 import { createAdminAuthorizationDispatcher } from 'src/service/page-access/admin-operations';
 import { isAuthorizationFrozenError } from 'src/service/page-access/cutover-state';
@@ -146,7 +148,14 @@ import { withRateLimit } from '../middleware/rate-limit';
 import { applyScope } from '../middleware/require-scope';
 
 import { callerCredentialOf } from './_helpers/caller-credential';
-import { INTERNAL_ERROR_BODY, INVALID_PAGE_ID_BODY, PAGE_NOT_FOUND_BODY, PAGE_NOT_GRANTED_BODY, PAGE_WRITE_NOT_GRANTED_BODY } from './_helpers/errors';
+import {
+  IDEMPOTENCY_KEY_REQUIRED_BODY,
+  INTERNAL_ERROR_BODY,
+  INVALID_PAGE_ID_BODY,
+  PAGE_NOT_FOUND_BODY,
+  PAGE_NOT_GRANTED_BODY,
+  PAGE_WRITE_NOT_GRANTED_BODY,
+} from './_helpers/errors';
 import { creationCancelledBody, creationConflictBody, creationPendingBody, creationReceiptBody } from './page-creation-responses';
 import { answerOutcome, answerRefusal, hierarchyConflictBody, sendHierarchyAnswer } from './page-hierarchy-responses';
 import { handlePageChildren } from './page-children';
@@ -194,12 +203,37 @@ const pageRevisionConflictBody = () => ({
   error: { code: 'PAGE_REVISION_ERROR' as const, message: 'Revision error.' },
 });
 
-const pageLiveEditConflictBody = () => ({
-  error: {
-    code: 'PAGE_LIVE_EDIT_CONFLICT' as const,
-    message: 'The change overlaps edits that someone editing this page has not saved, so nothing was written. Read the page again and retry.',
-  },
-});
+/** How many runs of lines the message spells out; `details` carries them all. */
+const LIVE_EDIT_CONFLICT_MESSAGE_RANGES = 5;
+
+/**
+ * The 409 of a write that overlapped unsaved typing. With `avoid`, the lines are written into `message` as well, so a
+ * client that shows only `code` and `message` (the MCP tool, the CLI) still tells the writer where not to write. Only
+ * line numbers and a revision id go out: never the unsaved text, the body sent, or who is editing.
+ */
+const pageLiveEditConflictBody = (avoid?: LiveWriteAvoid) => {
+  if (!avoid) {
+    return {
+      error: {
+        code: 'PAGE_LIVE_EDIT_CONFLICT' as const,
+        message:
+          'The change overlaps edits by someone else, so nothing was written. Read the page again and retry. If it fails again, their unsaved edits may be spread over much of the page: wait until they save.',
+      },
+    };
+  }
+  const avoidLines = avoid.lines.map(({ start, end }) => ({ start, end }));
+  const shown = avoidLines.slice(0, LIVE_EDIT_CONFLICT_MESSAGE_RANGES).map(({ start, end }) => (start === end ? `${start}` : `${start}-${end}`));
+  const more = avoidLines.length > LIVE_EDIT_CONFLICT_MESSAGE_RANGES ? ' and more' : '';
+  return {
+    error: {
+      code: 'PAGE_LIVE_EDIT_CONFLICT' as const,
+      message:
+        `Someone is editing lines ${shown.join(', ')}${more} of revision ${avoid.revisionId} and has not saved, so nothing was written. ` +
+        'Reading the page again does not show their edits. Send the change again without touching those lines or inserting between them, or wait until they save.',
+      details: { revisionId: avoid.revisionId, avoidLines, truncated: avoid.truncated },
+    },
+  };
+};
 
 const pageLiveWriteNotSavedBody = () => ({
   error: {
@@ -216,7 +250,7 @@ async function loadLiveWriteBase(crowi: Crowi, evidence: Readonly<PageVersionEvi
   const Revision = crowi.model('Revision');
   const row = (await guarded('revision', () =>
     Revision.collection.findOne(
-      { $and: [{ _id: evidence.revision, page: evidence.pageId }, revisionReachabilityClause(evidence)] },
+      { $and: [{ _id: evidence.revision, page: evidence.pageId, liveWriteBase: { $type: 'string' } }, revisionReachabilityClause(evidence)] },
       { projection: { body: 1, liveWriteBase: 1, savedBy: 1, editVia: 1 }, readPreference: 'primary' },
     ),
   )) as { body?: unknown; liveWriteBase?: unknown; savedBy?: unknown; editVia?: unknown } | null;
@@ -248,8 +282,8 @@ async function mergeOverLiveWrite(
   const theirs = normalizeBodyNewlines(write.body);
   const merged = await mergeThreeWay({ base: liveWriteBase, ours: body, theirs });
   if (merged.kind === 'clean') return { body: merged.merged, liveWriteBase: merged.merged === theirs ? undefined : theirs };
-  if (merged.kind === 'too-complex') return null;
-  // The writer may have read the saved body and edited those lines: then its body stands, unless it wipes them out.
+  // The writer may have read the saved body and built on it: then its body stands, unless it wipes that input out. A
+  // comparison too large to make counts as wiping it out.
   return dropsAbsorbedInput({ liveWriteBase, body, theirs }) ? null : asSent;
 }
 
@@ -660,6 +694,11 @@ export const registerPageRoutes = (
 
         debug('getPage called with:', { path, page_id, revision_id, userId: user._id });
 
+        // Answering with the latest body instead would pass it off as the requested revision.
+        if (revision_id && !Types.ObjectId.isValid(revision_id)) {
+          return c.json(PAGE_NOT_FOUND_BODY, 404);
+        }
+
         try {
           // page_id takes precedence over path (legacy controller order). A live Page the caller may not read
           // answers 403: it occupies its path whether or not it is shown, so this read cannot hide it.
@@ -980,7 +1019,14 @@ export const registerPageRoutes = (
                 artifactPreWrite = preWrite;
               } else {
                 const userId = user._id.toHexString();
-                const live = await crowi.collabAttachment?.writeLive({ pageId: page_id, userId, body, expectedRevisionId: revision_id ?? null, editVia });
+                const collab = crowi.collabAttachment;
+                // Whether the write came through MCP is the private dispatch context's to say, never a request header's.
+                const actor = collab
+                  ? await resolveLiveActor(crowi, { user, authContext: c.get('authContext'), mcpUserAgent: c.get('dispatchAuth')?.userAgent }).catch(
+                      () => undefined,
+                    )
+                  : undefined;
+                const live = await collab?.writeLive({ pageId: page_id, userId, body, expectedRevisionId: revision_id ?? null, editVia, actor });
                 if (live && live.kind !== 'not-live') return { kind: 'live' as const, result: live };
                 const merged = await mergeOverLiveWrite(crowi, attempt.evidence, { body, userId, editVia });
                 if (merged === null) return { kind: 'merge-conflict' as const };
@@ -1024,7 +1070,7 @@ export const registerPageRoutes = (
               case 'save-conflict':
                 return c.json(pageRevisionConflictBody(), 409);
               case 'conflict':
-                return c.json(pageLiveEditConflictBody(), 409);
+                return c.json(pageLiveEditConflictBody(result.avoid), 409);
               case 'applied-unsaved':
                 return c.json(pageLiveWriteNotSavedBody(), 503);
             }
@@ -1323,7 +1369,7 @@ export const registerPageRoutes = (
           // The hard branch above returns before this and is untouched.
           const trashKey = c.req.header('idempotency-key');
           if (!trashKey) {
-            return c.json({ error: { code: 'IDEMPOTENCY_KEY_REQUIRED' as const, message: 'This request requires an Idempotency-Key header.' } }, 400);
+            return c.json(IDEMPOTENCY_KEY_REQUIRED_BODY, 400);
           }
           if (!IDEMPOTENCY_KEY_PATTERN.test(trashKey)) {
             return c.json(pageBadRequestBody('PAGE_DELETE_FAILED', 'Idempotency-Key must be 16-128 URL-safe characters.'), 400);
@@ -1543,7 +1589,7 @@ export const registerPageRoutes = (
           // RFC-0021 Phase 2c-2a — restore runs as a recorded operation.
           const restoreKey = c.req.header('idempotency-key');
           if (!restoreKey) {
-            return c.json({ error: { code: 'IDEMPOTENCY_KEY_REQUIRED' as const, message: 'This request requires an Idempotency-Key header.' } }, 400);
+            return c.json(IDEMPOTENCY_KEY_REQUIRED_BODY, 400);
           }
           if (!IDEMPOTENCY_KEY_PATTERN.test(restoreKey)) {
             return c.json(pageBadRequestBody('PAGE_REVERT_FAILED', 'Idempotency-Key must be 16-128 URL-safe characters.'), 400);
@@ -1914,7 +1960,7 @@ export const registerPageRoutes = (
 
         const subtreeIdempotencyKey = include_descendants ? c.req.header('idempotency-key') : undefined;
         if (include_descendants && !subtreeIdempotencyKey) {
-          return c.json({ error: { code: 'IDEMPOTENCY_KEY_REQUIRED' as const, message: 'This request requires an Idempotency-Key header.' } }, 400);
+          return c.json(IDEMPOTENCY_KEY_REQUIRED_BODY, 400);
         }
         if (subtreeIdempotencyKey && !IDEMPOTENCY_KEY_PATTERN.test(subtreeIdempotencyKey)) {
           return c.json(pageBadRequestBody('PAGE_RENAME_FAILED', 'Idempotency-Key must be 16-128 URL-safe characters.'), 400);
@@ -1941,7 +1987,7 @@ export const registerPageRoutes = (
         if (armOn) {
           const idempotencyKey = c.req.header('idempotency-key');
           if (!idempotencyKey) {
-            return c.json({ error: { code: 'IDEMPOTENCY_KEY_REQUIRED' as const, message: 'This request requires an Idempotency-Key header.' } }, 400);
+            return c.json(IDEMPOTENCY_KEY_REQUIRED_BODY, 400);
           }
           if (!IDEMPOTENCY_KEY_PATTERN.test(idempotencyKey)) {
             return c.json(pageBadRequestBody('PAGE_RENAME_FAILED', 'Idempotency-Key must be 16-128 URL-safe characters.'), 400);
@@ -2195,7 +2241,7 @@ export const registerPageRoutes = (
           // operation from here on.
           const idempotencyKey = c.req.header('idempotency-key');
           if (!idempotencyKey) {
-            return c.json({ error: { code: 'IDEMPOTENCY_KEY_REQUIRED' as const, message: 'This request requires an Idempotency-Key header.' } }, 400);
+            return c.json(IDEMPOTENCY_KEY_REQUIRED_BODY, 400);
           }
           if (!IDEMPOTENCY_KEY_PATTERN.test(idempotencyKey)) {
             return c.json(pageBadRequestBody('PAGE_RENAME_FAILED', 'Idempotency-Key must be 16-128 URL-safe characters.'), 400);
@@ -2415,7 +2461,7 @@ export const registerPageRoutes = (
 
         const idempotencyKey = c.req.header('idempotency-key');
         if (!idempotencyKey) {
-          return c.json({ error: { code: 'IDEMPOTENCY_KEY_REQUIRED' as const, message: 'This request requires an Idempotency-Key header.' } }, 400);
+          return c.json(IDEMPOTENCY_KEY_REQUIRED_BODY, 400);
         }
         if (!IDEMPOTENCY_KEY_PATTERN.test(idempotencyKey)) {
           return c.json(pageBadRequestBody('PAGE_RENAME_FAILED', 'Idempotency-Key must be 16-128 URL-safe characters.'), 400);

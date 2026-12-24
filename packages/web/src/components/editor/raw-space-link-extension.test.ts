@@ -3,10 +3,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { markdown } from '@codemirror/lang-markdown';
-import { ensureSyntaxTree } from '@codemirror/language';
 import { Compartment, EditorState, type Extension } from '@codemirror/state';
 import { EditorView } from '@codemirror/view';
 import { isRawSpaceLinkRecoverable, scanRawSpaceLinkGrammar } from '@crowi/api-contract';
+import { parsedState } from '@/lib/test-utils/parsed-state';
 import { buildExtensions } from './build-extensions';
 import { editorDarkExtension } from './dark-theme';
 import { buildRawSpaceLinkDecorations, findRawSpaceLinkSpans } from './raw-space-link-extension';
@@ -17,8 +17,7 @@ const corpus: Array<{ name: string; markdown: string; destinations: string[] }> 
 );
 
 function markdownState(doc: string): EditorState {
-  const state = EditorState.create({ doc, extensions: [buildExtensions({ autocomplete: false })] });
-  ensureSyntaxTree(state, doc.length, 5_000);
+  const state = parsedState({ doc, extensions: [buildExtensions({ autocomplete: false })] });
   return state;
 }
 
@@ -28,8 +27,7 @@ const views: EditorView[] = [];
 function mount(doc: string, extra: Extension[] = []): EditorView {
   const parent = document.createElement('div');
   document.body.appendChild(parent);
-  const view = new EditorView({ parent, state: EditorState.create({ doc, extensions: [buildExtensions({ autocomplete: false }), ...extra] }) });
-  ensureSyntaxTree(view.state, doc.length, 5_000);
+  const view = new EditorView({ parent, state: parsedState({ doc, extensions: [buildExtensions({ autocomplete: false }), ...extra] }) });
   // Syntax tree may have been extended after construction; force a re-measure/redraw cycle.
   view.dispatch({});
   views.push(view);

@@ -17,11 +17,14 @@ const LIVE_WRITE_MAX_LINE_EDITS = 2_000;
 export const LIVE_WRITE_MAX_CHAR_DIFF_SPAN = 4_000;
 /** Total length handed to `diffChars` by one write; hunks past it are replaced whole. */
 const LIVE_WRITE_MAX_CHAR_DIFF_TOTAL = 40_000;
+/** Total length `dropsAbsorbedInput` hands to `diffChars` in one call, a few hundred milliseconds at worst. */
+const LIVE_WRITE_MAX_GUARD_DIFF_TOTAL = 160_000;
 /** `diffChars` edit distance past which a hunk is replaced whole. */
 const LIVE_WRITE_MAX_CHAR_EDITS = 1_000;
-/** Longest differing middle (both sides together) diffed inside the synchronous section, which blocks the event loop. */
-export const LIVE_WRITE_MAX_SYNC_DIFF_CHARS = 50_000;
-/** Upper bound on the time one `diffLines` call may block. */
+/**
+ * Upper bound on the time one `diffLines` call may block, inside the synchronous section too. Its cost grows with the
+ * lines that differ, not with the length between the first and the last of them, so there is no limit on the latter.
+ */
 const LIVE_WRITE_LINE_DIFF_TIMEOUT_MS = 250;
 
 /** One edit of the live text, in the UTF-16 coordinates of the text before any edit is applied. */
@@ -35,9 +38,19 @@ type PreparedHunk = Hunk & Readonly<{ ops: readonly LiveTextOp[] }>;
 
 export type PreparedTheirs = Readonly<{ kind: 'prepared'; base: string; theirs: string; hunks: readonly PreparedHunk[] }>;
 
+/** Lines of `base`, numbered from 1, both ends included. */
+export type LineRange = Readonly<{ start: number; end: number }>;
+
+/** The lines of `base` holding unsaved edits, first `LIVE_WRITE_MAX_AVOID_RANGES` runs of them. */
+export type AvoidLines = Readonly<{ lines: readonly LineRange[]; truncated: boolean }>;
+
+/** How many runs of lines a conflict reports. */
+export const LIVE_WRITE_MAX_AVOID_RANGES = 20;
+
 export type LiveMergeResult =
   | Readonly<{ kind: 'clean'; merged: string; ops: readonly LiveTextOp[] }>
-  | Readonly<{ kind: 'conflict' }>
+  /** `avoidLines` is absent when the conflict was not found by comparing hunks, or `base` has no lines. */
+  | Readonly<{ kind: 'conflict'; avoidLines?: AvoidLines }>
   | Readonly<{ kind: 'too-complex' }>;
 
 const isLineStart = (text: string, index: number): boolean => index === 0 || text[index - 1] === '\n';
@@ -161,12 +174,11 @@ function replacements(changes: ReturnType<typeof diffChars>, offset: number): Re
 }
 
 /** The line hunks that turn `base` into `other`, or null when finding them would cost too much. */
-function lineHunks(base: string, other: string, maxMiddleChars = Number.POSITIVE_INFINITY): Hunk[] | null {
+function lineHunks(base: string, other: string): Hunk[] | null {
   const { prefix, suffix } = commonLines(base, other);
   const baseMiddle = base.slice(prefix, base.length - suffix);
   const otherMiddle = other.slice(prefix, other.length - suffix);
   if (baseMiddle === '' && otherMiddle === '') return [];
-  if (baseMiddle.length + otherMiddle.length > maxMiddleChars) return null;
   const changes = diffLines(baseMiddle, otherMiddle, { maxEditLength: LIVE_WRITE_MAX_LINE_EDITS, timeout: LIVE_WRITE_LINE_DIFF_TIMEOUT_MS });
   if (!changes) return null;
 
@@ -225,6 +237,41 @@ const sameHunk = (a: Hunk, b: Hunk): boolean => a.start === b.start && a.end ===
 /** Overlapping or merely adjacent, anywhere either edit could sit. */
 const touches = (a: Hunk, b: Hunk): boolean => a.span[0] <= b.span[1] && b.span[0] <= a.span[1];
 
+/**
+ * Every line of `base` a one-line edit could not touch without conflicting: line `[s, e]` (its newline included) is
+ * picked when `touches` would hold for a hunk spanning exactly that, so the neighbours of an edit come with it. `unsaved`
+ * is in ascending order, so one walk down `base` finds them all.
+ */
+function avoidedLines(base: string, unsaved: readonly Hunk[]): AvoidLines | undefined {
+  const lines: Array<{ start: number; end: number }> = [];
+  let truncated = false;
+  let line = 1;
+  let lineStart = 0;
+  for (const { span } of unsaved) {
+    const [from, to] = span;
+    let lineEnd = lineEndAfter(base, lineStart);
+    while (lineEnd < from) {
+      lineStart = lineEnd;
+      lineEnd = lineEndAfter(base, lineStart);
+      line += 1;
+    }
+    if (lineStart >= base.length) break;
+    let last = line;
+    for (let next = lineEnd; next < base.length && next <= to; next = lineEndAfter(base, next)) last += 1;
+
+    const previous = lines.at(-1);
+    if (previous && previous.end + 1 >= line) {
+      previous.end = Math.max(previous.end, last);
+    } else if (lines.length < LIVE_WRITE_MAX_AVOID_RANGES) {
+      lines.push({ start: line, end: last });
+    } else {
+      truncated = true;
+      break;
+    }
+  }
+  return lines.length > 0 ? { lines, truncated } : undefined;
+}
+
 /** `text` with non-overlapping replacements applied; `edits` are in ascending order of their start. */
 function splice(text: string, edits: readonly Replacement[]): string {
   const parts: string[] = [];
@@ -237,22 +284,72 @@ function splice(text: string, edits: readonly Replacement[]): string {
   return parts.join('');
 }
 
+/** Where the newlines `text` ends with start. */
+const trailingNewlinesStart = (text: string): number => {
+  let at = text.length;
+  while (at > 0 && text[at - 1] === '\n') at -= 1;
+  return at;
+};
+
+/** `ops` on `aligned`, moved onto `ours`, which is `aligned` with fewer newlines at its end. */
+function onShorterEnd(ops: readonly LiveTextOp[], aligned: string, ours: string): LiveTextOp[] {
+  const reaching = ops.filter((op) => op.index + op.deleteLength > ours.length);
+  if (reaching.length === 0) return [...ops];
+  const index = Math.min(ours.length, reaching[0].index);
+  const end = splice(
+    aligned.slice(index),
+    reaching.map((op) => ({ start: op.index - index, end: op.index - index + op.deleteLength, text: op.insert })),
+  );
+  const kept = ops.filter((op) => op.index + op.deleteLength <= ours.length);
+  return [...kept, { index, deleteLength: ours.length - index, insert: end }];
+}
+
 /**
  * Move the prepared change onto `ours`. Synchronous: the caller applies the ops to the document it read `ours` from
  * without letting anything else run in between. A hunk `ours` already holds produces no op. `ops` are in ascending
  * order, so they are applied from the last to the first.
+ *
+ * Blank lines added or removed at the very end of `ours` are invisible in the editor, yet count as an unsaved edit of
+ * the last line. When they are what stands in the way, the change is merged as if `ours` ended the way `base` does, and
+ * the end `ours` has is kept.
  */
 export function mergeWithOurs(prepared: PreparedTheirs, ours: string): LiveMergeResult {
+  const { base, theirs } = prepared;
+  const direct = mergeHunks(prepared, ours);
+  if (direct.kind !== 'conflict') return direct;
+  const baseEnd = base.slice(trailingNewlinesStart(base));
+  const aligned = ours.slice(0, trailingNewlinesStart(ours)) + baseEnd;
+  // A writer that changed the end as well is not second-guessed: which blank lines are whose cannot be told apart.
+  if (aligned === ours || theirs.slice(trailingNewlinesStart(theirs)) !== baseEnd) return direct;
+  const result = mergeHunks(prepared, aligned);
+  // Lines reported from the aligned text leave out the blank lines at the end, which were not what stood in the way.
+  if (result.kind === 'conflict' && result.avoidLines) return result;
+  if (result.kind !== 'clean') return direct;
+
+  // A longer `ours` starts with `aligned`, so the ops hold for it as they are.
+  const ops = aligned.length > ours.length ? onShorterEnd(result.ops, aligned, ours) : result.ops;
+  const merged = splice(
+    ours,
+    ops.map((op) => ({ start: op.index, end: op.index + op.deleteLength, text: op.insert })),
+  );
+  return merged === '' ? direct : { kind: 'clean', merged, ops };
+}
+
+function mergeHunks(prepared: PreparedTheirs, ours: string): LiveMergeResult {
   const { base } = prepared;
   if (ours.length > LIVE_WRITE_MAX_CHARS) return { kind: 'too-complex' };
-  const unsaved = lineHunks(base, ours, LIVE_WRITE_MAX_SYNC_DIFF_CHARS);
+  const unsaved = lineHunks(base, ours);
   if (!unsaved) return { kind: 'too-complex' };
 
   const applied: PreparedHunk[] = [];
   const ops: LiveTextOp[] = [];
   for (const hunk of prepared.hunks) {
     if (unsaved.some((other) => sameHunk(hunk, other))) continue;
-    if (unsaved.some((other) => touches(hunk, other))) return { kind: 'conflict' };
+    if (unsaved.some((other) => touches(hunk, other))) {
+      // All of them, not only the one hit: avoiding just that one would run into the next.
+      const avoidLines = avoidedLines(base, unsaved);
+      return avoidLines ? { kind: 'conflict', avoidLines } : { kind: 'conflict' };
+    }
     let at = hunk.start;
     for (const other of unsaved) {
       if (other.end < hunk.start) at += other.text.length - (other.end - other.start);
@@ -286,6 +383,9 @@ export async function mergeThreeWay(input: Readonly<{ base: string; ours: string
 const KEPT_RUN_CHARS = 3;
 
 const visibleLength = (text: string): number => text.replace(/\s/g, '').length;
+
+const charDiffCost = (before: number, after: number): number =>
+  before > LIVE_WRITE_MAX_CHAR_DIFF_SPAN || after > LIVE_WRITE_MAX_CHAR_DIFF_SPAN ? 0 : before + after;
 
 /** The ranges of `text` that `source` does not have. */
 function addedRanges(source: string, text: string): Array<[number, number]> {
@@ -340,23 +440,66 @@ function survives(body: string, ranges: Array<[number, number]>, from: number, t
   return remaining * 2 >= total;
 }
 
+/** Rules, table separators and code fences: found again in unrelated text. */
+const isMarkupLine = (line: string): boolean => /^\s*(```|~~~)/.test(line) || !/[\p{L}\p{N}]/u.test(line);
+
+/**
+ * Whether `after` holds at least half of the lines that turning `original` into `text` removed: the input there was a
+ * deletion, and it is being undone.
+ */
+function bringsBack(original: string, text: string, after: string): boolean {
+  const left = new Set(text.split('\n'));
+  const removed = original.split('\n').filter((line) => !left.has(line) && !isMarkupLine(line));
+  const present = new Set(after.split('\n'));
+  let total = 0;
+  let back = 0;
+  for (const line of removed) {
+    const length = visibleLength(line);
+    total += length;
+    if (present.has(line)) back += length;
+  }
+  return total > 0 && back * 2 >= total;
+}
+
+/** What `edits` of `body` insert at `at`, or with only blank lines between them and it. */
+function insertedAround(body: string, edits: readonly Hunk[], at: number): string {
+  const near = ({ span: [from, to] }: Hunk) => body.slice(Math.min(to, at), Math.max(from, at)).trim() === '' || (from <= at && to >= at);
+  let first = edits.findIndex(near);
+  if (first === -1) return '';
+  let last = first;
+  const blankAfter = (i: number) => body.slice(edits[i].end, edits[i + 1].start).trim() === '';
+  while (first > 0 && blankAfter(first - 1)) first -= 1;
+  while (last < edits.length - 1 && blankAfter(last)) last += 1;
+  return edits
+    .slice(first, last + 1)
+    .map((edit) => edit.text)
+    .join('');
+}
+
 /**
  * `body` is a saved revision holding input its writer never sent (`liveWriteBase` is what it did send). When that writer's
  * next body only merges against `body` itself, this says whether it would wipe out one of those blocks of other people's
- * input: a rewrite of the block's surroundings that keeps nothing of it is indistinguishable from a writer that never
- * read it. All three must have gone through `normalizeBodyNewlines`.
+ * input, or bring back what they deleted: a rewrite of the block's surroundings that keeps nothing of it is
+ * indistinguishable from a writer that never read it. What is too large to judge counts as wiped out. All three must have
+ * gone through `normalizeBodyNewlines`.
  */
 export function dropsAbsorbedInput(input: Readonly<{ liveWriteBase: string; body: string; theirs: string }>): boolean {
   const { liveWriteBase, body, theirs } = input;
+  if (Math.max(liveWriteBase.length, body.length, theirs.length) > LIVE_WRITE_MAX_CHARS) return true;
   const absorbed = lineHunks(liveWriteBase, body);
   const edits = lineHunks(body, theirs);
   if (!absorbed || !edits) return true;
   let delta = 0;
+  let diffed = 0;
   for (const block of absorbed) {
     const start = block.start + delta;
     const end = start + block.text.length;
     delta += block.text.length - (block.end - block.start);
-    if (block.text === '') continue;
+    const original = liveWriteBase.slice(block.start, block.end);
+    if (block.text === '') {
+      if (bringsBack(original, '', insertedAround(body, edits, start))) return true;
+      continue;
+    }
     // A line in common splits one removal into several edits, so all edits reaching into the block are judged together.
     const reaching = edits.filter((edit) => edit.start < end && edit.end > start);
     if (reaching.length === 0) continue;
@@ -366,8 +509,13 @@ export function dropsAbsorbedInput(input: Readonly<{ liveWriteBase: string; body
       body.slice(from, to),
       reaching.map((edit) => ({ start: edit.start - from, end: edit.end - from, text: edit.text })),
     );
-    if (after.includes(block.text)) continue;
-    const added = addedRanges(liveWriteBase.slice(block.start, block.end), block.text);
+    if (bringsBack(original, block.text, after)) return true;
+    // Both are whole lines.
+    if (`\n${after}`.includes(`\n${block.text}`)) continue;
+    // The character diffs below block the event loop; a side past the span is not diffed.
+    diffed += charDiffCost(original.length, block.text.length) + charDiffCost(to - from, after.length);
+    if (diffed > LIVE_WRITE_MAX_GUARD_DIFF_TOTAL) return true;
+    const added = addedRanges(original, block.text);
     const ranges = added.map(([a, b]): [number, number] => [start + a, start + b]);
     if (!survives(body, ranges, from, to, after)) return true;
   }

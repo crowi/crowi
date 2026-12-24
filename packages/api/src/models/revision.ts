@@ -216,14 +216,12 @@ export interface PrepareRevisionOptions {
 }
 
 export interface RevisionModel extends Model<RevisionDocument> {
-  findLatestRevision(path: string, cb: (err: Error | null, data: RevisionDocument | null) => void): void;
   findRevisionIdList(evidence: Readonly<PageVersionEvidence>): Promise<RevisionDocument[]>;
   findRevisionList(evidence: Readonly<PageVersionEvidence>): Promise<RevisionDocument[]>;
   /** With `pageId`, only that Page's Revisions (and ones that name no Page) follow. */
   updateRevisionListByPath(path, updateData, pageId?: Types.ObjectId): Promise<RevisionDocument>;
   prepareRevision(pageData: PrepareRevisionPage, body: string, user: { _id: Types.ObjectId }, options?: PrepareRevisionOptions): Promise<RevisionDocument>;
   removeRevisionsByPageId(pageId: Types.ObjectId): Promise<{ deletedCount: number }>;
-  updatePath(pathName): void;
   findAuthorsByPage(page): Promise<RevisionDocument['author'][]>;
 }
 
@@ -434,18 +432,6 @@ export default (crowi: Crowi) => {
   // staged row enters it, so committed history pays nothing for it.
   revisionSchema.index({ 'authorizationStage.pageId': 1, _id: 1 }, { partialFilterExpression: { 'authorizationStage.pageId': { $exists: true } } });
 
-  revisionSchema.statics.findLatestRevision = function (path, cb) {
-    // mongoose 7 dropped Query#exec(callback); bridge the promise to the
-    // existing callback signature.
-    this.findOne({ path })
-      .sort({ createdAt: -1 })
-      .exec()
-      .then(
-        (data) => cb(null, data),
-        (err) => cb(err as Error, null),
-      );
-  };
-
   // R-C: a Page's Revision list is keyed by the immutable `page` id of the evidence it was authorized on, with
   // reachability composed into the query itself, so a staged candidate that did not win is never listed.
   revisionSchema.statics.findRevisionIdList = function (evidence: Readonly<PageVersionEvidence>) {
@@ -589,8 +575,6 @@ export default (crowi: Crowi) => {
   revisionSchema.statics.removeRevisionsByPageId = function (pageId) {
     return Revision.deleteMany({ page: pageId }).exec();
   };
-
-  revisionSchema.statics.updatePath = function (pathName) {};
 
   revisionSchema.statics.findAuthorsByPage = function (page) {
     return Revision.distinct('author', { page: page._id }).exec() as Promise<RevisionDocument['author'][]>;

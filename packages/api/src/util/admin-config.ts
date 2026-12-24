@@ -100,7 +100,7 @@ const DEFAULT_REGISTRATION_MODE: RegistrationMode = 'Open';
  * Read the `security:registrationMode` value, default `'Open'` on a missing
  * row or an out-of-enum value (hand-edited data, older schema). The single
  * source of truth for both the value and its fallback so the App and
- * Security admin pages can't independently drift on what "unset" means.
+ * Authentication admin pages can't independently drift on what "unset" means.
  * Validity is delegated to `RegistrationModeSchema` rather than re-listing
  * the enum values here, so a future mode addition only needs the one edit.
  */

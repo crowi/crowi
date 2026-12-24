@@ -37,7 +37,8 @@ export {
   type ExecuteSaveInput,
   type ExecuteSaveResult,
 } from './save-flow';
-export { createLiveWriter, type LiveWriteInput } from './live-write';
+export { createLiveWriter, type LiveWriteAvoid, type LiveWriteInput } from './live-write';
+export { createLiveReadNotifier, type LiveReadNotifyInput } from './live-read';
 export { mergeThreeWay, dropsAbsorbedInput } from './live-merge';
 export { createCompactor, type Compactor, type CreateCompactorDeps, type CompactPageResult, type SaveCheckpointOutcome } from './compaction';
 export { createContributorsTracker, type ContributorsTracker } from './contributors';

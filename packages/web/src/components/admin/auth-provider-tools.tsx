@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import Link from 'next/link';
 import { Loader2, RefreshCw } from 'lucide-react';
-import type { AuthProvider, SyncRunResult } from '@crowi/api-contract';
+import { type AuthProvider, type SyncRunResult, UserStatusEnum } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import {
   AlertDialog,
@@ -72,7 +72,8 @@ function SyncNow({ providerName }: { providerName: string }) {
   // Held here rather than read from the mutation: a continuation that fails must keep the result it was continuing,
   // since that result carries the only way to resume.
   const [result, setResult] = useState<SyncRunResult | null>(null);
-  const run = (after?: string) => sync.mutate({ after }, { onSuccess: setResult });
+  const run = (after?: string) =>
+    sync.mutate({ after }, { onSuccess: (latest) => setResult((earlier) => (earlier ? continuedResult(earlier, latest) : latest)) });
 
   return (
     <div>
@@ -91,6 +92,19 @@ function SyncNow({ providerName }: { providerName: string }) {
       <SyncRunResultPanel result={result} pending={sync.isPending} onContinue={run} />
     </div>
   );
+}
+
+const addCounts = <T extends Record<string, number>>(a: T, b: T): T => Object.fromEntries(Object.entries(a).map(([key, value]) => [key, value + b[key]])) as T;
+
+/** The server reports each run on its own, so what the runs before a continuation found is kept here. */
+function continuedResult(earlier: SyncRunResult, latest: SyncRunResult): SyncRunResult {
+  return {
+    ...latest,
+    counts: { ...addCounts(earlier.counts, latest.counts), notReached: latest.counts.notReached },
+    deltas: addCounts(earlier.deltas, latest.deltas),
+    departed: [...new Map([...earlier.departed, ...latest.departed].map((user) => [user.userId, user])).values()],
+    departedTruncated: earlier.departedTruncated || latest.departedTruncated,
+  };
 }
 
 function syncErrorText(error: Error): string {
@@ -189,7 +203,8 @@ function SyncRunResultDetails({ result, pending, onContinue }: SyncRunResultPane
                   </Link>
                   <span className="text-muted-foreground ml-2">{user.name}</span>
                 </span>
-                <span className="text-muted-foreground text-xs">
+                <span className="text-muted-foreground flex flex-wrap items-center gap-2 text-xs">
+                  {user.status === UserStatusEnum.SUSPENDED && <span className="rounded-full border px-2 py-0.5">{m['admin.users.status_suspended']()}</span>}
                   {user.reason === 'left' ? m['admin.auth_providers.departed_left']() : m['admin.auth_providers.departed_required_role_missing']()}
                 </span>
               </li>

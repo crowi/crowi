@@ -12,12 +12,8 @@ import { PAGE_HISTORY_EVENT_SOURCES, type PageHistoryEventSource } from './page-
  * worker's takeover is safe, and a subtree operation's target map must
  * outlive any single Page's document.
  *
- * Phase 1 (`feature-page-history-phase1-model`) ships the schema and
- * indexes only — no command writes a row here yet (that starts in Phase 2).
- * `command` is left as a free-form string rather than a fixed enum because
- * Phase 2 owns the concrete command taxonomy (rename / rename_tree / grant /
- * trash / restore / publish / create, ...); pinning it here would be a
- * guess this spec has no authority to make.
+ * `command` is a free-form string rather than a fixed enum: the services that
+ * write rows own the command taxonomy.
  */
 export interface PageHistoryOperationSubtreeTarget {
   pageId: Types.ObjectId;

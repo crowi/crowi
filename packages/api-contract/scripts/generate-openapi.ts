@@ -76,6 +76,7 @@ import {
   passkeyRoutes,
   accessTokenRoutes,
   oauthSessionRoutes,
+  mcpConnectionRoutes,
   oauthRoutes,
   notificationRoutes,
   pageAccessRoutes,
@@ -162,6 +163,7 @@ import {
   ListAdminUsersRequestSchema,
   ListAdminUsersResponseSchema,
   ListOAuthSessionsResponseSchema,
+  McpConnectionResponseSchema,
   OAuthSessionSchema,
   TwoFactorAcknowledgeResponseSchema,
   TwoFactorBackupCodesResponseSchema,
@@ -294,6 +296,7 @@ const schemas = [
   // OAuth session list/revoke
   ['OAuthSession', OAuthSessionSchema],
   ['ListOAuthSessionsResponse', ListOAuthSessionsResponseSchema],
+  ['McpConnectionResponse', McpConnectionResponseSchema],
 
   // two-factor self-service
   ['TwoFactorStatusResponse', TwoFactorStatusResponseSchema],
@@ -479,6 +482,8 @@ const routeGroups = [
   meTwoFactorRoutes,
   // Passkey sign-in and the `/me/passkeys*` settings (RFC-0031).
   passkeyRoutes,
+  // What the personal settings MCP section shows, also under `/me/*`.
+  mcpConnectionRoutes,
   // RFC-0010 Phase 3 — OAuth authorization-server endpoints (authorize /
   // token / revoke / discovery). Registered after access-token to mirror
   // the buildHonoApp chain.

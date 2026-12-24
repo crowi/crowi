@@ -4,6 +4,7 @@ const path = require('path');
 const { randomBytes } = require('node:crypto');
 const { getSentinelPath } = require('./test-mongo-sentinel');
 const { perFileDbName } = require('./stale-test-dbs');
+const { resetWorkerDb, workerDbName } = require('./worker-db');
 const failureTaxonomyChannel = require('./failure-taxonomy-channel');
 
 const ROOT_DIR = path.join(__dirname, '../..');
@@ -162,7 +163,7 @@ function assertMaxPoolSizeSpliced(uri) {
 }
 
 /**
- * Splice the per-file db name onto `rawUri`'s pathname and cap
+ * Splice the db name onto `rawUri`'s pathname and cap
  * `maxPoolSize=10`, applied UNIFORMLY across every resolution path (docker
  * autodetect / `MONGO_URI` override / `TEST_MONGO_URI` override / the
  * in-process `mongodb-memory-server` fallback) — previously only the
@@ -199,8 +200,8 @@ function buildPerFileUri(rawUri, dbName) {
  * `serverSelectionTimeoutMS=5000` — this only ever re-confirms a server a
  * `beforeAll` boot connection already proved reachable moments earlier, so
  * it doesn't need the driver's full 30000ms default). Extracted out of
- * `teardown()` below so a test can exercise the EXACT per-file-db drop
- * logic against a real Mongo server without instantiating the jest
+ * `teardown()` below (the memory-server path's per-file db) so a test can
+ * exercise the EXACT drop logic against a real Mongo server without instantiating the jest
  * `NodeEnvironment` machinery — see `crowi-environment.test.ts`.
  */
 async function dropPerFileDatabase(mongoUri) {
@@ -486,9 +487,9 @@ function buildWorkerEnrichmentRecord(event, state, workerContext) {
  *      fallback when 27018 isn't reachable). A plain `pnpm test` with the
  *      docker stack up uses whichever of these `global-setup.js` picked, and
  *      avoids the per-file mongodb-memory-server churn that SIGSEGVs on full
- *      parallel runs. Each test file gets its own database under that
- *      server so jest can run `--maxWorkers=N` in parallel without
- *      collisions, and teardown drops the per-file db. `buildPerFileUri()`
+ *      parallel runs. Each jest worker gets one database under that server
+ *      for the whole run (`worker-db.js`), so jest can run `--maxWorkers=N`
+ *      in parallel without collisions. `buildPerFileUri()`
  *      splices `maxPoolSize=10` onto whichever of these URIs is used, and
  *      self-asserts the splice took (Phase 3 / B3-1).
  *
@@ -503,14 +504,16 @@ function buildWorkerEnrichmentRecord(event, state, workerContext) {
  *      loudly first (`warnSentinelUnreadable()`), on every environment —
  *      not just CI — instead of the silent fallback this replaced.
  *
- * Why per-test-file dbs instead of one shared db plus collection
- * clears: jest constructs a fresh `CrowiEnvironment` per test file
- * and `crowi.init()` registers mongoose models against the global
- * connection. Sharing a db across files lets one file's leftover
- * documents leak into the next file's `Model.find()` expectations.
- * Worker-scoped dbs aren't enough either — a single worker runs
- * many files serially. Random hex suffix per environment instance
- * is the cheapest way to guarantee isolation.
+ * Why one db per worker, emptied before each file, instead of a fresh
+ * db per file: creating a db costs mongod a table per collection and per
+ * index (about 230 for a booted Crowi), and it releases a dropped one
+ * only at a checkpoint, so a full run of per-file dbs outgrew the test
+ * MongoDB's memory. A worker runs its files one after another, so
+ * emptying its db in `setup()` — before the next file boots, which a
+ * file that crashed or was killed cannot skip — keeps one file's rows
+ * out of the next file's `Model.find()` expectations. `resetWorkerDb()`
+ * drops the db instead when a file left it in another shape than the
+ * first boot of the run did.
  */
 class CrowiEnvironment extends NodeEnvironment {
   constructor(config, context) {
@@ -570,18 +573,23 @@ class CrowiEnvironment extends NodeEnvironment {
     }
 
     const workerId = process.env.JEST_WORKER_ID || '1';
-    const suffix = randomBytes(4).toString('hex');
-    const dbName = perFileDbName(workerId, suffix);
+    // Unique per file even though the worker reuses its database: the Redis key prefix (`setup.ts`), so a file never
+    // sees the keys the previous file on this worker left, and the memory-server path's db name.
+    const fileId = perFileDbName(workerId, randomBytes(4).toString('hex'));
 
     const externalUri = resolvedExternalMongoUri();
     if (externalUri && externalUri.trim()) {
       // Strip any trailing path / db / query on the supplied URI, splice in
-      // our per-file db name, and cap the pool. `mongodb://localhost:27017/
-      // foo?bar` becomes `mongodb://localhost:27017/crowi_test_<id>?bar&
-      // maxPoolSize=10`.
+      // this worker's db name, and cap the pool. `mongodb://localhost:27017/
+      // foo?bar` becomes `mongodb://localhost:27017/crowi_test_<worker>_t<stamp>?bar&
+      // maxPoolSize=10`. The worker reuses that db for every file it runs,
+      // emptied (or dropped when its shape changed) before this file boots.
+      const dbName = workerDbName(workerId);
       this.mongoUri = buildPerFileUri(externalUri, dbName);
       this.dbName = dbName;
       this.usingMemoryServer = false;
+      const { dropped } = await resetWorkerDb({ uri: this.mongoUri, dbName });
+      this.dbDropped = dropped;
     } else if (process.env.CI === 'true') {
       // Fail fast: CI is supposed to provide a real mongo via the
       // workflow's services.mongo + env.MONGO_URI. If we reach this
@@ -619,33 +627,33 @@ class CrowiEnvironment extends NodeEnvironment {
       // (auto-detected by global-setup.js) for full runs.
       const { MongoMemoryServer } = require('mongodb-memory-server');
       this.memory = await MongoMemoryServer.create({ binary: { version: '8.0.4' } });
-      this.mongoUri = buildPerFileUri(this.memory.getUri(), dbName);
-      this.dbName = dbName;
+      this.mongoUri = buildPerFileUri(this.memory.getUri(), fileId);
+      this.dbName = fileId;
       this.usingMemoryServer = true;
+      this.dbDropped = false;
     }
 
     this.global.MONGO_URI = this.mongoUri;
     this.global.MONGO_DB_NAME = this.dbName;
+    this.global.TEST_FILE_ID = fileId;
+    // `setup.ts` records the shape the boot leaves only on a database this setup just dropped, so a shape a test
+    // changed never becomes the baseline. Never on the memory-server path, which has nothing to compare.
+    this.global.CROWI_TEST_RECORD_DB_BASELINE = this.dbDropped;
     this.global.ROOT_DIR = ROOT_DIR;
     this.global.MODEL_DIR = MODEL_DIR;
   }
 
   async teardown() {
-    // Drop the per-file db on a shared (docker / CI) server so the
-    // mongo instance doesn't accumulate stale dbs across runs. Use
-    // mongoose since the api package already depends on it — avoids
-    // adding a direct `mongodb` driver dependency just for cleanup.
-    // Best-effort: if setup() bailed before connection, just skip.
-    if (this.mongoUri) {
+    // On an external server the worker's db stays for the next file (the
+    // next setup() empties it) and `global-teardown.js` drops it at the end
+    // of the run. Only the memory-server path drops its per-file db here.
+    // Best-effort: a failed drop is non-fatal, the server stops anyway.
+    if (this.usingMemoryServer && this.memory) {
       try {
         await dropPerFileDatabase(this.mongoUri);
       } catch (_err) {
-        // Cleanup failure is non-fatal; memory-server stop below
-        // handles ephemeral storage, and a stale db on the shared
-        // server only costs disk until the next run drops it.
+        // see above
       }
-    }
-    if (this.usingMemoryServer && this.memory) {
       await this.memory.stop();
     }
     await super.teardown();

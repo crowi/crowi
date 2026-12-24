@@ -81,7 +81,8 @@ describe('MCP external clients', () => {
     const status = async () => (await listTools(token)).status;
     expect(await status()).toBe(200);
 
-    await Client().returnCimdClientToPending(CLIENT_ID);
+    // A row an earlier build left pending keeps its connections.
+    await Client().updateOne({ clientId: CLIENT_ID }, { $set: { status: 'pending' } });
     expect(await status()).toBe(200);
 
     await savePolicy({ enabled: false });

@@ -45,7 +45,6 @@ export interface CapturePage<T, C = Types.ObjectId> {
 }
 
 export const CAPTURE_BATCH_SIZE = 100;
-export const CAPTURE_MAX_CONCURRENT_QUERIES = 4;
 
 export function newCaptureBudget(input: {
   deadline: number;

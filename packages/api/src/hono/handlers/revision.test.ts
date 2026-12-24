@@ -963,13 +963,13 @@ describe('Routes /api/pages/:page_id/revisions — list contract (Hono)', () => 
     expect((await get(`/api/pages/${pageId}/revisions`)).status).toBe(404);
   });
 
-  it('keeps a related user whose name is missing or null', async () => {
+  it('answers an empty name for a related user without one, and no email for one suspended by an old version', async () => {
     const users = crowi.model('User').collection;
     const noName = new Types.ObjectId();
     const nullName = new Types.ObjectId();
     await users.insertMany([
       { _id: noName, username: 'list-no-name', email: 'list-no-name@example.com', status: 1, createdAt: at(0) },
-      { _id: nullName, username: 'list-null-name', name: null, email: 'list-null-name@example.com', status: 1, createdAt: at(0) },
+      { _id: nullName, username: 'list-null-name', name: null, email: '-', status: 3, createdAt: at(0) },
     ]);
     try {
       const { pageId, ids } = await seedPage('name-keys', [{ author: noName }, { author: nullName }]);
@@ -978,9 +978,8 @@ describe('Routes /api/pages/:page_id/revisions — list contract (Hono)', () => 
       const byId = new Map<string, { author: Record<string, unknown> | null }>(res.body.revisions.map((row: { _id: string }) => [row._id, row]));
       const first = byId.get(ids[0])!.author;
       expect(first).not.toBeNull();
-      expect(first).toMatchObject({ _id: String(noName), username: 'list-no-name', email: 'list-no-name@example.com' });
-      expect('name' in first!).toBe(false);
-      expect(byId.get(ids[1])!.author).toMatchObject({ name: null });
+      expect(first).toMatchObject({ _id: String(noName), username: 'list-no-name', name: '', email: 'list-no-name@example.com' });
+      expect(byId.get(ids[1])!.author).toMatchObject({ username: 'list-null-name', name: '', email: '' });
     } finally {
       await users.deleteMany({ _id: { $in: [noName, nullName] } });
     }

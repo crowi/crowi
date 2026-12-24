@@ -13,11 +13,13 @@ describe('runOAuthClientSeed', () => {
   const OAuthClient = () => crowi.model('OAuthClient') as OAuthClientModel;
 
   beforeEach(async () => {
-    await OAuthClient().deleteMany({ clientId: { $in: ['crowi-cli', 'crowi-ios'] } });
+    await OAuthClient().deleteMany({ clientId: { $in: ['crowi-cli', 'crowi-ios', 'crowi-mcp'] } });
   });
 
   afterAll(async () => {
-    await OAuthClient().deleteMany({ clientId: { $in: ['crowi-cli', 'crowi-ios'] } });
+    await OAuthClient().deleteMany({ clientId: { $in: ['crowi-cli', 'crowi-ios', 'crowi-mcp'] } });
+    // Other suites expect the seeded rows to exist.
+    await runOAuthClientSeed(crowi);
   });
 
   it('seeds the crowi-cli public client with issuable scopes + loopback redirects', async () => {
@@ -78,6 +80,27 @@ describe('runOAuthClientSeed', () => {
     expect(cliSecond?.createdAt.getTime()).toBe(cliFirst?.createdAt.getTime());
     expect(iosSecond?._id.toString()).toBe(iosFirst?._id.toString());
     expect(iosSecond?.createdAt.getTime()).toBe(iosFirst?.createdAt.getTime());
+  });
+
+  it('seeds crowi-mcp once with the contract values and keeps an operator edit', async () => {
+    await runOAuthClientSeed(crowi);
+    const client = await OAuthClient().findByClientId('crowi-mcp');
+    expect(client).toMatchObject({
+      name: 'MCP client (Claude Code, Codex, etc.)',
+      type: 'public',
+      secretHash: null,
+      firstParty: true,
+      trusted: false,
+      source: 'seeded',
+      status: 'active',
+    });
+    expect(client?.redirectUris).toEqual(['http://127.0.0.1', 'http://localhost']);
+    expect(client?.allowedScopes).toEqual(['pages:read', 'pages:write']);
+
+    await OAuthClient().updateOne({ clientId: 'crowi-mcp' }, { $set: { name: 'Edited by operator' } });
+    await runOAuthClientSeed(crowi);
+    expect(await OAuthClient().countDocuments({ clientId: 'crowi-mcp' })).toBe(1);
+    expect((await OAuthClient().findByClientId('crowi-mcp'))?.name).toBe('Edited by operator');
   });
 
   describe('explicit permission scopes on an existing crowi-cli row', () => {

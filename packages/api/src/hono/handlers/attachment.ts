@@ -104,6 +104,7 @@ import { resolveRedisKeyspaceIfEnabled } from 'src/util/redis-keyspace';
 import {
   isValidObjectId,
   loadGrantedPage,
+  loadReadablePageRow,
   type PopulatedUserPublic,
   resolveUserPublic,
   toISOStringOrNull,
@@ -576,8 +577,8 @@ export const registerAttachmentRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
         try {
           const Revision = crowi.model('Revision');
 
-          // All revisions, newest first. `renderedAst` is deliberately
-          // excluded — heavy and the scan only needs raw body. DC-5
+          // All revisions, newest first, one at a time: only the referenced ids outlive each body. `renderedAst`
+          // is deliberately excluded — heavy and the scan only needs raw body. DC-5
           // (`feature-revision-page-ref`): query by the immutable `page` id
           // (already resolved above via the grant check), not the mutable
           // `path` string — a rename's cosmetic path-sync failing would
@@ -585,27 +586,18 @@ export const registerAttachmentRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
           // path later reused by an unrelated page would otherwise pull in
           // that page's revision metadata here.
           requireRevisionReaderSnapshot(crowi);
-          const revisions = (await Revision.find({ $and: [{ page: evidence.pageId }, revisionReachabilityClause(evidence)] })
+          const revisions = Revision.find({ $and: [{ page: evidence.pageId }, revisionReachabilityClause(evidence)] })
             .select('_id body createdAt author contentType')
             .sort({ createdAt: -1, _id: -1 })
             .read('primary')
-            .populate('author')) as Array<{
-            _id: Types.ObjectId;
-            body?: string;
-            createdAt?: Date;
-            author?: PopulatedUserPublic | Types.ObjectId | string | null;
-            contentType?: string;
-          }>;
+            .cursor();
 
           const latestRevisionId = evidence.revision ? evidence.revision.toHexString() : null;
 
           let latestIds: Set<string> = new Set();
-          const referencedByPast = new Map<
-            string,
-            Array<{ revisionId: string; createdAt: string; author: PopulatedUserPublic | Types.ObjectId | string | null }>
-          >();
+          const referencedByPast = new Map<string, Array<{ revisionId: string; createdAt: string; authorId: string | null }>>();
 
-          for (const revision of revisions) {
+          for await (const revision of revisions) {
             // RFC-0020 §1 — an artifact Revision's body is opaque HTML,
             // never scanned for Crowi attachment references. Its CSP
             // (`img-src` limited to `data:`/`blob:`) can't reference a
@@ -622,13 +614,34 @@ export const registerAttachmentRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
               list.push({
                 revisionId: revision._id.toString(),
                 createdAt: toISOStringOrNull(revision.createdAt) ?? new Date(0).toISOString(),
-                author: revision.author ?? null,
+                authorId: revision.author ? String(revision.author) : null,
               });
               referencedByPast.set(id, list);
             }
           }
 
           const attachments = (await Attachment.getListByPageId(new Types.ObjectId(pageId))) as AttachmentDocument[];
+
+          // Authors are read once, and only those of the revisions the answer lists.
+          const authorIds = new Set<string>();
+          for (const att of attachments) {
+            const attId = att._id.toString().toLowerCase();
+            if (latestIds.has(attId)) continue;
+            for (const ref of referencedByPast.get(attId) ?? []) {
+              if (ref.authorId && isValidObjectId(ref.authorId)) authorIds.add(ref.authorId);
+            }
+          }
+          const authors =
+            authorIds.size === 0
+              ? []
+              : await crowi
+                  .model('User')
+                  .find({ _id: { $in: [...authorIds] } })
+                  .read('primary');
+          const authorById = new Map(authors.map((author) => [author._id.toString(), author]));
+          // An author whose row is gone is described as an unknown user with no id.
+          const authorResponse = (author: unknown): UserPublic =>
+            resolveUserPublic(author) ?? toUserPublic({ _id: author ? toStringId(author as Types.ObjectId | string) : '', status: undefined });
 
           const latest: AttachmentSchema[] = [];
           const past: Array<{
@@ -648,8 +661,7 @@ export const registerAttachmentRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
               referencingRevisions: refs.map((r) => ({
                 revisionId: r.revisionId,
                 createdAt: r.createdAt,
-                author:
-                  resolveUserPublic(r.author) ?? toUserPublic({ _id: r.author ? toStringId(r.author as Types.ObjectId | string) : '', status: undefined }),
+                author: authorResponse(r.authorId ? (authorById.get(r.authorId) ?? null) : null),
               })),
             });
           }
@@ -944,7 +956,7 @@ export const registerAttachmentRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
           return c.json(ATTACHMENT_NOT_FOUND_BODY, 404);
         }
 
-        const grant = await loadGrantedPage(Page, attachment.page.toString(), user);
+        const grant = await loadReadablePageRow(Page, attachment.page.toString(), user);
         if ('error' in grant) {
           // Collapse INVALID_PAGE_ID + PAGE_NOT_FOUND alike to 404 —
           // the page id comes from the persisted attachment, and a

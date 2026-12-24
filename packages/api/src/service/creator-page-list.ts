@@ -5,7 +5,7 @@ import type { PathListRow } from 'src/service/page-list';
 import { issuePageListScope, type ListAccessMap, type PageListAccessAuthorizer, type PageListReadAuthorizer } from 'src/service/page-list-read-authorizer';
 import type { PageListLifecycle } from 'src/service/page-list-read-scope';
 import { type PageListRelationDependencies, readPageRelationCounts } from 'src/service/page-list-relations';
-import { type Pagination, pagerByFullPage, pagerFromHasNext } from 'src/util/pagination';
+import { type Pagination, pagerByTotal, pagerFromHasNext } from 'src/util/pagination';
 
 export type CreatorPageListInput = Readonly<{
   actorId: string;
@@ -42,7 +42,6 @@ export const createCreatorPageListService =
   async ({ actorId, userId, lifecycle, window, credential }) => {
     const scope = await issuePageListScope(deps.authorizer, { actorId, lifecycle });
     const target = await deps.users.findById(userId);
-    // A fixed value: `pagerByTotal` would answer a negative limit with a negative next offset.
     if (!target) return { kind: 'user-not-found', pager: pagerFromHasNext({ offset: 0, limit: window.limit, hasNext: false }) };
 
     const { rows, total } = await deps.pages.listByCreator(target.id, scope, window);
@@ -59,6 +58,6 @@ export const createCreatorPageListService =
       kind: 'ok',
       rows: rows.map((row) => ({ row, relations: relationsOf(row.id), access: access.get(row.id) ?? null })),
       total,
-      pager: pagerByFullPage({ ...window, length: rows.length }),
+      pager: pagerByTotal({ ...window, total }),
     };
   };

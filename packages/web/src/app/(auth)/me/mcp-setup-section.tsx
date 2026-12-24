@@ -1,5 +1,6 @@
 'use client';
 
+import { CROWI_MCP_CLIENT_ID } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import { getLocale } from '@paraglide/runtime.js';
 import { AlertCircle, Check, Copy, ExternalLink } from 'lucide-react';
@@ -7,8 +8,10 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { aiServiceName } from '@/lib/ai-service-hosts';
 import { resolveMcpEndpoint } from '@/lib/resolve-mcp-endpoint';
 import { copyFailureMessage, useCopyFeedback } from '@/lib/use-copy-feedback';
+import { useMcpConnection, useMcpOAuthAvailability } from '@/lib/use-mcp-connection';
 
 /** Stand-in for the PAT in every copy-pasteable snippet. */
 const TOKEN_PLACEHOLDER = '<YOUR_TOKEN>';
@@ -21,13 +24,139 @@ function CodeBlock({ code }: { code: string }) {
   const { copied, failed, copy } = useCopyFeedback();
   const title = copyFailureMessage(failed) ?? m['me.mcp.copy']();
   return (
-    <div className="relative">
+    <div className="relative min-w-0">
       <pre className="overflow-x-auto rounded-md border bg-muted p-3 pr-12 text-xs leading-relaxed">
         <code className="font-mono">{code}</code>
       </pre>
-      <Button type="button" variant="ghost" size="icon" className="absolute right-1 top-1" onClick={() => copy(code)} title={title} aria-label={title}>
+      <Button
+        type="button"
+        variant="ghost"
+        size="icon"
+        className="absolute right-1 top-1 bg-muted dark:hover:bg-accent"
+        onClick={() => copy(code)}
+        title={title}
+        aria-label={title}
+      >
         {copied ? <Check className="size-4 text-green-600" /> : failed ? <AlertCircle className="size-4 text-destructive" /> : <Copy className="size-4" />}
       </Button>
+    </div>
+  );
+}
+
+function Note({ children }: { children: React.ReactNode }) {
+  return <p className="text-xs text-muted-foreground">{children}</p>;
+}
+
+/** Connecting a local tool by approving it in the browser: no token to issue or paste. */
+function OAuthClientTabs({ endpoint, readOnly }: { endpoint: string; readOnly: boolean }) {
+  const claudeCommand = `claude mcp add --transport http --client-id ${CROWI_MCP_CLIENT_ID} crowi ${endpoint}\nclaude mcp login crowi`;
+  const codexCommand = `codex mcp add crowi --url ${endpoint} --oauth-client-id ${CROWI_MCP_CLIENT_ID}`;
+  const codexConfig = `[mcp_servers.crowi]\nurl = "${endpoint}"\n\n[mcp_servers.crowi.oauth]\nclient_id = "${CROWI_MCP_CLIENT_ID}"`;
+  const commonNotes = (removeCommand: string) => (
+    <>
+      <Note>{m['me.mcp.oauth_note_browser']()}</Note>
+      <Note>{m['me.mcp.oauth_note_update']()}</Note>
+      <Note>{m['me.mcp.oauth_note_remove']({ command: removeCommand })}</Note>
+    </>
+  );
+
+  return (
+    <section className="space-y-3">
+      <h3 className="text-sm font-medium">{m['me.mcp.oauth_title']()}</h3>
+      <p className="text-sm text-muted-foreground">{m['me.mcp.oauth_lead']()}</p>
+      {readOnly && <p className="text-sm">{m['me.mcp.read_only_local']()}</p>}
+      <Tabs defaultValue="claude" className="space-y-3">
+        <TabsList>
+          <TabsTrigger value="claude">{m['me.mcp.tab_claude']()}</TabsTrigger>
+          <TabsTrigger value="codex">{m['me.mcp.tab_codex']()}</TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="claude" className="space-y-3">
+          <p className="text-sm text-muted-foreground">{m['me.mcp.oauth_claude_desc']()}</p>
+          <CodeBlock code={claudeCommand} />
+          {commonNotes('claude mcp remove crowi')}
+        </TabsContent>
+
+        <TabsContent value="codex" className="space-y-3">
+          <p className="text-sm text-muted-foreground">{m['me.mcp.oauth_codex_desc']()}</p>
+          <CodeBlock code={codexCommand} />
+          <p className="text-sm text-muted-foreground">{m['me.mcp.oauth_codex_config_desc']()}</p>
+          <CodeBlock code={codexConfig} />
+          {commonNotes('codex mcp remove crowi')}
+        </TabsContent>
+      </Tabs>
+    </section>
+  );
+}
+
+/** The AI services an administrator allowed, each connected by pasting the MCP URL into its custom connector. */
+function ExternalServices({ hosts, readOnly }: { hosts: readonly string[]; readOnly: boolean }) {
+  return (
+    <section className="space-y-3">
+      <h3 className="text-sm font-medium">{m['me.mcp.external_title']()}</h3>
+      <p className="text-sm text-muted-foreground">{m['me.mcp.external_lead']()}</p>
+      <ul className="divide-y rounded-md border text-sm">
+        {hosts.map((host) => {
+          const name = aiServiceName(host);
+          return (
+            <li key={host} className="px-3 py-2 [overflow-wrap:anywhere]">
+              {name === null ? (
+                <span className="font-mono">{host}</span>
+              ) : (
+                <>
+                  <span className="font-medium">{name}</span> <span className="font-mono text-muted-foreground">{host}</span>
+                </>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+      <p className="text-sm text-muted-foreground">{m['me.mcp.external_steps']()}</p>
+      {readOnly && <p className="text-sm">{m['me.mcp.read_only_external']()}</p>}
+    </section>
+  );
+}
+
+/** Connecting with a personal access token: the only way for a wiki without browser sign-in, CI, attachments and permission proposals. */
+function PatInstructions({ endpoint }: { endpoint: string }) {
+  const claudeCommand = `claude mcp add --transport http crowi ${endpoint} \\\n  --header "Authorization: Bearer ${TOKEN_PLACEHOLDER}"`;
+  const codexCommand = `export ${CODEX_TOKEN_ENV}=${TOKEN_PLACEHOLDER}\ncodex mcp add crowi --url ${endpoint} --bearer-token-env-var ${CODEX_TOKEN_ENV}`;
+  const codexConfig = `[mcp_servers.crowi]\nurl = "${endpoint}"\nbearer_token_env_var = "${CODEX_TOKEN_ENV}"`;
+
+  return (
+    <div className="space-y-6">
+      <p className="text-sm text-muted-foreground">{m['me.mcp.pat_lead']()}</p>
+      <section className="space-y-2">
+        <h3 className="text-sm font-medium">{m['me.mcp.step_token_title']()}</h3>
+        <p className="text-sm text-muted-foreground">{m['me.mcp.step_token_desc']()}</p>
+      </section>
+
+      <section className="space-y-3">
+        <h3 className="text-sm font-medium">{m['me.mcp.step_client_title']()}</h3>
+        <Note>{m['me.mcp.token_placeholder_note']({ placeholder: TOKEN_PLACEHOLDER })}</Note>
+        <Tabs defaultValue="claude" className="space-y-3">
+          <TabsList>
+            <TabsTrigger value="claude">{m['me.mcp.tab_claude']()}</TabsTrigger>
+            <TabsTrigger value="codex">{m['me.mcp.tab_codex']()}</TabsTrigger>
+          </TabsList>
+
+          <TabsContent value="claude" className="space-y-3">
+            <p className="text-sm text-muted-foreground">{m['me.mcp.claude_desc']()}</p>
+            <CodeBlock code={claudeCommand} />
+            <Note>{m['me.mcp.claude_scope_note']()}</Note>
+            <Note>{m['me.mcp.claude_verify_note']()}</Note>
+          </TabsContent>
+
+          <TabsContent value="codex" className="space-y-3">
+            <p className="text-sm text-muted-foreground">{m['me.mcp.codex_desc']()}</p>
+            <CodeBlock code={codexCommand} />
+            <Note>{m['me.mcp.codex_env_note']()}</Note>
+            <p className="text-sm text-muted-foreground">{m['me.mcp.codex_config_desc']()}</p>
+            <CodeBlock code={codexConfig} />
+            <Note>{m['me.mcp.codex_verify_note']()}</Note>
+          </TabsContent>
+        </Tabs>
+      </section>
     </div>
   );
 }
@@ -40,66 +169,55 @@ export function McpSetupSection() {
   // always available by the time this runs and a plain call is enough; no
   // SSR/hydration-parity mechanism is needed.
   const endpoint = resolveMcpEndpoint();
+  const availability = useMcpOAuthAvailability(endpoint);
+  // A failed read only hides the external services; the local tool guidance does not depend on it.
+  const { data: connection } = useMcpConnection();
+  const readOnly = connection?.scopeCap === 'read';
 
   const { copied: isEndpointCopied, failed: endpointCopyFailed, copy: copyEndpoint } = useCopyFeedback();
   const endpointCopyTitle = copyFailureMessage(endpointCopyFailed) ?? m['me.mcp.copy']();
 
-  const claudeCommand = `claude mcp add --transport http crowi ${endpoint} \\\n  --header "Authorization: Bearer ${TOKEN_PLACEHOLDER}"`;
-  const codexCommand = `export ${CODEX_TOKEN_ENV}=${TOKEN_PLACEHOLDER}\ncodex mcp add crowi --url ${endpoint} --bearer-token-env-var ${CODEX_TOKEN_ENV}`;
-  const codexConfig = `[mcp_servers.crowi]\nurl = "${endpoint}"\nbearer_token_env_var = "${CODEX_TOKEN_ENV}"`;
-
-  const docsUrl = `https://crowi.wiki/${getLocale() === 'ja' ? 'ja' : 'en'}/docs/operations/mcp`;
+  const docsUrl = `https://crowi.wiki/${getLocale() === 'ja' ? 'ja' : 'en'}/docs/guide/mcp`;
 
   return (
     <div className="space-y-6">
-      <section className="space-y-2">
-        <h3 className="text-sm font-medium">{m['me.mcp.step_token_title']()}</h3>
-        <p className="text-sm text-muted-foreground">{m['me.mcp.step_token_desc']()}</p>
-      </section>
-
-      <section className="space-y-4">
-        <h3 className="text-sm font-medium">{m['me.mcp.step_client_title']()}</h3>
-
-        <div className="space-y-2">
-          <Label htmlFor="mcp-endpoint">{m['me.mcp.endpoint_label']()}</Label>
-          <div className="flex gap-2">
-            <Input id="mcp-endpoint" readOnly value={endpoint} className="font-mono text-sm bg-muted" />
-            <Button type="button" variant="outline" size="icon" onClick={() => copyEndpoint(endpoint)} title={endpointCopyTitle} aria-label={endpointCopyTitle}>
-              {isEndpointCopied ? (
-                <Check className="size-4 text-green-600" />
-              ) : endpointCopyFailed ? (
-                <AlertCircle className="size-4 text-destructive" />
-              ) : (
-                <Copy className="size-4" />
-              )}
-            </Button>
-          </div>
-          <p className="text-xs text-muted-foreground">{m['me.mcp.token_placeholder_note']({ placeholder: TOKEN_PLACEHOLDER })}</p>
+      <div className="space-y-2">
+        <Label htmlFor="mcp-endpoint">{m['me.mcp.endpoint_label']()}</Label>
+        <div className="flex gap-2">
+          <Input id="mcp-endpoint" readOnly value={endpoint} className="min-w-0 font-mono text-sm bg-muted" />
+          <Button type="button" variant="outline" size="icon" onClick={() => copyEndpoint(endpoint)} title={endpointCopyTitle} aria-label={endpointCopyTitle}>
+            {isEndpointCopied ? (
+              <Check className="size-4 text-green-600" />
+            ) : endpointCopyFailed ? (
+              <AlertCircle className="size-4 text-destructive" />
+            ) : (
+              <Copy className="size-4" />
+            )}
+          </Button>
         </div>
+      </div>
 
-        <Tabs defaultValue="claude" className="space-y-3">
-          <TabsList>
-            <TabsTrigger value="claude">{m['me.mcp.tab_claude']()}</TabsTrigger>
-            <TabsTrigger value="codex">{m['me.mcp.tab_codex']()}</TabsTrigger>
-          </TabsList>
+      {availability === 'checking' && <p className="text-sm text-muted-foreground">{m['me.mcp.checking']()}</p>}
 
-          <TabsContent value="claude" className="space-y-3">
-            <p className="text-sm text-muted-foreground">{m['me.mcp.claude_desc']()}</p>
-            <CodeBlock code={claudeCommand} />
-            <p className="text-xs text-muted-foreground">{m['me.mcp.claude_scope_note']()}</p>
-            <p className="text-xs text-muted-foreground">{m['me.mcp.claude_verify_note']()}</p>
-          </TabsContent>
+      {availability === 'available' && (
+        <>
+          <OAuthClientTabs endpoint={endpoint} readOnly={readOnly} />
+          {connection && connection.externalHosts.length > 0 && <ExternalServices hosts={connection.externalHosts} readOnly={readOnly} />}
+          <details className="rounded-md border p-3">
+            <summary className="cursor-pointer text-sm font-medium">{m['me.mcp.pat_summary']()}</summary>
+            <div className="mt-4">
+              <PatInstructions endpoint={endpoint} />
+            </div>
+          </details>
+        </>
+      )}
 
-          <TabsContent value="codex" className="space-y-3">
-            <p className="text-sm text-muted-foreground">{m['me.mcp.codex_desc']()}</p>
-            <CodeBlock code={codexCommand} />
-            <p className="text-xs text-muted-foreground">{m['me.mcp.codex_env_note']()}</p>
-            <p className="text-sm text-muted-foreground">{m['me.mcp.codex_config_desc']()}</p>
-            <CodeBlock code={codexConfig} />
-            <p className="text-xs text-muted-foreground">{m['me.mcp.codex_verify_note']()}</p>
-          </TabsContent>
-        </Tabs>
-      </section>
+      {(availability === 'insecure' || availability === 'unavailable') && (
+        <>
+          <p className="text-sm">{availability === 'insecure' ? m['me.mcp.insecure']() : m['me.mcp.unavailable']()}</p>
+          <PatInstructions endpoint={endpoint} />
+        </>
+      )}
 
       <a href={docsUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-sm text-primary hover:underline">
         {m['me.mcp.docs_link']()}
