@@ -21,7 +21,7 @@ main セッションで `/loop /crowi-orchestrate` として **1 tick ごとに�
 skill。単発 (`/crowi-orchestrate`) でも動く。6 系統 (A〜F) を順に実行する。
 
 **鉄則 (毎 tick 守る):**
-- **push しない** (常にユーザー指示待ち)。例外は D 系統が起動した `/crowi-deps` の commit で、そのセッションが main の push を任されていれば送る (`/crowi-deps` の鉄則)。
+- main への push は CLAUDE.md の「main-direct commit strategy」に従い、許可を求めずにまとめて送る。
 - **spec を自動削除しない** (削除は提案のみ、user 承認を待つ)。
 - **main が dirty なら integrate しない / dirty な main に勝手に commit しない**
   (skip して報告)。

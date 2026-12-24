@@ -154,7 +154,7 @@ parity 検知は構造が対称なページのみの近似(LP 等の片側限定
 
 - `docs(site): ...`(英語)。main-direct なら **main write lock を取得**して
   commit 後に解放(CLAUDE.md「main write lock」)。changeset は不要(docs のみ)。
-  **push しない**(ユーザー指示待ち)。
+  main への push は CLAUDE.md の「main-direct commit strategy」に従い、許可を求めずにまとめて送る。
 - watermark を atomic に更新:
 
 ```bash
