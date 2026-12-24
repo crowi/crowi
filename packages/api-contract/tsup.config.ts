@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import path from 'node:path';
 import { defineConfig, type Options } from 'tsup';
 
@@ -6,11 +6,18 @@ const dts = process.env.CROWI_TSUP_DTS !== '0';
 
 const src = (file: string) => path.resolve('src', file);
 
+const browserEntries = () =>
+  readdirSync('src', { recursive: true, encoding: 'utf8' })
+    .filter((file) => file.endsWith('.ts') && !/\.(test|d)\.ts$/.test(file) && !/^(generated|browser)[\\/]/.test(file))
+    .map((file) => path.join('src', file));
+
 // Each file is built on its own, so relative imports have to be rewritten to the
 // emitted `.mjs` names instead of being bundled in.
 const browserPlugin: NonNullable<Options['esbuildPlugins']>[number] = {
   name: 'crowi-browser',
   setup(build) {
+    // tsup lists the entries once, so a file added during `--watch` would be imported but never emitted.
+    build.initialOptions.entryPoints = browserEntries();
     build.onResolve({ filter: /^@hono\/zod-openapi$/ }, () => ({ path: src('browser/zod-openapi.ts') }));
     build.onResolve({ filter: /^\.\.?(\/|$)/ }, (args) => {
       if (args.kind === 'entry-point') return undefined;
@@ -58,7 +65,7 @@ export default defineConfig([
   {
     // Web-only build: one file per module so the bundler can drop what a
     // screen does not use, without the OpenAPI metadata it never reads.
-    entry: ['src/**/*.ts', '!src/**/*.test.ts', '!src/**/*.d.ts', '!src/generated/**', '!src/browser/**'],
+    entry: browserEntries(),
     outDir: 'dist/browser',
     format: ['esm'],
     platform: 'browser',
