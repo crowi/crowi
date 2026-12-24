@@ -7,10 +7,8 @@ import Crowi from 'src/crowi';
  *
  * The persistence target for federated (OAuth 2.0 / OIDC) sign-in: one row
  * per `(Crowi user, provider)` pair, linking a Crowi `User` to a provider
- * subject (`providerUserId`, e.g. Google's `sub` claim). This is a
- * **model-and-index-only** Phase 0 addition — no create/find/delete logic
- * or provider refresh-token encryption ships yet; later phases (JIT
- * provisioning, link/unlink) own that.
+ * subject (`providerUserId`, e.g. Google's `sub` claim). The model declares
+ * only the schema and indexes; callers query it directly.
  *
  * `User.googleId` / `User.githubId` are legacy v1 columns this collection
  * deliberately does not read, write, or migrate from (umbrella spec
@@ -33,7 +31,7 @@ export interface UserIdentityDocument extends Document {
   providerRefreshTokenEnc?: string;
 }
 
-// biome-ignore lint/suspicious/noEmptyInterface: Phase 0 adds no statics/instance methods yet (see doc comment above) — the type alias exists so later phases have a stable place to add them.
+// biome-ignore lint/suspicious/noEmptyInterface: the model has no statics of its own; the named type keeps the schema and `model()` generics in one place.
 // eslint-disable-next-line @typescript-eslint/no-empty-object-type
 export interface UserIdentityModel extends Model<UserIdentityDocument> {}
 

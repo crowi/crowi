@@ -121,6 +121,7 @@ export default defineConfig([
     files: ['**/*.test.ts', 'src/test/**/*'],
     rules: {
       '@typescript-eslint/no-explicit-any': 'off',
+      '@typescript-eslint/no-var-requires': 'off',
     },
   },
   // B1 (feature-test-parallel-db-flake-hardening Phase 3) + feature-redis-

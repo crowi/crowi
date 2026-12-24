@@ -35,11 +35,6 @@ class EnvKeyProvider implements KeyProvider {
 
 let keyProvider: KeyProvider = new EnvKeyProvider();
 
-/** Swap the active key provider. Test-only or for Phase 3 KMS plumbing. */
-export function setKeyProvider(provider: KeyProvider): void {
-  keyProvider = provider;
-}
-
 /** Reset to the default env-based provider. Test helper. */
 export function resetKeyProvider(): void {
   keyProvider = new EnvKeyProvider();

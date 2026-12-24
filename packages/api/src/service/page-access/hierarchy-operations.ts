@@ -36,7 +36,6 @@ import {
   beginAuthorizationOperation,
   createDefaultAuthorizationPorts,
   type DispatchContext,
-  reclaimAuthorizationOperation,
 } from './authorization-operations';
 import { REDIRECT_STUB_EXTENSION_MODE } from './hierarchy-readiness';
 import {
@@ -1687,29 +1686,6 @@ export async function executeHierarchyCommand(crowi: Crowi, request: HierarchyCo
     owner,
   });
   return drive(crowi, request, begun);
-}
-
-/**
- * Drive a pending path operation once more for the repair (the shared dispatcher reclaims an expired lease), then
- * settle the children's residue once it is terminal.
- */
-export async function finalizeHierarchyDeletion(
-  crowi: Crowi,
-  operationId: Types.ObjectId,
-  dispatcher: AuthorizationOperationDispatcher,
-): Promise<'completed' | 'pending' | 'failed' | 'missing'> {
-  registerHierarchyMoveExtension();
-  const operation = await readAuthorizationOperationPrimary(crowi, operationId);
-  if (!operation) return 'missing';
-  if (operation.state === 'pending') {
-    const reclaimed = await reclaimAuthorizationOperation(crowi, operation._id, `hierarchy-repair:${objectIdHex(new Types.ObjectId())}`);
-    if (reclaimed.kind === 'ok') await dispatcher.dispatch(reclaimed.operation, reclaimed.token);
-  }
-  const fresh = await readAuthorizationOperationPrimary(crowi, operationId);
-  if (!fresh) return 'missing';
-  if (fresh.state === 'pending') return 'pending';
-  await settleJointChildrenAfterParent(crowi, fresh);
-  return fresh.state === 'succeeded' ? 'completed' : 'failed';
 }
 
 /** The canonical fingerprint of a path-operation request: the request as sent, every added field's value or absence. */

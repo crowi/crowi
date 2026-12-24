@@ -80,7 +80,7 @@ import { isWebSession } from './federated-auth';
 import { errorBody, internalError, publicCodeOf, readIdempotencyKey, reply, validationError } from './_helpers/admin-authorization';
 import { refuseUnlessRolesReader } from './_helpers/access-read-gate';
 import { callerCredentialOf } from './_helpers/caller-credential';
-import { PAGE_NOT_FOUND_BODY } from './_helpers/errors';
+import { PAGE_NOT_FOUND_BODY, USER_NOT_FOUND_BODY } from './_helpers/errors';
 import { PAGE_NOT_GRANTED_BODY } from './page-hierarchy-responses';
 
 const logger = () => createLogger('crowi:hono:handlers:page-access');
@@ -206,8 +206,6 @@ async function buildSummary(crowi: Crowi, pageId: Types.ObjectId, actorId: Types
     ownPolicyAllowed: !isTopPagePath(state.page.path),
   };
 }
-
-const USER_NOT_FOUND_BODY = { error: { code: 'USER_NOT_FOUND' as const, message: 'User not found' as const } };
 
 /**
  * A user's level on a Page, explained by the caller's own view of it: the caller must read the Page (otherwise 404),
