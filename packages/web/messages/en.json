@@ -1616,6 +1616,8 @@
   "access_plan.blocker_no_actionable_manager": "No one could manage it after the change ({reason})",
   "access_plan.blocker_impact_incomplete": "The impact cannot be fully evaluated ({limit})",
   "access_plan.blocker_no_changes": "There are no changes",
+  "access_plan.blocker_role_owned": "The members of this Role are managed by {provider} and cannot be changed by hand",
+  "access_plan.blocker_role_ownership_conflict": "This Role is mapped to more than one provider ({providers}), so its members cannot be changed",
   "access_plan.blocker_restore": "Cannot be restored ({reason})",
   "access_plan.ack_heading": "Confirm the following",
   "access_plan.ack_scope_expands": "I understand access will expand",

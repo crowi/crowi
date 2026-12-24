@@ -1616,6 +1616,8 @@
   "access_plan.blocker_no_actionable_manager": "変更後に管理できる人がいなくなります ({reason})",
   "access_plan.blocker_impact_incomplete": "影響を評価しきれません ({limit})",
   "access_plan.blocker_no_changes": "変更がありません",
+  "access_plan.blocker_role_owned": "このロールのメンバーは {provider} が管理しているため、手では変更できません",
+  "access_plan.blocker_role_ownership_conflict": "このロールは複数のプロバイダ ({providers}) に対応づけられているため、メンバーを変更できません",
   "access_plan.blocker_restore": "復元できません ({reason})",
   "access_plan.ack_heading": "次の内容を確認してください",
   "access_plan.ack_scope_expands": "権限が広がることを確認しました",

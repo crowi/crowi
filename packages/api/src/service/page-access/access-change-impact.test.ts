@@ -15,6 +15,7 @@ import {
   publishPolicy,
   resetNonRootPolicies,
 } from 'src/test/authorization-fixtures';
+import { insertRoleMapping, useAuthDrivers } from 'src/test/role-sync-fixtures';
 import { crowi } from 'src/test/setup';
 import * as anchorResolverModule from './anchor-resolver';
 import * as captureModule from './access-change-capture';
@@ -96,6 +97,7 @@ const baseEvidence = (over: Partial<AccessChangeEvidence> = {}): AccessChangeEvi
   target: null,
   targetRole: null,
   targetUser: null,
+  targetRoleOwnership: null,
   policies: [],
   pages: [],
   users: [],
@@ -709,7 +711,7 @@ describe('evaluateAccessChangeImpact on real state', () => {
 
   afterEach(async () => {
     jest.restoreAllMocks();
-    await clearCollections('pages');
+    await clearCollections('pages', 'roleexternalkeys');
     await resetNonRootPolicies();
   });
 
@@ -963,6 +965,30 @@ describe('evaluateAccessChangeImpact on real state', () => {
         })
       ).kind,
     ).toBe('not-found');
+  });
+
+  it('blocks a membership change of a Role that a provider manages, or that two providers claim', async () => {
+    useAuthDrivers(crowi, { syncing: ['fake', 'other'], plain: ['plain'] });
+    const admin = await makeUser(crowi);
+    const member = await makeUser(crowi);
+    const outsider = await makeUser(crowi);
+    const roleId = await makeRole(crowi);
+    await joinRole(crowi, roleId, member._id);
+    const evaluate = async (kind: 'membership.add' | 'membership.remove') => {
+      const userId = hexOf(kind === 'membership.add' ? outsider._id : member._id);
+      const outcome = await evaluateAccessChangeImpact(crowi, { intent: { kind, roleId: hexOf(roleId), userId }, proposerId: admin._id, witnessRule: 'any' });
+      if (outcome.kind !== 'evaluated') throw new Error(outcome.kind);
+      return { blockers: outcome.evaluation.impact.blockers, approvable: outcome.evaluation.approvable };
+    };
+
+    await insertRoleMapping(roleId, 'plain');
+    expect(await evaluate('membership.add')).toEqual({ blockers: [], approvable: true });
+    await insertRoleMapping(roleId, 'fake');
+    const owned = { blockers: [{ code: 'ROLE_OWNED', provider: 'fake' }], approvable: false };
+    expect(await evaluate('membership.add')).toEqual(owned);
+    expect(await evaluate('membership.remove')).toEqual(owned);
+    await insertRoleMapping(roleId, 'other');
+    expect(await evaluate('membership.add')).toEqual({ blockers: [{ code: 'ROLE_OWNERSHIP_CONFLICT', providers: ['fake', 'other'] }], approvable: false });
   });
 
   it('AC-09: deleting a Role counts the members who lose what it gave, over every policy that names it', async () => {

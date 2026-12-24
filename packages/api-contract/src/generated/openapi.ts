@@ -16576,6 +16576,14 @@ export interface paths {
                                     code: "NO_CHANGES";
                                 } | {
                                     /** @enum {string} */
+                                    code: "ROLE_OWNED";
+                                    provider: string;
+                                } | {
+                                    /** @enum {string} */
+                                    code: "ROLE_OWNERSHIP_CONFLICT";
+                                    providers: string[];
+                                } | {
+                                    /** @enum {string} */
                                     reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                     count?: number;
                                 })[];
@@ -16650,6 +16658,14 @@ export interface paths {
                                     } | {
                                         /** @enum {string} */
                                         code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
                                     } | {
                                         /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
@@ -16729,6 +16745,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -16804,6 +16828,14 @@ export interface paths {
                                     } | {
                                         /** @enum {string} */
                                         code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
                                     } | {
                                         /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
@@ -16883,6 +16915,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -16958,6 +16998,14 @@ export interface paths {
                                     } | {
                                         /** @enum {string} */
                                         code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
                                     } | {
                                         /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
@@ -17037,6 +17085,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -17112,6 +17168,14 @@ export interface paths {
                                     } | {
                                         /** @enum {string} */
                                         code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
                                     } | {
                                         /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
@@ -17191,6 +17255,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -17268,6 +17340,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -17343,6 +17423,14 @@ export interface paths {
                                     } | {
                                         /** @enum {string} */
                                         code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
                                     } | {
                                         /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
@@ -17689,6 +17777,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -17947,6 +18043,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -18021,6 +18125,14 @@ export interface paths {
                                     } | {
                                         /** @enum {string} */
                                         code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
                                     } | {
                                         /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
@@ -18100,6 +18212,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -18175,6 +18295,14 @@ export interface paths {
                                     } | {
                                         /** @enum {string} */
                                         code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
                                     } | {
                                         /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
@@ -18254,6 +18382,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -18329,6 +18465,14 @@ export interface paths {
                                     } | {
                                         /** @enum {string} */
                                         code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
                                     } | {
                                         /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
@@ -18408,6 +18552,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -18483,6 +18635,14 @@ export interface paths {
                                     } | {
                                         /** @enum {string} */
                                         code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
                                     } | {
                                         /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
@@ -18562,6 +18722,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -18639,6 +18807,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -18714,6 +18890,14 @@ export interface paths {
                                     } | {
                                         /** @enum {string} */
                                         code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
                                     } | {
                                         /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
@@ -19002,6 +19186,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -19076,6 +19268,14 @@ export interface paths {
                                     } | {
                                         /** @enum {string} */
                                         code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
                                     } | {
                                         /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
@@ -19155,6 +19355,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -19230,6 +19438,14 @@ export interface paths {
                                     } | {
                                         /** @enum {string} */
                                         code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
                                     } | {
                                         /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
@@ -19309,6 +19525,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -19384,6 +19608,14 @@ export interface paths {
                                     } | {
                                         /** @enum {string} */
                                         code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
                                     } | {
                                         /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
@@ -19463,6 +19695,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -19538,6 +19778,14 @@ export interface paths {
                                     } | {
                                         /** @enum {string} */
                                         code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
                                     } | {
                                         /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
@@ -19617,6 +19865,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -19692,6 +19948,14 @@ export interface paths {
                                     } | {
                                         /** @enum {string} */
                                         code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
                                     } | {
                                         /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
@@ -19991,6 +20255,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -20249,6 +20521,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -20323,6 +20603,14 @@ export interface paths {
                                     } | {
                                         /** @enum {string} */
                                         code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
                                     } | {
                                         /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
@@ -20402,6 +20690,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -20477,6 +20773,14 @@ export interface paths {
                                     } | {
                                         /** @enum {string} */
                                         code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
                                     } | {
                                         /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
@@ -20556,6 +20860,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -20631,6 +20943,14 @@ export interface paths {
                                     } | {
                                         /** @enum {string} */
                                         code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
                                     } | {
                                         /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
@@ -20710,6 +21030,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -20785,6 +21113,14 @@ export interface paths {
                                     } | {
                                         /** @enum {string} */
                                         code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
                                     } | {
                                         /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
@@ -20864,6 +21200,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -20939,6 +21283,14 @@ export interface paths {
                                     } | {
                                         /** @enum {string} */
                                         code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
                                     } | {
                                         /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
@@ -21156,6 +21508,14 @@ export interface paths {
                                     code: "NO_CHANGES";
                                 } | {
                                     /** @enum {string} */
+                                    code: "ROLE_OWNED";
+                                    provider: string;
+                                } | {
+                                    /** @enum {string} */
+                                    code: "ROLE_OWNERSHIP_CONFLICT";
+                                    providers: string[];
+                                } | {
+                                    /** @enum {string} */
                                     reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                     count?: number;
                                 })[];
@@ -21232,6 +21592,14 @@ export interface paths {
                                     } | {
                                         /** @enum {string} */
                                         code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
                                     } | {
                                         /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
@@ -21311,6 +21679,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -21386,6 +21762,14 @@ export interface paths {
                                     } | {
                                         /** @enum {string} */
                                         code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
                                     } | {
                                         /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
@@ -21465,6 +21849,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -21540,6 +21932,14 @@ export interface paths {
                                     } | {
                                         /** @enum {string} */
                                         code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
                                     } | {
                                         /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
@@ -21619,6 +22019,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -21694,6 +22102,14 @@ export interface paths {
                                     } | {
                                         /** @enum {string} */
                                         code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
                                     } | {
                                         /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
@@ -21773,6 +22189,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -21850,6 +22274,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -21925,6 +22357,14 @@ export interface paths {
                                     } | {
                                         /** @enum {string} */
                                         code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
                                     } | {
                                         /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
@@ -22227,6 +22667,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -22485,6 +22933,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -22559,6 +23015,14 @@ export interface paths {
                                     } | {
                                         /** @enum {string} */
                                         code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
                                     } | {
                                         /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
@@ -22638,6 +23102,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -22713,6 +23185,14 @@ export interface paths {
                                     } | {
                                         /** @enum {string} */
                                         code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
                                     } | {
                                         /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
@@ -22792,6 +23272,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -22867,6 +23355,14 @@ export interface paths {
                                     } | {
                                         /** @enum {string} */
                                         code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
                                     } | {
                                         /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
@@ -22946,6 +23442,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -23021,6 +23525,14 @@ export interface paths {
                                     } | {
                                         /** @enum {string} */
                                         code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
                                     } | {
                                         /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
@@ -23100,6 +23612,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -23177,6 +23697,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -23252,6 +23780,14 @@ export interface paths {
                                     } | {
                                         /** @enum {string} */
                                         code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
                                     } | {
                                         /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
@@ -23546,6 +24082,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -23804,6 +24348,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -23878,6 +24430,14 @@ export interface paths {
                                     } | {
                                         /** @enum {string} */
                                         code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
                                     } | {
                                         /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
@@ -23957,6 +24517,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -24032,6 +24600,14 @@ export interface paths {
                                     } | {
                                         /** @enum {string} */
                                         code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
                                     } | {
                                         /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
@@ -24111,6 +24687,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -24186,6 +24770,14 @@ export interface paths {
                                     } | {
                                         /** @enum {string} */
                                         code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
                                     } | {
                                         /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
@@ -24265,6 +24857,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -24340,6 +24940,14 @@ export interface paths {
                                     } | {
                                         /** @enum {string} */
                                         code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
                                     } | {
                                         /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
@@ -24419,6 +25027,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -24494,6 +25110,14 @@ export interface paths {
                                     } | {
                                         /** @enum {string} */
                                         code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
                                     } | {
                                         /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
@@ -24621,6 +25245,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -24696,6 +25328,14 @@ export interface paths {
                                     } | {
                                         /** @enum {string} */
                                         code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
                                     } | {
                                         /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
@@ -24775,6 +25415,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -24850,6 +25498,14 @@ export interface paths {
                                     } | {
                                         /** @enum {string} */
                                         code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
                                     } | {
                                         /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
@@ -24929,6 +25585,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -25004,6 +25668,14 @@ export interface paths {
                                     } | {
                                         /** @enum {string} */
                                         code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
                                     } | {
                                         /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
@@ -25083,6 +25755,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -25160,6 +25840,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -25235,6 +25923,14 @@ export interface paths {
                                     } | {
                                         /** @enum {string} */
                                         code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
                                     } | {
                                         /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
@@ -25498,6 +26194,14 @@ export interface paths {
                                     code: "NO_CHANGES";
                                 } | {
                                     /** @enum {string} */
+                                    code: "ROLE_OWNED";
+                                    provider: string;
+                                } | {
+                                    /** @enum {string} */
+                                    code: "ROLE_OWNERSHIP_CONFLICT";
+                                    providers: string[];
+                                } | {
+                                    /** @enum {string} */
                                     reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                     count?: number;
                                 })[];
@@ -25572,6 +26276,14 @@ export interface paths {
                                     } | {
                                         /** @enum {string} */
                                         code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
                                     } | {
                                         /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
@@ -25651,6 +26363,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -25726,6 +26446,14 @@ export interface paths {
                                     } | {
                                         /** @enum {string} */
                                         code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
                                     } | {
                                         /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
@@ -25805,6 +26533,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -25880,6 +26616,14 @@ export interface paths {
                                     } | {
                                         /** @enum {string} */
                                         code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
                                     } | {
                                         /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
@@ -25959,6 +26703,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -26034,6 +26786,14 @@ export interface paths {
                                     } | {
                                         /** @enum {string} */
                                         code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
                                     } | {
                                         /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
@@ -26113,6 +26873,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -26190,6 +26958,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -26265,6 +27041,14 @@ export interface paths {
                                     } | {
                                         /** @enum {string} */
                                         code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
                                     } | {
                                         /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
@@ -26564,6 +27348,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -26822,6 +27614,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -26896,6 +27696,14 @@ export interface paths {
                                     } | {
                                         /** @enum {string} */
                                         code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
                                     } | {
                                         /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
@@ -26975,6 +27783,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -27050,6 +27866,14 @@ export interface paths {
                                     } | {
                                         /** @enum {string} */
                                         code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
                                     } | {
                                         /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
@@ -27129,6 +27953,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -27204,6 +28036,14 @@ export interface paths {
                                     } | {
                                         /** @enum {string} */
                                         code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
                                     } | {
                                         /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
@@ -27283,6 +28123,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -27358,6 +28206,14 @@ export interface paths {
                                     } | {
                                         /** @enum {string} */
                                         code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
                                     } | {
                                         /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
@@ -27437,6 +28293,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -27514,6 +28378,14 @@ export interface paths {
                                         code: "NO_CHANGES";
                                     } | {
                                         /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
+                                    } | {
+                                        /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                                         count?: number;
                                     })[];
@@ -27589,6 +28461,14 @@ export interface paths {
                                     } | {
                                         /** @enum {string} */
                                         code: "NO_CHANGES";
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNED";
+                                        provider: string;
+                                    } | {
+                                        /** @enum {string} */
+                                        code: "ROLE_OWNERSHIP_CONFLICT";
+                                        providers: string[];
                                     } | {
                                         /** @enum {string} */
                                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
@@ -45078,6 +45958,14 @@ export interface components {
                     code: "NO_CHANGES";
                 } | {
                     /** @enum {string} */
+                    code: "ROLE_OWNED";
+                    provider: string;
+                } | {
+                    /** @enum {string} */
+                    code: "ROLE_OWNERSHIP_CONFLICT";
+                    providers: string[];
+                } | {
+                    /** @enum {string} */
                     reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                     count?: number;
                 })[];
@@ -45328,6 +46216,14 @@ export interface components {
                         code: "NO_CHANGES";
                     } | {
                         /** @enum {string} */
+                        code: "ROLE_OWNED";
+                        provider: string;
+                    } | {
+                        /** @enum {string} */
+                        code: "ROLE_OWNERSHIP_CONFLICT";
+                        providers: string[];
+                    } | {
+                        /** @enum {string} */
                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
                         count?: number;
                     })[];
@@ -45394,6 +46290,14 @@ export interface components {
                     } | {
                         /** @enum {string} */
                         code: "NO_CHANGES";
+                    } | {
+                        /** @enum {string} */
+                        code: "ROLE_OWNED";
+                        provider: string;
+                    } | {
+                        /** @enum {string} */
+                        code: "ROLE_OWNERSHIP_CONFLICT";
+                        providers: string[];
                     } | {
                         /** @enum {string} */
                         reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
@@ -45568,6 +46472,14 @@ export interface components {
                 } | {
                     /** @enum {string} */
                     code: "NO_CHANGES";
+                } | {
+                    /** @enum {string} */
+                    code: "ROLE_OWNED";
+                    provider: string;
+                } | {
+                    /** @enum {string} */
+                    code: "ROLE_OWNERSHIP_CONFLICT";
+                    providers: string[];
                 } | {
                     /** @enum {string} */
                     reason: "anchor-changed" | "head-changed" | "source-changed" | "pages-repointed" | "pages-trashed" | "pages-moved" | "pages-hidden" | "receipt-unavailable" | "receipt-unusable" | "retained-policy-reused" | "snapshot-missing";
