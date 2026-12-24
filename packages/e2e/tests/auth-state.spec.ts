@@ -87,7 +87,7 @@ test.describe('auth state propagation', () => {
     // A 5xx must NOT log an authenticated user out: the app surfaces the
     // server-error modal and stays put rather than redirecting to /login
     // (the `fetchMe` 5xx branch keeps the tokens).
-    await expect(userAPage.getByRole('dialog')).toContainText('サーバーエラー');
+    await expect(userAPage.getByRole('dialog')).toContainText('Server error');
     await expect(userAPage).not.toHaveURL(/\/login(?:\?.*)?$/);
 
     // Recovery: once the server is healthy again, the connection context's

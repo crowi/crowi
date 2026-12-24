@@ -1,6 +1,7 @@
 'use client';
 
 import { createContext, useContext, useState, useCallback, useEffect, useRef, type ReactNode } from 'react';
+import { m } from '@paraglide/messages.js';
 
 export type ConnectionState = 'connected' | 'network-error' | 'server-error';
 
@@ -96,7 +97,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
     (errorMessage?: string) => {
       clearTimers(); // ステート更新前にクリア
       setState('network-error');
-      setError(errorMessage || 'ネットワーク接続に問題があります');
+      setError(errorMessage || m['connection.network_error']());
       // 既にエラー状態の場合はリトライカウントを増加
       setRetryCount((prev) => {
         const newCount = state !== 'connected' ? prev + 1 : 0;
@@ -112,7 +113,7 @@ export function ConnectionProvider({ children }: { children: ReactNode }) {
     (errorMessage?: string) => {
       clearTimers(); // ステート更新前にクリア
       setState('server-error');
-      setError(errorMessage || 'サーバーに問題が発生しています');
+      setError(errorMessage || m['connection.server_error']());
       setRetryCount((prev) => {
         const newCount = state !== 'connected' ? prev + 1 : 0;
         scheduleRetry(newCount);
