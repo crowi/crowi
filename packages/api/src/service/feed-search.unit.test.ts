@@ -61,7 +61,6 @@ const setup = ({ responses, matches = () => true, readable = () => true, stale =
     evaluateKeywordFeed({
       driver,
       availability: { available: true, indexLagMs },
-      actorId: 'a'.repeat(24),
       scope: {} as PageListReadScope,
       viewer: { id: 'a'.repeat(24), username: 'reader' },
       authorization: { level: 'read', authority: 'legacy', allowedPolicyIds: [], allowedClaims: [], modelState: 'unavailable' },

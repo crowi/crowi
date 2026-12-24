@@ -575,7 +575,7 @@ export default defineConfig([
   readLayerDependencyGuard(['src/service/feed-query-plan.ts'], ['@crowi/api-contract', 'src/util/object-id'], 'The feed query compiler', [
     'src/util/page-type',
   ]),
-  readLayerDependencyGuard(['src/service/feed-search.ts'], ['src/service/feed-cursor', 'src/service/feed-query-plan'], 'The keyword feed evaluator', [
+  readLayerDependencyGuard(['src/service/feed-search.ts'], ['src/service/feed-cursor', 'src/service/feed-query-plan', 'src/util/object-id'], 'The keyword feed evaluator', [
     '@crowi/api-contract',
     '@crowi/plugin-api',
     'src/repository/page-repository',

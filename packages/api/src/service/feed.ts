@@ -408,7 +408,6 @@ export const createFeedServices = (deps: FeedServiceDependencies): FeedServices 
     return evaluateKeywordFeed({
       driver,
       availability,
-      actorId,
       scope,
       ...viewer,
       plan,

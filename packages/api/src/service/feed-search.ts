@@ -5,6 +5,7 @@ import type { DatedFeedPosition, PageListRowSource, PageRepository } from 'src/r
 import { type FeedPosition, positionOfPageRow } from 'src/service/feed-cursor';
 import { type FeedKeywordPlan, type FeedQueryPlan, keywordPathHint } from 'src/service/feed-query-plan';
 import type { PageListReadScope } from 'src/service/page-list-read-scope';
+import { isValidObjectId } from 'src/util/object-id';
 
 /**
  * RFC-0027 — keyword feeds. The search driver supplies candidate positions newest first; which of them are returned is
@@ -14,7 +15,6 @@ import type { PageListReadScope } from 'src/service/page-list-read-scope';
 export const FEED_SEARCH_PAGE_SIZE = 200;
 export const FEED_SEARCH_MAX_CALLS = 5;
 
-const PAGE_ID = /^[0-9a-f]{24}$/;
 // Sorts above every page id: `(upperBound, this)` is a position no page stands at.
 const MAX_PAGE_ID = 'f'.repeat(24);
 const MAX_DATE_MS = 8_640_000_000_000_000;
@@ -30,7 +30,6 @@ export type FeedSearchViewerResolver = (
 export type KeywordFeedEvaluationInput = Readonly<{
   driver: SearchDriver;
   availability: Extract<FeedKeywordAvailability, { available: true }>;
-  actorId: string;
   scope: PageListReadScope;
   viewer: SearchQueryViewer;
   authorization: SearchAuthorizationFilter;
@@ -98,8 +97,8 @@ const broken = (): never => {
 };
 
 const readPosition = (value: unknown): DatedFeedPosition => {
-  const { updatedAt, id } = (value ?? {}) as { updatedAt?: unknown; id?: unknown };
-  if (typeof updatedAt !== 'string' || typeof id !== 'string' || !PAGE_ID.test(id)) return broken();
+  const { updatedAt, id } = (value ?? {}) as { updatedAt?: unknown; id?: string };
+  if (typeof updatedAt !== 'string' || !isValidObjectId(id)) return broken();
   const at = new Date(updatedAt);
   if (Number.isNaN(at.getTime()) || at.toISOString() !== updatedAt) return broken();
   return { updatedAt: at, id };

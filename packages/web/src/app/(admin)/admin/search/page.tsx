@@ -13,8 +13,6 @@ import { getLocale } from '@paraglide/runtime.js';
 
 const REBUILD_COMMAND = 'crowi-admin rebuild search';
 const SEARCH_WORK_COMMAND = 'crowi-admin rebuild search-work';
-// The drivers that keep their own index, whose failed writes are held as search work.
-const INDEXED_DRIVERS = new Set(['elasticsearch', 'opensearch']);
 
 const KEYWORD_FEEDS_UNAVAILABLE: Record<FeedKeywordUnavailableCode, () => string> = {
   unsupported: () => m['admin.search.keyword_unsupported'](),
@@ -86,7 +84,7 @@ function Command({ children }: { children: string }) {
 
 /** Whether saved feeds with a keyword can be evaluated, and what an operator of an indexed driver checks when they lag. */
 function KeywordFeedsNote({ active }: { active: ActiveSearchDriver }) {
-  const { keywordFeeds, driverName } = active;
+  const { keywordFeeds, supportsRebuild } = active;
   // An api that does not report keyword feeds shows nothing about them.
   if (!keywordFeeds) return null;
   const code = keywordFeeds.unavailableCode;
@@ -101,7 +99,8 @@ function KeywordFeedsNote({ active }: { active: ActiveSearchDriver }) {
           <Command>{REBUILD_COMMAND}</Command>
         </p>
       )}
-      {INDEXED_DRIVERS.has(driverName) && (
+      {/* A driver that can be rebuilt keeps its own index, whose failed writes are held as search work. */}
+      {supportsRebuild && (
         <p className="text-muted-foreground">
           {m['admin.search.search_work_hint']()} <Command>{SEARCH_WORK_COMMAND}</Command>{' '}
           <a
