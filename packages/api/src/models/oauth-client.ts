@@ -15,8 +15,8 @@ import Crowi from 'src/crowi';
  * `source: 'cimd'` rows are external clients identified by an `https:` URL as
  * `client_id` (RFC-0022 §5). Whether such a row is accepted depends on its
  * `status` and the administrator's policy — read rows through
- * `service/oauth-client-resolver.ts`, never directly. Their redirect set is the
- * approved snapshot, not `redirectUris`.
+ * `service/oauth-client-resolver.ts`, never directly. Their redirect set is
+ * `approvedRedirectUris`, not `redirectUris`.
  */
 export type OAuthClientType = 'public' | 'confidential';
 export type OAuthClientSource = 'seeded' | 'cimd';
@@ -45,15 +45,12 @@ export interface OAuthClientDocument extends Document {
   firstParty: boolean;
   source: OAuthClientSource;
   status: OAuthClientStatus;
-  /** Name and redirect set as of the approval; the only values an external client is judged by. */
+  /** Name and redirect set of the last verified metadata document; the only values an external client is judged by. */
   approvedName: string | null;
   approvedRedirectUris: string[];
   lastMetadata: OAuthClientMetadataSnapshot | null;
   metadataHost: string | null;
   requestedBy: Types.ObjectId | null;
-  addedBy: Types.ObjectId | null;
-  approvedBy: Types.ObjectId | null;
-  approvedAt: Date | null;
   revokedBy: Types.ObjectId | null;
   revokedAt: Date | null;
   lastAuthorizedAt: Date | null;
@@ -76,12 +73,10 @@ export interface OAuthClientModel extends Model<OAuthClientDocument> {
   findByClientId(clientId: string): Promise<OAuthClientDocument | null>;
   /** Rows with a known `source` and `status`, seeded first, then newest first. */
   listForInventory(limit: number): Promise<OAuthClientDocument[]>;
-  /** `pending` (with fetched metadata) -> `active`, snapshotting name and redirect set. */
-  approveCimdClient(clientId: string, adminId: Types.ObjectId): Promise<OAuthClientLifecycleResult>;
+  /** `pending` (with fetched metadata) -> `active`, taking name and redirect set from the stored metadata. */
+  activatePendingCimdClient(clientId: string): Promise<void>;
   /** `pending` | `active` -> `revoked`. Nothing leaves `revoked`. */
   revokeCimdClient(clientId: string, adminId: Types.ObjectId): Promise<OAuthClientLifecycleResult>;
-  /** `active` -> `pending`, keeping the approval snapshot. */
-  returnCimdClientToPending(clientId: string): Promise<OAuthClientLifecycleResult>;
 }
 
 const metadataSnapshotSchema = new Schema<OAuthClientMetadataSnapshot>(
@@ -154,9 +149,6 @@ export default (_crowi: Crowi) => {
     lastMetadata: { type: metadataSnapshotSchema, default: null },
     metadataHost: { type: String, default: null },
     requestedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
-    addedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
-    approvedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
-    approvedAt: { type: Date, default: null },
     revokedBy: { type: Schema.Types.ObjectId, ref: 'User', default: null },
     revokedAt: { type: Date, default: null },
     lastAuthorizedAt: { type: Date, default: null },
@@ -191,39 +183,19 @@ export default (_crowi: Crowi) => {
     return { ok: false, reason: current?.source === 'cimd' ? 'wrong_state' : 'not_found' };
   };
 
-  schema.statics.approveCimdClient = async function (clientId: string, adminId: Types.ObjectId): Promise<OAuthClientLifecycleResult> {
-    // A pipeline update so the snapshot is taken from `lastMetadata` in the same write.
-    const updated = await OAuthClient.findOneAndUpdate(
+  schema.statics.activatePendingCimdClient = async function (clientId: string): Promise<void> {
+    // A pipeline update so the values are taken from `lastMetadata` in the same write.
+    await OAuthClient.updateOne(
       { clientId, source: 'cimd', status: 'pending', lastMetadata: { $ne: null } },
-      [
-        {
-          $set: {
-            status: 'active',
-            approvedName: '$lastMetadata.clientName',
-            approvedRedirectUris: '$lastMetadata.redirectUris',
-            approvedBy: adminId,
-            approvedAt: new Date(),
-          },
-        },
-      ],
-      { returnDocument: 'after', updatePipeline: true },
+      [{ $set: { status: 'active', approvedName: '$lastMetadata.clientName', approvedRedirectUris: '$lastMetadata.redirectUris' } }],
+      { updatePipeline: true },
     ).exec();
-    return transitionResult(clientId, updated);
   };
 
   schema.statics.revokeCimdClient = async function (clientId: string, adminId: Types.ObjectId): Promise<OAuthClientLifecycleResult> {
     const updated = await OAuthClient.findOneAndUpdate(
       { clientId, source: 'cimd', status: { $in: ['pending', 'active'] } },
       { $set: { status: 'revoked', revokedBy: adminId, revokedAt: new Date() } },
-      { returnDocument: 'after' },
-    ).exec();
-    return transitionResult(clientId, updated);
-  };
-
-  schema.statics.returnCimdClientToPending = async function (clientId: string): Promise<OAuthClientLifecycleResult> {
-    const updated = await OAuthClient.findOneAndUpdate(
-      { clientId, source: 'cimd', status: 'active' },
-      { $set: { status: 'pending' } },
       { returnDocument: 'after' },
     ).exec();
     return transitionResult(clientId, updated);

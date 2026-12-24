@@ -57,7 +57,7 @@ export const authorizeContextRoute = createRoute({
       content: { 'application/json': { schema: AuthorizeContextResponseSchema } },
     },
     400: {
-      description: 'Invalid request / scope / client, or a client awaiting approval (RFC 6749 §4.1.2.1)',
+      description: 'Invalid request / scope / client (RFC 6749 §4.1.2.1)',
       content: { 'application/json': { schema: OAuthErrorSchema } },
     },
     403: {

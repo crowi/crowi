@@ -10,7 +10,6 @@ export const OAUTH_AUTHORIZE_INIT = { init: { credentials: 'include' as const } 
 /** How the server answered an authorization request, one variant per screen. */
 export type AuthorizeContextOutcome =
   | { kind: 'ok'; context: AuthorizeContextResponse }
-  | { kind: 'pending' }
   | { kind: 'unusable' }
   | { kind: 'unavailable' }
   | { kind: 'invalid' }
@@ -28,7 +27,6 @@ async function createAuthorizeContext(request: AuthorizeContextRequest): Promise
     if (response.status === 503) return { kind: 'unavailable' };
     if (response.status === 400) {
       const { error } = await response.json();
-      if (error === 'unauthorized_client') return { kind: 'pending' };
       if (error === 'invalid_client') return { kind: 'unusable' };
       return { kind: 'invalid' };
     }
@@ -41,7 +39,7 @@ async function createAuthorizeContext(request: AuthorizeContextRequest): Promise
 /**
  * Ask the server to validate the authorization request once. Every answer is
  * data, never a thrown error, and is never refetched by itself: each call
- * creates a context (and may record an external client as pending).
+ * creates a context (and may record or update an external client).
  * `refetch` is how a spent context is replaced.
  */
 export function useOAuthAuthorizeContext(request: AuthorizeContextRequest | null) {

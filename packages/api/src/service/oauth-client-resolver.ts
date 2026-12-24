@@ -6,13 +6,14 @@
  */
 import type { Scope } from '@crowi/api-contract';
 import Debug from 'debug';
+import type { Types } from 'mongoose';
 
 import type Crowi from 'src/crowi';
 import type { OAuthClientSource, OAuthClientStatus } from 'src/models/oauth-client';
 
 import { type ExternalOAuthPolicy, permittedExternalScopes, readExternalOAuthPolicy } from './external-oauth-policy';
-import { type CimdActor, resolveCimdClientWithMetadata } from './oauth-cimd/resolve';
-import { type OAuthClientResolution, readOAuthClientRecord, toOAuthClientResolution } from './oauth-client-record';
+import { resolveCimdClientWithMetadata } from './oauth-cimd/resolve';
+import { CROWI_MCP_SCOPES, type OAuthClientResolution, readOAuthClientRecord, toOAuthClientResolution } from './oauth-client-record';
 
 export { narrowToPermittedScopes, type OAuthClientResolution } from './oauth-client-record';
 export type { OAuthClientSource, OAuthClientStatus };
@@ -20,7 +21,7 @@ export type { OAuthClientSource, OAuthClientStatus };
 const debug = Debug('crowi:service:oauth-client-resolver');
 
 /** `fetch` retrieves an external client's metadata document first; `record` never leaves the database. */
-export type ResolveOAuthClientMode = { kind: 'record' } | { kind: 'fetch'; actor: CimdActor };
+export type ResolveOAuthClientMode = { kind: 'record' } | { kind: 'fetch'; userId: Types.ObjectId };
 /** `unavailable`: the metadata document could not be fetched right now. */
 export type ResolveOAuthClientResult = { ok: true; client: OAuthClientResolution } | { ok: false; reason: 'unknown' | 'unavailable' };
 
@@ -32,7 +33,7 @@ export type OAuthClientAdmission =
 /** A database failure throws; it is never reported as `unknown`. */
 export async function resolveOAuthClient(crowi: Crowi, clientId: string, mode: ResolveOAuthClientMode = { kind: 'record' }): Promise<ResolveOAuthClientResult> {
   if (mode.kind === 'fetch') {
-    const outcome = await resolveCimdClientWithMetadata(crowi, clientId, mode.actor);
+    const outcome = await resolveCimdClientWithMetadata(crowi, clientId, mode.userId);
     if (outcome.kind === 'resolved') return { ok: true, client: outcome.client };
     // A seeded client has no document: it falls through to its record.
     if (outcome.kind !== 'seeded') return { ok: false, reason: outcome.kind === 'unavailable' ? 'unavailable' : 'unknown' };
@@ -41,16 +42,22 @@ export async function resolveOAuthClient(crowi: Crowi, clientId: string, mode: R
   return client ? { ok: true, client } : { ok: false, reason: 'unknown' };
 }
 
-/** Whether `client` may use `path`. An external client is never admitted without a policy. */
+/**
+ * Whether `client` may use `path`. An external client is never admitted without a policy.
+ * An MCP-only client never uses the device flow: its tokens would not be bound to MCP.
+ */
 export function admitOAuthClient(client: OAuthClientResolution, policy: ExternalOAuthPolicy | null, path: OAuthClientPath): boolean {
-  if (client.source === 'seeded') return true;
+  if (client.source === 'seeded') return !(client.mcpOnly && path === 'device');
   if (policy === null || path === 'device') return false;
   if (!policy.enabled || client.metadataHost === null || !policy.allowedHosts.includes(client.metadataHost)) return false;
-  // A client returned to `pending` keeps its existing connections; only new authorizations stop.
+  // A `pending` row left by an earlier build keeps its existing connections; the next authorization activates it.
   return path === 'authorize' ? client.status === 'active' : client.status !== 'revoked';
 }
 
-/** Resolve and admit in one step. Seeded clients never cause a policy read. */
+/**
+ * Resolve and admit in one step. Seeded clients never cause a policy read; an
+ * MCP-only seeded client (`crowi-mcp`) is held to its fixed scopes instead.
+ */
 export async function resolveAdmittedOAuthClient(
   crowi: Crowi,
   clientId: string,
@@ -62,7 +69,8 @@ export async function resolveAdmittedOAuthClient(
   const { client } = resolved;
   const policy = client.source === 'cimd' ? await readExternalOAuthPolicy(crowi) : null;
   if (!admitOAuthClient(client, policy, path)) return { ok: false };
-  return { ok: true, client, permittedScopes: policy ? permittedExternalScopes(policy) : null };
+  if (policy) return { ok: true, client, permittedScopes: permittedExternalScopes(policy) };
+  return { ok: true, client, permittedScopes: client.mcpOnly ? CROWI_MCP_SCOPES : null };
 }
 
 /**

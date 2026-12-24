@@ -3376,6 +3376,101 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/me/mcp-connection": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The scope cap and the external AI service hosts allowed on this wiki */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description MCP connection guidance for the current user */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            /** @enum {string} */
+                            scopeCap: "read" | "read_write";
+                            externalHosts: string[];
+                        };
+                    };
+                };
+                /** @description Authentication required */
+                401: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "AUTHENTICATION_REQUIRED";
+                                /** @enum {string} */
+                                message: "Authentication is required";
+                                redirectTo?: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Only available from a web session, or the account is not active */
+                403: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "FORBIDDEN";
+                                message: string;
+                            };
+                        } | {
+                            error: {
+                                /** @enum {string} */
+                                code: "USER_REGISTERED" | "USER_SUSPENDED" | "USER_INVITED";
+                                message: string;
+                                redirectTo: string;
+                            };
+                        };
+                    };
+                };
+                /** @description Internal server error */
+                500: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content: {
+                        "application/json": {
+                            error: {
+                                /** @enum {string} */
+                                code: "INTERNAL_ERROR";
+                                /** @enum {string} */
+                                message: "Internal server error";
+                            };
+                        };
+                    };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/oauth/authorize/context": {
         parameters: {
             query?: never;
@@ -3439,7 +3534,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description Invalid request / scope / client, or a client awaiting approval (RFC 6749 §4.1.2.1) */
+                /** @description Invalid request / scope / client (RFC 6749 §4.1.2.1) */
                 400: {
                     headers: {
                         [name: string]: unknown;
@@ -32533,23 +32628,9 @@ export interface paths {
                                 status: "pending" | "active" | "revoked";
                                 displayName: string | null;
                                 metadataHost: string | null;
-                                currentMetadataName: string | null;
                                 redirectUris: string[];
-                                publishedRedirectUris: string[] | null;
-                                /** Format: date-time */
-                                metadataFetchedAt: string | null;
                                 allowedScopes: string[];
                                 requestedBy: {
-                                    id: string;
-                                    name: string | null;
-                                    username: string | null;
-                                } | null;
-                                addedBy: {
-                                    id: string;
-                                    name: string | null;
-                                    username: string | null;
-                                } | null;
-                                approvedBy: {
                                     id: string;
                                     name: string | null;
                                     username: string | null;
@@ -32559,8 +32640,6 @@ export interface paths {
                                     name: string | null;
                                     username: string | null;
                                 } | null;
-                                /** Format: date-time */
-                                approvedAt: string | null;
                                 /** Format: date-time */
                                 revokedAt: string | null;
                                 /** Format: date-time */
@@ -32629,292 +32708,7 @@ export interface paths {
             };
         };
         put?: never;
-        /** Add an external client by its metadata document URL and approve it */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: {
-                content: {
-                    "application/json": {
-                        clientId: string;
-                    };
-                };
-            };
-            responses: {
-                /** @description Client added or already known */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            /** @enum {string} */
-                            outcome: "added" | "approved" | "updated";
-                            clientId: string;
-                        };
-                    };
-                };
-                /** @description Invalid request */
-                400: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            error: {
-                                /** @enum {string} */
-                                code: "VALIDATION_ERROR";
-                                message: string;
-                                details?: {
-                                    fieldErrors: {
-                                        [key: string]: string[];
-                                    };
-                                    formErrors: string[];
-                                };
-                            };
-                        };
-                    };
-                };
-                /** @description Authentication required */
-                401: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            error: {
-                                /** @enum {string} */
-                                code: "AUTHENTICATION_REQUIRED";
-                                /** @enum {string} */
-                                message: "Authentication is required";
-                                redirectTo?: string;
-                            };
-                        };
-                    };
-                };
-                /** @description Admin permission required */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            error: {
-                                /** @enum {string} */
-                                code: "ADMIN_REQUIRED";
-                                /** @enum {string} */
-                                message: "Admin permission required";
-                                redirectTo?: string;
-                            };
-                        };
-                    };
-                };
-                /** @description Refused for the reason in `error.reason` */
-                409: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            error: {
-                                /** @enum {string} */
-                                code: "CONFLICT";
-                                message: string;
-                                /** @enum {string} */
-                                reason: "seeded" | "revoked" | "disabled" | "host-not-allowed" | "invalid-document" | "unusable-record" | "metadata-changed" | "wrong-state";
-                            };
-                        };
-                    };
-                };
-                /** @description Internal server error */
-                500: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            error: {
-                                /** @enum {string} */
-                                code: "INTERNAL_ERROR";
-                                /** @enum {string} */
-                                message: "Internal server error";
-                            };
-                        };
-                    };
-                };
-                /** @description The metadata document cannot be fetched right now */
-                503: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            error: {
-                                /** @enum {string} */
-                                code: "SERVICE_UNAVAILABLE";
-                                feature: string;
-                                message: string;
-                            };
-                        };
-                    };
-                };
-            };
-        };
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/admin/ai-integrations/clients/approve": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /** Approve a pending external client */
-        post: {
-            parameters: {
-                query?: never;
-                header?: never;
-                path?: never;
-                cookie?: never;
-            };
-            requestBody?: {
-                content: {
-                    "application/json": {
-                        clientId: string;
-                        publishedRedirectUris: string[];
-                        metadataName: string;
-                    };
-                };
-            };
-            responses: {
-                /** @description Approved */
-                200: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            clientId: string;
-                            /** @enum {string} */
-                            status: "active" | "revoked";
-                        };
-                    };
-                };
-                /** @description Invalid request */
-                400: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            error: {
-                                /** @enum {string} */
-                                code: "VALIDATION_ERROR";
-                                message: string;
-                                details?: {
-                                    fieldErrors: {
-                                        [key: string]: string[];
-                                    };
-                                    formErrors: string[];
-                                };
-                            };
-                        };
-                    };
-                };
-                /** @description Authentication required */
-                401: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            error: {
-                                /** @enum {string} */
-                                code: "AUTHENTICATION_REQUIRED";
-                                /** @enum {string} */
-                                message: "Authentication is required";
-                                redirectTo?: string;
-                            };
-                        };
-                    };
-                };
-                /** @description Admin permission required */
-                403: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            error: {
-                                /** @enum {string} */
-                                code: "ADMIN_REQUIRED";
-                                /** @enum {string} */
-                                message: "Admin permission required";
-                                redirectTo?: string;
-                            };
-                        };
-                    };
-                };
-                /** @description No such external client */
-                404: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            error: {
-                                /** @enum {string} */
-                                code: "NOT_FOUND";
-                                message: string;
-                            };
-                        };
-                    };
-                };
-                /** @description Refused for the reason in `error.reason` */
-                409: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            error: {
-                                /** @enum {string} */
-                                code: "CONFLICT";
-                                message: string;
-                                /** @enum {string} */
-                                reason: "seeded" | "revoked" | "disabled" | "host-not-allowed" | "invalid-document" | "unusable-record" | "metadata-changed" | "wrong-state";
-                            };
-                        };
-                    };
-                };
-                /** @description Internal server error */
-                500: {
-                    headers: {
-                        [name: string]: unknown;
-                    };
-                    content: {
-                        "application/json": {
-                            error: {
-                                /** @enum {string} */
-                                code: "INTERNAL_ERROR";
-                                /** @enum {string} */
-                                message: "Internal server error";
-                            };
-                        };
-                    };
-                };
-            };
-        };
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -33041,7 +32835,7 @@ export interface paths {
                                 code: "CONFLICT";
                                 message: string;
                                 /** @enum {string} */
-                                reason: "seeded" | "revoked" | "disabled" | "host-not-allowed" | "invalid-document" | "unusable-record" | "metadata-changed" | "wrong-state";
+                                reason: "wrong-state";
                             };
                         };
                     };
@@ -42232,6 +42026,11 @@ export interface components {
                 /** @enum {string|null} */
                 clientStatus: "active" | "pending" | "revoked" | "unknown" | null;
             }[];
+        };
+        McpConnectionResponse: {
+            /** @enum {string} */
+            scopeCap: "read" | "read_write";
+            externalHosts: string[];
         };
         UserPublic: {
             _id: string;

@@ -139,6 +139,32 @@ describe('AC-2: overlap is a conflict', () => {
   });
 });
 
+describe('blank lines at the end of the live text', () => {
+  const typed = BASE.replace('two', 'two typed');
+
+  test.each([
+    ['removed, then the last line is edited', typed.replace(/\n$/, ''), BASE.replace('four', 'FOUR'), 'one\n\ntwo typed\n\nthree\n\nFOUR'],
+    ['added, then the last line is edited', `${typed}\n\n`, BASE.replace('four', 'FOUR'), 'one\n\ntwo typed\n\nthree\n\nFOUR\n\n\n'],
+    ['removed, then lines are appended', typed.replace(/\n$/, ''), `${BASE}\nfive\n`, 'one\n\ntwo typed\n\nthree\n\nfour\n\nfive\n'],
+    ['added, then lines are appended', `${typed}\n`, `${BASE}\nfive\n`, 'one\n\ntwo typed\n\nthree\n\nfour\n\nfive\n\n'],
+    ['removed, then the last line is deleted', typed.replace(/\n$/, ''), BASE.replace('\nfour\n', ''), 'one\n\ntwo typed\n\nthree\n'],
+  ])('%s', async (_name, ours, theirs, merged) => {
+    await expectClean(BASE, ours, theirs, merged);
+  });
+
+  test('typing on the last line still conflicts with an edit of it', async () => {
+    await expectConflict(BASE, BASE.replace('four\n', 'four typed'), BASE.replace('four', 'FOUR'));
+    await expectConflict(BASE, `${BASE}typed`, BASE.replace('four', 'FOUR'));
+  });
+
+  test('a change already applied is not applied again after the blank lines changed', async () => {
+    const theirs = `${BASE}\nfive\n`;
+    for (const ours of [theirs.replace(/\n$/, ''), `${theirs}\n\n`]) {
+      expect(await mergeThreeWay({ base: BASE, ours, theirs })).toEqual({ kind: 'clean', merged: ours, ops: [] });
+    }
+  });
+});
+
 describe('AC-3: newlines and limits', () => {
   test('a CRLF revision does not conflict with the LF text it was seeded as', async () => {
     const stored = 'one\r\ntwo\r\n\r\nthree\r\n';

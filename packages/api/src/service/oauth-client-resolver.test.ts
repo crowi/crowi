@@ -1,12 +1,14 @@
 import { crowi } from 'src/test/setup';
 
 import type { ExternalOAuthPolicy } from './external-oauth-policy';
+import * as policyModule from './external-oauth-policy';
 import * as resolverModule from './oauth-client-resolver';
 import {
   admitOAuthClient,
   type OAuthClientPath,
   type OAuthClientResolution,
   type OAuthClientStatus,
+  resolveAdmittedOAuthClient,
   resolveOAuthClient,
   resolveOAuthClientSummaries,
 } from './oauth-client-resolver';
@@ -26,6 +28,7 @@ const resolution = (over: Partial<OAuthClientResolution>): OAuthClientResolution
   trusted: false,
   firstParty: false,
   status: 'active',
+  mcpOnly: true,
   ...over,
 });
 
@@ -72,8 +75,10 @@ describe('oauth client resolver', () => {
     };
     for (const [label, policy, policyOpen] of policies) {
       for (const path of PATHS) {
-        const seeded = resolution({ source: 'seeded', clientId: 'crowi-cli', metadataHost: null });
+        const seeded = resolution({ source: 'seeded', clientId: 'crowi-cli', metadataHost: null, mcpOnly: false });
         expect([label, path, admitOAuthClient(seeded, policy, path)]).toEqual([label, path, true]);
+        const mcp = resolution({ source: 'seeded', clientId: 'crowi-mcp', metadataHost: null, firstParty: true });
+        expect([label, path, 'crowi-mcp', admitOAuthClient(mcp, policy, path)]).toEqual([label, path, 'crowi-mcp', path !== 'device']);
         for (const status of ['pending', 'active', 'revoked'] as const) {
           const expected = policyOpen && externalAllowed[status].includes(path);
           expect([label, path, status, admitOAuthClient(resolution({ status }), policy, path)]).toEqual([label, path, status, expected]);
@@ -124,6 +129,7 @@ describe('oauth client resolver', () => {
         trusted: false,
         firstParty: false,
         status: 'pending',
+        mcpOnly: true,
       },
     });
     await Client().collection.updateOne({ clientId: CIMD }, { $set: { approvedName: 'ChatGPT' } });
@@ -131,6 +137,39 @@ describe('oauth client resolver', () => {
 
     jest.spyOn(Client(), 'findByClientId').mockRejectedValueOnce(new Error('db down'));
     await expect(resolveOAuthClient(crowi, CIMD)).rejects.toThrow('db down');
+  });
+
+  it('crowi-mcp resolves with fixed trust, redirects and scopes whatever its row says, and only seeded crowi-cli is general-API', async () => {
+    await insert('crowi-mcp', {
+      source: 'seeded',
+      firstParty: false,
+      trusted: true,
+      redirectUris: ['https://evil.example/cb'],
+      allowedScopes: ['write', 'attachments:write'],
+    });
+    await insert('crowi-cli', { source: 'seeded', firstParty: true });
+    expect(await resolveOAuthClient(crowi, 'crowi-mcp')).toMatchObject({
+      ok: true,
+      client: {
+        redirectUris: ['http://127.0.0.1', 'http://localhost'],
+        allowedScopes: ['pages:read', 'pages:write'],
+        trusted: false,
+        firstParty: true,
+        mcpOnly: true,
+      },
+    });
+    expect(await resolveOAuthClient(crowi, 'crowi-cli')).toMatchObject({ ok: true, client: { mcpOnly: false } });
+
+    const readPolicy = jest.spyOn(policyModule, 'readExternalOAuthPolicy');
+    for (const path of PATHS) {
+      const admission = await resolveAdmittedOAuthClient(crowi, 'crowi-mcp', path);
+      expect([path, admission]).toEqual([
+        path,
+        path === 'device' ? { ok: false } : expect.objectContaining({ ok: true, permittedScopes: ['pages:read', 'pages:write'] }),
+      ]);
+      expect([path, await resolveAdmittedOAuthClient(crowi, 'crowi-cli', path)]).toEqual([path, expect.objectContaining({ ok: true, permittedScopes: null })]);
+    }
+    expect(readPolicy).not.toHaveBeenCalled();
   });
 
   it('resolveOAuthClientSummaries uses the shared record conversion and returns null on failure', async () => {

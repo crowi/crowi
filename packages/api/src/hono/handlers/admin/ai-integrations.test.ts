@@ -5,7 +5,6 @@ import request from 'supertest';
 
 import type { UserDocument } from 'src/models/user';
 import { EXTERNAL_OAUTH_POLICY_KEY } from 'src/service/external-oauth-policy';
-import * as cimdResolve from 'src/service/oauth-cimd/resolve';
 import { type ConfigRow, restoreCrowiConfig, snapshotCrowiConfig } from 'src/test/config-snapshot';
 import { app, crowi } from 'src/test/setup';
 import { authHeaders, createTestUser } from 'src/test/test-helpers';
@@ -23,16 +22,10 @@ const CLIENT_KEYS = [
   'status',
   'displayName',
   'metadataHost',
-  'currentMetadataName',
   'redirectUris',
-  'publishedRedirectUris',
-  'metadataFetchedAt',
   'allowedScopes',
   'requestedBy',
-  'addedBy',
-  'approvedBy',
   'revokedBy',
-  'approvedAt',
   'revokedAt',
   'lastAuthorizedAt',
   'lastUsedAt',
@@ -99,9 +92,6 @@ describe('Routes /api/admin/ai-integrations (Hono)', () => {
     lastMetadata: { clientName: 'ChatGPT', redirectUris: [CALLBACK], fetchedAt: new Date('2026-01-01T00:00:00Z') },
     metadataHost: 'chatgpt.com',
     requestedBy: null,
-    addedBy: null,
-    approvedBy: null,
-    approvedAt: null,
     revokedBy: null,
     revokedAt: null,
     lastAuthorizedAt: null,
@@ -134,12 +124,9 @@ describe('Routes /api/admin/ai-integrations (Hono)', () => {
       ['get', ''],
       ['put', '', { enabled: true, allowedHosts: ['chatgpt.com'], scopeCap: 'read' }],
       ['get', '/clients'],
-      ['post', '/clients', { clientId: CIMD }],
-      ['post', '/clients/approve', { clientId: CIMD, publishedRedirectUris: [CALLBACK], metadataName: 'ChatGPT' }],
       ['post', '/clients/revoke', { clientId: CIMD }],
       ['get', `/connections?clientId=${encodeURIComponent(CIMD)}`],
     ];
-    const add = jest.spyOn(cimdResolve, 'addOAuthClientByUrl');
     const callers: Array<[token: string | null, status: number, code: string]> = [
       [null, 401, 'AUTHENTICATION_REQUIRED'],
       [memberToken, 403, 'ADMIN_REQUIRED'],
@@ -154,8 +141,19 @@ describe('Routes /api/admin/ai-integrations (Hono)', () => {
         expect([method, path, res.status, res.body.error?.code]).toEqual([method, path, status, code]);
       }
     }
-    expect(add).not.toHaveBeenCalled();
     expect(await policyRow()).toBeNull();
+    expect(await Client().findOne({ clientId: CIMD }).lean().exec()).toEqual(before);
+  });
+
+  it('has no route to add or approve a client', async () => {
+    await insertClient();
+    const before = await Client().findOne({ clientId: CIMD }).lean().exec();
+    for (const [path, body] of [
+      ['/clients', { clientId: CIMD }],
+      ['/clients/approve', { clientId: CIMD, publishedRedirectUris: [CALLBACK], metadataName: 'ChatGPT' }],
+    ] as const) {
+      expect([path, (await post(path, body)).status]).toEqual([path, 404]);
+    }
     expect(await Client().findOne({ clientId: CIMD }).lean().exec()).toEqual(before);
   });
 
@@ -201,22 +199,28 @@ describe('Routes /api/admin/ai-integrations (Hono)', () => {
   });
 
   it('lists seeded and metadata-document clients with inventory fields as text', async () => {
-    const gone = new Types.ObjectId();
     await insertClient({
       status: 'active',
       approvedName: HOSTILE_NAME,
       approvedRedirectUris: [CALLBACK],
-      lastMetadata: { clientName: 'Renamed', redirectUris: [CALLBACK, 'https://chatgpt.com/new'], fetchedAt: new Date('2026-02-01T00:00:00Z') },
+      lastMetadata: { clientName: HOSTILE_NAME, redirectUris: [CALLBACK], fetchedAt: new Date('2026-02-01T00:00:00Z') },
       requestedBy: member._id,
-      addedBy: gone,
+      // Written by an earlier build; never read.
+      addedBy: new Types.ObjectId(),
       approvedBy: admin._id,
-      approvedAt: new Date('2026-01-02T00:00:00Z'),
       createdAt: new Date('2026-01-01T00:00:00Z'),
     });
-    const unapproved = 'https://claude.ai/oauth/client.json';
-    await insertClient({ clientId: unapproved, metadataHost: 'claude.ai', createdAt: new Date('2025-01-01T00:00:00Z') });
-    const unchanged = 'https://same.example.com/client.json';
-    await insertClient({ clientId: unchanged, status: 'active', approvedName: 'ChatGPT', createdAt: new Date('2024-01-01T00:00:00Z') });
+    const pending = 'https://claude.ai/oauth/client.json';
+    await insertClient({ clientId: pending, metadataHost: 'claude.ai', createdAt: new Date('2025-01-01T00:00:00Z') });
+    const revoked = 'https://same.example.com/client.json';
+    await insertClient({
+      clientId: revoked,
+      status: 'revoked',
+      approvedName: 'Gone',
+      revokedBy: admin._id,
+      revokedAt: new Date('2026-03-01T00:00:00Z'),
+      createdAt: new Date('2024-01-01T00:00:00Z'),
+    });
     await insertClient({ clientId: 'https://nosource.example.com/c', source: undefined });
     await insertClient({ clientId: 'https://archived.example.com/c', status: 'archived' });
     await insertClient({ clientId: 'https://trusted.example.com/c', trusted: true });
@@ -227,33 +231,31 @@ describe('Routes /api/admin/ai-integrations (Hono)', () => {
     expect(res.body.truncated).toBe(false);
     const { clients } = res.body;
     expect(clients.map((client: { source: string }) => client.source)).toEqual([...seededIds.map(() => 'seeded'), 'cimd', 'cimd', 'cimd']);
-    expect(clients.map((client: { clientId: string }) => client.clientId).slice(seededIds.length)).toEqual([CIMD, unapproved, unchanged]);
+    expect(clients.map((client: { clientId: string }) => client.clientId).slice(seededIds.length)).toEqual([CIMD, pending, revoked]);
     for (const client of clients) expect(Object.keys(client).sort()).toEqual(CLIENT_KEYS);
     expect(res.text).not.toMatch(/secretHash|tokenHash|familyId/);
 
     const byId = new Map(clients.map((client: { clientId: string }) => [client.clientId, client]));
     expect(byId.get(CIMD)).toMatchObject({
+      status: 'active',
       displayName: HOSTILE_NAME,
       metadataHost: 'chatgpt.com',
-      currentMetadataName: 'Renamed',
       redirectUris: [CALLBACK],
-      publishedRedirectUris: [CALLBACK, 'https://chatgpt.com/new'],
-      metadataFetchedAt: '2026-02-01T00:00:00.000Z',
       requestedBy: { id: member._id.toString(), name: 'AI Member', username: 'aiMember' },
-      addedBy: { id: gone.toString(), name: null, username: null },
-      approvedBy: { id: admin._id.toString(), name: 'AI Admin', username: 'aiAdmin' },
       revokedBy: null,
-      approvedAt: '2026-01-02T00:00:00.000Z',
       createdAt: '2026-01-01T00:00:00.000Z',
     });
-    expect(byId.get(unapproved)).toMatchObject({ displayName: null, currentMetadataName: 'ChatGPT', redirectUris: [] });
-    expect(byId.get(unchanged)).toMatchObject({ displayName: 'ChatGPT', currentMetadataName: null });
+    expect(byId.get(pending)).toMatchObject({ status: 'pending', displayName: null, redirectUris: [] });
+    expect(byId.get(revoked)).toMatchObject({
+      status: 'revoked',
+      displayName: 'Gone',
+      revokedBy: { id: admin._id.toString(), name: 'AI Admin', username: 'aiAdmin' },
+      revokedAt: '2026-03-01T00:00:00.000Z',
+    });
     const cli = await Client().findByClientId('crowi-cli');
     expect(byId.get('crowi-cli')).toMatchObject({
       displayName: cli?.name,
       redirectUris: [...(cli?.redirectUris ?? [])],
-      publishedRedirectUris: null,
-      currentMetadataName: null,
       lastAuthorizedAt: null,
       lastUsedAt: null,
     });
@@ -289,76 +291,24 @@ describe('Routes /api/admin/ai-integrations (Hono)', () => {
     expect(await countsOf()).toEqual({ connectionCount: 3, connectedUserCount: 2 });
   });
 
-  it('maps every add-by-URL outcome to its response', async () => {
-    const add = jest.spyOn(cimdResolve, 'addOAuthClientByUrl');
-    const send = async (kind: cimdResolve.AddOAuthClientByUrlResult['kind']) => {
-      add.mockResolvedValueOnce({ kind });
-      return post('/clients', { clientId: CIMD });
+  it('reports the last token issue as the last use, the newer of the row and the live tokens', async () => {
+    const at = (minute: number) => new Date(Date.UTC(2026, 0, 1, 0, minute));
+    await insertClient({ status: 'active', lastUsedAt: at(10) });
+    await insertTip({ createdAt: at(5) });
+    await insertTip({ clientId: 'crowi-cli', createdAt: at(1) });
+    await insertTip({ clientId: 'crowi-cli', createdAt: at(7) });
+    await insertTip({ clientId: 'crowi-cli', createdAt: at(30), revokedAt: new Date() });
+
+    const lastUsedOf = async () => {
+      const { clients } = (await get('/clients')).body as { clients: Array<{ clientId: string; lastUsedAt: string | null }> };
+      return Object.fromEntries(
+        clients.filter((client) => [CIMD, 'crowi-cli'].includes(client.clientId)).map((client) => [client.clientId, client.lastUsedAt]),
+      );
     };
+    expect(await lastUsedOf()).toEqual({ [CIMD]: at(10).toISOString(), 'crowi-cli': at(7).toISOString() });
 
-    for (const kind of ['added', 'approved', 'updated'] as const) {
-      const res = await send(kind);
-      expect([res.status, res.body]).toEqual([200, { outcome: kind, clientId: CIMD }]);
-    }
-    const [, passedClientId, passedAdminId] = add.mock.calls[0];
-    expect(passedClientId).toBe(CIMD);
-    expect(passedAdminId).toBeInstanceOf(Types.ObjectId);
-    expect(passedAdminId.toString()).toBe(admin._id.toString());
-
-    const invalid = await send('invalid-client-id');
-    expect(invalid.status).toBe(400);
-    expect(invalid.body.error).toMatchObject({ code: 'VALIDATION_ERROR', details: { fieldErrors: { clientId: ['invalid'] }, formErrors: [] } });
-
-    for (const kind of ['seeded', 'revoked', 'disabled', 'host-not-allowed', 'invalid-document', 'unusable-record'] as const) {
-      const res = await send(kind);
-      expect([res.status, res.body.error.code, res.body.error.reason]).toEqual([409, 'CONFLICT', kind]);
-    }
-
-    const unavailable = await send('unavailable');
-    expect(unavailable.status).toBe(503);
-    expect(unavailable.body.error).toMatchObject({ code: 'SERVICE_UNAVAILABLE', feature: 'client-metadata' });
-
-    add.mockRejectedValueOnce(new Error('db down'));
-    const failed = await post('/clients', { clientId: CIMD });
-    expect(failed.status).toBe(500);
-    expect(failed.body.error.code).toBe('INTERNAL_ERROR');
-  });
-
-  it('approves only the pending metadata the administrator saw', async () => {
-    const second = 'https://chatgpt.com/second';
-    const seen = { clientId: CIMD, publishedRedirectUris: [second, CALLBACK, second], metadataName: 'ChatGPT' };
-    const stored = async () => (await Client().findByClientId(CIMD))?.toObject();
-    const approve = (body: object = seen) => post('/clients/approve', body);
-
-    // A revalidation that only advances `fetchedAt` does not invalidate what was seen.
-    await insertClient({ lastMetadata: { clientName: 'ChatGPT', redirectUris: [CALLBACK, second], fetchedAt: new Date() } });
-
-    for (const changed of [{ publishedRedirectUris: [CALLBACK] }, { metadataName: 'Other' }]) {
-      const res = await approve({ ...seen, ...changed });
-      expect([res.status, res.body.error.reason]).toEqual([409, 'metadata-changed']);
-    }
-    expect((await stored())?.status).toBe('pending');
-
-    const ok = await approve();
-    expect([ok.status, ok.body]).toEqual([200, { clientId: CIMD, status: 'active' }]);
-    expect(await stored()).toMatchObject({ status: 'active', approvedName: 'ChatGPT', approvedRedirectUris: [CALLBACK, second], approvedBy: admin._id });
-
-    for (const status of ['active', 'revoked']) {
-      await Client().updateOne({ clientId: CIMD }, { $set: { status } });
-      const res = await approve({ ...seen, metadataName: 'stale' });
-      expect([res.status, res.body.error.reason]).toEqual([409, 'wrong-state']);
-    }
-
-    // Returned to pending after a redirect change: the new set replaces the snapshot.
-    const moved = 'https://chatgpt.com/moved';
-    await Client().updateOne({ clientId: CIMD }, { $set: { status: 'pending', 'lastMetadata.redirectUris': [moved] } });
-    expect((await approve({ ...seen, publishedRedirectUris: [moved] })).status).toBe(200);
-    expect((await stored())?.approvedRedirectUris).toEqual([moved]);
-
-    for (const clientId of ['crowi-cli', 'https://nowhere.example.com/c']) {
-      const res = await approve({ ...seen, clientId });
-      expect([res.status, res.body.error.code]).toEqual([404, 'NOT_FOUND']);
-    }
+    await insertTip({ createdAt: at(20) });
+    expect((await lastUsedOf())[CIMD]).toBe(at(20).toISOString());
   });
 
   it('revokes a client and lists its connections grouped by family', async () => {

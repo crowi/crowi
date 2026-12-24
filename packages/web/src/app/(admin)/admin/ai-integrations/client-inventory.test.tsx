@@ -1,15 +1,17 @@
 import type { AiIntegrationClient } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { act, cleanup, fireEvent, render, renderHook, screen, within } from '@testing-library/react';
+import { createElement, type PropsWithChildren } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { makeApiResponse } from '@/lib/test-utils/mocks';
 
 const hooks = vi.hoisted(() => ({
   clients: vi.fn(),
   connections: vi.fn(),
-  add: vi.fn(),
-  approve: vi.fn(),
   revoke: vi.fn(),
-  addPending: { value: false },
+  revokePost: vi.fn(),
   RequestError: class extends Error {
     constructor(
       readonly status: number,
@@ -24,14 +26,14 @@ vi.mock('@/lib/use-admin-ai-integrations', () => ({
   AiIntegrationRequestError: hooks.RequestError,
   useAdminAiIntegrationClients: hooks.clients,
   useAdminAiIntegrationConnections: hooks.connections,
-  useAddAdminAiIntegrationClient: () => ({ mutateAsync: hooks.add, isPending: hooks.addPending.value }),
-  useApproveAdminAiIntegrationClient: () => ({ mutateAsync: hooks.approve, isPending: false }),
   useRevokeAdminAiIntegrationClient: () => ({ mutateAsync: hooks.revoke, isPending: false }),
 }));
+vi.mock('@/lib/api-client', () => ({ apiClient: { admin: { 'ai-integrations': { clients: { revoke: { $post: hooks.revokePost } } } } } }));
 
 import { AiIntegrationClientInventory } from './client-inventory';
 
 const HOSTILE_NAME = '<img src=x onerror=alert(1)>';
+const DATE = '2026-01-02T03:04:05.000Z';
 
 const client = (over: Partial<AiIntegrationClient>): AiIntegrationClient => ({
   clientId: 'https://chatgpt.com/oauth/client.json',
@@ -39,16 +41,10 @@ const client = (over: Partial<AiIntegrationClient>): AiIntegrationClient => ({
   status: 'active',
   displayName: 'ChatGPT',
   metadataHost: 'chatgpt.com',
-  currentMetadataName: null,
   redirectUris: ['https://chatgpt.com/cb'],
-  publishedRedirectUris: ['https://chatgpt.com/cb'],
-  metadataFetchedAt: '2026-01-01T00:00:00.000Z',
   allowedScopes: ['pages:read'],
   requestedBy: null,
-  addedBy: null,
-  approvedBy: { id: 'u1', name: 'Admin', username: 'admin' },
   revokedBy: null,
-  approvedAt: '2026-01-02T00:00:00.000Z',
   revokedAt: null,
   lastAuthorizedAt: null,
   lastUsedAt: null,
@@ -57,92 +53,193 @@ const client = (over: Partial<AiIntegrationClient>): AiIntegrationClient => ({
   connectedUserCount: 0,
   ...over,
 });
+const seeded = (over: Partial<AiIntegrationClient> = {}) =>
+  client({
+    clientId: 'crowi-cli',
+    displayName: 'Crowi CLI',
+    source: 'seeded',
+    metadataHost: null,
+    redirectUris: ['http://127.0.0.1', 'http://localhost'],
+    allowedScopes: ['read', 'write', 'pages:read', 'page-access:propose'],
+    ...over,
+  });
 
 const showClients = (...clients: AiIntegrationClient[]) =>
   hooks.clients.mockReturnValue({ data: { clients, truncated: false }, isLoading: false, error: null });
-const card = (name: string) => within(screen.getByRole('article', { name }));
+const section = (name: string) => within(screen.getByRole('region', { name }));
+const EXTERNAL = () => m['admin.ai_integrations.section_external']();
+const SEEDED = () => m['admin.ai_integrations.section_seeded']();
+/** The `details` element of the client whose summary contains `text`. */
+const item = (text: string) => {
+  const summary = screen.getAllByText(text)[0].closest('summary');
+  const details = summary?.parentElement;
+  if (!(details instanceof HTMLDetailsElement) || !summary) throw new Error(`no client item for ${text}`);
+  return { details, summary, inside: within(details) };
+};
+const open = (text: string) => {
+  const found = item(text);
+  found.details.open = true;
+  return found;
+};
 const button = (name: string) => ({ name });
 
 beforeEach(() => {
   vi.clearAllMocks();
-  hooks.addPending.value = false;
-  hooks.approve.mockResolvedValue({});
   hooks.revoke.mockResolvedValue({});
 });
 afterEach(cleanup);
 
 describe('AiIntegrationClientInventory', () => {
-  it('renders remote names as text and offers actions by state', async () => {
-    const unapproved = { displayName: null, redirectUris: [], approvedBy: null, approvedAt: null, status: 'pending' as const };
+  it('lists external services and the official apps in two sections, each client in two closed lines', () => {
     showClients(
-      client({ clientId: 'https://a.example.com/c', displayName: HOSTILE_NAME }),
-      client({
-        clientId: 'https://b.example.com/c',
-        displayName: 'Reapproval',
-        currentMetadataName: 'Renamed',
-        status: 'pending',
-        publishedRedirectUris: ['https://chatgpt.com/cb', 'https://chatgpt.com/added'],
-      }),
-      client({ clientId: 'https://c.example.com/c', ...unapproved, currentMetadataName: 'Fresh' }),
-      client({ clientId: 'https://d.example.com/c', ...unapproved, publishedRedirectUris: null }),
-      client({ clientId: 'https://e.example.com/c', displayName: 'Gone', status: 'revoked' }),
-      client({ clientId: 'crowi-cli', displayName: 'Crowi CLI', source: 'seeded', metadataHost: null, publishedRedirectUris: null }),
+      seeded({ lastUsedAt: DATE, connectionCount: 2, connectedUserCount: 1 }),
+      client({ displayName: HOSTILE_NAME, connectedUserCount: 3, connectionCount: 4, lastUsedAt: DATE }),
+      client({ clientId: 'https://claude.ai/c', displayName: 'Claude', metadataHost: 'claude.ai' }),
     );
     const { container } = render(<AiIntegrationClientInventory />);
-    const approve = button(m['admin.ai_integrations.approve']());
-    const revoke = button(m['admin.ai_integrations.revoke']());
 
-    expect(screen.getByRole('heading', { name: HOSTILE_NAME })).toBeInTheDocument();
+    const headings = screen.getAllByRole('heading', { level: 3 }).map((heading) => heading.textContent);
+    expect(headings).toEqual([EXTERNAL(), SEEDED()]);
+    // Each client is one `details` (role group).
+    expect(section(EXTERNAL()).getAllByRole('group')).toHaveLength(2);
+    expect(section(SEEDED()).getAllByRole('group')).toHaveLength(1);
+    expect(section(EXTERNAL()).getByText(m['admin.ai_integrations.connections_help']())).toBeInTheDocument();
+
+    // Remote values stay text.
     expect(container.querySelector('img')).toBeNull();
     expect(container.querySelector('a')).toBeNull();
-    expect(card(HOSTILE_NAME).queryByText(m['admin.ai_integrations.field_current_name']())).not.toBeInTheDocument();
-    expect(card(HOSTILE_NAME).queryByRole('button', approve)).not.toBeInTheDocument();
-    expect(card(HOSTILE_NAME).getByRole('button', revoke)).toBeInTheDocument();
-    expect(card(HOSTILE_NAME).queryByRole('button', button(m['admin.ai_integrations.show_connections']()))).not.toBeInTheDocument();
 
-    const reapproval = card('Reapproval');
-    expect(reapproval.getByRole('button', revoke)).toBeInTheDocument();
-    expect(reapproval.getByText(m['admin.ai_integrations.redirects_changed']())).toBeInTheDocument();
-    expect(reapproval.getByText('Renamed')).toBeInTheDocument();
-    const newBadges = reapproval.getAllByText(m['admin.ai_integrations.new_badge']());
-    expect(newBadges).toHaveLength(1);
-    expect(newBadges[0].closest('li')).toHaveTextContent('https://chatgpt.com/added');
-    fireEvent.click(reapproval.getByRole('button', approve));
-    expect(hooks.approve).toHaveBeenLastCalledWith({
-      clientId: 'https://b.example.com/c',
-      publishedRedirectUris: ['https://chatgpt.com/cb', 'https://chatgpt.com/added'],
-      metadataName: 'Renamed',
-    });
+    const hostile = item(HOSTILE_NAME);
+    expect(hostile.summary).toHaveTextContent(HOSTILE_NAME);
+    expect(hostile.summary).toHaveTextContent('chatgpt.com');
+    expect(hostile.summary).toHaveTextContent(m['admin.ai_integrations.users_count']({ count: 3 }));
+    expect(hostile.summary).toHaveTextContent(m['admin.ai_integrations.last_used']({ date: new Date(DATE).toLocaleString('ja-JP') }));
+    expect(hostile.summary).toHaveTextContent(m['admin.ai_integrations.details']());
+    expect(hostile.details.open).toBe(false);
+    expect(hostile.inside.getByText(m['admin.ai_integrations.field_client_id']())).not.toBeVisible();
 
-    expect(card('Fresh').getByText(m['admin.ai_integrations.unapproved_badge']())).toBeInTheDocument();
-    expect(card('Fresh').queryByText(m['admin.ai_integrations.new_badge']())).not.toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'https://d.example.com/c' })).toBeInTheDocument();
-    for (const name of ['Gone', 'Crowi CLI']) {
-      expect(card(name).queryByRole('button', approve)).not.toBeInTheDocument();
-      expect(card(name).queryByRole('button', revoke)).not.toBeInTheDocument();
-    }
+    const claude = item('Claude');
+    expect(claude.summary).toHaveTextContent(m['admin.ai_integrations.users_none']());
+    expect(claude.summary).not.toHaveTextContent(m['admin.ai_integrations.last_used']({ date: '' }).trim());
 
-    hooks.approve.mockRejectedValueOnce(new hooks.RequestError(409, {}, 'metadata-changed'));
-    fireEvent.click(card('Fresh').getByRole('button', approve));
-    expect(await card('Fresh').findByRole('alert')).toHaveTextContent(m['admin.ai_integrations.refused_metadata_changed']());
+    // An official app shows its name only.
+    const cli = item('Crowi CLI');
+    expect(cli.summary.textContent).not.toMatch(/localhost|127\.0\.0\.1/);
+    expect(cli.summary).toHaveTextContent(m['admin.ai_integrations.users_count']({ count: 1 }));
 
-    fireEvent.click(card(HOSTILE_NAME).getByRole('button', revoke));
+    // Nothing approves or adds a client any more.
+    expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /承認|追加/ })).not.toBeInTheDocument();
+    expect(container.textContent).not.toContain('—');
+  });
+
+  it('says so when no external service has connected', () => {
+    showClients(seeded());
+    render(<AiIntegrationClientInventory />);
+    expect(section(EXTERNAL()).getByText(m['admin.ai_integrations.external_empty']())).toBeInTheDocument();
+    expect(section(SEEDED()).getByText('Crowi CLI')).toBeVisible();
+  });
+
+  it('opens to the rows that have a value, in order', () => {
+    showClients(
+      client({ displayName: 'Bare' }),
+      client({
+        clientId: 'https://claude.ai/full',
+        displayName: 'Full',
+        status: 'revoked',
+        redirectUris: ['https://claude.ai/a', 'https://claude.ai/b'],
+        allowedScopes: ['pages:read', 'pages:write'],
+        requestedBy: { id: 'u1', name: 'Member', username: 'member' },
+        lastAuthorizedAt: DATE,
+        lastUsedAt: DATE,
+        revokedBy: { id: 'u2', name: null, username: null },
+        revokedAt: DATE,
+      }),
+    );
+    const { container } = render(<AiIntegrationClientInventory />);
+    const labels = (details: HTMLDetailsElement) => [...details.querySelectorAll('dt')].map((dt) => dt.textContent);
+
+    const bare = open('Bare');
+    expect(bare.inside.getByText(m['admin.ai_integrations.field_client_id']())).toBeVisible();
+    expect(labels(bare.details)).toEqual([
+      m['admin.ai_integrations.field_client_id'](),
+      m['admin.ai_integrations.field_redirects'](),
+      m['admin.ai_integrations.field_scopes'](),
+      m['admin.ai_integrations.field_created_at'](),
+    ]);
+    expect(bare.inside.getByText('ページの読み取り')).toBeInTheDocument();
+    expect(bare.inside.queryByText(m['admin.ai_integrations.last_used_help']())).not.toBeInTheDocument();
+
+    const full = open('Full');
+    expect(labels(full.details)).toEqual([
+      m['admin.ai_integrations.field_client_id'](),
+      m['admin.ai_integrations.field_redirects'](),
+      m['admin.ai_integrations.field_scopes'](),
+      m['admin.ai_integrations.field_requested_by'](),
+      m['admin.ai_integrations.field_last_authorized_at'](),
+      m['admin.ai_integrations.field_created_at'](),
+      m['admin.ai_integrations.field_revoked_by'](),
+    ]);
+    expect(full.inside.getByText('ページの読み書き')).toBeInTheDocument();
+    expect(full.inside.getByText('Member (@member)')).toBeInTheDocument();
+    expect(full.inside.getByText(new RegExp(m['admin.ai_integrations.deleted_user']({ id: 'u2' }).replace(/[()]/g, '\\$&')))).toBeInTheDocument();
+    expect(full.inside.getAllByRole('listitem').map((li) => li.textContent)).toEqual(['https://claude.ai/a', 'https://claude.ai/b']);
+    expect(full.inside.getByText(m['admin.ai_integrations.last_used_help']())).toBeInTheDocument();
+    expect(container.textContent).not.toContain('—');
+  });
+
+  it('marks only a revoked client and a pending one nobody is connected through', () => {
+    showClients(
+      client({ clientId: 'https://a.example.com/c', displayName: 'Active' }),
+      client({ clientId: 'https://b.example.com/c', displayName: 'Revoked', status: 'revoked' }),
+      client({ clientId: 'https://c.example.com/c', displayName: 'Unused', status: 'pending' }),
+      client({ clientId: 'https://d.example.com/c', displayName: null, status: 'pending', connectionCount: 1, connectedUserCount: 1 }),
+    );
+    render(<AiIntegrationClientInventory />);
+    const revoked = m['admin.ai_integrations.status_revoked']();
+    const notConnected = m['admin.ai_integrations.status_not_connected']();
+    const marks = (text: string) => {
+      const { summary } = item(text);
+      return [revoked, notConnected].filter((mark) => within(summary).queryByText(mark) !== null);
+    };
+
+    expect(marks('Active')).toEqual([]);
+    expect(marks('Revoked')).toEqual([revoked]);
+    expect(marks('Unused')).toEqual([notConnected]);
+    // A pending row without a stored name is listed by its client_id, and still in use, so it carries no mark.
+    expect(marks('https://d.example.com/c')).toEqual([]);
+  });
+
+  it('offers revoke and the connections only where they apply, and reports a refusal', async () => {
+    showClients(
+      client({ displayName: 'Live', connectionCount: 1, connectedUserCount: 1 }),
+      client({ clientId: 'https://b.example.com/c', displayName: 'Gone', status: 'revoked', connectionCount: 1, connectedUserCount: 1 }),
+      seeded(),
+    );
+    render(<AiIntegrationClientInventory />);
+    const revoke = button(m['admin.ai_integrations.revoke']());
+    const connections = button(m['admin.ai_integrations.show_connections']());
+
+    const live = open('Live');
+    expect(live.inside.getByRole('button', revoke)).toBeInTheDocument();
+    expect(live.inside.getByRole('button', connections)).toBeInTheDocument();
+    const gone = open('Gone');
+    expect(gone.inside.queryByRole('button', revoke)).not.toBeInTheDocument();
+    expect(gone.inside.getByRole('button', connections)).toBeInTheDocument();
+    const cli = open('Crowi CLI');
+    expect(cli.inside.queryByRole('button', revoke)).not.toBeInTheDocument();
+    expect(cli.inside.queryByRole('button', connections)).not.toBeInTheDocument();
+
+    fireEvent.click(live.inside.getByRole('button', revoke));
     expect(screen.getByRole('alertdialog')).toBeInTheDocument();
     expect(hooks.revoke).not.toHaveBeenCalled();
     hooks.revoke.mockRejectedValueOnce(new hooks.RequestError(409, {}, 'wrong-state'));
     fireEvent.click(screen.getByRole('button', button(m['admin.ai_integrations.revoke_dialog_confirm']())));
-    expect(hooks.revoke).toHaveBeenCalledWith('https://a.example.com/c');
-    expect(await card(HOSTILE_NAME).findByRole('alert')).toHaveTextContent(m['admin.ai_integrations.refused_wrong_state']());
+    expect(hooks.revoke).toHaveBeenCalledWith('https://chatgpt.com/oauth/client.json');
+    expect(await live.inside.findByRole('alert')).toHaveTextContent(m['admin.ai_integrations.refused_wrong_state']());
   });
 
-  it('sends the approved name when the published name is unchanged', () => {
-    showClients(client({ status: 'pending' }));
-    render(<AiIntegrationClientInventory />);
-    fireEvent.click(screen.getByRole('button', button(m['admin.ai_integrations.approve']())));
-    expect(hooks.approve).toHaveBeenCalledWith(expect.objectContaining({ metadataName: 'ChatGPT' }));
-  });
-
-  it('reports add-by-URL outcomes and shows connections in a table', async () => {
+  it('shows the connections of a client in a table', () => {
     showClients(client({ connectionCount: 1, connectedUserCount: 1 }));
     hooks.connections.mockReturnValue({
       data: {
@@ -161,53 +258,9 @@ describe('AiIntegrationClientInventory', () => {
       isLoading: false,
       error: null,
     });
-    const view = render(<AiIntegrationClientInventory />);
-    const input = () => screen.getByRole('textbox', { name: m['admin.ai_integrations.add_label']() });
-    const submit = () => screen.getByRole('button', button(m['admin.ai_integrations.add_submit']()));
-    const send = () => {
-      fireEvent.change(input(), { target: { value: 'https://claude.ai/oauth/client.json' } });
-      fireEvent.click(submit());
-    };
-    const seen = new Set<string>();
-    const expectMessage = async (role: 'status' | 'alert', message: string) => {
-      expect(await screen.findByText(message)).toBeInTheDocument();
-      expect(screen.getByRole(role)).toHaveTextContent(message);
-      seen.add(message);
-    };
+    render(<AiIntegrationClientInventory />);
 
-    for (const [outcome, message] of [
-      ['added', m['admin.ai_integrations.add_added']()],
-      ['approved', m['admin.ai_integrations.add_approved']()],
-      ['updated', m['admin.ai_integrations.add_updated']()],
-    ]) {
-      hooks.add.mockResolvedValueOnce({ outcome });
-      send();
-      await expectMessage('status', message);
-    }
-
-    const failures: Array<[number, string | null, string]> = [
-      [400, null, m['admin.ai_integrations.add_invalid_url']()],
-      [409, 'seeded', m['admin.ai_integrations.refused_seeded']()],
-      [409, 'revoked', m['admin.ai_integrations.refused_revoked']()],
-      [409, 'disabled', m['admin.ai_integrations.refused_disabled']()],
-      [409, 'host-not-allowed', m['admin.ai_integrations.refused_host_not_allowed']()],
-      [409, 'invalid-document', m['admin.ai_integrations.refused_invalid_document']()],
-      [409, 'unusable-record', m['admin.ai_integrations.refused_unusable_record']()],
-      [503, null, m['admin.ai_integrations.add_unavailable']()],
-    ];
-    for (const [status, reason, message] of failures) {
-      hooks.add.mockRejectedValueOnce(new hooks.RequestError(status, {}, reason));
-      send();
-      await expectMessage('alert', message);
-    }
-    expect(seen.size).toBe(3 + failures.length);
-
-    hooks.addPending.value = true;
-    view.rerender(<AiIntegrationClientInventory />);
-    fireEvent.change(input(), { target: { value: 'https://claude.ai/oauth/client.json' } });
-    expect(submit()).toBeDisabled();
-
-    fireEvent.click(screen.getByRole('button', button(m['admin.ai_integrations.show_connections']())));
+    fireEvent.click(open('ChatGPT').inside.getByRole('button', button(m['admin.ai_integrations.show_connections']())));
     const dialog = within(screen.getByRole('dialog'));
     const table = within(dialog.getByRole('table', { name: m['admin.ai_integrations.connections_caption']() }));
     expect(table.getAllByRole('columnheader')).toHaveLength(6);
@@ -216,5 +269,41 @@ describe('AiIntegrationClientInventory', () => {
     expect(table.getByText('pages:read pages:write')).toBeInTheDocument();
     expect(dialog.getByRole('region', { name: m['admin.ai_integrations.connections_caption']() })).toHaveAttribute('tabindex', '0');
     expect(dialog.getByText(m['admin.ai_integrations.connections_truncated']())).toBeInTheDocument();
+  });
+});
+
+describe('useRevokeAdminAiIntegrationClient', () => {
+  const setup = async () => {
+    const { useRevokeAdminAiIntegrationClient, adminAiIntegrationKeys } =
+      await vi.importActual<typeof import('@/lib/use-admin-ai-integrations')>('@/lib/use-admin-ai-integrations');
+    const queryClient = new QueryClient({ defaultOptions: { mutations: { retry: false } } });
+    const invalidate = vi.spyOn(queryClient, 'invalidateQueries');
+    const wrapper = ({ children }: PropsWithChildren) => createElement(QueryClientProvider, { client: queryClient }, children);
+    const { result } = renderHook(() => useRevokeAdminAiIntegrationClient(), { wrapper });
+    const revoke = async () => {
+      await act(async () => {
+        await result.current.mutateAsync('https://chatgpt.com/oauth/client.json').catch(() => undefined);
+      });
+    };
+    return { invalidate, revoke, listKey: adminAiIntegrationKeys.clients };
+  };
+
+  it('reloads the list after a revocation and after a 409, but not after another failure', async () => {
+    const { invalidate, revoke, listKey } = await setup();
+
+    hooks.revokePost.mockResolvedValueOnce(makeApiResponse(200, { clientId: 'x', status: 'revoked' }));
+    await revoke();
+    expect(hooks.revokePost).toHaveBeenLastCalledWith({ json: { clientId: 'https://chatgpt.com/oauth/client.json' } });
+    expect(invalidate).toHaveBeenLastCalledWith({ queryKey: listKey });
+
+    invalidate.mockClear();
+    hooks.revokePost.mockResolvedValueOnce(makeApiResponse(409, { error: { code: 'CONFLICT', message: 'x', reason: 'wrong-state' } }));
+    await revoke();
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: listKey });
+
+    invalidate.mockClear();
+    hooks.revokePost.mockResolvedValueOnce(makeApiResponse(500, {}));
+    await revoke();
+    expect(invalidate).not.toHaveBeenCalled();
   });
 });

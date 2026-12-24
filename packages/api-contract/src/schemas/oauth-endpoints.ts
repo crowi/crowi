@@ -17,6 +17,12 @@ import { ISSUABLE_SCOPES } from './oauth';
  */
 
 /**
+ * The public client Crowi registers for local MCP tools (Claude Code, Codex,
+ * ...). Its tokens are only accepted by the MCP endpoint.
+ */
+export const CROWI_MCP_CLIENT_ID = 'crowi-mcp';
+
+/**
  * RFC 6749 §5.2 OAuth error codes the token / authorize endpoints emit, plus
  * the RFC 8628 §3.5 device-grant polling codes (`authorization_pending`,
  * `slow_down`, `expired_token`; `access_denied` is shared with §5.2). Kept as
@@ -97,7 +103,7 @@ export const AuthorizeContextResponseSchema = z.object({
   resource: z.string().nullable(),
   account: z.object({ name: z.string(), username: z.string() }),
   scopes: z.array(z.string()),
-  /** External clients only. */
+  /** Clients whose tokens only work for MCP (external clients and `crowi-mcp`). */
   scopeChoice: z
     .object({
       options: z.array(ScopeChoiceSchema),
