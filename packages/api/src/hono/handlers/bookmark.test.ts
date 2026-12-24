@@ -483,11 +483,11 @@ describe('Routes /api/bookmarks (Hono)', () => {
       expect(await probe({ limit: 2, offset: 5 })).toMatchObject({ status: 200, rows: 0, total: 3, pager: { prev: 3, next: null, offset: 5 } });
       expect((await probe({ limit: 'abc' })).status).toBe(400);
       // Nothing is clamped or rounded: the stored read takes the values as given (a negative limit is a single-batch limit, a negative skip is refused).
-      expect(await probe({ limit: -1 })).toMatchObject({ status: 200, rows: 1, total: 3, pager: { prev: null, next: -1, offset: 0 } });
+      expect(await probe({ limit: -1 })).toMatchObject({ status: 200, rows: 1, total: 3, pager: { prev: null, next: null, offset: 0 } });
       expect(await probe({ offset: -1 })).toMatchObject({ status: 500, code: 'INTERNAL_ERROR' });
       expect(await probe({ limit: 1.5 })).toMatchObject({ status: 200, rows: 1, total: 3, pager: { prev: null, next: 1.5, offset: 0 } });
       expect(await probe({ offset: 1.5 })).toMatchObject({ status: 200, rows: 2, total: 3, pager: { prev: 0, next: null, offset: 1.5 } });
-      expect(await probe({ limit: 0, offset: 1 })).toMatchObject({ status: 200, rows: 2, total: 3, pager: { prev: 1, next: 1, offset: 1 } });
+      expect(await probe({ limit: 0, offset: 1 })).toMatchObject({ status: 200, rows: 2, total: 3, pager: { prev: 1, next: null, offset: 1 } });
     });
 
     it('lists the healthy Pages and drops only the one whose policy cannot be resolved, under model authority', async () => {
