@@ -2,7 +2,8 @@ import type { Types } from 'mongoose';
 import { ensureBatchMoveIndexes } from 'src/models/batch-move';
 import { type PolicySnapshotHead, readPolicyByScope } from 'src/models/page-access-policy';
 import * as adminOperations from 'src/service/page-access/admin-operations';
-import { clearCollections, collectionOf, newId } from 'src/test/authorization-fixtures';
+import { clearCollections, collectionOf } from 'src/test/authorization-fixtures';
+import { bulkPages as insertPages } from 'src/test/batch-move-fixtures';
 import { armOff, armOn, randomTag } from 'src/test/hierarchy-fixtures';
 import { app, crowi } from 'src/test/setup';
 import { authHeaders, createTestUser } from 'src/test/test-helpers';
@@ -39,26 +40,7 @@ export function useBatchMoveScale() {
     return res;
   };
 
-  /** Rows with no content Revision: enough to move, and quick to make by the hundred. */
-  async function bulkPages(paths: string[], fields: Record<string, unknown> = {}): Promise<Types.ObjectId[]> {
-    const rows = paths.map((path) => ({
-      _id: newId(),
-      path,
-      status: 'published',
-      grant: 1,
-      redirectTo: null,
-      creator: alice._id,
-      grantedUsers: [alice._id],
-      accessGeneration: 1,
-      effectiveAccessPolicyId: root._id,
-      authorizationPath: path,
-      createdAt: new Date(),
-      updatedAt: new Date(),
-      ...fields,
-    }));
-    await pagesCollection().insertMany(rows);
-    return rows.map((row) => row._id);
-  }
+  const bulkPages = (paths: string[], fields: Record<string, unknown> = {}) => insertPages(paths, { creator: alice._id, policyId: root._id, fields });
 
   const acceptInvalidations = () => {
     const original = adminOperations.createAdminAuthorizationDispatcher;
