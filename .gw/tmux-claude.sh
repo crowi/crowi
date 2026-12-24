@@ -46,6 +46,12 @@ winname="${br%/impl}"
 model_args=()
 [ -n "${GW_CLAUDE_MODEL:-}" ] && model_args=(--model "$GW_CLAUDE_MODEL")
 
+# GW_CLAUDE_SETTINGS is a settings file layered onto this one session. A
+# kickoff passes it for implementation sessions; a worktree opened by hand does
+# not, and starts with the user's own settings.
+settings_args=()
+[ -n "${GW_CLAUDE_SETTINGS:-}" ] && settings_args=(--settings "$GW_CLAUDE_SETTINGS")
+
 # A worktree's .feature-state/specs and tasks are symlinks into the main
 # worktree's .feature-state. Claude Code checks a symlink's target against the
 # allowed directories, so without this every spec/task read or write from the
@@ -82,9 +88,10 @@ if [ "${GW_TMUX_CLAUDE_DRYRUN:-0}" = "1" ]; then
   for ((i = 0; i < ${#env_args[@]}; i += 2)); do printf ' %s %q' "${env_args[i]}" "${env_args[i + 1]}"; done
   printf ' -c %q -n %q -- claude --remote-control %q --name %q' "$wt" "$winname" "$name" "$name"
   [ -n "${GW_CLAUDE_MODEL:-}" ] && printf ' --model %q' "$GW_CLAUDE_MODEL"
+  [ "${#settings_args[@]}" -gt 0 ] && printf ' --settings %q' "$GW_CLAUDE_SETTINGS"
   [ "${#add_dir_args[@]}" -gt 0 ] && printf ' --add-dir %q' "$main/.feature-state"
   printf '\n'
   exit 0
 fi
 
-exec tmux new-window "${target_args[@]}" "${env_args[@]}" -c "$wt" -n "$winname" -- claude --remote-control "$name" --name "$name" "${model_args[@]}" "${add_dir_args[@]}"
+exec tmux new-window "${target_args[@]}" "${env_args[@]}" -c "$wt" -n "$winname" -- claude --remote-control "$name" --name "$name" "${model_args[@]}" "${settings_args[@]}" "${add_dir_args[@]}"
