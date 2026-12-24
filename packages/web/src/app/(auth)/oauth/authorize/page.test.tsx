@@ -247,6 +247,29 @@ describe('OAuth authorize page — context outcomes', () => {
     await waitFor(() => expect(hrefAssignments).toEqual(['https://claude.ai/cb?code=c']));
     expect(authorizePost).toHaveBeenCalledWith({ json: { context: 'handle-1', scope: 'pages:read' } }, INCLUDE);
   });
+
+  it('renders the choice card for a local MCP client (crowi-mcp) that is not external, sending the chosen scope', async () => {
+    setParams({ client_id: 'crowi-mcp', redirect_uri: 'http://localhost:51234/callback', scope: 'pages:read pages:write' });
+    answerContext({
+      client: { clientId: 'crowi-mcp', name: 'MCP client (Claude Code, Codex, etc.)', metadataHost: null, external: false, trusted: false },
+      redirectTarget: 'http://localhost:51234',
+      resource: 'https://wiki.example.com/api/mcp',
+      scopes: ['pages:read', 'pages:write'],
+      scopeChoice: { options: ['read', 'read_write'], preselect: 'read_write' },
+    });
+    authorizePost.mockResolvedValue(makeApiResponse(200, { redirectUri: 'http://localhost:51234/callback?code=c' }));
+
+    renderPage();
+
+    expect(await screen.findByText('手元のアプリ')).toBeInTheDocument();
+    expect(screen.queryByText('外部のアプリ')).not.toBeInTheDocument();
+    expect(screen.getByRole('radio', { name: '読み書き' })).toBeChecked();
+    fireEvent.click(screen.getByRole('radio', { name: '読むだけ' }));
+    fireEvent.click(approveButton() as HTMLElement);
+
+    await waitFor(() => expect(hrefAssignments).toEqual(['http://localhost:51234/callback?code=c']));
+    expect(authorizePost).toHaveBeenCalledWith({ json: { context: 'handle-1', scope: 'pages:read' } }, INCLUDE);
+  });
 });
 
 describe('OAuth authorize page — context request', () => {
