@@ -103,6 +103,8 @@ export default (crowi: Crowi) => {
   // The unread badge counts `{ user, status }` and the list reads a user's rows newest first.
   notificationSchema.index({ user: 1, status: 1 });
   notificationSchema.index({ user: 1, createdAt: -1 });
+  // Removing activities selects by the page and the action, across recipients.
+  notificationSchema.index({ target: 1, action: 1 });
 
   notificationSchema.statics.findLatestNotificationsByUser = function (user, limit, offset) {
     limit = limit || 10;
