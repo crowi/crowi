@@ -1,5 +1,7 @@
 import {
+  type AvoidLines,
   dropsAbsorbedInput,
+  LIVE_WRITE_MAX_AVOID_RANGES,
   LIVE_WRITE_MAX_CHAR_DIFF_SPAN,
   LIVE_WRITE_MAX_CHARS,
   LIVE_WRITE_MAX_SYNC_DIFF_CHARS,
@@ -22,7 +24,8 @@ async function expectClean(base: string, ours: string, theirs: string, merged: s
   return result.ops;
 }
 
-const expectConflict = async (base: string, ours: string, theirs: string) => expect(await mergeThreeWay({ base, ours, theirs })).toEqual({ kind: 'conflict' });
+const expectConflict = async (base: string, ours: string, theirs: string) =>
+  expect(await mergeThreeWay({ base, ours, theirs })).toMatchObject({ kind: 'conflict' });
 
 const BASE = 'one\n\ntwo\n\nthree\n\nfour\n';
 
@@ -212,6 +215,173 @@ describe('AC-3: newlines and limits', () => {
     const prepared = await prepareTheirs({ base, theirs: base.replace('start', 'START') });
     if (prepared.kind !== 'prepared') throw new Error('expected a prepared change');
     expect(mergeWithOurs(prepared, `start typed\n${filler}end typed\n`)).toEqual({ kind: 'too-complex' });
+  });
+});
+
+describe('the lines a conflict reports to avoid', () => {
+  const endOf = (text: string) => text.slice(text.replace(/\n+$/, '').length);
+  /** A writer's body that rewrites every line, keeping the end of `base`, so it overlaps everything. */
+  const rewriteAll = (base: string) => `rewritten${endOf(base)}`;
+  async function avoidOf(base: string, ours: string, theirs = rewriteAll(base)): Promise<AvoidLines | undefined> {
+    const result = await mergeThreeWay({ base, ours, theirs });
+    if (result.kind !== 'conflict') throw new Error(`expected a conflict, got ${result.kind}`);
+    return result.avoidLines;
+  }
+  const B = 'a\nb\nc\nd\ne\n';
+  const range = (start: number, end: number) => ({ start, end });
+
+  test.each([
+    ['a replaced line, with the lines on both sides', B.replace('c', 'C typed'), [range(2, 4)]],
+    ['an inserted line, with the lines it sits between', B.replace('c\n', 'c\ntyped\n'), [range(3, 4)]],
+    ['a deleted line, with the lines on both sides', B.replace('c\n', ''), [range(2, 4)]],
+    ['the first line replaced', B.replace('a', 'A typed'), [range(1, 2)]],
+    ['a line inserted at the very start', `typed\n${B}`, [range(1, 1)]],
+    ['the last line replaced', B.replace('e', 'E typed'), [range(4, 5)]],
+    ['a line appended at the end', `${B}typed\n`, [range(5, 5)]],
+    ['a line deleted from a run of equal lines, wherever the diff put it', 'a\nx\nx\nb\n', [range(1, 5)], 'a\nx\nx\nx\nb\n'],
+    ['a line inserted into a run of equal lines', 'a\nx\nx\nx\nx\nb\n', [range(1, 5)], 'a\nx\nx\nx\nb\n'],
+    ['a line appended after a last line without a newline, which rewrites that line', 'a\nb\nc\ntyped', [range(2, 3)], 'a\nb\nc'],
+    ['the last line without a newline deleted, which rewrites the line before it', 'a\nb', [range(1, 3)], 'a\nb\nc'],
+  ])('%s', async (_name, ours, lines, base = B) => {
+    expect(await avoidOf(base, ours)).toEqual({ lines, truncated: false });
+  });
+
+  test('every line with unsaved edits is reported, not only the one hit, and touching runs become one', async () => {
+    const base = 'l1\nl2\nl3\nl4\nl5\nl6\nl7\nl8\nl9\n';
+    const ours = base.replace('l2', 'typed').replace('l4', 'typed').replace('l8', 'typed');
+    const theirs = base.replace('l2', 'written');
+    expect(await avoidOf(base, ours, theirs)).toEqual({ lines: [range(1, 5), range(7, 9)], truncated: false });
+  });
+
+  test(`past ${LIVE_WRITE_MAX_AVOID_RANGES} runs, the first ${LIVE_WRITE_MAX_AVOID_RANGES} are reported and the rest is marked`, async () => {
+    const base = Array.from({ length: 100 }, (_, i) => `l${i + 1}\n`).join('');
+    // Lines 2, 6, 10, ...: 25 runs of three lines, one blank line apart.
+    const ours = base.replace(/^l(\d+)$/gm, (line, n) => (Number(n) % 4 === 2 ? `typed ${n}` : line));
+    const avoid = await avoidOf(base, ours, base.replace('l2\n', 'written\n'));
+    expect(avoid?.truncated).toBe(true);
+    expect(avoid?.lines).toHaveLength(LIVE_WRITE_MAX_AVOID_RANGES);
+    expect(avoid?.lines.at(-1)).toEqual(range(77, 79));
+  });
+
+  test('blank lines added or removed at the end are left out when they were not what stood in the way', async () => {
+    const typed = B.replace('b', 'b typed');
+    for (const ours of [`${typed}\n\n`, typed.replace(/\n$/, '')]) {
+      expect(await avoidOf(B, ours, B.replace('c', 'C'))).toEqual({ lines: [range(1, 3)], truncated: false });
+    }
+  });
+
+  test('blank lines at the end are reported when the writer changed the end as well', async () => {
+    const ours = `${B.replace('b', 'b typed')}\n\n`;
+    expect(await avoidOf(B, ours, B.replace('c', 'C').replace(/\n$/, ''))).toEqual({ lines: [range(1, 3), range(5, 5)], truncated: false });
+  });
+
+  test('no lines are reported for an empty base or a conflict found by checking the result', async () => {
+    expect(await mergeThreeWay({ base: '', ours: 'typed\n', theirs: 'written\n' })).toEqual({ kind: 'conflict' });
+    expect(await mergeThreeWay({ base: 'a\n\nb\n', ours: 'a\n\nb\n', theirs: '' })).toEqual({ kind: 'conflict' });
+  });
+
+  test('a write clear of the reported lines always merges; one inside them is always refused while the end is unchanged', async () => {
+    const lineOf = (avoid: AvoidLines, n: number) => avoid.lines.some(({ start, end }) => start <= n && n <= end);
+    const failures: unknown[] = [];
+    for (let count = 1; count <= 8; count += 1) {
+      const lines = Array.from({ length: count }, (_, i) => `line ${i + 1}`);
+      const unsavedEdits: string[][] = [];
+      for (let k = 0; k < count; k += 1) {
+        unsavedEdits.push(lines.map((line, i) => (i === k ? `typed ${i + 1}` : line)));
+        unsavedEdits.push(lines.filter((_, i) => i !== k));
+      }
+      for (let k = 0; k <= count; k += 1) unsavedEdits.push([...lines.slice(0, k), 'typed', ...lines.slice(k)]);
+
+      for (let baseEnd = 0; baseEnd <= 3; baseEnd += 1) {
+        const base = lines.join('\n') + '\n'.repeat(baseEnd);
+        const baseLines = base.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+        // The writer changes one line of the base, any of them.
+        const writes = await Promise.all(
+          baseLines.map(async (_, n) => {
+            const theirs = baseLines.map((line, i) => (i === n ? `written${line.endsWith('\n') ? '\n' : ''}` : line)).join('');
+            const prepared = await prepareTheirs({ base, theirs });
+            if (prepared.kind !== 'prepared') throw new Error('expected a prepared change');
+            return { line: n + 1, prepared, keepsEnd: endOf(theirs) === endOf(base) };
+          }),
+        );
+
+        for (const edited of unsavedEdits) {
+          for (let oursEnd = 0; oursEnd <= 3; oursEnd += 1) {
+            const ours = edited.join('\n') + '\n'.repeat(oursEnd);
+            const aligned = ours.replace(/\n*$/, endOf(base));
+            const results = writes.map((write) => ({ ...write, result: mergeWithOurs(write.prepared, ours) }));
+            for (const refused of results) {
+              if (refused.result.kind !== 'conflict' || !refused.result.avoidLines) continue;
+              const avoid = refused.result.avoidLines;
+              if (refused.keepsEnd && aligned !== ours) {
+                const onAligned = mergeWithOurs(refused.prepared, aligned);
+                if (onAligned.kind === 'conflict' && onAligned.avoidLines && JSON.stringify(onAligned.avoidLines) !== JSON.stringify(avoid)) {
+                  failures.push({ base, ours, refused: refused.line, avoid, onAligned: onAligned.avoidLines });
+                }
+              }
+              for (const other of results) {
+                const inside = lineOf(avoid, other.line);
+                // A write that changes the blank lines at the end is judged with them, so it is held to the lines it gets back itself.
+                if (!inside && other.keepsEnd && other.result.kind !== 'clean') failures.push({ base, ours, refused: refused.line, avoid, passes: other.line });
+                if (inside && aligned === ours && other.result.kind !== 'conflict') failures.push({ base, ours, avoid, refuses: other.line });
+              }
+            }
+          }
+        }
+      }
+    }
+    expect(failures.slice(0, 5)).toEqual([]);
+  });
+
+  test('a write clear of the reported lines merges whatever several unsaved edits there are (seeded)', async () => {
+    let seed = 20261225;
+    const random = (n: number) => {
+      seed = (seed * 1103515245 + 12345) % 2147483648;
+      return Math.floor((seed / 2147483648) * n);
+    };
+    const line = () => ['x', 'x', 'y', 'line'][random(4)];
+    const lineOf = (avoid: AvoidLines, n: number) => avoid.lines.some(({ start, end }) => start <= n && n <= end);
+    const failures: unknown[] = [];
+    let refusals = 0;
+    for (let round = 0; round < 400; round += 1) {
+      const content = Array.from({ length: 1 + random(8) }, line);
+      const base = content.join('\n') + '\n'.repeat(random(3));
+      const baseLines = base.match(/[^\n]*\n|[^\n]+$/g) ?? [];
+      const writes = await Promise.all(
+        baseLines.map(async (_, n) => {
+          const theirs = baseLines.map((text, i) => (i === n ? `written${text.endsWith('\n') ? '\n' : ''}` : text)).join('');
+          const prepared = await prepareTheirs({ base, theirs });
+          if (prepared.kind !== 'prepared') throw new Error('expected a prepared change');
+          return { line: n + 1, prepared, keepsEnd: endOf(theirs) === endOf(base) };
+        }),
+      );
+
+      for (let sample = 0; sample < 20; sample += 1) {
+        const edited = [...content];
+        for (let edit = 1 + random(3); edit > 0; edit -= 1) {
+          const at = random(edited.length + 1);
+          const typed = random(2) === 0 ? 'x' : `typed ${edit}`;
+          const kind = random(3);
+          if (kind === 0 && at < edited.length) edited[at] = typed;
+          else if (kind === 1 && at < edited.length && edited.length > 1) edited.splice(at, 1);
+          else edited.splice(at, 0, typed);
+        }
+        const ours = edited.join('\n') + '\n'.repeat(random(3));
+        const results = writes.map((write) => ({ ...write, result: mergeWithOurs(write.prepared, ours) }));
+        for (const refused of results) {
+          if (refused.result.kind !== 'conflict' || !refused.result.avoidLines) continue;
+          refusals += 1;
+          const avoid = refused.result.avoidLines;
+          for (const other of results) {
+            if (!lineOf(avoid, other.line) && other.keepsEnd && other.result.kind !== 'clean') {
+              failures.push({ base, ours, refused: refused.line, avoid, passes: other.line });
+            }
+          }
+        }
+      }
+    }
+    expect(failures.slice(0, 5)).toEqual([]);
+    expect(refusals).toBeGreaterThan(1000);
   });
 });
 

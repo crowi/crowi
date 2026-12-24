@@ -3,7 +3,7 @@ import * as Y from 'yjs';
 import type { DocBaseRevisionStore } from './doc-base-revision';
 import type { DocEpochStore } from './doc-epoch';
 import type { InvalidatedPagesStore } from './invalidation';
-import { dropsAbsorbedInput, mergeWithOurs, type PreparedTheirs, prepareTheirs } from './live-merge';
+import { type AvoidLines, dropsAbsorbedInput, mergeWithOurs, type PreparedTheirs, prepareTheirs } from './live-merge';
 import {
   type CollabAuthorizationPort,
   type CollabCommittedSnapshot,
@@ -58,12 +58,17 @@ export type LiveWriteResult =
   | Readonly<{ kind: 'saved'; revisionId: string; committed: CollabCommittedSnapshot }>
   | Readonly<{ kind: 'not-live'; reason: LiveWriteNotLiveReason }>
   | Readonly<{ kind: 'stale' }>
-  /** The change overlaps unsaved typing; the document was not touched. */
-  | Readonly<{ kind: 'conflict' }>
+  /**
+   * The change overlaps unsaved typing; the document was not touched. `avoid` names the lines of the saved revision
+   * `revisionId` that hold unsaved edits, when the overlap was found against that revision's body.
+   */
+  | Readonly<{ kind: 'conflict'; avoid?: LiveWriteAvoid }>
   /** Applied to the document, but the save lost to another write or the writer may no longer save. */
   | Readonly<{ kind: 'save-conflict'; code: CollabSaveErrorCode }>
   /** Applied to the document, but no Revision was made; sending the same write again saves it without applying twice. */
   | Readonly<{ kind: 'applied-unsaved'; code: CollabSaveErrorCode }>;
+
+export type LiveWriteAvoid = Readonly<{ revisionId: string }> & AvoidLines;
 
 export interface LiveWriter {
   writeLive(input: LiveWriteInput): Promise<LiveWriteResult>;
@@ -81,7 +86,7 @@ export interface CreateLiveWriterOptions {
 
 type ApplyLiveMergeResult =
   | Readonly<{ kind: 'applied'; snapshot: CollabSaveSnapshot }>
-  | Readonly<{ kind: 'conflict' }>
+  | Readonly<{ kind: 'conflict'; avoidLines?: AvoidLines }>
   | Readonly<{ kind: 'too-complex'; oursEqualsBase: boolean }>;
 
 /**
@@ -191,7 +196,12 @@ export function createLiveWriter(opts: CreateLiveWriterOptions): LiveWriter {
     if (prepared.kind === 'too-complex') return tooComplex(document.getText(CONTENT_FIELD).toString() === base);
     const applied = applyLiveMerge({ document, prepared, docBase, epoch: page.epoch, actor: { userId, pageId } });
     if (applied.kind === 'too-complex') return tooComplex(applied.oursEqualsBase);
-    if (applied.kind === 'conflict') return onSent ? { kind: 'retry-on-body' } : conflict;
+    if (applied.kind === 'conflict') {
+      // Lines counted in what the writer sent before would not match any revision it can read.
+      if (onSent) return { kind: 'retry-on-body' };
+      const { avoidLines } = applied;
+      return avoidLines ? { kind: 'conflict', avoid: { revisionId: page.canonicalRevisionId, ...avoidLines } } : conflict;
+    }
     return applied;
   }
 

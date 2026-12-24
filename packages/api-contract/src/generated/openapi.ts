@@ -7586,7 +7586,7 @@ export interface paths {
                         };
                     };
                 };
-                /** @description PAGE_REVISION_ERROR (stale revision_id: someone else updated the page) / PAGE_LIVE_EDIT_CONFLICT (the change overlaps unsaved edits of someone editing the page; nothing was changed) */
+                /** @description PAGE_REVISION_ERROR (stale revision_id: someone else updated the page) / PAGE_LIVE_EDIT_CONFLICT (the change overlaps unsaved edits of someone editing the page; nothing was changed. `details.avoidLines` names the lines of `details.revisionId` to leave alone when resending) */
                 409: {
                     headers: {
                         [name: string]: unknown;
@@ -7603,6 +7603,14 @@ export interface paths {
                                 /** @enum {string} */
                                 code: "PAGE_LIVE_EDIT_CONFLICT";
                                 message: string;
+                                details?: {
+                                    revisionId: string;
+                                    avoidLines: {
+                                        start: number;
+                                        end: number;
+                                    }[];
+                                    truncated: boolean;
+                                };
                             };
                         };
                     };
