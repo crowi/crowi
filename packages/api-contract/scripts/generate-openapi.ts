@@ -71,6 +71,7 @@ import {
   meRoutes,
   accessTokenRoutes,
   oauthSessionRoutes,
+  mcpConnectionRoutes,
   oauthRoutes,
   notificationRoutes,
   pageAccessRoutes,
@@ -155,6 +156,7 @@ import {
   ListAdminUsersRequestSchema,
   ListAdminUsersResponseSchema,
   ListOAuthSessionsResponseSchema,
+  McpConnectionResponseSchema,
   OAuthSessionSchema,
   ListAttachmentsResponseSchema,
   ListDraftsResponseSchema,
@@ -274,6 +276,7 @@ const schemas = [
   // OAuth session list/revoke
   ['OAuthSession', OAuthSessionSchema],
   ['ListOAuthSessionsResponse', ListOAuthSessionsResponseSchema],
+  ['McpConnectionResponse', McpConnectionResponseSchema],
 
   // user / shared
   ['UserPublic', UserPublicSchema],
@@ -437,6 +440,8 @@ const routeGroups = [
   // Registered right after access-token and before oauth to mirror the
   // buildHonoApp chain.
   oauthSessionRoutes,
+  // What the personal settings MCP section shows, also under `/me/*`.
+  mcpConnectionRoutes,
   // RFC-0010 Phase 3 — OAuth authorization-server endpoints (authorize /
   // token / revoke / discovery). Registered after access-token to mirror
   // the buildHonoApp chain.

@@ -18,7 +18,7 @@ Under **AI integrations** in the admin panel, turn on "Allow external MCP OAuth 
 | Allowed metadata hosts | Empty |
 | Maximum access for external connections | Read and write |
 
-While it is off, authorization, token exchange and refresh, and MCP calls of external clients are all stopped. Personal access tokens, the CLI and the iOS app are not affected.
+While it is off, authorization, token exchange and refresh, and MCP calls of external clients are all stopped. Personal access tokens, the CLI, the iOS app and OAuth connections of local tools (see [Connections of local tools](#connections-of-local-tools)) are not affected.
 
 ## Allowed hosts
 
@@ -144,9 +144,14 @@ If you like, turn external connections off first and turn them back on after the
 
 If connecting fails, first check that external connections are allowed and check the allowed hosts.
 
-## Clients that are not covered
+## Connections of local tools
 
-Clients that redirect to the user's own computer (loopback), such as Claude Code, cannot use this kind of OAuth connection. Keep connecting them with a personal access token (see [Using Crowi from AI tools (MCP)](../guide/mcp)).
+Tools that run on the user's computer, such as Claude Code and Codex CLI, can connect over OAuth through `crowi-mcp`, a client Crowi provides, independently of this setting. They work even while external connections are off, and need no allowed host or client approval. A connection is made each time a user opens the consent screen in the browser and allows it; there is no way to skip consent. The steps are on [Using Crowi from AI tools (MCP)](../guide/mcp#connecting-a-tool-on-your-computer-over-oauth).
+
+- They can only read and write pages, and their tokens only work at the MCP URL. They never get more than a personal access token can already do.
+- On a wiki not served over `https`, the tools themselves refuse to connect (except on `localhost`). Users of such a wiki connect with a personal access token.
+- The "Maximum access for external connections" setting reaches these connections through the permission the tools ask for when they connect. On a wiki capped to read only, the tools ask for read only, so connections of local tools can only read too; writing needs a personal access token. Lowering the cap later does not narrow the connections of local tools that already exist.
+- There is no administrator switch that stops them all. To stop one, the user revokes the `MCP client (Claude Code, Codex, etc.)` connection under "Authorized apps" in [Account and security](../guide/account-security). It stops from the next request.
 
 ## Related pages
 

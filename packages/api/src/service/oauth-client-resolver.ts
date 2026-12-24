@@ -12,7 +12,7 @@ import type { OAuthClientSource, OAuthClientStatus } from 'src/models/oauth-clie
 
 import { type ExternalOAuthPolicy, permittedExternalScopes, readExternalOAuthPolicy } from './external-oauth-policy';
 import { type CimdActor, resolveCimdClientWithMetadata } from './oauth-cimd/resolve';
-import { type OAuthClientResolution, readOAuthClientRecord, toOAuthClientResolution } from './oauth-client-record';
+import { CROWI_MCP_SCOPES, type OAuthClientResolution, readOAuthClientRecord, toOAuthClientResolution } from './oauth-client-record';
 
 export { narrowToPermittedScopes, type OAuthClientResolution } from './oauth-client-record';
 export type { OAuthClientSource, OAuthClientStatus };
@@ -41,16 +41,22 @@ export async function resolveOAuthClient(crowi: Crowi, clientId: string, mode: R
   return client ? { ok: true, client } : { ok: false, reason: 'unknown' };
 }
 
-/** Whether `client` may use `path`. An external client is never admitted without a policy. */
+/**
+ * Whether `client` may use `path`. An external client is never admitted without a policy.
+ * An MCP-only client never uses the device flow: its tokens would not be bound to MCP.
+ */
 export function admitOAuthClient(client: OAuthClientResolution, policy: ExternalOAuthPolicy | null, path: OAuthClientPath): boolean {
-  if (client.source === 'seeded') return true;
+  if (client.source === 'seeded') return !(client.mcpOnly && path === 'device');
   if (policy === null || path === 'device') return false;
   if (!policy.enabled || client.metadataHost === null || !policy.allowedHosts.includes(client.metadataHost)) return false;
   // A client returned to `pending` keeps its existing connections; only new authorizations stop.
   return path === 'authorize' ? client.status === 'active' : client.status !== 'revoked';
 }
 
-/** Resolve and admit in one step. Seeded clients never cause a policy read. */
+/**
+ * Resolve and admit in one step. Seeded clients never cause a policy read; an
+ * MCP-only seeded client (`crowi-mcp`) is held to its fixed scopes instead.
+ */
 export async function resolveAdmittedOAuthClient(
   crowi: Crowi,
   clientId: string,
@@ -62,7 +68,8 @@ export async function resolveAdmittedOAuthClient(
   const { client } = resolved;
   const policy = client.source === 'cimd' ? await readExternalOAuthPolicy(crowi) : null;
   if (!admitOAuthClient(client, policy, path)) return { ok: false };
-  return { ok: true, client, permittedScopes: policy ? permittedExternalScopes(policy) : null };
+  if (policy) return { ok: true, client, permittedScopes: permittedExternalScopes(policy) };
+  return { ok: true, client, permittedScopes: client.mcpOnly ? CROWI_MCP_SCOPES : null };
 }
 
 /**

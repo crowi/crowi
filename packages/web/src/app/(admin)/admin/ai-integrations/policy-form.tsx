@@ -11,19 +11,13 @@ import { Label } from '@/components/ui/label';
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select';
 import { Switch } from '@/components/ui/switch';
 import { Textarea } from '@/components/ui/textarea';
+import { AI_SERVICE_HOSTS } from '@/lib/ai-service-hosts';
 import { AiIntegrationRequestError, useUpdateAdminAiIntegrationPolicy } from '@/lib/use-admin-ai-integrations';
 
 type ScopeCap = AiIntegrationPolicy['scopeCap'];
 type Field = keyof AiIntegrationPolicy;
 
 const FIELDS: readonly Field[] = ['enabled', 'allowedHosts', 'scopeCap'];
-
-/** Only services whose published client document passes the api's metadata rules (`oauth-cimd/validate.ts`). */
-const HOST_PRESETS = [
-  { service: 'ChatGPT', host: 'chatgpt.com' },
-  { service: 'Claude', host: 'claude.ai' },
-  { service: 'Muse', host: 'muse.ai' },
-] as const;
 
 const FIELD_ERROR_MESSAGES: Record<Field, () => string> = {
   enabled: () => m['admin.ai_integrations.error_enabled'](),
@@ -141,7 +135,7 @@ export function AiIntegrationPolicyForm({ policy }: { policy: AiIntegrationPolic
       <div className="space-y-2">
         <Label htmlFor="ai-integrations-hosts">{m['admin.ai_integrations.hosts_label']()}</Label>
         <div className="flex flex-wrap gap-2">
-          {HOST_PRESETS.map(({ service, host }) => {
+          {AI_SERVICE_HOSTS.map(({ service, host }) => {
             const added = listedHosts.includes(host);
             // `aria-disabled` rather than `disabled`, so the button keeps focus after it is used.
             return (
