@@ -50,8 +50,9 @@
  * external-client admission rules per path. A refusal looks exactly like an
  * unknown client (authorize / deny / device) or one fixed `invalid_grant`
  * (token), so a response never says why; the one exception is a client awaiting
- * approval, which the context route tells a signed-in user. External clients only ever obtain
- * MCP-bound codes and tokens, narrowed to the policy's scope cap.
+ * approval, which the context route tells a signed-in user. MCP-only clients (external ones
+ * and `crowi-mcp`) only ever obtain MCP-bound codes and tokens, narrowed to their permitted
+ * scopes, and never use the device flow.
  *
  * `/oauth/authorize/context` is the only route that fetches an external client's
  * metadata document (RFC-0022 §5); the others decide from the stored record.
@@ -364,12 +365,12 @@ export const registerOAuthRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
           return c.json(oauthError('invalid_request', 'PKCE S256 challenge is required'), 400);
         }
 
-        // A seeded client must request only scopes within its allowed set
-        // (shared with the device-authorize endpoint); an external client's
+        // A general-API client must request only scopes within its allowed set
+        // (shared with the device-authorize endpoint); an MCP-only client's
         // request is narrowed instead and the user then chooses within it.
         let scopes: string[];
         let scopePreselect: OAuthAuthorizationContextDocument['scopePreselect'] = null;
-        if (client.source === 'cimd') {
+        if (client.mcpOnly) {
           const plan = planExternalScopeChoice(scope, narrowToPermittedScopes(admission.permittedScopes ?? [], client.allowedScopes));
           if (plan === null) {
             return c.json(oauthError('invalid_scope', 'No scope is permitted for this client'), 400);
@@ -391,8 +392,8 @@ export const registerOAuthRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
           return c.json(INVALID_TARGET_BODY, 400);
         }
         let boundResource = requestedResource.kind === 'mcp' ? requestedResource.resource : null;
-        // An external client's code is always MCP-bound, so it can never become a REST token.
-        if (client.source === 'cimd') {
+        // An MCP-only client's code is always MCP-bound, so it can never become a REST token.
+        if (client.mcpOnly) {
           boundResource ??= buildMcpResource(crowi);
           if (boundResource === null) {
             return c.json(INVALID_TARGET_BODY, 400);
@@ -476,7 +477,7 @@ export const registerOAuthRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
         }
         // The policy's cap may have been lowered since the context was created.
         const scopes = narrowToPermittedScopes(selected, admission.permittedScopes);
-        if (admission.client.source === 'cimd' && scopes.length === 0) {
+        if (admission.client.mcpOnly && scopes.length === 0) {
           return c.json(UNOFFERED_SCOPE_BODY, 400);
         }
 
@@ -587,7 +588,7 @@ export const registerOAuthRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
 
           const bound = record.resource ?? null;
           const scopes = narrowToPermittedScopes(record.scopes, admission.permittedScopes);
-          if (admission.client.source === 'cimd' && (bound === null || scopes.length === 0)) {
+          if (admission.client.mcpOnly && (bound === null || scopes.length === 0)) {
             return c.json(INELIGIBLE_CLIENT_BODY, 400);
           }
           if (requested.kind === 'mcp' && requested.resource !== bound) {
@@ -664,7 +665,7 @@ export const registerOAuthRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
             return c.json(INELIGIBLE_CLIENT_BODY, 400);
           }
           const bound = active.resource ?? null;
-          if (admission.client.source === 'cimd' && bound === null) {
+          if (admission.client.mcpOnly && bound === null) {
             return c.json(INELIGIBLE_CLIENT_BODY, 400);
           }
           if (requested.kind === 'mcp' && requested.resource !== bound) {
@@ -689,7 +690,7 @@ export const registerOAuthRoutes = (app: CrowiRouteApp, crowi: Crowi) => {
           }
           // The successor stores the narrowed set, so raising the cap again never widens this chain.
           nextScopes = narrowToPermittedScopes(nextScopes, admission.permittedScopes);
-          if (admission.client.source === 'cimd' && nextScopes.length === 0) {
+          if (admission.client.mcpOnly && nextScopes.length === 0) {
             return c.json(INELIGIBLE_CLIENT_BODY, 400);
           }
 
