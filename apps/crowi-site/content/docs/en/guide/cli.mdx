@@ -375,6 +375,56 @@ The reasons for a refusal are on the `blockers:` line of stderr (a count in pare
 | `retained-policy-reused` | The change set permissions by reusing an earlier policy, so it cannot be restored. Restoring a "follow the parent's permissions" change is one of these. A replacement of permissions and a change that set new permissions can be restored again, including their own restores |
 | `receipt-unavailable` / `receipt-unusable` / `snapshot-missing` | The record needed to restore the change is not available, for example because the original change switched too many pages |
 
+### Moving many pages at once (`batch-move`)
+
+`crowi batch-move` moves pages by a mapping table in a CSV or JSON file. What a batch accepts and how moving back works are in [Moving many pages at once](./pages#moving-many-pages-at-once). The same example as CSV:
+
+```csv
+source,to_path,include_descendants,create_redirect
+/old-team/onboarding,/teams/platform/onboarding,false,true
+/old-team/notes,/teams/platform/meeting-notes,false,true
+/old-team/runbooks,/teams/platform/runbooks,true,true
+```
+
+and as JSON:
+
+```json
+{
+  "moves": [
+    { "from_path": "/old-team/onboarding", "to_path": "/teams/platform/onboarding", "create_redirect": true },
+    { "from_path": "/old-team/notes", "to_path": "/teams/platform/meeting-notes", "create_redirect": true },
+    { "from_path": "/old-team/runbooks", "to_path": "/teams/platform/runbooks", "include_descendants": true, "create_redirect": true }
+  ]
+}
+```
+
+```bash
+crowi batch-move reorg.csv --preview   # nothing is changed
+crowi batch-move reorg.csv             # preview, confirm, run
+crowi batch-move reorg.csv --yes       # without the question (needed in scripts)
+```
+
+To move a finished batch back, pass its operation ID instead of a file. The command shows the notes, previews, asks once, and continues until every part has run:
+
+```bash
+crowi batch-move --reverse <operationId>
+```
+
+To change the table before running it (for example to leave redirects, or to split it), save it, edit it and run it as an ordinary file:
+
+```bash
+crowi batch-move --reverse <operationId> --print-table > back.json
+crowi batch-move back.json
+```
+
+`--print-table` prints one part of at most 100 rows. If more rows remain, fetch the table again after running this one.
+
+A batch that does not finish within 10 minutes, or that loses its connection, leaves a file `crowi-batch-move-<key>.json` in the working directory. Continue it with that file:
+
+```bash
+crowi batch-move --resume crowi-batch-move-<key>.json
+```
+
 ## Output formats & scripting
 
 `search`, `ls` and `recent` can shape their output with `--format` / `--template`, which

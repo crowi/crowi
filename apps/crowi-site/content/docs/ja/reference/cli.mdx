@@ -43,6 +43,7 @@ description: crowi コマンドのサブコマンド・フラグ・終了コー�
 | `edit <path>` | エディタで対話編集する (artifact ページでも使え、`.html` の一時ファイルを開く) | `--editor <bin>` / `--force` | `pages:write` |
 | `update <path>` | 本文を非対話で置き換える | `-m, --message <text>` / `-f, --file <path>` / `--stdin` / `--force` / `--type <kind>` | `pages:write` |
 | `mv <old> <new>` | ページを移動 / リネームする | `--no-redirect` / `--recursive` / `--preview` / `--preview-token <token>` / `--strategy <strategy>` / `--confirm-scope-change <digest>` / `--confirm-destructive <digest>` / `--confirmation-reason <reason>` / `--idempotency-key <key>` | `pages:write` |
+| `batch-move [file]` | 対応表で多くのページをまとめて移動する ([下記](#batch-move)) | `--reverse <operationId>` / `--resume <file>` / `--preview` / `--print-table` / `--yes` | `pages:write` |
 | `rm <path>` | ページを削除する | `--completely` / `--force` / `--preview` / `--preview-token <token>` / `--confirm-scope-change <digest>` / `--confirm-destructive <digest>` / `--confirmation-reason <reason>` / `--idempotency-key <key>` | `pages:write` |
 | `watch status <path-or-id>` | ウォッチしているかを表示する | — | `pages:read` |
 | `watch subscribe <path-or-id>` | ウォッチを開始する | — | `pages:write` |
@@ -136,6 +137,39 @@ crowi recent --template '{{path}}\t{{updatedAt}}\t{{lastUpdateUser.username}}\t{
 - 一覧の行にはページの本文が含まれません。`--json` の `revision` に `body` は無く、`--template` の `{{revision.body}}` は空になります。本文は `crowi get <path>` で取得します。
 - `--json` はサーバの応答全体をそのまま出力します。`--template` なしの `--format template` は元のページから同じ 4 項目を引くので、`lastUpdateUser` は JSON オブジェクトになります。名前は `{{lastUpdateUser.username}}` で取り出します。
 - `--prefix` は `path_prefix` に対応したサーバが必要です。応答で prefix の適用を確認できないと、標準出力には何も書かず、`server did not confirm literal prefix filtering; upgrade Crowi and retry` を出して終了コード `7` で終わります。`--prefix` なし (または `--prefix /`) なら古いサーバでも使えます。
+
+## batch-move
+
+対応表のファイル (`-` は標準入力)、`--reverse <operationId>`、`--resume <file>` のうち、ちょうど 1 つを指定します。例を含む説明は [まとめて移動する](../guide/cli#まとめて移動する-batch-move) にあります。
+
+### 対応表のファイル
+
+名前が `.csv` で終わるファイルは CSV、それ以外は JSON として読みます。標準入力は、最初の文字が `[` か `{` なら JSON、それ以外は CSV です。
+
+- **CSV**: 1 行目は列名です。`source` と `to_path` は必須、`include_descendants` と `create_redirect` は省略でき、`true`・`false`・空 (false) を指定します。`source` が 24 桁の 16 進ならページ ID、それ以外はパスです。引用符で囲んだ値には、カンマや改行を含められます。
+- **JSON**: 配列か `{ "moves": [...] }` です。各行は `page_id` か `from_path` のどちらか 1 つと `to_path` を持ち、`include_descendants` と `create_redirect` は省略できます。
+
+対応表は 1〜100 行です。不正な行や表は、何も送らずに拒否します。
+
+### フラグ
+
+| フラグ | 意味 |
+| --- | --- |
+| `--preview` | バッチが何をするかを表示して終わる。`--resume` とは併用できない |
+| `--yes` | 確認しない。標準入力が端末でないときと `--json` のときは必須 |
+| `--reverse <operationId>` | 自分が実行して完了したバッチを、逆向きの対応表で戻す |
+| `--print-table` | `--reverse` と併用する。今回の表 (最大 100 行) を JSON で標準出力に出して終わる。説明は標準エラーに出る |
+| `--resume <file>` | 再開用のファイルから、同じ本文とキーで、確認なしに続きを実行する |
+
+`--json` のとき、標準出力に出るのは最後の答え (プレビュー、結果、止まった場合は `{ "outcome": "pending", ... }`) だけです。
+
+### 再開用のファイル
+
+送る前に、作業ディレクトリに `crowi-batch-move-<key>.json` を、本人だけが読める権限で作ります。ページのパスを含み、認証情報は含みません。バッチが完了した、失敗した、受理前に拒否された場合は削除します。それ以外は残し、同じサーバに対して `--resume` で続きを実行できます。入っているのは実行中だった回の表だけなので、`--reverse` の途中で再開した後は、残りのためにもう一度 `--reverse` を実行してください。サーバが再開できないと答えた場合は、管理者に修復を依頼してください。
+
+### batch-move の終了コード
+
+`0` 完了 (または衝突の無いプレビュー)。`1` 終わっていない、失敗、確認で断った。`4` 知らない operation ID、または戻すものが無い。`5` プレビューに衝突がある、逆向きの表を取った後にページが変わった、`--reverse --yes` の途中で行が増えた。`6` 対応表・フラグ・再開用ファイルが不正、または `--yes` が無い。
 
 ## 出力フォーマット
 
