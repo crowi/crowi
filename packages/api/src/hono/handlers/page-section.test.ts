@@ -55,14 +55,21 @@ describe('GET /pages/section', () => {
     });
   });
 
-  it('reads an older revision by path + revision_id and the latest by page_id + revision_id (AC-10)', async () => {
+  it('reads an older revision by path or page_id + revision_id, never a foreign or malformed one (AC-10)', async () => {
     const past = await section({ path: `${PREFIX}doc`, revision_id: firstRevisionId, anchor: 'alpha-x' });
     expect(past.status).toBe(200);
     expect(past.body.section).toMatchObject({ revisionId: firstRevisionId, body: '## Alpha <b>x</b>\nalpha v1' });
 
     const byId = await section({ page_id: pageId, revision_id: firstRevisionId, anchor: 'alpha-x' });
     expect(byId.status).toBe(200);
-    expect(byId.body.section).toMatchObject({ revisionId: secondRevisionId, body: '## Alpha <b>x</b>\nalpha v2' });
+    expect(byId.body.section).toMatchObject({ revisionId: firstRevisionId, body: '## Alpha <b>x</b>\nalpha v1' });
+
+    const other = (await createPageViaApi(owner.accessToken, `${PREFIX}other`, V1)) as { _id: string; revision: { _id: string } };
+    for (const revision_id of [String(other.revision._id), '000000000000000000000000', 'nope']) {
+      for (const page of [{ page_id: pageId }, { path: `${PREFIX}doc` }]) {
+        expect(answer(await section({ ...page, revision_id, anchor: 'alpha-x' }))).toEqual({ status: 404, code: 'PAGE_NOT_FOUND' });
+      }
+    }
   });
 
   it('keeps the five failure answers apart (AC-11)', async () => {

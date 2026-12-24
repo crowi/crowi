@@ -4,7 +4,6 @@ import {
   LIVE_WRITE_MAX_AVOID_RANGES,
   LIVE_WRITE_MAX_CHAR_DIFF_SPAN,
   LIVE_WRITE_MAX_CHARS,
-  LIVE_WRITE_MAX_SYNC_DIFF_CHARS,
   type LiveTextOp,
   mergeThreeWay,
   mergeWithOurs,
@@ -209,12 +208,21 @@ describe('AC-3: newlines and limits', () => {
     expect(mergeWithOurs(prepared, body('x'))).toMatchObject({ kind: 'clean', merged: body('y') });
   });
 
-  test('unsaved typing spread wider than the synchronous diff may cover is too complex without being diffed', async () => {
-    const filler = 'a\n'.repeat(LIVE_WRITE_MAX_SYNC_DIFF_CHARS / 2);
-    const base = `start\n${filler}end\n`;
-    const prepared = await prepareTheirs({ base, theirs: base.replace('start', 'START') });
-    if (prepared.kind !== 'prepared') throw new Error('expected a prepared change');
-    expect(mergeWithOurs(prepared, `start typed\n${filler}end typed\n`)).toEqual({ kind: 'too-complex' });
+  test('unsaved typing at both ends of a long body merges with a change between them', async () => {
+    const lines = Array.from({ length: 6_000 }, (_, i) => `line ${i} with some text on it\n`);
+    const base = `start\n${lines.join('')}end\n`;
+    const ours = base.replace('start', 'start typed').replace(/end\n$/, 'end typed\n');
+    expect(base.length).toBeGreaterThan(150_000);
+    expect(await mergeThreeWay({ base, ours, theirs: base.replace('line 3000 ', 'LINE 3000 ') })).toMatchObject({
+      kind: 'clean',
+      merged: ours.replace('line 3000 ', 'LINE 3000 '),
+    });
+  });
+
+  test('unsaved typing on too many lines is too complex', async () => {
+    const base = 'start\nend\n';
+    const ours = `start\n${Array.from({ length: 2_500 }, (_, i) => `typed ${i}\n`).join('')}end\n`;
+    expect(await mergeThreeWay({ base, ours, theirs: base.replace('start', 'START') })).toEqual({ kind: 'too-complex' });
   });
 });
 
@@ -417,6 +425,79 @@ describe('dropsAbsorbedInput', () => {
   test('editing both ends of the block in separate edits does not drop it', () => {
     const saved = 'alpha\nbravo\nhuman paragraph one\n\nhuman paragraph two\ncharlie\n';
     expect(drops(saved.replace('one', 'ONE').replace('two', 'TWO'), 'alpha\nbravo\ncharlie\n', saved)).toBe(false);
+  });
+
+  describe('what someone deleted', () => {
+    const from = 'alpha\nitem one: ask the vendor\nitem two: call back\nbravo\ncharlie\n';
+    const without = 'alpha\nbravo\ncharlie\n';
+
+    test('bringing the lines back drops the deletion, also with one of them reworded or a neighbour changed', () => {
+      expect(drops(from, from, without)).toBe(true);
+      expect(drops(from.replace('alpha', 'ALPHA'), from, without)).toBe(true);
+      expect(drops(from.replace('call back', 'call them back'), from, without)).toBe(true);
+    });
+
+    test('other text in their place, or a change elsewhere, does not', () => {
+      expect(drops(without.replace('bravo', 'something new\nbravo'), from, without)).toBe(false);
+      expect(drops(without.replace('charlie', 'CHARLIE'), from, without)).toBe(false);
+      expect(drops(without.replace('charlie\n', 'charlie\nitem one: ask the vendor\n'), from, without)).toBe(false);
+    });
+
+    test('several paragraphs coming back between changed neighbours drop the deletion', () => {
+      const four = 'A\n\nB\n\na long paragraph that somebody removed\n\nD\n';
+      expect(drops(four.replace('A', 'A2').replace('D', 'D2'), four, 'A\n\nD\n')).toBe(true);
+      expect(drops(four.replace('D', 'D2'), four, 'A\n\nD\n')).toBe(true);
+      expect(drops(four.replace('A', 'A2'), four, 'A\n\nD\n')).toBe(true);
+      const three = four.replace('B\n\n', '');
+      expect(drops(three.replace('D', 'D2'), three, 'A\n\nD\n')).toBe(true);
+      expect(drops('A\n\nD2\n', three, 'A\n\nD\n')).toBe(false);
+    });
+
+    test('text cut from the start of a line counts, though the rest of the line is still in it', () => {
+      const line = 'alpha\nNOT approved\ncharlie\n';
+      const saved = 'alpha\napproved\ncharlie\n';
+      expect(drops(line.replace('approved\n', 'approved\nby the board\n'), line, saved)).toBe(true);
+      expect(drops(saved.replace('approved\n', 'approved\nby the board\n'), line, saved)).toBe(false);
+    });
+
+    test('markup in common with the deleted lines is not the deletion coming back', () => {
+      const block = 'alpha\n```sh\nls\n```\ncharlie\n';
+      expect(drops('alpha\n```sh\npwd\n```\ncharlie\n', block, 'alpha\ncharlie\n')).toBe(false);
+      expect(drops('alpha\n---\nnew section\ncharlie\n', 'alpha\n---\ncharlie\n', 'alpha\ncharlie\n')).toBe(false);
+    });
+
+    test('words deleted inside a line count too', () => {
+      const line = 'alpha\nbravo with some words to delete\ncharlie\n';
+      const saved = 'alpha\nbravo\ncharlie\n';
+      expect(drops(line.replace('alpha', 'ALPHA'), line, saved)).toBe(true);
+      expect(drops(saved.replace('bravo', 'BRAVO!'), line, saved)).toBe(false);
+    });
+  });
+
+  test('bodies past the length limit are never judged safe', () => {
+    const long = `${'a'.repeat(LIVE_WRITE_MAX_CHARS)}\n`;
+    expect(drops(`${long}more\n`, long, long)).toBe(true);
+  });
+
+  test('editing one line of a very long block keeps it', () => {
+    const block = Array.from({ length: 2_000 }, (_, i) => `pasted line ${i} with some more text\n`).join('');
+    const saved = `alpha\n${block}bravo\n`;
+    expect(drops(saved.replace('line 1000 with', 'line 1000 without'), 'alpha\nbravo\n', saved)).toBe(false);
+  });
+
+  test('changing a word in each of many paragraphs somebody else had added to keeps them', () => {
+    const sentence = (i: number) => `Paragraph ${i} goes on about the topic for a while. `.repeat(16);
+    const bodyOf = (extra: string) => Array.from({ length: 13 }, (_, i) => `${sentence(i)}${extra}\n\n`).join('');
+    const saved = bodyOf('And this was added by a person.');
+    expect(drops(saved.replaceAll('for a while. And', 'for some time. And'), bodyOf(''), saved)).toBe(false);
+  });
+
+  test('comparing more text than the character budget allows is refused instead of blocking', () => {
+    const paragraph = (i: number, extra: string, mark: string) => `${`p${i} some words here${mark} `.repeat(110)}${extra}\n`;
+    const bodyOf = (extra: string, mark: string) => Array.from({ length: 60 }, (_, i) => `${paragraph(i, extra, mark)}keep ${i}\n`).join('');
+    const began = performance.now();
+    expect(drops(bodyOf('typed by a person '.repeat(25), ';'), bodyOf('', ','), bodyOf('typed by a person '.repeat(25), ','))).toBe(true);
+    expect(performance.now() - began).toBeLessThan(1_000);
   });
 
   test('text typed into an existing line counts as the block, not the line around it', () => {

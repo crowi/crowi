@@ -1,3 +1,4 @@
+// @vitest-environment node
 /**
  * Drives the REAL `packages/web/eslint.config.mjs` through the ESLint Node API: page actions are gated through
  * `usePageLevelGate` / `PageLevelGatedMenuItem`, so a component outside the allowed readers may not import the access

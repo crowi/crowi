@@ -2141,7 +2141,7 @@
   "admin.nav_wiki_guidelines": "Page guidelines",
   "admin.nav_wiki_guidelines_summary": "Page-organization policy that AI assistants (MCP / CLI) follow when creating pages",
   "admin.wiki_guidelines.heading": "Page organization guidelines",
-  "admin.wiki_guidelines.lead": "A Markdown policy for where and under what names pages are created. AI assistants connected through MCP receive it when they connect and can re-read it any time; the CLI prints it with `crowi guidelines`. It is advice only: nothing is validated or rejected.",
+  "admin.wiki_guidelines.lead": "A Markdown policy for where and under what names pages are created. AI assistants connected through MCP receive it when they connect and can re-read it any time; the CLI prints it with “crowi guidelines”. It is advice only: nothing is validated or rejected.",
   "admin.wiki_guidelines.visibility_notice": "Every signed-in user with page read access, and every MCP / CLI client, can read this text. Do not write the names or contents of projects whose viewing is restricted.",
   "admin.wiki_guidelines.field_label": "Guidelines (Markdown)",
   "admin.wiki_guidelines.char_count": "{count} / {max}",

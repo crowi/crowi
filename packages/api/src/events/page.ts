@@ -37,10 +37,11 @@ export default class PageEvent extends EventEmitter {
     this.autoWatch(savedPage, user);
   }
 
-  // Page.updatePage's third arg is `bookmarkCount`; the fourth is the
-  // `revisionCreated` flag (true only when the 'update' emit followed a
-  // new body revision — see Page.updatePage / collab attach.ts). rename /
-  // metadata-only 'update' emits omit it (falsy), so they don't notify.
+  // The third arg of the 'update' emit is unused (Page.updatePage passes
+  // `undefined`); the fourth is the `revisionCreated` flag (true only when
+  // the 'update' emit followed a new body revision — see Page.updatePage /
+  // collab attach.ts). rename / metadata-only 'update' emits omit it
+  // (falsy), so they don't notify.
   onUpdate(savedPage: unknown, user: unknown, _bookmarkCount?: unknown, revisionCreated?: unknown) {
     this.registerBacklinks(savedPage);
     if (isPageLike(savedPage)) this.crowi.trackSideEffect(indexPageInSearch(this.crowi, savedPage));

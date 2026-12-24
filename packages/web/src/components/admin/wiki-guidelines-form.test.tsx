@@ -56,6 +56,19 @@ describe('WikiGuidelinesForm', () => {
     expect(screen.getByText(m['admin.wiki_guidelines.too_long']())).toBeTruthy();
   });
 
+  it("says a failed save in the reader's language, never in the words of the error", () => {
+    overwriteGetLocale(() => 'ja');
+    useWikiGuidelines.mockReturnValue({ data: { guidelines: 'abc', source: 'custom' }, isLoading: false, isError: false, refetch: vi.fn() });
+    useUpdateWikiGuidelines.mockReturnValue({
+      mutateAsync: vi.fn(),
+      isPending: false,
+      isError: true,
+      error: new Error('Failed to update the wiki guidelines'),
+    });
+    render(<WikiGuidelinesForm />);
+    expect(screen.getByRole('alert').textContent).toBe('方針の保存に失敗しました');
+  });
+
   it('resets to the default by PUTting an empty string after confirmation', async () => {
     const { mutateAsync } = setup({ guidelines: 'abc', source: 'custom' });
     fireEvent.click(screen.getByRole('button', { name: m['admin.wiki_guidelines.reset']() }));

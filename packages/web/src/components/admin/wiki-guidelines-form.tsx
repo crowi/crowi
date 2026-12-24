@@ -65,7 +65,7 @@ export function WikiGuidelinesForm() {
       setDraft(null);
       setSavedAt(Date.now());
     } catch {
-      // Surfaced through `update.error` below.
+      // Surfaced through `update.isError` below.
     }
   };
 
@@ -137,7 +137,7 @@ export function WikiGuidelinesForm() {
         )}
         {update.isError && (
           <span className="text-sm text-destructive" role="alert">
-            {update.error instanceof Error && update.error.message ? update.error.message : m['admin.wiki_guidelines.save_failed']()}
+            {m['admin.wiki_guidelines.save_failed']()}
           </span>
         )}
       </div>

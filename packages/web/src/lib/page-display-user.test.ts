@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import type { Page, PageListRow, PageUser, PageWithRevision, Revision } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';

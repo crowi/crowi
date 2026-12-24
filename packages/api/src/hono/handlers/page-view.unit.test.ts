@@ -46,10 +46,10 @@ const serviceOf = (result: PageViewResult) => jest.fn<ReturnType<GetPageView>, P
 const base = { actorId, credential };
 
 describe('handlePageView target selection', () => {
-  it('prefers the id and drops every other condition', async () => {
+  it('prefers the id over the path, at the requested version', async () => {
     const getPageView = serviceOf({ kind: 'hidden' });
     await handlePageView({ ...base, pageId, path: '/doc', revisionId }, getPageView, pick);
-    expect(getPageView).toHaveBeenCalledWith({ target: { kind: 'id', pageId }, actorId, credential });
+    expect(getPageView).toHaveBeenCalledWith({ target: { kind: 'id', pageId, revisionId }, actorId, credential });
   });
 
   it('reads a path with its version, or the current one when the version is empty or absent', async () => {

@@ -58,6 +58,9 @@ export default (crowi: Crowi) => {
     createdAt: { type: Date, default: Date.now },
   });
 
+  // Watcher / ignorer lookups and the page-delete cleanup all select by target.
+  watcherSchema.index({ target: 1, status: 1 });
+
   watcherSchema.methods.isWatching = function () {
     return this.status === STATUS_WATCH;
   };

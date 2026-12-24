@@ -650,9 +650,10 @@ describe('Backlink', () => {
         await backlinks().insertMany(readable);
         const times = async (limit: number, offset: number) =>
           (await list(limit, offset)).map((row) => (row.kind === 'row' ? (row.storedUpdatedAt as Date).getTime() : -1));
-        expect(await times(3, 0)).toEqual([t, t - 1, t - 2]);
-        expect(await times(3, 10001)).toEqual([t - 10001, t - 10002]);
-        expect(await list(3, 10003)).toEqual([]);
+        const [first, pastHidden, pastEnd] = await Promise.all([0, 10001, 10003].map((offset) => times(3, offset)));
+        expect(first).toEqual([t, t - 1, t - 2]);
+        expect(pastHidden).toEqual([t - 10001, t - 10002]);
+        expect(pastEnd).toEqual([]);
       }, 120000);
     });
 

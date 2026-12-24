@@ -10,11 +10,17 @@
   "main": "dist/index.js",
   "module": "dist/index.mjs",
   "types": "dist/index.d.ts",
+  "sideEffects": false,
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.mjs",
       "require": "./dist/index.js"
+    },
+    "./browser": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/browser/index.mjs",
+      "default": "./dist/browser/index.mjs"
     },
     "./openapi": {
       "types": "./dist/generated/openapi.d.ts",

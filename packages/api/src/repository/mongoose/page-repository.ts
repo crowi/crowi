@@ -96,7 +96,9 @@ export const createMongoosePageRepository = (
   const viewStorage: MongoosePageViewStorage = {
     locate: (target) =>
       pages.locatePageForRead(
-        target.kind === 'id' ? { kind: 'id', pageId: target.pageId } : { kind: 'path', path: target.path, revisionId: target.revisionId },
+        target.kind === 'id'
+          ? { kind: 'id', pageId: target.pageId, revisionId: target.revisionId }
+          : { kind: 'path', path: target.path, revisionId: target.revisionId },
       ),
     remember: (scope, record) => {
       if (records.has(scope)) throw new Error('A page view scope is already bound to a read');

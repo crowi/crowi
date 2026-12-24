@@ -217,7 +217,7 @@ const pageLiveEditConflictBody = (avoid?: LiveWriteAvoid) => {
       error: {
         code: 'PAGE_LIVE_EDIT_CONFLICT' as const,
         message:
-          'The change overlaps edits by someone else, so nothing was written. Read the page again and retry. If it fails again, wait until the person editing the page saves.',
+          'The change overlaps edits by someone else, so nothing was written. Read the page again and retry. If it fails again, their unsaved edits may be spread over much of the page: wait until they save.',
       },
     };
   }
@@ -250,7 +250,7 @@ async function loadLiveWriteBase(crowi: Crowi, evidence: Readonly<PageVersionEvi
   const Revision = crowi.model('Revision');
   const row = (await guarded('revision', () =>
     Revision.collection.findOne(
-      { $and: [{ _id: evidence.revision, page: evidence.pageId }, revisionReachabilityClause(evidence)] },
+      { $and: [{ _id: evidence.revision, page: evidence.pageId, liveWriteBase: { $type: 'string' } }, revisionReachabilityClause(evidence)] },
       { projection: { body: 1, liveWriteBase: 1, savedBy: 1, editVia: 1 }, readPreference: 'primary' },
     ),
   )) as { body?: unknown; liveWriteBase?: unknown; savedBy?: unknown; editVia?: unknown } | null;
@@ -282,8 +282,8 @@ async function mergeOverLiveWrite(
   const theirs = normalizeBodyNewlines(write.body);
   const merged = await mergeThreeWay({ base: liveWriteBase, ours: body, theirs });
   if (merged.kind === 'clean') return { body: merged.merged, liveWriteBase: merged.merged === theirs ? undefined : theirs };
-  if (merged.kind === 'too-complex') return null;
-  // The writer may have read the saved body and edited those lines: then its body stands, unless it wipes them out.
+  // The writer may have read the saved body and built on it: then its body stands, unless it wipes that input out. A
+  // comparison too large to make counts as wiping it out.
   return dropsAbsorbedInput({ liveWriteBase, body, theirs }) ? null : asSent;
 }
 
@@ -693,6 +693,11 @@ export const registerPageRoutes = (
         const { path, page_id, revision_id } = c.req.valid('query');
 
         debug('getPage called with:', { path, page_id, revision_id, userId: user._id });
+
+        // Answering with the latest body instead would pass it off as the requested revision.
+        if (revision_id && !Types.ObjectId.isValid(revision_id)) {
+          return c.json(PAGE_NOT_FOUND_BODY, 404);
+        }
 
         try {
           // page_id takes precedence over path (legacy controller order). A live Page the caller may not read

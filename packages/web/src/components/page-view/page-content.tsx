@@ -16,6 +16,7 @@ import {
   stripImageDisplayTransportProps,
 } from '@/components/editor/image-display';
 import { authorFigureClassTokens, classNameTokens, LI_CLASSNAME, mergeListClassName, OL_CLASSNAME, UL_CLASSNAME } from '@/components/editor/list-classnames';
+import { EMBEDDED_ARTIFACT_PARAGRAPH } from '@/components/editor/embedded-artifact-paragraph';
 import { type RenderMdastResult, renderMdastToReactResult } from '@/components/editor/render-mdast';
 import { Button } from '@/components/ui/button';
 import { findPageContentElementById, PageContentBoundary } from '@/components/page-view/page-content-boundary';
@@ -282,14 +283,16 @@ function toInternalHref(href: string | undefined): string | null {
 }
 
 function Paragraph({ children, className, ...props }: ChildrenProps) {
-  const embedded = useEmbeddedArtifactParagraph(children);
   return (
-    embedded ?? (
-      <p className={mergeListClassName('my-4 leading-[1.7] text-foreground/90', className)} {...props}>
-        {children}
-      </p>
-    )
+    <p className={mergeListClassName('my-4 leading-[1.7] text-foreground/90', className)} {...props}>
+      {children}
+    </p>
   );
+}
+
+function ArtifactParagraph({ attachmentId, children, ...props }: ChildrenProps & { attachmentId: string }) {
+  const embedded = useEmbeddedArtifactParagraph(attachmentId, children);
+  return embedded ?? <Paragraph {...props}>{children}</Paragraph>;
 }
 
 const components = {
@@ -625,6 +628,7 @@ const components = {
   },
   hr: ({ className, ...props }: { className?: unknown }) => <hr className={mergeListClassName('my-10 border-foreground/10', className)} {...props} />,
   p: Paragraph,
+  [EMBEDDED_ARTIFACT_PARAGRAPH]: ArtifactParagraph,
   strong: ({ children, className, ...props }: ChildrenProps) => (
     <strong className={mergeListClassName('font-semibold text-foreground', className)} {...props}>
       {children}

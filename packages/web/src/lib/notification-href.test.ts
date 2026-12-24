@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { NotificationActionEnum } from '@crowi/api-contract';
 import { resolveNotificationHref } from './notification-href';

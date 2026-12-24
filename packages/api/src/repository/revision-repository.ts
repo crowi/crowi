@@ -1,20 +1,20 @@
-export type RevisionListUser = Readonly<{
+/** A user as stored; the response decides what of it is shown. */
+export type RevisionUser = Readonly<{
   id: string;
-  username: string | null;
+  username?: string | null;
   name?: string | null;
-  email: string | null;
+  email?: string | null;
   image?: string | null;
   createdAt?: Date | string | null;
-  /** Set only for a logically deleted user, whose profile fields are already blank. */
-  deleted?: true;
+  status?: number;
 }>;
 
 export type RevisionListRow = Readonly<{
   id: string;
   path: string;
-  author: RevisionListUser | null;
-  savedBy?: RevisionListUser;
-  contributors?: readonly RevisionListUser[];
+  author: RevisionUser | null;
+  savedBy?: RevisionUser;
+  contributors?: readonly RevisionUser[];
   editVia?: string | null;
   createdAt?: Date | string | null;
   contentType?: string | null;
@@ -36,22 +36,12 @@ export type RevisionRenderMeta = {
   relativeLinks?: string[];
 };
 
-export type RevisionDetailAuthor = Readonly<{
-  id: string;
-  username?: string | null;
-  name?: string | null;
-  email?: string | null;
-  image?: string | null;
-  createdAt?: Date | string | null;
-  status?: number;
-}>;
-
 export type RevisionDetailRow = Readonly<{
   id: string;
   path: string;
   body: string;
   format?: string | null;
-  author: RevisionDetailAuthor | null;
+  author: RevisionUser | null;
   editVia?: string | null;
   createdAt?: Date | string | null;
   contentType?: string | null;

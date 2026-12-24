@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { MAX_VISIBLE_TOASTS, type NotifyBackend, type NotifyPayload, notify, setNotifyBackend } from './notify';
 

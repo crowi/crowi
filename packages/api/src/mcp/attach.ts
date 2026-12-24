@@ -124,7 +124,8 @@ export const attachMcp = (app: CrowiRouteApp, crowi: Crowi): void => {
         .then((actor) => collab.notifyLiveRead({ pageId, actor }))
         .catch(() => undefined);
     };
-    const server = buildMcpServer({ dispatch, guidelines, onPageRead });
+    const canUploadFiles = authScopes !== undefined && scopeSatisfies('attachments:write', authScopes);
+    const server = buildMcpServer({ dispatch, guidelines, canUploadFiles, onPageRead });
 
     const transport = new StreamableHTTPTransport({
       // Stateless: no session id, no long-lived session map.

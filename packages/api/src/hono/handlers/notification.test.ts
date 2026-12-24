@@ -4,6 +4,7 @@ import request from 'supertest';
 import type { ActivityDocument } from 'src/models/activity';
 import type { NotificationDocument } from 'src/models/notification';
 import * as authorizationRead from 'src/service/page-authorization-read';
+import { type MongoOp, projectionOf, recordMongoOps } from 'src/test/mongo-ops';
 import { app, crowi } from 'src/test/setup';
 import { authHeaders, createTestUser, createPageViaApi } from 'src/test/test-helpers';
 
@@ -209,6 +210,76 @@ describe('Routes /api/notifications (Hono)', () => {
       const res = await request(app).get('/api/notifications').set(authHeaders(recipientToken));
       expect(res.status).toBe(200);
       expect(res.body.notifications).toEqual([]);
+    });
+  });
+
+  describe('fields read for the list', () => {
+    const openPage = async (suffix: string, patch: Record<string, unknown>) => {
+      const page = await createPageViaApi(actorToken, `${PATH_PREFIX}fields-${suffix}`, `# ${suffix}`);
+      await crowi.model('Page').collection.updateOne({ _id: new Types.ObjectId(page._id) }, { $set: patch });
+      return page;
+    };
+
+    it('answers each page state and a deleted actor in full, reading only the fields the answer is built from', async () => {
+      const pages = {
+        published: await openPage('public', { grant: 1 }),
+        owner: await openPage('private', { grant: 4, grantedUsers: [actor._id] }),
+        draft: await openPage('draft', { status: 'draft' }),
+        deleted: await openPage('trashed', { status: 'deleted' }),
+      };
+      const gone = await createTestUser({ name: 'Notif Fields Gone', username: 'honoNotifFieldsGone', email: 'hono-notif-fields-gone@example.com' });
+      const User = crowi.model('User');
+      const base = Date.now();
+      let offset = 0;
+      for (const page of Object.values(pages)) {
+        await seedNotification({ recipient: recipient._id, actor: actor._id, pageId: page._id, createdAt: new Date(base + offset++ * 1000) });
+      }
+      await seedNotification({
+        recipient: recipient._id,
+        actor: gone.user._id,
+        pageId: pages.published._id,
+        action: 'LIKE',
+        createdAt: new Date(base + 10_000),
+      });
+      await User.collection.updateOne({ _id: gone.user._id }, { $set: { status: User.STATUS_DELETED } });
+
+      let body: { notifications: Array<Record<string, any>> } = { notifications: [] };
+      let ops: MongoOp[] = [];
+      try {
+        ops = await recordMongoOps(async () => {
+          const res = await request(app).get('/api/notifications').set(authHeaders(recipientToken));
+          expect(res.status).toBe(200);
+          body = res.body;
+        });
+      } finally {
+        await User.collection.deleteOne({ _id: gone.user._id });
+      }
+
+      const storedActor = (await User.findById(actor._id))!;
+      const actorPublic = {
+        _id: String(actor._id),
+        id: String(actor._id),
+        username: 'honoNotifActor',
+        name: 'Notif Actor',
+        email: 'hono-notif-actor@example.com',
+        image: storedActor.image ?? null,
+        introduction: storedActor.introduction ?? '',
+        createdAt: storedActor.createdAt.toISOString(),
+        admin: false,
+        status: storedActor.status,
+      };
+      // Newest first: the LIKE, then the trashed, draft, owner-only and public pages.
+      const publishedRef = { _id: pages.published._id, path: pages.published.path, status: 'published' };
+      expect(body.notifications.map((n) => n.target)).toEqual([publishedRef, REDACTED_TARGET, REDACTED_TARGET, REDACTED_TARGET, publishedRef]);
+      expect(body.notifications.map((n) => n.user)).toEqual(Array(5).fill(String(recipient._id)));
+      expect(body.notifications[0].actionUsers[0]).toMatchObject({ _id: String(gone.user._id), name: '', username: '', email: '', deleted: true });
+      expect(body.notifications[4].actionUsers).toEqual([actorPublic]);
+
+      const reads = (collection: string) => ops.filter((op) => op.collection === collection && op.method === 'find');
+      expect(reads('activities').map((op) => projectionOf(op).filter((key) => key !== '_id'))).toEqual([['user']]);
+      const userReads = reads('users').filter((op) => JSON.stringify(op.args[0]).includes(String(gone.user._id)));
+      expect(userReads).toHaveLength(1);
+      expect(projectionOf(userReads[0]).sort()).toEqual(['admin', 'createdAt', 'email', 'image', 'introduction', 'name', 'status', 'username']);
     });
   });
 

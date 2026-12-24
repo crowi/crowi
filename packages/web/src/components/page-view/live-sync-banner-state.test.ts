@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import { initialLiveSyncBannerState, isDisplayingOld, type LiveSyncBannerState, reduceLiveSyncBanner } from './live-sync-banner-state';
 

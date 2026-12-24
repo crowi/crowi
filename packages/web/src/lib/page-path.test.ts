@@ -1,3 +1,4 @@
+// @vitest-environment node
 import { describe, expect, it } from 'vitest';
 import displayNameFixture from './__fixtures__/page-display-name.json';
 import {

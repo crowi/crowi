@@ -2,30 +2,15 @@
 
 /**
  * An HTML artifact embedded in a Markdown body: a paragraph holding only the attachment link with the artifact
- * fragment is shown as a sandboxed frame at that position. The body stays ordinary Markdown, so this detection is
- * the only thing that turns it into a frame.
+ * fragment (recognised by `embedded-artifact-paragraph.ts`) is shown as a sandboxed frame at that position.
  *
  * The frame sits inside the page content boundary, whose paint containment traps `position: fixed`; "open" therefore
  * uses the Fullscreen API (or just grows the frame), never an overlay, and never moves the iframe — moving it reloads
  * it, and its signed URL lives only a minute.
  */
-import { parseEmbeddedArtifactHref } from '@crowi/api-contract';
 import { m } from '@paraglide/messages.js';
 import { Maximize2, Minimize2, RotateCw } from 'lucide-react';
-import {
-  Children,
-  createContext,
-  isValidElement,
-  type ReactElement,
-  type ReactNode,
-  useCallback,
-  useContext,
-  useEffect,
-  useId,
-  useMemo,
-  useRef,
-  useState,
-} from 'react';
+import { createContext, isValidElement, type ReactElement, type ReactNode, useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ArtifactNavigateConfirm, normalizeOrigin, useArtifactFrameBridge } from '@/components/page-view/artifact-frame-bridge';
 import { usePageContentOverlay } from '@/components/page-view/page-content-boundary';
 import { Button } from '@/components/ui/button';
@@ -72,33 +57,25 @@ function textContent(node: ReactNode): string {
   return '';
 }
 
-/** Matches a paragraph whose only content (whitespace aside) is one embedded artifact link. */
-function matchEmbeddedArtifactParagraph(children: ReactNode): { attachmentId: string; title: string } | null {
-  const nodes = Children.toArray(children).filter((node) => !(typeof node === 'string' && node.trim() === ''));
-  if (nodes.length !== 1) return null;
-  const [link] = nodes;
-  if (!isValidElement<{ href?: unknown; children?: ReactNode }>(link) || typeof link.props.href !== 'string') return null;
-  const parsed = parseEmbeddedArtifactHref(link.props.href);
-  if (!parsed) return null;
-  return { attachmentId: parsed.attachmentId, title: textContent(link.props.children).trim() || m['page.artifact.embedded_default_title']() };
-}
-
 /**
- * The frame to show in place of a body paragraph, or `null` to render the paragraph as usual. Keyed by attachment id
- * because the body's own keys are positional: without it a paragraph that now names a different attachment would
- * keep showing the previous one.
+ * The frame to show in place of a paragraph that embeds `attachmentId`, or `null` to render the paragraph as usual.
+ * Keyed by attachment id because the body's own keys are positional: without it a paragraph that now names a different
+ * attachment would keep showing the previous one.
  */
-export function useEmbeddedArtifactParagraph(children: ReactNode): ReactElement | null {
+export function useEmbeddedArtifactParagraph(attachmentId: string, children: ReactNode): ReactElement | null {
   const context = useEmbeddedArtifactContext();
-  const match = context ? matchEmbeddedArtifactParagraph(children) : null;
-  return match ? <EmbeddedArtifactBlock key={match.attachmentId} attachmentId={match.attachmentId} title={match.title} /> : null;
+  if (!context) return null;
+  const title = textContent(children).trim() || m['page.artifact.embedded_default_title']();
+  return <EmbeddedArtifactBlock key={attachmentId} attachmentId={attachmentId} title={title} />;
 }
 
 function FrameHeader({ title, children }: { title: string; children?: ReactNode }) {
   return (
     <div className="flex flex-wrap items-start gap-x-3 gap-y-1 border-b px-3 py-2">
       <div className="min-w-0 flex-1">
-        <div className="truncate text-sm font-semibold text-foreground">{title}</div>
+        <div title={title} className="line-clamp-2 text-sm font-semibold wrap-anywhere text-foreground">
+          {title}
+        </div>
         <div className="text-xs text-muted-foreground">
           {m['page.artifact.sandbox_notice_generated']()} {m['page.artifact.sandbox_notice_input_note']()}
         </div>
@@ -108,10 +85,21 @@ function FrameHeader({ title, children }: { title: string; children?: ReactNode 
   );
 }
 
-function RunningFrame({ src, title, pagePath, onReload }: { src: string; title: string; pagePath: string; onReload: () => void }) {
+interface RunningFrameProps {
+  src: string;
+  /** Changes with every document loaded into the frame. */
+  epoch: number;
+  reloading: boolean;
+  title: string;
+  pagePath: string;
+  onReload: () => void;
+}
+
+/** Outlives a reload, which replaces only the iframe: removing the container would leave full screen and drop the height. */
+function RunningFrame({ src, epoch, reloading, title, pagePath, onReload }: RunningFrameProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const frameRef = useRef<HTMLIFrameElement>(null);
-  const { height, pending, confirmPending, dismissPending } = useArtifactFrameBridge(frameRef, pagePath);
+  const { height, pending, confirmPending, dismissPending } = useArtifactFrameBridge(frameRef, pagePath, epoch);
   const [fullscreen, setFullscreen] = useState(false);
   // Where an element cannot go full screen (iPhone Safari), opening grows the frame in place instead.
   const [expanded, setExpanded] = useState(false);
@@ -137,7 +125,7 @@ function RunningFrame({ src, title, pagePath, onReload }: { src: string; title: 
   return (
     <div ref={containerRef} className={cn(fullscreen && 'flex h-full flex-col bg-background')}>
       <FrameHeader title={title}>
-        <Button type="button" variant="ghost" size="sm" onClick={onReload} className="text-muted-foreground hover:text-foreground">
+        <Button type="button" variant="ghost" size="sm" disabled={reloading} onClick={onReload} className="text-muted-foreground hover:text-foreground">
           <RotateCw className="mr-1 h-4 w-4" />
           {m['page.artifact.reload']()}
         </Button>
@@ -147,6 +135,7 @@ function RunningFrame({ src, title, pagePath, onReload }: { src: string; title: 
         </Button>
       </FrameHeader>
       <iframe
+        key={epoch}
         ref={frameRef}
         src={`/_artifact-frame?src=${encodeURIComponent(src)}`}
         title={title}
@@ -158,7 +147,12 @@ function RunningFrame({ src, title, pagePath, onReload }: { src: string; title: 
   );
 }
 
-type Phase = { kind: 'waiting' } | { kind: 'held' } | { kind: 'minting' } | { kind: 'running'; url: string; epoch: number } | { kind: 'failed' };
+type Phase =
+  | { kind: 'waiting' }
+  | { kind: 'held' }
+  | { kind: 'minting' }
+  | { kind: 'running'; url: string; epoch: number; reloading: boolean }
+  | { kind: 'failed' };
 
 /**
  * One embedded artifact. `waiting` until it comes near the viewport; then it mints and runs, unless the page already
@@ -215,7 +209,7 @@ export function EmbeddedArtifactBlock({ attachmentId, title }: { attachmentId: s
   const run = useCallback(async () => {
     epochRef.current += 1;
     const epoch = epochRef.current;
-    setPhase({ kind: 'minting' });
+    setPhase((current) => (current.kind === 'running' ? { ...current, reloading: true } : { kind: 'minting' }));
     const fail = () => {
       holdsAutoSlotRef.current = false;
       autoMounts.delete(instanceId);
@@ -231,7 +225,7 @@ export function EmbeddedArtifactBlock({ attachmentId, title }: { attachmentId: s
         fail();
         return;
       }
-      setPhase({ kind: 'running', url, epoch });
+      setPhase({ kind: 'running', url, epoch, reloading: false });
     } catch {
       if (epochRef.current === epoch) fail();
     }
@@ -263,7 +257,7 @@ export function EmbeddedArtifactBlock({ attachmentId, title }: { attachmentId: s
           </a>
         </div>
       ) : phase.kind === 'running' ? (
-        <RunningFrame key={phase.epoch} src={phase.url} title={title} pagePath={pagePath} onReload={() => void run()} />
+        <RunningFrame src={phase.url} epoch={phase.epoch} reloading={phase.reloading} title={title} pagePath={pagePath} onReload={() => void run()} />
       ) : (
         <>
           <FrameHeader title={title} />
